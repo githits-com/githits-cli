@@ -9,6 +9,7 @@ import type {
   RecoveryRef,
   TargetResolution,
 } from "@githits/core-internal";
+import type { LeanPackageSummary } from "./package-summary-response.js";
 
 export type MappedErrorCode =
   | "NOT_FOUND"
@@ -77,6 +78,8 @@ export interface MappedErrorDetails
   latestIndexed?: string;
   /** The version the caller asked for (for `VERSION_NOT_FOUND`). */
   requestedVersion?: string;
+  /** Independently readable package facts when an explicit overview selector fails. */
+  packageOverview?: LeanPackageSummary;
   /** Fully-qualified package identifier (for `VERSION_NOT_FOUND`). */
   package?: string;
   /** Repository URL for ref recovery or a list scope alternative. */

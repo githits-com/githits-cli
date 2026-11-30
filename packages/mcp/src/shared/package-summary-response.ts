@@ -33,6 +33,7 @@ import { toPkgseerRegistryLowercase } from "@githits/core-internal";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
 import { formatCompactNumber } from "./format-number.js";
+import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
 import { terminalWidth } from "./terminal-width.js";
@@ -72,6 +73,8 @@ export interface LeanVulnerabilities {
   total: number;
   /** Combined selected-release affectedness; compatibility name, not registry latest. */
   affectsLatest?: boolean;
+  /** Combined affectedness for a release selected by an explicit request. */
+  affectsSelectedVersion?: boolean;
   assessmentStatus?: string;
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
@@ -89,6 +92,11 @@ export interface LeanRecentChange {
   version: string;
   date?: string;
   summary?: string;
+}
+
+export interface LeanSelectedChangelog {
+  hasChangelog: boolean;
+  entry: LeanRecentChange;
 }
 
 export interface LeanLifecycleFinding {
@@ -120,6 +128,7 @@ export interface LeanPackageLifecycle {
 export interface LeanPackageSummary {
   registry: string;
   name: string;
+  requestedVersion?: string;
   version?: string;
   latestVersion?: string;
   latestVersionPublishedAt?: string;
@@ -128,6 +137,7 @@ export interface LeanPackageSummary {
   versionCount?: number;
   description?: string;
   license?: string;
+  licenseInfo?: PackageSummary["package"]["licenseInfo"];
   homepage?: string;
   repository?: string;
   publishedAt?: string;
@@ -136,10 +146,14 @@ export interface LeanPackageSummary {
   githubError?: PackageSummaryMetadataError;
   provenanceError?: PackageSummaryMetadataError;
   securityError?: PackageSummaryMetadataError;
+  advisoryHistoryError?: PackageSummaryMetadataError;
+  releaseDetailsError?: PackageSummary["releaseDetailsError"];
+  changelogError?: PackageSummaryMetadataError;
   /** Omitted when combined security for the displayed release is unavailable. */
   vulnerabilities?: LeanVulnerabilities;
   advisoryHistory?: LeanAdvisoryHistory;
   recentChanges?: LeanRecentChange[];
+  selectedChangelog?: LeanSelectedChangelog;
   /** Verbose adds publisher/source evidence without repeating identity or empty fields. */
   lifecycle?: LeanPackageLifecycle;
 }
@@ -159,6 +173,7 @@ export function buildPackageSummarySuccessPayload(
     name: pkg.name,
   };
 
+  assignIfDefined(payload, "requestedVersion", summary.requestedVersion);
   assignIfDefined(payload, "version", pkg.version);
   assignIfDefined(payload, "latestVersion", pkg.latestVersion);
   assignIfDefined(
@@ -173,7 +188,14 @@ export function buildPackageSummarySuccessPayload(
   );
   assignIfDefined(payload, "versionCount", pkg.versionCount);
   assignIfDefined(payload, "description", pkg.description);
-  assignIfDefined(payload, "license", pkg.license);
+  assignIfDefined(
+    payload,
+    "license",
+    summary.requestedVersion === undefined
+      ? pkg.license
+      : pkg.licenseInfo?.releaseValue,
+  );
+  assignIfDefined(payload, "licenseInfo", pkg.licenseInfo);
   assignIfDefined(payload, "homepage", pkg.homepage);
   assignIfDefined(payload, "repository", pkg.repositoryUrl);
   assignIfDefined(payload, "registryRepository", pkg.registryRepository);
@@ -193,10 +215,19 @@ export function buildPackageSummarySuccessPayload(
   if (pkg.registryRepositoryError)
     payload.provenanceError = pkg.registryRepositoryError;
   if (summary.securityError) payload.securityError = summary.securityError;
+  if (summary.advisoryHistoryError)
+    payload.advisoryHistoryError = summary.advisoryHistoryError;
+  if (summary.releaseDetailsError)
+    payload.releaseDetailsError = summary.releaseDetailsError;
+  if (summary.changelogError) payload.changelogError = summary.changelogError;
 
   const advisoryHistory = buildAdvisoryHistory(summary.security);
   if (advisoryHistory) payload.advisoryHistory = advisoryHistory;
-  const vulns = buildVulnerabilities(summary.security, advisoryHistory?.recent);
+  const vulns = buildVulnerabilities(
+    summary.security,
+    advisoryHistory?.recent,
+    summary.requestedVersion !== undefined,
+  );
   if (vulns) payload.vulnerabilities = vulns;
 
   const lifecycle = buildLifecyclePayload(summary.lifecycle, options.verbose);
@@ -204,8 +235,33 @@ export function buildPackageSummarySuccessPayload(
 
   const recent = buildRecentChanges(summary.latestChangelogs);
   if (recent) payload.recentChanges = recent;
+  if (summary.selectedChangelog) {
+    payload.selectedChangelog = {
+      hasChangelog: summary.selectedChangelog.hasChangelog,
+      entry: buildRecentChange(summary.selectedChangelog.entry),
+    };
+  }
 
   return payload;
+}
+
+/** Retain package facts alongside the ordinary typed selection error. */
+export function withPackageOverviewErrorDetails(
+  mapped: MappedError,
+  overview: PackageSummary | undefined,
+  verbose: boolean | undefined,
+): MappedError {
+  return overview
+    ? {
+        ...mapped,
+        details: {
+          ...mapped.details,
+          packageOverview: buildPackageSummarySuccessPayload(overview, {
+            verbose,
+          }),
+        },
+      }
+    : mapped;
 }
 
 /** Keep the same user-facing warning shape, adding source evidence only when requested. */
@@ -354,12 +410,15 @@ function buildGithub(
 function buildVulnerabilities(
   security: PackageSecurityOverview | undefined,
   recent: LeanVulnerability[] | undefined,
+  explicitSelection: boolean,
 ): LeanVulnerabilities | undefined {
   if (typeof security?.vulnerabilityCount !== "number") return undefined;
   return {
     total: security.vulnerabilityCount,
     ...(security.hasCurrentVulnerabilities !== undefined
-      ? { affectsLatest: security.hasCurrentVulnerabilities }
+      ? explicitSelection
+        ? { affectsSelectedVersion: security.hasCurrentVulnerabilities }
+        : { affectsLatest: security.hasCurrentVulnerabilities }
       : {}),
     ...(security.assessmentStatus !== undefined
       ? { assessmentStatus: security.assessmentStatus }
@@ -373,7 +432,7 @@ function buildVulnerabilities(
     ...(security.unknownVulnerabilityCount !== undefined
       ? { unknownVulnerabilityCount: security.unknownVulnerabilityCount }
       : {}),
-    ...(recent ? { recent } : {}),
+    ...(recent && !explicitSelection ? { recent } : {}),
   };
 }
 
@@ -417,16 +476,23 @@ function buildRecentChanges(
 ): LeanRecentChange[] | undefined {
   if (!entries || entries.length === 0) return undefined;
   const filtered = entries
-    .filter((entry): entry is ChangelogEntry => !!entry.version)
-    .map((entry) => {
-      const lean: LeanRecentChange = { version: entry.version as string };
-      const date = toIsoDate(entry.publishedAt);
-      if (date) lean.date = date;
-      const summary = pickChangelogSummary(entry);
-      if (summary) lean.summary = summary;
-      return lean;
-    });
+    .filter(
+      (entry): entry is ChangelogEntry & { version: string } => !!entry.version,
+    )
+    .map(buildRecentChange);
   return filtered.length > 0 ? filtered : undefined;
+}
+
+/** Project the same date and short note text for history and exact notes. */
+function buildRecentChange(
+  entry: ChangelogEntry & { version: string },
+): LeanRecentChange {
+  const lean: LeanRecentChange = { version: entry.version };
+  const date = toIsoDate(entry.publishedAt);
+  if (date) lean.date = date;
+  const summary = pickChangelogSummary(entry);
+  if (summary) lean.summary = summary;
+  return lean;
 }
 
 function pickChangelogSummary(entry: ChangelogEntry): string | undefined {
@@ -537,6 +603,11 @@ export function formatPackageSummaryTerminal(
     lean.githubError,
     lean.provenanceError,
     lean.securityError,
+    lean.advisoryHistoryError,
+    ...(lean.releaseDetailsError?.code === "RATE_LIMITED"
+      ? [lean.releaseDetailsError]
+      : []),
+    lean.changelogError,
   ].filter((error) => error !== undefined);
   const firstError = metadataErrors[0];
   if (firstError) {
@@ -577,6 +648,8 @@ export function formatPackageSummaryTerminal(
       ),
     );
   }
+  if (lean.releaseDetailsError?.code === "BACKEND_ERROR")
+    sections.push(wrapText(lean.releaseDetailsError.message, width));
 
   if (options.verbose) {
     const verbose = buildVerboseSections(lean, useColors);
@@ -722,10 +795,13 @@ function formatRegistryLatestDifference(
   if (!difference) return undefined;
   const reasons: Record<RegistryLatestDifference["reason"], string> = {
     DEPRECATED: "is deprecated",
+    RETRACTED: "is retracted",
     YANKED: "is yanked",
     NO_FILES: "has no files",
     UNLISTED: "is unlisted",
     PRERELEASE_EXCLUDED: "is a prerelease",
+    NOT_IN_CATALOG: "is missing from the release catalog",
+    NATIVE_ORDERING: "is lower in the registry's release ordering",
   };
   const prefix = `latest ${difference.version} ${reasons[difference.reason]}`;
   if (
@@ -808,6 +884,24 @@ function buildFieldList(
 ): string[] {
   const fields: LabelledField[] = [];
 
+  if (lean.requestedVersion !== undefined) {
+    if (lean.requestedVersion !== lean.version)
+      fields.push({ label: "Requested", value: lean.requestedVersion });
+    if (lean.latestVersion !== undefined)
+      fields.push({
+        label: "Registry latest",
+        value:
+          lean.latestVersion === lean.version
+            ? "This release"
+            : lean.latestVersion,
+      });
+    if (!lean.license && lean.licenseInfo?.displayValue)
+      fields.push({
+        label: "License context",
+        value: lean.licenseInfo.displayValue,
+      });
+  }
+
   if (lean.repository) {
     const repositoryParts = [colorize(lean.repository, "cyan", useColors)];
     const githubPopularity = formatGithubPopularity(lean.github);
@@ -871,7 +965,10 @@ function buildFieldList(
     value: formatVulnerabilityStatus(
       lean.vulnerabilities,
       lean.advisoryHistory,
-      lean.registryLatestDifference !== undefined,
+      lean.requestedVersion !== undefined ||
+        lean.registryLatestDifference !== undefined ||
+        summary.package.isLatest === false ||
+        lean.version === undefined,
     ),
   });
 
@@ -883,7 +980,10 @@ function buildFieldList(
   const valueWidth = Math.max(1, width - valueIndent.length);
   const lines = fields.flatMap((field) => {
     const valueLines =
-      field.label === "Vulnerabilities"
+      field.label === "Vulnerabilities" ||
+      field.label === "Requested" ||
+      field.label === "Registry latest" ||
+      field.label === "License context"
         ? field.value
             .split("\n")
             .flatMap((value) => wrapText(value, valueWidth).split("\n"))
@@ -921,9 +1021,9 @@ function formatGithubPopularity(
 function formatVulnerabilityStatus(
   vulns: LeanVulnerabilities | undefined,
   history: LeanAdvisoryHistory | undefined,
-  hasDifference: boolean,
+  showSelected: boolean,
 ): string {
-  const label = hasDifference ? "Selected" : "Latest";
+  const label = showSelected ? "Selected" : "Latest";
   let selected: string;
   const status = vulns?.assessmentStatus;
   if (!vulns) selected = `${label}: unavailable`;
@@ -983,6 +1083,18 @@ function buildVerboseSections(
   if (lean.recentChanges && lean.recentChanges.length > 0) {
     blocks.push(formatVerboseChanges(lean.recentChanges, useColors));
   }
+  if (lean.selectedChangelog) {
+    const heading = "Selected-release changelog";
+    blocks.push(
+      lean.selectedChangelog.hasChangelog
+        ? formatVerboseChanges(
+            [lean.selectedChangelog.entry],
+            useColors,
+            heading,
+          )
+        : `${highlight(heading, useColors)}\n  No notes for this release.`,
+    );
+  }
 
   return blocks.join("\n\n");
 }
@@ -1036,8 +1148,9 @@ function formatVerboseAdvisories(
 function formatVerboseChanges(
   entries: LeanRecentChange[],
   useColors: boolean,
+  heading = "Recent changes",
 ): string {
-  const lines = [highlight("Recent changes", useColors)];
+  const lines = [highlight(heading, useColors)];
   for (const entry of entries) {
     const parts: string[] = [entry.version];
     if (entry.date) parts.push(entry.date);

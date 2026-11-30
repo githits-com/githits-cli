@@ -35,7 +35,7 @@ remains human-readable.
 | `settings clear <key>` | clearable setting key | `--json` | Clear the default language or replace blocked license IDs with an empty list |
 | `settings terms` | — | `--json` | Show the current Terms of Service acceptance state |
 | `settings terms accept` | — | `--yes`, `--json` | Confirm and accept the current Terms of Service |
-| `pkg info <spec>` | package spec | `--verbose`, `--json` | Show a package overview (default selected release, downloads, license, vulnerabilities) |
+| `pkg info <spec>` | package spec | `--verbose`, `--json` | Show an overview of the default or specified release, downloads, license, and vulnerabilities |
 | `vulns <ids...>` | one or several CVE/OSV IDs or recorded aliases | `--verbose`, `--json` | Attributed source and backend-grouped affected packages across IDs; reads all available package pages with explicit partial outcomes |
 | `pkg vulns <spec>` | package spec (optional `@version`) | `--severity`, `--scope`, `--include-withdrawn`, `--transitive`, `--details`, `--verbose`, `--json` | List known vulnerabilities for a package (npm/pypi/hex/crates/nuget/maven/packagist/rubygems/go/swift/pub), optionally including affected versions resolved in its dependency graph |
 | `pkg deps <spec>` | package spec (optional `@version`) | `--lifecycle`, `--depth`, `--issues`, `--verbose`, `--json` | Analyse dependencies: direct runtime deps, structured groups, optional capped transitive graph, and opt-in dependency issue analysis (npm/pypi/hex/crates/nuget/maven/zig/vcpkg/packagist/rubygems/go/swift/pub) |
@@ -623,24 +623,44 @@ githits pkg info crates:serde --json
 githits pkg info npm:@types/node
 ```
 
-Shows a concise default selected-release overview for dependency triage: license, description, repository popularity (stars/forks/issues and `[ARCHIVED]` when applicable), homepage, publication date, download count, and explicit vulnerability status. Default output is compact and labels vulnerability scopes separately as `Latest: ...` (or `Selected: ...` when a registry-latest difference exists) and `History: ...`. The release count affects the selected version; history is the package-wide non-withdrawn, deduplicated advisory count across all versions. History remains available when the nullable selected-release count is unavailable. The vulnerability field contains evidence only and does not print an inline follow-up or historical advisory rows; CLI help routes full-history inspection to `githits pkg vulns <registry>:<name> --scope all`. In color-enabled terminals, repository and homepage URL substrings use non-bold cyan while surrounding statistics retain the normal foreground color; removing ANSI leaves the same content and hierarchy.
+Use `<registry>:<name>[@<version>]`. Scoped npm names such as
+`npm:@types/node@22.0.0` are supported. The registry resolves an exact
+published version or a numeric prefix. Examples include
+`githits pkg info npm:express@4.21.2` and `githits pkg info npm:express@4`.
+Without a selector the backend's read policy chooses the default and may explain
+a skipped registry latest. `cargo:` is an alias for `crates:`. See
+[registry input aliases](package-registry-aliases.md).
 
-`--verbose` adds GitHub language/topics/last-pushed, `Versions <N> published`, a download refresh date appended to the download value when a download count exists, package-wide advisory rows under `Advisory history (all versions)`, and a recent-changes list. `--json` emits the lean hand-crafted envelope and always requests the detailed fields; null scalars and empty blocks/arrays are omitted, while a download block may contain only `refreshedAt`. Vulnerability data is emitted whenever the backend reports a numeric selected-release count, including zero.
+Compact output covers the selected release's publication date, license evidence,
+lifecycle and vulnerability assessment, and package-wide description, adoption,
+repository popularity and native advisory history. A historical selection
+shows the observed registry latest separately. Package-only output indicates
+that there is no selected release. When relevant, `Selected:` labels assessed
+release risk and `Native history:` labels the package-wide advisory count.
+The full package-wide advisory report is available through
+`githits pkg vulns <registry>:<name> --scope all`.
 
-`cargo:` is an input alias for `crates:` across compact package targets; structured
-registry inputs also accept `cargo`. Both select public crates.io and normalize to
-canonical `crates` / `CRATES`. Registry spelling is case-insensitive and trims
-surrounding prefix whitespace; names, versions, ranges, and existing command
-restrictions are unchanged. See [registry input aliases](package-registry-aliases.md)
-for forwarding and rollout requirements.
+`--verbose` adds GitHub activity, the published-version count, the download
+refresh date, native advisory history rows and lifecycle sources. Unpinned
+overviews add up to three recent change summaries through the selected bound.
+An explicit selection adds the exact release's notes summary when available.
 
-**Package spec.** `<registry>:<name>`. Registries: `npm`, `pypi`, `hex`, `crates`, `nuget`, `maven`, `zig`, `vcpkg`, `packagist`, `rubygems`, `go`, `swift`, `pub`. Scoped npm names (`npm:@types/node`) are supported.
-
-**Default selected release.** `pkg info` uses `packageSummary.package.version` and `publishedAt`, the release selected when the version is omitted. The registry latest pointer is separate. When `registryLatestDifference` is present, text explains why it was skipped; a missing selected version is shown explicitly and never replaced with the pointer. Prerelease-only responses may carry a null version or the preview version with `PRERELEASE_EXCLUDED`; both explain that explicit selection is required. Passing `<spec>@<version>` is rejected with `INVALID_ARGUMENT` and a clear message. Use `pkg vulns` or `pkg deps` for version-pinned queries.
-
-**`--verbose` + `--json`.** `--verbose` has no effect under `--json` — the JSON envelope always carries every field the verbose terminal view exposes (and more). The flag only affects human-readable output.
-
-**Output envelope.** Success payload is hand-crafted for agent token efficiency: `{registry, name, version?, latestVersion?, latestVersionPublishedAt?, registryLatestDifference?: {version, reason}, versionCount?, description?, license?, homepage?, repository?, publishedAt?, downloads?: {lastMonth?, total?, refreshedAt?}, github?, vulnerabilities?: {total, affectsLatest, recent?}, advisoryHistory?: {total}, recentChanges?}`. `vulnerabilities.total` and the stable `affectsLatest` key describe the selected release; `advisoryHistory.total` is package-wide history and is independent of the nullable selected-release count. Omitted fields reflect backend nulls, not dropped data. Error envelope: `{error, code, retryable, details?}` — shared classifier family. Under `--json` the error envelope is written to **stderr** so stdout stays clean for `jq`.
+`--json` requests the detailed projection and omits unavailable values.
+`requestedVersion`, `version` and `latestVersion` are the explicit selector,
+resolved release and observed registry pointer, respectively. `licenseInfo`
+carries attribution and the release-qualified value when available.
+`vulnerabilities.total` describes the selected release, and
+`advisoryHistory.total` describes native package history. Unpinned
+`vulnerabilities.affectsLatest` retains its legacy meaning and
+`vulnerabilities.recent` retains its native history alias. Explicit selections
+use `affectsSelectedVersion`. With JSON, `--verbose` adds full publisher
+lifecycle explanations and source evidence. Errors use `{error, code, retryable,
+details?}` on stderr. A confirmed version miss is `VERSION_NOT_FOUND` and
+retains available version suggestions and any available package-only overview
+under `details.packageOverview`. The CLI exits 1 when an explicit selector
+fails to resolve. A resolved release can still
+retain its identity and publication date when enrichment fails. Nullable
+metadata throttles retain the overview on stdout with exit status 1.
 
 **Troubleshooting.** `GITHITS_DEBUG=pkg-intel` emits PII-safe classified-error diagnostics (area, event, code, error class, detail keys). Use `GITHITS_DEBUG=*` to enable all non-sensitive package/source diagnostics.
 
@@ -784,7 +804,7 @@ transitive audit. Advisory-wide range/fix arrays are conditionally selected for
 non-affecting/all-scope verbose text or JSON and are validated and preserved at
 that boundary.
 
-**Package spec.** `<registry>:<name>[@<version>]`. Unlike `pkg info`, `pkg vulns` supports `@<version>` so callers can inspect older pinned releases. Supported registries include `npm`, `pypi`, `hex`, `crates`, `nuget`, `maven`, `vcpkg`, `packagist`, `rubygems`, `go`, `swift`, and `pub`. Zig is rejected client-side. Swift accepts `v`-prefixed release tags because SwiftPM packages commonly publish them.
+**Package spec.** `<registry>:<name>[@<version>]`. `pkg vulns` supports `@<version>` to inspect older pinned releases. Supported registries include `npm`, `pypi`, `hex`, `crates`, `nuget`, `maven`, `vcpkg`, `packagist`, `rubygems`, `go`, `swift`, and `pub`. Zig is rejected client-side. Swift accepts `v`-prefixed release tags because SwiftPM packages commonly publish them.
 
 For vcpkg, quote exact port revisions such as `githits pkg vulns 'vcpkg:openssl@3.6.1#2'`. The version goes to the backend with its revision suffix. A bare version and an omitted version also work. vcpkg advisory coverage is partial and transitive vulnerability analysis is unavailable for vcpkg.
 

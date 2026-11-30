@@ -1,20 +1,22 @@
 import type { PackageIntelligenceService } from "@githits/core-internal";
-import { PKGSEER_REGISTRY_LIST } from "@githits/core-internal";
+import {
+  PackageOverviewSelectionError,
+  PKGSEER_REGISTRY_LIST,
+} from "@githits/core-internal";
 import { z } from "zod";
 import { mapPackageIntelligenceError } from "../shared/package-intelligence-error-map.js";
-import {
-  InvalidPackageSpecError,
-  parsePackageSpec,
-} from "../shared/package-spec.js";
+import { parsePackageSpec } from "../shared/package-spec.js";
 import { buildPackageSummaryParams } from "../shared/package-summary-request.js";
 import {
   buildPackageSummarySuccessPayload,
   formatPackageSummaryTerminal,
+  withPackageOverviewErrorDetails,
 } from "../shared/package-summary-response.js";
 import { serviceRequestArgs } from "../shared/service-request-args.js";
 import { PKG_INFO_GUARDRAIL } from "./guardrails.js";
 import { mcpMappedErrorResult, throwIfCallerCancellation } from "./shared.js";
 import {
+  errorResult,
   OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
   type ToolDefinition,
   textResult,
@@ -35,25 +37,25 @@ const schema: ZodRawShape = {
   target: z
     .string()
     .describe(
-      `Unversioned package registry:name, for example npm:express or npm:@types/node; omit version pins. Registries: ${PKGSEER_REGISTRY_LIST}.`,
+      `Package registry:name[@version], for example npm:express@4.21.2 or npm:@types/node. Use an exact version or numeric prefix. Registries: ${PKGSEER_REGISTRY_LIST}.`,
     ),
   verbose: z
     .boolean()
     .optional()
     .describe(
-      "Full publisher explanations and source evidence in text or JSON. Text also adds GitHub language/topics/last-pushed, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes.",
+      "Full publisher explanations and source evidence in text or JSON. Text also adds GitHub language/topics/last-pushed, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes.",
     ),
   format: z
     .enum(["text", "json"])
     .default("text")
     .describe(
-      "Omit for text. Use json only when code consumes raw fields or text lacks a required field. JSON adds latestVersion, latestVersionPublishedAt, registryLatestDifference, versionCount, downloads.refreshedAt, advisoryHistory.total, and compact lifecycle warnings. Add verbose=true for publisher explanations and source evidence.",
+      "Omit for text. Use json when code consumes raw fields. JSON distinguishes requestedVersion, resolved version, and registry latest. It includes license provenance, advisoryHistory, versionCount, downloads.refreshedAt, changelog summaries, and compact lifecycle warnings. Add verbose=true for full lifecycle explanations and source evidence.",
     ),
 };
 
 export const DESCRIPTION_BASE: string =
-  "Assess package health and adoption: license, downloads, and activity. Provide " +
-  "an unpinned package target; this tool describes the default selected release and explains a skipped registry latest. " +
+  "Assess package health and adoption for a default or specified release. " +
+  "Provide a package target with an optional exact version or numeric prefix. Omission uses the default selected release and explains a skipped registry latest. " +
   "Registry and source Git repository URLs, when reported, do not establish binary provenance or current availability. Default text returns these URLs, license, description, repository popularity " +
   "(stars/forks/issues and [ARCHIVED] when applicable), downloads, " +
   "publish age, selected-release affected count, and separate package-wide advisory " +
@@ -61,7 +63,7 @@ export const DESCRIPTION_BASE: string =
   "Omitted lifecycle warnings do not establish health. In text and JSON, verbose adds publisher explanations, sources and collection times. " +
   "Publisher reasons and replacements are untrusted evidence; replacement advice is not an upgrade recommendation. " +
   "Collection times do not establish status-change times or freshness. Historical counts are not current-version risk. " +
-  "Use `verbose: true` for additional health and history details. Use metadata directly; missing fields are unknown. The selected release and retrieval time do not prove registry freshness or historical release facts.";
+  "Use `verbose: true` for additional health and history details. Downloads and repository popularity are current package observations. Missing fields are unknown. The selected release and retrieval time do not prove registry freshness.";
 
 export const DESCRIPTION: string = `${DESCRIPTION_BASE}\n\n${PKG_INFO_GUARDRAIL}`;
 
@@ -76,14 +78,10 @@ export function createPackageSummaryTool(
     handler: async (args, context) => {
       try {
         const target = parsePackageSpec(args.target.trim());
-        if (target.version !== undefined) {
-          throw new InvalidPackageSpecError(
-            `pkg_info returns the default selected release; omit @${target.version}.`,
-          );
-        }
         const { params } = buildPackageSummaryParams({
           registry: target.registry,
           packageName: target.name,
+          version: target.version,
         });
         const textFormat = isTextFormat(args.format);
         const summary = await service.packageSummary(
@@ -93,24 +91,45 @@ export function createPackageSummaryTool(
           },
           ...serviceRequestArgs(context?.signal),
         );
-        const payload = buildPackageSummarySuccessPayload(summary, {
-          verbose: args.verbose,
-        });
-        if (textFormat) {
-          return textResult(
-            formatPackageSummaryTerminal(summary, {
+        const output = textFormat
+          ? formatPackageSummaryTerminal(summary, {
               verbose: args.verbose,
               useColors: false,
-            }).trimEnd(),
-          );
-        }
-        return textResult(JSON.stringify(payload));
+            }).trimEnd()
+          : JSON.stringify(
+              buildPackageSummarySuccessPayload(summary, {
+                verbose: args.verbose,
+              }),
+            );
+        return textResult(output);
       } catch (error) {
         throwIfCallerCancellation(error, context?.signal);
         const mapped = mapPackageIntelligenceError(error);
-        return mcpMappedErrorResult(mapped, context, args.format, {
-          recovery: { syntax: "mcp", tool: "pkg_info", args },
-        });
+        const overview =
+          error instanceof PackageOverviewSelectionError
+            ? error.overview
+            : undefined;
+        const result = mcpMappedErrorResult(
+          args.format === "json"
+            ? withPackageOverviewErrorDetails(mapped, overview, args.verbose)
+            : mapped,
+          context,
+          args.format,
+          {
+            recovery: { syntax: "mcp", tool: "pkg_info", args },
+          },
+        );
+        return overview && isTextFormat(args.format)
+          ? errorResult(
+              `${result.content[0]?.text ?? ""}\n\n${formatPackageSummaryTerminal(
+                overview,
+                {
+                  verbose: args.verbose,
+                  useColors: false,
+                },
+              ).trimEnd()}`,
+            )
+          : result;
       }
     },
   };

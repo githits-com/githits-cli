@@ -176,9 +176,9 @@ const DESCRIPTION_ROUTING: Record<
   pkg_info: {
     prefix: /^Assess package health and adoption/,
     exactPrefix:
-      "Assess package health and adoption: license, downloads, and activity. Provide an",
+      "Assess package health and adoption for a default or specified release. Provide a",
     body: [
-      "unpinned package target",
+      "optional exact version or numeric prefix",
       "default selected release",
       "Historical counts are not current-version risk",
     ],

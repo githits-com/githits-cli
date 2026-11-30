@@ -178,35 +178,33 @@ describe("pkgInfoAction", () => {
     writeSpy.mockRestore();
   });
 
-  it("rejects @version with INVALID_ARGUMENT — non-JSON path writes stderr and exits 1", async () => {
+  it("rejects an empty selector — non-JSON path writes stderr and exits 1", async () => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
     const exitSpy = spyOn(process, "exit").mockImplementation(() => {
       throw new Error("process.exit");
     });
 
     try {
-      await pkgInfoAction("npm:express@4.18.0", {}, createDeps());
+      await pkgInfoAction("npm:express@", {}, createDeps());
     } catch {
       // expected process.exit throw
     }
 
     const combined = errorSpy.mock.calls.map((c) => c[0]).join("\n");
-    expect(combined).toContain(
-      "pkg info returns the default selected release; omit @4.18.0.",
-    );
+    expect(combined).toContain('trailing "@" with no version');
     expect(exitSpy).toHaveBeenCalledWith(1);
     errorSpy.mockRestore();
     exitSpy.mockRestore();
   });
 
-  it("rejects @version with INVALID_ARGUMENT — --json path emits the envelope to stderr", async () => {
+  it("rejects an empty selector — --json path emits the envelope to stderr", async () => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
     const exitSpy = spyOn(process, "exit").mockImplementation(() => {
       throw new Error("process.exit");
     });
 
     try {
-      await pkgInfoAction("npm:express@4.18.0", { json: true }, createDeps());
+      await pkgInfoAction("npm:express@", { json: true }, createDeps());
     } catch {
       // expected process.exit throw
     }
@@ -215,9 +213,7 @@ describe("pkgInfoAction", () => {
     const payload = JSON.parse(output);
     expect(payload.code).toBe("INVALID_ARGUMENT");
     expect(payload.retryable).toBe(false);
-    expect(payload.error).toBe(
-      "pkg info returns the default selected release; omit @4.18.0.",
-    );
+    expect(payload.error).toContain('trailing "@" with no version');
     errorSpy.mockRestore();
     exitSpy.mockRestore();
   });
@@ -422,7 +418,13 @@ describe("pkgInfoAction", () => {
   });
 });
 
-for (const mode of ["github", "provenance", "both", "security"] as const) {
+for (const mode of [
+  "github",
+  "provenance",
+  "both",
+  "security",
+  "history",
+] as const) {
   it.each([false, true])(
     `prints useful ${mode} partial summary with exit1 for json=%s`,
     async (json) => {
@@ -456,6 +458,14 @@ for (const mode of ["github", "provenance", "both", "security"] as const) {
           ...facts,
           message:
             "Selected-release vulnerability assessment temporarily unavailable (RATE_LIMITED).",
+        };
+      }
+      if (mode === "history") {
+        delete summary.security!.allVulnerabilityCount;
+        summary.advisoryHistoryError = {
+          ...facts,
+          message:
+            "Native advisory history temporarily unavailable (RATE_LIMITED).",
         };
       }
       const packageSummary = mock(async () => summary);
@@ -496,6 +506,16 @@ for (const mode of ["github", "provenance", "both", "security"] as const) {
             expect(payload.securityError).toEqual(summary.securityError);
             expect(payload.advisoryHistory.total).toBe(5);
           } else expect(text).toContain("Latest: unavailable");
+        }
+        if (mode === "history") {
+          if (json) {
+            const payload = JSON.parse(text);
+            expect(payload.vulnerabilities.total).toBe(5);
+            expect(payload.advisoryHistory).toBeUndefined();
+            expect(payload.advisoryHistoryError).toEqual(
+              summary.advisoryHistoryError,
+            );
+          } else expect(text).toContain("Native history: unavailable");
         }
 
         if (json) {

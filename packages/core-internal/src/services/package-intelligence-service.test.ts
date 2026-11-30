@@ -72,20 +72,17 @@ function createDiagnostics(
 
 const HAPPY_BODY = {
   data: {
-    packageSummary: {
+    packageOverview: {
       package: {
         name: "express",
-        registry: "npm",
+        registry: "NPM",
         description: "Fast web framework",
-        version: "4.18.2",
-        publishedAt: "2023-05-28T00:00:00Z",
         latestVersion: "4.18.2",
         latestVersionPublishedAt: "2023-05-28T00:00:00Z",
         versionCount: 42,
         downloadsRefreshedAt: "2024-06-15T00:00:00Z",
         homepage: "https://expressjs.com",
         repositoryUrl: "https://github.com/expressjs/express",
-        license: "MIT",
         downloadsLastMonth: 86_000_000,
         downloadsTotal: null,
         githubRepository: {
@@ -98,11 +95,9 @@ const HAPPY_BODY = {
           pushedAt: "2024-05-10T00:00:00Z",
         },
       },
-      security: {
-        vulnerabilityCount: 5,
-        allVulnerabilityCount: 5,
-        hasCurrentVulnerabilities: true,
-        recentVulnerabilities: [
+      advisoryHistory: {
+        total: 5,
+        recent: [
           {
             osvId: "GHSA-xxxx-xxxx-xxxx",
             summary: "Open redirect",
@@ -111,17 +106,26 @@ const HAPPY_BODY = {
           },
         ],
       },
-      latestChangelogs: [
-        {
-          version: "4.18.2",
-          publishedAt: "2023-05-28T00:00:00Z",
-          body: "Bug fixes",
+      releaseSelection: {
+        resolvedVersion: "4.18.2",
+        publishedAt: "2023-05-28T00:00:00Z",
+        recentChangelogs: [
+          {
+            version: "4.18.2",
+            publishedAt: "2023-05-28T00:00:00Z",
+            body: "Bug fixes",
+          },
+        ],
+      },
+      selectedVersion: {
+        licenseInfo: {
+          displayValue: "MIT",
+          releaseValue: "MIT",
+          kind: "PUBLISHER_DECLARATION",
+          status: "expression",
+          scope: "RELEASE",
         },
-      ],
-    },
-    provenance: {
-      package: { name: "express", registry: "NPM" },
-      selectedVersion: { resolvedVersion: "4.18.2" },
+      },
       security: {
         selectedVersionAffected: true,
         affectedVulnerabilityCount: 5,
@@ -176,13 +180,15 @@ describe("PackageIntelligenceServiceImpl", () => {
     async (count) => {
       const body = {
         data: {
-          packageSummary: {
+          packageOverview: {
             package: {
               registry: "PUB",
               name: "Synthetic_Pub",
               latestVersion: "1.2.3",
               downloadsLastMonth: count,
             },
+            releaseSelection: { resolvedVersion: "1.2.3" },
+            selectedVersion: {},
           },
         },
       };
@@ -199,7 +205,7 @@ describe("PackageIntelligenceServiceImpl", () => {
         packageName: "Synthetic_Pub",
       });
       expect(result.package).toMatchObject({
-        registry: "PUB",
+        registry: "pub",
         name: "Synthetic_Pub",
         latestVersion: "1.2.3",
       });
@@ -216,16 +222,17 @@ describe("PackageIntelligenceServiceImpl", () => {
   it("preserves zero values for summary metadata", async () => {
     const body = {
       data: {
-        packageSummary: {
+        packageOverview: {
           package: {
             name: "new-package",
+            registry: "NPM",
             latestVersion: "0.0.1",
             versionCount: 0,
             downloadsRefreshedAt: null,
           },
-          security: {
-            allVulnerabilityCount: 0,
-          },
+          releaseSelection: null,
+          selectedVersion: null,
+          advisoryHistory: { total: 0 },
         },
       },
     };
@@ -249,7 +256,7 @@ describe("PackageIntelligenceServiceImpl", () => {
   it("preserves null blocks (security / github absent)", async () => {
     const body = {
       data: {
-        packageSummary: {
+        packageOverview: {
           package: {
             name: "obscure",
             latestVersion: "0.0.1",
@@ -258,13 +265,13 @@ describe("PackageIntelligenceServiceImpl", () => {
             latestVersionPublishedAt: null,
             homepage: null,
             repositoryUrl: null,
-            license: null,
             downloadsLastMonth: null,
             downloadsTotal: null,
             githubRepository: null,
           },
           security: null,
-          latestChangelogs: null,
+          releaseSelection: null,
+          selectedVersion: null,
         },
       },
     };
@@ -290,10 +297,11 @@ describe("PackageIntelligenceServiceImpl", () => {
   it("throws MalformedPackageIntelligenceResponseError when name is null", async () => {
     const body = {
       data: {
-        packageSummary: {
-          package: { name: null, latestVersion: "1.0.0" },
+        packageOverview: {
+          package: { name: null, registry: "NPM", latestVersion: "1.0.0" },
           security: null,
-          latestChangelogs: null,
+          releaseSelection: null,
+          selectedVersion: null,
         },
       },
     };
@@ -312,10 +320,11 @@ describe("PackageIntelligenceServiceImpl", () => {
   it("accepts a selected release when latestVersion is null", async () => {
     const body = {
       data: {
-        packageSummary: {
-          package: { name: "x", version: "1.0.0", latestVersion: null },
+        packageOverview: {
+          package: { name: "x", registry: "NPM", latestVersion: null },
           security: null,
-          latestChangelogs: null,
+          releaseSelection: { resolvedVersion: "1.0.0" },
+          selectedVersion: {},
         },
       },
     };
@@ -338,16 +347,15 @@ describe("PackageIntelligenceServiceImpl", () => {
     ["missing", undefined],
     ["null", null],
   ])(
-    "throws MalformedPackageIntelligenceResponseError when security allVulnerabilityCount is %s",
-    async (_label, allVulnerabilityCount) => {
+    "throws MalformedPackageIntelligenceResponseError when native advisory history total is %s",
+    async (_label, total) => {
       const body = {
         data: {
-          packageSummary: {
-            package: { name: "x", latestVersion: "1.0.0" },
-            security:
-              allVulnerabilityCount === undefined
-                ? { vulnerabilityCount: 0 }
-                : { allVulnerabilityCount },
+          packageOverview: {
+            package: { name: "x", registry: "NPM", latestVersion: "1.0.0" },
+            releaseSelection: null,
+            selectedVersion: null,
+            advisoryHistory: { total },
           },
         },
       };
@@ -364,7 +372,7 @@ describe("PackageIntelligenceServiceImpl", () => {
     },
   );
 
-  it("sends packageSummary query with registry + name vars and conditional details", async () => {
+  it("sends a single packageOverview query with registry + name vars and conditional details", async () => {
     let capturedBody: string | undefined;
     const fetchFn = mock((_url: string, init?: RequestInit) => {
       capturedBody = init?.body as string;
@@ -380,13 +388,15 @@ describe("PackageIntelligenceServiceImpl", () => {
 
     expect(capturedBody).toBeDefined();
     const parsed = JSON.parse(capturedBody ?? "{}");
-    expect(parsed.query).toContain("packageSummary(registry: $registry");
     expect(parsed.query).toContain(
-      "latestChangelogs(limit: 3) @include(if: $includeVerboseFields)",
+      "packageOverview(registry: $registry, name: $name, version: $version)",
     );
-    expect(parsed.query).toContain("allVulnerabilityCount");
-    expect(parsed.query).not.toContain(
-      "allVulnerabilityCount @include(if: $includeVerboseFields)",
+    expect(parsed.query).not.toContain("packageSummary");
+    expect(parsed.query).toContain(
+      "recentChangelogs(limit: 3) @include(if: $includeVerboseFields)",
+    );
+    expect(parsed.query).toMatch(
+      /nativeAdvisoryHistory\s*{\s*total\s+recent @include\(if: \$includeVerboseFields\)/,
     );
     expect(parsed.query).toContain(
       "versionCount @include(if: $includeVerboseFields)",
@@ -404,7 +414,7 @@ describe("PackageIntelligenceServiceImpl", () => {
     });
   });
 
-  it("can skip verbose packageSummary fields", async () => {
+  it("can skip verbose packageOverview fields", async () => {
     let capturedBody: string | undefined;
     const fetchFn = mock((_url: string, init?: RequestInit) => {
       capturedBody = init?.body as string;
@@ -710,7 +720,7 @@ describe("PackageIntelligenceServiceImpl", () => {
         jsonResponse({
           errors: [
             {
-              message: 'Cannot query field "packageSummary" on type "Query".',
+              message: 'Cannot query field "packageOverview" on type "Query".',
               extensions: { code: "GRAPHQL_VALIDATION_FAILED" },
             },
           ],
@@ -738,7 +748,7 @@ describe("PackageIntelligenceServiceImpl", () => {
         jsonResponse({
           errors: [
             {
-              message: 'Cannot query field "packageSummary" on type "Query".',
+              message: 'Cannot query field "packageOverview" on type "Query".',
               extensions: { code: "GRAPHQL_VALIDATION_FAILED" },
             },
           ],
@@ -758,7 +768,7 @@ describe("PackageIntelligenceServiceImpl", () => {
       service.packageSummary({ registry: "NPM", packageName: "x" }),
     ).rejects.toMatchObject({
       name: "PackageIntelligenceBackendError",
-      message: 'Cannot query field "packageSummary" on type "Query".',
+      message: 'Cannot query field "packageOverview" on type "Query".',
     });
     expect(events).toEqual([
       {
@@ -766,7 +776,7 @@ describe("PackageIntelligenceServiceImpl", () => {
         event: {
           event: "graphql-schema-mismatch",
           code: "GRAPHQL_VALIDATION_FAILED",
-          message: 'Cannot query field "packageSummary" on type "Query".',
+          message: 'Cannot query field "packageOverview" on type "Query".',
         },
       },
     ]);

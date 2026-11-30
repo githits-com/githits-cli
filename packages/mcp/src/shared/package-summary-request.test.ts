@@ -24,6 +24,31 @@ describe("buildPackageSummaryParams", () => {
     expect(params.packageName).toBe("express");
   });
 
+  it("preserves the scoped name and the exact or prefix selector", () => {
+    for (const version of ["22", "22.0.0", "1.2.3+build.7"]) {
+      const { params } = buildPackageSummaryParams({
+        registry: "npm",
+        packageName: "@types/node",
+        version: ` ${version} `,
+      });
+      expect(params).toEqual({
+        registry: "NPM",
+        packageName: "@types/node",
+        version,
+      });
+    }
+  });
+
+  it("rejects an explicitly blank selector", () => {
+    expect(() =>
+      buildPackageSummaryParams({
+        registry: "npm",
+        packageName: "express",
+        version: " ",
+      }),
+    ).toThrow(InvalidPackageSpecError);
+  });
+
   it("normalises registry case and whitespace", () => {
     const { params } = buildPackageSummaryParams({
       registry: "  NPM  ",

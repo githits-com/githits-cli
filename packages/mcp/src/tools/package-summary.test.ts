@@ -31,7 +31,7 @@ describe("createPackageSummaryTool — metadata", () => {
       "published-version count",
     );
     expect(tool.schema.format?.description).toContain("downloads.refreshedAt");
-    expect(tool.schema.format?.description).toContain("advisoryHistory.total");
+    expect(tool.schema.format?.description).toContain("advisoryHistory");
     expect(tool.description).toContain(
       "Historical counts are not current-version risk",
     );
@@ -41,7 +41,7 @@ describe("createPackageSummaryTool — metadata", () => {
     expect(tool.description).not.toContain("`advisory_scope:");
     expect(Object.keys(tool.schema)).toEqual(["target", "verbose", "format"]);
     expect(tool.schema.target?.description).toContain(
-      "for example npm:express or npm:@types/node",
+      "for example npm:express@4.21.2 or npm:@types/node",
     );
     expect(tool.annotations?.readOnlyHint).toBe(true);
   });
@@ -199,35 +199,6 @@ describe("createPackageSummaryTool — happy path", () => {
 
 describe("createPackageSummaryTool — compact target validation", () => {
   it.each([
-    [
-      "npm:express@5.2.1",
-      "pkg_info returns the default selected release; omit @5.2.1.",
-    ],
-    [
-      "npm:@types/node@22.0.0",
-      "pkg_info returns the default selected release; omit @22.0.0.",
-    ],
-  ])(
-    "rejects pinned target %s without calling service",
-    async (target, error) => {
-      const packageSummary = mock(() => Promise.resolve(defaultPackageSummary));
-      const tool = createPackageSummaryTool(
-        createMockPackageIntelligenceService({ packageSummary }),
-      );
-
-      const result = await tool.handler({ target, format: "json" }, {});
-
-      expect(result.isError).toBe(true);
-      expect(parseText(result)).toEqual({
-        error,
-        code: "INVALID_ARGUMENT",
-        retryable: false,
-      });
-      expect(packageSummary).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each([
     "",
     "   ",
     "express",
@@ -367,7 +338,13 @@ describe("createPackageSummaryTool — service errors", () => {
   });
 });
 
-for (const mode of ["github", "provenance", "both", "security"] as const) {
+for (const mode of [
+  "github",
+  "provenance",
+  "both",
+  "security",
+  "history",
+] as const) {
   it.each(["text", "verbose", "json"] as const)(
     `retains readable ${mode} partial summary in %s without isError`,
     async (format) => {
@@ -405,6 +382,14 @@ for (const mode of ["github", "provenance", "both", "security"] as const) {
             "Selected-release vulnerability assessment temporarily unavailable (RATE_LIMITED).",
         };
       }
+      if (mode === "history") {
+        delete summary.security!.allVulnerabilityCount;
+        summary.advisoryHistoryError = {
+          ...facts,
+          message:
+            "Native advisory history temporarily unavailable (RATE_LIMITED).",
+        };
+      }
       const packageSummary = mock(async () => summary);
       const tool = createPackageSummaryTool(
         createMockPackageIntelligenceService({ packageSummary }),
@@ -426,6 +411,16 @@ for (const mode of ["github", "provenance", "both", "security"] as const) {
           expect(payload.securityError).toEqual(summary.securityError);
           expect(payload.advisoryHistory.total).toBe(5);
         } else expect(text).toContain("Latest: unavailable");
+      }
+      if (mode === "history") {
+        if (format === "json") {
+          const payload = JSON.parse(text);
+          expect(payload.vulnerabilities.total).toBe(5);
+          expect(payload.advisoryHistory).toBeUndefined();
+          expect(payload.advisoryHistoryError).toEqual(
+            summary.advisoryHistoryError,
+          );
+        } else expect(text).toContain("Native history: unavailable");
       }
 
       if (format === "json") {

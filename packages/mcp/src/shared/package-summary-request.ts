@@ -1,5 +1,5 @@
 /**
- * Shared request builder for the `package_summary` tool. Both the CLI
+ * Shared request builder for the `pkg_info` tool. Both the CLI
  * command and the MCP tool normalise their inputs here, so the two
  * surfaces cannot diverge on validation rules or registry coercion.
  *
@@ -31,6 +31,8 @@ export interface PackageSummaryRequestInput {
   registry: string;
   /** Raw package name — may carry surrounding whitespace. */
   packageName: string;
+  /** Optional exact version or numeric prefix. The registry resolves it. */
+  version?: string;
 }
 
 export interface PackageSummaryRequestBuildResult {
@@ -44,6 +46,10 @@ export function buildPackageSummaryParams(
   if (!trimmedName) {
     throw new InvalidPackageSpecError("Package name is required.");
   }
+  const version = input.version?.trim();
+  if (version === "") {
+    throw new InvalidPackageSpecError("Package version cannot be empty.");
+  }
 
   const registry = parsePkgseerRegistryArg(input.registry ?? "");
   if (!registry) {
@@ -56,6 +62,7 @@ export function buildPackageSummaryParams(
     params: {
       registry: toPkgseerRegistry(registry),
       packageName: trimmedName,
+      ...(version === undefined ? {} : { version }),
     },
   };
 }

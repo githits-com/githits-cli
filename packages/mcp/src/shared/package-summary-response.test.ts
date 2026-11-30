@@ -655,6 +655,33 @@ describe("formatPackageSummaryTerminal", () => {
 });
 
 describe("selected release and registry pointer", () => {
+  it("preserves the unpinned license label and scopes pinned license context", () => {
+    const fixture = happyFixture();
+    fixture.package.license = "Apache-2.0";
+    fixture.package.licenseInfo = {
+      displayValue: "Apache-2.0",
+      kind: "CONTEXT",
+      scope: "REPOSITORY",
+      status: "classified",
+    };
+    expect(formatPackageSummaryTerminal(fixture).split("\n")[0]).toContain(
+      " | Apache-2.0",
+    );
+    expect(buildPackageSummarySuccessPayload(fixture).license).toBe(
+      "Apache-2.0",
+    );
+    fixture.requestedVersion = fixture.package.version;
+    const pinned = formatPackageSummaryTerminal(fixture);
+    expect(pinned.split("\n")[0]).not.toContain("Apache-2.0");
+    expect(pinned).toMatch(/License context\s+Apache-2.0/);
+    expect(buildPackageSummarySuccessPayload(fixture)).toMatchObject({
+      licenseInfo: { displayValue: "Apache-2.0", scope: "REPOSITORY" },
+    });
+    expect(buildPackageSummarySuccessPayload(fixture)).not.toHaveProperty(
+      "license",
+    );
+  });
+
   it.each([
     [
       "NPM",

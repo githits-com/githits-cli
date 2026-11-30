@@ -48,6 +48,7 @@ export {
   PackageIntelligenceTargetNotFoundError,
   PackageIntelligenceValidationError,
   PackageIntelligenceVersionNotFoundError,
+  PackageOverviewSelectionError,
 } from "./services/package-intelligence-service.js";
 export type {
   ResolveTargetKind,
