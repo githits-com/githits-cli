@@ -42,9 +42,9 @@ describe("package summary release selection", () => {
                 package: {
                   name,
                   registry,
-                  latestVersion,
                   ...(includeVerboseFields
                     ? {
+                        latestVersion,
                         latestVersionPublishedAt: "2025-03-04T00:00:00Z",
                       }
                     : {}),
@@ -52,6 +52,7 @@ describe("package summary release selection", () => {
                 advisoryHistory: { total: 2 },
                 selectedVersion: {
                   requestedVersion: null,
+                  isLatest: version === latestVersion,
                   resolvedVersion: version,
                   publishedAt: "2024-01-02T00:00:00Z",
                   registryLatestDifference: difference,
@@ -72,7 +73,10 @@ describe("package summary release selection", () => {
           fetchFn,
         ).packageSummary({ registry, packageName: name, includeVerboseFields });
         expect(summary.package.version).toBe(version);
-        expect(summary.package.latestVersion).toBe(latestVersion ?? undefined);
+        expect(summary.package.latestVersion).toBe(
+          includeVerboseFields ? (latestVersion ?? undefined) : undefined,
+        );
+        expect(summary.package.isLatest).toBe(version === latestVersion);
         expect(summary.package.publishedAt).toBe("2024-01-02T00:00:00Z");
         expect(summary.package.registryLatestDifference).toEqual(
           difference ?? undefined,
@@ -91,12 +95,14 @@ describe("package summary release selection", () => {
           request.query.split("package {")[1]?.split("githubRepository")[0] ??
           "";
         expect(request.query).toMatch(
-          /selectedVersion\s*\{\s*requestedVersion\s+resolvedVersion\s+publishedAt/,
+          /selectedVersion\s*\{\s*requestedVersion\s+resolvedVersion\s+isLatest\s+publishedAt/,
         );
         expect(request.query).toContain(
           "registryLatestDifference { version reason }",
         );
-        expect(identity).toMatch(/\blatestVersion\s+latestVersionPublishedAt/);
+        expect(identity).toContain(
+          "latestVersion @include(if: $includeVerboseFields)",
+        );
         expect(identity).toContain(
           "latestVersionPublishedAt @include(if: $includeVerboseFields)",
         );
@@ -129,6 +135,7 @@ describe("package summary release selection", () => {
                 advisoryHistory: { total: 5 },
                 selectedVersion: {
                   requestedVersion: version,
+                  isLatest: false,
                   resolvedVersion,
                   ...(includeVerboseFields
                     ? {

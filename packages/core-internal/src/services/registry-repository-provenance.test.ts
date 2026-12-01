@@ -76,6 +76,7 @@ function overviewBody(
         advisoryHistory: { total: 3 },
         selectedVersion: {
           requestedVersion: null,
+          isLatest: version === "2.2",
           resolvedVersion: version,
           recentChangelogs: [{ version, body: "Existing notes" }],
           licenseInfo: {

@@ -296,11 +296,12 @@ interface LifecycleOverviewFixture {
       security: Record<string, unknown> | null;
       selectedVersion: {
         requestedVersion: string | null;
+        isLatest: boolean;
         resolvedVersion: string;
         deprecated: boolean;
         deprecationReason: string;
         registryRepository: Record<string, unknown> | null;
-        lifecycle?: Record<string, unknown> | null;
+        lifecycle?: Record<string, unknown>;
       } | null;
     };
   };
@@ -323,6 +324,7 @@ function bodyFor(testCase: (typeof cases)[number]): LifecycleOverviewFixture {
         },
         selectedVersion: {
           requestedVersion: null,
+          isLatest: true,
           resolvedVersion: testCase.version,
           deprecated: testCase.legacy,
           deprecationReason: "LEGACY_DUPLICATE_DO_NOT_RENDER",
@@ -542,46 +544,33 @@ describe("native lifecycle inspection causal path", () => {
     expect(lifecycle.split("\n").every((line) => line.length <= 38)).toBe(true);
   });
 
-  it.each(["missing", "resolver error"])(
-    "%s evidence never becomes a checked negative",
-    async (mode) => {
-      const body = bodyFor(cases[0]!);
-      const info = body.data.packageInfo;
-      if (mode === "missing") delete info.selectedVersion!.lifecycle;
-      if (mode === "resolver error") {
-        info.selectedVersion!.lifecycle = null;
-        body.errors = [
-          {
-            message: "Lifecycle unavailable",
-            path: ["packageInfo", "selectedVersion", "lifecycle"],
-            extensions: { code: "UPSTREAM_ERROR" },
-          },
-        ];
-      }
-      const { service } = serviceFor(body);
-      const result = await createPackageSummaryTool(service).handler({
-        target: "npm:request",
-        format: "json",
-      });
-      expect(result.isError).toBeUndefined();
-      expect(JSON.parse(result.content[0]!.text!)).not.toHaveProperty(
-        "lifecycle",
-      );
-      expect(JSON.parse(result.content[0]!.text!).registryRepository?.id).toBe(
-        "public",
-      );
-      const text = await createPackageSummaryTool(service).handler({
-        target: "npm:request",
-      });
-      expect(text.content[0]!.text).not.toContain("Lifecycle");
-      const verbose = await createPackageSummaryTool(service).handler({
-        target: "npm:request",
-        verbose: true,
-      });
-      expect(verbose.content[0]!.text).not.toContain("Lifecycle");
-      expect(text.content[0]!.text).not.toContain("CHECKED");
-    },
-  );
+  it("omitted lifecycle evidence never becomes a checked negative", async () => {
+    const body = bodyFor(cases[0]!);
+    const info = body.data.packageInfo;
+    delete info.selectedVersion!.lifecycle;
+    const { service } = serviceFor(body);
+    const result = await createPackageSummaryTool(service).handler({
+      target: "npm:request",
+      format: "json",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0]!.text!)).not.toHaveProperty(
+      "lifecycle",
+    );
+    expect(JSON.parse(result.content[0]!.text!).registryRepository?.id).toBe(
+      "public",
+    );
+    const text = await createPackageSummaryTool(service).handler({
+      target: "npm:request",
+    });
+    expect(text.content[0]!.text).not.toContain("Lifecycle");
+    const verbose = await createPackageSummaryTool(service).handler({
+      target: "npm:request",
+      verbose: true,
+    });
+    expect(verbose.content[0]!.text).not.toContain("Lifecycle");
+    expect(text.content[0]!.text).not.toContain("CHECKED");
+  });
 
   it("groups multiple findings and wraps their details with hanging indentation", async () => {
     const first = {
@@ -629,17 +618,15 @@ describe("native lifecycle inspection causal path", () => {
     expect(text).not.toContain("Checks");
   });
 
-  it("preserves access failure from the optional lifecycle root", async () => {
-    const body = bodyFor(cases[0]!);
-    body.data.packageInfo.selectedVersion!.lifecycle = null;
-    body.errors = [
+  it("preserves access failure from the non-null lifecycle field", async () => {
+    const errors = [
       {
         message: "Forbidden",
         path: ["packageInfo", "selectedVersion", "lifecycle"],
         extensions: { code: "FORBIDDEN" },
       },
     ];
-    const { service } = serviceFor(body);
+    const { service } = serviceFor({ data: { packageInfo: null }, errors });
     const result = await createPackageSummaryTool(service).handler({
       target: "npm:request",
       format: "json",
@@ -1020,10 +1007,10 @@ it.each([false, true])(
 
 for (const combined of [false, true]) {
   it.each([false, true])(
-    `explains lifecycle unavailability in provenance throttles with combined=${combined} and json=%s`,
+    `keeps lifecycle evidence in provenance throttles with combined=${combined} and json=%s`,
     async (json) => {
       const body = bodyFor(cases[0]!);
-      body.data.packageInfo.selectedVersion!.lifecycle = null;
+      body.data.packageInfo.selectedVersion!.registryRepository = null;
       if (combined) body.data.packageInfo.package.githubRepository = null;
       const error = (path: string[]) => ({
         message: "GitHub rate limit exceeded; retry after the limit resets.",
@@ -1037,7 +1024,7 @@ for (const combined of [false, true]) {
         },
       });
       body.errors = [
-        error(["packageInfo", "selectedVersion", "lifecycle"]),
+        error(["packageInfo", "selectedVersion", "registryRepository"]),
         ...(combined
           ? [error(["packageInfo", "package", "githubRepository"])]
           : []),
@@ -1056,14 +1043,14 @@ for (const combined of [false, true]) {
         expect(mcp.content[0]!.text).toBe(cli);
         if (json) {
           const result = JSON.parse(cli);
-          expect(result).not.toHaveProperty("lifecycle");
-          expect(result.registryRepository.id).toBe("public");
+          expect(result.lifecycle.findings[0].kind).toBe("DEPRECATED");
+          expect(result).not.toHaveProperty("registryRepository");
           expect(result.vulnerabilities.total).toBe(0);
           expect(result).not.toHaveProperty("securityError");
           expect(result.provenanceError).toMatchObject({
             code: "RATE_LIMITED",
             message:
-              "Lifecycle warnings temporarily unavailable (RATE_LIMITED).",
+              "Registry provenance temporarily unavailable (RATE_LIMITED).",
             retryAfterMs: 12501,
           });
           expect(Boolean(result.githubError)).toBe(combined);
@@ -1071,10 +1058,10 @@ for (const combined of [false, true]) {
           const text = cli.replace(/\s+/g, " ");
           expect(text).toContain(
             combined
-              ? "GitHub metadata, lifecycle warnings temporarily unavailable (RATE_LIMITED). Try again in 13 seconds."
-              : "Lifecycle warnings temporarily unavailable (RATE_LIMITED). Try again in 13 seconds.",
+              ? "GitHub metadata, registry provenance temporarily unavailable (RATE_LIMITED). Try again in 13 seconds."
+              : "Registry provenance temporarily unavailable (RATE_LIMITED). Try again in 13 seconds.",
           );
-          expect(text).not.toContain("Deprecated: No longer supported");
+          expect(text).toContain("Deprecated: No longer supported");
         }
         expect(requests).toHaveLength(2);
       } finally {

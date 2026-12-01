@@ -54,6 +54,7 @@ function body(githubThrottled: boolean, provenanceThrottled: boolean) {
         advisoryHistory: { total: 3 },
         selectedVersion: {
           requestedVersion: null,
+          isLatest: true,
           resolvedVersion: "1.0.0",
           recentChangelogs: [
             { version: "1.0.0", body: "Healthy existing notes" },
@@ -65,21 +66,14 @@ function body(githubThrottled: boolean, provenanceThrottled: boolean) {
             scope: "RELEASE",
           },
           registryRepository: provenanceThrottled ? null : repository,
-          lifecycle: provenanceThrottled ? null : lifecycle,
+          lifecycle,
         },
       },
     },
     errors: [
       ...(githubThrottled ? [providerError(githubPath)] : []),
       ...(provenanceThrottled
-        ? [
-            providerError([...selectedPath, "lifecycle"], "user", 2201),
-            providerError(
-              [...selectedPath, "registryRepository"],
-              "user",
-              2201,
-            ),
-          ]
+        ? [providerError([...selectedPath, "registryRepository"], "user", 2201)]
         : []),
     ],
   };
@@ -148,11 +142,10 @@ it.each([
     }
     if (provenanceThrottled) {
       expect(result.package.registryRepository).toBeUndefined();
-      expect(result.lifecycle).toBeUndefined();
+      expect(result.lifecycle).toEqual(lifecycle);
       expect(result.package.registryRepositoryError).toMatchObject({
         code: "RATE_LIMITED",
-        message:
-          "Registry provenance and lifecycle warnings temporarily unavailable (RATE_LIMITED).",
+        message: "Registry provenance temporarily unavailable (RATE_LIMITED).",
         retryable: true,
         rateLimitScope: "repository_provider",
         tokenSource: "user",
@@ -209,26 +202,19 @@ it.each([
   expect(fetchFn).toHaveBeenCalledTimes(1);
 });
 
-it("retains release identity when the license field fails", async () => {
-  const payload = body(false, false);
-  Object.assign(payload.data.packageInfo.selectedVersion, {
-    licenseInfo: null,
-  });
-  const { service } = setup({
-    ...payload,
-    errors: [providerError([...selectedPath, "licenseInfo"])],
-  });
-  const result = await service.packageSummary(target);
-  expect(result.package.version).toBe("1.0.0");
-  expect(result.package.license).toBeUndefined();
-  expect(result.security?.allVulnerabilityCount).toBe(3);
-  expect(result.latestChangelogs?.[0]?.version).toBe("1.0.0");
-  expect(result.releaseDetailsError).toMatchObject({
-    code: "RATE_LIMITED",
-    message: "License evidence temporarily unavailable (RATE_LIMITED).",
-    retryAfterMs: 1501,
-  });
-});
+it.each(["licenseInfo", "lifecycle"])(
+  "preserves a typed root failure when the non-null %s field fails",
+  async (field) => {
+    const { service } = setup({
+      data: { packageInfo: null },
+      errors: [providerError([...selectedPath, field])],
+    });
+    await expect(service.packageSummary(target)).rejects.toMatchObject({
+      graphqlCode: "RATE_LIMITED",
+      retryable: true,
+    });
+  },
+);
 
 it("retains the selected release when the nullable recent notes are throttled", async () => {
   const payload = body(false, false);

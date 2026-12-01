@@ -24,6 +24,7 @@ interface Wire {
       security: SelectedSecurity | null;
       selectedVersion: {
         requestedVersion: string | null;
+        isLatest: boolean;
         resolvedVersion: string;
         licenseInfo: {
           displayValue: string;
@@ -58,6 +59,7 @@ function fixture(): Wire {
         },
         selectedVersion: {
           requestedVersion: null,
+          isLatest: true,
           resolvedVersion: "1.0.0",
           licenseInfo: {
             displayValue: "MIT",

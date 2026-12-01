@@ -146,7 +146,6 @@ export interface LeanPackageSummary {
   provenanceError?: PackageSummaryMetadataError;
   securityError?: PackageSummaryMetadataError;
   advisoryHistoryError?: PackageSummaryMetadataError;
-  releaseDetailsError?: PackageSummary["releaseDetailsError"];
   changelogError?: PackageSummaryMetadataError;
   /** Omitted when combined security for the displayed release is unavailable. */
   vulnerabilities?: LeanVulnerabilities;
@@ -216,8 +215,6 @@ export function buildPackageSummarySuccessPayload(
   if (summary.securityError) payload.securityError = summary.securityError;
   if (summary.advisoryHistoryError)
     payload.advisoryHistoryError = summary.advisoryHistoryError;
-  if (summary.releaseDetailsError)
-    payload.releaseDetailsError = summary.releaseDetailsError;
   if (summary.changelogError) payload.changelogError = summary.changelogError;
 
   const advisoryHistory = buildAdvisoryHistory(summary.security);
@@ -584,9 +581,6 @@ export function formatPackageSummaryTerminal(
     lean.provenanceError,
     lean.securityError,
     lean.advisoryHistoryError,
-    ...(lean.releaseDetailsError?.code === "RATE_LIMITED"
-      ? [lean.releaseDetailsError]
-      : []),
     lean.changelogError,
   ].filter((error) => error !== undefined);
   const firstError = metadataErrors[0];
@@ -628,8 +622,6 @@ export function formatPackageSummaryTerminal(
       ),
     );
   }
-  if (lean.releaseDetailsError?.code === "BACKEND_ERROR")
-    sections.push(wrapText(lean.releaseDetailsError.message, width));
 
   if (options.verbose) {
     const verbose = buildVerboseSections(lean, useColors);
@@ -871,7 +863,7 @@ function buildFieldList(
       fields.push({
         label: "Registry latest",
         value:
-          lean.latestVersion === lean.version
+          summary.package.isLatest === true
             ? "This release"
             : lean.latestVersion,
       });

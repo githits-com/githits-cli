@@ -68,7 +68,6 @@ export async function pkgInfoAction(
       summary.package.registryRepositoryError ||
       summary.securityError ||
       summary.advisoryHistoryError ||
-      summary.releaseDetailsError?.code === "RATE_LIMITED" ||
       summary.changelogError
     )
       process.exitCode = 1;

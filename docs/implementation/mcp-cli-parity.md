@@ -669,27 +669,20 @@ When a new tool lands with both MCP and CLI surfaces:
   Authentication, access, client-update and structural errors retain whole-tool
   behavior. The target backend must expose the package overview projection
   before CLI release or hosted adoption.
-- **Temporary metadata failures retain the overview.** The exact nullable
-  `packageInfo.package.githubRepository` `RATE_LIMITED` error and nullable
-  selected-release metadata throttles preserve independently readable package,
-  download, security and changelog facts. Because provenance also carries native
-  lifecycle findings, its notice explicitly says registry provenance and lifecycle
-  warnings are unavailable. Core records
-  `githubRepositoryError`, `registryRepositoryError` and `securityError` for
-  the affected fields. Lean JSON exposes `githubError`, `provenanceError` and
-  `securityError`. These optional objects reuse the
-  nullable-source error convention: `code`, safe `message`, `retryable`, and
-  the allowlisted scope/source/repository/ref/retry facts above. Text always
-  explains temporary unavailability and available retry timing, including in
-  compact mode. Simultaneous metadata failures share one text notice naming the
-  affected sources, including unavailable lifecycle warnings, and retry advice
-  using the largest delay. JSON keeps each affected source's error object.
-  MCP returns the useful result without `isError`; CLI prints
-  that result and sets exit status 1, as for nullable advisory-source errors.
+- **Temporary metadata failures retain the overview.** Nullable field throttles
+  in `packageInfo` on GitHub metadata, registry provenance, selected-release
+  security, native advisory history and changelogs preserve the fields that
+  remain readable, including lifecycle findings. Lean JSON records the affected
+  fields in `githubError`, `provenanceError`, `securityError`,
+  `advisoryHistoryError` and `changelogError`. Each object retains `code`, a safe
+  `message`, `retryable` and the allowlisted scope, source, repository, ref and
+  retry details. Compact and verbose text combine simultaneous throttles into
+  one notice naming each affected field and using the largest reported retry
+  delay. MCP returns the overview without `isError`. CLI prints the result and
+  sets exit status 1.
   Global, authentication, malformed and selected-identity failures remain whole-tool
   errors. A failed default or explicit acquisition is a typed root error.
-  Changelog throttles report `changelogError` alongside the usable
-  overview. An unavailable exact source omits its notes.
+  An unavailable exact changelog source omits its notes.
 - **Evidence-only vulnerability field.** Both compact text surfaces use the same
   `Latest:` (or `Selected:` for an explicit or differing selection) and `Native history:` labels and do
   not append an inline action. CLI help
@@ -703,8 +696,9 @@ When a new tool lands with both MCP and CLI surfaces:
   `includeVerboseFields: false`; verbose text and JSON request `true` on both
   surfaces. Native advisory count is selected in every mode. Detailed modes
   also fetch native history rows, registry latest date, version count, download
-  observation date and changelog summaries. The observed registry pointer
+  observation date and changelog summaries. The backend's `isLatest` flag
   distinguishes latest and selected scopes in compact text. Explicit selections
+  fetch the observed registry pointer in compact text and
   request the exact changelog in detailed mode. Unpinned detailed mode requests
   the three-entry selected-bound history.
 

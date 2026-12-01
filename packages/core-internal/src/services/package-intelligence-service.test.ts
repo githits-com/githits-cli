@@ -108,6 +108,7 @@ const HAPPY_BODY = {
       },
       selectedVersion: {
         requestedVersion: null,
+        isLatest: true,
         resolvedVersion: "4.18.2",
         publishedAt: "2023-05-28T00:00:00Z",
         recentChangelogs: [
@@ -188,6 +189,7 @@ describe("PackageIntelligenceServiceImpl", () => {
             },
             selectedVersion: {
               requestedVersion: null,
+              isLatest: true,
               resolvedVersion: "1.2.3",
             },
           },
@@ -231,7 +233,11 @@ describe("PackageIntelligenceServiceImpl", () => {
             versionCount: 0,
             downloadsRefreshedAt: null,
           },
-          selectedVersion: { requestedVersion: null, resolvedVersion: "0.0.1" },
+          selectedVersion: {
+            requestedVersion: null,
+            isLatest: false,
+            resolvedVersion: "0.0.1",
+          },
           advisoryHistory: { total: 0 },
         },
       },
@@ -270,7 +276,11 @@ describe("PackageIntelligenceServiceImpl", () => {
             githubRepository: null,
           },
           security: null,
-          selectedVersion: { requestedVersion: null, resolvedVersion: "0.0.1" },
+          selectedVersion: {
+            requestedVersion: null,
+            isLatest: false,
+            resolvedVersion: "0.0.1",
+          },
         },
       },
     };
@@ -299,7 +309,11 @@ describe("PackageIntelligenceServiceImpl", () => {
         packageInfo: {
           package: { name: null, registry: "NPM", latestVersion: "1.0.0" },
           security: null,
-          selectedVersion: { requestedVersion: null, resolvedVersion: "0.0.1" },
+          selectedVersion: {
+            requestedVersion: null,
+            isLatest: false,
+            resolvedVersion: "0.0.1",
+          },
         },
       },
     };
@@ -321,7 +335,11 @@ describe("PackageIntelligenceServiceImpl", () => {
         packageInfo: {
           package: { name: "x", registry: "NPM", latestVersion: null },
           security: null,
-          selectedVersion: { requestedVersion: null, resolvedVersion: "1.0.0" },
+          selectedVersion: {
+            requestedVersion: null,
+            isLatest: false,
+            resolvedVersion: "1.0.0",
+          },
         },
       },
     };
@@ -352,6 +370,7 @@ describe("PackageIntelligenceServiceImpl", () => {
             package: { name: "x", registry: "NPM", latestVersion: "1.0.0" },
             selectedVersion: {
               requestedVersion: null,
+              isLatest: true,
               resolvedVersion: "0.0.1",
             },
             advisoryHistory: { total },

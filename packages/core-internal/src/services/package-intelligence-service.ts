@@ -132,7 +132,7 @@ export interface PackageIdentity {
   registryRepository?: RegistryRepository;
   /** Explicit temporary failure of optional repository popularity metadata. */
   githubRepositoryError?: PackageSummaryMetadataError;
-  /** Explicit temporary failure of optional selected-release provenance and lifecycle. */
+  /** Explicit temporary failure of optional selected-release registry provenance. */
   registryRepositoryError?: PackageSummaryMetadataError;
 }
 
@@ -150,14 +150,6 @@ export interface PackageSummaryMetadataError extends PkgseerErrorDetails {
   code: "RATE_LIMITED";
   message: string;
   retryable: boolean;
-}
-
-/** Release selection or enrichment failed while package metadata was readable. */
-export interface PackageSummaryReleaseDetailsError extends PkgseerErrorDetails {
-  code: "RATE_LIMITED" | "BACKEND_ERROR";
-  message: string;
-  retryable: boolean;
-  graphqlCode?: string;
 }
 
 export interface GithubRepository {
@@ -213,7 +205,6 @@ export interface PackageSummary {
   securityError?: PackageSummaryMetadataError;
   /** Explicit temporary failure of package-wide native advisory history. */
   advisoryHistoryError?: PackageSummaryMetadataError;
-  releaseDetailsError?: PackageSummaryReleaseDetailsError;
   latestChangelogs?: ChangelogEntry[];
   /** Exact notes for an explicitly selected release, when requested. */
   selectedChangelog?: PackageSummaryChangelog;
@@ -1304,6 +1295,7 @@ const packageInfoOverviewSchema = z.object({
   selectedVersion: z.object({
     requestedVersion: z.string().nullable(),
     resolvedVersion: z.string().min(1),
+    isLatest: z.boolean(),
     publishedAt: z.string().nullable().optional(),
     registryLatestDifference: registryLatestDifferenceSchema
       .nullable()
@@ -1317,9 +1309,8 @@ const packageInfoOverviewSchema = z.object({
         scope: z.string().nullable().optional(),
         status: z.string().optional(),
       })
-      .nullable()
       .optional(),
-    lifecycle: packageLifecycleSchema.nullable().optional(),
+    lifecycle: packageLifecycleSchema.optional(),
     registryRepository: registryRepositorySchema.nullable().optional(),
     changelog: z
       .object({
@@ -1350,7 +1341,7 @@ query PackageInfoOverview(
   packageInfo(registry: $registry, name: $name, version: $version) {
     package {
       name registry description homepage repositoryUrl
-      latestVersion
+      latestVersion ${explicitSelection ? "" : "@include(if: $includeVerboseFields)"}
       latestVersionPublishedAt @include(if: $includeVerboseFields)
       versionCount @include(if: $includeVerboseFields)
       downloadsLastMonth downloadsTotal
@@ -1363,7 +1354,7 @@ query PackageInfoOverview(
       }
     }
     selectedVersion {
-      requestedVersion resolvedVersion
+      requestedVersion resolvedVersion isLatest
       publishedAt
       registryLatestDifference { version reason }
       ${
@@ -3333,8 +3324,6 @@ export class PackageIntelligenceServiceImpl
     > = {
       githubRepository: [],
       registryRepository: [],
-      lifecycle: [],
-      licenseInfo: [],
       security: [],
       advisoryHistory: [],
       changelog: [],
@@ -3368,7 +3357,6 @@ export class PackageIntelligenceServiceImpl
     }
 
     const selected = data.selectedVersion;
-    const lifecycleFailed = optionalErrors.lifecycle.length > 0;
     const assessment = optionalErrors.security.length
       ? undefined
       : data.security;
@@ -3377,22 +3365,15 @@ export class PackageIntelligenceServiceImpl
       ? undefined
       : history?.recent;
     const changelog = selected.changelog;
-    const license = optionalErrors.licenseInfo.length
-      ? undefined
-      : selected.licenseInfo;
+    const license = selected.licenseInfo;
 
     const githubRepositoryError = summaryMetadataRateLimit(
       optionalErrors.githubRepository,
       "GitHub metadata temporarily unavailable (RATE_LIMITED).",
     );
-    const provenanceLabel = optionalErrors.lifecycle.some(isGraphQLRateLimit)
-      ? optionalErrors.registryRepository.some(isGraphQLRateLimit)
-        ? "Registry provenance and lifecycle warnings"
-        : "Lifecycle warnings"
-      : "Registry provenance";
     const registryRepositoryError = summaryMetadataRateLimit(
-      [...optionalErrors.registryRepository, ...optionalErrors.lifecycle],
-      `${provenanceLabel} temporarily unavailable (RATE_LIMITED).`,
+      optionalErrors.registryRepository,
+      "Registry provenance temporarily unavailable (RATE_LIMITED).",
     );
     const securityError = summaryMetadataRateLimit(
       optionalErrors.security,
@@ -3406,9 +3387,6 @@ export class PackageIntelligenceServiceImpl
       [...optionalErrors.changelog, ...optionalErrors.recentChangelogs],
       `${params.version === undefined ? "Recent changelogs" : "Selected-release changelog"} temporarily unavailable (RATE_LIMITED).`,
     );
-    const releaseDetailsError = overviewReleaseDetailsError(
-      optionalErrors.licenseInfo,
-    );
     return {
       package: {
         ...(stripNullProperties(data.package) as Omit<
@@ -3417,7 +3395,7 @@ export class PackageIntelligenceServiceImpl
         >),
         registry: toPkgseerRegistryLowercase(data.package.registry),
         version: selected.resolvedVersion,
-        isLatest: selected.resolvedVersion === data.package.latestVersion,
+        isLatest: selected.isLatest,
         publishedAt: selected.publishedAt ?? undefined,
         license: license?.displayValue ?? undefined,
         licenseInfo: license
@@ -3438,9 +3416,7 @@ export class PackageIntelligenceServiceImpl
         ...(registryRepositoryError ? { registryRepositoryError } : {}),
       },
       requestedVersion: selected.requestedVersion ?? undefined,
-      lifecycle: lifecycleFailed
-        ? undefined
-        : (selected.lifecycle ?? undefined),
+      lifecycle: selected.lifecycle,
       security:
         assessment || history
           ? {
@@ -3478,7 +3454,6 @@ export class PackageIntelligenceServiceImpl
           })),
       ...(securityError ? { securityError } : {}),
       ...(advisoryHistoryError ? { advisoryHistoryError } : {}),
-      ...(releaseDetailsError ? { releaseDetailsError } : {}),
       selectedChangelog: changelog
         ? {
             hasChangelog: changelog.hasChangelog,
@@ -5171,8 +5146,6 @@ function parseDocumentationSectionUnresolvedReason(
 type OverviewOptionalFacet =
   | "githubRepository"
   | "registryRepository"
-  | "lifecycle"
-  | "licenseInfo"
   | "security"
   | "advisoryHistory"
   | "changelog"
@@ -5205,12 +5178,7 @@ function overviewOptionalFacet(
       data.selectedVersion.recentChangelogs === null
     )
       return facet;
-    if (
-      facet === "lifecycle" ||
-      facet === "registryRepository" ||
-      facet === "licenseInfo"
-    )
-      return facet;
+    if (facet === "registryRepository") return facet;
     if (facet === "changelog" && data.selectedVersion.changelog === null)
       return facet;
   }
@@ -5237,26 +5205,5 @@ function summaryMetadataRateLimit(
     retryable:
       typeof extensions?.retryable === "boolean" ? extensions.retryable : true,
     ...parsePkgseerErrorDetails(extensions),
-  };
-}
-
-/** Keep typed availability facts without relaying raw provider messages. */
-function overviewReleaseDetailsError(
-  errors: PackageIntelligenceGraphQLResponseError[],
-): PackageSummaryReleaseDetailsError | undefined {
-  if (!errors.length) return undefined;
-  const rateLimit = summaryMetadataRateLimit(
-    errors,
-    "License evidence temporarily unavailable (RATE_LIMITED).",
-  );
-  if (rateLimit) return rateLimit;
-  const extensions = getPrimaryExtensions(errors);
-  return {
-    code: "BACKEND_ERROR",
-    message: "License evidence unavailable.",
-    retryable: extensions?.retryable === true,
-    ...(typeof extensions?.code === "string"
-      ? { graphqlCode: extensions.code }
-      : {}),
   };
 }

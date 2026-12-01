@@ -473,7 +473,7 @@ Text renders native rows once under `Native advisory history (all versions)`.
 
 **Compact and detailed modes.** Compact text includes the native history total
 and selected-release security, license and lifecycle evidence. It uses the
-registry latest pointer to label release scope. Verbose text and JSON add
+backend's `selectedVersion.isLatest` to label release scope. Verbose text and JSON add
 GitHub details, version count, observation dates and native history rows.
 Unpinned detailed output shows up to three recent changelogs through the
 selected bound. A pinned request uses the same exact changelog field as
@@ -487,7 +487,8 @@ the result without `isError`. Release-acquisition errors at `packageInfo` use th
 standard classified failure envelope for both default and explicit selection.
 A confirmed version miss reports `VERSION_NOT_FOUND` with available suggestions.
 CLI uses stderr and exit status 1, and MCP sets `isError`. For errors that null
-the strict root, the client retains the typed error classification.
+the strict root, including failures of non-null license and lifecycle fields,
+the client retains the typed error classification.
 
 `pkg_info` shares its request builder, success payload, terminal formatter and
 error classifier with `githits pkg info`. Qualify the required `packageInfo`
