@@ -35,13 +35,9 @@ interface WireRequest {
 
 interface OverviewWireBody {
   data: {
-    packageOverview: {
+    packageInfo: {
       package: { name: string; registry: string; latestVersion: string };
       advisoryHistory: { total: number };
-      releaseSelection: {
-        resolvedVersion: string;
-        recentChangelogs: { version: string; body: string }[];
-      } | null;
       selectedVersion: Record<string, unknown> | null;
     };
   };
@@ -71,18 +67,17 @@ function overviewBody(
 ): OverviewWireBody {
   return {
     data: {
-      packageOverview: {
+      packageInfo: {
         package: {
           name: PARAMS.packageName,
           registry: PARAMS.registry,
           latestVersion: "2.2",
         },
         advisoryHistory: { total: 3 },
-        releaseSelection: {
+        selectedVersion: {
+          requestedVersion: null,
           resolvedVersion: version,
           recentChangelogs: [{ version, body: "Existing notes" }],
-        },
-        selectedVersion: {
           licenseInfo: {
             displayValue: "MIT",
             kind: "PUBLISHER_DECLARATION",
@@ -122,11 +117,11 @@ describe("registry repository provenance", () => {
         });
         const query = requests[0]?.query ?? "";
         expect(query).toContain(
-          "packageOverview(registry: $registry, name: $name, version: $version)",
+          "packageInfo(registry: $registry, name: $name, version: $version)",
         );
         const selection =
           query.split("selectedVersion {")[1]?.split("security {")[0] ?? "";
-        expect(query).toContain("releaseSelection {");
+        expect(selection).toContain("requestedVersion resolvedVersion");
         expect(selection).toMatch(
           /registryRepository\s*\{\s*id\s+name\s+url\s*\}/,
         );
@@ -154,15 +149,12 @@ describe("registry repository provenance", () => {
     expect(result.package.registryRepository).toEqual(GOOGLE);
   });
 
-  it("keeps a package-only overview without inventing provenance", async () => {
+  it("rejects a reply without a selected release even when a registry pointer exists", async () => {
     const body = overviewBody();
-    body.data.packageOverview.releaseSelection = null;
-    body.data.packageOverview.selectedVersion = null;
-    const result = await serviceFor(body).packageSummary(PARAMS);
-    expect(result.package.latestVersion).toBe("2.2");
-    expect(result.package.version).toBeUndefined();
-    expect(result.package.registryRepository).toBeUndefined();
-    expect(result.security?.allVulnerabilityCount).toBe(3);
+    body.data.packageInfo.selectedVersion = null;
+    await expect(
+      serviceFor(body).packageSummary(PARAMS),
+    ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
   });
 
   it("rejects an incomplete descriptor rather than inventing its fields", async () => {
@@ -176,12 +168,12 @@ describe("registry repository provenance", () => {
   it("preserves the classified package failure at the overview root", async () => {
     await expect(
       serviceFor({
-        data: { packageOverview: null },
+        data: { packageInfo: null },
         errors: [
           {
             message: "Package not found",
             extensions: { code: "PACKAGE_NOT_FOUND" },
-            path: ["packageOverview"],
+            path: ["packageInfo"],
           },
         ],
       }).packageSummary(PARAMS),
@@ -202,11 +194,7 @@ describe("registry repository provenance", () => {
             {
               message: "Access or client failure",
               extensions: { code },
-              path: [
-                "packageOverview",
-                "selectedVersion",
-                "registryRepository",
-              ],
+              path: ["packageInfo", "selectedVersion", "registryRepository"],
             },
           ],
         }).packageSummary(PARAMS),

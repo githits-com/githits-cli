@@ -1,8 +1,5 @@
 import type { PackageIntelligenceService } from "@githits/core-internal";
-import {
-  PackageOverviewSelectionError,
-  PKGSEER_REGISTRY_LIST,
-} from "@githits/core-internal";
+import { PKGSEER_REGISTRY_LIST } from "@githits/core-internal";
 import {
   buildPackageSummaryParams,
   buildPackageSummarySuccessPayload,
@@ -11,7 +8,6 @@ import {
   parsePackageSpec,
   requireAuth,
   shouldUseColors,
-  withPackageOverviewErrorDetails,
 } from "@githits/mcp/internal";
 import type { Command } from "commander";
 import { createContainer } from "../../container.js";
@@ -100,29 +96,12 @@ function handlePkgInfoCommandError(
   options: PkgInfoCommandOptions,
 ): never {
   const mapped = mapPackageIntelligenceErrorForCli(error);
-  const overview =
-    error instanceof PackageOverviewSelectionError ? error.overview : undefined;
-
   if (options.json) {
-    console.error(
-      JSON.stringify(
-        buildCliMappedErrorPayload(
-          withPackageOverviewErrorDetails(mapped, overview, options.verbose),
-        ),
-      ),
-    );
+    console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
     process.exit(1);
   }
 
-  const message = formatMappedErrorForTerminal(mapped);
-  console.error(
-    overview
-      ? `${message}\n\n${formatPackageSummaryTerminal(overview, {
-          verbose: options.verbose,
-          useColors: shouldUseColors(),
-        }).trimEnd()}`
-      : message,
-  );
+  console.error(formatMappedErrorForTerminal(mapped));
   process.exit(1);
 }
 

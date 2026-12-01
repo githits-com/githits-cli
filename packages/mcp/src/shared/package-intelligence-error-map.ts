@@ -20,7 +20,6 @@ import {
   PackageIntelligenceTargetNotFoundError,
   PackageIntelligenceValidationError,
   PackageIntelligenceVersionNotFoundError,
-  PackageOverviewSelectionError,
 } from "@githits/core-internal/browser";
 import { buildUpdateRequiredError } from "./code-navigation-error-map.js";
 import type {
@@ -45,9 +44,7 @@ export type { MappedError, MappedErrorCode, MappedErrorDetails };
  * through.
  */
 export function mapPackageIntelligenceError(error: unknown): MappedError {
-  return classify(
-    error instanceof PackageOverviewSelectionError ? error.cause : error,
-  );
+  return classify(error);
 }
 
 function classify(error: unknown): MappedError {

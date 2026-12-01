@@ -7,8 +7,8 @@ import {
 import { createMockTokenProvider } from "./test-helpers.js";
 
 const target = { registry: "NPM" as const, packageName: "example" };
-const githubPath = ["packageOverview", "package", "githubRepository"];
-const selectedPath = ["packageOverview", "selectedVersion"];
+const githubPath = ["packageInfo", "package", "githubRepository"];
+const selectedPath = ["packageInfo", "selectedVersion"];
 const repository = {
   id: "npm:public",
   name: "npm",
@@ -44,7 +44,7 @@ function providerError(
 function body(githubThrottled: boolean, provenanceThrottled: boolean) {
   return {
     data: {
-      packageOverview: {
+      packageInfo: {
         package: {
           name: "example",
           registry: "NPM",
@@ -52,13 +52,12 @@ function body(githubThrottled: boolean, provenanceThrottled: boolean) {
           githubRepository: githubThrottled ? null : github,
         },
         advisoryHistory: { total: 3 },
-        releaseSelection: {
+        selectedVersion: {
+          requestedVersion: null,
           resolvedVersion: "1.0.0",
           recentChangelogs: [
             { version: "1.0.0", body: "Healthy existing notes" },
           ],
-        },
-        selectedVersion: {
           licenseInfo: {
             displayValue: "MIT",
             kind: "PUBLISHER_DECLARATION",
@@ -184,8 +183,8 @@ it.each([
   {
     name: "changelog error with non-null notes",
     sibling: providerError([
-      "packageOverview",
-      "releaseSelection",
+      "packageInfo",
+      "selectedVersion",
       "recentChangelogs",
     ]),
   },
@@ -194,7 +193,7 @@ it.each([
     sibling: {
       message: "Source unavailable",
       extensions: { code: "NOT_FOUND" },
-      path: ["packageOverview", "package"],
+      path: ["packageInfo", "package"],
     },
   },
 ])("keeps $name as a classified whole-tool failure", async ({ sibling }) => {
@@ -210,9 +209,11 @@ it.each([
   expect(fetchFn).toHaveBeenCalledTimes(1);
 });
 
-it("retains accepted release identity when a license error nulls the details object", async () => {
+it("retains release identity when the license field fails", async () => {
   const payload = body(false, false);
-  Object.assign(payload.data.packageOverview, { selectedVersion: null });
+  Object.assign(payload.data.packageInfo.selectedVersion, {
+    licenseInfo: null,
+  });
   const { service } = setup({
     ...payload,
     errors: [providerError([...selectedPath, "licenseInfo"])],
@@ -224,24 +225,20 @@ it("retains accepted release identity when a license error nulls the details obj
   expect(result.latestChangelogs?.[0]?.version).toBe("1.0.0");
   expect(result.releaseDetailsError).toMatchObject({
     code: "RATE_LIMITED",
-    message: "Selected-release details temporarily unavailable (RATE_LIMITED).",
+    message: "License evidence temporarily unavailable (RATE_LIMITED).",
     retryAfterMs: 1501,
   });
 });
 
 it("retains the selected release when the nullable recent notes are throttled", async () => {
   const payload = body(false, false);
-  Object.assign(payload.data.packageOverview.releaseSelection, {
+  Object.assign(payload.data.packageInfo.selectedVersion, {
     recentChangelogs: null,
   });
   const { service } = setup({
     ...payload,
     errors: [
-      providerError([
-        "packageOverview",
-        "releaseSelection",
-        "recentChangelogs",
-      ]),
+      providerError(["packageInfo", "selectedVersion", "recentChangelogs"]),
     ],
   });
   const result = await service.packageSummary(target);
@@ -281,13 +278,13 @@ it.each([
   {
     name: "missing base name",
     update: (payload: ReturnType<typeof body>) => {
-      payload.data.packageOverview.package.name = "";
+      payload.data.packageInfo.package.name = "";
     },
   },
   {
     name: "malformed Github data",
     update: (payload: ReturnType<typeof body>) => {
-      Object.assign(payload.data.packageOverview.package, {
+      Object.assign(payload.data.packageInfo.package, {
         githubRepository: { stargazersCount: "wrong-type" },
       });
     },

@@ -444,14 +444,13 @@ uses registry read policy. Typed `VERSION_NOT_FOUND` preserves the requested
 version, observed registry latest and available registry releases when supplied.
 Missing or non-string MCP targets fail SDK validation.
 
-One GraphQL `packageOverview` request uses the backend's shared PackageInfo
-acquisition for package and release facts. Its `releaseSelection` carries the
-accepted coordinate and publish date independently of nullable release details. JSON
-`requestedVersion` appears for explicit selectors. `version` and `publishedAt`
-describe the resolved release. `latestVersion` and `latestVersionPublishedAt`
-describe the observed registry pointer, and `registryLatestDifference` explains
-a native choice when available. Package-only success omits unavailable release
-facts and prints the absence of a selected release. Downloads and GitHub
+One strict GraphQL `packageInfo` request provides package and release facts.
+A successful response contains a concrete `selectedVersion` for both an
+omitted selector and an explicit one. JSON `requestedVersion` appears for an
+explicit selector. `version` and `publishedAt` describe the resolved release.
+`latestVersion` and `latestVersionPublishedAt` describe the observed registry
+pointer, and `registryLatestDifference` explains a native default when available.
+Downloads and GitHub
 popularity are package-wide observations. `registryRepository` describes the
 selected artifact repository, while `repository` gives the package source
 repository. Unpinned JSON `license` carries the display label. Pinned JSON
@@ -482,22 +481,18 @@ selected bound. A pinned request uses the same exact changelog field as
 absence of notes. Verbosity also expands publisher lifecycle evidence in either
 text or JSON.
 
-Nullable GitHub, lifecycle, registry provenance, release detail, security,
-native advisory history and changelog throttles are reported alongside the
-surviving overview. The CLI prints useful output and sets exit status 1 for an
-optional throttle. MCP returns the useful result without `isError`. Typed release
-detail failures can retain an accepted coordinate and package-wide facts.
-An explicit selector that fails to resolve returns a typed error. A confirmed
-version miss reports `VERSION_NOT_FOUND` with available suggestions. When the
-server supplies package facts, JSON adds
-`details.packageOverview` and error text includes that overview. CLI uses stderr
-and exit status 1, and MCP sets `isError`. Authentication, access, client-update,
-root not-found and structural failures remain fatal.
+Nullable field throttles can accompany the surviving overview. The CLI
+prints that result and sets exit status 1 for an optional throttle. MCP returns
+the result without `isError`. Release-acquisition errors at `packageInfo` use the
+standard classified failure envelope for both default and explicit selection.
+A confirmed version miss reports `VERSION_NOT_FOUND` with available suggestions.
+CLI uses stderr and exit status 1, and MCP sets `isError`. For errors that null
+the strict root, the client retains the typed error classification.
 
 `pkg_info` shares its request builder, success payload, terminal formatter and
-error classifier with `githits pkg info`. Deploy the required `packageOverview`
-schema and compatibility behavior before releasing or adopting these clients
-on a hosted server.
+error classifier with `githits pkg info`. Qualify the required `packageInfo`
+history and changelog fields in the target environment before release or hosted
+adoption.
 
 ### `pkg_vulns` response shape
 

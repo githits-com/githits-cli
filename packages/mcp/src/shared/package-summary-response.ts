@@ -33,7 +33,6 @@ import { toPkgseerRegistryLowercase } from "@githits/core-internal";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
 import { formatCompactNumber } from "./format-number.js";
-import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
 import { terminalWidth } from "./terminal-width.js";
@@ -243,25 +242,6 @@ export function buildPackageSummarySuccessPayload(
   }
 
   return payload;
-}
-
-/** Retain package facts alongside the ordinary typed selection error. */
-export function withPackageOverviewErrorDetails(
-  mapped: MappedError,
-  overview: PackageSummary | undefined,
-  verbose: boolean | undefined,
-): MappedError {
-  return overview
-    ? {
-        ...mapped,
-        details: {
-          ...mapped.details,
-          packageOverview: buildPackageSummarySuccessPayload(overview, {
-            verbose,
-          }),
-        },
-      }
-    : mapped;
 }
 
 /** Keep the same user-facing warning shape, adding source evidence only when requested. */

@@ -72,7 +72,7 @@ function createDiagnostics(
 
 const HAPPY_BODY = {
   data: {
-    packageOverview: {
+    packageInfo: {
       package: {
         name: "express",
         registry: "NPM",
@@ -106,7 +106,8 @@ const HAPPY_BODY = {
           },
         ],
       },
-      releaseSelection: {
+      selectedVersion: {
+        requestedVersion: null,
         resolvedVersion: "4.18.2",
         publishedAt: "2023-05-28T00:00:00Z",
         recentChangelogs: [
@@ -116,8 +117,6 @@ const HAPPY_BODY = {
             body: "Bug fixes",
           },
         ],
-      },
-      selectedVersion: {
         licenseInfo: {
           displayValue: "MIT",
           releaseValue: "MIT",
@@ -180,15 +179,17 @@ describe("PackageIntelligenceServiceImpl", () => {
     async (count) => {
       const body = {
         data: {
-          packageOverview: {
+          packageInfo: {
             package: {
               registry: "PUB",
               name: "Synthetic_Pub",
               latestVersion: "1.2.3",
               downloadsLastMonth: count,
             },
-            releaseSelection: { resolvedVersion: "1.2.3" },
-            selectedVersion: {},
+            selectedVersion: {
+              requestedVersion: null,
+              resolvedVersion: "1.2.3",
+            },
           },
         },
       };
@@ -222,7 +223,7 @@ describe("PackageIntelligenceServiceImpl", () => {
   it("preserves zero values for summary metadata", async () => {
     const body = {
       data: {
-        packageOverview: {
+        packageInfo: {
           package: {
             name: "new-package",
             registry: "NPM",
@@ -230,8 +231,7 @@ describe("PackageIntelligenceServiceImpl", () => {
             versionCount: 0,
             downloadsRefreshedAt: null,
           },
-          releaseSelection: null,
-          selectedVersion: null,
+          selectedVersion: { requestedVersion: null, resolvedVersion: "0.0.1" },
           advisoryHistory: { total: 0 },
         },
       },
@@ -256,7 +256,7 @@ describe("PackageIntelligenceServiceImpl", () => {
   it("preserves null blocks (security / github absent)", async () => {
     const body = {
       data: {
-        packageOverview: {
+        packageInfo: {
           package: {
             name: "obscure",
             latestVersion: "0.0.1",
@@ -270,8 +270,7 @@ describe("PackageIntelligenceServiceImpl", () => {
             githubRepository: null,
           },
           security: null,
-          releaseSelection: null,
-          selectedVersion: null,
+          selectedVersion: { requestedVersion: null, resolvedVersion: "0.0.1" },
         },
       },
     };
@@ -297,11 +296,10 @@ describe("PackageIntelligenceServiceImpl", () => {
   it("throws MalformedPackageIntelligenceResponseError when name is null", async () => {
     const body = {
       data: {
-        packageOverview: {
+        packageInfo: {
           package: { name: null, registry: "NPM", latestVersion: "1.0.0" },
           security: null,
-          releaseSelection: null,
-          selectedVersion: null,
+          selectedVersion: { requestedVersion: null, resolvedVersion: "0.0.1" },
         },
       },
     };
@@ -320,11 +318,10 @@ describe("PackageIntelligenceServiceImpl", () => {
   it("accepts a selected release when latestVersion is null", async () => {
     const body = {
       data: {
-        packageOverview: {
+        packageInfo: {
           package: { name: "x", registry: "NPM", latestVersion: null },
           security: null,
-          releaseSelection: { resolvedVersion: "1.0.0" },
-          selectedVersion: {},
+          selectedVersion: { requestedVersion: null, resolvedVersion: "1.0.0" },
         },
       },
     };
@@ -351,10 +348,12 @@ describe("PackageIntelligenceServiceImpl", () => {
     async (_label, total) => {
       const body = {
         data: {
-          packageOverview: {
+          packageInfo: {
             package: { name: "x", registry: "NPM", latestVersion: "1.0.0" },
-            releaseSelection: null,
-            selectedVersion: null,
+            selectedVersion: {
+              requestedVersion: null,
+              resolvedVersion: "0.0.1",
+            },
             advisoryHistory: { total },
           },
         },
@@ -372,7 +371,7 @@ describe("PackageIntelligenceServiceImpl", () => {
     },
   );
 
-  it("sends a single packageOverview query with registry + name vars and conditional details", async () => {
+  it("sends a single packageInfo query with registry + name vars and conditional details", async () => {
     let capturedBody: string | undefined;
     const fetchFn = mock((_url: string, init?: RequestInit) => {
       capturedBody = init?.body as string;
@@ -389,7 +388,7 @@ describe("PackageIntelligenceServiceImpl", () => {
     expect(capturedBody).toBeDefined();
     const parsed = JSON.parse(capturedBody ?? "{}");
     expect(parsed.query).toContain(
-      "packageOverview(registry: $registry, name: $name, version: $version)",
+      "packageInfo(registry: $registry, name: $name, version: $version)",
     );
     expect(parsed.query).not.toContain("packageSummary");
     expect(parsed.query).toContain(
@@ -414,7 +413,7 @@ describe("PackageIntelligenceServiceImpl", () => {
     });
   });
 
-  it("can skip verbose packageOverview fields", async () => {
+  it("can skip verbose packageInfo fields", async () => {
     let capturedBody: string | undefined;
     const fetchFn = mock((_url: string, init?: RequestInit) => {
       capturedBody = init?.body as string;
@@ -720,7 +719,7 @@ describe("PackageIntelligenceServiceImpl", () => {
         jsonResponse({
           errors: [
             {
-              message: 'Cannot query field "packageOverview" on type "Query".',
+              message: 'Cannot query field "packageInfo" on type "Query".',
               extensions: { code: "GRAPHQL_VALIDATION_FAILED" },
             },
           ],
@@ -748,7 +747,7 @@ describe("PackageIntelligenceServiceImpl", () => {
         jsonResponse({
           errors: [
             {
-              message: 'Cannot query field "packageOverview" on type "Query".',
+              message: 'Cannot query field "packageInfo" on type "Query".',
               extensions: { code: "GRAPHQL_VALIDATION_FAILED" },
             },
           ],
@@ -768,7 +767,7 @@ describe("PackageIntelligenceServiceImpl", () => {
       service.packageSummary({ registry: "NPM", packageName: "x" }),
     ).rejects.toMatchObject({
       name: "PackageIntelligenceBackendError",
-      message: 'Cannot query field "packageOverview" on type "Query".',
+      message: 'Cannot query field "packageInfo" on type "Query".',
     });
     expect(events).toEqual([
       {
@@ -776,7 +775,7 @@ describe("PackageIntelligenceServiceImpl", () => {
         event: {
           event: "graphql-schema-mismatch",
           code: "GRAPHQL_VALIDATION_FAILED",
-          message: 'Cannot query field "packageOverview" on type "Query".',
+          message: 'Cannot query field "packageInfo" on type "Query".',
         },
       },
     ]);

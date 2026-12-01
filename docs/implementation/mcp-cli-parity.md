@@ -617,8 +617,8 @@ When a new tool lands with both MCP and CLI surfaces:
   `requestedVersion` carries the explicit selector. `version` and
   `publishedAt` identify the backend-selected release. The observed pointer
   appears as `latestVersion` and `latestVersionPublishedAt`. The shared
-  formatter explains the returned `registryLatestDifference` and shows when
-  no release was selected.
+  formatter explains the returned `registryLatestDifference`. A concrete
+  selected release is required for a successful response.
   The shared formatter also owns the release-versus-history text semantics:
   `vulnerabilities.total` is selected-release affectedness and
   `advisoryHistory.total` is package-wide non-withdrawn, deduplicated history.
@@ -630,7 +630,7 @@ When a new tool lands with both MCP and CLI surfaces:
   descriptor; unknown evidence is omitted. Dependency/vulnerability JSON retain
   their shared identity descriptor without changing their text.
 - **Native lifecycle inspection.** All modes select
-  lifecycle evidence for the selected release within the same `packageOverview`
+  lifecycle evidence for the selected release within the same `packageInfo`
   request. Backend classification and content-safety normalization remain
   authoritative. The service omits an independently failed lifecycle facet. Default text and JSON show compact warnings
   only. When there are no findings or retained warnings, lifecycle output is omitted;
@@ -670,7 +670,7 @@ When a new tool lands with both MCP and CLI surfaces:
   behavior. The target backend must expose the package overview projection
   before CLI release or hosted adoption.
 - **Temporary metadata failures retain the overview.** The exact nullable
-  `packageOverview.package.githubRepository` `RATE_LIMITED` error and nullable
+  `packageInfo.package.githubRepository` `RATE_LIMITED` error and nullable
   selected-release metadata throttles preserve independently readable package,
   download, security and changelog facts. Because provenance also carries native
   lifecycle findings, its notice explicitly says registry provenance and lifecycle
@@ -687,8 +687,8 @@ When a new tool lands with both MCP and CLI surfaces:
   MCP returns the useful result without `isError`; CLI prints
   that result and sets exit status 1, as for nullable advisory-source errors.
   Global, authentication, malformed and selected-identity failures remain whole-tool
-  errors. The accepted `releaseSelection` survives independently of failed
-  enrichment. Changelog throttles report `changelogError` alongside the usable
+  errors. A failed default or explicit acquisition is a typed root error.
+  Changelog throttles report `changelogError` alongside the usable
   overview. An unavailable exact source omits its notes.
 - **Evidence-only vulnerability field.** Both compact text surfaces use the same
   `Latest:` (or `Selected:` for an explicit or differing selection) and `Native history:` labels and do

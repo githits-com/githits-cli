@@ -15,15 +15,16 @@ interface SelectedSecurity {
 }
 interface Wire {
   data: {
-    packageOverview: {
+    packageInfo: {
       package: { registry: string; name: string };
       advisoryHistory: {
         total: number;
         recent?: Array<{ osvId: string }>;
       } | null;
       security: SelectedSecurity | null;
-      releaseSelection: { resolvedVersion: string } | null;
       selectedVersion: {
+        requestedVersion: string | null;
+        resolvedVersion: string;
         licenseInfo: {
           displayValue: string;
           kind: string;
@@ -44,7 +45,7 @@ interface Wire {
 function fixture(): Wire {
   return {
     data: {
-      packageOverview: {
+      packageInfo: {
         package: { registry: "NPM", name: "example" },
         advisoryHistory: { total: 0, recent: [] },
         security: {
@@ -55,8 +56,9 @@ function fixture(): Wire {
           affectedVulnerabilityCount: 1,
           unknownVulnerabilityCount: 0,
         },
-        releaseSelection: { resolvedVersion: "1.0.0" },
         selectedVersion: {
+          requestedVersion: null,
+          resolvedVersion: "1.0.0",
           licenseInfo: {
             displayValue: "MIT",
             kind: "PUBLISHER_DECLARATION",
@@ -102,7 +104,7 @@ function setup(body: Wire) {
 }
 describe("overview combined selected security", () => {
   it.each([false, true])(
-    "uses one packageOverview root for independent scoped facts (verbose=%s)",
+    "uses one packageInfo root for independent scoped facts (verbose=%s)",
     async (verbose) => {
       const h = setup(fixture());
       const r = await h.run(verbose);
@@ -122,7 +124,7 @@ describe("overview combined selected security", () => {
         includeVerboseFields: verbose,
       });
       const query = h.requests[0]!.query;
-      expect(query.match(/packageOverview\(/g)).toHaveLength(1);
+      expect(query.match(/packageInfo\(/g)).toHaveLength(1);
       expect(query).not.toContain("packageSummary");
       expect(r.package.registry).toBe("npm");
       for (const field of [
@@ -144,42 +146,35 @@ describe("overview combined selected security", () => {
       expect(r.package.registryRepository?.id).toBe("npm");
     },
   );
-  it.each(["no-security", "no-selection"])(
-    "preserves native history independently of %s",
-    async (mode) => {
-      const b = fixture();
-      b.data.packageOverview!.advisoryHistory = {
-        total: 2,
-        recent: [{ osvId: "historical" }],
-      };
-      if (mode === "no-security") b.data.packageOverview!.security = null;
-      else {
-        b.data.packageOverview!.releaseSelection = null;
-        b.data.packageOverview!.selectedVersion = null;
-      }
-      const r = await setup(b).run(true);
-      expect(r.security?.vulnerabilityCount).toBeUndefined();
-      expect(r.security?.hasCurrentVulnerabilities).toBeUndefined();
-      expect(r.security?.allVulnerabilityCount).toBe(2);
-      expect(r.security?.recentVulnerabilities).toEqual([
-        { osvId: "historical" },
-      ]);
-    },
-  );
+  it("preserves native history independently of a missing assessment", async () => {
+    const b = fixture();
+    b.data.packageInfo!.advisoryHistory = {
+      total: 2,
+      recent: [{ osvId: "historical" }],
+    };
+    b.data.packageInfo!.security = null;
+    const r = await setup(b).run(true);
+    expect(r.security?.vulnerabilityCount).toBeUndefined();
+    expect(r.security?.hasCurrentVulnerabilities).toBeUndefined();
+    expect(r.security?.allVulnerabilityCount).toBe(2);
+    expect(r.security?.recentVulnerabilities).toEqual([
+      { osvId: "historical" },
+    ]);
+  });
   it("keeps selected findings independently of absent native history", async () => {
     const b = fixture();
-    b.data.packageOverview!.advisoryHistory = null;
+    b.data.packageInfo!.advisoryHistory = null;
     const r = await setup(b).run();
     expect(r.security?.vulnerabilityCount).toBe(1);
     expect(r.security?.allVulnerabilityCount).toBeUndefined();
   });
   it("keeps selected findings when the native history resolver fails", async () => {
     const b = fixture();
-    b.data.packageOverview!.advisoryHistory = null;
+    b.data.packageInfo!.advisoryHistory = null;
     b.errors = [
       {
         message: "Native advisory history unavailable",
-        path: ["packageOverview", "advisoryHistory"],
+        path: ["packageInfo", "advisoryHistory"],
         extensions: { code: "UPSTREAM_ERROR" },
       },
     ];
@@ -191,13 +186,13 @@ describe("overview combined selected security", () => {
     "retains the optional native history throttle with readable sibling facts when %s is unavailable",
     async (facet) => {
       const b = fixture();
-      b.data.packageOverview!.advisoryHistory =
+      b.data.packageInfo!.advisoryHistory =
         facet === "total" ? null : { total: 2 };
       b.errors = [
         {
           message: "Raw provider details",
           path: [
-            "packageOverview",
+            "packageInfo",
             "advisoryHistory",
             ...(facet === "recent" ? ["recent"] : []),
           ],
@@ -224,7 +219,7 @@ describe("overview combined selected security", () => {
   );
   it("preserves Related-only incompleteness without promoting its positive", async () => {
     const b = fixture();
-    Object.assign(b.data.packageOverview!.security!, {
+    Object.assign(b.data.packageInfo!.security!, {
       selectedVersionAffected: false,
       affectedVulnerabilityCount: 0,
       assessmentStatus: "NON_AFFECTING",
@@ -244,8 +239,8 @@ describe("overview combined selected security", () => {
       const b = fixture();
       const path =
         facet === "security"
-          ? ["packageOverview", "security"]
-          : ["packageOverview", "selectedVersion", "registryRepository"];
+          ? ["packageInfo", "security"]
+          : ["packageInfo", "selectedVersion", "registryRepository"];
       b.errors = [
         {
           message: "private provider response",
@@ -257,9 +252,9 @@ describe("overview combined selected security", () => {
           },
         },
       ];
-      if (facet === "security") b.data.packageOverview!.security = null;
+      if (facet === "security") b.data.packageInfo!.security = null;
       if (facet === "repository")
-        b.data.packageOverview!.selectedVersion!.registryRepository = null;
+        b.data.packageInfo!.selectedVersion!.registryRepository = null;
       const r = await setup(b).run();
       expect(r.package.license).toBe("MIT");
       expect(r.security?.allVulnerabilityCount).toBe(0);
@@ -281,11 +276,11 @@ describe("overview combined selected security", () => {
   );
   it("keeps a selected-identity error fatal", async () => {
     const b = fixture();
-    b.data.packageOverview!.selectedVersion = null;
+    b.data.packageInfo = null;
     b.errors = [
       {
         message: "Release metadata is unavailable",
-        path: ["packageOverview", "releaseSelection", "resolvedVersion"],
+        path: ["packageInfo", "selectedVersion", "resolvedVersion"],
         extensions: { code: "RATE_LIMITED" },
       },
     ];
@@ -300,7 +295,7 @@ describe("overview combined selected security", () => {
       b.errors = [
         {
           message: "blocked",
-          path: ["packageOverview", "security"],
+          path: ["packageInfo", "security"],
           extensions: { code },
         },
       ];

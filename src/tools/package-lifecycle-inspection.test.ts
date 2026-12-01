@@ -290,12 +290,13 @@ const verboseCases = [
 
 interface LifecycleOverviewFixture {
   data: {
-    packageOverview: {
+    packageInfo: {
       package: { name: string; registry: string; githubRepository?: unknown };
       advisoryHistory: { total: number };
       security: Record<string, unknown> | null;
-      releaseSelection: { resolvedVersion: string } | null;
       selectedVersion: {
+        requestedVersion: string | null;
+        resolvedVersion: string;
         deprecated: boolean;
         deprecationReason: string;
         registryRepository: Record<string, unknown> | null;
@@ -309,7 +310,7 @@ interface LifecycleOverviewFixture {
 function bodyFor(testCase: (typeof cases)[number]): LifecycleOverviewFixture {
   return {
     data: {
-      packageOverview: {
+      packageInfo: {
         package: { name: testCase.name, registry: testCase.registry },
         advisoryHistory: { total: 2 },
         security: {
@@ -320,8 +321,9 @@ function bodyFor(testCase: (typeof cases)[number]): LifecycleOverviewFixture {
           affectedVulnerabilityCount: 0,
           unknownVulnerabilityCount: 0,
         },
-        releaseSelection: { resolvedVersion: testCase.version },
         selectedVersion: {
+          requestedVersion: null,
+          resolvedVersion: testCase.version,
           deprecated: testCase.legacy,
           deprecationReason: "LEGACY_DUPLICATE_DO_NOT_RENDER",
           registryRepository: {
@@ -394,7 +396,7 @@ async function cliOutput(
 
 function assertSelection(query: string): void {
   expect(query).toContain(
-    "packageOverview(registry: $registry, name: $name, version: $version)",
+    "packageInfo(registry: $registry, name: $name, version: $version)",
   );
   expect(query).toMatch(/selectedVersion\s*\{[\s\S]*lifecycle\s*\{/);
   for (const selection of [
@@ -540,25 +542,21 @@ describe("native lifecycle inspection causal path", () => {
     expect(lifecycle.split("\n").every((line) => line.length <= 38)).toBe(true);
   });
 
-  it.each(["missing", "resolver error", "no selection"])(
+  it.each(["missing", "resolver error"])(
     "%s evidence never becomes a checked negative",
     async (mode) => {
       const body = bodyFor(cases[0]!);
-      const info = body.data.packageOverview;
+      const info = body.data.packageInfo;
       if (mode === "missing") delete info.selectedVersion!.lifecycle;
       if (mode === "resolver error") {
         info.selectedVersion!.lifecycle = null;
         body.errors = [
           {
             message: "Lifecycle unavailable",
-            path: ["packageOverview", "selectedVersion", "lifecycle"],
+            path: ["packageInfo", "selectedVersion", "lifecycle"],
             extensions: { code: "UPSTREAM_ERROR" },
           },
         ];
-      }
-      if (mode === "no selection") {
-        info.releaseSelection = null;
-        info.selectedVersion = null;
       }
       const { service } = serviceFor(body);
       const result = await createPackageSummaryTool(service).handler({
@@ -570,7 +568,7 @@ describe("native lifecycle inspection causal path", () => {
         "lifecycle",
       );
       expect(JSON.parse(result.content[0]!.text!).registryRepository?.id).toBe(
-        mode === "no selection" ? undefined : "public",
+        "public",
       );
       const text = await createPackageSummaryTool(service).handler({
         target: "npm:request",
@@ -633,11 +631,11 @@ describe("native lifecycle inspection causal path", () => {
 
   it("preserves access failure from the optional lifecycle root", async () => {
     const body = bodyFor(cases[0]!);
-    body.data.packageOverview.selectedVersion!.lifecycle = null;
+    body.data.packageInfo.selectedVersion!.lifecycle = null;
     body.errors = [
       {
         message: "Forbidden",
-        path: ["packageOverview", "selectedVersion", "lifecycle"],
+        path: ["packageInfo", "selectedVersion", "lifecycle"],
         extensions: { code: "FORBIDDEN" },
       },
     ];
@@ -735,7 +733,7 @@ describe("native lifecycle inspection causal path", () => {
 
   it("keeps the GitHub archive badge without lifecycle diagnostics", async () => {
     const body = bodyFor(cases[1]!);
-    body.data.packageOverview.package.githubRepository = { archived: true };
+    body.data.packageInfo.package.githubRepository = { archived: true };
     const { service } = serviceFor(body);
     const result = await createPackageSummaryTool(service).handler({
       target: "npm:express",
@@ -971,11 +969,11 @@ it.each([false, true])(
   "retains healthy lifecycle evidence alongside a GitHub metadata throttle in json=%s",
   async (json) => {
     const body = bodyFor(cases[0]!);
-    body.data.packageOverview.package.githubRepository = null;
+    body.data.packageInfo.package.githubRepository = null;
     body.errors = [
       {
         message: "GitHub rate limit exceeded; retry after the limit resets.",
-        path: ["packageOverview", "package", "githubRepository"],
+        path: ["packageInfo", "package", "githubRepository"],
         extensions: {
           code: "RATE_LIMITED",
           retryable: true,
@@ -1025,8 +1023,8 @@ for (const combined of [false, true]) {
     `explains lifecycle unavailability in provenance throttles with combined=${combined} and json=%s`,
     async (json) => {
       const body = bodyFor(cases[0]!);
-      body.data.packageOverview.selectedVersion!.lifecycle = null;
-      if (combined) body.data.packageOverview.package.githubRepository = null;
+      body.data.packageInfo.selectedVersion!.lifecycle = null;
+      if (combined) body.data.packageInfo.package.githubRepository = null;
       const error = (path: string[]) => ({
         message: "GitHub rate limit exceeded; retry after the limit resets.",
         path,
@@ -1039,9 +1037,9 @@ for (const combined of [false, true]) {
         },
       });
       body.errors = [
-        error(["packageOverview", "selectedVersion", "lifecycle"]),
+        error(["packageInfo", "selectedVersion", "lifecycle"]),
         ...(combined
-          ? [error(["packageOverview", "package", "githubRepository"])]
+          ? [error(["packageInfo", "package", "githubRepository"])]
           : []),
       ];
       const { service, requests } = serviceFor(body);

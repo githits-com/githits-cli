@@ -9,7 +9,7 @@
  *   typed `PackageIntelligenceVersionNotFoundError` for structured
  *   VERSION_NOT_FOUND responses.
  * - GraphQL-error classification on structured responses.
- * - Zod schemas for each query's response shape (packageOverview,
+ * - Zod schemas for each query's response shape (packageInfo,
  *   packageVulnerabilities, and transitive vulnerability audits).
  * - Outer `executeWithTokenRefresh` wrapper so GraphQL-level
  *   `UNAUTHORIZED` errors — classified after the POST — continue to
@@ -1199,17 +1199,6 @@ export class PackageIntelligenceVersionNotFoundError extends Error {
   }
 }
 
-/** A failed explicit release request with readable package-wide metadata. */
-export class PackageOverviewSelectionError extends Error {
-  constructor(
-    public override readonly cause: Error,
-    public readonly overview: PackageSummary,
-  ) {
-    super(cause.message, { cause });
-    this.name = "PackageOverviewSelectionError";
-  }
-}
-
 export class MalformedPackageIntelligenceResponseError extends Error {
   constructor(message: string) {
     super(message);
@@ -1218,7 +1207,7 @@ export class MalformedPackageIntelligenceResponseError extends Error {
 }
 
 // --------------------------------------------------------------------
-// Zod schema and query for the PackageInfo-backed packageOverview
+// Zod schema and query for the strict packageInfo overview
 // --------------------------------------------------------------------
 
 const githubRepositorySchema = z
@@ -1302,7 +1291,7 @@ const registryRepositorySchema = z.object({
   url: z.string(),
 });
 
-const packageOverviewSchema = z.object({
+const packageInfoOverviewSchema = z.object({
   package: packageInfoIdentitySchema,
   advisoryHistory: z
     .object({
@@ -1312,58 +1301,53 @@ const packageOverviewSchema = z.object({
     .nullable()
     .optional(),
   security: packageInfoSecuritySchema.nullable().optional(),
-  releaseSelection: z
-    .object({
-      resolvedVersion: z.string().min(1),
-      publishedAt: z.string().nullable().optional(),
-      registryLatestDifference: registryLatestDifferenceSchema
-        .nullable()
-        .optional(),
-      recentChangelogs: z.array(changelogEntrySchema).nullable().optional(),
-    })
-    .nullable(),
-  selectedVersion: z
-    .object({
-      licenseInfo: z
-        .object({
-          displayValue: z.string().nullable().optional(),
-          releaseValue: z.string().nullable().optional(),
-          kind: z.string().optional(),
-          scope: z.string().nullable().optional(),
-          status: z.string().optional(),
-        })
-        .nullable()
-        .optional(),
-      lifecycle: packageLifecycleSchema.nullable().optional(),
-      registryRepository: registryRepositorySchema.nullable().optional(),
-      changelog: z
-        .object({
-          hasChangelog: z.boolean(),
-          entry: changelogEntryDetailSchema,
-        })
-        .nullable()
-        .optional(),
-    })
-    .nullable(),
+  selectedVersion: z.object({
+    requestedVersion: z.string().nullable(),
+    resolvedVersion: z.string().min(1),
+    publishedAt: z.string().nullable().optional(),
+    registryLatestDifference: registryLatestDifferenceSchema
+      .nullable()
+      .optional(),
+    recentChangelogs: z.array(changelogEntrySchema).nullable().optional(),
+    licenseInfo: z
+      .object({
+        displayValue: z.string().nullable().optional(),
+        releaseValue: z.string().nullable().optional(),
+        kind: z.string().optional(),
+        scope: z.string().nullable().optional(),
+        status: z.string().optional(),
+      })
+      .nullable()
+      .optional(),
+    lifecycle: packageLifecycleSchema.nullable().optional(),
+    registryRepository: registryRepositorySchema.nullable().optional(),
+    changelog: z
+      .object({
+        hasChangelog: z.boolean(),
+        entry: changelogEntryDetailSchema,
+      })
+      .nullable()
+      .optional(),
+  }),
 });
 
-const packageOverviewGraphQLResponseSchema = z.object({
+const packageInfoOverviewGraphQLResponseSchema = z.object({
   data: z
-    .object({ packageOverview: packageOverviewSchema.nullable().optional() })
+    .object({ packageInfo: packageInfoOverviewSchema.nullable().optional() })
     .nullable()
     .optional(),
   errors: z.array(graphQLErrorSchema).optional(),
 });
 
-function packageOverviewQuery(explicitSelection: boolean): string {
+function packageInfoOverviewQuery(explicitSelection: boolean): string {
   return `
-query PackageOverview(
+query PackageInfoOverview(
   $registry: Registry!
   $name: String!
   $version: String
   $includeVerboseFields: Boolean!
 ) {
-  packageOverview(registry: $registry, name: $name, version: $version) {
+  packageInfo(registry: $registry, name: $name, version: $version) {
     package {
       name registry description homepage repositoryUrl
       latestVersion
@@ -1378,8 +1362,8 @@ query PackageOverview(
         pushedAt @include(if: $includeVerboseFields)
       }
     }
-    releaseSelection {
-      resolvedVersion: version
+    selectedVersion {
+      requestedVersion resolvedVersion
       publishedAt
       registryLatestDifference { version reason }
       ${
@@ -1389,8 +1373,6 @@ query PackageOverview(
         version publishedAt body
       }`
       }
-    }
-    selectedVersion {
       licenseInfo {
         displayValue
         releaseValue ${explicitSelection ? "" : "@include(if: $includeVerboseFields)"}
@@ -3303,7 +3285,7 @@ export class PackageIntelligenceServiceImpl
       response = await postPkgseerGraphql({
         endpointUrl: this.endpointUrl,
         token,
-        query: packageOverviewQuery(params.version !== undefined),
+        query: packageInfoOverviewQuery(params.version !== undefined),
         variables: {
           registry: params.registry,
           name: params.packageName,
@@ -3327,7 +3309,7 @@ export class PackageIntelligenceServiceImpl
       throw this.createHttpError(response);
     }
 
-    const parsed = packageOverviewGraphQLResponseSchema.safeParse(
+    const parsed = packageInfoOverviewGraphQLResponseSchema.safeParse(
       response.parsedBody,
     );
     if (!parsed.success) {
@@ -3336,7 +3318,7 @@ export class PackageIntelligenceServiceImpl
       );
     }
 
-    const data = parsed.data.data?.packageOverview;
+    const data = parsed.data.data?.packageInfo;
     const errors = parsed.data.errors ?? [];
     if (data == null && errors.length) throw this.createGraphQLError(errors);
     if (!data) {
@@ -3353,7 +3335,6 @@ export class PackageIntelligenceServiceImpl
       registryRepository: [],
       lifecycle: [],
       licenseInfo: [],
-      selectedVersion: [],
       security: [],
       advisoryHistory: [],
       changelog: [],
@@ -3386,30 +3367,19 @@ export class PackageIntelligenceServiceImpl
       ]);
     }
 
-    const selection = data.releaseSelection;
-    const selected = selection ? data.selectedVersion : undefined;
-    const selectionErrors = optionalErrors.selectedVersion;
-    const selectionFailure =
-      params.version !== undefined && !selection && selectionErrors.length
-        ? this.createGraphQLError(selectionErrors)
-        : undefined;
-    if (params.version !== undefined && !selection && !selectionErrors.length) {
-      throw new MalformedPackageIntelligenceResponseError(
-        "Package info response missing the explicitly selected release.",
-      );
-    }
-
+    const selected = data.selectedVersion;
     const lifecycleFailed = optionalErrors.lifecycle.length > 0;
-    const assessment =
-      selection && !optionalErrors.security.length ? data.security : undefined;
+    const assessment = optionalErrors.security.length
+      ? undefined
+      : data.security;
     const history = data.advisoryHistory;
     const recentAdvisories = optionalErrors.advisoryHistory.length
       ? undefined
       : history?.recent;
-    const changelog = selected?.changelog;
+    const changelog = selected.changelog;
     const license = optionalErrors.licenseInfo.length
       ? undefined
-      : selected?.licenseInfo;
+      : selected.licenseInfo;
 
     const githubRepositoryError = summaryMetadataRateLimit(
       optionalErrors.githubRepository,
@@ -3436,28 +3406,19 @@ export class PackageIntelligenceServiceImpl
       [...optionalErrors.changelog, ...optionalErrors.recentChangelogs],
       `${params.version === undefined ? "Recent changelogs" : "Selected-release changelog"} temporarily unavailable (RATE_LIMITED).`,
     );
-    const releaseDetailsError = selectionFailure
-      ? undefined
-      : overviewReleaseDetailsError(
-          [...selectionErrors, ...optionalErrors.licenseInfo],
-          selectionErrors.length
-            ? selection
-              ? "Selected-release details"
-              : "Release selection"
-            : "License evidence",
-        );
-    const summary: PackageSummary = {
+    const releaseDetailsError = overviewReleaseDetailsError(
+      optionalErrors.licenseInfo,
+    );
+    return {
       package: {
         ...(stripNullProperties(data.package) as Omit<
           PackageIdentity,
           "registry"
         >),
         registry: toPkgseerRegistryLowercase(data.package.registry),
-        version: selection?.resolvedVersion,
-        isLatest: selection
-          ? selection.resolvedVersion === data.package.latestVersion
-          : undefined,
-        publishedAt: selection?.publishedAt ?? undefined,
+        version: selected.resolvedVersion,
+        isLatest: selected.resolvedVersion === data.package.latestVersion,
+        publishedAt: selected.publishedAt ?? undefined,
         license: license?.displayValue ?? undefined,
         licenseInfo: license
           ? {
@@ -3469,17 +3430,17 @@ export class PackageIntelligenceServiceImpl
             }
           : undefined,
         registryLatestDifference:
-          selection?.registryLatestDifference ?? undefined,
+          selected.registryLatestDifference ?? undefined,
         registryRepository: optionalErrors.registryRepository.length
           ? undefined
-          : (selected?.registryRepository ?? undefined),
+          : (selected.registryRepository ?? undefined),
         ...(githubRepositoryError ? { githubRepositoryError } : {}),
         ...(registryRepositoryError ? { registryRepositoryError } : {}),
       },
-      requestedVersion: params.version,
+      requestedVersion: selected.requestedVersion ?? undefined,
       lifecycle: lifecycleFailed
         ? undefined
-        : (selected?.lifecycle ?? undefined),
+        : (selected.lifecycle ?? undefined),
       security:
         assessment || history
           ? {
@@ -3510,7 +3471,7 @@ export class PackageIntelligenceServiceImpl
           : undefined,
       latestChangelogs: optionalErrors.recentChangelogs.length
         ? undefined
-        : selection?.recentChangelogs?.map((entry) => ({
+        : selected.recentChangelogs?.map((entry) => ({
             version: entry.version ?? undefined,
             publishedAt: entry.publishedAt ?? undefined,
             body: entry.body ?? undefined,
@@ -3518,22 +3479,18 @@ export class PackageIntelligenceServiceImpl
       ...(securityError ? { securityError } : {}),
       ...(advisoryHistoryError ? { advisoryHistoryError } : {}),
       ...(releaseDetailsError ? { releaseDetailsError } : {}),
-      selectedChangelog:
-        selection && changelog
-          ? {
-              hasChangelog: changelog.hasChangelog,
-              entry: {
-                version: selection.resolvedVersion,
-                publishedAt: changelog.entry.publishedAt ?? undefined,
-                body: changelog.entry.body ?? undefined,
-              },
-            }
-          : undefined,
+      selectedChangelog: changelog
+        ? {
+            hasChangelog: changelog.hasChangelog,
+            entry: {
+              version: selected.resolvedVersion,
+              publishedAt: changelog.entry.publishedAt ?? undefined,
+              body: changelog.entry.body ?? undefined,
+            },
+          }
+        : undefined,
       ...(changelogError ? { changelogError } : {}),
     };
-    if (selectionFailure)
-      throw new PackageOverviewSelectionError(selectionFailure, summary);
-    return summary;
   }
 
   private createHttpError(response: PkgseerGraphqlResponse): Error {
@@ -5216,7 +5173,6 @@ type OverviewOptionalFacet =
   | "registryRepository"
   | "lifecycle"
   | "licenseInfo"
-  | "selectedVersion"
   | "security"
   | "advisoryHistory"
   | "changelog"
@@ -5224,11 +5180,11 @@ type OverviewOptionalFacet =
 
 /** Isolate nullable evidence from package facts and the accepted selection. */
 function overviewOptionalFacet(
-  data: z.infer<typeof packageOverviewSchema>,
+  data: z.infer<typeof packageInfoOverviewSchema>,
   error: PackageIntelligenceGraphQLResponseError,
 ): OverviewOptionalFacet | undefined {
   const [root, subject, facet] = error.path ?? [];
-  if (root !== "packageOverview") return undefined;
+  if (root !== "packageInfo") return undefined;
   if (subject === "security") return "security";
   if (
     subject === "advisoryHistory" &&
@@ -5243,21 +5199,19 @@ function overviewOptionalFacet(
     data.package.githubRepository === null
   )
     return "githubRepository";
-  if (
-    subject === "releaseSelection" &&
-    facet === "recentChangelogs" &&
-    data.releaseSelection?.recentChangelogs === null
-  )
-    return facet;
   if (subject === "selectedVersion") {
-    if (data.selectedVersion === null) return subject;
+    if (
+      facet === "recentChangelogs" &&
+      data.selectedVersion.recentChangelogs === null
+    )
+      return facet;
     if (
       facet === "lifecycle" ||
       facet === "registryRepository" ||
       facet === "licenseInfo"
     )
       return facet;
-    if (facet === "changelog" && data.selectedVersion?.changelog == null)
+    if (facet === "changelog" && data.selectedVersion.changelog === null)
       return facet;
   }
   return undefined;
@@ -5289,18 +5243,17 @@ function summaryMetadataRateLimit(
 /** Keep typed availability facts without relaying raw provider messages. */
 function overviewReleaseDetailsError(
   errors: PackageIntelligenceGraphQLResponseError[],
-  label: string,
 ): PackageSummaryReleaseDetailsError | undefined {
   if (!errors.length) return undefined;
   const rateLimit = summaryMetadataRateLimit(
     errors,
-    `${label} temporarily unavailable (RATE_LIMITED).`,
+    "License evidence temporarily unavailable (RATE_LIMITED).",
   );
   if (rateLimit) return rateLimit;
   const extensions = getPrimaryExtensions(errors);
   return {
     code: "BACKEND_ERROR",
-    message: `${label} unavailable.`,
+    message: "License evidence unavailable.",
     retryable: extensions?.retryable === true,
     ...(typeof extensions?.code === "string"
       ? { graphqlCode: extensions.code }

@@ -494,67 +494,52 @@ describe("package_summary parity", () => {
   });
 
   it.each([
-    "catalog selection",
-    "package only",
-    "explicit miss",
-    "unresolved pin",
-  ] as const)(
-    "preserves package facts for a %s from the overview API",
-    async (state) => {
-      const missing = state === "explicit miss";
-      const selected = state === "catalog selection";
-      const failed = missing || state === "unresolved pin";
+    {
+      target: "npm:example",
+      message: "There is no current release.",
+      extensions: { code: "NO_CURRENT_RELEASE", retryable: false },
+      expected: {
+        code: "BACKEND_ERROR",
+        retryable: false,
+        details: { graphqlCode: "NO_CURRENT_RELEASE" },
+      },
+    },
+    {
+      target: "npm:example@99.0.0",
+      message: "The requested release was not published.",
+      extensions: {
+        code: "VERSION_NOT_FOUND",
+        package: "npm:example",
+        requested_version: "99.0.0",
+        latest_version: "2.0.0",
+        available_package_versions: ["2.0.0", "1.0.0"],
+      },
+      expected: {
+        code: "VERSION_NOT_FOUND",
+        retryable: false,
+        details: {
+          requestedVersion: "99.0.0",
+          availablePackageVersions: ["2.0.0", "1.0.0"],
+        },
+      },
+    },
+    {
+      target: "npm:example@1.0.0",
+      message: "Release selection temporarily unavailable.",
+      extensions: { code: "UPSTREAM_ERROR", retryable: true },
+      expected: {
+        code: "BACKEND_ERROR",
+        retryable: true,
+        details: { graphqlCode: "UPSTREAM_ERROR" },
+      },
+    },
+  ])(
+    "returns a typed root failure on both surfaces for $target",
+    async ({ target, message, extensions, expected }) => {
       const fetchFn = mock(async () =>
         Response.json({
-          data: {
-            packageOverview: {
-              package: {
-                name: "example",
-                registry: "NPM",
-                latestVersion: "2.0.0",
-                downloadsLastMonth: 1000,
-              },
-              releaseSelection: selected
-                ? {
-                    resolvedVersion: "1.0.0",
-                    publishedAt: "2025-01-02T00:00:00Z",
-                    recentChangelogs: [
-                      { version: "1.0.0", body: "Legacy release notes" },
-                    ],
-                    registryLatestDifference: {
-                      version: "2.0.0",
-                      reason: "DEPRECATED",
-                    },
-                  }
-                : null,
-              selectedVersion: null,
-              security: null,
-              advisoryHistory: { total: 2 },
-            },
-          },
-          ...(selected || failed
-            ? {
-                errors: [
-                  {
-                    message: missing
-                      ? "The requested release was not published."
-                      : selected
-                        ? "Raw provider details"
-                        : "Release selection temporarily unavailable.",
-                    path: ["packageOverview", "selectedVersion"],
-                    extensions: missing
-                      ? {
-                          code: "VERSION_NOT_FOUND",
-                          package: "npm:example",
-                          requested_version: "99.0.0",
-                          latest_version: "2.0.0",
-                          available_package_versions: ["2.0.0", "1.0.0"],
-                        }
-                      : { code: "UPSTREAM_ERROR", retryable: true },
-                  },
-                ],
-              }
-            : {}),
+          data: { packageInfo: null },
+          errors: [{ message, path: ["packageInfo"], extensions }],
         }),
       );
       const service = new PackageIntelligenceServiceImpl(
@@ -562,7 +547,6 @@ describe("package_summary parity", () => {
         createMockTokenProvider(),
         fetchFn as unknown as typeof fetch,
       );
-      const target = failed ? "npm:example@99.0.0" : "npm:example";
       const cli = await cliJson(
         target,
         cliDeps({ packageIntelligenceService: service }),
@@ -572,71 +556,20 @@ describe("package_summary parity", () => {
       });
       const mcp = await tool.handler({ target, format: "json" }, {});
       const json = JSON.parse(mcp.content[0]?.text ?? "");
-      const facts = failed ? json.details.packageOverview : json;
-
-      expect(Boolean(mcp.isError)).toBe(failed);
-      expect(facts).toMatchObject({
-        registry: "npm",
-        name: "example",
-        latestVersion: "2.0.0",
-        downloads: { lastMonth: 1000 },
-        advisoryHistory: { total: 2 },
-      });
-      expect(facts).not.toHaveProperty("vulnerabilities");
-      expect(facts).not.toHaveProperty("license");
-      if (missing) {
-        for (const failure of [cli, json])
-          expect(failure).toMatchObject({
-            code: "VERSION_NOT_FOUND",
-            retryable: false,
-            details: {
-              requestedVersion: "99.0.0",
-              availablePackageVersions: ["2.0.0", "1.0.0"],
-              packageOverview: facts,
-            },
-          });
-        expect(facts).not.toHaveProperty("version");
-      } else if (failed) {
-        expect(cli).toEqual(json);
-        expect(json).toMatchObject({
-          code: "BACKEND_ERROR",
-          retryable: true,
-          details: { graphqlCode: "UPSTREAM_ERROR", packageOverview: facts },
-        });
-        expect(facts).not.toHaveProperty("version");
-      } else {
-        expect(cli).toEqual(json);
-        if (selected) {
-          expect(facts).toMatchObject({
-            version: "1.0.0",
-            recentChanges: [
-              { version: "1.0.0", summary: "Legacy release notes" },
-            ],
-            publishedAt: "2025-01-02",
-            registryLatestDifference: {
-              version: "2.0.0",
-              reason: "DEPRECATED",
-            },
-            releaseDetailsError: {
-              code: "BACKEND_ERROR",
-              graphqlCode: "UPSTREAM_ERROR",
-            },
-          });
-          expect(JSON.stringify(facts)).not.toContain("Raw provider details");
-        } else expect(facts).not.toHaveProperty("version");
+      expect(mcp.isError).toBe(true);
+      for (const failure of [cli, json]) {
+        expect(failure).toMatchObject(expected);
+        expect(failure).not.toHaveProperty("version");
+        expect(failure).not.toHaveProperty("details.packageOverview");
       }
-
       const mcpText = await tool.handler({ target }, {});
+      expect(mcpText.isError).toBe(true);
       expect(mcpText.content[0]?.text).toContain(
-        selected ? "example @ 1.0.0" : "example (no selected version)",
+        extensions.code === "VERSION_NOT_FOUND"
+          ? "Did you mean 2.0.0, 1.0.0?"
+          : message,
       );
-      expect(mcpText.content[0]?.text).toContain(
-        "Native history: 2 known advisories across all versions",
-      );
-      if (missing)
-        expect(mcpText.content[0]?.text).toContain(
-          "Did you mean 2.0.0, 1.0.0?",
-        );
+      expect(fetchFn).toHaveBeenCalledTimes(3);
     },
   );
 

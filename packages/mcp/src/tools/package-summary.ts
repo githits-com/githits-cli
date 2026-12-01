@@ -1,8 +1,5 @@
 import type { PackageIntelligenceService } from "@githits/core-internal";
-import {
-  PackageOverviewSelectionError,
-  PKGSEER_REGISTRY_LIST,
-} from "@githits/core-internal";
+import { PKGSEER_REGISTRY_LIST } from "@githits/core-internal";
 import { z } from "zod";
 import { mapPackageIntelligenceError } from "../shared/package-intelligence-error-map.js";
 import { parsePackageSpec } from "../shared/package-spec.js";
@@ -10,13 +7,11 @@ import { buildPackageSummaryParams } from "../shared/package-summary-request.js"
 import {
   buildPackageSummarySuccessPayload,
   formatPackageSummaryTerminal,
-  withPackageOverviewErrorDetails,
 } from "../shared/package-summary-response.js";
 import { serviceRequestArgs } from "../shared/service-request-args.js";
 import { PKG_INFO_GUARDRAIL } from "./guardrails.js";
 import { mcpMappedErrorResult, throwIfCallerCancellation } from "./shared.js";
 import {
-  errorResult,
   OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
   type ToolDefinition,
   textResult,
@@ -105,31 +100,9 @@ export function createPackageSummaryTool(
       } catch (error) {
         throwIfCallerCancellation(error, context?.signal);
         const mapped = mapPackageIntelligenceError(error);
-        const overview =
-          error instanceof PackageOverviewSelectionError
-            ? error.overview
-            : undefined;
-        const result = mcpMappedErrorResult(
-          args.format === "json"
-            ? withPackageOverviewErrorDetails(mapped, overview, args.verbose)
-            : mapped,
-          context,
-          args.format,
-          {
-            recovery: { syntax: "mcp", tool: "pkg_info", args },
-          },
-        );
-        return overview && isTextFormat(args.format)
-          ? errorResult(
-              `${result.content[0]?.text ?? ""}\n\n${formatPackageSummaryTerminal(
-                overview,
-                {
-                  verbose: args.verbose,
-                  useColors: false,
-                },
-              ).trimEnd()}`,
-            )
-          : result;
+        return mcpMappedErrorResult(mapped, context, args.format, {
+          recovery: { syntax: "mcp", tool: "pkg_info", args },
+        });
       }
     },
   };

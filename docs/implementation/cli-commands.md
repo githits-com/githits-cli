@@ -634,8 +634,7 @@ a skipped registry latest. `cargo:` is an alias for `crates:`. See
 Compact output covers the selected release's publication date, license evidence,
 lifecycle and vulnerability assessment, and package-wide description, adoption,
 repository popularity and native advisory history. A historical selection
-shows the observed registry latest separately. Package-only output indicates
-that there is no selected release. When relevant, `Selected:` labels assessed
+shows the observed registry latest separately. When relevant, `Selected:` labels assessed
 release risk and `Native history:` labels the package-wide advisory count.
 The full package-wide advisory report is available through
 `githits pkg vulns <registry>:<name> --scope all`.
@@ -655,12 +654,10 @@ carries attribution and the release-qualified value when available.
 `vulnerabilities.recent` retains its native history alias. Explicit selections
 use `affectsSelectedVersion`. With JSON, `--verbose` adds full publisher
 lifecycle explanations and source evidence. Errors use `{error, code, retryable,
-details?}` on stderr. A confirmed version miss is `VERSION_NOT_FOUND` and
-retains available version suggestions and any available package-only overview
-under `details.packageOverview`. The CLI exits 1 when an explicit selector
-fails to resolve. A resolved release can still
-retain its identity and publication date when enrichment fails. Nullable
-metadata throttles retain the overview on stdout with exit status 1.
+details?}` on stderr. The CLI exits 1 when either a default or an explicit
+release cannot be acquired. A confirmed version miss is `VERSION_NOT_FOUND`
+and retains available version suggestions. Nullable metadata throttles retain
+the selected-release overview on stdout with exit status 1.
 
 **Troubleshooting.** `GITHITS_DEBUG=pkg-intel` emits PII-safe classified-error diagnostics (area, event, code, error class, detail keys). Use `GITHITS_DEBUG=*` to enable all non-sensitive package/source diagnostics.
 

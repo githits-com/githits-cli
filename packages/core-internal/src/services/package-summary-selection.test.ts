@@ -11,7 +11,6 @@ import {
 describe("package summary release selection", () => {
   it.each([
     ["NPM", "path-is-absolute", "1.0.1", "2.0.0", "DEPRECATED"],
-    ["NUGET", "preview", null, "1.27.0-preview.1", "PRERELEASE_EXCLUDED"],
     [
       "NUGET",
       "preview",
@@ -39,7 +38,7 @@ describe("package summary release selection", () => {
           requests.push(JSON.parse(String(init?.body)));
           return Response.json({
             data: {
-              packageOverview: {
+              packageInfo: {
                 package: {
                   name,
                   registry,
@@ -51,23 +50,18 @@ describe("package summary release selection", () => {
                     : {}),
                 },
                 advisoryHistory: { total: 2 },
-                releaseSelection: version
-                  ? {
-                      resolvedVersion: version,
-                      publishedAt: "2024-01-02T00:00:00Z",
-                      registryLatestDifference: difference,
-                    }
-                  : null,
-                selectedVersion: version
-                  ? {
-                      lifecycle: createMockPackageLifecycle(),
-                      registryRepository: {
-                        id: "registry",
-                        name: "Registry",
-                        url: "https://example.test",
-                      },
-                    }
-                  : null,
+                selectedVersion: {
+                  requestedVersion: null,
+                  resolvedVersion: version,
+                  publishedAt: "2024-01-02T00:00:00Z",
+                  registryLatestDifference: difference,
+                  lifecycle: createMockPackageLifecycle(),
+                  registryRepository: {
+                    id: "registry",
+                    name: "Registry",
+                    url: "https://example.test",
+                  },
+                },
               },
             },
           });
@@ -77,17 +71,13 @@ describe("package summary release selection", () => {
           createMockTokenProvider(),
           fetchFn,
         ).packageSummary({ registry, packageName: name, includeVerboseFields });
-        expect(summary.package.version).toBe(version ?? undefined);
+        expect(summary.package.version).toBe(version);
         expect(summary.package.latestVersion).toBe(latestVersion ?? undefined);
-        expect(summary.package.publishedAt).toBe(
-          version ? "2024-01-02T00:00:00Z" : undefined,
-        );
+        expect(summary.package.publishedAt).toBe("2024-01-02T00:00:00Z");
         expect(summary.package.registryLatestDifference).toEqual(
-          version ? (difference ?? undefined) : undefined,
+          difference ?? undefined,
         );
-        expect(summary.package.registryRepository?.id).toBe(
-          version ? "registry" : undefined,
-        );
+        expect(summary.package.registryRepository?.id).toBe("registry");
         expect(summary.security?.allVulnerabilityCount).toBe(2);
         expect(summary.requestedVersion).toBeUndefined();
         expect(requests).toHaveLength(1);
@@ -101,7 +91,7 @@ describe("package summary release selection", () => {
           request.query.split("package {")[1]?.split("githubRepository")[0] ??
           "";
         expect(request.query).toMatch(
-          /releaseSelection\s*\{\s*resolvedVersion:\s+version\s+publishedAt/,
+          /selectedVersion\s*\{\s*requestedVersion\s+resolvedVersion\s+publishedAt/,
         );
         expect(request.query).toContain(
           "registryLatestDifference { version reason }",
@@ -134,11 +124,12 @@ describe("package summary release selection", () => {
           requests.push(JSON.parse(String(init?.body)));
           return Response.json({
             data: {
-              packageOverview: {
+              packageInfo: {
                 package: { name, registry: "NPM", latestVersion: "99.0.0" },
                 advisoryHistory: { total: 5 },
-                releaseSelection: { resolvedVersion },
                 selectedVersion: {
+                  requestedVersion: version,
+                  resolvedVersion,
                   ...(includeVerboseFields
                     ? {
                         changelog: {
@@ -206,11 +197,11 @@ describe("package summary release selection", () => {
   it("decodes a root version miss with suggestions", async () => {
     const fetchFn = mock(async () =>
       Response.json({
-        data: { packageOverview: null },
+        data: { packageInfo: null },
         errors: [
           {
             message: "The registry does not publish that release.",
-            path: ["packageOverview"],
+            path: ["packageInfo"],
             extensions: {
               code: "VERSION_NOT_FOUND",
               package: "npm:express",
