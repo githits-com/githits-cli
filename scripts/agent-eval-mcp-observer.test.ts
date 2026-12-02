@@ -65,31 +65,54 @@ describe("agent eval MCP protocol observation", () => {
     ]);
   });
 
-  it("forwards output and closes a stuck MCP child when the agent disconnects", async () => {
-    const root = await mkdtemp(join(tmpdir(), "githits-eval-observer-"));
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "run",
-        fileURLToPath(new URL("./agent-eval-mcp-observer.ts", import.meta.url)),
-        join(root, "protocol.jsonl"),
-        process.execPath,
-        "-e",
-        'console.log("fixture-ready"); setInterval(() => {}, 1_000);',
-      ],
-      { stdin: "pipe", stdout: "pipe", stderr: "ignore" },
-    );
-    const reader = child.stdout.getReader();
-    try {
-      expect(new TextDecoder().decode((await reader.read()).value)).toBe(
-        "fixture-ready\n",
+  it.each([{ closeReplyPipe: false }, { closeReplyPipe: true }])(
+    "closes a stuck MCP child after disconnect %j",
+    async ({ closeReplyPipe }) => {
+      const root = await mkdtemp(join(tmpdir(), "githits-eval-observer-"));
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          "run",
+          fileURLToPath(
+            new URL("./agent-eval-mcp-observer.ts", import.meta.url),
+          ),
+          join(root, "protocol.jsonl"),
+          process.execPath,
+          "-e",
+          [
+            'process.on("SIGTERM", () => {});',
+            'process.stdin.once("end", () => console.log("fixture-late"));',
+            "process.stdin.resume();",
+            'console.log("fixture-ready:" + process.pid);',
+            "setInterval(() => {}, 1_000);",
+          ].join(" "),
+        ],
+        { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
       );
-      await child.stdin.end();
-      expect(await child.exited).toBe(1);
-    } finally {
-      reader.releaseLock();
-      child.kill();
-      await rm(root, { force: true, recursive: true });
-    }
-  });
+      const reader = child.stdout.getReader();
+      let fixturePid: number | undefined;
+      try {
+        const ready = new TextDecoder().decode((await reader.read()).value);
+        expect(ready).toMatch(/^fixture-ready:\d+\n$/);
+        fixturePid = Number(ready.split(":")[1]);
+        if (closeReplyPipe) await reader.cancel();
+        await child.stdin.end();
+        expect(await child.exited).toBe(1);
+        expect(await new Response(child.stderr).text()).toBe("");
+        const pid = fixturePid;
+        expect(() => process.kill(pid, 0)).toThrow();
+      } finally {
+        reader.releaseLock();
+        child.kill();
+        if (fixturePid) {
+          try {
+            process.kill(fixturePid, "SIGKILL");
+          } catch {
+            // The expected outcome is that the observer has already stopped it.
+          }
+        }
+        await rm(root, { force: true, recursive: true });
+      }
+    },
+  );
 });

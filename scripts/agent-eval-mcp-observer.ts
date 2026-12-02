@@ -129,6 +129,13 @@ if (import.meta.main) {
     }, PROCESS_KILL_GRACE_MS);
   };
   process.stdin.once("end", () => stop());
+  process.stdout.on("error", () => {
+    // The peer can close its reply pipe before an in-flight tool responds.
+    // Keep draining the child while its process group shuts down.
+    child.stdout.unpipe(process.stdout);
+    child.stdout.resume();
+    stop("SIGTERM");
+  });
   process.stdin.pipe(child.stdin);
   child.stdout.pipe(process.stdout, { end: false });
 
