@@ -1,7 +1,10 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { PassThrough } from "node:stream";
 import {
   type AgenticAskService,
   AuthenticationError,
@@ -11,6 +14,7 @@ import {
   createMcpServer,
   getMcpToolDescriptors,
   type McpToolExecutionHook,
+  RelayReceiver,
   registerMcpTools,
 } from "@githits/mcp";
 import {
@@ -18,12 +22,8 @@ import {
   type LocalMcpToolServices,
   type ToolResult,
 } from "@githits/mcp/internal";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type {
-  ServerNotification,
-  ServerRequest,
-} from "@modelcontextprotocol/sdk/types.js";
+import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { Command } from "commander";
 import history from "../services/fixtures/mcp-skill-history.json";
 import {
@@ -130,7 +130,7 @@ const TEST_MCP_SERVER_METADATA = { name: "githits-test", version: "0.0.0" };
 interface TestRegisteredTool {
   handler: (
     args: unknown,
-    extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+    extra: ServerContext | undefined,
   ) => Promise<ToolResult>;
 }
 
@@ -202,10 +202,7 @@ describe("createMcpServer", () => {
 
     const result = await registeredTool(server, "quick_start").handler(
       {},
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
     expect(result.content[0]?.text).not.toContain("External-content posture");
     expect(
@@ -229,10 +226,7 @@ describe("createMcpServer", () => {
     );
     registerMcpTools(server, { services: provider });
 
-    const extra = { requestId: 1 } as unknown as RequestHandlerExtra<
-      ServerRequest,
-      ServerNotification
-    >;
+    const extra = { requestId: 1 } as unknown as ServerContext;
     const result = await registeredTool(server, "get_example").handler(
       { query: "hello" },
       extra,
@@ -264,15 +258,16 @@ describe("createMcpServer", () => {
 
     const result = await registeredTool(server, "get_example").handler(
       { query: "hello" },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
 
     expect(result.content[0]?.text).toBe("hooked result");
     expect(traceTool).toHaveBeenCalledTimes(1);
-    expect(traceTool).toHaveBeenCalledWith("get_example", expect.any(Function));
+    expect(traceTool).toHaveBeenCalledWith(
+      "get_example",
+      expect.any(Function),
+      undefined,
+    );
     expect(events).toEqual(["start:get_example", "end:get_example"]);
   });
 
@@ -298,10 +293,7 @@ describe("createMcpServer", () => {
         target_version: "4.18.2",
         format: "json",
       },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
 
     expect(result.isError).toBeUndefined();
@@ -327,10 +319,7 @@ describe("createMcpServer", () => {
 
     await registeredTool(server, "get_example").handler(
       { query: "python", format: "json" },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
 
     expect(provider).toHaveBeenCalledWith({ extra: undefined });
@@ -346,10 +335,7 @@ describe("createMcpServer", () => {
 
     const result = await registeredTool(server, "get_example").handler(
       { query: "python", format: "json" },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
 
     expect(result.isError).toBe(true);
@@ -368,10 +354,7 @@ describe("createMcpServer", () => {
 
     const result = await registeredTool(server, "get_example").handler(
       { query: "python", format: "json" },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
 
     expect(result.isError).toBe(true);
@@ -462,55 +445,193 @@ describe("createMcpServer", () => {
   });
 });
 
-describe("startMcpServer", () => {
-  it("starts successfully with service-only dependencies", async () => {
-    const services = createTestServices();
+describe("startMcpServer over stdio", () => {
+  const modern = "2026-07-28";
+  it.each([
+    "2024-10-07",
+    "2024-11-05",
+    "2025-03-26",
+    "2025-06-18",
+    "2025-11-25",
+    modern,
+  ])("lists and calls tools with %s", async (protocol) => {
+    const input = new PassThrough();
+    const outputStream = new PassThrough();
+    const output = createInterface({ input: outputStream });
+    const search = mock(async () => {
+      throw new TermsAcceptanceRequiredError();
+    });
+    const traceTool: McpToolExecutionHook = mock(async (_name, run) => run());
+    const clientInfo = { name: "test-client", version: "1.0.0" };
+    const callClientInfo = { name: "request-client", version: "1.0.1" };
+    let id = 0;
+    async function call(
+      method: string,
+      params: Record<string, unknown> = {},
+    ): Promise<{
+      protocolVersion: string;
+      capabilities: Record<string, unknown>;
+      tools: { name: string }[];
+      content: { text: string }[];
+    }> {
+      const requestId = ++id;
+      const reply = once(output, "line");
+      input.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: requestId,
+          method,
+          params: {
+            ...params,
+            ...(protocol === modern
+              ? {
+                  _meta: {
+                    "io.modelcontextprotocol/protocolVersion": modern,
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                    "io.modelcontextprotocol/clientInfo":
+                      method === "tools/call" ? callClientInfo : clientInfo,
+                  },
+                }
+              : {}),
+          },
+        })}\n`,
+      );
+      const [line] = await reply;
+      const response = JSON.parse(line);
+      expect(response.id).toBe(requestId);
+      expect(response.error).toBeUndefined();
+      return response.result;
+    }
 
-    // Server should start and connect transport without throwing.
-    // Auth errors are deferred to individual tool calls.
-    await expect(startMcpServer(services)).resolves.toBeUndefined();
-  });
-
-  it("exposes the created server to callers for clientInfo telemetry wiring", async () => {
-    const services = createTestServices();
-    const onServerCreated = mock((_server: unknown) => undefined);
-
-    await startMcpServer(services, { onServerCreated });
-
-    expect(onServerCreated).toHaveBeenCalledTimes(1);
-    expect(onServerCreated.mock.calls[0]?.[0]).toBeDefined();
-  });
-
-  it("supplies the byte-compatible local terms remediation", async () => {
-    const search = mock(() =>
-      Promise.reject(new TermsAcceptanceRequiredError()),
-    );
-    let server: McpServer | undefined;
     await startMcpServer(
       createTestServices({
         githitsService: createMockGitHitsService({ search }),
       }),
-      { onServerCreated: (created) => (server = created) },
-    );
-
-    const result = await registeredTool(server!, "get_example").handler(
-      { query: "python", format: "json" },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
-    );
-    expect(JSON.parse(result.content[0]?.text ?? "{}")).toEqual({
-      error:
-        "Terms acceptance required. Run `githits settings terms accept`, then retry.",
-      code: "TERMS_ACCEPTANCE_REQUIRED",
-      retryable: false,
-      details: {
-        action: "githits settings terms accept",
-        termsUrl: "https://githits.com/legal/terms-of-service/",
-        acceptanceUrl: "https://app.githits.com/settings/privacy",
+      {
+        transport: new StdioServerTransport(input, outputStream),
+        traceTool,
       },
+    );
+    try {
+      if (protocol === modern) {
+        const discover = await call("server/discover");
+        expect(discover.capabilities).toHaveProperty("tools");
+        expect(discover.capabilities).not.toHaveProperty("extensions");
+      } else {
+        const initialized = await call("initialize", {
+          protocolVersion: protocol,
+          capabilities: {},
+          clientInfo,
+        });
+        expect(initialized.protocolVersion).toBe(protocol);
+        input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+      }
+
+      const catalog = await call("tools/list");
+      expect(catalog.tools.map(({ name }) => name)).toEqual([
+        ...EXPECTED_TOOL_NAMES,
+      ]);
+      const result = await call("tools/call", {
+        name: "get_example",
+        arguments: { query: "python", format: "json" },
+      });
+      expect(JSON.parse(result.content[0]?.text ?? "{}")).toEqual({
+        error:
+          "Terms acceptance required. Run `githits settings terms accept`, then retry.",
+        code: "TERMS_ACCEPTANCE_REQUIRED",
+        retryable: false,
+        details: {
+          action: "githits settings terms accept",
+          termsUrl: "https://githits.com/legal/terms-of-service/",
+          acceptanceUrl: "https://app.githits.com/settings/privacy",
+        },
+      });
+      expect(search).toHaveBeenCalledTimes(1);
+      expect(traceTool).toHaveBeenCalledWith(
+        "get_example",
+        expect.any(Function),
+        protocol === modern ? callClientInfo : clientInfo,
+      );
+    } finally {
+      input.end();
+      output.close();
+    }
+  });
+
+  it("sends modern progress and forwards cancellation to the service", async () => {
+    const input = new PassThrough();
+    const outputStream = new PassThrough();
+    const output = createInterface({ input: outputStream });
+    const entered = Promise.withResolvers<AbortSignal>();
+    const finished = Promise.withResolvers<void>();
+    const progress = new RelayReceiver({
+      apiUrl: "https://fixture.invalid",
+      auth: { kind: "caller", getToken: async () => undefined },
     });
+    spyOn(progress, "begin").mockResolvedValue({
+      headers: {},
+      rejected: () => {},
+      end: () => finished.resolve(),
+    });
+    const closeProgress = spyOn(progress, "close");
+    const services = createTestServices({
+      githitsService: createMockGitHitsService({
+        search: async (_query, options) => {
+          const signal = options?.signal;
+          if (!signal) throw new Error("Missing request signal.");
+          return new Promise((resolve) => {
+            signal.addEventListener("abort", () => resolve("cancelled"), {
+              once: true,
+            });
+            entered.resolve(signal);
+          });
+        },
+      }),
+    });
+    const meta = {
+      "io.modelcontextprotocol/protocolVersion": modern,
+      "io.modelcontextprotocol/clientCapabilities": {},
+    };
+    const send = (method: string, params: object, id?: number): void => {
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`,
+      );
+    };
+    await startMcpServer(services, {
+      transport: new StdioServerTransport(input, outputStream),
+      progress,
+    });
+    try {
+      const discovery = once(output, "line");
+      send("server/discover", { _meta: meta }, 1);
+      expect(
+        JSON.parse((await discovery)[0]).result.capabilities.tools,
+      ).toBeDefined();
+      const notification = once(output, "line");
+      send(
+        "tools/call",
+        {
+          name: "get_example",
+          arguments: { query: "python" },
+          _meta: { ...meta, progressToken: 0 },
+        },
+        2,
+      );
+      const event = JSON.parse((await notification)[0]);
+      expect(event.method).toBe("notifications/progress");
+      expect(event.params.progressToken).toBe(0);
+
+      const signal = await entered.promise;
+      send("notifications/cancelled", { requestId: 2, _meta: meta });
+      await finished.promise;
+      expect(signal.aborted).toBe(true);
+    } finally {
+      const eof = once(input, "end");
+      input.end();
+      await eof;
+      output.close();
+    }
+    expect(closeProgress).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -993,7 +1114,7 @@ describe("createMcpCommandStartup", () => {
           experimentalPolicy: {
             tools: options?.experimentalTools === true,
           },
-          onServerCreated: () => {},
+          traceTool: (_tool, run) => run(),
         };
       },
       startServer: async () => {},

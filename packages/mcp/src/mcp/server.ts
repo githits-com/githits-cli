@@ -1,9 +1,9 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type {
-  ServerNotification,
-  ServerRequest,
-} from "@modelcontextprotocol/sdk/types.js";
+import {
+  CLIENT_INFO_META_KEY,
+  McpServer,
+  type ServerContext,
+} from "@modelcontextprotocol/server";
+import { z } from "zod";
 import {
   beginAnimatedProgress,
   type McpProgressAnimationOptions,
@@ -66,10 +66,11 @@ export type McpToolServicesProviderFor<
 export type McpToolServicesProvider<TExtra = unknown> =
   McpToolServicesProviderFor<McpToolServices, TExtra>;
 
-/** Wraps one public MCP tool call without receiving arguments or auth data. */
+/** Wraps one MCP tool call with optional client identity for attribution. */
 export type McpToolExecutionHook = (
   toolName: string,
   runHandler: () => Promise<ToolResult>,
+  clientInfo?: McpServerMetadata,
 ) => ToolResult | Promise<ToolResult>;
 
 export interface CreateMcpServerOptions<TExtra = unknown> {
@@ -247,15 +248,19 @@ export function registerMcpToolsWithFactories<
       descriptor.name,
       {
         description: descriptor.description,
-        inputSchema: descriptor.schema,
+        inputSchema: z.object(descriptor.schema),
         annotations: descriptor.annotations,
       },
-      async (args, extra) => {
-        const progress = bindProgress(options.progress, animation, extra);
+      async (args, request) => {
+        const progress = bindProgress(
+          options.progress,
+          animation,
+          request?.mcpReq,
+        );
         const context: ToolExecutionContext = {
           authAction: options.authAction,
           termsRemediation: options.termsRemediation,
-          signal: extra?.signal,
+          signal: request?.mcpReq?.signal,
           ...(progress ? { progress } : {}),
         };
         const runHandler = async () => {
@@ -263,7 +268,7 @@ export function registerMcpToolsWithFactories<
             "resolve MCP services",
             () =>
               resolveMcpToolServices(options.services, {
-                extra: extra as TExtra | undefined,
+                extra: request as TExtra | undefined,
               }),
             context,
             args.format === "json" ? "json" : "text",
@@ -271,9 +276,14 @@ export function registerMcpToolsWithFactories<
           if (isToolResult(services)) return services;
           return createTool(services).handler(args, context);
         };
-        return options.traceTool
-          ? await options.traceTool(descriptor.name, runHandler)
-          : runHandler();
+        if (!options.traceTool) return runHandler();
+        // SDK 2.4.0 lifts these keys at runtime but publishes the envelope as {}.
+        const envelope = request?.mcpReq?.envelope as
+          | { [CLIENT_INFO_META_KEY]?: McpServerMetadata }
+          | undefined;
+        const clientInfo =
+          envelope?.[CLIENT_INFO_META_KEY] ?? server.server.getClientVersion();
+        return options.traceTool(descriptor.name, runHandler, clientInfo);
       },
     );
   }
@@ -335,10 +345,7 @@ export function createMcpServerWithFactories<
   return server;
 }
 
-type ProgressRequestExtra = Pick<
-  RequestHandlerExtra<ServerRequest, ServerNotification>,
-  "_meta" | "sendNotification"
->;
+type ProgressRequest = Pick<ServerContext["mcpReq"], "_meta" | "notify">;
 
 /** Animation is opt-out with a progress hook and opt-in without one. */
 function resolveAnimation(
@@ -360,22 +367,20 @@ function resolveAnimation(
 function bindProgress(
   hook: McpProgressHook | undefined,
   animation: McpProgressAnimationOptions | false,
-  extra: ProgressRequestExtra | undefined,
+  request: ProgressRequest | undefined,
 ): ToolProgress | undefined {
-  const progressToken = extra?._meta?.progressToken;
-  if (
-    (!hook && !animation) ||
-    progressToken === undefined ||
-    !extra?.sendNotification
-  ) {
+  if (!request || (!hook && !animation)) return undefined;
+  const progressToken = request._meta?.progressToken;
+  if (progressToken === undefined) {
     return undefined;
   }
-  const { sendNotification } = extra;
   const emit = (progress: number, message: string) => {
-    void sendNotification({
-      method: "notifications/progress",
-      params: { progressToken, progress, message },
-    }).catch(() => {});
+    void request
+      .notify({
+        method: "notifications/progress",
+        params: { progressToken, progress, message },
+      })
+      .catch(() => {});
   };
   return {
     begin: (initialMessage = "Working…") =>

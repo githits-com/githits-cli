@@ -100,6 +100,7 @@ describe("public package boundary helpers", () => {
             imports: [
               { path: "node:fs" },
               { original: "@modelcontextprotocol/sdk/client" },
+              { original: "@modelcontextprotocol/server/stdio" },
               { original: "@githits/core-internal" },
               { original: "workspace:*" },
               { original: "zod" },
@@ -110,6 +111,7 @@ describe("public package boundary helpers", () => {
     ).toEqual([
       "@githits/core-internal",
       "@modelcontextprotocol/sdk/client",
+      "@modelcontextprotocol/server/stdio",
       "node:fs",
       "workspace:*",
     ]);
@@ -118,6 +120,11 @@ describe("public package boundary helpers", () => {
         'const processOutput = process.env.NODE_ENV; const value = Buffer.from("x");',
       ),
     ).toEqual(["process global", "Buffer global"]);
+    expect(
+      findForbiddenBrowserOutputMarkers(
+        'export { McpServer } from "@modelcontextprotocol/server";',
+      ),
+    ).toEqual(["MCP SDK runtime"]);
     expect(
       findForbiddenBrowserOutputMarkers(
         'const text = "process and Buffer are ordinary words";',

@@ -642,6 +642,7 @@ function buildWorkloadReport(
     guidanceInstallation: join(workloadDir, "guidance-installation.json"),
     isolationViolations: join(workloadDir, "isolation-violations.json"),
     discoveryEvents: join(workloadDir, "discovery-events.json"),
+    mcpProtocol: join(workloadDir, "mcp-protocol.json"),
   };
   const artifacts: Record<string, string> = {};
   const missingArtifacts: string[] = [];
@@ -1002,6 +1003,7 @@ export function formatRunReport(report: AgentEvalReport): string {
       workload.artifacts.skillInstallation,
       workload.artifacts.guidanceInstallation,
       workload.artifacts.discoveryEvents,
+      workload.artifacts.mcpProtocol,
       workload.artifacts.isolationViolations,
     ].filter(Boolean);
     if (artifacts.length > 0)

@@ -207,6 +207,79 @@ function writeMetricsFixture(
 }
 
 describe("agent eval harness", () => {
+  it.each([
+    { observed: { mode: "modern", revision: "2026-07-28" }, matched: true },
+    { observed: { mode: "legacy", revision: "2025-11-25" }, matched: false },
+    { observed: undefined, matched: false },
+  ])(
+    "gates the modern eval arm on wire evidence %j",
+    async ({ observed, matched }) => {
+      const outDir = mkdtempSync(join(tmpdir(), "githits-eval-protocol-"));
+      try {
+        await runAgentEval(
+          parseArgs(
+            [
+              "--agent",
+              "claude",
+              "--mcp-protocol",
+              "modern",
+              "--out",
+              outDir,
+              "--workload",
+              "eval/agentic/workloads/express-router.md",
+            ],
+            process.cwd(),
+          ),
+          {
+            baseEnv: {},
+            assertAgentAvailable: async () => {},
+            collectAgentVersions: async () => [
+              "claude-test",
+              undefined,
+              undefined,
+            ],
+            runCommand: async (command) => {
+              const configPath = command[command.indexOf("--mcp-config") + 1]!;
+              const config = JSON.parse(readFileSync(configPath, "utf8"));
+              const launch = config.mcpServers.githits;
+              expect(launch.args[1]).toEndWith("agent-eval-mcp-observer.ts");
+              if (observed) {
+                writeFileSync(launch.args[2], `${JSON.stringify(observed)}\n`);
+              }
+              return {
+                stdout: JSON.stringify({
+                  status: "success",
+                  answer: "Injected result",
+                  confidence: "high",
+                }),
+                stderr: "",
+                exitCode: 0,
+                timedOut: false,
+              };
+            },
+          },
+        );
+        const report = JSON.parse(
+          readFileSync(join(outDir, "run.json"), "utf8"),
+        );
+        expect(report.workloads[0].status).toBe(matched ? "success" : "failed");
+        const artifact = join(
+          outDir,
+          "workloads",
+          "express-router",
+          "mcp-protocol.json",
+        );
+        expect(JSON.parse(readFileSync(artifact, "utf8"))).toEqual({
+          requested: "modern",
+          observed: observed ? [observed] : [],
+          matched,
+        });
+      } finally {
+        rmSync(outDir, { recursive: true, force: true });
+      }
+    },
+  );
+
   const localOptions = {
     server: "local" as const,
     repoRoot: "/repo/githits-cli",
@@ -228,6 +301,124 @@ describe("agent eval harness", () => {
       args: ["run", "--cwd", "/repo/githits-cli", "dev", "mcp", "start"],
       env: { GITHITS_DISABLE_SKILL_UPDATE: "1" },
     });
+  });
+
+  it("MCP protocol selection parses supported arms and rejects invalid scope", () => {
+    expect(parseArgs(["--mcp-protocol", "legacy"], "/repo").mcpProtocol).toBe(
+      "legacy",
+    );
+    expect(
+      parseArgs(["--agent", "codex", "--mcp-protocol", "modern"], "/repo")
+        .mcpProtocol,
+    ).toBe("modern");
+    expect(parseArgs([], "/repo").mcpProtocol).toBeUndefined();
+
+    expect(() => parseArgs(["--mcp-protocol", "invalid"], "/repo")).toThrow(
+      "--mcp-protocol must be legacy or modern",
+    );
+    expect(() => parseArgs(["--mcp-protocol"], "/repo")).toThrow(
+      "--mcp-protocol must be legacy or modern",
+    );
+    expect(() =>
+      parseArgs(["--mcp-protocol", "modern", "--server", "published"], "/repo"),
+    ).toThrow("--mcp-protocol requires --surface mcp --server local");
+    expect(() =>
+      parseArgs(["--mcp-protocol", "modern", "--surface", "skills"], "/repo"),
+    ).toThrow("--mcp-protocol requires --surface mcp --server local");
+    expect(() =>
+      parseArgs(["--mcp-protocol", "modern", "--agent", "opencode"], "/repo"),
+    ).toThrow("--mcp-protocol requires --surface mcp --server local");
+  });
+
+  it("MCP protocol selection configures Claude isolated env for both arms and omits defaults", () => {
+    const baseEnv = {
+      GITHITS_ENV: "dev",
+      MCP_SDK_GENERATION: "ambient-generation",
+      MCP_PROTOCOL_NEGOTIATION: "ambient-negotiation",
+      CODEX_MCP_PROTOCOL_VERSION: "ambient-codex-version",
+    };
+
+    for (const [mcpProtocol, negotiation] of [
+      ["legacy", "legacy"],
+      ["modern", "auto"],
+    ] as const) {
+      const actingEnv = buildEvalEnv(baseEnv, [], {
+        agent: "claude",
+        mcpProtocol,
+      });
+      expect(actingEnv.MCP_SDK_GENERATION).toBe("v2");
+      expect(actingEnv.MCP_PROTOCOL_NEGOTIATION).toBe(negotiation);
+      expect(actingEnv.GITHITS_ENV).toBe("dev");
+
+      const child = buildMcpConfig(
+        { ...localOptions, agent: "claude", mcpProtocol },
+        baseEnv,
+      ).mcpServers.githits;
+      expect(child.env?.GITHITS_ENV).toBe("dev");
+      expect(child.env).not.toHaveProperty("MCP_SDK_GENERATION");
+      expect(child.env).not.toHaveProperty("MCP_PROTOCOL_NEGOTIATION");
+      expect(child.env).not.toHaveProperty("CODEX_MCP_PROTOCOL_VERSION");
+    }
+
+    const defaultEnv = buildEvalEnv(baseEnv);
+    expect(defaultEnv).not.toHaveProperty("MCP_SDK_GENERATION");
+    expect(defaultEnv).not.toHaveProperty("MCP_PROTOCOL_NEGOTIATION");
+    const defaultChild = buildMcpConfig(localOptions, baseEnv).mcpServers
+      .githits;
+    expect(defaultChild.env).not.toHaveProperty("CODEX_MCP_PROTOCOL_VERSION");
+  });
+
+  it("MCP protocol selection configures Codex client and child for both arms and omits defaults", () => {
+    const baseEnv = {
+      MCP_SDK_GENERATION: "ambient-generation",
+      MCP_PROTOCOL_NEGOTIATION: "ambient-negotiation",
+      CODEX_MCP_PROTOCOL_VERSION: "ambient-codex-version",
+    };
+
+    for (const [mcpProtocol, expectedFeature] of [
+      ["legacy", "features.mcp_2026_07_28=false"],
+      ["modern", "features.mcp_2026_07_28=true"],
+    ] as const) {
+      const options = { ...localOptions, agent: "codex" as const, mcpProtocol };
+      const args = buildCodexConfigArgs(options, baseEnv);
+      expect(args).toContain("features.mcp_connection_sharing=false");
+      expect(args).toContain(expectedFeature);
+
+      const command = buildCodexCommand(
+        "prompt",
+        "/workspace",
+        "/final.txt",
+        "/schema.json",
+        { ...options, surface: "mcp" },
+        baseEnv,
+      );
+      expect(command).toContain("features.mcp_connection_sharing=false");
+      expect(command).toContain(expectedFeature);
+
+      const child = buildMcpConfig(options, baseEnv).mcpServers.githits;
+      if (mcpProtocol === "modern") {
+        expect(child.env?.CODEX_MCP_PROTOCOL_VERSION).toBe("2026-07-28");
+        expect(args).toContain(
+          'mcp_servers.githits.env.CODEX_MCP_PROTOCOL_VERSION="2026-07-28"',
+        );
+      } else {
+        expect(child.env).not.toHaveProperty("CODEX_MCP_PROTOCOL_VERSION");
+        expect(args.join(" ")).not.toContain("CODEX_MCP_PROTOCOL_VERSION");
+      }
+
+      const codexConfig = buildCodexConfig(options, baseEnv);
+      expect(codexConfig).toContain("mcp_connection_sharing = false");
+      expect(codexConfig).toContain(
+        `mcp_2026_07_28 = ${mcpProtocol === "modern"}`,
+      );
+    }
+
+    const defaultArgs = buildCodexConfigArgs(localOptions, baseEnv);
+    expect(defaultArgs.join(" ")).not.toContain("features.mcp_");
+    expect(defaultArgs.join(" ")).not.toContain("CODEX_MCP_PROTOCOL_VERSION");
+    const defaultChild = buildMcpConfig(localOptions, baseEnv).mcpServers
+      .githits;
+    expect(defaultChild.env).not.toHaveProperty("CODEX_MCP_PROTOCOL_VERSION");
   });
 
   it("keeps measurement and target roots separate with target root parsing", () => {

@@ -1,4 +1,6 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { type AgentInfo, getEnvSessionId } from "@githits/core-internal";
+import type { McpServerMetadata, McpToolExecutionHook } from "@githits/mcp";
 import {
   createLocalMcpServer,
   dim,
@@ -9,7 +11,10 @@ import {
   shouldUseColors,
   type ToolTermsRemediation,
 } from "@githits/mcp/internal";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import {
+  StdioServerTransport,
+  serveStdio,
+} from "@modelcontextprotocol/server/stdio";
 import { type Command, Option } from "commander";
 import { version } from "../../package.json";
 import { createContainer } from "../container.js";
@@ -18,8 +23,6 @@ import { FileSystemServiceImpl } from "../services/filesystem-service.js";
 import { updateInstalledMcpSkill } from "../services/mcp-skill-update.js";
 
 const LOCAL_MCP_SERVER_METADATA = { name: "githits", version };
-
-type LocalMcpServer = ReturnType<typeof createLocalMcpServer>;
 
 const DISABLED_LOCAL_MCP_POLICY: LocalExperimentalMcpPolicy = {
   tools: false,
@@ -36,9 +39,10 @@ const LOCAL_TERMS_REMEDIATION: ToolTermsRemediation = {
 };
 
 export interface StartMcpServerOptions {
-  onServerCreated?: (server: LocalMcpServer) => void;
+  transport?: StdioServerTransport;
   experimentalPolicy?: LocalExperimentalMcpPolicy;
   termsRemediation?: ToolTermsRemediation;
+  traceTool?: McpToolExecutionHook;
   /** Best-effort progress for long tools; closed when the transport closes. */
   progress?: RelayReceiver;
 }
@@ -50,62 +54,48 @@ export interface CreateMcpCommandStartupOptions {
 /**
  * Start the MCP server. Exported for testability.
  *
- * Telemetry wiring:
- * Telemetry headers are built by the services injected into this server.
- * The CLI command passes `githits-cli/mcp` plus a lazy reader for the
- * connecting client's `clientInfo` when it creates those services.
+ * The SDK selects the protocol after the first request. A modern discovery
+ * probe can create an instance that is later discarded before a legacy open.
  */
 export async function startMcpServer(
   services: LocalMcpToolServices,
   options: StartMcpServerOptions = {},
 ): Promise<void> {
-  const server = createLocalMcpServer({
-    services,
-    metadata: LOCAL_MCP_SERVER_METADATA,
-    policy: options.experimentalPolicy ?? DISABLED_LOCAL_MCP_POLICY,
-    termsRemediation: options.termsRemediation ?? LOCAL_TERMS_REMEDIATION,
-    progress: options.progress,
-  });
-  const transport = new StdioServerTransport();
-  // An open progress socket must not keep the process alive after the client leaves.
-  server.server.onclose = () => options.progress?.close();
-
-  options.onServerCreated?.(server);
-
-  await server.connect(transport);
+  const transport = options.transport ?? new StdioServerTransport();
+  serveStdio(
+    () =>
+      createLocalMcpServer({
+        services,
+        metadata: LOCAL_MCP_SERVER_METADATA,
+        policy: options.experimentalPolicy ?? DISABLED_LOCAL_MCP_POLICY,
+        termsRemediation: options.termsRemediation ?? LOCAL_TERMS_REMEDIATION,
+        progress: options.progress,
+        traceTool: options.traceTool,
+      }),
+    { transport },
+  );
+  // The relay belongs to the entire connection, including any discarded probe.
+  const onClose = transport.onclose;
+  transport.onclose = () => {
+    onClose?.();
+    options.progress?.close();
+  };
 }
 
-function readMcpClientVersion(
-  server: LocalMcpServer | undefined,
+function mcpAgentInfo(
+  clientInfo: McpServerMetadata | undefined,
 ): AgentInfo | undefined {
-  if (!server) return undefined;
-  try {
-    const clientVersion = server.server.getClientVersion();
-    if (
-      !clientVersion?.name ||
-      typeof clientVersion.name !== "string" ||
-      clientVersion.name.trim().length === 0
-    ) {
-      return undefined;
-    }
-    const name = clientVersion.name.trim();
-    const rawVersion = clientVersion.version;
-    const versionOut =
-      typeof rawVersion === "string" && rawVersion.trim().length > 0
-        ? rawVersion.trim()
-        : undefined;
-    return { name, version: versionOut };
-  } catch {
-    // Agent header is optional — never block the request.
-    return undefined;
-  }
+  const name = clientInfo?.name.trim();
+  return name
+    ? { name, version: clientInfo?.version.trim() || undefined }
+    : undefined;
 }
 
 export interface McpCommandStartup {
   services: LocalMcpToolServices;
   progress?: RelayReceiver;
   experimentalPolicy: LocalExperimentalMcpPolicy;
-  onServerCreated: (server: LocalMcpServer) => void;
+  traceTool: McpToolExecutionHook;
 }
 
 export interface McpCommandStartupDependencies {
@@ -126,12 +116,12 @@ export async function createMcpCommandStartup(
           tools: settings.tools,
         }),
       );
-  let server: LocalMcpServer | undefined;
+  const requestAgent = new AsyncLocalStorage<AgentInfo | undefined>();
   const services = await createContainer({
     resolveStoredToken: false,
     openProviderRecovery: true,
     clientName: "githits-cli/mcp",
-    agentProvider: () => readMcpClientVersion(server),
+    agentProvider: () => requestAgent.getStore(),
   });
   const warn = (message: string): void => {
     try {
@@ -162,9 +152,8 @@ export async function createMcpCommandStartup(
     services,
     progress,
     experimentalPolicy,
-    onServerCreated: (created: LocalMcpServer) => {
-      server = created;
-    },
+    traceTool: (_toolName, runHandler, clientInfo) =>
+      requestAgent.run(mcpAgentInfo(clientInfo), runHandler),
   };
 }
 
@@ -234,7 +223,7 @@ Authenticated tool calls require a valid GitHits token.`,
       const startup = await createStartup();
       await startServer(startup.services, {
         experimentalPolicy: startup.experimentalPolicy,
-        onServerCreated: startup.onServerCreated,
+        traceTool: startup.traceTool,
         progress: startup.progress,
       });
     });
@@ -255,7 +244,7 @@ in MCP configuration files. Use 'githits mcp' for interactive setup.`,
       );
       await startServer(startup.services, {
         experimentalPolicy: startup.experimentalPolicy,
-        onServerCreated: startup.onServerCreated,
+        traceTool: startup.traceTool,
         progress: startup.progress,
       });
     });

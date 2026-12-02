@@ -867,7 +867,15 @@ Useful options:
 --published-package <spec>      Published package spec, default `githits@latest`
 --workload <path>               Repeatable workload path
 --experimental-tools            Enable local experimental MCP tools for this eval/session
+--mcp-protocol <legacy|modern>   Select the wire mode for Claude/Codex local MCP workload evals
 ```
+
+`agent:e2e --mcp-protocol` selects the lifecycle for an isolated local
+Claude Code or Codex workload. Use the same harness with `--target-root` to
+compare a legacy baseline, the candidate on legacy, and the candidate on
+`2026-07-28`. The harness writes the requested mode and observed revisions
+to each workload's `mcp-protocol.json`. A missing or mismatched observation
+makes the workload fail. The observer retains only revision and lifecycle.
 
 `--experimental-tools` is development/eval infrastructure only. It is valid
 only with `--surface mcp --server local`, appends the hidden

@@ -1219,6 +1219,21 @@ The `githits mcp` command has two modes:
 
 The MCP server starts without a synchronous auth check; auth errors surface per-tool-call inside each tool's handler. See `src/commands/mcp.ts` for the TTY detection logic.
 
+### Protocol negotiation
+
+The local CLI uses the TypeScript SDK v2 stdio entry to serve `2026-07-28`
+and the legacy handshake revisions from `2024-10-07` to `2025-11-25`.
+Clients can begin with `initialize` or probe `server/discover` over the
+same stdio command. Both paths use the shared tool catalog, including
+`quick_start`. The CLI scopes attribution to each tool call, using client
+identity from the modern request envelope or the legacy handshake. The
+progress relay belongs to the stdio connection and closes with it.
+
+`@githits/mcp` owns registration, validation, and tool execution. The hosted
+server owns its HTTP lifecycle, OAuth and legacy session attribution.
+Hosted support ships after that repository adopts and deploys the released
+MCP package.
+
 ## Architecture
 
 ```

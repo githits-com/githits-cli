@@ -33,6 +33,10 @@ import {
   loadCodexEvalConfig,
 } from "./agent-eval-codex-config.ts";
 import {
+  type McpProtocolObservation,
+  readProtocolObservations,
+} from "./agent-eval-mcp-observer.ts";
+import {
   type AgentEvalFinalStatus,
   type AgentEvalMetrics,
   type AgentEvalRecordInput,
@@ -58,6 +62,7 @@ import {
 export type AgentName = "claude" | "codex" | "opencode";
 export type ServerMode = "local" | "published";
 export type EvalSurface = "mcp" | "skills";
+export type McpProtocol = "legacy" | "modern";
 export type GuidanceProfile = "descriptors" | "full";
 export type { EvalScenario, IntentProfile } from "./agent-eval-metrics.ts";
 export {
@@ -86,6 +91,7 @@ export interface AgentEvalOptions {
   codexConfig?: CodexEvalConfig;
   surface: EvalSurface;
   server: ServerMode;
+  mcpProtocol?: McpProtocol;
   guidanceProfile?: GuidanceProfile;
   intentProfile: IntentProfile;
   reasoningEffort?: CodexReasoningEffort;
@@ -119,6 +125,14 @@ export interface McpServerConfig {
       env?: Record<string, string>;
     };
   };
+}
+
+type McpLaunch = McpServerConfig["mcpServers"]["githits"];
+
+interface McpProtocolResult {
+  requested: McpProtocol;
+  observed: McpProtocolObservation[];
+  matched: boolean;
 }
 
 export interface OpenCodeConfig {
@@ -155,6 +169,7 @@ interface WorkloadRunMetadata {
   toolCallCount?: number;
   isolation?: WorkloadIsolationMetadata;
   validationViolations?: EvalValidationViolation[];
+  mcpProtocol?: McpProtocolResult;
   experimentalTools: boolean;
   skillInstallation?: SkillInstallationMetadata | EvalSkillInstallationMetadata;
   guidanceInstallation?:
@@ -440,6 +455,15 @@ export function parseArgs(
         options.surface = value;
         break;
       }
+      case "--mcp-protocol": {
+        const value = argv[++i];
+        assert(
+          value === "legacy" || value === "modern",
+          "--mcp-protocol must be legacy or modern",
+        );
+        options.mcpProtocol = value;
+        break;
+      }
       case "--model": {
         const value = argv[++i];
         assert(value, "--model requires a model name");
@@ -574,6 +598,13 @@ export function parseArgs(
     );
   }
   validateExperimentalToolsScope(options);
+  assert(
+    options.mcpProtocol === undefined ||
+      (options.surface === "mcp" &&
+        options.server === "local" &&
+        (options.agent === "claude" || options.agent === "codex")),
+    "--mcp-protocol requires --surface mcp --server local and --agent claude or codex",
+  );
   if (options.surface === "mcp" && options.guidanceProfile === undefined) {
     options.guidanceProfile = "descriptors";
   }
@@ -655,6 +686,7 @@ Options:
   --reasoning-effort minimal|low|medium|high|xhigh|max|ultra  Codex reasoning effort
   --surface mcp|skills            GitHits access surface under test (default: mcp)
   --server local|published        GitHits source mode: local checkout or published package (default: local)
+  --mcp-protocol legacy|modern    Select the local MCP protocol for Claude or Codex
   --workload <path>               Workload markdown path, repeatable
   --concurrency <positive integer> Maximum workloads to run concurrently (default: 1)
   --out <dir>                     Output directory
@@ -676,6 +708,8 @@ export function buildMcpConfig(
     targetRoot?: string;
     experimentalTools?: boolean;
     guidanceProfile?: GuidanceProfile;
+    agent?: AgentName;
+    mcpProtocol?: McpProtocol;
   },
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): McpServerConfig {
@@ -695,11 +729,16 @@ function buildMcpCommand(
     targetRoot?: string;
     experimentalTools?: boolean;
     guidanceProfile?: GuidanceProfile;
+    agent?: AgentName;
+    mcpProtocol?: McpProtocol;
   },
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): McpServerConfig["mcpServers"]["githits"] {
-  const env = buildMcpServerEnv(baseEnv);
+  const env = { ...(buildMcpServerEnv(baseEnv) ?? {}) };
   if (options.server === "local") {
+    if (options.agent === "codex" && options.mcpProtocol === "modern") {
+      env.CODEX_MCP_PROTOCOL_VERSION = "2026-07-28";
+    }
     const targetRoot = effectiveTargetRoot(options);
     return {
       command: "bun",
@@ -712,14 +751,14 @@ function buildMcpCommand(
         "start",
         ...(options.experimentalTools ? ["--experimental-tools"] : []),
       ],
-      ...(env ? { env } : {}),
+      ...(Object.keys(env).length > 0 ? { env } : {}),
     };
   }
 
   return {
     command: "npx",
     args: ["-y", options.publishedPackage, "mcp", "start"],
-    ...(env ? { env } : {}),
+    ...(Object.keys(env).length > 0 ? { env } : {}),
   };
 }
 
@@ -773,10 +812,11 @@ export function buildCodexConfig(
     experimentalTools?: boolean;
     guidanceProfile?: GuidanceProfile;
     reasoningEffort?: CodexReasoningEffort;
+    mcpProtocol?: McpProtocol;
   },
   baseEnv: NodeJS.ProcessEnv = process.env,
+  command: McpLaunch = buildMcpCommand({ ...options, agent: "codex" }, baseEnv),
 ): string {
-  const command = buildMcpCommand(options, baseEnv);
   const envVars = buildCodexMcpEnvVars(baseEnv);
   const lines = options.reasoningEffort
     ? [
@@ -797,6 +837,14 @@ export function buildCodexConfig(
       lines.push(`${key} = ${JSON.stringify(value)}`);
     }
   }
+  if (options.mcpProtocol) {
+    lines.push(
+      "",
+      "[features]",
+      "mcp_connection_sharing = false",
+      `mcp_2026_07_28 = ${options.mcpProtocol === "modern"}`,
+    );
+  }
   lines.push("");
   return lines.join("\n");
 }
@@ -810,10 +858,11 @@ export function buildCodexConfigArgs(
     experimentalTools?: boolean;
     guidanceProfile?: GuidanceProfile;
     reasoningEffort?: CodexReasoningEffort;
+    mcpProtocol?: McpProtocol;
   },
   baseEnv: NodeJS.ProcessEnv = process.env,
+  command: McpLaunch = buildMcpCommand({ ...options, agent: "codex" }, baseEnv),
 ): string[] {
-  const command = buildMcpCommand(options, baseEnv);
   const envVars = buildCodexMcpEnvVars(baseEnv);
   const args = [
     // MCP workloads require GitHits before the first model request. Optional
@@ -832,6 +881,14 @@ export function buildCodexConfigArgs(
     args.push(
       "-c",
       `model_reasoning_effort=${JSON.stringify(options.reasoningEffort)}`,
+    );
+  }
+  if (options.mcpProtocol) {
+    args.push(
+      "-c",
+      "features.mcp_connection_sharing=false",
+      "-c",
+      `features.mcp_2026_07_28=${options.mcpProtocol === "modern"}`,
     );
   }
   if (command.env) {
@@ -1166,6 +1223,7 @@ export function prepareFullGuidanceWorkspace(
 export function buildEvalEnv(
   baseEnv: NodeJS.ProcessEnv,
   providerEnvKeys: readonly string[] = [],
+  protocolSelection?: Pick<AgentEvalOptions, "agent" | "mcpProtocol">,
 ): Record<string, string> {
   const env: Record<string, string> = {};
 
@@ -1178,6 +1236,12 @@ export function buildEvalEnv(
     if (value !== undefined) {
       env[key] = value;
     }
+  }
+
+  if (protocolSelection?.agent === "claude" && protocolSelection.mcpProtocol) {
+    env.MCP_SDK_GENERATION = "v2";
+    env.MCP_PROTOCOL_NEGOTIATION =
+      protocolSelection.mcpProtocol === "modern" ? "auto" : "legacy";
   }
 
   env.NO_COLOR = "1";
@@ -2289,8 +2353,10 @@ export function buildCodexCommand(
     | "guidanceProfile"
     | "codexConfig"
     | "codexReportFormat"
+    | "mcpProtocol"
   > & { surface?: EvalSurface; targetRoot?: string },
   baseEnv: NodeJS.ProcessEnv = process.env,
+  mcpLaunch?: McpLaunch,
 ): string[] {
   const command = [
     "codex",
@@ -2312,7 +2378,7 @@ export function buildCodexCommand(
   }
   if (options.codexConfig) command.push(...options.codexConfig.configArgs);
   if (options.surface !== "skills") {
-    command.splice(2, 0, ...buildCodexConfigArgs(options, baseEnv));
+    command.splice(2, 0, ...buildCodexConfigArgs(options, baseEnv, mcpLaunch));
     command.push("--ignore-rules");
     command.push("--ignore-user-config");
   } else {
@@ -2355,6 +2421,7 @@ function buildAgentCommand(
   mcpConfigPath: string,
   codexFinalPath: string,
   baseEnv: NodeJS.ProcessEnv,
+  mcpLaunch: McpLaunch,
 ): string[] {
   if (options.agent === "claude") {
     return buildClaudeCommand(
@@ -2373,6 +2440,7 @@ function buildAgentCommand(
       options.schemaPath,
       options,
       baseEnv,
+      mcpLaunch,
     );
   }
   return buildOpenCodeCommand(prompt, workspaceDir, options);
@@ -2410,6 +2478,7 @@ const WORKLOAD_ARTIFACTS = [
   ["stderr", "stderr.txt"],
   ["toolCalls", "tool-calls.json"],
   ["discoveryEvents", "discovery-events.json"],
+  ["mcpProtocol", "mcp-protocol.json"],
   ["final", "final.json"],
   ["invalidFinal", "invalid-final.json"],
   ["dryRun", "dry-run.json"],
@@ -2479,6 +2548,21 @@ async function runWorkload(
   const workloadDir = join(runDir, "workloads", id);
   const isolation = createWorkloadIsolation(env);
   const workspaceDir = isolation.workspaceDir;
+  const observationPath = join(isolation.rootDir, "mcp-protocol.jsonl");
+  const originalLaunch = mcpConfig.mcpServers.githits;
+  const mcpLaunch: McpLaunch = options.mcpProtocol
+    ? {
+        ...originalLaunch,
+        command: "bun",
+        args: [
+          "run",
+          join(options.repoRoot, "scripts", "agent-eval-mcp-observer.ts"),
+          observationPath,
+          originalLaunch.command,
+          ...originalLaunch.args,
+        ],
+      }
+    : originalLaunch;
   const mcpConfigPath = join(workloadDir, "mcp.json");
   const codexConfigPath = join(workloadDir, "codex-config.toml");
   const openCodeConfigPath = join(workloadDir, "opencode.json");
@@ -2511,8 +2595,8 @@ async function runWorkload(
         ? prepareSkillsWorkspace(options, workspaceDir)
         : guidanceInstallation?.skillInstallation;
     if (options.surface === "mcp") {
-      writeJson(mcpConfigPath, mcpConfig);
-      writeFileSync(codexConfigPath, buildCodexConfig(options, env));
+      writeJson(mcpConfigPath, { mcpServers: { githits: mcpLaunch } });
+      writeFileSync(codexConfigPath, buildCodexConfig(options, env, mcpLaunch));
       const openCodeConfig = buildOpenCodeConfig(options, env);
       writeJson(openCodeConfigPath, openCodeConfig);
       writeJson(workspaceOpenCodeConfigPath, openCodeConfig);
@@ -2542,6 +2626,7 @@ async function runWorkload(
       mcpConfigPath,
       codexFinalPath,
       env,
+      mcpLaunch,
     );
     const workloadEnv = { ...isolation.env };
     if (options.agent === "opencode") {
@@ -2627,6 +2712,19 @@ async function runWorkload(
     );
     const durationMs = Date.now() - started;
     const completedAt = new Date().toISOString();
+    let mcpProtocol: McpProtocolResult | undefined;
+    if (options.mcpProtocol) {
+      const observed = existsSync(observationPath)
+        ? readProtocolObservations(readFileSync(observationPath, "utf8"))
+        : [];
+      mcpProtocol = {
+        requested: options.mcpProtocol,
+        observed,
+        matched:
+          observed.length === 1 && observed[0]?.mode === options.mcpProtocol,
+      };
+      writeJson(join(workloadDir, "mcp-protocol.json"), mcpProtocol);
+    }
 
     writeFileSync(
       join(workloadDir, "stdout.json"),
@@ -2696,7 +2794,8 @@ async function runWorkload(
       ? "timeout"
       : result.exitCode === 0 &&
           validFinalJson &&
-          validationViolations.length === 0
+          validationViolations.length === 0 &&
+          (mcpProtocol?.matched ?? true)
         ? "success"
         : "failed";
 
@@ -2721,6 +2820,7 @@ async function runWorkload(
         completedAt,
         ...(finalStatus ? { finalStatus } : {}),
         toolCallCount: toolCalls.length,
+        ...(mcpProtocol ? { mcpProtocol } : {}),
         ...(validationViolations.length > 0 ? { validationViolations } : {}),
       },
       stdout: result.stdout,
@@ -2822,6 +2922,7 @@ export async function runAgentEval(
   const env = buildEvalEnv(
     dependencies.baseEnv ?? process.env,
     providerEnvKeys,
+    { agent: options.agent, mcpProtocol: options.mcpProtocol },
   );
   if (
     options.agent === "codex" &&
@@ -2893,6 +2994,7 @@ export async function runAgentEval(
       : {}),
     surface: options.surface,
     server: options.server,
+    ...(options.mcpProtocol ? { mcpProtocol: options.mcpProtocol } : {}),
     guidanceProfile: options.guidanceProfile,
     scenario: validateScenarioScope(options),
     intentProfile: options.intentProfile,
