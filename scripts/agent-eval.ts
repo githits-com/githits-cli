@@ -52,6 +52,10 @@ import {
   unknownAgentUsage,
 } from "./agent-eval-metrics.ts";
 import {
+  killProcessTree,
+  PROCESS_KILL_GRACE_MS,
+} from "./agent-eval-process.ts";
+import {
   assertUniqueWorkloadIds,
   buildRunReportFromMetadata,
   formatRunReport,
@@ -2157,38 +2161,6 @@ export function isValidAgentReport(value: unknown): boolean {
   );
 }
 
-async function killProcessTree(
-  proc: Bun.Subprocess,
-  signal: "SIGINT" | "SIGTERM" | "SIGKILL",
-): Promise<void> {
-  const pid = proc.pid;
-  if (pid === undefined) {
-    proc.kill(signal);
-    return;
-  }
-
-  if (process.platform === "win32") {
-    const taskkill = Bun.spawn(
-      [
-        "taskkill",
-        "/PID",
-        String(pid),
-        "/T",
-        ...(signal === "SIGKILL" ? ["/F"] : []),
-      ],
-      { stdout: "ignore", stderr: "ignore" },
-    );
-    await taskkill.exited.catch(() => undefined);
-    return;
-  }
-
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    proc.kill(signal);
-  }
-}
-
 export async function readObservedStdout(
   stream: ReadableStream<Uint8Array>,
   observe: () => string = () => new Date().toISOString(),
@@ -2276,7 +2248,7 @@ export async function runWithTimeout(
       await new Promise<void>((resolve) => {
         setTimeout(() => {
           void killProcessTree(proc, "SIGKILL").finally(resolve);
-        }, 2_000);
+        }, PROCESS_KILL_GRACE_MS);
       });
     })();
   }, timeoutSeconds * 1_000);

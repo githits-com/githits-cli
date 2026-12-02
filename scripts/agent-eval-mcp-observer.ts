@@ -2,6 +2,10 @@ import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { z } from "zod";
+import {
+  killProcessTree,
+  PROCESS_KILL_GRACE_MS,
+} from "./agent-eval-process.ts";
 
 const LEGACY_REVISIONS = [
   "2024-10-07",
@@ -104,7 +108,10 @@ if (import.meta.main) {
   if (!outputPath || !command) {
     throw new Error("Missing MCP observer output path or command.");
   }
-  const child = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"] });
+  const child = spawn(command, args, {
+    detached: process.platform !== "win32",
+    stdio: ["pipe", "pipe", "inherit"],
+  });
   const observer = observeMcpProtocol((entry) => {
     appendFileSync(outputPath, `${JSON.stringify(entry)}\n`);
   });
@@ -112,6 +119,16 @@ if (import.meta.main) {
   const responses = createInterface({ input: child.stdout });
   requests.on("line", observer.request);
   responses.on("line", observer.response);
+  let forceClose: ReturnType<typeof setTimeout> | undefined;
+  const stop = (signal?: "SIGINT" | "SIGTERM"): void => {
+    if (signal) void killProcessTree(child, signal);
+    // Agents may launch their MCP server in its own process group. EOF still
+    // reaches this observer when the agent exits, even after an eval timeout.
+    forceClose ??= setTimeout(() => {
+      void killProcessTree(child, "SIGKILL");
+    }, PROCESS_KILL_GRACE_MS);
+  };
+  process.stdin.once("end", () => stop());
   process.stdin.pipe(child.stdin);
   child.stdout.pipe(process.stdout, { end: false });
 
@@ -122,12 +139,13 @@ if (import.meta.main) {
     console.error("Could not launch the GitHits MCP child.");
   });
   child.on("close", (code) => {
+    clearTimeout(forceClose);
     requests.close();
     responses.close();
     process.stdin.unpipe(child.stdin);
     process.stdin.pause();
     process.exitCode = code ?? 1;
   });
-  process.once("SIGINT", () => child.kill("SIGINT"));
-  process.once("SIGTERM", () => child.kill("SIGTERM"));
+  process.once("SIGINT", () => stop("SIGINT"));
+  process.once("SIGTERM", () => stop("SIGTERM"));
 }

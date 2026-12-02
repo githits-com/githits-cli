@@ -8,6 +8,7 @@ import {
   ReadServiceImpl,
   ResolveTargetServiceImpl,
 } from "@githits/core-internal";
+import { createMcpCommandStartup } from "./commands/mcp.js";
 import {
   clearAutoLoginAuthSessionMetadata,
   createAuthCommandDependencies,
@@ -672,6 +673,60 @@ describe("createContainer", () => {
           expect(capturedHeaders?.["x-githits-session-id"]).toMatch(
             /^[0-9a-f]{16}$/,
           );
+        } finally {
+          globalThis.fetch = originalFetch;
+        }
+      }),
+    );
+  });
+
+  it("scopes local MCP agent headers across overlapping tool calls", async () => {
+    await withoutProxyEnv(async () =>
+      withApiToken("ghi-test", async () => {
+        const headers: (string | null)[] = [];
+        const originalFetch = globalThis.fetch;
+        const fetch = mock(async (_url: string, init?: RequestInit) => {
+          headers.push(new Headers(init?.headers).get("x-githits-agent"));
+          return new Response(JSON.stringify("# Example"), {
+            headers: { "Content-Type": "application/json" },
+          });
+        });
+        globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
+        try {
+          const startup = await createMcpCommandStartup(
+            { experimentalTools: true },
+            { updateSkill: async () => {} },
+          );
+          const search = async () => {
+            await startup.services.githitsService.search({ query: "test" });
+            return { content: [] };
+          };
+          await search();
+          const releaseFirst = Promise.withResolvers<void>();
+          const first = startup.traceTool(
+            "get_example",
+            async () => {
+              await releaseFirst.promise;
+              return search();
+            },
+            { name: " first-client ", version: " 0.1.0 " },
+          );
+          try {
+            await startup.traceTool("get_example", search, {
+              name: " second-client ",
+              version: " ",
+            });
+          } finally {
+            releaseFirst.resolve();
+          }
+          await first;
+          await search();
+          expect(headers).toHaveLength(4);
+          expect(headers.slice(1, 3)).toEqual([
+            "second-client",
+            "first-client/0.1.0",
+          ]);
+          expect(headers.at(-1)).toBe(headers[0]);
         } finally {
           globalThis.fetch = originalFetch;
         }
