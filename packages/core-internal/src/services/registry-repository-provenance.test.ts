@@ -7,7 +7,6 @@ import {
   PackageIntelligenceBackendError,
   PackageIntelligenceServiceImpl,
   PackageIntelligenceTargetNotFoundError,
-  PackageIntelligenceVersionNotFoundError,
 } from "./package-intelligence-service.js";
 import {
   createMockPackageLifecycle,
@@ -35,7 +34,13 @@ interface WireRequest {
 }
 
 interface OverviewWireBody {
-  data: { packageSummary: unknown; provenance: unknown };
+  data: {
+    packageInfo: {
+      package: { name: string; registry: string; latestVersion: string };
+      advisoryHistory: { total: number };
+      selectedVersion: Record<string, unknown> | null;
+    };
+  };
 }
 
 function serviceFor(
@@ -62,24 +67,24 @@ function overviewBody(
 ): OverviewWireBody {
   return {
     data: {
-      packageSummary: {
+      packageInfo: {
         package: {
           name: PARAMS.packageName,
           registry: PARAMS.registry,
-          version: "2.2",
           latestVersion: "2.2",
-          license: "MIT",
         },
-        security: {
-          vulnerabilityCount: 0,
-          allVulnerabilityCount: 3,
-          hasCurrentVulnerabilities: false,
-        },
-        latestChangelogs: [{ version: "2.2", body: "Existing notes" }],
-      },
-      provenance: {
+        advisoryHistory: { total: 3 },
         selectedVersion: {
+          requestedVersion: null,
+          isLatest: version === "2.2",
           resolvedVersion: version,
+          recentChangelogs: [{ version, body: "Existing notes" }],
+          licenseInfo: {
+            displayValue: "MIT",
+            kind: "PUBLISHER_DECLARATION",
+            status: "expression",
+            scope: "RELEASE",
+          },
           lifecycle: createMockPackageLifecycle(),
           registryRepository: repository,
         },
@@ -113,44 +118,44 @@ describe("registry repository provenance", () => {
         });
         const query = requests[0]?.query ?? "";
         expect(query).toContain(
-          "packageSummary(registry: $registry, name: $name)",
+          "packageInfo(registry: $registry, name: $name, version: $version)",
         );
-        const selection = query.split("provenance: packageInfo")[1] ?? "";
-        expect(selection).toContain("resolvedVersion");
+        const selection =
+          query.split("selectedVersion {")[1]?.split("security {")[0] ?? "";
+        expect(selection).toContain("requestedVersion resolvedVersion");
         expect(selection).toMatch(
           /registryRepository\s*\{\s*id\s+name\s+url\s*\}/,
         );
         expect(selection).not.toMatch(
-          /githubRepository|changelog|license|sourceDetails|contentDigest/,
+          /githubRepository|sourceDetails|contentDigest/,
         );
-        expect(selection).toContain(
+        expect(query).toContain(
           "affectedVulnerabilityCount unknownVulnerabilityCount",
         );
+        expect(query).toContain("recent @include(if: $includeVerboseFields)");
         expect(query).toContain(
-          "recentVulnerabilities @include(if: $includeVerboseFields)",
-        );
-        expect(query).toContain(
-          "latestChangelogs(limit: 3) @include(if: $includeVerboseFields)",
+          "recentChangelogs(limit: 3) @include(if: $includeVerboseFields)",
         );
         expect(query).not.toContain("quickstart");
       }
     },
   );
 
-  it("does not attach another release's provenance", async () => {
+  it("attaches provenance to the selected release when the registry pointer differs", async () => {
     const result = await serviceFor(overviewBody(GOOGLE, "2.3")).packageSummary(
       PARAMS,
     );
     expect(result.package.latestVersion).toBe("2.2");
-    expect(result.package.registryRepository).toBeUndefined();
+    expect(result.package.version).toBe("2.3");
+    expect(result.package.registryRepository).toEqual(GOOGLE);
   });
 
-  it("omits provenance when the optional root has no data", async () => {
+  it("rejects a reply without a selected release even when a registry pointer exists", async () => {
     const body = overviewBody();
-    const result = await serviceFor({
-      data: { ...body.data, provenance: null },
-    }).packageSummary(PARAMS);
-    expect(result.package.registryRepository).toBeUndefined();
+    body.data.packageInfo.selectedVersion = null;
+    await expect(
+      serviceFor(body).packageSummary(PARAMS),
+    ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
   });
 
   it("rejects an incomplete descriptor rather than inventing its fields", async () => {
@@ -161,75 +166,19 @@ describe("registry repository provenance", () => {
     ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
   });
 
-  it.each([["provenance"], ["provenance", "selectedVersion"]])(
-    "keeps a usable overview when selected-version lookup fails at %p",
-    async (...path) => {
-      const body = overviewBody();
-      const result = await serviceFor({
-        data: { ...body.data, provenance: null },
-        errors: [
-          {
-            message: "Selected release unavailable",
-            extensions: { code: "VERSION_NOT_FOUND" },
-            path,
-          },
-        ],
-      }).packageSummary(PARAMS);
-      expect(result.package.latestVersion).toBe("2.2");
-      expect(result.package.registryRepository).toBeUndefined();
-      expect(result.latestChangelogs?.[0]?.body).toBe("Existing notes");
-    },
-  );
-
-  it("maps only original overview errors when both roots fail", async () => {
+  it("preserves the classified package failure at the overview root", async () => {
     await expect(
       serviceFor({
-        data: { packageSummary: null, provenance: null },
+        data: { packageInfo: null },
         errors: [
           {
-            message: "Extra provenance failure",
-            extensions: { code: "VERSION_NOT_FOUND" },
-            path: ["provenance"],
-          },
-          {
-            message: "Original overview failure",
+            message: "Package not found",
             extensions: { code: "PACKAGE_NOT_FOUND" },
-            path: ["packageSummary"],
-          },
-        ],
-      }).packageSummary(PARAMS),
-    ).rejects.toThrow(/^Original overview failure$/);
-    await expect(
-      serviceFor({
-        errors: [
-          {
-            message: "Extra provenance failure",
-            extensions: { code: "VERSION_NOT_FOUND" },
-            path: ["provenance"],
-          },
-          {
-            message: "Original overview failure",
-            extensions: { code: "PACKAGE_NOT_FOUND" },
-            path: ["packageSummary"],
+            path: ["packageInfo"],
           },
         ],
       }).packageSummary(PARAMS),
     ).rejects.toBeInstanceOf(PackageIntelligenceTargetNotFoundError);
-  });
-
-  it("preserves a provenance error when no overview exists", async () => {
-    await expect(
-      serviceFor({
-        data: { packageSummary: null, provenance: null },
-        errors: [
-          {
-            message: "Selected release unavailable",
-            extensions: { code: "VERSION_NOT_FOUND" },
-            path: ["provenance"],
-          },
-        ],
-      }).packageSummary(PARAMS),
-    ).rejects.toBeInstanceOf(PackageIntelligenceVersionNotFoundError);
   });
 
   it.each([
@@ -237,7 +186,7 @@ describe("registry repository provenance", () => {
     ["FORBIDDEN", PackageIntelligenceAccessError],
     ["CLIENT_UPDATE_REQUIRED", ClientUpdateRequiredError],
   ] as const)(
-    "does not suppress %s on the provenance root",
+    "does not suppress %s on the provenance field",
     async (code, errorClass) => {
       await expect(
         serviceFor({
@@ -246,7 +195,7 @@ describe("registry repository provenance", () => {
             {
               message: "Access or client failure",
               extensions: { code },
-              path: ["provenance"],
+              path: ["packageInfo", "selectedVersion", "registryRepository"],
             },
           ],
         }).packageSummary(PARAMS),

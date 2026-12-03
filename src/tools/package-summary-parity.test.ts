@@ -11,7 +11,7 @@
 //     so envelopes are byte-identical.
 //   - INVALID_ARGUMENT fixture (missing package name) → `toEqual`.
 //     Both surfaces reject the same `npm:` input through `parsePackageSpec`,
-//     then share the builder and version-pin validation.
+//     then share the request builder.
 //
 // Rule IDs are stable; changes to either this test or the parity doc
 // are coordinated.
@@ -20,7 +20,9 @@ import { describe, expect, it, mock, spyOn } from "bun:test";
 import type { PackageIntelligenceService } from "@githits/core-internal";
 import {
   PackageIntelligenceBackendError,
+  PackageIntelligenceServiceImpl,
   PackageIntelligenceTargetNotFoundError,
+  PackageIntelligenceVersionNotFoundError,
 } from "@githits/core-internal";
 import {
   type PkgInfoCommandDependencies,
@@ -28,6 +30,7 @@ import {
 } from "../commands/pkg/info.js";
 import {
   createMockPackageIntelligenceService,
+  createMockTokenProvider,
   defaultPackageSummary,
 } from "../services/test-helpers.js";
 import {
@@ -370,60 +373,205 @@ describe("package_summary parity", () => {
     });
   });
 
-  it("PARITY-ERROR-ENVELOPE: version-pin CLI/MCP validation", async () => {
-    const packageSummary = mock(() => Promise.resolve(defaultPackageSummary));
+  it.each([
+    ["express", "4.21.2", "4.21.2"],
+    ["express", "4", "4.22.3"],
+    ["@types/node", "22.0.0", "22.0.0"],
+  ])(
+    "preserves npm:%s@%s as %s in compact, verbose, and JSON",
+    async (name, requestedVersion, version) => {
+      const summary = structuredClone(defaultPackageSummary);
+      summary.requestedVersion = requestedVersion;
+      Object.assign(summary.package, {
+        name,
+        version,
+        latestVersion: "99.0.0",
+      });
+      delete summary.latestChangelogs;
+      summary.selectedChangelog = {
+        hasChangelog: true,
+        entry: { version, body: "# Selected notes" },
+      };
+      const packageSummary = mock(
+        async (
+          _params: Parameters<PackageIntelligenceService["packageSummary"]>[0],
+        ) => summary,
+      );
+      const service = createMockPackageIntelligenceService({ packageSummary });
+      const deps = cliDeps({ packageIntelligenceService: service });
+      const target = `npm:${name}@${requestedVersion}`;
+      const tool = createParityMcpTool("pkg_info", {
+        packageIntelligenceService: service,
+      });
+
+      for (const verbose of [false, true]) {
+        const stdout = spyOn(process.stdout, "write").mockImplementation(
+          () => true,
+        );
+        let cliText: string;
+        try {
+          await pkgInfoAction(target, { verbose }, deps);
+          cliText = stdout.mock.calls
+            .map(([chunk]) => String(chunk))
+            .join("")
+            .trimEnd();
+        } finally {
+          stdout.mockRestore();
+        }
+        const result = await tool.handler({ target, verbose }, {});
+        expect(result.isError).toBeUndefined();
+        expect(result.content[0]?.text).toBe(cliText);
+        expect(cliText).toContain(`${name} @ ${version}`);
+        expect(cliText).toMatch(/Registry latest\s+99\.0\.0/);
+        expect(cliText).toContain("Selected: 5 affected");
+        if (requestedVersion !== version)
+          expect(cliText).toMatch(/Requested\s+4/);
+        expect(cliText.includes("Selected-release changelog")).toBe(verbose);
+      }
+
+      const cli = await cliJson(target, deps);
+      const mcp = await tool.handler({ target, format: "json" }, {});
+      expect(mcp.isError).toBeUndefined();
+      expect(cli).toEqual(JSON.parse(mcp.content[0]?.text ?? ""));
+      expect(cli).toMatchObject({
+        name,
+        requestedVersion,
+        version,
+        latestVersion: "99.0.0",
+        vulnerabilities: { affectsSelectedVersion: true, total: 5 },
+        selectedChangelog: {
+          hasChangelog: true,
+          entry: { version, summary: "Selected notes" },
+        },
+      });
+      expect(cli).not.toHaveProperty("vulnerabilities.affectsLatest");
+      expect(cli).not.toHaveProperty("vulnerabilities.recent");
+      expect(cli).not.toHaveProperty("recentChanges");
+      expect(packageSummary.mock.calls).toEqual(
+        [false, false, true, true, true, true].map((includeVerboseFields) => [
+          {
+            registry: "NPM",
+            packageName: name,
+            version: requestedVersion,
+            includeVerboseFields,
+          },
+        ]),
+      );
+    },
+  );
+
+  it("retains typed release suggestions on both surfaces", async () => {
+    const packageSummary = mock(async () => {
+      throw new PackageIntelligenceVersionNotFoundError(
+        "The registry has no such version.",
+        "npm:express",
+        "9999.0.0",
+        ["5.3.0", "5.2.1"],
+      );
+    });
     const service = createMockPackageIntelligenceService({
-      packageSummary: packageSummary as never,
+      packageSummary,
     });
-    const cli = await cliJson(
-      "npm:express@5.2.1",
-      cliDeps({ packageIntelligenceService: service }),
-    );
-    const { json, isError } = await mcpJson(
-      { target: "npm:express@5.2.1" },
-      packageSummary as never,
-    );
-
-    expect(isError).toBe(true);
-    expect(cli).toEqual({
-      error: "pkg info returns the default selected release; omit @5.2.1.",
-      code: "INVALID_ARGUMENT",
-      retryable: false,
-    });
-    expect(json).toEqual({
-      error: "pkg_info returns the default selected release; omit @5.2.1.",
-      code: "INVALID_ARGUMENT",
-      retryable: false,
-    });
-    expect(Object.keys(cli as object).sort()).toEqual(
-      Object.keys(json as object).sort(),
-    );
-    expect(packageSummary).not.toHaveBeenCalled();
-  });
-
-  it("Pub exact pins with build metadata are rejected before service calls", async () => {
-    const packageSummary = mock(() => Promise.resolve(defaultPackageSummary));
-    const service = createMockPackageIntelligenceService({
-      packageSummary: packageSummary as never,
-    });
-    const target = "pub:CaseSensitivePubPackage@1.2.3+build.7";
-
+    const target = "npm:express@9999.0.0";
     const cli = await cliJson(
       target,
       cliDeps({ packageIntelligenceService: service }),
     );
-    const { json, isError } = await mcpJson(
-      { target },
-      packageSummary as never,
-    );
+    const { json, isError } = await mcpJson({ target }, packageSummary);
 
     expect(isError).toBe(true);
-    expect(cli).toMatchObject({ code: "INVALID_ARGUMENT", retryable: false });
-    expect(json).toMatchObject({ code: "INVALID_ARGUMENT", retryable: false });
-    expect((cli as Record<string, unknown>).error).toContain("1.2.3+build.7");
-    expect((json as Record<string, unknown>).error).toContain("1.2.3+build.7");
-    expect(packageSummary).not.toHaveBeenCalled();
+    for (const payload of [cli, json]) {
+      expect(payload).toMatchObject({
+        code: "VERSION_NOT_FOUND",
+        retryable: false,
+        details: {
+          package: "npm:express",
+          requestedVersion: "9999.0.0",
+          availablePackageVersions: ["5.3.0", "5.2.1"],
+        },
+      });
+    }
   });
+
+  it.each([
+    {
+      target: "npm:example",
+      message: "There is no current release.",
+      extensions: { code: "NO_CURRENT_RELEASE", retryable: false },
+      expected: {
+        code: "BACKEND_ERROR",
+        retryable: false,
+        details: { graphqlCode: "NO_CURRENT_RELEASE" },
+      },
+    },
+    {
+      target: "npm:example@99.0.0",
+      message: "The requested release was not published.",
+      extensions: {
+        code: "VERSION_NOT_FOUND",
+        package: "npm:example",
+        requested_version: "99.0.0",
+        latest_version: "2.0.0",
+        available_package_versions: ["2.0.0", "1.0.0"],
+      },
+      expected: {
+        code: "VERSION_NOT_FOUND",
+        retryable: false,
+        details: {
+          requestedVersion: "99.0.0",
+          availablePackageVersions: ["2.0.0", "1.0.0"],
+        },
+      },
+    },
+    {
+      target: "npm:example@1.0.0",
+      message: "Release selection temporarily unavailable.",
+      extensions: { code: "UPSTREAM_ERROR", retryable: true },
+      expected: {
+        code: "BACKEND_ERROR",
+        retryable: true,
+        details: { graphqlCode: "UPSTREAM_ERROR" },
+      },
+    },
+  ])(
+    "returns a typed root failure on both surfaces for $target",
+    async ({ target, message, extensions, expected }) => {
+      const fetchFn = mock(async () =>
+        Response.json({
+          data: { packageInfo: null },
+          errors: [{ message, path: ["packageInfo"], extensions }],
+        }),
+      );
+      const service = new PackageIntelligenceServiceImpl(
+        "https://pkgseer.test",
+        createMockTokenProvider(),
+        fetchFn as unknown as typeof fetch,
+      );
+      const cli = await cliJson(
+        target,
+        cliDeps({ packageIntelligenceService: service }),
+      );
+      const tool = createParityMcpTool("pkg_info", {
+        packageIntelligenceService: service,
+      });
+      const mcp = await tool.handler({ target, format: "json" }, {});
+      const json = JSON.parse(mcp.content[0]?.text ?? "");
+      expect(mcp.isError).toBe(true);
+      for (const failure of [cli, json]) {
+        expect(failure).toMatchObject(expected);
+        expect(failure).not.toHaveProperty("version");
+        expect(failure).not.toHaveProperty("details.packageOverview");
+      }
+      const mcpText = await tool.handler({ target }, {});
+      expect(mcpText.isError).toBe(true);
+      expect(mcpText.content[0]?.text).toContain(
+        extensions.code === "VERSION_NOT_FOUND"
+          ? "Did you mean 2.0.0, 1.0.0?"
+          : message,
+      );
+      expect(fetchFn).toHaveBeenCalledTimes(3);
+    },
+  );
 
   it("PARITY-ERROR-ENVELOPE: INVALID_ARGUMENT (missing package name) CLI === MCP", async () => {
     // Both surfaces: parsePackageSpec rejects the bare "npm:" (no name)

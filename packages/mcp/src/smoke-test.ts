@@ -1109,6 +1109,29 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     typeof pkgInfoJson.versionCount === "number",
     "pkg_info json missing version count",
   );
+  const selectedInfo = assertJsonResult(
+    await callTool(caller, "pkg_info", {
+      target: "npm:express@4.21.2",
+      format: "json",
+    }),
+    "pkg_info selected release",
+  );
+  assertRecord(selectedInfo, "pkg_info selected release");
+  assert(
+    selectedInfo.requestedVersion === "4.21.2" &&
+      selectedInfo.version === "4.21.2" &&
+      typeof selectedInfo.latestVersion === "string",
+    "pkg_info selected release must distinguish the request, release, and registry latest",
+  );
+  assertRecord(selectedInfo.selectedChangelog, "pkg_info selected changelog");
+  assertRecord(
+    selectedInfo.selectedChangelog.entry,
+    "pkg_info selected changelog entry",
+  );
+  assert(
+    selectedInfo.selectedChangelog.entry.version === selectedInfo.version,
+    "pkg_info selected changelog must describe the resolved release",
+  );
   const pkgInfoVerboseJson = assertJsonResult(
     await callTool(caller, "pkg_info", {
       target: "npm:express",

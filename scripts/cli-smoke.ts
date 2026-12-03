@@ -109,6 +109,12 @@ export const JSON_PARITY_FIXTURES: JsonParityFixture[] = [
     mcpArgs: { target: "npm:express", format: "json" },
   },
   {
+    name: "pkg_info_selected_release",
+    cliArgs: ["pkg", "info", "npm:express@4.21.2", "--json"],
+    mcpTool: "pkg_info",
+    mcpArgs: { target: "npm:express@4.21.2", format: "json" },
+  },
+  {
     name: "pkg_info_cargo",
     cliArgs: ["pkg", "info", "cargo:serde", "--json"],
     mcpTool: "pkg_info",

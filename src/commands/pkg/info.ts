@@ -30,9 +30,7 @@ export interface PkgInfoCommandDependencies {
 }
 
 /**
- * Core `pkg info` action. Rejects `@<version>` with a clear
- * INVALID_ARGUMENT (never silently changes the requested release), then delegates
- * to the shared request builder and response formatter.
+ * Core `pkg info` action. Uses the shared package selector and overview formatter.
  */
 export async function pkgInfoAction(
   spec: string,
@@ -42,7 +40,7 @@ export async function pkgInfoAction(
   try {
     requireAuth(deps);
   } catch (error) {
-    if (options.json) handlePkgInfoCommandError(error, true);
+    if (options.json) handlePkgInfoCommandError(error, options);
     throw error;
   }
 
@@ -54,15 +52,11 @@ export async function pkgInfoAction(
     }
 
     const parsed = parsePackageSpec(spec);
-    if (parsed.version !== undefined) {
-      throw new InvalidPackageSpecError(
-        `pkg info returns the default selected release; omit @${parsed.version}.`,
-      );
-    }
 
     const { params } = buildPackageSummaryParams({
       registry: parsed.registry,
       packageName: parsed.name,
+      version: parsed.version,
     });
     const summary = await deps.packageIntelligenceService.packageSummary({
       ...params,
@@ -72,7 +66,9 @@ export async function pkgInfoAction(
     if (
       summary.package.githubRepositoryError ||
       summary.package.registryRepositoryError ||
-      summary.securityError
+      summary.securityError ||
+      summary.advisoryHistoryError ||
+      summary.changelogError
     )
       process.exitCode = 1;
 
@@ -90,26 +86,25 @@ export async function pkgInfoAction(
     });
     process.stdout.write(output);
   } catch (error) {
-    handlePkgInfoCommandError(error, options.json ?? false);
+    handlePkgInfoCommandError(error, options);
   }
 }
 
-function handlePkgInfoCommandError(error: unknown, json: boolean): never {
+function handlePkgInfoCommandError(
+  error: unknown,
+  options: PkgInfoCommandOptions,
+): never {
   const mapped = mapPackageIntelligenceErrorForCli(error);
-
-  if (json) {
+  if (options.json) {
     console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
     process.exit(1);
   }
 
-  // Bare mapped message. Domain messages (`Package 'npm:foo' not found.`,
-  // `pkg info returns the default selected release; omit @4.18.0.`) are
-  // already caller-readable.
   console.error(formatMappedErrorForTerminal(mapped));
   process.exit(1);
 }
 
-const PKG_INFO_DESCRIPTION = `Default-release package overview for dependency triage.
+const PKG_INFO_DESCRIPTION = `Package overview for dependency triage.
 
 Default output shows license, description, repository popularity
 (stars/forks/issues and [ARCHIVED] when applicable), downloads,
@@ -119,29 +114,31 @@ not establish health. --verbose adds full publisher explanations and source
 evidence in text or JSON. Publisher replacements are advice, not upgrade
 recommendations. Verbose text also adds GitHub language/topics/last-pushed,
 published-version count, download refresh date, package-wide advisory history
-(all versions), and recent changes.
+(all versions), and recent changes or exact selected-release notes.
 Inspect package history with:
 githits pkg vulns <registry>:<name> --scope all.
 
-Package spec: <registry>:<name>. Supported registries: ${PKGSEER_REGISTRY_LIST}.
+Package spec: <registry>:<name>[@<version>]. Supported registries: ${PKGSEER_REGISTRY_LIST}.
 
-Example: githits pkg info npm:express
+Examples: githits pkg info npm:express
+          githits pkg info npm:express@4.21.2
 
-Uses the default selected release and explains any skipped registry latest.`;
+Use an exact published version or a numeric prefix for the newest stable match.
+Omit the version for the default selected release and any skipped registry latest.`;
 
 export function registerPkgInfoCommand(pkgCommand: Command): Command {
   return pkgCommand
     .command("info")
     .summary("Show a package overview")
     .description(PKG_INFO_DESCRIPTION)
-    .argument("<spec>", "Package spec, e.g. npm:express or pypi:requests")
+    .argument("<spec>", "Package spec, e.g. npm:express or npm:express@4.21.2")
     .option(
       "-v, --verbose",
-      "Show lifecycle sources, collection times and publisher details, plus GitHub language/topics/last-pushed, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes",
+      "Show lifecycle sources, collection times and publisher details, plus GitHub metadata, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes",
     )
     .option(
       "--json",
-      "Emit JSON with selected version, registry latest/difference, version count, refresh date, advisory history, and compact lifecycle warnings; add --verbose for publisher explanations and source evidence",
+      "Emit JSON with requested and resolved versions, registry latest, license provenance, advisory history, changelog summaries, and compact lifecycle warnings. Add --verbose for publisher explanations and source evidence",
     )
     .action(async (spec: string, options: PkgInfoCommandOptions) => {
       const deps = await createContainer();

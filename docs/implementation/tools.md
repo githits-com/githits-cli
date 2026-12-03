@@ -144,7 +144,7 @@ Use the tools in these roles:
   The initial `search` call can complete directly; never repeat it to poll.
   A completed or terminal reference is stored; do not poll it or an unrecognized
   status. Start a later search when a fresh session is needed.
-- **Package intelligence:** Use `pkg_info` for a default-release health and
+- **Package intelligence:** Use `pkg_info` for a default or specified release health and
   adoption overview, `pkg_vulns` for CVEs/advisories and affected or fixed
   versions, `pkg_deps` for dependency graphs, `pkg_changelog` for release and
   changelog evidence, and `pkg_upgrade_review` for current-versus-target
@@ -172,7 +172,7 @@ callable.
 | `search` | `query`, `target?` (compact string), `targets?` (compact strings), `source?`, `public_only?`, `allow_partial_results?`, `limit?`, `offset?`, `wait_timeout_ms?`, `format?` | Discover relevant docs, code, and symbols in a known public target. Pass `query` and either `target` or `targets`, not both. Constraints belong in `query`; inspect qualifier/source warnings. Continue only with an explicit `searchRef` and `search_status` action. |
 | `search_status` | `search_ref`, `wait_timeout_ms?`, `format?` | Continue an explicit search reference for progress and results. Pass the returned `searchRef` as `search_ref` only with an explicit continuation action. Partial hits require the original opt-in; terminal or unrecognized statuses are not polled. |
 | `list` | `target`, `paths?`, `recursive?`, `file_types?`, `languages?`, `intents?`, `limit?`, `after?`, `wait_timeout_ms?`, `format?` | List files or documentation pages in one package, repository, or explicit site inventory. Target-relative literal paths and globs form a union for every target. Selected directories show immediate children unless `recursive` expands them; glob depth is independent. Default text is one path per line with direct read and continuation guidance. JSON preserves exact actions and metadata for programmatic consumers. |
-| `pkg_info` | `target` (unpinned package string), `verbose?`, `format?` | Assess package health and adoption: license, downloads, and activity. Requires an unpinned package target and describes the default selected release; selected-release affectedness and package-wide history counts are distinct. |
+| `pkg_info` | `target` (package string), `verbose?`, `format?` | Assess package health and adoption for a default or specified release. Selected-release affectedness and package-wide history are independent. |
 | `pkg_vulns` | `target` (package string), `min_severity?`, `advisory_scope?`, `include_withdrawn?`, `include_transitive?`, `details?`, `verbose?`, `format?` | Check package vulnerabilities and full advisory reports; never rely on memory. Set `details: true` for full current source Markdown and typed metadata on direct rows. Use current evidence, not memory or cutoff disclaimers; distinguish selected-version risk from package history. Transitive evidence is opt-in and adds graph-analysis cost; selected fields define filter/scope limits. |
 | `pkg_deps` | `target` (package string), `lifecycle?`, `include_importers?`, `include_issues?`, `max_depth?`, `format?` | Inspect what a package depends on, directly or transitively. Direct runtime dependencies are the default; fields opt into other groups, transitive footprint, importer provenance or issue analysis. Public graphs are not application lockfile/reachability evidence. |
 | `pkg_changelog` | `target`, `limit?`, `changes?`, `omit_bodies?`, `verbatim?`, `verbose?`, `body_lines?`, `format?` | All parsed statements with available classifications; `changes` filters before pagination. `verbatim` shows original notes instead; `verbose` is its deprecated alias. Body omission shows only the timeline. Latest mode caps entries; pins select one release; `@from..to` excludes `from` and includes `to`. Empty selections succeed. |
@@ -199,7 +199,7 @@ defaults to the GitHits-managed endpoint and can be overridden via
 `pkg_vulns`, `pkg_deps`, and `pkg_changelog` require
 `target: "registry:name[@version]"`, for example `npm:express@5.2.1`; omit the
 pin for latest. `pkg_changelog` also accepts `@from..to` intervals.
-`pkg_info` requires an unpinned target such as `npm:express`. These tools accept
+`pkg_info` accepts `npm:express`, `npm:express@4.21.2`, or `npm:express@4`. These tools accept
 package coordinates, not repository, site, or read locators. Scoped npm and Maven
 names retain their `@` and `:` respectively. Their old separate coordinate inputs
 are removed, not aliases. `pkg_upgrade_review` still uses the structured inputs
@@ -256,7 +256,7 @@ taxonomy owns this conversion; the separate MCP capability matrix includes Pub f
 vulnerability queries. Neither surface fetches pub.dev or selects dependency versions.
 
 Package names retain native case and exact version strings retain build metadata.
-`pkg info pub:path` remains unpinned. Download counts are package-wide observations:
+`pkg info pub:path` uses the read default. An optional selector preserves build metadata. Download counts are package-wide observations:
 zero is known zero and absent counts remain unknown. Dependency graphs, advisory facts,
 release evidence, unsupported-context errors, and preparation outcomes remain backend
 facts. Public package queries do not establish an uploaded Dart project's graph or a
@@ -435,82 +435,65 @@ contributors are not copied onto generic progress targets, and
 
 ### `pkg_info` response shape
 
-**Default MCP text + JSON opt-in.** `pkg_info` defaults to compact triage text:
-identity/license, description, repository popularity, publish age, downloads and
-selected-release security. `Latest` (or `Selected` when registry latest differs)
-uses combined package-attributed native and repository findings for the displayed
-release. Counts, affectedness and uncertainty come from the backend; Related
-evidence never increases package counts. A partial zero is labelled as zero
-known to affect the release, rather than a completed negative; actual unresolved
-package-advisory counts remain visible. Native package-wide history is separately
-labelled `Native history`; it is not a bound on combined findings.
+**Single-package target.** `pkg_info` accepts `registry:name` or
+`registry:name@version`, including scoped npm names such as
+`npm:@types/node@22.0.0`. Established registry selection resolves an exact
+published version or a numeric prefix to one release. The shared parser and
+request builder normalize the target before the request. An absent version
+uses registry read policy. Typed `VERSION_NOT_FOUND` preserves the requested
+version, observed registry latest and available registry releases when supplied.
+Missing or non-string MCP targets fail SDK validation.
 
-Backend effective assessment is authoritative. A usable exact package-version
-assessment determines that vulnerability's package result; qualified Git evidence
-fills missing package facts. Broader or lower-fit same-CVE evidence remains
-provenance and does not add an uncertainty warning to a resolved result. The
-client never recomputes that choice from the raw evidence or merges route counts.
+One strict GraphQL `packageInfo` request provides package and release facts.
+A successful response contains a concrete `selectedVersion` for both an
+omitted selector and an explicit one. JSON `requestedVersion` appears for an
+explicit selector. `version` and `publishedAt` describe the resolved release.
+`latestVersion` and `latestVersionPublishedAt` describe the observed registry
+pointer, and `registryLatestDifference` explains a native default when available.
+Downloads and GitHub
+popularity are package-wide observations. `registryRepository` describes the
+selected artifact repository, while `repository` gives the package source
+repository. Unpinned JSON `license` carries the display label. Pinned JSON
+`license` carries a release-qualified value when present. The `licenseInfo`
+object preserves display, attribution and release applicability, including
+publisher, repository and provider evidence classes.
 
-Resolved findings are displayed directly, without a source-processing caveat or
-manual ALL/verbose command. Actual unresolved package counts remain visible, and
-genuine preparation, unavailable-data and unproved Related applicability reasons
-are expressed as facts. These are unavailable results, not instructions for the
-caller to reconcile advisories. Raw reasons and per-original provenance remain
-lossless in JSON; verbose direct reports expose the evidence without making it a
-second deciding result. The shared assessment helper owns reason wording. No
-additional overview request, provenance field or source-body fetch is added.
+**Advisory scope.** `vulnerabilities.total`, affectedness, assessment completeness
+and reasons describe the selected release, using combined package-attributed
+native and retained repository findings. The backend decides package
+applicability and Related evidence stays separate. `affectsLatest` remains
+the unpinned compatibility key. An explicit selector uses
+`affectsSelectedVersion`. Text labels the selected release and shows uncertainty
+independently of confirmed affectedness. Native advisory history is package-wide,
+deduplicated and withdrawn-excluded. It can remain available without a
+selected-release assessment. Its canonical JSON paths are `advisoryHistory.total`
+and `advisoryHistory.recent`. Unpinned JSON retains `vulnerabilities.recent` as
+the deprecated identical alias when the selected-security container is present.
+Text renders native rows once under `Native advisory history (all versions)`.
 
-JSON `vulnerabilities.total` is the matched selected release's confirmed affected
-count; the compatibility key `affectsLatest` maps directly to
-`selectedVersionAffected`, not to the registry pointer. Optional
-`assessmentStatus`, `assessmentComplete`, `assessmentReasons` and
-`unknownVulnerabilityCount` preserve the backend verdict and coverage. Missing or
-mismatched combined security omits the entire `vulnerabilities` container; absence
-is not zero or false. Available native history remains independently under
-`advisoryHistory.total` and, in verbose/JSON projections, `advisoryHistory.recent`.
-The published `vulnerabilities.recent` path is deprecated but retained as an alias
-with identical native historical rows and existing breadth/omission semantics
-whenever both selected security and history are available. If selected security
-is unavailable, its container and old alias are absent while canonical history
-survives. No removal of the published alias is part of this change. Text renders
-historical rows once under `Native advisory history (all versions)`.
+**Compact and detailed modes.** Compact text includes the native history total
+and selected-release security, license and lifecycle evidence. It uses the
+backend's `selectedVersion.isLatest` to label release scope. Verbose text and JSON add
+GitHub details, version count, observation dates and native history rows.
+Unpinned detailed output shows up to three recent changelogs through the
+selected bound. A pinned request uses the same exact changelog field as
+`pkg_changelog` and shows only the resolved release's note summary or confirmed
+absence of notes. Verbosity also expands publisher lifecycle evidence in either
+text or JSON.
 
-`verbose: true` adds GitHub language/topics/last-pushed, version count, download
-refresh date, historical advisory rows and recent changes. JSON requests those
-same detailed selections while compact text omits history rows and changelogs.
-Other metadata/lifecycle behavior, unpinned inputs and default release selection
-remain unchanged. Null scalars and empty historical arrays are omitted; backend
-assessment reasons retain their array, including an empty array. An unavailable
-historical parent does not invent zero history or hide valid selected findings.
-CLI help routes full-history inspection to `githits pkg vulns <registry>:<name>
---scope all`; MCP uses `pkg_vulns` and `advisory_scope="all"`. Use the overview's
-returned release when inspecting that selected release's full report.
+Nullable field throttles can accompany the surviving overview. The CLI
+prints that result and sets exit status 1 for an optional throttle. MCP returns
+the result without `isError`. Release-acquisition errors at `packageInfo` use the
+standard classified failure envelope for both default and explicit selection.
+A confirmed version miss reports `VERSION_NOT_FOUND` with available suggestions.
+CLI uses stderr and exit status 1, and MCP sets `isError`. For errors that null
+the strict root, including failures of non-null license and lifecycle fields,
+the client retains the typed error classification.
 
-The overview query selects `package.version`, `publishedAt` and `registryLatestDifference {version reason}` for every mode, and registry-pointer version/date only for verbose/JSON. It also selects `packageInfo.selectedVersion { resolvedVersion registryRepository { id name url } }`. The service attaches the descriptor on exact equality with the displayed overview version. A provenance-only lookup failure omits the descriptor while preserving usable overview output; primary/pathless errors keep their existing classification, and authentication/access/client-update errors remain fatal. History and unpinned tool arguments remain unchanged. The `packageInfo.selectedVersion.registryRepository` schema must reach production before these clients are released or adopted by hosted MCP; an older schema rejects the new selections. Dev qualification does not establish production availability.
-The same document selects `provenance.package {registry name}` and the six
-consumed `packageInfo.security` scalars. Core attaches combined security only for
-matching canonical registry/name and resolved release, normalizing enum registry
-casing through the shared registry helper. Deprecated `packageSummary` supplies
-metadata and native history only; its current-count/boolean fields are not
-selected. There is one request and no advisory-page, evidence, digest or OSV body
-fetch. Error paths invalidate only their own security or selected-version subtree;
-a parent provenance error or a non-null leaf error that nulls the whole root
-invalidates all its facets and reports their unavailability. Security throttling has its own
-`securityError`, while provenance/lifecycle and GitHub errors retain existing
-metadata fields. Authentication, access and client-update errors stay fatal.
-The combined security schema and effective package-assessment policy must be
-delivered to the target environment before release or hosted adoption. Dev
-qualification alone does not establish production availability.
-
-Focused live validation after building: `bun run scripts/registry-repository-smoke.ts`. This dev-only script clears token/service overrides and runs `dist/cli.js` under Node for both CLI and actual SDK stdio MCP, checking Google, Central and null info output plus pinned shared dependency/vulnerability identities. It never invokes `auth token` or prints credentials.
-
-**No quickstart.** `pkg_info` intentionally does not expose install commands or usage snippets. Those values are package-manager-specific and not verified enough for dependency evaluation. Use `search`, `list`, `read`, or `get_example` when usage guidance is needed.
-
-**Validation.** MCP requires `target: z.string()`. The handler trims and parses it with the shared `parsePackageSpec`, then uses `buildPackageSummaryParams`; domain failures produce the same mapped `{error, code, retryable}` envelope as CLI. Missing or non-string targets fail SDK schema validation.
-
-**Default selected release.** `packageSummary.package.version` and `publishedAt` describe the release selected for an omitted version, independently of the registry latest pointer. `registryLatestDifference` explains DEPRECATED, YANKED, NO_FILES, UNLISTED or PRERELEASE_EXCLUDED pointers. JSON preserves selected and pointer facts separately, omitting null selected fields; text shows no selected version when absent. A prerelease-only response may report null or the pointer as its version with PRERELEASE_EXCLUDED; either way text requires explicit selection and does not claim a default install. Both MCP `pkg_info` and CLI `githits pkg info` reject an embedded `@version` with actionable `INVALID_ARGUMENT` before any service call. The API must support these selected-release fields before releasing these clients or adopting the MCP package; older schemas reject the query. Development qualification does not establish production availability.
-
-`pkg_info` shares its envelope builder, text formatter, and error classifier with the CLI `githits pkg info` command via `packages/mcp/src/shared/package-summary-request.ts`, `packages/mcp/src/shared/package-summary-response.ts`, and `packages/mcp/src/shared/package-intelligence-error-map.ts`. The parity test (`src/tools/package-summary-parity.test.ts`) proves exact normalized requests, equal JSON envelopes, and no-service version-pin rejection.
+`pkg_info` shares its request builder, success payload, terminal formatter and
+error classifier with `githits pkg info`. Qualify the required `packageInfo`
+history and changelog fields in the target environment before release or hosted
+adoption.
 
 ### `pkg_vulns` response shape
 
@@ -668,7 +651,7 @@ Source links stay next to release/source groups, without a global Sources table.
 
 **Empty and no-notes success.** Backend `source === null` plus empty entries is a successful empty timeline. Exact selected releases without notes succeed with `hasChangelog: false`. Actual missing packages and missing exact versions continue through `NOT_FOUND` / `VERSION_NOT_FOUND`.
 
-**Overlap with `pkg_info`.** `pkg_info` already surfaces a short-form `recentChanges` block (from the backend's `latestChangelogs` field on `PackageSummaryResult`). For a quick "what shipped recently" glance embedded in a package overview, use `pkg_info`. For range-capable, exact-release, body-rich changelog lookup, use `pkg_changelog`.
+**Overlap with `pkg_info`.** `pkg_info` includes brief change summaries in detailed mode. Unpinned overviews show recent changes through the selected release. Pinned overviews show that release's exact entry. Use `pkg_changelog` for full notes, statements or a release range.
 
 `pkg_changelog` shares its envelope builder and text formatter with the CLI `githits pkg changelog` command via `packages/mcp/src/shared/package-changelog-request.ts` and `packages/mcp/src/shared/package-changelog-response.ts`. MCP defaults to parsed statements with native `format="json"` hints for bounded cuts and `verbatim=true` for original notes. The parity test (`src/tools/package-changelog-parity.test.ts`) passes `format: "json"` and asserts CLI/MCP equality for latest, exact, range, omitted bodies, empty selections, and mapped errors.
 

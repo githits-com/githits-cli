@@ -54,9 +54,8 @@ Actions cannot be constructed when the original invocation has no matching
 operand. Root color switches, grep short switches, unversioned upgrade-review
 package operands and canonical package casing are supported.
 
-`pkg info` remains unpinned. `resolve` still rejects canonical targets
-locally. These tools preserve unexpected structured errors without inventing
-new version parameters. Grep `target_issues`, validation, indexing and auth
+`pkg info` and `pkg_info` accept a selector in the target and use the shared
+version-not-found recovery. `resolve` still rejects canonical targets locally. Grep `target_issues`, validation, indexing and auth
 recovery follow their existing contracts.
 
 Structured validation recovery using `input_path` and `reason` is deferred until

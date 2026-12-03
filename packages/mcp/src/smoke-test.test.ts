@@ -1788,6 +1788,19 @@ function smokeJsonResponse(
     case "get_example":
       return jsonResult({ result: "example" });
     case "pkg_info":
+      if (args.target === "npm:express@4.21.2") {
+        return jsonResult({
+          registry: "npm",
+          name: "express",
+          requestedVersion: "4.21.2",
+          version: "4.21.2",
+          latestVersion: "5.3.0",
+          selectedChangelog: {
+            hasChangelog: true,
+            entry: { version: "4.21.2" },
+          },
+        });
+      }
       return jsonResult({
         registry:
           args.target === "cargo:serde" || args.target === "crates:serde"

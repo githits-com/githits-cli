@@ -7,8 +7,8 @@ import {
 import { createMockTokenProvider } from "./test-helpers.js";
 
 const target = { registry: "NPM" as const, packageName: "example" };
-const githubPath = ["packageSummary", "package", "githubRepository"];
-const provenancePath = ["provenance", "selectedVersion"];
+const githubPath = ["packageInfo", "package", "githubRepository"];
+const selectedPath = ["packageInfo", "selectedVersion"];
 const repository = {
   id: "npm:public",
   name: "npm",
@@ -44,37 +44,36 @@ function providerError(
 function body(githubThrottled: boolean, provenanceThrottled: boolean) {
   return {
     data: {
-      packageSummary: {
+      packageInfo: {
         package: {
           name: "example",
-          version: "1.0.0",
-          license: "MIT",
+          registry: "NPM",
           downloadsLastMonth: 1000,
           githubRepository: githubThrottled ? null : github,
         },
-        security: {
-          allVulnerabilityCount: 3,
-          vulnerabilityCount: 1,
-          hasCurrentVulnerabilities: true,
-        },
-        latestChangelogs: [
-          { version: "1.0.0", body: "Healthy existing notes" },
-        ],
-      },
-      provenance: provenanceThrottled
-        ? null
-        : {
-            selectedVersion: {
-              resolvedVersion: "1.0.0",
-              registryRepository: repository,
-              lifecycle,
-            },
+        advisoryHistory: { total: 3 },
+        selectedVersion: {
+          requestedVersion: null,
+          isLatest: true,
+          resolvedVersion: "1.0.0",
+          recentChangelogs: [
+            { version: "1.0.0", body: "Healthy existing notes" },
+          ],
+          licenseInfo: {
+            displayValue: "MIT",
+            kind: "PUBLISHER_DECLARATION",
+            status: "expression",
+            scope: "RELEASE",
           },
+          registryRepository: provenanceThrottled ? null : repository,
+          lifecycle,
+        },
+      },
     },
     errors: [
       ...(githubThrottled ? [providerError(githubPath)] : []),
       ...(provenanceThrottled
-        ? [providerError(provenancePath, "user", 2201)]
+        ? [providerError([...selectedPath, "registryRepository"], "user", 2201)]
         : []),
     ],
   };
@@ -143,11 +142,10 @@ it.each([
     }
     if (provenanceThrottled) {
       expect(result.package.registryRepository).toBeUndefined();
-      expect(result.lifecycle).toBeUndefined();
+      expect(result.lifecycle).toEqual(lifecycle);
       expect(result.package.registryRepositoryError).toMatchObject({
         code: "RATE_LIMITED",
-        message:
-          "Registry provenance and lifecycle warnings temporarily unavailable (RATE_LIMITED).",
+        message: "Registry provenance temporarily unavailable (RATE_LIMITED).",
         retryable: true,
         rateLimitScope: "repository_provider",
         tokenSource: "user",
@@ -176,15 +174,19 @@ it.each([
     },
   },
   {
-    name: "latestChangelogs throttle",
-    sibling: providerError(["packageSummary", "latestChangelogs"]),
+    name: "changelog error with non-null notes",
+    sibling: providerError([
+      "packageInfo",
+      "selectedVersion",
+      "recentChangelogs",
+    ]),
   },
   {
     name: "missing-source sibling",
     sibling: {
       message: "Source unavailable",
       extensions: { code: "NOT_FOUND" },
-      path: ["packageSummary", "package"],
+      path: ["packageInfo", "package"],
     },
   },
 ])("keeps $name as a classified whole-tool failure", async ({ sibling }) => {
@@ -200,6 +202,42 @@ it.each([
   expect(fetchFn).toHaveBeenCalledTimes(1);
 });
 
+it.each(["licenseInfo", "lifecycle"])(
+  "preserves a typed root failure when the non-null %s field fails",
+  async (field) => {
+    const { service } = setup({
+      data: { packageInfo: null },
+      errors: [providerError([...selectedPath, field])],
+    });
+    await expect(service.packageSummary(target)).rejects.toMatchObject({
+      graphqlCode: "RATE_LIMITED",
+      retryable: true,
+    });
+  },
+);
+
+it("retains the selected release when the nullable recent notes are throttled", async () => {
+  const payload = body(false, false);
+  Object.assign(payload.data.packageInfo.selectedVersion, {
+    recentChangelogs: null,
+  });
+  const { service } = setup({
+    ...payload,
+    errors: [
+      providerError(["packageInfo", "selectedVersion", "recentChangelogs"]),
+    ],
+  });
+  const result = await service.packageSummary(target);
+  expect(result.package.version).toBe("1.0.0");
+  expect(result.package.license).toBe("MIT");
+  expect(result.latestChangelogs).toBeUndefined();
+  expect(result.changelogError).toMatchObject({
+    code: "RATE_LIMITED",
+    message: "Recent changelogs temporarily unavailable (RATE_LIMITED).",
+    retryAfterMs: 1501,
+  });
+});
+
 it("retains provenance authentication failure alongside nullable metadata throttling", async () => {
   const payload = body(true, false);
   const { service, fetchFn, token } = setup({
@@ -208,7 +246,7 @@ it("retains provenance authentication failure alongside nullable metadata thrott
       ...payload.errors,
       {
         message: "Authentication required",
-        path: ["provenance"],
+        path: [...selectedPath, "lifecycle"],
         extensions: { code: "UNAUTHORIZED" },
       },
     ],
@@ -226,13 +264,13 @@ it.each([
   {
     name: "missing base name",
     update: (payload: ReturnType<typeof body>) => {
-      payload.data.packageSummary.package.name = "";
+      payload.data.packageInfo.package.name = "";
     },
   },
   {
     name: "malformed Github data",
     update: (payload: ReturnType<typeof body>) => {
-      Object.assign(payload.data.packageSummary.package, {
+      Object.assign(payload.data.packageInfo.package, {
         githubRepository: { stargazersCount: "wrong-type" },
       });
     },

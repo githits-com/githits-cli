@@ -9,7 +9,7 @@
  *   typed `PackageIntelligenceVersionNotFoundError` for structured
  *   VERSION_NOT_FOUND responses.
  * - GraphQL-error classification on structured responses.
- * - Zod schemas for each query's response shape (packageSummary,
+ * - Zod schemas for each query's response shape (packageInfo,
  *   packageVulnerabilities, and transitive vulnerability audits).
  * - Outer `executeWithTokenRefresh` wrapper so GraphQL-level
  *   `UNAUTHORIZED` errors — classified after the POST — continue to
@@ -78,6 +78,8 @@ import {
 export interface PackageSummaryParams {
   registry: PkgseerRegistry;
   packageName: string;
+  /** Exact published version or numeric prefix. Omission uses registry read policy. */
+  version?: string;
   /** Include verbose/json-only fields such as recent advisories and changes. */
   includeVerboseFields?: boolean;
 }
@@ -92,10 +94,13 @@ export interface RegistryRepository {
 /** Why the registry pointer is excluded from default release selection. */
 export type RegistryLatestDifferenceReason =
   | "DEPRECATED"
+  | "RETRACTED"
   | "YANKED"
   | "NO_FILES"
   | "UNLISTED"
-  | "PRERELEASE_EXCLUDED";
+  | "PRERELEASE_EXCLUDED"
+  | "NOT_IN_CATALOG"
+  | "NATIVE_ORDERING";
 
 export interface RegistryLatestDifference {
   version: string;
@@ -112,10 +117,13 @@ export interface PackageIdentity {
   registryLatestDifference?: RegistryLatestDifference;
   /** Registry pointer, which may differ from the selected release. */
   latestVersion?: string;
+  /** Whether the displayed release matches the observed registry pointer. */
+  isLatest?: boolean;
   latestVersionPublishedAt?: string;
   homepage?: string;
   repositoryUrl?: string;
   license?: string;
+  licenseInfo?: PackageOverviewLicenseInfo;
   downloadsLastMonth?: number;
   downloadsTotal?: number;
   versionCount?: number;
@@ -124,8 +132,17 @@ export interface PackageIdentity {
   registryRepository?: RegistryRepository;
   /** Explicit temporary failure of optional repository popularity metadata. */
   githubRepositoryError?: PackageSummaryMetadataError;
-  /** Explicit temporary failure of optional selected-release provenance and lifecycle. */
+  /** Explicit temporary failure of optional selected-release registry provenance. */
   registryRepositoryError?: PackageSummaryMetadataError;
+}
+
+/** Provenance for the license displayed with the selected release. */
+export interface PackageOverviewLicenseInfo {
+  displayValue?: string;
+  releaseValue?: string;
+  kind?: string;
+  scope?: string;
+  status?: string;
 }
 
 /** A nullable summary metadata failure; independently readable facts remain valid. */
@@ -172,14 +189,26 @@ export interface ChangelogEntry {
   body?: string;
 }
 
+export interface PackageSummaryChangelog {
+  hasChangelog: boolean;
+  entry: ChangelogEntry & { version: string };
+}
+
 export interface PackageSummary {
   package: PackageIdentity;
+  /** Caller-supplied selector, distinct from the resolved package version. */
+  requestedVersion?: string;
   /** Absent when the optional selected-release assessment is unavailable. */
   lifecycle?: PackageLifecycle;
   security?: PackageSecurityOverview;
   /** Explicit temporary failure of the optional selected-release security facet. */
   securityError?: PackageSummaryMetadataError;
+  /** Explicit temporary failure of package-wide native advisory history. */
+  advisoryHistoryError?: PackageSummaryMetadataError;
   latestChangelogs?: ChangelogEntry[];
+  /** Exact notes for an explicitly selected release, when requested. */
+  selectedChangelog?: PackageSummaryChangelog;
+  changelogError?: PackageSummaryMetadataError;
 }
 
 export interface PackageVulnerabilitiesParams {
@@ -1169,7 +1198,7 @@ export class MalformedPackageIntelligenceResponseError extends Error {
 }
 
 // --------------------------------------------------------------------
-// Zod schema for the packageSummary response shape
+// Zod schema and query for the strict packageInfo overview
 // --------------------------------------------------------------------
 
 const githubRepositorySchema = z
@@ -1189,29 +1218,26 @@ const registryLatestDifferenceSchema = z.object({
   version: z.string(),
   reason: z.enum([
     "DEPRECATED",
+    "RETRACTED",
     "YANKED",
     "NO_FILES",
     "UNLISTED",
     "PRERELEASE_EXCLUDED",
+    "NOT_IN_CATALOG",
+    "NATIVE_ORDERING",
   ]),
 });
 
-const packageIdentitySchema = z.object({
-  name: z.string().nullable().optional(),
-  registry: z.string().nullable().optional(),
+const packageInfoIdentitySchema = z.object({
+  name: z.string().min(1),
+  registry: z.enum(PKGSEER_REGISTRY_VALUES),
   description: z.string().nullable().optional(),
-  version: z.string().nullable().optional(),
-  publishedAt: z.string().nullable().optional(),
-  registryLatestDifference: registryLatestDifferenceSchema
-    .nullable()
-    .optional(),
   latestVersion: z.string().nullable().optional(),
   latestVersionPublishedAt: z.string().nullable().optional(),
   versionCount: z.number().int().nullable().optional(),
   downloadsRefreshedAt: z.string().nullable().optional(),
   homepage: z.string().nullable().optional(),
   repositoryUrl: z.string().nullable().optional(),
-  license: z.string().nullable().optional(),
   downloadsLastMonth: z.number().int().nullable().optional(),
   downloadsTotal: z.number().int().nullable().optional(),
   githubRepository: githubRepositorySchema,
@@ -1224,16 +1250,14 @@ const vulnerabilityOverviewSchema = z.object({
   publishedAt: z.string().nullable().optional(),
 });
 
-const packageSecurityOverviewSchema = z
-  .object({
-    allVulnerabilityCount: z.number().int(),
-    recentVulnerabilities: z
-      .array(vulnerabilityOverviewSchema)
-      .nullable()
-      .optional(),
-  })
-  .nullable()
-  .optional();
+const packageInfoSecuritySchema = z.object({
+  selectedVersionAffected: z.boolean(),
+  assessmentStatus: z.string(),
+  assessmentComplete: z.boolean(),
+  assessmentReasons: z.array(z.string()),
+  affectedVulnerabilityCount: z.number().int().nonnegative(),
+  unknownVulnerabilityCount: z.number().int().nonnegative(),
+});
 
 const changelogEntrySchema = z.object({
   version: z.string().nullable().optional(),
@@ -1241,10 +1265,9 @@ const changelogEntrySchema = z.object({
   body: z.string().nullable().optional(),
 });
 
-const packageSummaryResponseSchema = z.object({
-  package: packageIdentitySchema.nullable().optional(),
-  security: packageSecurityOverviewSchema,
-  latestChangelogs: z.array(changelogEntrySchema).nullable().optional(),
+const changelogEntryDetailSchema = changelogEntrySchema.extend({
+  normalizedVersion: z.string().nullable().optional(),
+  htmlUrl: z.string().nullable().optional(),
 });
 
 const graphQLErrorSchema = z.object({
@@ -1259,114 +1282,122 @@ const registryRepositorySchema = z.object({
   url: z.string(),
 });
 
-const graphQLResponseSchema = z.object({
-  data: z
+const packageInfoOverviewSchema = z.object({
+  package: packageInfoIdentitySchema,
+  advisoryHistory: z
     .object({
-      packageSummary: packageSummaryResponseSchema.nullable().optional(),
-      provenance: z
-        .object({
-          package: z
-            .object({ registry: z.string(), name: z.string() })
-            .nullable()
-            .optional(),
-          security: z
-            .object({
-              selectedVersionAffected: z.boolean(),
-              assessmentStatus: z.string(),
-              assessmentComplete: z.boolean(),
-              assessmentReasons: z.array(z.string()),
-              affectedVulnerabilityCount: z.number().int().nonnegative(),
-              unknownVulnerabilityCount: z.number().int().nonnegative(),
-            })
-            .nullable()
-            .optional(),
-          selectedVersion: z
-            .object({
-              resolvedVersion: z.string(),
-              lifecycle: packageLifecycleSchema.nullable().optional(),
-              registryRepository: registryRepositorySchema
-                .nullable()
-                .optional(),
-            })
-            .nullable()
-            .optional(),
-        })
-        .nullable()
-        .optional(),
+      total: z.number().int().nonnegative(),
+      recent: z.array(vulnerabilityOverviewSchema).nullable().optional(),
     })
+    .nullable()
+    .optional(),
+  security: packageInfoSecuritySchema.nullable().optional(),
+  selectedVersion: z.object({
+    requestedVersion: z.string().nullable(),
+    resolvedVersion: z.string().min(1),
+    isLatest: z.boolean(),
+    publishedAt: z.string().nullable().optional(),
+    registryLatestDifference: registryLatestDifferenceSchema
+      .nullable()
+      .optional(),
+    recentChangelogs: z.array(changelogEntrySchema).nullable().optional(),
+    licenseInfo: z
+      .object({
+        displayValue: z.string().nullable().optional(),
+        releaseValue: z.string().nullable().optional(),
+        kind: z.string().optional(),
+        scope: z.string().nullable().optional(),
+        status: z.string().optional(),
+      })
+      .optional(),
+    lifecycle: packageLifecycleSchema.optional(),
+    registryRepository: registryRepositorySchema.nullable().optional(),
+    changelog: z
+      .object({
+        hasChangelog: z.boolean(),
+        entry: changelogEntryDetailSchema,
+      })
+      .nullable()
+      .optional(),
+  }),
+});
+
+const packageInfoOverviewGraphQLResponseSchema = z.object({
+  data: z
+    .object({ packageInfo: packageInfoOverviewSchema.nullable().optional() })
     .nullable()
     .optional(),
   errors: z.array(graphQLErrorSchema).optional(),
 });
 
-const PACKAGE_SUMMARY_QUERY = `
-query PackageSummary(
+function packageInfoOverviewQuery(explicitSelection: boolean): string {
+  return `
+query PackageInfoOverview(
   $registry: Registry!
   $name: String!
-  $includeVerboseFields: Boolean! = true
+  $version: String
+  $includeVerboseFields: Boolean!
 ) {
-  packageSummary(registry: $registry, name: $name) {
+  packageInfo(registry: $registry, name: $name, version: $version) {
     package {
-      name
-      registry
-      description
-      version
-      publishedAt
-      registryLatestDifference {
-        version
-        reason
-      }
-      latestVersion @include(if: $includeVerboseFields)
+      name registry description homepage repositoryUrl
+      latestVersion ${explicitSelection ? "" : "@include(if: $includeVerboseFields)"}
       latestVersionPublishedAt @include(if: $includeVerboseFields)
-      homepage
-      repositoryUrl
-      license
-      downloadsLastMonth
-      downloadsTotal
       versionCount @include(if: $includeVerboseFields)
+      downloadsLastMonth downloadsTotal
       downloadsRefreshedAt @include(if: $includeVerboseFields)
       githubRepository {
-        stargazersCount
-        forksCount
-        openIssuesCount
-        archived
+        stargazersCount forksCount openIssuesCount archived
         language @include(if: $includeVerboseFields)
         topics @include(if: $includeVerboseFields)
         pushedAt @include(if: $includeVerboseFields)
       }
     }
-    security {
-      allVulnerabilityCount
-      recentVulnerabilities @include(if: $includeVerboseFields) {
-        osvId
-        summary
-        severityScore
-        publishedAt
-      }
-    }
-    latestChangelogs(limit: 3) @include(if: $includeVerboseFields) {
-      version
-      publishedAt
-      body
-    }
-  }
-  provenance: packageInfo(registry: $registry, name: $name) {
-    package { registry name }
-    security {
-      selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      affectedVulnerabilityCount unknownVulnerabilityCount
-    }
     selectedVersion {
-      resolvedVersion
+      requestedVersion resolvedVersion isLatest
+      publishedAt
+      registryLatestDifference { version reason }
+      ${
+        explicitSelection
+          ? ""
+          : `recentChangelogs(limit: 3) @include(if: $includeVerboseFields) {
+        version publishedAt body
+      }`
+      }
+      licenseInfo {
+        displayValue
+        releaseValue ${explicitSelection ? "" : "@include(if: $includeVerboseFields)"}
+        kind @include(if: $includeVerboseFields)
+        scope @include(if: $includeVerboseFields)
+        status @include(if: $includeVerboseFields)
+      }
       lifecycle {
         findings { kind scope source sourceVersion observedAt reason reasonCodes replacement }
         retainedWarnings { classification reason }
         contentSafety { filtered }
       }
       registryRepository { id name url }
+      ${
+        explicitSelection
+          ? `changelog @include(if: $includeVerboseFields) {
+        hasChangelog entry { publishedAt body }
+      }`
+          : ""
+      }
+    }
+    security {
+      selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
+      affectedVulnerabilityCount unknownVulnerabilityCount
+    }
+    advisoryHistory: nativeAdvisoryHistory {
+      total
+      recent @include(if: $includeVerboseFields) {
+        osvId summary severityScore publishedAt
+      }
     }
   }
 }`;
+}
 
 // --------------------------------------------------------------------
 // Zod schema + query for packageVulnerabilities
@@ -2635,14 +2666,6 @@ fragment PackageUpgradeDependencyChangeGroupFields on PackageUpgradeDependencyCh
 // Zod schema + query for packageChangelog
 // --------------------------------------------------------------------
 
-const changelogEntryDetailSchema = z.object({
-  version: z.string().nullable().optional(),
-  normalizedVersion: z.string().nullable().optional(),
-  body: z.string().nullable().optional(),
-  htmlUrl: z.string().nullable().optional(),
-  publishedAt: z.string().nullable().optional(),
-});
-
 const changelogReportResponseSchema = z.object({
   source: z.string().nullable().optional(),
   entries: z.array(changelogEntryDetailSchema).nullable().optional(),
@@ -3253,10 +3276,11 @@ export class PackageIntelligenceServiceImpl
       response = await postPkgseerGraphql({
         endpointUrl: this.endpointUrl,
         token,
-        query: PACKAGE_SUMMARY_QUERY,
+        query: packageInfoOverviewQuery(params.version !== undefined),
         variables: {
           registry: params.registry,
           name: params.packageName,
+          version: params.version,
           includeVerboseFields: params.includeVerboseFields !== false,
         },
         signal,
@@ -3276,144 +3300,172 @@ export class PackageIntelligenceServiceImpl
       throw this.createHttpError(response);
     }
 
-    const parsed = graphQLResponseSchema.safeParse(response.parsedBody);
+    const parsed = packageInfoOverviewGraphQLResponseSchema.safeParse(
+      response.parsedBody,
+    );
     if (!parsed.success) {
       throw new MalformedPackageIntelligenceResponseError(
         "Malformed response from the package-intelligence service.",
       );
     }
 
-    const data = parsed.data.data?.packageSummary;
+    const data = parsed.data.data?.packageInfo;
     const errors = parsed.data.errors ?? [];
-    const githubErrors = errors.filter(
-      (error) =>
-        error.extensions?.code === "RATE_LIMITED" &&
-        error.path?.length === 3 &&
-        error.path[0] === "packageSummary" &&
-        error.path[1] === "package" &&
-        error.path[2] === "githubRepository" &&
-        data?.package?.githubRepository === null,
-    );
-    const provenanceErrors = errors.filter(
-      (error) =>
-        error.path?.[0] === "provenance" &&
-        error.extensions?.code === "RATE_LIMITED",
-    );
-    const primaryErrors = errors.filter(
-      (error) =>
-        error.path?.[0] !== "provenance" && !githubErrors.includes(error),
-    );
-    if (primaryErrors.length > 0 || (!data && errors.length > 0)) {
-      throw this.createGraphQLError(
-        primaryErrors.length > 0
-          ? [...primaryErrors, ...githubErrors, ...provenanceErrors]
-          : errors,
-      );
-    }
-    // Optional metadata failures keep the overview, but authentication/access
-    // and client-update failures still follow the existing error boundary.
-    for (const error of errors) {
-      const mapped = this.createGraphQLError([error]);
-      if (
-        mapped instanceof AuthenticationError ||
-        mapped instanceof PackageIntelligenceAccessError ||
-        mapped instanceof ClientUpdateRequiredError
-      ) {
-        throw mapped;
-      }
-    }
+    if (data == null && errors.length) throw this.createGraphQLError(errors);
     if (!data) {
       throw new MalformedPackageIntelligenceResponseError(
         "Empty response from the package-intelligence service.",
       );
     }
 
-    const summary = this.normalise(data);
-    if (githubErrors.length) {
-      summary.package.githubRepositoryError = summaryMetadataError(
-        githubErrors,
-        "GitHub metadata temporarily unavailable (RATE_LIMITED).",
-      );
+    const optionalErrors: Record<
+      OverviewOptionalFacet,
+      PackageIntelligenceGraphQLResponseError[]
+    > = {
+      githubRepository: [],
+      registryRepository: [],
+      security: [],
+      advisoryHistory: [],
+      changelog: [],
+      recentChangelogs: [],
+    };
+    const primaryErrors: PackageIntelligenceGraphQLResponseError[] = [];
+    for (const error of errors) {
+      const facet = overviewOptionalFacet(data, error);
+      if (!facet) {
+        primaryErrors.push(error);
+        continue;
+      }
+
+      // Optional metadata must never mask an admission or client protocol error.
+      const mapped = this.createGraphQLError([error]);
+      if (
+        mapped instanceof AuthenticationError ||
+        mapped instanceof PackageIntelligenceAccessError ||
+        mapped instanceof PackageIntelligenceFeatureFlagRequiredError ||
+        mapped instanceof PackageIntelligenceValidationError ||
+        mapped instanceof ClientUpdateRequiredError
+      )
+        throw mapped;
+      optionalErrors[facet].push(error);
     }
-    const provenance = parsed.data.data?.provenance;
-    // Non-null leaf errors can bubble to the entire optional root. Otherwise an
-    // error invalidates its own subtree, not an independently readable sibling.
-    const provenanceFailed =
-      provenance == null &&
-      errors.some((error) => error.path?.[0] === "provenance");
-    const facetFailed = (...path: string[]): boolean =>
-      provenanceFailed ||
-      errors.some((error) => {
-        if (error.path?.[0] !== "provenance") return false;
-        const failed = error.path.slice(1);
-        return failed
-          .slice(0, Math.min(failed.length, path.length))
-          .every((part, i) => part === path[i]);
-      });
-    const selectedErrors = provenanceErrors.filter(
-      (error) =>
-        provenanceFailed ||
-        error.path?.length === 1 ||
-        error.path?.[1] === "selectedVersion",
+    if (primaryErrors.length) {
+      throw this.createGraphQLError([
+        ...primaryErrors,
+        ...Object.values(optionalErrors).flat().filter(isGraphQLRateLimit),
+      ]);
+    }
+
+    const selected = data.selectedVersion;
+    const assessment = optionalErrors.security.length
+      ? undefined
+      : data.security;
+    const history = data.advisoryHistory;
+    const recentAdvisories = optionalErrors.advisoryHistory.length
+      ? undefined
+      : history?.recent;
+    const changelog = selected.changelog;
+    const license = selected.licenseInfo;
+
+    const githubRepositoryError = summaryMetadataRateLimit(
+      optionalErrors.githubRepository,
+      "GitHub metadata temporarily unavailable (RATE_LIMITED).",
     );
-    const securityErrors = provenanceErrors.filter(
-      (error) =>
-        provenanceFailed ||
-        error.path?.length === 1 ||
-        error.path?.[1] === "security",
+    const registryRepositoryError = summaryMetadataRateLimit(
+      optionalErrors.registryRepository,
+      "Registry provenance temporarily unavailable (RATE_LIMITED).",
     );
-    if (selectedErrors.length) {
-      summary.package.registryRepositoryError = summaryMetadataError(
-        selectedErrors,
-        `${
-          facetFailed("selectedVersion", "lifecycle")
-            ? "Registry provenance and lifecycle warnings"
-            : "Registry provenance"
-        } temporarily unavailable (RATE_LIMITED).`,
-      );
-    }
-    if (securityErrors.length) {
-      summary.securityError = summaryMetadataError(
-        securityErrors,
-        "Selected-release vulnerability assessment temporarily unavailable (RATE_LIMITED).",
-      );
-    }
-    const selected = provenance?.selectedVersion;
-    const versionMatches =
-      !facetFailed("selectedVersion", "resolvedVersion") &&
-      summary.package.version !== undefined &&
-      selected?.resolvedVersion === summary.package.version;
-    const sourcePackage = provenance?.package;
-    const sourceRegistry = PKGSEER_REGISTRY_VALUES.find(
-      (registry) => registry === sourcePackage?.registry,
+    const securityError = summaryMetadataRateLimit(
+      optionalErrors.security,
+      "Selected-release vulnerability assessment temporarily unavailable (RATE_LIMITED).",
     );
-    const subjectMatches =
-      versionMatches &&
-      !facetFailed("package") &&
-      sourcePackage?.name === summary.package.name &&
-      sourceRegistry !== undefined &&
-      toPkgseerRegistryLowercase(sourceRegistry) ===
-        summary.package.registry?.toLowerCase();
-    if (!facetFailed("security") && subjectMatches && provenance?.security) {
-      const security = provenance.security;
-      summary.security = {
-        ...summary.security,
-        vulnerabilityCount: security.affectedVulnerabilityCount,
-        hasCurrentVulnerabilities: security.selectedVersionAffected,
-        assessmentStatus: security.assessmentStatus,
-        assessmentComplete: security.assessmentComplete,
-        assessmentReasons: security.assessmentReasons,
-        unknownVulnerabilityCount: security.unknownVulnerabilityCount,
-      };
-    }
-    if (versionMatches) {
-      if (!facetFailed("selectedVersion", "registryRepository"))
-        summary.package.registryRepository =
-          selected.registryRepository ?? undefined;
-      if (!facetFailed("selectedVersion", "lifecycle"))
-        summary.lifecycle = selected.lifecycle ?? undefined;
-    }
-    return summary;
+    const advisoryHistoryError = summaryMetadataRateLimit(
+      optionalErrors.advisoryHistory,
+      "Native advisory history temporarily unavailable (RATE_LIMITED).",
+    );
+    const changelogError = summaryMetadataRateLimit(
+      [...optionalErrors.changelog, ...optionalErrors.recentChangelogs],
+      `${params.version === undefined ? "Recent changelogs" : "Selected-release changelog"} temporarily unavailable (RATE_LIMITED).`,
+    );
+    return {
+      package: {
+        ...(stripNullProperties(data.package) as Omit<
+          PackageIdentity,
+          "registry"
+        >),
+        registry: toPkgseerRegistryLowercase(data.package.registry),
+        version: selected.resolvedVersion,
+        isLatest: selected.isLatest,
+        publishedAt: selected.publishedAt ?? undefined,
+        license: license?.displayValue ?? undefined,
+        licenseInfo: license
+          ? {
+              displayValue: license.displayValue ?? undefined,
+              releaseValue: license.releaseValue ?? undefined,
+              kind: license.kind,
+              scope: license.scope ?? undefined,
+              status: license.status,
+            }
+          : undefined,
+        registryLatestDifference:
+          selected.registryLatestDifference ?? undefined,
+        registryRepository: optionalErrors.registryRepository.length
+          ? undefined
+          : (selected.registryRepository ?? undefined),
+        ...(githubRepositoryError ? { githubRepositoryError } : {}),
+        ...(registryRepositoryError ? { registryRepositoryError } : {}),
+      },
+      requestedVersion: selected.requestedVersion ?? undefined,
+      lifecycle: selected.lifecycle,
+      security:
+        assessment || history
+          ? {
+              ...(assessment
+                ? {
+                    vulnerabilityCount: assessment.affectedVulnerabilityCount,
+                    hasCurrentVulnerabilities:
+                      assessment.selectedVersionAffected,
+                    assessmentStatus: assessment.assessmentStatus,
+                    assessmentComplete: assessment.assessmentComplete,
+                    assessmentReasons: assessment.assessmentReasons,
+                    unknownVulnerabilityCount:
+                      assessment.unknownVulnerabilityCount,
+                  }
+                : {}),
+              ...(history
+                ? {
+                    allVulnerabilityCount: history.total,
+                    recentVulnerabilities: recentAdvisories?.map((entry) => ({
+                      osvId: entry.osvId ?? undefined,
+                      summary: entry.summary ?? undefined,
+                      severityScore: entry.severityScore ?? undefined,
+                      publishedAt: entry.publishedAt ?? undefined,
+                    })),
+                  }
+                : {}),
+            }
+          : undefined,
+      latestChangelogs: optionalErrors.recentChangelogs.length
+        ? undefined
+        : selected.recentChangelogs?.map((entry) => ({
+            version: entry.version ?? undefined,
+            publishedAt: entry.publishedAt ?? undefined,
+            body: entry.body ?? undefined,
+          })),
+      ...(securityError ? { securityError } : {}),
+      ...(advisoryHistoryError ? { advisoryHistoryError } : {}),
+      selectedChangelog: changelog
+        ? {
+            hasChangelog: changelog.hasChangelog,
+            entry: {
+              version: selected.resolvedVersion,
+              publishedAt: changelog.entry.publishedAt ?? undefined,
+              body: changelog.entry.body ?? undefined,
+            },
+          }
+        : undefined,
+      ...(changelogError ? { changelogError } : {}),
+    };
   }
 
   private createHttpError(response: PkgseerGraphqlResponse): Error {
@@ -3432,76 +3484,6 @@ export class PackageIntelligenceServiceImpl
       this.runtime.clientVersion,
       this.runtime.diagnostics,
     );
-  }
-
-  private normalise(
-    data: z.infer<typeof packageSummaryResponseSchema>,
-  ): PackageSummary {
-    const name = data.package?.name ?? undefined;
-    const latestVersion = data.package?.latestVersion ?? undefined;
-    if (!name) {
-      throw new MalformedPackageIntelligenceResponseError(
-        "Package summary response missing required name.",
-      );
-    }
-
-    const pkg = data.package;
-    const github = pkg?.githubRepository;
-
-    const identity: PackageIdentity = {
-      name,
-      version: pkg?.version ?? undefined,
-      publishedAt: pkg?.publishedAt ?? undefined,
-      registryLatestDifference: pkg?.registryLatestDifference ?? undefined,
-      latestVersion,
-      registry: pkg?.registry ?? undefined,
-      description: pkg?.description ?? undefined,
-      latestVersionPublishedAt: pkg?.latestVersionPublishedAt ?? undefined,
-      homepage: pkg?.homepage ?? undefined,
-      repositoryUrl: pkg?.repositoryUrl ?? undefined,
-      license: pkg?.license ?? undefined,
-      downloadsLastMonth: pkg?.downloadsLastMonth ?? undefined,
-      downloadsTotal: pkg?.downloadsTotal ?? undefined,
-      versionCount: pkg?.versionCount ?? undefined,
-      downloadsRefreshedAt: pkg?.downloadsRefreshedAt ?? undefined,
-      githubRepository: github
-        ? {
-            stargazersCount: github.stargazersCount ?? undefined,
-            forksCount: github.forksCount ?? undefined,
-            openIssuesCount: github.openIssuesCount ?? undefined,
-            archived: github.archived ?? undefined,
-            language: github.language ?? undefined,
-            topics: github.topics ?? undefined,
-            pushedAt: github.pushedAt ?? undefined,
-          }
-        : undefined,
-    };
-
-    const security: PackageSecurityOverview | undefined = data.security
-      ? {
-          allVulnerabilityCount: data.security.allVulnerabilityCount,
-          recentVulnerabilities:
-            data.security.recentVulnerabilities?.map((vuln) => ({
-              osvId: vuln.osvId ?? undefined,
-              summary: vuln.summary ?? undefined,
-              severityScore: vuln.severityScore ?? undefined,
-              publishedAt: vuln.publishedAt ?? undefined,
-            })) ?? undefined,
-        }
-      : undefined;
-
-    const latestChangelogs: ChangelogEntry[] | undefined =
-      data.latestChangelogs?.map((entry) => ({
-        version: entry.version ?? undefined,
-        publishedAt: entry.publishedAt ?? undefined,
-        body: entry.body ?? undefined,
-      })) ?? undefined;
-
-    return {
-      package: identity,
-      security,
-      latestChangelogs,
-    };
   }
 
   async packageVulnerabilities(
@@ -5161,12 +5143,62 @@ function parseDocumentationSectionUnresolvedReason(
   }
 }
 
+type OverviewOptionalFacet =
+  | "githubRepository"
+  | "registryRepository"
+  | "security"
+  | "advisoryHistory"
+  | "changelog"
+  | "recentChangelogs";
+
+/** Isolate nullable evidence from package facts and the accepted selection. */
+function overviewOptionalFacet(
+  data: z.infer<typeof packageInfoOverviewSchema>,
+  error: PackageIntelligenceGraphQLResponseError,
+): OverviewOptionalFacet | undefined {
+  const [root, subject, facet] = error.path ?? [];
+  if (root !== "packageInfo") return undefined;
+  if (subject === "security") return "security";
+  if (
+    subject === "advisoryHistory" &&
+    (data.advisoryHistory === null || facet === "recent")
+  )
+    return "advisoryHistory";
+  if (
+    subject === "package" &&
+    facet === "githubRepository" &&
+    error.path?.length === 3 &&
+    isGraphQLRateLimit(error) &&
+    data.package.githubRepository === null
+  )
+    return "githubRepository";
+  if (subject === "selectedVersion") {
+    if (
+      facet === "recentChangelogs" &&
+      data.selectedVersion.recentChangelogs === null
+    )
+      return facet;
+    if (facet === "registryRepository") return facet;
+    if (facet === "changelog" && data.selectedVersion.changelog === null)
+      return facet;
+  }
+  return undefined;
+}
+
+function isGraphQLRateLimit(
+  error: PackageIntelligenceGraphQLResponseError,
+): boolean {
+  return error.extensions?.code === "RATE_LIMITED";
+}
+
 /** Reuse the nullable-source error shape without exposing backend messages. */
-function summaryMetadataError(
+function summaryMetadataRateLimit(
   errors: PackageIntelligenceGraphQLResponseError[],
   message: string,
-): PackageSummaryMetadataError {
-  const extensions = getPrimaryExtensions(errors);
+): PackageSummaryMetadataError | undefined {
+  const throttles = errors.filter(isGraphQLRateLimit);
+  if (!throttles.length) return undefined;
+  const extensions = getPrimaryExtensions(throttles);
   return {
     code: "RATE_LIMITED",
     message,

@@ -612,19 +612,13 @@ When a new tool lands with both MCP and CLI surfaces:
   Both surfaces use `parsePackageSpec` and `buildPackageSummaryParams`.
   MCP requires string `target`; domain errors use the shared mapped envelope,
   while missing or non-string targets fail SDK schema validation.
-- **`@version` rejection.** Both surfaces reject any embedded version
-  with actionable `INVALID_ARGUMENT` before calling the service; neither
-  silently selects a different release.
-- **Shared package-summary envelope and formatter.** CLI `--json` and MCP
-  `format: "json"` use the same lean envelope, including additive
-  `versionCount`, `downloads.refreshedAt`, and `advisoryHistory.total` fields.
-  `version` and `publishedAt` identify the API-selected release. Registry-pointer
-  facts remain separate as `latestVersion`, `latestVersionPublishedAt`, and
-  `registryLatestDifference: {version, reason}`. Null selected fields are omitted;
-  text explicitly shows no selected version instead of substituting the pointer.
-  Both null and pointer-valued prerelease-only versions with PRERELEASE_EXCLUDED
-  explain that the preview needs explicit selection. The shared formatter wraps
-  one difference explanation and uses `Selected:` for risk when a difference exists.
+- **Version selection.** Both surfaces accept an exact release or numeric
+  prefix in the existing target and preserve typed version suggestions.
+  `requestedVersion` carries the explicit selector. `version` and
+  `publishedAt` identify the backend-selected release. The observed pointer
+  appears as `latestVersion` and `latestVersionPublishedAt`. The shared
+  formatter explains the returned `registryLatestDifference`. A concrete
+  selected release is required for a successful response.
   The shared formatter also owns the release-versus-history text semantics:
   `vulnerabilities.total` is selected-release affectedness and
   `advisoryHistory.total` is package-wide non-withdrawn, deduplicated history.
@@ -633,15 +627,12 @@ When a new tool lands with both MCP and CLI surfaces:
   after `Repository` when selected-release acquisition evidence matches the
   displayed version.
   Both JSON surfaces preserve the generic `registryRepository: {id,name,url}`
-  descriptor; unknown evidence is omitted. Existing overview/history fields and
-  unpinned validation remain unchanged. Dependency/vulnerability JSON retain
+  descriptor; unknown evidence is omitted. Dependency/vulnerability JSON retain
   their shared identity descriptor without changing their text.
 - **Native lifecycle inspection.** All modes select
-  `packageInfo.selectedVersion.lifecycle` within the existing `provenance` query
-  root, without another request or registry acquisition. Backend classification
-  and content-safety normalization remain authoritative. The service attaches
-  `PackageSummary.lifecycle` only when the resolved version matches the overview
-  and the optional root has no errors. Default text and JSON show compact warnings
+  lifecycle evidence for the selected release within the same `packageInfo`
+  request. Backend classification and content-safety normalization remain
+  authoritative. The service omits an independently failed lifecycle facet. Default text and JSON show compact warnings
   only. When there are no findings or retained warnings, lifecycle output is omitted;
   this silence is not a coverage or health claim. Each compact JSON finding retains
   `kind`, optional non-release `scope`, publisher `reason` and `replacement`; the
@@ -675,38 +666,25 @@ When a new tool lands with both MCP and CLI surfaces:
   Text strips terminal controls with the shared renderer; JSON preserves evidence.
   Collection time does not establish freshness. No archival finding is inferred
   from the existing GitHub archive badge.
-  A lifecycle resolver error can null the shared
-  provenance root, losing `registryRepository` alongside lifecycle while retaining
-  the overview. Existing auth/access/client-update errors still fail; structural
-  malformation still fails whole-response validation. Native lifecycle findings
-  never change advisory counts, release selection or scan policy.
-  **Release ordering:** the target backend must expose the lifecycle field before
-  these CLI/MCP versions are released. A backend missing the field returns a
-  pathless schema-validation error and the overview fails; there is no schema
-  fallback. The hosted server adopts this only after an `@githits/mcp` release,
-  dependency update in `remote-mcp`, and its separately approved deployment.
-- **Temporary metadata failures retain the overview.** The exact nullable
-  `packageSummary.package.githubRepository` `RATE_LIMITED` error and optional
-  `provenance` `RATE_LIMITED` errors preserve independently readable package,
-  download, security and changelog facts. Because provenance also carries native
-  lifecycle findings, its notice explicitly says registry provenance and lifecycle
-  warnings are unavailable. Core records
-  `githubRepositoryError`, `registryRepositoryError` and `securityError` for
-  the affected fields. Lean JSON exposes `githubError`, `provenanceError` and
-  `securityError`. These optional objects reuse the
-  nullable-source error convention: `code`, safe `message`, `retryable`, and
-  the allowlisted scope/source/repository/ref/retry facts above. Text always
-  explains temporary unavailability and available retry timing, including in
-  compact mode. Simultaneous metadata failures share one text notice naming the
-  affected sources, including unavailable lifecycle warnings, and retry advice
-  using the largest delay. JSON keeps each affected source's error object.
-  MCP returns the useful result without `isError`; CLI prints
-  that result and sets exit status 1, as for nullable advisory-source errors.
-  Other existing optional provenance failures retain their behavior. Global,
-  authentication, malformed and non-nullable-field failures remain whole-tool
-  errors; a verbose `latestChangelogs` throttle is not a partial summary.
+  Authentication, access, client-update and structural errors retain whole-tool
+  behavior. The target backend must expose the package overview projection
+  before CLI release or hosted adoption.
+- **Temporary metadata failures retain the overview.** Nullable field throttles
+  in `packageInfo` on GitHub metadata, registry provenance, selected-release
+  security, native advisory history and changelogs preserve the fields that
+  remain readable, including lifecycle findings. Lean JSON records the affected
+  fields in `githubError`, `provenanceError`, `securityError`,
+  `advisoryHistoryError` and `changelogError`. Each object retains `code`, a safe
+  `message`, `retryable` and the allowlisted scope, source, repository, ref and
+  retry details. Compact and verbose text combine simultaneous throttles into
+  one notice naming each affected field and using the largest reported retry
+  delay. MCP returns the overview without `isError`. CLI prints the result and
+  sets exit status 1.
+  Global, authentication, malformed and selected-identity failures remain whole-tool
+  errors. A failed default or explicit acquisition is a typed root error.
+  An unavailable exact changelog source omits its notes.
 - **Evidence-only vulnerability field.** Both compact text surfaces use the same
-  `Latest:` (or `Selected:` when a difference exists) and `Native history:` labels and do
+  `Latest:` (or `Selected:` for an explicit or differing selection) and `Native history:` labels and do
   not append an inline action. CLI help
   routes full-history inspection to
   `githits pkg vulns <registry>:<name> --scope all`; the MCP descriptor routes it
@@ -716,9 +694,13 @@ When a new tool lands with both MCP and CLI surfaces:
   MCP retain identical content and hierarchy.
 - **Compact versus detailed fetching.** Default text requests
   `includeVerboseFields: false`; verbose text and JSON request `true` on both
-  surfaces. `allVulnerabilityCount` is selected for every package summary,
-  while registry-pointer version/date, `versionCount` and `downloadsRefreshedAt` are selected only for the
-  detailed modes.
+  surfaces. Native advisory count is selected in every mode. Detailed modes
+  also fetch native history rows, registry latest date, version count, download
+  observation date and changelog summaries. The backend's `isLatest` flag
+  distinguishes latest and selected scopes in compact text. Explicit selections
+  fetch the observed registry pointer in compact text and
+  request the exact changelog in detailed mode. Unpinned detailed mode requests
+  the three-entry selected-bound history.
 
 ### `pkg_vulns`
 
