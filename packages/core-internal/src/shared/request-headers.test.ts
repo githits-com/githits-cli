@@ -68,9 +68,10 @@ describe("getEnvSessionId", () => {
 // ---------------------------------------------------------------------------
 
 describe("resolveRawSessionId", () => {
-  it("prefers GITHITS_SESSION_ID over terminal detection", () => {
+  it("prefers GITHITS_SESSION_ID over automatic detection", () => {
     const env = {
       GITHITS_SESSION_ID: "Factory_run-42_agent-a",
+      CLAUDE_CODE_SESSION_ID: "claude-session",
       TERM_SESSION_ID: "terminal-session",
       ITERM_SESSION_ID: "iterm-session",
     };
@@ -132,7 +133,11 @@ describe("resolveRawSessionId", () => {
   });
 
   it("skips blank values", () => {
-    const env = { TERM_SESSION_ID: "   ", ITERM_SESSION_ID: "real" };
+    const env = {
+      CLAUDE_CODE_SESSION_ID: "   ",
+      TERM_SESSION_ID: "   ",
+      ITERM_SESSION_ID: "real",
+    };
     expect(resolveRawSessionId(env, 999)).toBe("real");
   });
 
@@ -519,6 +524,30 @@ describe("buildClientHeaders", () => {
     const a = buildClientHeaders(env, 42);
     const b = buildClientHeaders(env, 42);
     expect(a["x-githits-session-id"]).toBe(b["x-githits-session-id"]);
+  });
+
+  it("sends a hashed Claude conversation ID before terminal or PID fallbacks", () => {
+    const claudeSession = "5a45b088-eaa6-4b6c-81e2-d5d240d58066";
+    const env = {
+      CLAUDE_CODE_SESSION_ID: claudeSession,
+      TERM_SESSION_ID: "first-terminal",
+    };
+    const header = "x-githits-session-id";
+
+    expect(buildClientHeaders(env, 42)[header]).toBe(
+      sha256Prefix(claudeSession),
+    );
+    expect(
+      buildClientHeaders({ ...env, TERM_SESSION_ID: "second-terminal" }, 43)[
+        header
+      ],
+    ).toBe(sha256Prefix(claudeSession));
+    expect(
+      buildClientHeaders(
+        { ...env, CLAUDE_CODE_SESSION_ID: "other-session" },
+        42,
+      )[header],
+    ).toBe(sha256Prefix("other-session"));
   });
 
   it("defaults client-name to githits-cli", () => {

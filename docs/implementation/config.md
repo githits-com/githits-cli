@@ -96,17 +96,21 @@ Package/source access uses the OSS service URL selected by `GITHITS_ENV` unless 
 
 `packages/core-internal/src/shared/request-headers.ts` owns session resolution
 for the CLI, local stdio MCP, and the public `@githits/mcp/client` header builder.
-`GITHITS_SESSION_ID` takes precedence over detected terminal, IDE, shell, and SSH
-identifiers. If provided, its entire value must match `[A-Za-z0-9_-]{1,64}`:
+`GITHITS_SESSION_ID` takes precedence over automatically detected identifiers.
+If provided, its entire value must match `[A-Za-z0-9_-]{1,64}`:
 1-64 ASCII letters, digits, underscores, or hyphens. Empty values, whitespace,
 other punctuation, Unicode, and longer values are invalid. Values are never
-trimmed or repaired. Unset the variable to retain automatic detection, followed
-by the parent PID and then a random UUID when no valid parent PID is available.
+trimmed or repaired. When the override is unset, a nonblank
+`CLAUDE_CODE_SESSION_ID` takes precedence over terminal, IDE, shell, and SSH
+identifiers. The remaining fallbacks are the parent PID and then a random UUID
+when no valid parent PID is available.
 
 A valid explicit identifier is sent unchanged as `x-githits-session-id`, without
 hashing, so factories can query analytics by their own session labels.
-Automatically detected identifiers continue to be hashed with SHA-256 and
-truncated to 16 hex characters, rather than sending terminal details verbatim.
+GitHits hashes automatically detected identifiers with SHA-256 and sends the
+first 16 hex characters as `x-githits-session-id`. Claude Code supplies the
+conversation ID when it launches a local stdio server. A running server uses
+the ID it inherited at launch.
 `getEnvSessionId()` owns validation and throws `SessionIdConfigError` without
 including the supplied value in the message. Both helpers are also exported
 through `@githits/mcp/client` for runtime hosts.
