@@ -18,6 +18,9 @@ const MAX_HEADER_BYTES = 256;
  * Explicit override:
  * - GITHITS_SESSION_ID: caller-supplied identifier matching [A-Za-z0-9_-]{1,64}
  *
+ * Conversation-specific:
+ * - CLAUDE_CODE_SESSION_ID: Claude Code conversation (set at subprocess launch)
+ *
  * Terminal-specific:
  * - TERM_SESSION_ID: macOS Terminal.app
  * - ITERM_SESSION_ID: iTerm2
@@ -38,6 +41,7 @@ const MAX_HEADER_BYTES = 256;
  * - SSH_CONNECTION: SSH sessions
  */
 const SESSION_ENV_VARS = [
+  "CLAUDE_CODE_SESSION_ID",
   "TERM_SESSION_ID",
   "ITERM_SESSION_ID",
   "WEZTERM_PANE",
