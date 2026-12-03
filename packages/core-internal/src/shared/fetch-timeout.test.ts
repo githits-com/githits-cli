@@ -8,19 +8,71 @@ function asFetchFn<T extends (...args: never[]) => unknown>(
 }
 
 describe("fetchWithTimeout", () => {
-  it("keeps body consumption within the original deadline", async () => {
+  it("aborts stalled body consumption and preserves the timeout error", async () => {
+    const caller = new AbortController();
+    let transportSignal: AbortSignal | null | undefined;
     const fetchFn = asFetchFn(
-      mock(async () => new Response("headers arrived")),
+      mock(async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        transportSignal = init?.signal;
+        return new Response("headers arrived");
+      }),
     );
     await expect(
       fetchWithTimeout(
         "https://example.com",
-        {},
+        { signal: caller.signal },
         { fetchFn, timeoutMs: 5 },
-        () => new Promise<string>(() => {}),
+        () =>
+          new Promise<string>((_, reject) => {
+            transportSignal?.addEventListener("abort", () => {
+              caller.abort(new Error("late caller cancellation"));
+              reject(new Error("transport failed"));
+            });
+          }),
       ),
-    ).rejects.toBeInstanceOf(FetchTimeoutError);
+    ).rejects.toMatchObject({
+      name: "FetchTimeoutError",
+      timeoutMs: 5,
+      cause: { name: "TimeoutError" },
+    });
+    expect(transportSignal?.aborted).toBe(true);
+    expect(caller.signal.aborted).toBe(true);
   });
+
+  it.each(["resolved", "rejected"] as const)(
+    "clears the transport deadline after a %s response consumer",
+    async (outcome) => {
+      const caller = new AbortController();
+      const consumerError = new Error("could not read response");
+      let transportSignal: AbortSignal | null | undefined;
+      const fetchFn = asFetchFn(
+        mock(
+          async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+            transportSignal = init?.signal;
+            return new Response("ok");
+          },
+        ),
+      );
+      const result = fetchWithTimeout(
+        "https://example.test",
+        { signal: caller.signal },
+        { fetchFn, timeoutMs: 10 },
+        async (response) => {
+          const body = await response.text();
+          if (outcome === "rejected") throw consumerError;
+          return body;
+        },
+      );
+      if (outcome === "resolved") {
+        await expect(result).resolves.toBe("ok");
+      } else {
+        await expect(result).rejects.toBe(consumerError);
+      }
+
+      await Bun.sleep(30);
+      expect(transportSignal?.aborted).toBe(false);
+    },
+  );
 
   it("applies the transport deadline to a body read after headers return", async () => {
     const fetchFn = mock(
@@ -119,14 +171,17 @@ describe("fetchWithTimeout", () => {
             fetchFn: async () => new Response("ok"),
             timeoutMs: 60_000,
           });
-          try {
-            await fetchWithTimeout("https://example.test", {}, {
-              fetchFn: () => new Promise(() => {}),
-              timeoutMs: 10,
-            });
-          } catch (error) {
-            if (!(error instanceof FetchTimeoutError)) throw error;
-            console.log(error.name);
+          for (const consumeResponse of [undefined, (response) => response.text()]) {
+            try {
+              await fetchWithTimeout("https://example.test", {}, {
+                fetchFn: () => new Promise(() => {}),
+                timeoutMs: 10,
+              }, consumeResponse);
+              throw new Error("expected the request to time out");
+            } catch (error) {
+              if (!(error instanceof FetchTimeoutError)) throw error;
+              console.log(error.name);
+            }
           }`,
       ],
       { stdout: "pipe", stderr: "pipe", timeout: 3_000 },
@@ -139,7 +194,7 @@ describe("fetchWithTimeout", () => {
 
     expect({ exitCode, stdout: stdout.trim(), stderr }).toEqual({
       exitCode: 0,
-      stdout: "FetchTimeoutError",
+      stdout: "FetchTimeoutError\nFetchTimeoutError",
       stderr: "",
     });
   });
