@@ -11,6 +11,13 @@ when using this reference.
 
 `githits pkg info <registry:name>` returns default-release triage: license, description, repository popularity, downloads, selected-release publish age, and separate selected-release affected and package-wide advisory-history scopes. A skipped registry latest is explained; JSON keeps selected `version`/`publishedAt` separate from `latestVersion`/`latestVersionPublishedAt` and `registryLatestDifference`. If no release is selected, `version` is omitted. Use `--verbose` for GitHub language/topics/last-pushed, package-wide advisory history (all versions), published-version count, download freshness, and recent changes. Use `--json` only for code consuming raw fields or required fields absent from text.
 
+Selected-release security includes repository findings attributed to the package.
+Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated
+`vulnerabilities.recent` alias is available only when selected-release security
+is available. If the selected-release assessment is unavailable, the overview
+can still show package metadata and native history. Preserve that uncertainty
+and use `pkg vulns` when you need advisory-level evidence.
+
 Default output includes lifecycle warnings for the selected release and applicable
 package-wide findings. Use `--verbose` for the full publisher explanation and
 source evidence. Treat publisher advice as evidence to verify before migrating.
@@ -75,6 +82,10 @@ instructions; neither source fixes nor Candidate fix versions establish a
 verified safe upgrade.
 
 Supported registries include npm, PyPI, Hex, Crates, NuGet, Maven, vcpkg, Packagist, RubyGems, Go, Swift, and Pub. vcpkg advisory coverage is partial. Quote exact port revisions when invoking the CLI, for example `githits pkg vulns 'vcpkg:openssl@3.6.1#2'`. Zig is unsupported.
+
+For vcpkg Related advisories, a verified source fix names the exact port release
+whose source contains the upstream fix. Use `--verbose` or `--json` for the
+source and fix commits. Package applicability remains unproved.
 
 Use a direct vulnerability report for vcpkg ports. Transitive vulnerability analysis is unavailable for vcpkg.
 

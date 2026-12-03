@@ -5,6 +5,46 @@ changes use independent files under [`changes/`](changes/README.md) and are
 consolidated here only during release preparation. Dated, versioned sections
 are historical records and change only to correct blatant factual errors.
 
+## [githits 0.42.0] - 2026-12-03
+
+### Added
+
+- **MCP protocol 2026-07-28** - The local CLI serves both legacy and modern MCP clients through the existing stdio command.
+- **vcpkg port vulnerability reports** - `githits pkg vulns` accepts exact port revisions such as `vcpkg:openssl@3.6.1#2` and discloses partial advisory coverage. Advisory-by-ID JSON recognizes mapped vcpkg ports as eligible for direct installed-version checks.
+- **Verified vcpkg source fixes** - Related advisories in `githits pkg vulns` show the exact port release whose source contains the upstream fix when verified. Verbose and JSON output include the source and fix commits. Package applicability remains unproved for these Related advisories.
+- **Cross-platform CLI guidance evaluation** - Add a manual Linux and macOS comparison mode with pinned agent settings, immutable baseline and candidate revisions, separate CLI artifacts, and unchanged neutral workload prompts.
+
+### Changed
+
+- **Focused agent guidance** - The CLI code skill prioritizes targeted lookups, known symbols, bounded reads, and parallel calls. Installed guidance covers public dependencies, including locally installed packages, and directs workspace or modified code to local tools.
+- **Combined package overview security** - `githits pkg info` includes package-attributed repository findings in selected-release counts and preserves uncertainty. Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated alias `vulnerabilities.recent` remains available when the selected security result is available. When selected security is unavailable, the response omits `vulnerabilities` and still reports available native history. Custom backends must provide the combined `packageInfo` schema and effective package assessment. The CLI exits nonzero on selected-security errors and preserves available package metadata.
+
+### Fixed
+
+- **Prompt request cancellation during authentication** - Canceled MCP requests stop waiting for token lookup or refresh while shared refresh work continues.
+- **Prompt HTTP cancellation** - Cancelled MCP tool calls stop waiting for a stalled HTTP request or response body.
+- **Recover progress relay connections** - Time out stalled WebSocket handshakes, close pending sockets during shutdown, recover from socket errors without close events, and retry failed setup or renewal while calls remain active.
+
+## [@githits/mcp 0.42.0] - 2026-12-03
+
+Hosted MCP users receive these changes after the hosted service adopts and deploys this version.
+
+### Added
+
+- **vcpkg port vulnerability reports** - `pkg_vulns` accepts exact port revisions such as `vcpkg:openssl@3.6.1#2` and discloses partial advisory coverage.
+- **Verified vcpkg source fixes** - Related advisories in `pkg_vulns` show the exact port release whose source contains the upstream fix when verified. Verbose and JSON output include the source and fix commits. Package applicability remains unproved for these Related advisories.
+
+### Changed
+
+- **MCP SDK v2 server API** - Embedders must migrate to the TypeScript SDK v2 `McpServer` and `ServerContext`. [Migration guide](https://github.com/githits-com/githits-cli/blob/main/packages/mcp/README.md#mcp-typescript-sdk-v2)
+- **Combined package overview security** - `pkg_info` includes package-attributed repository findings in selected-release counts and preserves uncertainty. Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated alias `vulnerabilities.recent` remains available when the selected security result is available. When selected security is unavailable, the response omits `vulnerabilities` and still reports available native history. Custom backends must provide the combined `packageInfo` schema and effective package assessment.
+
+### Fixed
+
+- **Prompt request cancellation during authentication** - Canceled MCP requests stop waiting for token lookup or refresh while shared refresh work continues.
+- **Prompt HTTP cancellation** - Cancelled MCP tool calls stop waiting for a stalled HTTP request or response body.
+- **Recover progress relay connections** - Time out stalled WebSocket handshakes, close pending sockets during shutdown, recover from socket errors without close events, and retry failed setup or renewal while calls remain active.
+
 ## [githits 0.41.0] - 2026-11-19
 
 ### Added
