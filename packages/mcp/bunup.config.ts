@@ -13,7 +13,7 @@ export default defineConfig({
   entry: ["src/index.ts", "src/client.ts", "src/smoke-test.ts", "src/tools.ts"],
   exports: true,
   external: [
-    /^@modelcontextprotocol\/sdk(?:\/.*)?$/,
+    /^@modelcontextprotocol\/server(?:\/.*)?$/,
     /^ws(?:\/.*)?$/,
     /^zod(?:\/.*)?$/,
   ],

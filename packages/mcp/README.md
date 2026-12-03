@@ -11,6 +11,19 @@ HTTP transport, request-scoped service composition, auth/session handling,
 deployment, and observability; package behavior reaches it after a dependency
 update and deployment rather than through a parallel implementation.
 
+## MCP TypeScript SDK v2
+
+`createMcpServer()` and `registerMcpTools()` use the `McpServer` type from
+`@modelcontextprotocol/server` 2.4 or later. Embedders should migrate imports
+and read per-request SDK details from `McpRequestContext.extra` as a
+`ServerContext`. HTTP auth is in `extra.http.authInfo`, and the request
+abort signal and metadata are in `extra.mcpReq`. The optional tool execution
+hook receives the client's self-reported name and version for attribution.
+
+Use the SDK's `createMcpHandler` for dual-protocol Streamable HTTP and
+`serveStdio` for dual-protocol stdio. Keep legacy serving enabled for existing
+clients. A direct `server.connect(transport)` uses the legacy lifecycle.
+
 > **Browser boundary:** only the selected `@githits/mcp/tools` resolved runtime
 > graph is browser-safe. Installing `@githits/mcp` still installs its MCP SDK
 > and other Node-oriented dependencies; the package root and

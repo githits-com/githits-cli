@@ -5,11 +5,7 @@ import type {
   ResolveTargetService,
 } from "@githits/core-internal";
 import { AuthenticationError } from "@githits/core-internal";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type {
-  ServerNotification,
-  ServerRequest,
-} from "@modelcontextprotocol/sdk/types.js";
+import type { ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   createMockCodeNavigationService,
@@ -51,7 +47,7 @@ interface TestRegisteredTool {
   annotations?: unknown;
   handler: (
     args: unknown,
-    extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+    extra: ServerContext | undefined,
   ) => Promise<{
     content: Array<{ type: "text"; text: string }>;
     isError?: boolean;
@@ -143,10 +139,7 @@ describe("createLocalMcpServer", () => {
           target: "npm:express",
           ...(mode.format === undefined ? {} : { format: mode.format }),
         },
-        undefined as unknown as RequestHandlerExtra<
-          ServerRequest,
-          ServerNotification
-        >,
+        undefined,
       );
       const content = response.content[0]?.text ?? "";
 
@@ -218,10 +211,7 @@ describe("createLocalMcpServer", () => {
       }
       const result = await registeredTools(server).quick_start!.handler(
         {},
-        undefined as unknown as RequestHandlerExtra<
-          ServerRequest,
-          ServerNotification
-        >,
+        undefined,
       );
       expect(result.content[0]?.text).toBe(buildMcpQuickStart());
     }
@@ -238,10 +228,7 @@ describe("createLocalMcpServer", () => {
     expect(serverInstructions(server)).toBeUndefined();
     const result = await registeredTools(server).quick_start!.handler(
       {},
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
     expect(result.content[0]?.text).toBe(buildMcpQuickStart());
   });
@@ -290,10 +277,7 @@ describe("createLocalMcpServer", () => {
     );
     const result = await registeredTools(enabled).quick_start!.handler(
       {},
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
     expect(result.content[0]?.text).toBe(
       buildLocalMcpQuickStart({ enabledExperimentalTools: [probe] }),
@@ -435,10 +419,7 @@ describe("createLocalMcpServer", () => {
 
     const researchResult = await registeredTools(server).research!.handler(
       { question: "How does Express routing work?", format: "json" },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
     expect(researchResult.isError).toBeUndefined();
     expect(ask).toHaveBeenCalledWith(
@@ -451,10 +432,7 @@ describe("createLocalMcpServer", () => {
 
     const result = await registered.handler(
       { name: "express", format: "json" },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
 
     expect(result.isError).toBeUndefined();
@@ -488,10 +466,7 @@ describe("createLocalMcpServer", () => {
         to: "4.18.2",
         format: "json",
       },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
     expect(diffResult.isError).toBeUndefined();
     expect(diffProvider).toHaveBeenCalledWith({ extra: undefined });

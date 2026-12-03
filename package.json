@@ -108,7 +108,7 @@
     "@inquirer/confirm": "6.3.3",
     "@inquirer/core": "12.0.4",
     "@inquirer/select": "5.2.6",
-    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@modelcontextprotocol/server": "^2.4.0",
     "@napi-rs/keyring": "^2.1.0",
     "commander": "14.0.3",
     "fast-string-width": "^3.0.2",
@@ -123,6 +123,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
+    "@modelcontextprotocol/sdk": "^1.32.1",
     "@types/bun": "1.4.2",
     "@types/semver": "^7.8.0",
     "@types/ws": "^8.18.2",

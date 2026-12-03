@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { McpProgressAnimationOptions } from "../progress/progress-animator.js";
 import type { McpProgressHook } from "../progress/relay-receiver.js";
 import type { McpToolServices } from "../tools/tool-services.js";

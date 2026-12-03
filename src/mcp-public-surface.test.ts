@@ -15,12 +15,7 @@ import {
 } from "@githits/mcp";
 import { getMcpToolDefinitions } from "@githits/mcp/internal";
 import { EXPECTED_MCP_TOOLS } from "@githits/mcp/smoke-test";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type {
-  ServerNotification,
-  ServerRequest,
-} from "@modelcontextprotocol/sdk/types.js";
+import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import * as publicMcpClient from "../packages/mcp/src/client.js";
 import {
   createMockAgenticAskService,
@@ -39,7 +34,7 @@ import {
 interface RegisteredTool {
   handler: (
     args: unknown,
-    extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+    extra: ServerContext | undefined,
   ) => Promise<{ content: Array<{ text?: string }>; isError?: boolean }>;
 }
 
@@ -129,10 +124,7 @@ describe("public MCP package surface", () => {
       expect(provider).not.toHaveBeenCalled();
       const result = await registeredTool(server, "resolve_target").handler(
         { name: "express", ...(format ? { format } : {}) },
-        { sessionId: "resolve-session" } as unknown as RequestHandlerExtra<
-          ServerRequest,
-          ServerNotification
-        >,
+        { sessionId: "resolve-session" } as unknown as ServerContext,
       );
       expect(result.isError).toBeUndefined();
       expect(provider).toHaveBeenCalledTimes(1);
@@ -176,10 +168,7 @@ describe("public MCP package surface", () => {
           question: "How is routing dispatched?",
           ...(format ? { format } : {}),
         },
-        { sessionId: "research-session" } as unknown as RequestHandlerExtra<
-          ServerRequest,
-          ServerNotification
-        >,
+        { sessionId: "research-session" } as unknown as ServerContext,
       );
       expect(result.isError).toBeUndefined();
       expect(ask).toHaveBeenCalledTimes(1);
@@ -213,10 +202,7 @@ describe("public MCP package surface", () => {
     });
     const result = await registeredTool(server, "resolve_target").handler(
       { name: "express", format: "json" },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0]?.text ?? "{}")).toMatchObject({
@@ -238,10 +224,7 @@ describe("public MCP package surface", () => {
     });
     const result = await registeredTool(server, "code_diff").handler(
       { target: "npm:express", from: "4.18.1", to: "4.18.2", format: "json" },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
     expect(provider).toHaveBeenCalledWith({ extra: undefined });
     expect(result.isError).toBeUndefined();
@@ -351,10 +334,7 @@ describe("public MCP package surface", () => {
       services: provider,
     });
 
-    const extra = { sessionId: "session-1" } as unknown as RequestHandlerExtra<
-      ServerRequest,
-      ServerNotification
-    >;
+    const extra = { sessionId: "session-1" } as unknown as ServerContext;
     const result = await registeredTool(server, "get_example").handler(
       { query: "express hello world", format: "json" },
       extra,
@@ -396,10 +376,7 @@ describe("public MCP package surface", () => {
         target: "npm:express",
         format: "json",
       },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
 
     expect(result.isError).toBe(true);
@@ -429,10 +406,7 @@ describe("public MCP package surface", () => {
 
     const result = await registeredTool(server, "get_example").handler(
       { query: "express hello world", format: "json" },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
 
     expect(JSON.parse(result.content[0]?.text ?? "{}")).toEqual({
@@ -467,17 +441,11 @@ describe("public MCP package surface", () => {
     const [resultA, resultB] = await Promise.all([
       registeredTool(makeServer("authenticate A"), "get_example").handler(
         { query: "python", format: "json" },
-        undefined as unknown as RequestHandlerExtra<
-          ServerRequest,
-          ServerNotification
-        >,
+        undefined,
       ),
       registeredTool(makeServer("authenticate B"), "get_example").handler(
         { query: "python", format: "json" },
-        undefined as unknown as RequestHandlerExtra<
-          ServerRequest,
-          ServerNotification
-        >,
+        undefined,
       ),
     ]);
 
@@ -509,10 +477,7 @@ describe("public MCP package surface", () => {
     await expect(
       registeredTool(server, "get_example").handler(
         { query: "express hello world" },
-        { signal: controller.signal } as unknown as RequestHandlerExtra<
-          ServerRequest,
-          ServerNotification
-        >,
+        { mcpReq: { signal: controller.signal } } as ServerContext,
       ),
     ).rejects.toBe(reason);
     expect(traceTool).toHaveBeenCalledTimes(1);
@@ -543,10 +508,7 @@ describe("public MCP package surface", () => {
         pattern: "pagination",
         format: "json",
       },
-      undefined as unknown as RequestHandlerExtra<
-        ServerRequest,
-        ServerNotification
-      >,
+      undefined,
     );
 
     expect(result.isError).toBeUndefined();
