@@ -255,17 +255,13 @@ describe("network service caller cancellation", () => {
       const runWithInternalTimeout = async (
         options?: ServiceRequestOptions,
       ): Promise<unknown> => {
-        const deadline = new AbortController();
-        const timeout = spyOn(AbortSignal, "timeout").mockImplementation(
-          () => deadline.signal,
-        );
+        const timeout = spyOn(globalThis, "setTimeout");
         try {
           const fetchFn = mock(
-            pendingHeadersFetch(() =>
-              deadline.abort(
-                new DOMException("deadline reached", "TimeoutError"),
-              ),
-            ),
+            pendingHeadersFetch(() => {
+              const [expireDeadline] = timeout.mock.calls[0]!;
+              expireDeadline();
+            }),
           );
           return await captureError(
             call(asFetch(fetchFn), createMockTokenProvider(), options),

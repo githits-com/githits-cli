@@ -23,6 +23,7 @@ are historical records and change only to correct blatant factual errors.
 
 - **Prompt request cancellation during authentication** - Canceled MCP requests stop waiting for token lookup or refresh while shared refresh work continues.
 - **Prompt HTTP cancellation** - Cancelled MCP tool calls stop waiting for a stalled HTTP request or response body.
+- **Release completed HTTP deadlines** - GitHits service requests clear their deadline when response consumption finishes, freeing request context promptly while retaining cancellation and timeout handling for stalled reads.
 - **Recover progress relay connections** - Time out stalled WebSocket handshakes, close pending sockets during shutdown, recover from socket errors without close events, and retry failed setup or renewal while calls remain active.
 
 ## [@githits/mcp 0.42.0] - 2026-12-03
@@ -43,6 +44,7 @@ Hosted MCP users receive these changes after the hosted service adopts and deplo
 
 - **Prompt request cancellation during authentication** - Canceled MCP requests stop waiting for token lookup or refresh while shared refresh work continues.
 - **Prompt HTTP cancellation** - Cancelled MCP tool calls stop waiting for a stalled HTTP request or response body.
+- **Release completed HTTP deadlines** - GitHits service requests clear their deadline when response consumption finishes, freeing request context promptly while retaining cancellation and timeout handling for stalled reads.
 - **Recover progress relay connections** - Time out stalled WebSocket handshakes, close pending sockets during shutdown, recover from socket errors without close events, and retry failed setup or renewal while calls remain active.
 
 ## [githits 0.41.0] - 2026-11-19

@@ -45,8 +45,12 @@ export async function fetchWithTimeout<T>(
   const callerSignal = init.signal;
   callerSignal?.throwIfAborted();
 
-  // Keep the transport deadline active for bodies consumed after headers return.
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  // Only the callback path knows when it can release the transport deadline.
+  const deadlineController = consumeResponse
+    ? new AbortController()
+    : undefined;
+  const timeoutSignal =
+    deadlineController?.signal ?? AbortSignal.timeout(timeoutMs);
   const signal = callerSignal
     ? AbortSignal.any([callerSignal, timeoutSignal])
     : timeoutSignal;
@@ -64,12 +68,17 @@ export async function fetchWithTimeout<T>(
       );
     };
     signal.addEventListener("abort", onAbort, { once: true });
-    // AbortSignal.timeout is unreferenced on Node. Keep the wrapper alive
-    // until it settles, even when the transport has no active handles.
-    timeoutId = setTimeout(
-      () => reject(new FetchTimeoutError(timeoutMs)),
-      timeoutMs,
-    );
+    // Keep the wrapper alive while pending, even with no transport handles.
+    // For raw responses the unreferenced native deadline outlives this timer.
+    timeoutId = setTimeout(() => {
+      if (deadlineController) {
+        deadlineController.abort(
+          new DOMException("The operation timed out.", "TimeoutError"),
+        );
+      } else {
+        reject(new FetchTimeoutError(timeoutMs));
+      }
+    }, timeoutMs);
   });
 
   try {
