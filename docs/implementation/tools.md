@@ -1277,12 +1277,13 @@ in-flight HTTP request or response body and signals the transport to abort.
   it only when a signal exists, so signal-free callers keep their
   single-argument call shape. CLI commands do not pass a signal and behave as
   before.
-- Services combine the signal with their own request deadline. A referenced timer
-  keeps the process alive while the service awaits the request. The transport's
-  deadline also covers body reads after headers return. The same deadline policy
-  applies to each request in multi-request
-  operations such as paginated advisories, transitive audits, and changelog or
-  upgrade statement pages.
+- Services combine the caller signal with their own request deadline. When the
+  shared HTTP helper consumes the response through a callback, one referenced
+  timer covers headers and body and is cleared when the callback or request
+  settles. The raw `Response` overload keeps the transport deadline active for
+  later body reads. Each request in a multi-request operation gets its own
+  deadline. Use integer millisecond delays from 0 through 2,147,483,647 for
+  portable timeout overrides.
 - A caller abort rejects with the signal's reason, and
   `throwIfCallerCancellation` rethrows it from the handler instead of
   returning an error `ToolResult`. An internal deadline keeps each service's
