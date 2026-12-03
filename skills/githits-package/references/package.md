@@ -15,8 +15,9 @@ Selected-release security includes repository findings attributed to the package
 Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated
 `vulnerabilities.recent` alias is available only when selected-release security
 is available. If the selected-release assessment is unavailable, the overview
-can still show package metadata and native history. Preserve that uncertainty
-and use `pkg vulns` when you need advisory-level evidence.
+can still show package metadata and native history. Recoverable security rate
+limits appear as `securityError` in JSON. Preserve that uncertainty and use
+`pkg vulns` when you need advisory-level evidence.
 
 Default output includes lifecycle warnings for the selected release and applicable
 package-wide findings. Use `--verbose` for the full publisher explanation and

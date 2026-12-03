@@ -13,11 +13,12 @@ are historical records and change only to correct blatant factual errors.
 - **vcpkg port vulnerability reports** - `githits pkg vulns` accepts exact port revisions such as `vcpkg:openssl@3.6.1#2` and discloses partial advisory coverage. Advisory-by-ID JSON recognizes mapped vcpkg ports as eligible for direct installed-version checks.
 - **Verified vcpkg source fixes** - Related advisories in `githits pkg vulns` show the exact port release whose source contains the upstream fix when verified. Verbose and JSON output include the source and fix commits. Package applicability remains unproved for these Related advisories.
 - **Cross-platform CLI guidance evaluation** - Add a manual Linux and macOS comparison mode with pinned agent settings, immutable baseline and candidate revisions, separate CLI artifacts, and unchanged neutral workload prompts.
+- **MCP protocol evaluation** - Repository maintainers can select legacy or modern wire mode for local Claude Code and Codex workloads with `agent:e2e --mcp-protocol`. Runs record the observed revision and fail if it does not match the requested mode.
 
 ### Changed
 
 - **Focused agent guidance** - The CLI code skill prioritizes targeted lookups, known symbols, bounded reads, and parallel calls. Installed guidance covers public dependencies, including locally installed packages, and directs workspace or modified code to local tools.
-- **Combined package overview security** - `githits pkg info` includes package-attributed repository findings in selected-release counts and preserves uncertainty. Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated alias `vulnerabilities.recent` remains available when the selected security result is available. When selected security is unavailable, the response omits `vulnerabilities` and still reports available native history. Custom backends must provide the combined `packageInfo` schema and effective package assessment. The CLI exits nonzero on selected-security errors and preserves available package metadata.
+- **Combined package overview security** - `githits pkg info` includes package-attributed repository findings in selected-release counts and preserves uncertainty. Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated alias `vulnerabilities.recent` remains available when the selected security result is available. When selected security is unavailable, the response omits `vulnerabilities` and still reports available native history. A recoverable security rate limit appears as `securityError` in JSON. The CLI exits nonzero and preserves available package metadata. Custom backends must provide the combined `packageInfo` schema and effective package assessment.
 
 ### Fixed
 
@@ -38,7 +39,7 @@ Hosted MCP users receive these changes after the hosted service adopts and deplo
 ### Changed
 
 - **MCP SDK v2 server API** - Embedders must migrate to the TypeScript SDK v2 `McpServer` and `ServerContext`. [Migration guide](https://github.com/githits-com/githits-cli/blob/main/packages/mcp/README.md#mcp-typescript-sdk-v2)
-- **Combined package overview security** - `pkg_info` includes package-attributed repository findings in selected-release counts and preserves uncertainty. Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated alias `vulnerabilities.recent` remains available when the selected security result is available. When selected security is unavailable, the response omits `vulnerabilities` and still reports available native history. Custom backends must provide the combined `packageInfo` schema and effective package assessment.
+- **Combined package overview security** - `pkg_info` includes package-attributed repository findings in selected-release counts and preserves uncertainty. Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated alias `vulnerabilities.recent` remains available when the selected security result is available. When selected security is unavailable, the response omits `vulnerabilities` and still reports available native history. A recoverable security rate limit appears as `securityError` in JSON. Custom backends must provide the combined `packageInfo` schema and effective package assessment.
 
 ### Fixed
 
