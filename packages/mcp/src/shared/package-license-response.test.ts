@@ -127,7 +127,7 @@ describe("selected-release license presentation", () => {
     expect(result.headline).toBe(
       "MIT OR Apache-2.0 (identified; publisher declaration)",
     );
-    expect(result.text).toContain("A secondary capture is incomplete.");
+    expect(result.evidence).toContain("A secondary capture is incomplete.");
     expect(result.headline).not.toContain("unidentified");
   });
 
@@ -225,21 +225,21 @@ describe("selected-release license presentation", () => {
         "-COPYING",
         "analysis_limit",
       ])
-        expect(result.text.replace(/\s+/g, " ")).toContain(value);
+        expect(result.evidence.replace(/\s+/g, " ")).toContain(value);
       expect(result.text).not.toContain("License context (release): mit");
-      expect(result.text).toContain(
+      expect(result.evidence).toContain(
         syntax === "cli"
           ? `githits read 'github:example/library@${sha}' 'LICENSE:1-4' --literal-path`
           : `read target="github:example/library@${sha}" path="LICENSE:1-4"`,
       );
-      expect(result.text).toContain(
+      expect(result.evidence).toContain(
         syntax === "cli"
           ? `githits read 'github:example/library@${sha}' --selector 'Terms' --lines 3-9 -- '-COPYING'`
           : `path="-COPYING" selector="Terms" start_line=3 end_line=9`,
       );
-      expect(result.text.match(/SHA-256:/g)).toHaveLength(1);
-      expect(result.text).not.toContain('path="nested/LICENSE"');
-      expect(result.text).not.toContain("no license exists");
+      expect(result.evidence.match(/SHA-256:/g)).toHaveLength(1);
+      expect(result.evidence).not.toContain('path="nested/LICENSE"');
+      expect(result.evidence).not.toContain("no license exists");
       expect(JSON.stringify(info)).toBe(before);
     },
   );
@@ -250,7 +250,7 @@ describe("selected-release license presentation", () => {
       formatPackageLicense(identity(assessment({ repositoryEvidence: repo })), {
         syntax: "cli",
         verbose: true,
-      }).text,
+      }).evidence,
     ).toContain("File selection: unrecorded");
     const selected = {
       ...repo,
@@ -263,7 +263,7 @@ describe("selected-release license presentation", () => {
     const text = formatPackageLicense(
       identity(assessment({ repositoryEvidence: selected })),
       { syntax: "cli", verbose: true },
-    ).text;
+    ).evidence;
     expect(text).toContain("no_candidates");
     expect(text).not.toContain("no license file exists");
     const unknownFile = repository();
@@ -278,9 +278,9 @@ describe("selected-release license presentation", () => {
       { syntax: "mcp", verbose: true },
     );
     expect(unknown.headline).toBe("License not identified");
-    expect(unknown.text).toContain("detection not identified");
-    expect(unknown.text).toContain(hash);
-    expect(unknown.text).toContain(
+    expect(unknown.evidence).toContain("Detection: not identified");
+    expect(unknown.evidence).toContain(hash);
+    expect(unknown.evidence).toContain(
       `read target="github:example/library@${sha}"`,
     );
   });
@@ -334,7 +334,7 @@ describe("selected-release license presentation", () => {
       syntax: "cli",
       verbose: true,
       width: 44,
-    }).text;
+    }).evidence;
     expect(text.match(/Absent fields/g)).toHaveLength(3);
     expect(text.replace(/\s+/g, " ")).toContain(
       "license_expression, license, classifiers",
@@ -408,13 +408,15 @@ describe("selected-release license presentation", () => {
       },
     });
     const before = JSON.stringify(info);
-    const text = formatPackageLicense(identity(info), {
+    const presentation = formatPackageLicense(identity(info), {
       syntax: "mcp",
       verbose: true,
       width: 45,
-    }).text;
+    });
+    expect(presentation.text).toContain("Backend reason α.");
+    expect(presentation.text).not.toContain("\u001b");
+    const text = presentation.evidence;
     for (const value of [
-      "Backend reason α.",
       "Native npm originals",
       '"custom": "α\\nβ"',
       "not_read",
@@ -426,6 +428,8 @@ describe("selected-release license presentation", () => {
     ])
       expect(text).toContain(value);
     expect(text).not.toContain("\u001b");
+    expect(text).toContain("Last score attempt: unavailable");
+    expect(text).not.toContain(`Last score attempt: unavailable at ${time}`);
     expect(JSON.stringify(info)).toBe(before);
   });
 });
@@ -537,7 +541,7 @@ it("retains qualified Go source conclusions, manifest locators and inherited Mav
   expect(output.headline).toBe("License not identified");
   for (const value of [
     "Independent source conclusion: MIT AND BSD-3-Clause",
-    "SUBDIRECTORY: BSD-3-Clause",
+    "Source qualification (kind: SUBDIRECTORY): BSD-3-Clause",
     "Nested package only",
     "Opaque original",
     "Declaring path: parent/go.mod",
@@ -550,9 +554,9 @@ it("retains qualified Go source conclusions, manifest locators and inherited Mav
     "Maven parent: PARENT_UNAVAILABLE",
     "at offset 0",
   ])
-    expect(output.text.replace(/\s+/g, " ")).toContain(value);
+    expect(output.evidence.replace(/\s+/g, " ")).toContain(value);
   expect(info).toEqual(before);
-  expect(output.text.match(/Read: /g)).toHaveLength(5);
+  expect(output.evidence.match(/Read: /g)).toHaveLength(5);
   repo.manifests[0]!.originals[0]!.readTarget = {
     ...repo.manifests[0]!.readTarget,
     selector: "original",
@@ -561,8 +565,8 @@ it("retains qualified Go source conclusions, manifest locators and inherited Mav
     syntax: "cli",
     verbose: true,
   });
-  expect(distinct.text).toContain("--selector 'original'");
-  expect(distinct.text.match(/Read: /g)).toHaveLength(6);
+  expect(distinct.evidence).toContain("--selector 'original'");
+  expect(distinct.evidence.match(/Read: /g)).toHaveLength(6);
 });
 
 it("retains control-bearing locators after final text sanitation without changing machine evidence", () => {
@@ -578,7 +582,7 @@ it("retains control-bearing locators after final text sanitation without changin
   const cli = formatPackageLicense(identity(info), {
     syntax: "cli",
     verbose: true,
-  }).text;
+  }).evidence;
   expect(cli).toContain(
     "--selector $'Terms\\x1b[31m' -- $'-LICENSE\\x0aTERMS'",
   );
@@ -586,7 +590,264 @@ it("retains control-bearing locators after final text sanitation without changin
   const mcp = formatPackageLicense(identity(info), {
     syntax: "mcp",
     verbose: true,
-  }).text;
+  }).evidence;
   expect(mcp).toContain('path="-LICENSE\\nTERMS" selector="Terms\\u001b[31m"');
+  expect(JSON.stringify(info)).toBe(before);
+});
+
+it.each(["cli", "mcp"] as const)(
+  "offers compact details only for unresolved or unavailable answers in %s",
+  (syntax) => {
+    expect(
+      formatPackageLicense(
+        identity(assessment({ identifiedExpression: "MIT" })),
+        { syntax },
+      ).text,
+    ).not.toContain("License details");
+    for (const info of [
+      assessment(),
+      assessment({ kind: "CONTEXT", releaseValue: undefined }),
+      assessment({ kind: "UNKNOWN_ORIGIN" }),
+      undefined,
+    ]) {
+      expect(formatPackageLicense(identity(info), { syntax }).text).toContain(
+        "License details:",
+      );
+    }
+  },
+);
+
+it("labels capture concepts, trust facts and unfamiliar interpretations without internal counters or repeated dates", () => {
+  const pub = publisher();
+  pub.observations = [
+    {
+      relationship: "CONTROLLING",
+      observation: {
+        source: "registry",
+        scope: "RELEASE",
+        field: "license",
+        version: "1.2.3",
+        statements: ["MIT"],
+        relation: "SINGLE",
+        status: "PRESENT",
+        mavenLicenses: null,
+      },
+      interpretation: {
+        expression: "MIT",
+        status: "EXPRESSION",
+        syntax: "spdx",
+        interpretationMethods: ["EXPRESSION"],
+        issues: [],
+      },
+    },
+  ];
+  const repo = repository();
+  const info = assessment({ publisherEvidence: pub, repositoryEvidence: repo });
+  const output = formatPackageLicense(identity(info), {
+    syntax: "cli",
+    verbose: true,
+    width: 120,
+  });
+  expect(output.text).not.toContain("Publisher declarations");
+  expect(output.evidence).toContain(
+    "coverage: COMPLETE; capture: PRESENT; declaration: UNRECOGNIZED",
+  );
+  expect(output.evidence).toContain("Reason: PUBLISHER_RELEASE_METADATA");
+  expect(output.evidence).toContain(
+    "Source assessment: evaluated under current rules",
+  );
+  expect(output.evidence).toContain("Published artifact: not verified");
+  expect(output.evidence).not.toContain("native capture");
+  expect(output.evidence).not.toContain("contract 7");
+  expect(output.evidence).not.toContain("mode git");
+  expect(output.evidence).toContain("Subject: npm:@example/library@1.2.3");
+  expect(output.evidence.split(time).length - 1).toBe(1);
+  expect(output.evidence).toContain("Last source attempt: analysis_limit");
+  expect(output.evidence).toContain(
+    "Interpreted expression: MIT (status: EXPRESSION; syntax: spdx; relation: SINGLE)",
+  );
+  expect(output.evidence).not.toContain("Methods: EXPRESSION");
+  repo.currentContract = false;
+  repo.artifactVerification = "future_artifact_state";
+  repo.lastAttemptAt = "2026-12-05T00:00:00Z";
+  pub.captureStatus = "FUTURE_CAPTURE";
+  pub.observations[0]!.interpretation.status = "FUTURE_STATUS";
+  pub.observations[0]!.interpretation.syntax = "future_syntax";
+  pub.observations[0]!.interpretation.interpretationMethods = [
+    "EXPRESSION",
+    "future_method",
+  ];
+  const future = formatPackageLicense(identity(info), {
+    syntax: "mcp",
+    verbose: true,
+  }).evidence;
+  expect(future).toContain("historical capture; no current conclusion");
+  expect(future).toContain(
+    "Published artifact verification: future_artifact_state",
+  );
+  expect(future.replace(/\s+/g, " ")).toContain(
+    "methods: EXPRESSION, future_method",
+  );
+  expect(future).toContain("capture: FUTURE_CAPTURE");
+  expect(future).toContain("status: FUTURE_STATUS");
+  expect(future).toContain("syntax: future_syntax");
+  expect(future).toContain("2026-12-05T00:00:00Z");
+});
+
+it("retains the selected empty observation in its precise absence group", () => {
+  const pub = publisher();
+  const absent = (field: string) => ({
+    relationship: "CONTROLLING",
+    observation: {
+      source: "registry",
+      scope: "RELEASE",
+      field,
+      version: "1.2.3",
+      statements: [],
+      relation: "SINGLE",
+      status: "ABSENT",
+      mavenLicenses: null,
+    },
+    interpretation: {
+      expression: null,
+      status: "ABSENT",
+      syntax: "spdx",
+      interpretationMethods: [],
+      issues: [],
+    },
+  });
+  pub.observations = [absent("licenses"), absent("license_file")];
+  const info = assessment({
+    publisherEvidence: pub,
+    selectedObservationIndex: 0,
+  });
+  const before = JSON.stringify(info);
+  const output = formatPackageLicense(identity(info), {
+    syntax: "cli",
+    verbose: true,
+  }).evidence;
+  expect(output.match(/Absent fields/g)).toHaveLength(1);
+  expect(output).toContain(
+    "licenses, license_file (selected observation: licenses)",
+  );
+  expect(JSON.stringify(info)).toBe(before);
+});
+
+it("preserves exact whitespace and long path and field locators independently of prose width", () => {
+  const path = `  nested  ${"long path ".repeat(12)}LICENSE  `;
+  const repo = repository();
+  repo.root = path;
+  repo.files[0]!.path = path;
+  repo.files[0]!.readTarget.path = path;
+  repo.fileSelection!.blockers[0]!.path = path;
+  repo.fileSelection!.incompleteReads[0]!.path = path;
+  repo.manifests = [
+    {
+      path,
+      name: "example",
+      nativeName: "npm",
+      version: "1.2.3",
+      readTarget: repo.files[0]!.readTarget,
+      fileReferences: null,
+      originals: [
+        {
+          field: path,
+          authoredState: null,
+          declaringPath: path,
+          declaringField: path,
+          declaringReadTarget: null,
+          valueOmissionReason: null,
+          path,
+          state: "PRESENT",
+          values: [],
+          readTarget: repo.files[0]!.readTarget,
+          npmLicensing: null,
+        },
+      ],
+    },
+  ];
+  const info = assessment({
+    repositoryEvidence: repo,
+    publisherEvidence: {
+      ...publisher(),
+      fileReferences: {
+        source: "source",
+        scope: "RELEASE",
+        captureStatus: "PRESENT",
+        coverage: "COMPLETE",
+        version: "1.2.3",
+        manifestPath: path,
+        metadataUrl: null,
+        references: [
+          {
+            role: "license",
+            field: path,
+            readStatus: "missing",
+            value: null,
+            valueOmissionReason: null,
+          },
+        ],
+      },
+      npmLicensing: {
+        source: "source",
+        scope: "RELEASE",
+        captureStatus: "PRESENT",
+        manifestPath: path,
+        original: null,
+        references: [
+          {
+            pointer: path,
+            url: null,
+            readStatus: "missing",
+            omissionReason: null,
+          },
+        ],
+      },
+      archiveEvidence: {
+        archiveUrl: "https://example.test/archive",
+        metadataPath: path,
+        sha256: hash,
+        checksumMatches: false,
+        checkedAt: time,
+        lastAttemptAt: time,
+        lastAttemptStatus: "captured",
+      },
+    },
+    sourceEvidence: {
+      provider: "provider",
+      method: "method",
+      url: "https://example.test",
+      checkedAt: time,
+      status: "unknown",
+      files: [{ path, detectedLicenses: [] }],
+    },
+  });
+  const before = JSON.stringify(info);
+  const output = formatPackageLicense(identity(info), {
+    syntax: "cli",
+    verbose: true,
+    width: 35,
+  }).evidence;
+  for (const label of [
+    "Source root",
+    "File",
+    "Blocker",
+    "Incomplete read",
+    "Manifest",
+    "Original field",
+    "Context path",
+    "Declaring path",
+    "Declaring field",
+    "Provider file",
+    "Reference manifest",
+    "Reference field",
+    "npm manifest",
+    "Reference pointer",
+    "Hex archive metadata",
+  ])
+    expect(output.split("\n")).toContain(`${label}: ${path}`);
+  expect(output).toContain(`'${path}'`);
+  expect(output).toContain("Last archive attempt: captured");
+  expect(output).not.toContain(`Last archive attempt: captured at ${time}`);
   expect(JSON.stringify(info)).toBe(before);
 });

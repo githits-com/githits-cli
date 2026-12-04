@@ -25,7 +25,10 @@ export interface PackageLicenseTextOptions {
 }
 export interface PackageLicensePresentation {
   headline: string;
+  /** Answer context placed near the overview header. */
   text: string;
+  /** Detailed evidence placed after the ordinary overview. */
+  evidence: string;
 }
 interface LicenseTextContext {
   lines: string[];
@@ -73,7 +76,7 @@ export function formatPackageLicense(
   }
   if (info?.explanation && (!established || options.verbose))
     prose(context, info.explanation);
-  if (!options.verbose && pkg.version && pkg.registry) {
+  if (!established && !options.verbose && pkg.version && pkg.registry) {
     const target = `${pkg.registry.toLowerCase()}:${pkg.name}@${pkg.version}`;
     raw(
       context,
@@ -83,10 +86,12 @@ export function formatPackageLicense(
         : `pkg_info target=${JSON.stringify(target)} verbose=true`,
     );
   }
-  if (options.verbose && info) appendEvidence(context, info);
+  const evidence: LicenseTextContext = { ...context, lines: [] };
+  if (options.verbose && info) appendEvidence(evidence, info);
   return {
     headline: sanitizeTerminalText(headline),
     text: context.lines.join("\n"),
+    evidence: evidence.lines.join("\n"),
   };
 }
 
@@ -124,7 +129,7 @@ function prose(context: LicenseTextContext, text: string): void {
   context.lines.push(...wrapTerminalProse(text, context.width));
 }
 function raw(context: LicenseTextContext, label: string, value: string): void {
-  context.lines.push(`${label}: ${sanitizeTerminalText(value)}`);
+  context.lines.push(sanitizeTerminalText(`${label}: ${value}`));
 }
 function literal(
   context: LicenseTextContext,
@@ -160,6 +165,20 @@ function action(
   );
 }
 
+/** Keep the capture time once when the last attempt describes that same instant. */
+function appendAttempt(
+  context: LicenseTextContext,
+  label: string,
+  checkedAt: string | null,
+  attemptedAt: string,
+  status: string,
+): void {
+  prose(
+    context,
+    `${label}: ${status}${attemptedAt === checkedAt ? "" : ` at ${attemptedAt}`}`,
+  );
+}
+
 function appendEvidence(
   context: LicenseTextContext,
   info: PackageOverviewLicenseInfo,
@@ -181,29 +200,27 @@ function appendEvidence(
     const evidence = info.sourceEvidence;
     section(
       context,
-      `Provider detections (${evidence.provider}; ${evidence.status})`,
+      `Provider detections (provider: ${evidence.provider}; status: ${evidence.status})`,
     );
     prose(
       context,
       `Method: ${evidence.method}; checked: ${evidence.checkedAt}`,
     );
     raw(context, "Provider URL", evidence.url);
-    for (const file of evidence.files)
-      raw(
-        context,
-        `Detections in ${sanitizeTerminalText(file.path)}`,
-        JSON.stringify(file.detectedLicenses),
-      );
+    for (const file of evidence.files) {
+      raw(context, "Provider file", file.path);
+      raw(context, "Detected licenses", JSON.stringify(file.detectedLicenses));
+    }
   }
   if (info.pubScoreEvidence) {
     const evidence = info.pubScoreEvidence;
     section(
       context,
-      `Pub package context (${evidence.name}; ${evidence.status})`,
+      `Pub package context (package: ${evidence.name}; status: ${evidence.status})`,
     );
     prose(
       context,
-      `Source: ${evidence.provider}; ${evidence.method}; scope ${evidence.scope}`,
+      `Source: ${evidence.provider}; method: ${evidence.method}; scope: ${evidence.scope}`,
     );
     raw(context, "Score URL", evidence.url);
     raw(context, "Original tags", JSON.stringify(evidence.tags));
@@ -212,9 +229,13 @@ function appendEvidence(
       "Recognized identifiers",
       JSON.stringify(evidence.identifiers),
     );
-    prose(
+    raw(context, "Captured", evidence.checkedAt);
+    appendAttempt(
       context,
-      `Captured: ${evidence.checkedAt}; last attempt: ${evidence.lastAttemptAt} (${evidence.lastAttemptStatus})`,
+      "Last score attempt",
+      evidence.checkedAt,
+      evidence.lastAttemptAt,
+      evidence.lastAttemptStatus,
     );
   }
 }
@@ -226,9 +247,9 @@ function appendPublisher(
 ): void {
   section(
     context,
-    `Publisher declarations (${evidence.coverage}; ${evidence.captureStatus}; ${evidence.status})`,
+    `Publisher declarations (coverage: ${evidence.coverage}; capture: ${evidence.captureStatus}; declaration: ${evidence.status})`,
   );
-  if (evidence.reason) prose(context, evidence.reason);
+  if (evidence.reason) prose(context, `Reason: ${evidence.reason}`);
   const absent = new Map<string, string[]>();
   const keyFor = (index: number): string | undefined => {
     const assessment = evidence.observations[index];
@@ -252,36 +273,41 @@ function appendPublisher(
   });
   evidence.observations.forEach((value, index) => {
     const observation = value.observation;
-    const attribution = `${observation.source}; ${observation.scope}${observation.version === null ? "" : ` ${observation.version}`}; ${value.relationship}`;
+    const attribution = `source: ${observation.source}; scope: ${observation.scope}${observation.version === null ? "" : `; version: ${observation.version}`}; relationship: ${value.relationship}`;
     const key = keyFor(index);
     if (key !== undefined) {
       const fields = absent.get(key);
       if (fields) {
-        prose(context, `Absent fields (${attribution}): ${fields.join(", ")}`);
+        const selectedObservation =
+          selected == null ? undefined : evidence.observations[selected];
+        const selectedField =
+          selectedObservation && selected != null && key === keyFor(selected)
+            ? ` (selected observation: ${selectedObservation.observation.field})`
+            : "";
+        raw(
+          context,
+          `Absent fields (${attribution})`,
+          `${fields.join(", ")}${selectedField}`,
+        );
         absent.delete(key);
       }
       return;
     }
     prose(
       context,
-      `${observation.field} (${attribution}; ${observation.status})${index === selected ? " (selected observation)" : ""}`,
+      `Observation (${attribution}; state: ${observation.status})${index === selected ? " (selected observation)" : ""}`,
     );
+    raw(context, "Field", observation.field);
     for (const statement of observation.statements)
       literal(context, "Original", statement);
+    const interpretation = value.interpretation;
+    const methods = interpretation.interpretationMethods.filter(
+      (method) => method !== interpretation.status,
+    );
     prose(
       context,
-      `Interpretation: ${value.interpretation.status}; syntax ${value.interpretation.syntax}; relation ${observation.relation}`,
+      `${interpretation.expression === null ? "Interpretation" : `Interpreted expression: ${interpretation.expression}`} (status: ${interpretation.status}; syntax: ${interpretation.syntax}; relation: ${observation.relation}${methods.length ? `; methods: ${methods.join(", ")}` : ""})`,
     );
-    if (value.interpretation.expression !== null)
-      prose(
-        context,
-        `Interpreted expression: ${value.interpretation.expression}`,
-      );
-    if (value.interpretation.interpretationMethods.length)
-      prose(
-        context,
-        `Methods: ${value.interpretation.interpretationMethods.join(", ")}`,
-      );
     for (const issue of value.interpretation.issues)
       prose(
         context,
@@ -295,17 +321,18 @@ function appendPublisher(
   if (evidence.npmLicensing) appendNpm(context, evidence.npmLicensing);
   if (evidence.archiveEvidence) {
     const archive = evidence.archiveEvidence;
-    prose(
-      context,
-      `Hex archive metadata: ${archive.metadataPath}; checksum matches: ${archive.checksumMatches}`,
-    );
+    raw(context, "Hex archive metadata", archive.metadataPath);
+    prose(context, `Archive checksum matches: ${archive.checksumMatches}`);
     raw(context, "Archive URL", archive.archiveUrl);
     if (archive.sha256 !== null)
       raw(context, "Archive SHA-256", archive.sha256);
     if (archive.checkedAt !== null) raw(context, "Captured", archive.checkedAt);
-    prose(
+    appendAttempt(
       context,
-      `Last archive attempt: ${archive.lastAttemptAt} (${archive.lastAttemptStatus})`,
+      "Last archive attempt",
+      archive.checkedAt,
+      archive.lastAttemptAt,
+      archive.lastAttemptStatus,
     );
   }
 }
@@ -316,7 +343,7 @@ function appendReferences(
 ): void {
   prose(
     context,
-    `File references (${capture.source}; ${capture.scope}${capture.version === null ? "" : ` ${capture.version}`}; ${capture.captureStatus}; ${capture.coverage})`,
+    `File references (source: ${capture.source}; scope: ${capture.scope}${capture.version === null ? "" : `; version: ${capture.version}`}; capture: ${capture.captureStatus}; coverage: ${capture.coverage})`,
   );
   if (capture.manifestPath !== null)
     raw(context, "Reference manifest", capture.manifestPath);
@@ -325,8 +352,9 @@ function appendReferences(
   for (const reference of capture.references) {
     prose(
       context,
-      `${reference.role} / ${reference.field}: ${reference.readStatus}`,
+      `Reference (role: ${reference.role}; read outcome: ${reference.readStatus})`,
     );
+    raw(context, "Reference field", reference.field);
     if (reference.value !== null)
       literal(context, "Reference", reference.value);
     if (reference.valueOmissionReason !== null)
@@ -339,22 +367,24 @@ function appendNpm(
 ): void {
   prose(
     context,
-    `npm fields (${capture.source}; ${capture.scope}; ${capture.captureStatus}; ${capture.manifestPath})`,
+    `npm fields (source: ${capture.source}; scope: ${capture.scope}; capture: ${capture.captureStatus})`,
   );
+  raw(context, "npm manifest", capture.manifestPath);
   literal(
     context,
     "Native npm originals",
     JSON.stringify(capture.original, null, 2),
   );
   for (const reference of capture.references) {
-    prose(context, `${reference.pointer}: ${reference.readStatus}`);
+    raw(context, "Reference pointer", reference.pointer);
+    prose(context, `Read outcome: ${reference.readStatus}`);
     if (reference.url !== null) raw(context, "Reference URL", reference.url);
     if (reference.omissionReason !== null)
       prose(context, `Reference omission: ${reference.omissionReason}`);
   }
 }
 function pomLabel(pom: MavenLicenseDeclaringPom): string {
-  return `${pom.groupId}:${pom.artifactId}@${pom.version} (${pom.repositoryId}; ${pom.section}; entry ${pom.index})`;
+  return `${pom.groupId}:${pom.artifactId}@${pom.version} (repository: ${pom.repositoryId}; section: ${pom.section}; entry ${pom.index})`;
 }
 function appendMaven(
   context: LicenseTextContext,
@@ -366,7 +396,7 @@ function appendMaven(
   );
   for (const entry of inventory.entries) {
     if (entry.declaringPom)
-      prose(context, `Declaring POM: ${pomLabel(entry.declaringPom)}`);
+      raw(context, "Declaring POM", pomLabel(entry.declaringPom));
     for (const [label, values] of [
       ["Original", entry.original],
       ["Resolved", entry.resolved],
@@ -375,15 +405,17 @@ function appendMaven(
         if (value !== null) literal(context, `${label} ${field}`, value);
     }
     for (const diagnostic of entry.diagnostics)
-      prose(
+      raw(
         context,
-        `Maven ${diagnostic.field}: ${diagnostic.code}${diagnostic.declaringPom ? `; ${pomLabel(diagnostic.declaringPom)}` : ""}`,
+        `Maven ${diagnostic.field}`,
+        `${diagnostic.code}${diagnostic.declaringPom ? `; ${pomLabel(diagnostic.declaringPom)}` : ""}`,
       );
   }
   for (const diagnostic of inventory.diagnostics)
-    prose(
+    raw(
       context,
-      `Maven ${diagnostic.field}: ${diagnostic.code}${diagnostic.declaringPom ? `; ${pomLabel(diagnostic.declaringPom)}` : ""}`,
+      `Maven ${diagnostic.field}`,
+      `${diagnostic.code}${diagnostic.declaringPom ? `; ${pomLabel(diagnostic.declaringPom)}` : ""}`,
     );
 }
 
@@ -404,47 +436,74 @@ function appendRepository(
   context: LicenseTextContext,
   evidence: RepositoryLicenseEvidence,
 ): void {
-  section(context, `Repository license evidence (${evidence.status})`);
-  prose(
+  section(context, `Repository license evidence (status: ${evidence.status})`);
+  raw(
     context,
-    `Subject: ${evidence.registry}:${evidence.name}@${evidence.version}; root ${evidence.root === null ? "unqualified" : evidence.root === "" ? "(repository root)" : evidence.root}${evidence.basis === null ? "" : `; ${evidence.basis}`}`,
+    "Subject",
+    `${evidence.registry.toLowerCase()}:${evidence.name}@${evidence.version}`,
   );
+  raw(
+    context,
+    "Source root",
+    evidence.root === null
+      ? "unqualified"
+      : evidence.root === ""
+        ? "(repository root)"
+        : evidence.root,
+  );
+  if (evidence.basis !== null)
+    prose(context, `Selection basis: ${evidence.basis}`);
   raw(context, "Repository URL", evidence.repositoryUrl);
   raw(context, "Commit", evidence.commitSha);
   prose(
     context,
-    `Qualification: ${evidence.currentContract ? "current" : "historical"} contract ${evidence.contractRevision}; native capture ${evidence.nativeManifestVersion}; mode ${evidence.mode}; artifact ${evidence.artifactVerification}`,
+    `Source assessment: ${evidence.currentContract ? "evaluated under current rules" : "historical capture; no current conclusion"}`,
   );
-  raw(context, "Checked", evidence.checkedAt);
   prose(
     context,
-    `Last source attempt: ${evidence.lastAttemptAt} (${evidence.lastAttemptStatus})`,
+    evidence.artifactVerification === "not_checked"
+      ? "Published artifact: not verified"
+      : `Published artifact verification: ${evidence.artifactVerification}`,
+  );
+  raw(context, "Checked", evidence.checkedAt);
+  appendAttempt(
+    context,
+    "Last source attempt",
+    evidence.checkedAt,
+    evidence.lastAttemptAt,
+    evidence.lastAttemptStatus,
   );
   if (evidence.conclusion) {
     const conclusion = evidence.conclusion;
     prose(
       context,
-      `Independent source conclusion: ${conclusion.expression} (${conclusion.method})`,
+      `Independent source conclusion: ${conclusion.expression} (method: ${conclusion.method})`,
     );
     if (conclusion.statementPath !== null)
       raw(context, "Statement path", conclusion.statementPath);
     action(context, conclusion.readTarget);
     for (const qualification of conclusion.qualifications) {
-      prose(context, `${qualification.kind}: ${qualification.expression}`);
+      prose(
+        context,
+        `Source qualification (kind: ${qualification.kind}): ${qualification.expression}`,
+      );
       if (qualification.scopeDescription !== null)
         literal(context, "Scope", qualification.scopeDescription);
     }
   }
   for (const manifest of evidence.manifests) {
+    raw(context, "Manifest", manifest.path);
     prose(
       context,
-      `Manifest: ${manifest.path} (${manifest.nativeName}; ${manifest.name}@${manifest.version})`,
+      `Manifest identity: ${manifest.name}@${manifest.version}; native name: ${manifest.nativeName}`,
     );
     action(context, manifest.readTarget);
     for (const original of manifest.originals) {
+      raw(context, "Original field", original.field);
+      raw(context, "Context path", original.path);
       prose(
         context,
-        `Original ${original.field}: ${original.state}; context ${original.path}${original.authoredState === null ? "" : `; authored ${original.authoredState}`}`,
+        `State: ${original.state}${original.authoredState === null ? "" : `; authored: ${original.authoredState}`}`,
       );
       for (const value of original.values ?? [])
         literal(context, "Value", value);
@@ -453,7 +512,7 @@ function appendRepository(
       if (original.declaringPath !== null)
         raw(context, "Declaring path", original.declaringPath);
       if (original.declaringField !== null)
-        prose(context, `Declaring field: ${original.declaringField}`);
+        raw(context, "Declaring field", original.declaringField);
       action(context, original.declaringReadTarget);
       if (original.valueOmissionReason !== null)
         prose(context, `Value omission: ${original.valueOmissionReason}`);
@@ -463,9 +522,10 @@ function appendRepository(
       appendReferences(context, manifest.fileReferences);
   }
   for (const file of evidence.files) {
+    raw(context, "File", file.path);
     prose(
       context,
-      `File: ${file.path}; detection ${file.license ?? "not identified"} (${file.method}); ${file.completeText ? "complete" : "incomplete"} read`,
+      `Detection: ${file.license ?? "not identified"}; method: ${file.method}; read: ${file.completeText ? "complete" : "incomplete"}`,
     );
     raw(context, "SHA-256", file.sha256);
     if (file.sourceUrl !== null) raw(context, "Source URL", file.sourceUrl);
@@ -477,10 +537,13 @@ function appendRepository(
     `File selection: ${selection === null ? "unrecorded" : `${selection.status} (supported filename scope)`}`,
   );
   if (selection) {
-    for (const blocker of selection.blockers)
-      prose(context, `Blocker: ${blocker.path} (${blocker.kind})`);
+    for (const blocker of selection.blockers) {
+      raw(context, "Blocker", blocker.path);
+      prose(context, `Entry kind: ${blocker.kind}`);
+    }
     for (const read of selection.incompleteReads) {
-      prose(context, `Incomplete read: ${read.path} (${read.readStatus})`);
+      raw(context, "Incomplete read", read.path);
+      prose(context, `Read outcome: ${read.readStatus}`);
       if (read.sourceUrl !== null) raw(context, "Source URL", read.sourceUrl);
       action(context, read.readTarget);
     }

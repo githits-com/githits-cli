@@ -15,13 +15,17 @@ override this answer. Independent failed checks cannot erase an established answ
 ## Modes
 
 Compact text answers first, qualifies unresolved release/context/unknown-origin
-terms, uses the backend explanation and gives a caller-native details action for
-the concrete resolved release. Numeric prefixes and default selectors are not
-replayed as the details selector. Verbose text expands originals and attribution,
-limitations, inspection/capture facts and file outcomes. Empty ABSENT observations
+terms and uses the backend explanation. Unresolved or unavailable answers give a
+caller-native details action for the concrete resolved release; identified answers
+omit that extra follow-up. Numeric prefixes and default selectors are not
+replayed as the details selector. Verbose licensing evidence follows the ordinary
+overview; the answer, terms and explanation remain near its header. It expands
+originals and attribution, limitations, inspection/capture facts and file outcomes.
+Empty ABSENT observations
 share a concise field list only when source, scope, version and relationship match;
-present/limited originals remain complete. Publisher, repository, provider and Pub
-context remain distinct. Maven original/resolved values retain their declaring POM;
+selected empty observations retain an explicit field marker, and present/limited
+originals remain complete. Publisher, repository, provider and Pub context remain
+distinct. Maven original/resolved values retain their declaring POM;
 native npm JSON is labelled as original structured data.
 
 Both JSON modes request and preserve the complete selected licensing assessment
@@ -42,7 +46,10 @@ CLI arguments use the existing ANSI-C shell quoting; MCP actions JSON-escape the
 so terminal sanitation preserves the supplied argument values. Source bodies
 are not fetched by the overview. Original text retains printable Unicode and line
 structure, neutralizes terminal controls and is not truncated; prose wraps to width.
-Authored punctuation and meaning do not depend on color.
+Exact path/field locator lines preserve whitespace without prose wrapping. Capture
+coverage, declaration state, source-rule applicability and published-artifact trust
+are labelled; internal revision counters remain in JSON only. Authored punctuation
+and meaning do not depend on color.
 
 Repository `fileSelection: null` means selection was not recorded. Non-null status
 covers the backend's supported filename scope; `no_candidates` is not proof of no

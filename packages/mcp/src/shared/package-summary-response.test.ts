@@ -1134,3 +1134,45 @@ it.each([
     expect(buildPackageSummarySuccessPayload(fixture)).toEqual(before);
   },
 );
+
+it.each(["cli", "mcp"] as const)(
+  "places verbose license evidence after the ordinary overview in %s",
+  (syntax) => {
+    const summary = happyFixture();
+    summary.package.licenseInfo = {
+      identifiedExpression: null,
+      releaseValue: "proprietary",
+      kind: "PUBLISHER_DECLARATION",
+      scope: "RELEASE",
+      explanation: "Original terms are unresolved.",
+      limitations: [
+        {
+          code: "FUTURE",
+          source: "publisher",
+          message: "Detail evidence remains available.",
+        },
+      ],
+    };
+    const before = structuredClone(summary.package.licenseInfo);
+    const text = formatPackageSummaryTerminal(summary, {
+      syntax,
+      verbose: true,
+    });
+    expect(text.indexOf("proprietary")).toBeLessThan(
+      text.indexOf(summary.package.description!),
+    );
+    expect(text.indexOf("Original terms are unresolved.")).toBeLessThan(
+      text.indexOf("Repository"),
+    );
+    expect(text.indexOf("License evidence")).toBeGreaterThan(
+      text.indexOf("Vulnerabilities"),
+    );
+    expect(text.indexOf("Detail evidence remains available.")).toBeGreaterThan(
+      text.indexOf("License evidence"),
+    );
+    expect(text.match(/Detail evidence remains available/g)).toHaveLength(1);
+    expect(buildPackageSummarySuccessPayload(summary).licenseInfo).toEqual(
+      before,
+    );
+  },
+);

@@ -583,6 +583,9 @@ export function formatPackageSummaryTerminal(
       );
   }
 
+  if (licensing.evidence)
+    sections.push(`License evidence\n${licensing.evidence}`);
+
   const lifecycle = options.verbose
     ? formatLifecycle(summary.lifecycle, width, summary.package.version)
     : formatCompactLifecycle(buildLifecyclePayload(summary.lifecycle), width);
