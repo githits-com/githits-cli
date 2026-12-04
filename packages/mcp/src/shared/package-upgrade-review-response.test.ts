@@ -251,6 +251,70 @@ function formatterResponse(
 }
 
 describe("package upgrade review response", () => {
+  it("keeps the fixed release and repeated transitive advisory tied to one publication", async () => {
+    const backend = structuredClone(backendResponse);
+    const security = backend.reviews[0]!.security;
+    const fixed = security.added.pop()!;
+    fixed.fixedIn = ["4.4.3"];
+    const urls = {
+      shared: "https://example.com/security/shared",
+      maintainer: "https://example.com/security/maintainer",
+    };
+    fixed.advisoryPublications = [
+      {
+        advisoryId: fixed.id!,
+        originalId: fixed.id!,
+        sourcePublisher: "OSV",
+        url: urls.shared,
+      },
+      {
+        advisoryId: fixed.id!,
+        originalId: "RUSTSEC-other",
+        sourcePublisher: "OSV",
+        url: urls.maintainer,
+      },
+    ];
+    security.removed.push(fixed);
+    const packageRow =
+      security.transitive!.introducedPackageDetails.entries[0]!;
+    packageRow.advisoryPublications = [
+      {
+        ...fixed.advisoryPublications[0]!,
+        advisoryId: packageRow.advisoryIds[0]!,
+      },
+    ];
+    security.transitive!.stillAffectedPackageDetails = {
+      entries: [packageRow],
+      totalCount: 1,
+      truncated: false,
+    };
+    const service = createMockPackageIntelligenceService({
+      packageUpgradeReview: async () => backend,
+    });
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+    });
+    const response = await buildPackageUpgradeReview(
+      service,
+      request.packages,
+      request.options,
+    );
+    expect(
+      response.reviews[0]?.security.removed[0]?.advisoryPublications,
+    ).toEqual(fixed.advisoryPublications);
+    const output = formatPackageUpgradeReviewTerminal(response);
+    expect(output).toContain("Fixed direct advisories");
+    expect(output).toContain("GHSA-new high(7.5) [1,2]");
+    expect(output).toContain("fixed in 4.4.3");
+    expect(output).toContain("npm:left-pad@1.0.0 affected=1");
+    expect(output.split("Advisories: GHSA-transitive [1]")).toHaveLength(3);
+    expect(output).toContain(`[2] RUSTSEC-other (OSV) - ${urls.maintainer}`);
+    expect(output.split(urls.shared)).toHaveLength(2);
+  });
+
   it("indents compact batch guides and wrapped labels beneath their package row", () => {
     const row = formatterReview({
       migrationGuides: [

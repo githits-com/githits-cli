@@ -834,6 +834,78 @@ describe("buildPackageVulnerabilitiesSuccessPayload — requestedVersion echo", 
 });
 
 describe("formatPackageVulnerabilitiesTerminal", () => {
+  it("cites the original publication on direct and transitive findings with one URL per source", () => {
+    const report = transitiveVulnerabilityFixture();
+    const occurrence = report.transitive!.packages[0]!.occurrences[0]!;
+    const directId = "GHSA-direct";
+    const sharedUrl = "https://example.com/security/shared";
+    const alternateUrl = "https://rustsec.org/advisories/RUSTSEC-example.html";
+    const sharedPublication = {
+      advisoryId: directId,
+      originalId: "GHSA-original",
+      sourcePublisher: "OSV",
+      url: sharedUrl,
+    };
+    const alternatePublication = {
+      ...sharedPublication,
+      originalId: "RUSTSEC-example",
+      url: alternateUrl,
+    };
+    const unrelated = {
+      ...sharedPublication,
+      advisoryId: "GHSA-unselected",
+      url: "https://example.com/security/unselected",
+    };
+    report.security = {
+      affectedVulnerabilityCount: 1,
+      nonAffectingVulnerabilityCount: 0,
+      allVulnerabilityCount: 1,
+      vulnerabilities: [
+        {
+          osvId: directId,
+          affectsInspectedVersion: true,
+          fixedInVersions: ["5.3.0"],
+          advisoryPublications: [
+            sharedPublication,
+            alternatePublication,
+            unrelated,
+          ],
+        },
+      ],
+    };
+    occurrence.advisory.advisoryPublications = [
+      {
+        ...sharedPublication,
+        advisoryId: occurrence.advisory.osvId!,
+      },
+    ];
+
+    const text = formatPackageVulnerabilitiesTerminal(report);
+    expect(text).toContain("GHSA-direct [1,2]");
+    expect(text).toContain("fixed in 5.3.0");
+    expect(text).toContain("zeta@2.0.0  GHSA-zeta-medium [1]");
+    expect(text).toMatch(/nearest fix\s+2\.1\.0/);
+    expect(text).toContain(`[1] GHSA-original (OSV) - ${sharedUrl}`);
+    expect(text).toMatch(
+      /\[2\] RUSTSEC-example \(OSV\) -\s+https:\/\/rustsec\.org/,
+    );
+    expect(text.split(sharedUrl)).toHaveLength(2);
+    expect(text.split(alternateUrl)).toHaveLength(2);
+    expect(text).not.toContain(unrelated.url);
+    const json = buildPackageVulnerabilitiesSuccessPayload(report);
+    expect(json.advisories?.[0]?.advisoryPublications).toEqual([
+      sharedPublication,
+      alternatePublication,
+      unrelated,
+    ]);
+    expect(
+      json.transitive?.packages
+        .flatMap((pkg) => pkg.occurrences)
+        .find((row) => row.id === occurrence.advisory.osvId)
+        ?.advisoryPublications,
+    ).toEqual(occurrence.advisory.advisoryPublications);
+  });
+
   it.each([
     { surface: "cli" as const, verbose: false },
     { surface: "cli" as const, verbose: true },

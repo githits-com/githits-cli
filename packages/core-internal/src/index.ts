@@ -1,4 +1,5 @@
 export * from "./auth/index.js";
+export type { AdvisoryPublication } from "./services/advisory-publication.js";
 export * from "./services/advisory-service.js";
 export * from "./services/agentic-ask-service.js";
 export * from "./services/client-update-required-error.js";

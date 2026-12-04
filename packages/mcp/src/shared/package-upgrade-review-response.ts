@@ -1,9 +1,11 @@
 import type {
+  AdvisoryPublication,
   PackageUpgradeReviewResponse as BackendPackageUpgradeReviewResponse,
   PackageIntelligenceService,
   PackageUpgradeChangelogRiskCoverage,
   PackageUpgradeUnknownEvidence,
 } from "@githits/core-internal";
+import { AdvisoryPublicationLinks } from "./advisory-publication-links.js";
 import {
   buildChangelogAnalysisNotices,
   buildChangelogRetry,
@@ -44,6 +46,7 @@ export type VersionDelta =
   | "unknown";
 
 export interface UpgradeAdvisorySummary {
+  advisoryPublications?: AdvisoryPublication[];
   assessmentStatus?: string;
   assessmentReasons?: string[];
   id?: string;
@@ -97,6 +100,7 @@ export interface UpgradeTransitiveSecurity {
 }
 
 export interface UpgradeTransitiveVulnerablePackage {
+  advisoryPublications?: AdvisoryPublication[];
   id: string;
   registry: string;
   name: string;
@@ -326,6 +330,9 @@ function normaliseBackendAdvisory(
     severityLabel: lowerEnum(advisory.severityLabel),
     fixedIn: advisory.fixedIn,
     isMalicious: advisory.isMalicious,
+    advisoryPublications: advisory.advisoryPublications?.length
+      ? advisory.advisoryPublications
+      : undefined,
   };
 }
 
@@ -423,6 +430,9 @@ function normaliseBackendTransitivePackage(
     maxSeverityScore: pkg.maxSeverityScore,
     maxSeverityLabel: lowerEnum(pkg.maxSeverityLabel),
     advisoryIds: pkg.advisoryIds,
+    advisoryPublications: pkg.advisoryPublications?.length
+      ? pkg.advisoryPublications
+      : undefined,
   };
 }
 
@@ -502,6 +512,7 @@ export function formatPackageUpgradeReviewTerminal(
 ): string {
   const useColors = options.useColors === true;
   const width = normaliseTerminalWidth(options.terminalWidth);
+  const publicationLinks = new AdvisoryPublicationLinks();
   const lines = [
     sectionTitle(
       `Upgrade review - ${response.reviews.length} ${response.reviews.length === 1 ? "package" : "packages"}`,
@@ -545,7 +556,12 @@ export function formatPackageUpgradeReviewTerminal(
       ),
     );
     lines.push(...formatMigrationGuides(review, options));
-    appendSection(lines, formatVulnerabilitySection(review, options));
+    appendSection(
+      lines,
+      formatVulnerabilitySection(review, options, publicationLinks),
+    );
+    if (reviews.length === 1)
+      appendSection(lines, publicationLinks.format(width));
     const deprecation = formatDeprecationLine(review, options);
     if (deprecation) appendSection(lines, deprecation);
     appendSection(lines, formatChangesSection(review.changelog, options));
@@ -583,6 +599,7 @@ export function formatPackageUpgradeReviewTerminal(
       appendSection(lines, unknownLines);
     }
   }
+  if (reviews.length > 1) appendSection(lines, publicationLinks.format(width));
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
@@ -716,6 +733,7 @@ function formatDeprecationLine(
 function formatVulnerabilitySection(
   review: UpgradeReview,
   options: FormatPackageUpgradeReviewTerminalOptions,
+  publicationLinks: AdvisoryPublicationLinks,
 ): string[] {
   const security = review.security;
   const current = security.current?.affectedCount ?? "unknown";
@@ -785,6 +803,7 @@ function formatVulnerabilitySection(
     width,
     useColors,
     true,
+    publicationLinks,
   );
   appendAdvisoryLines(
     lines,
@@ -794,6 +813,7 @@ function formatVulnerabilitySection(
     width,
     useColors,
     false,
+    publicationLinks,
   );
   appendAdvisoryLines(
     lines,
@@ -803,9 +823,14 @@ function formatVulnerabilitySection(
     width,
     useColors,
     true,
+    publicationLinks,
   );
   lines.push(
-    ...formatTransitiveVulnerabilityDetails(security.transitive, options),
+    ...formatTransitiveVulnerabilityDetails(
+      security.transitive,
+      options,
+      publicationLinks,
+    ),
   );
   return lines;
 }
@@ -818,11 +843,16 @@ function appendAdvisoryLines(
   width: number,
   useColors: boolean,
   attention: boolean,
+  publicationLinks: AdvisoryPublicationLinks,
 ): void {
   if (advisories.length === 0) return;
   lines.push(attention ? attentionLine(`  ${label}`, useColors) : `  ${label}`);
   for (const advisory of advisories.slice(0, limit)) {
-    const prefix = `    - ${formatAdvisoryPrefix(advisory)}`;
+    const sources = publicationLinks.references(
+      advisory.id,
+      advisory.advisoryPublications,
+    );
+    const prefix = `    - ${formatAdvisoryPrefix(advisory)}${sources}`;
     const prose = formatAdvisoryProse(advisory);
     if (prose) {
       appendWrappedText(lines, `${prefix}: `, prose, width, "      ");
@@ -893,6 +923,7 @@ function formatTransitiveVulnerabilitySummary(
 function formatTransitiveVulnerabilityDetails(
   transitive: UpgradeTransitiveSecurity | undefined,
   options: FormatPackageUpgradeReviewTerminalOptions,
+  publicationLinks: AdvisoryPublicationLinks,
 ): string[] {
   if (!transitive) return [];
   const useColors = options.useColors === true;
@@ -909,6 +940,7 @@ function formatTransitiveVulnerabilityDetails(
     width,
     true,
     useColors,
+    publicationLinks,
   );
   appendTransitivePackageLines(
     lines,
@@ -920,6 +952,7 @@ function formatTransitiveVulnerabilityDetails(
     width,
     true,
     useColors,
+    publicationLinks,
   );
   appendTransitivePackageLines(
     lines,
@@ -931,6 +964,7 @@ function formatTransitiveVulnerabilityDetails(
     width,
     false,
     useColors,
+    publicationLinks,
   );
   return lines;
 }
@@ -945,12 +979,13 @@ function appendTransitivePackageLines(
   width: number,
   attention: boolean,
   useColors: boolean,
+  publicationLinks: AdvisoryPublicationLinks,
 ): void {
   if (totalCount === 0) return;
   lines.push(attention ? attentionLine(`  ${label}`, useColors) : `  ${label}`);
   const visible = packages.slice(0, limit);
   for (const pkg of visible)
-    lines.push(...formatTransitivePackageLines(pkg, width));
+    lines.push(...formatTransitivePackageLines(pkg, width, publicationLinks));
   const verboseRemaining = Math.max(0, packages.length - visible.length);
   if (verboseRemaining > 0)
     lines.push(`    - ... +${verboseRemaining} more with verbose output`);
@@ -964,6 +999,7 @@ function appendTransitivePackageLines(
 function formatTransitivePackageLines(
   pkg: UpgradeTransitiveVulnerablePackage,
   width: number,
+  publicationLinks: AdvisoryPublicationLinks,
 ): string[] {
   const severity = pkg.maxSeverityLabel
     ? ` ${pkg.maxSeverityLabel}${typeof pkg.maxSeverityScore === "number" ? `(${pkg.maxSeverityScore})` : ""}`
@@ -976,7 +1012,12 @@ function formatTransitivePackageLines(
     appendWrappedText(
       lines,
       prefix,
-      pkg.advisoryIds.join(", "),
+      pkg.advisoryIds
+        .map(
+          (id) =>
+            `${id}${publicationLinks.references(id, pkg.advisoryPublications)}`,
+        )
+        .join(", "),
       width,
       " ".repeat(prefix.length),
     );

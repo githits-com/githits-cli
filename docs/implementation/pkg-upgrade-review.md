@@ -302,6 +302,14 @@ present. A package can have both introduced and retained advisories. Security
 pages retain totalCount/truncated metadata; complete changelog pagination does not
 make those bounded security details complete.
 
+Detailed review text and JSON select PkgSeer's `advisoryPublications` on
+findings they expose. Direct pointers belong to the comparison-side advisory
+row. Transitive pointers are associated with the IDs in the package row's
+`advisoryIds`. Text gives each visible finding a reference to its original
+publication and prints each URL once across the review. The counts-only batch
+view omits the publication projection. Backend schema delivery precedes client
+delivery because GraphQL validates the projection against the server schema.
+
 Undefined target deprecation means unknown, not false. Direct dependency set or
 constraint changes remain install facts. Transitive graph changes provide context;
 root/synthetic graph nodes are excluded by the backend. Peer changes and
