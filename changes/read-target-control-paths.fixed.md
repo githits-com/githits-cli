@@ -3,4 +3,4 @@
 "@githits/mcp": patch
 ---
 
-- **Exact read actions** - Preserve control characters in opaque CLI read targets, paths and selectors through safe shell quoting, including licensing inspection routes.
+- **Exact read actions** - Preserve control characters in opaque CLI and MCP read targets, paths and selectors using shell quoting for CLI and JSON escaping for MCP, including licensing inspection routes.

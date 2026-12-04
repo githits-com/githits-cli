@@ -12,12 +12,18 @@ export function renderReadTarget(
 }
 
 function renderMcpReadTarget(action: ReadTarget): string {
-  const parts = [`read target=${JSON.stringify(action.target)}`];
+  // JSON.stringify leaves DEL/C1 literal; protect them from text sanitation.
+  const jsonArgument = (value: string): string =>
+    JSON.stringify(value).replace(
+      /[\u007f-\u009f]/g,
+      (character) => `\\u00${character.charCodeAt(0).toString(16)}`,
+    );
+  const parts = [`read target=${jsonArgument(action.target)}`];
   if (action.path !== undefined) {
-    parts.push(`path=${JSON.stringify(action.path)}`);
+    parts.push(`path=${jsonArgument(action.path)}`);
   }
   if (action.selector !== undefined) {
-    parts.push(`selector=${JSON.stringify(action.selector)}`);
+    parts.push(`selector=${jsonArgument(action.selector)}`);
   }
   if (action.startLine !== undefined) {
     parts.push(`start_line=${action.startLine}`);

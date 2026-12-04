@@ -590,7 +590,7 @@ export interface PackageOverviewLicenseInfo {
   limitations?: LicenseInformationLimitation[];
 }
 
-/** Omit only the five legacy scalar nulls; retain every new evidence value. */
+/** Omit the three nullable legacy scalars; retain every new evidence value. */
 export function normalisePackageOverviewLicenseInfo(
   value: PackageLicenseCompactInformation | PackageLicenseInformation,
 ): PackageOverviewLicenseInfo {

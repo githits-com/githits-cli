@@ -587,12 +587,36 @@ it("retains control-bearing locators after final text sanitation without changin
     "--selector $'Terms\\x1b[31m' -- $'-LICENSE\\x0aTERMS'",
   );
   expect(cli).not.toContain("\u001b");
+  expect(JSON.stringify(info)).toBe(before);
+  const controls = String.fromCharCode(
+    ...Array.from({ length: 33 }, (_, index) => 0x7f + index),
+  );
+  const mcpAction = {
+    ...action,
+    target: `${action.target}${controls}`,
+    path: `${action.path}${controls}例え`,
+    selector: `${action.selector}${controls}"quoted"`,
+  };
+  repo.files[0]!.readTarget = mcpAction;
+  const beforeMcp = JSON.stringify(info);
   const mcp = formatPackageLicense(identity(info), {
     syntax: "mcp",
     verbose: true,
   }).evidence;
-  expect(mcp).toContain('path="-LICENSE\\nTERMS" selector="Terms\\u001b[31m"');
-  expect(JSON.stringify(info)).toBe(before);
+  const read = mcp.split("\n").find((line) => line.startsWith("Read:"))!;
+  const argumentsByName = Object.fromEntries(
+    [...read.matchAll(/(\w+)=("(?:\\.|[^"\\])*")/g)].map((match) => [
+      match[1],
+      JSON.parse(match[2]!),
+    ]),
+  );
+  expect(argumentsByName).toEqual({
+    target: mcpAction.target,
+    path: mcpAction.path,
+    selector: mcpAction.selector,
+  });
+  expect(read).not.toMatch(/[\u007f-\u009f]/);
+  expect(JSON.stringify(info)).toBe(beforeMcp);
 });
 
 it.each(["cli", "mcp"] as const)(

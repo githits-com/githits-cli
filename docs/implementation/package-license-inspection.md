@@ -30,9 +30,10 @@ native npm JSON is labelled as original structured data.
 
 Both JSON modes request and preserve the complete selected licensing assessment
 and evidence independent of verbose. This is a deliberate exception to the general
-summary/verbosity convention. The five existing scalar null-omission conventions
-remain; new evidence retains explicit nulls, empty arrays/strings, order, duplicates,
-zero values, original JSON and complete timestamps. Compatibility top-level license
+summary/verbosity convention. The nullable legacy scalars (`displayValue`,
+`releaseValue` and `scope`) remain omitted when null; new evidence retains explicit
+nulls, empty arrays/strings, order, duplicates, zero values, original JSON and
+complete timestamps. Compatibility top-level license
 labels retain their existing meaning. Lifecycle JSON still expands publisher reasons
 and source facts only with verbose. Text sanitation never changes machine evidence.
 
@@ -42,9 +43,10 @@ Completed files retain full commit/hash proof and their supplied source URL and
 read target. Text uses existing native read rendering through a nullable-options
 view; machine locators keep target/path/selector/startLine/endLine unchanged. Paths,
 selectors, ranges and full SHAs are not reconstructed or shortened. Control-bearing
-CLI arguments use the existing ANSI-C shell quoting; MCP actions JSON-escape them,
-so terminal sanitation preserves the supplied argument values. Source bodies
-are not fetched by the overview. Original text retains printable Unicode and line
+CLI arguments use the existing ANSI-C shell quoting. MCP JSON string arguments
+additionally escape DEL/C1 so terminal sanitation preserves the supplied argument
+values. Source bodies are not fetched by the overview. Original text retains
+printable Unicode and line
 structure, neutralizes terminal controls and is not truncated; prose wraps to width.
 Exact path/field locator lines preserve whitespace without prose wrapping. Capture
 coverage, declaration state, source-rule applicability and published-artifact trust
