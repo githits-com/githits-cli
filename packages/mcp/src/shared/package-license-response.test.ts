@@ -725,12 +725,35 @@ it("retains the selected empty observation in its precise absence group", () => 
   const output = formatPackageLicense(identity(info), {
     syntax: "cli",
     verbose: true,
+    width: 40,
   }).evidence;
   expect(output.match(/Absent fields/g)).toHaveLength(1);
   expect(output).toContain(
     "licenses, license_file (selected observation: licenses)",
   );
   expect(JSON.stringify(info)).toBe(before);
+  const lines = output.split("\n");
+  const heading = lines.slice(
+    lines.findIndex((line) => line.startsWith("Absent fields")),
+    lines.findIndex((line) => line.startsWith("Fields:")),
+  );
+  expect(heading.length).toBeGreaterThan(1);
+  for (const line of heading) expect(line.length).toBeLessThanOrEqual(40);
+  expect(heading.join(" ")).toContain(
+    "source: registry; scope: RELEASE; version: 1.2.3; relationship: CONTROLLING",
+  );
+  const field = `  long  ${"field ".repeat(12)} `;
+  pub.observations[0]!.observation.field = field;
+  const rawBefore = JSON.stringify(info);
+  const exact = formatPackageLicense(identity(info), {
+    syntax: "cli",
+    verbose: true,
+    width: 40,
+  }).evidence;
+  expect(exact.split("\n")).toContain(
+    `Fields: ${field}, license_file (selected observation: ${field})`,
+  );
+  expect(JSON.stringify(info)).toBe(rawBefore);
 });
 
 it("preserves exact whitespace and long path and field locators independently of prose width", () => {

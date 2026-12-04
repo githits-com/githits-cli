@@ -284,11 +284,8 @@ function appendPublisher(
           selectedObservation && selected != null && key === keyFor(selected)
             ? ` (selected observation: ${selectedObservation.observation.field})`
             : "";
-        raw(
-          context,
-          `Absent fields (${attribution})`,
-          `${fields.join(", ")}${selectedField}`,
-        );
+        prose(context, `Absent fields (${attribution})`);
+        raw(context, "Fields", `${fields.join(", ")}${selectedField}`);
         absent.delete(key);
       }
       return;

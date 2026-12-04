@@ -1153,7 +1153,30 @@ it.each(["cli", "mcp"] as const)(
         },
       ],
     };
-    const before = structuredClone(summary.package.licenseInfo);
+    summary.lifecycle = {
+      findings: [
+        {
+          kind: "DEPRECATED",
+          scope: "RELEASE",
+          source: "npm_manifest",
+          reason: "No longer supported",
+          reasonCodes: [],
+        },
+      ],
+      retainedWarnings: [],
+      contentSafety: { filtered: false },
+    };
+    summary.package.githubRepository = undefined;
+    summary.package.githubRepositoryError = {
+      code: "RATE_LIMITED",
+      retryable: true,
+      message: "GitHub metadata temporarily unavailable (RATE_LIMITED).",
+      retryAfterMs: 2000,
+      rateLimitScope: "repository_provider",
+    };
+    const before = buildPackageSummarySuccessPayload(summary, {
+      verbose: true,
+    });
     const text = formatPackageSummaryTerminal(summary, {
       syntax,
       verbose: true,
@@ -1171,8 +1194,17 @@ it.each(["cli", "mcp"] as const)(
       text.indexOf("License evidence"),
     );
     expect(text.match(/Detail evidence remains available/g)).toHaveLength(1);
-    expect(buildPackageSummarySuccessPayload(summary).licenseInfo).toEqual(
-      before,
+    expect(text).toContain("No longer supported");
+    expect(text).toContain("GitHub metadata temporarily unavailable");
+    expect(text.indexOf("License evidence")).toBeGreaterThan(
+      text.indexOf("No longer supported"),
     );
+    expect(text.indexOf("License evidence")).toBeGreaterThan(
+      text.indexOf("GitHub metadata temporarily unavailable"),
+    );
+    expect(text).toContain("Try again in 2 seconds.");
+    expect(
+      buildPackageSummarySuccessPayload(summary, { verbose: true }),
+    ).toEqual(before);
   },
 );
