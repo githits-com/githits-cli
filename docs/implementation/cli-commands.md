@@ -399,9 +399,10 @@ identity lines because they establish different indexed scopes. When a group
 has no repository or site target, its package line retains the corresponding
 projected stars or documentation fallback, including the compact
 linked-repository identity when applicable.
-Repository license appears only when no package supplies one. The verified
-lowercase `mit` spelling renders canonically as `MIT`; other license strings are
-preserved. JSON remains lossless and does not apply presentation ownership.
+A repository license label appears only when no package supplies one. Cached
+values render as `license label` with their sanitized original spelling, including
+lowercase `mit`; they do not establish a selected-release license. JSON remains
+lossless and does not apply presentation ownership.
 Human text renders available docs/code evidence when the corresponding
 availability flag is true. Site rows with `docsAvailable: false` instead say
 `docs: crawled on demand`, whether a page count is positive, zero,
@@ -647,7 +648,13 @@ An explicit selection adds the exact release's notes summary when available.
 `--json` requests the detailed projection and omits unavailable values.
 `requestedVersion`, `version` and `latestVersion` are the explicit selector,
 resolved release and observed registry pointer, respectively. `licenseInfo`
-carries attribution and the release-qualified value when available.
+carries the full selected assessment and original evidence independent of
+`--verbose`, including explicit null identification and nested evidence nulls.
+Only `identifiedExpression` establishes a selected-release expression; display
+labels retain their compatibility meaning. Compact text labels unresolved terms
+and gives a concrete release command for details. Verbose text adds originals,
+limitations, file selection outcomes, hashes and exact inspection routes. See
+[package license inspection](package-license-inspection.md).
 `vulnerabilities.total` describes the selected release, and
 `advisoryHistory.total` describes native package history. Unpinned
 `vulnerabilities.affectsLatest` retains its legacy meaning and

@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
 import { PackageIntelligenceServiceImpl } from "./package-intelligence-service.js";
+import type { PackageLicenseInformation } from "./package-license-information.js";
 import {
   createMockPackageLifecycle,
   createMockTokenProvider,
@@ -26,12 +27,7 @@ interface Wire {
         requestedVersion: string | null;
         isLatest: boolean;
         resolvedVersion: string;
-        licenseInfo: {
-          displayValue: string;
-          kind: string;
-          status: string;
-          scope: string;
-        };
+        licenseInfo: PackageLicenseInformation;
         lifecycle: ReturnType<typeof createMockPackageLifecycle> | null;
         registryRepository: { id: string; name: string; url: string } | null;
       } | null;
@@ -62,10 +58,32 @@ function fixture(): Wire {
           isLatest: true,
           resolvedVersion: "1.0.0",
           licenseInfo: {
+            identifiedExpression: "MIT",
+            explanation:
+              "A license expression has been identified for the selected release.",
             displayValue: "MIT",
+            releaseValue: "MIT",
             kind: "PUBLISHER_DECLARATION",
             status: "expression",
             scope: "RELEASE",
+            selectedObservationIndex: null,
+            limitations: [],
+            sourceEvidence: null,
+            repositoryEvidence: null,
+            pubScoreEvidence: null,
+            publisherEvidence: {
+              coverage: "COMPLETE",
+              captureStatus: "PRESENT",
+              status: "EXPRESSION",
+              reason: "PUBLISHER_RELEASE_METADATA",
+              controllingIndex: null,
+              expression: "MIT",
+              displayValue: "MIT",
+              observations: [],
+              fileReferences: null,
+              npmLicensing: null,
+              archiveEvidence: null,
+            },
           },
           lifecycle: createMockPackageLifecycle(),
           registryRepository: {

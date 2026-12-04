@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import type { ReadTarget } from "@githits/core-internal";
+import { buildReadContinuationHint } from "./read-target-range.js";
 import { renderReadTarget } from "./read-target-text.js";
+import { sanitizeTerminalText } from "./terminal-text.js";
 
 describe("renderReadTarget", () => {
   it("renders the target alone with MCP syntax by default", () => {
@@ -107,6 +109,89 @@ describe("renderReadTarget", () => {
       "",
     ]);
   });
+  it("escapes opaque control characters without changing MCP assignments", () => {
+    const action = {
+      target: "repo\ttarget",
+      path: "-LICENSE\nTERMS:4",
+      selector: "O'Reilly\u001b[31m\u0085",
+      startLine: 3,
+      endLine: 9,
+    } satisfies ReadTarget;
+    const cli = renderReadTarget(action, "cli");
+    expect(cli).toBe(
+      "githits read $'repo\\x09target' --literal-path --selector $'O\\'Reilly\\x1b[31m\\xc2\\x85' --lines 3-9 -- $'-LICENSE\\x0aTERMS:4'",
+    );
+    expect(parseMcpAssignments(renderReadTarget(action, "mcp"))).toEqual({
+      target: action.target,
+      path: action.path,
+      selector: action.selector,
+      start_line: 3,
+      end_line: 9,
+    });
+    expect(cli).not.toContain("\u001b");
+  });
+
+  it("round-trips DEL and every C1 code point in MCP arguments after sanitation", () => {
+    const controls = String.fromCharCode(
+      ...Array.from({ length: 33 }, (_, index) => 0x7f + index),
+    );
+    const value = `opaque${controls}\n\u001b"'例え\\`;
+    const action = {
+      target: value,
+      path: `path ${value}`,
+      selector: `selector ${value}`,
+    } satisfies ReadTarget;
+    const before = JSON.stringify(action);
+    const text = sanitizeTerminalText(renderReadTarget(action, "mcp"));
+    expect(parseMcpAssignments(text)).toEqual(action);
+    expect(text).toContain("\\u007f");
+    expect(text).toContain("\\u009f");
+    expect(text).not.toMatch(/[\u007f-\u009f]/);
+    expect(JSON.stringify(action)).toBe(before);
+    const continuation = sanitizeTerminalText(
+      buildReadContinuationHint(action, 40, 80),
+    );
+    expect(parseMcpAssignments(continuation)).toEqual({
+      target: action.target,
+      path: action.path,
+      start_line: 40,
+      end_line: 80,
+    });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "round-trips escaped controls through an actual ANSI-C compatible shell",
+    async () => {
+      const action = {
+        target: "repo\ttarget",
+        path: "-LICENSE\nTERMS:4",
+        selector: "O'Reilly\u001b[31m\u0085",
+        startLine: 3,
+        endLine: 9,
+      } satisfies ReadTarget;
+      const child = Bun.spawn(
+        [
+          "/bin/bash",
+          "-c",
+          `githits() { printf '%s\\0' "$@"; }; ${renderReadTarget(action, "cli")}`,
+        ],
+        { env: {}, stdout: "pipe", stderr: "pipe" },
+      );
+      const stdout = await new Response(child.stdout).text();
+      expect(await child.exited).toBe(0);
+      expect(stdout.split("\0").slice(0, -1)).toEqual([
+        "read",
+        action.target,
+        "--literal-path",
+        "--selector",
+        action.selector,
+        "--lines",
+        "3-9",
+        "--",
+        action.path,
+      ]);
+    },
+  );
 });
 
 function parseMcpAssignments(command: string): Record<string, string | number> {

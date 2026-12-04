@@ -47,7 +47,10 @@ describe("registry repository presentation", () => {
       expect(projected).toEqual(registryRepository);
       expect(unchanged).toEqual(original);
 
-      const text = formatPackageSummaryTerminal(summary, { useColors: false });
+      const text = formatPackageSummaryTerminal(summary, {
+        syntax: "cli",
+        useColors: false,
+      });
       if (registryRepository) {
         expect(text).toMatch(/^Repository[^\n]*\nPackage registry\s+/m);
         expect(text).toContain(registryRepository.name);
@@ -59,6 +62,7 @@ describe("registry repository presentation", () => {
       expect(text).toContain("https://github.com/expressjs/express");
       expect(text).toContain("Native history:");
       const colored = formatPackageSummaryTerminal(summary, {
+        syntax: "cli",
         useColors: true,
       });
       if (registryRepository)

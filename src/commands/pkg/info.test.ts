@@ -21,6 +21,10 @@ describe("pkg info help", () => {
     const rawHelp = command.helpInformation();
     const help = rawHelp.replace(/\s+/g, " ");
 
+    expect(help).toContain(
+      "Licensing JSON always contains the full selected assessment and evidence, independent of --verbose",
+    );
+    expect(help).toContain("separately expands lifecycle");
     expect(help).toContain("selected-release affected count");
     expect(help).toContain("package-wide advisory history count");
     expect(help).toContain("separate package-wide advisory");
@@ -73,7 +77,9 @@ describe("pkgInfoAction", () => {
     );
 
     const combined = writes.join("");
-    expect(combined).toContain("express @ 4.18.2 | MIT");
+    expect(combined).toContain(
+      "express @ 4.18.2 | License information unavailable",
+    );
     expect(combined).toContain("Repository");
     expect(combined).toContain("63k stars, 14k forks, 123 issues");
     expect(combined).toContain("Vulnerabilities");
@@ -530,7 +536,9 @@ for (const mode of [
               : {}),
           });
         } else {
-          expect(text).toContain("express @ 4.18.2 | MIT");
+          expect(text).toContain(
+            "express @ 4.18.2 | License information unavailable",
+          );
           expect(text.replace(/\s+/g, " ")).toContain(
             "Try again in 2 seconds.",
           );

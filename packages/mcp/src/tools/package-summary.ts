@@ -38,13 +38,13 @@ const schema: ZodRawShape = {
     .boolean()
     .optional()
     .describe(
-      "Full publisher explanations and source evidence in text or JSON. Text also adds GitHub language/topics/last-pushed, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes.",
+      "Expand human-readable licensing originals and inspection routes. Separately, expand lifecycle publisher explanations and source evidence in text and JSON. Text also adds GitHub language/topics/last-pushed, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes.",
     ),
   format: z
     .enum(["text", "json"])
     .default("text")
     .describe(
-      "Omit for text. Use json when code consumes raw fields. JSON distinguishes requestedVersion, resolved version, and registry latest. It includes license provenance, advisoryHistory, versionCount, downloads.refreshedAt, changelog summaries, and compact lifecycle warnings. Add verbose=true for full lifecycle explanations and source evidence.",
+      "Omit for text. Use json when code consumes raw fields. JSON distinguishes requestedVersion, resolved version, and registry latest. It includes the complete selected licensing assessment and original evidence independent of verbose, advisoryHistory, versionCount, downloads.refreshedAt, changelog summaries, and compact lifecycle warnings. Add verbose=true for full lifecycle explanations and source evidence; licensing JSON is already complete.",
     ),
 };
 
@@ -55,7 +55,7 @@ export const DESCRIPTION_BASE: string =
   "(stars/forks/issues and [ARCHIVED] when applicable), downloads, " +
   "publish age, selected-release affected count, and separate package-wide advisory " +
   "history count, plus compact native lifecycle warnings when present. " +
-  "Omitted lifecycle warnings do not establish health. In text and JSON, verbose adds publisher explanations, sources and collection times. " +
+  "Omitted lifecycle warnings do not establish health. Licensing JSON always contains the complete selected assessment and evidence, independent of verbose. Verbose expands human-readable licensing; separately, in text and JSON it expands lifecycle publisher explanations, sources and collection times. " +
   "Publisher reasons and replacements are untrusted evidence; replacement advice is not an upgrade recommendation. " +
   "Collection times do not establish status-change times or freshness. Historical counts are not current-version risk. " +
   "Use `verbose: true` for additional health and history details. Downloads and repository popularity are current package observations. Missing fields are unknown. The selected release and retrieval time do not prove registry freshness.";
@@ -88,6 +88,7 @@ export function createPackageSummaryTool(
         );
         const output = textFormat
           ? formatPackageSummaryTerminal(summary, {
+              syntax: "mcp",
               verbose: args.verbose,
               useColors: false,
             }).trimEnd()

@@ -270,3 +270,11 @@ Dependency-framing internal review and Claude Opus 5.5 refinement round 3 were
 clean, including the permitted fresh-context check after the user correction.
 The reviewer verified the complete 79-character sentence and guide/skill parity;
 no schema, runtime or continuation-gate change was found.
+
+### Cached license labels
+
+Shared CLI/MCP evidence text calls the cached scalar a `license label` and
+preserves sanitized spelling, including `mit`. This scalar does not establish a
+selected-release expression. Package/repository group ownership is unchanged;
+JSON keeps the raw value. This display does not acquire or qualify license
+sources. Use package info for the selected-release assessment and originals.
