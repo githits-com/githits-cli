@@ -8,7 +8,9 @@ export interface AdvisoryPublication {
   url: string;
 }
 
-export const advisoryPublicationsSchema = z
+export const advisoryPublicationsSchema: z.ZodType<
+  AdvisoryPublication[] | undefined
+> = z
   .array(
     z.object({
       advisoryId: z.string(),
