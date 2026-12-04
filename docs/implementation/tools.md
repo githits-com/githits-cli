@@ -1217,6 +1217,24 @@ server owns its HTTP lifecycle, OAuth and legacy session attribution.
 Hosted support ships after that repository adopts and deploys the released
 MCP package.
 
+### Server-delivered GitHits skill
+
+The local server prepares the canonical `skills/githits-mcp/SKILL.md` before
+starting stdio and attaches its catalog on `2026-07-28`. A supporting client can
+discover the guide through `skills/list` and load its entry resource. Discovery
+and reads of this bundled resource require no local GitHits authentication.
+The installed skill and `quick_start` remain available to clients that use them.
+
+Claude Code's Skills beta requires an eligible interactive session on
+Claude Code 2.1.331 or later. Check the protocol in `/mcp` and the skill origin
+in `/skills`. For a connector named `githits`, invoke the served skill with
+`/githits:githits-mcp`. If a previously discovered stdio server stays on legacy
+after an upgrade, `MCP_PROTOCOL_NEGOTIATION=auto` asks Claude to check the
+protocol again.
+If startup exceeds Claude's discovery timeout, test with the installed command
+to distinguish launcher time from the server lifecycle.
+[Claude Code Skills and troubleshooting](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers)
+
 ## Architecture
 
 ```

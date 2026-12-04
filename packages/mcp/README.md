@@ -24,6 +24,20 @@ Use the SDK's `createMcpHandler` for dual-protocol Streamable HTTP and
 `serveStdio` for dual-protocol stdio. Keep legacy serving enabled for existing
 clients. A direct `server.connect(transport)` uses the legacy lifecycle.
 
+### Skills over MCP
+
+`loadGitHitsSkill()` asynchronously prepares the bundled `githits-mcp` skill
+and returns the SDK's `SkillsExtension`. Load it before serving requests and
+call `skill.attach(server)` in the transport factory before connecting each
+modern server instance. The extension advertises
+`io.modelcontextprotocol/skills` and serves the canonical Markdown at
+`skill://githits-mcp/SKILL.md`. The catalog uses the bundled file bytes and
+requires no filesystem access at runtime.
+
+Hosts opt in by attaching the extension. Keep the existing OAuth and request
+handling in place and attach only on the `2026-07-28` path. Both protocol
+generations continue to expose `quick_start` for clients that use it.
+
 > **Browser boundary:** only the selected `@githits/mcp/tools` resolved runtime
 > graph is browser-safe. Installing `@githits/mcp` still installs its MCP SDK
 > and other Node-oriented dependencies; the package root and
@@ -92,6 +106,7 @@ the released package before hosted clients receive the tool.
 - `registerMcpTools(server, options)` registers GitHits tools on an existing MCP server.
 - `getMcpToolDescriptors()` returns static tool metadata without requiring concrete services.
 - `buildMcpQuickStart(options?)` builds the guide returned by the read-only `quick_start` tool.
+- `loadGitHitsSkill()` prepares the canonical skill for a host to attach on modern connections.
 - `buildMcpInstructions(options?)` is a deprecated compatibility alias for `buildMcpQuickStart()`.
 - `@githits/mcp/client` exports GitHits service types and implementations, including `ReadService` and `ReadServiceImpl`, static token providers, URL/config helpers, request-header helpers, the `ServiceDiagnostics` type, and registry helpers for remote MCP servers. Service clients are silent by default; hosts that need operation spans or debug events inject a `ServiceDiagnostics` implementation through their runtime options. Hosts must explicitly opt into sensitive diagnostic areas and own the resulting privacy and retention policy.
 - The former module-global telemetry lifecycle helpers (`startTelemetrySpan`, `endTelemetrySpan`, `flushTelemetry`, and `withTelemetrySpan`) are not exported from `@githits/mcp/client`. Remote hosts own diagnostics lifecycle and destinations through injection.

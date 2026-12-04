@@ -1,4 +1,5 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,6 +24,10 @@ import {
   type ToolResult,
 } from "@githits/mcp/internal";
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
+import type {
+  GetSkillResult,
+  ListSkillsResult,
+} from "@modelcontextprotocol/server/ext/skills";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { Command } from "commander";
 import history from "../services/fixtures/mcp-skill-history.json";
@@ -473,6 +478,9 @@ describe("startMcpServer over stdio", () => {
       capabilities: Record<string, unknown>;
       tools: { name: string }[];
       content: { text: string }[];
+      skills: ListSkillsResult["skills"];
+      skill: GetSkillResult["skill"];
+      contents: { uri: string; mimeType: string; text: string }[];
     }> {
       const requestId = ++id;
       const reply = once(output, "line");
@@ -516,7 +524,37 @@ describe("startMcpServer over stdio", () => {
       if (protocol === modern) {
         const discover = await call("server/discover");
         expect(discover.capabilities).toHaveProperty("tools");
-        expect(discover.capabilities).not.toHaveProperty("extensions");
+        expect(discover.capabilities.extensions).toMatchObject({
+          "io.modelcontextprotocol/skills": {},
+        });
+        const canonical = await readFile(
+          new URL("../../skills/githits-mcp/SKILL.md", import.meta.url),
+        );
+        const uri = "skill://githits-mcp/SKILL.md";
+        const { skills } = await call("skills/list");
+        expect(skills).toEqual([
+          {
+            uri,
+            frontmatter: {
+              name: "githits-mcp",
+              description: expect.any(String),
+            },
+            resources: [
+              {
+                uri,
+                digest: `sha256:${createHash("sha256").update(canonical).digest("hex")}`,
+                size: canonical.length,
+              },
+            ],
+          },
+        ]);
+        const { skill } = await call("skills/get", { uri });
+        expect(skill).toEqual(skills[0]!);
+        const { contents } = await call("resources/read", { uri });
+        expect(contents).toEqual([
+          { uri, mimeType: "text/markdown", text: canonical.toString("utf8") },
+        ]);
+        expect(traceTool).not.toHaveBeenCalled();
       } else {
         const initialized = await call("initialize", {
           protocolVersion: protocol,
@@ -524,6 +562,7 @@ describe("startMcpServer over stdio", () => {
           clientInfo,
         });
         expect(initialized.protocolVersion).toBe(protocol);
+        expect(initialized.capabilities).not.toHaveProperty("extensions");
         input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
       }
 
@@ -531,6 +570,11 @@ describe("startMcpServer over stdio", () => {
       expect(catalog.tools.map(({ name }) => name)).toEqual([
         ...EXPECTED_TOOL_NAMES,
       ]);
+      const guide = await call("tools/call", {
+        name: "quick_start",
+        arguments: {},
+      });
+      expect(guide.content[0]?.text).toContain("## Choose a tool");
       const result = await call("tools/call", {
         name: "get_example",
         arguments: { query: "python", format: "json" },

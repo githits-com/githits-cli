@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { type AgentInfo, getEnvSessionId } from "@githits/core-internal";
-import type { McpServerMetadata, McpToolExecutionHook } from "@githits/mcp";
+import {
+  loadGitHitsSkill,
+  type McpServerMetadata,
+  type McpToolExecutionHook,
+} from "@githits/mcp";
 import {
   createLocalMcpServer,
   dim,
@@ -61,17 +65,21 @@ export async function startMcpServer(
   services: LocalMcpToolServices,
   options: StartMcpServerOptions = {},
 ): Promise<void> {
+  const skill = await loadGitHitsSkill();
   const transport = options.transport ?? new StdioServerTransport();
   serveStdio(
-    () =>
-      createLocalMcpServer({
+    ({ era }) => {
+      const server = createLocalMcpServer({
         services,
         metadata: LOCAL_MCP_SERVER_METADATA,
         policy: options.experimentalPolicy ?? DISABLED_LOCAL_MCP_POLICY,
         termsRemediation: options.termsRemediation ?? LOCAL_TERMS_REMEDIATION,
         progress: options.progress,
         traceTool: options.traceTool,
-      }),
+      });
+      if (era === "modern") skill.attach(server);
+      return server;
+    },
     { transport },
   );
   // The relay belongs to the entire connection, including any discarded probe.
