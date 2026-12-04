@@ -547,8 +547,7 @@ export type PackageLicenseCompactInformation = z.output<
   typeof packageLicenseCompactInformationSchema
 >;
 
-const packageLicenseInformationShape = {
-  ...packageLicenseCompactInformationShape,
+const packageLicenseDetailInformationShape = {
   selectedObservationIndex:
     nullableIntegerSchema as typeof nullableIntegerSchema,
   publisherEvidence:
@@ -563,8 +562,11 @@ const packageLicenseInformationShape = {
     licenseInformationLimitationArraySchema as typeof licenseInformationLimitationArraySchema,
 };
 export const packageLicenseInformationSchema: z.ZodObject<
-  typeof packageLicenseInformationShape
-> = z.object(packageLicenseInformationShape);
+  typeof packageLicenseCompactInformationShape &
+    typeof packageLicenseDetailInformationShape
+> = packageLicenseCompactInformationSchema.extend(
+  packageLicenseDetailInformationShape,
+);
 export type PackageLicenseInformation = z.output<
   typeof packageLicenseInformationSchema
 >;
@@ -615,7 +617,7 @@ const declaringPomSelection =
 const mavenDiagnosticSelection = `code field declaringPom { ${declaringPomSelection} }`;
 
 /** One existing mode switch bounds wire breadth without another acquisition. */
-export const PACKAGE_LICENSE_INFORMATION_SELECTION = `
+export const PACKAGE_LICENSE_INFORMATION_SELECTION: string = `
   identifiedExpression displayValue releaseValue kind scope status explanation
   ... @include(if: $includeVerboseFields) {
     selectedObservationIndex
