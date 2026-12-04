@@ -564,3 +564,29 @@ it("retains qualified Go source conclusions, manifest locators and inherited Mav
   expect(distinct.text).toContain("--selector 'original'");
   expect(distinct.text.match(/Read: /g)).toHaveLength(6);
 });
+
+it("retains control-bearing locators after final text sanitation without changing machine evidence", () => {
+  const repo = repository();
+  const action = {
+    ...repo.files[0]!.readTarget,
+    path: "-LICENSE\nTERMS",
+    selector: "Terms\u001b[31m",
+  };
+  repo.files[0]!.readTarget = action;
+  const info = assessment({ repositoryEvidence: repo });
+  const before = JSON.stringify(info);
+  const cli = formatPackageLicense(identity(info), {
+    syntax: "cli",
+    verbose: true,
+  }).text;
+  expect(cli).toContain(
+    "--selector $'Terms\\x1b[31m' -- $'-LICENSE\\x0aTERMS'",
+  );
+  expect(cli).not.toContain("\u001b");
+  const mcp = formatPackageLicense(identity(info), {
+    syntax: "mcp",
+    verbose: true,
+  }).text;
+  expect(mcp).toContain('path="-LICENSE\\nTERMS" selector="Terms\\u001b[31m"');
+  expect(JSON.stringify(info)).toBe(before);
+});

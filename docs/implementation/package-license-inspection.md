@@ -37,7 +37,9 @@ and source facts only with verbose. Text sanitation never changes machine eviden
 Completed files retain full commit/hash proof and their supplied source URL and
 read target. Text uses existing native read rendering through a nullable-options
 view; machine locators keep target/path/selector/startLine/endLine unchanged. Paths,
-selectors, ranges and full SHAs are not reconstructed or shortened. Source bodies
+selectors, ranges and full SHAs are not reconstructed or shortened. Control-bearing
+CLI arguments use the existing ANSI-C shell quoting; MCP actions JSON-escape them,
+so terminal sanitation preserves the supplied argument values. Source bodies
 are not fetched by the overview. Original text retains printable Unicode and line
 structure, neutralizes terminal controls and is not truncated; prose wraps to width.
 Authored punctuation and meaning do not depend on color.

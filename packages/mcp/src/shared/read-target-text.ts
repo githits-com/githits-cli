@@ -1,5 +1,5 @@
 import type { ReadTarget } from "@githits/core-internal";
-import { shellQuote } from "./shell-quote.js";
+import { shellQuoteExact } from "./shell-quote.js";
 
 /** Render opaque backend arguments using the caller's command syntax. */
 export function renderReadTarget(
@@ -29,23 +29,23 @@ function renderMcpReadTarget(action: ReadTarget): string {
 }
 
 function renderCliReadTarget(action: ReadTarget): string {
-  const parts = [`githits read ${shellQuote(action.target)}`];
+  const parts = [`githits read ${shellQuoteExact(action.target)}`];
   const pathNeedsTerminator = action.path?.startsWith("-") === true;
   if (action.path !== undefined && !pathNeedsTerminator) {
-    parts.push(shellQuote(action.path));
+    parts.push(shellQuoteExact(action.path));
   }
   // Backend paths are literal; shell quoting alone cannot escape CLI :line syntax.
   if (action.path !== undefined && /:\d+(?:-\d*)?$/.test(action.path)) {
     parts.push("--literal-path");
   }
   if (action.selector !== undefined) {
-    parts.push("--selector", shellQuote(action.selector));
+    parts.push("--selector", shellQuoteExact(action.selector));
   }
   if (action.startLine !== undefined || action.endLine !== undefined) {
     parts.push("--lines", `${action.startLine ?? ""}-${action.endLine ?? ""}`);
   }
   if (action.path !== undefined && pathNeedsTerminator) {
-    parts.push("--", shellQuote(action.path));
+    parts.push("--", shellQuoteExact(action.path));
   }
   return parts.join(" ");
 }

@@ -107,6 +107,61 @@ describe("renderReadTarget", () => {
       "",
     ]);
   });
+  it("escapes opaque control characters without changing MCP assignments", () => {
+    const action = {
+      target: "repo\ttarget",
+      path: "-LICENSE\nTERMS:4",
+      selector: "O'Reilly\u001b[31m\u0085",
+      startLine: 3,
+      endLine: 9,
+    } satisfies ReadTarget;
+    const cli = renderReadTarget(action, "cli");
+    expect(cli).toBe(
+      "githits read $'repo\\x09target' --literal-path --selector $'O\\'Reilly\\x1b[31m\\xc2\\x85' --lines 3-9 -- $'-LICENSE\\x0aTERMS:4'",
+    );
+    expect(parseMcpAssignments(renderReadTarget(action, "mcp"))).toEqual({
+      target: action.target,
+      path: action.path,
+      selector: action.selector,
+      start_line: 3,
+      end_line: 9,
+    });
+    expect(cli).not.toContain("\u001b");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "round-trips escaped controls through an actual ANSI-C compatible shell",
+    async () => {
+      const action = {
+        target: "repo\ttarget",
+        path: "-LICENSE\nTERMS:4",
+        selector: "O'Reilly\u001b[31m\u0085",
+        startLine: 3,
+        endLine: 9,
+      } satisfies ReadTarget;
+      const child = Bun.spawn(
+        [
+          "/bin/bash",
+          "-c",
+          `githits() { printf '%s\\0' "$@"; }; ${renderReadTarget(action, "cli")}`,
+        ],
+        { env: {}, stdout: "pipe", stderr: "pipe" },
+      );
+      const stdout = await new Response(child.stdout).text();
+      expect(await child.exited).toBe(0);
+      expect(stdout.split("\0").slice(0, -1)).toEqual([
+        "read",
+        action.target,
+        "--literal-path",
+        "--selector",
+        action.selector,
+        "--lines",
+        "3-9",
+        "--",
+        action.path,
+      ]);
+    },
+  );
 });
 
 function parseMcpAssignments(command: string): Record<string, string | number> {
