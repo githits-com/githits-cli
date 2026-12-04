@@ -1,4 +1,5 @@
 export type {
+  AdvisoryPublication,
   AgentInfo,
   AgenticAskRateLimitScope,
   AgenticAskRequest,

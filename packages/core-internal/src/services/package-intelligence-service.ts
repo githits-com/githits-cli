@@ -37,6 +37,11 @@ import {
 } from "../shared/pkgseer-registry.js";
 import type { ClientHeaderBuilder } from "../shared/request-headers.js";
 import {
+  ADVISORY_PUBLICATIONS_FIELDS,
+  type AdvisoryPublication,
+  advisoryPublicationsSchema,
+} from "./advisory-publication.js";
+import {
   ClientUpdateRequiredError,
   isClientUpdateRequiredGraphQLError,
   isGraphQLSchemaMismatchError,
@@ -249,6 +254,7 @@ export interface PackageVersionIdentity {
 }
 
 export interface VulnerabilityDetail {
+  advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
   evidence?: VulnerabilityEvidence[];
@@ -391,6 +397,7 @@ export interface PackageUpgradeReviewParams {
 }
 
 export interface PackageUpgradeAdvisorySummary {
+  advisoryPublications?: AdvisoryPublication[];
   assessmentStatus?: string;
   assessmentReasons?: string[];
   id?: string;
@@ -417,6 +424,7 @@ export interface PackageUpgradeVersionVulnerabilitySummary {
 }
 
 export interface PackageUpgradeTransitiveVulnerablePackage {
+  advisoryPublications?: AdvisoryPublication[];
   id: string;
   registry: string;
   name: string;
@@ -674,6 +682,7 @@ export interface VulnerabilityCountSummary {
 }
 
 export interface VulnerabilitySummaryDetail {
+  advisoryPublications?: AdvisoryPublication[];
   osvId?: string;
   registry?: string;
   packageName?: string;
@@ -1414,6 +1423,7 @@ const packageVersionIdentitySchema = z.object({
 });
 
 const transitiveAuditAdvisorySchema = z.object({
+  advisoryPublications: advisoryPublicationsSchema,
   osvId: z.string().nullable().optional(),
   summary: z.string().nullable().optional(),
   severityScore: z.number().nullable().optional(),
@@ -1549,6 +1559,7 @@ query PackageTransitiveVulnerabilityAudit(
               nearestFixedVersion
               advisory {
                 osvId
+                ${ADVISORY_PUBLICATIONS_FIELDS}
                 summary
                 severityScore
                 affectedVersionRanges @include(if: $includeTransitiveAdvisoryDetails)
@@ -2157,6 +2168,7 @@ query PackageUpgradeDependencyProbe(
 // --------------------------------------------------------------------
 
 const packageUpgradeAdvisorySchema = z.object({
+  advisoryPublications: advisoryPublicationsSchema,
   assessmentStatus: z.string().nullable().optional(),
   assessmentReasons: z.array(z.string()).nullable().optional(),
   id: z.string().nullable().optional(),
@@ -2193,6 +2205,7 @@ const packageUpgradeVersionVulnerabilitySummarySchema = z
 const packageUpgradeTransitivePackagePageSchema = z.object({
   entries: z.array(
     z.object({
+      advisoryPublications: advisoryPublicationsSchema,
       id: z.string(),
       registry: z.string(),
       name: z.string(),
@@ -2521,12 +2534,15 @@ query PackageUpgradeReview(
         }
         added {
           ...PackageUpgradeAdvisoryFields
+          ${view === "text" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
         }
         removed {
           ...PackageUpgradeAdvisoryFields
+          ${view === "text" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
         }
         notAddressed {
           ...PackageUpgradeAdvisoryFields
+          ${view === "text" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
         }
         fixed {
           ...PackageUpgradeAdvisoryFields
@@ -2607,6 +2623,7 @@ query PackageUpgradeReview(
 
 fragment PackageUpgradeAdvisoryFields on PackageUpgradeAdvisorySummary {
   ${view !== "triage" ? "assessmentStatus assessmentReasons" : ""}
+  ${view === "json" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
   id
   aliases
   summary
@@ -2626,6 +2643,7 @@ fragment PackageUpgradeTransitivePackagePageFields on PackageUpgradeTransitivePa
     maxSeverityScore
     maxSeverityLabel
     advisoryIds
+    ${view !== "triage" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
   }
   totalCount
   truncated
@@ -4399,6 +4417,7 @@ export class PackageIntelligenceServiceImpl
     advisory: z.infer<typeof transitiveAuditAdvisorySchema>,
   ): VulnerabilitySummaryDetail {
     return {
+      advisoryPublications: advisory.advisoryPublications,
       osvId: advisory.osvId ?? undefined,
       summary: advisory.summary ?? undefined,
       severityScore: advisory.severityScore ?? undefined,

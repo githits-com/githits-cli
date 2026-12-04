@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
 import { FetchTimeoutError } from "../shared/fetch-timeout.js";
+import type { AdvisoryPublication } from "./advisory-publication.js";
 import { defaultAdvisoryDetails } from "./advisory-test-helpers.js";
 import {
   AuthenticationError,
@@ -1073,6 +1074,8 @@ interface MutableTransitiveAuditOccurrence {
   fixVersionsAboveResolved: string[];
   nearestFixedVersion?: string | null;
   advisory: {
+    osvId: string;
+    advisoryPublications?: AdvisoryPublication[];
     affectedVersionRanges?: string[] | null;
     fixedInVersions?: string[] | null;
   };
@@ -2164,6 +2167,15 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
     async (includeTransitiveAdvisoryDetails) => {
       const body = mutableTransitiveAuditBody();
       const firstOccurrence = mutableFirstAuditOccurrence(body);
+      const advisoryPublications = [
+        {
+          advisoryId: firstOccurrence.advisory.osvId,
+          originalId: firstOccurrence.advisory.osvId,
+          sourcePublisher: "OSV",
+          url: "https://example.com/advisories/dependency",
+        },
+      ];
+      firstOccurrence.advisory.advisoryPublications = advisoryPublications;
       firstOccurrence.advisory.affectedVersionRanges = null;
       firstOccurrence.advisory.fixedInVersions = null;
       const secondOccurrence =
@@ -2188,6 +2200,10 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
           ?.body as string) ?? "{}",
       );
       const query = captured.query as string;
+      expect(query).toContain(
+        "advisoryPublications { advisoryId originalId sourcePublisher url }",
+      );
+      expect(query).not.toContain("sourceDetails");
       expect(captured.variables.includeTransitiveAdvisoryDetails).toBe(false);
       expect(query).toMatch(
         /\$includeTransitiveAdvisoryDetails: Boolean! = false/,
@@ -2203,6 +2219,10 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
         expect(occurrence.advisory.affectedVersionRanges).toBeUndefined();
         expect(occurrence.advisory.fixedInVersions).toBeUndefined();
       }
+      expect(
+        result.transitive?.packages[0]?.occurrences[0]?.advisory
+          .advisoryPublications,
+      ).toEqual(advisoryPublications);
     },
   );
 

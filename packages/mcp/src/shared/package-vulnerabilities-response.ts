@@ -29,6 +29,7 @@
  */
 
 import type {
+  AdvisoryPublication,
   RegistryRepository,
   TransitiveDependencyVulnerability,
   TransitiveVulnerabilityAuditCounts,
@@ -38,6 +39,7 @@ import type {
   VulnerabilitySourceEntry,
 } from "@githits/core-internal";
 import { toPkgseerRegistryLowercase } from "@githits/core-internal";
+import { AdvisoryPublicationLinks } from "./advisory-publication-links.js";
 import { colorize, dim } from "./colors.js";
 import { toIsoDate } from "./format-date.js";
 import {
@@ -68,6 +70,7 @@ export type VulnSeverityLabel = "critical" | "high" | "medium" | "low";
 export type VulnBucket = "malware" | VulnSeverityLabel | "unrated";
 
 export interface LeanAdvisory {
+  advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
   evidence?: VulnerabilityEvidence[];
@@ -121,6 +124,7 @@ export interface LeanTransitiveVulnerablePackage {
 }
 
 export interface LeanTransitiveVulnerabilityOccurrence {
+  advisoryPublications?: AdvisoryPublication[];
   assessmentStatus?: string;
   assessmentReasons?: string[];
   resolvedVersion: string;
@@ -412,6 +416,8 @@ function buildTransitiveOccurrence(
     lean.assessmentReasons = occurrence.assessmentReasons.slice();
 
   if (advisory.osvId) lean.id = advisory.osvId;
+  if (advisory.advisoryPublications?.length)
+    lean.advisoryPublications = advisory.advisoryPublications;
   if (advisory.aliases && advisory.aliases.length > 0) {
     lean.aliases = advisory.aliases.slice();
   }
@@ -593,6 +599,8 @@ export function vulnSeverityLabel(
 
 function buildAdvisory(advisory: VulnerabilityDetail): LeanAdvisory {
   const lean: LeanAdvisory = {};
+  if (advisory.advisoryPublications?.length)
+    lean.advisoryPublications = advisory.advisoryPublications;
   if (advisory.relationship) lean.relationship = advisory.relationship;
   if (advisory.assessmentComplete !== undefined)
     lean.assessmentComplete = advisory.assessmentComplete;
@@ -782,6 +790,19 @@ export function formatPackageVulnerabilitiesTerminal(
   const surface = options.surface ?? "cli";
 
   const width = normaliseTerminalWidth(options.terminalWidth);
+  const publicationLinks = new AdvisoryPublicationLinks();
+  const rangeLimit = resolveAffectedRangesLimit(options.terminalWidth);
+  const directBlock = payload.advisories?.length
+    ? formatAdvisoryList(
+        payload.advisories,
+        verbose,
+        useColors,
+        rangeLimit,
+        surface,
+        options.terminalWidth,
+        publicationLinks,
+      )
+    : undefined;
   const hasRelatedRows = Boolean(payload.related?.advisories.length);
   const fullReportScope = hasRelatedRows
     ? "selected package and Related advisories"
@@ -829,9 +850,10 @@ export function formatPackageVulnerabilitiesTerminal(
           payload.related.advisories,
           verbose,
           useColors,
-          resolveAffectedRangesLimit(options.terminalWidth),
+          rangeLimit,
           surface,
           options.terminalWidth,
+          publicationLinks,
         ),
         report.related?.sourceDetails
           ? formatPackageSourceDetails(
@@ -885,8 +907,10 @@ export function formatPackageVulnerabilitiesTerminal(
           surface,
           terminalWidth: options.terminalWidth,
           includeWithdrawn: payload.filter?.includeWithdrawn === true,
+          publicationLinks,
         })
       : undefined;
+  const publicationsBlock = publicationLinks.format(width).join("\n");
 
   if (payload.summary.total === 0) {
     const lines = [headerLine];
@@ -896,23 +920,11 @@ export function formatPackageVulnerabilitiesTerminal(
     lines.push(
       ...formatAssessmentLines(payload, surface, options.terminalWidth),
     );
-    if (payload.advisories && payload.advisories.length > 0) {
-      const rangeLimit = resolveAffectedRangesLimit(options.terminalWidth);
-      lines.push(
-        "",
-        formatAdvisoryList(
-          payload.advisories,
-          verbose,
-          useColors,
-          rangeLimit,
-          surface,
-          options.terminalWidth,
-        ),
-      );
-    }
+    if (directBlock) lines.push("", directBlock);
     if (relatedBlock) lines.push("", relatedBlock);
     if (assessmentNotice) lines.push("", assessmentNotice);
     if (transitiveBlock) lines.push("", transitiveBlock);
+    if (publicationsBlock) lines.push("", publicationsBlock);
     if (sourceBlock) lines.push("", sourceBlock);
     if (dependencySourceHint) lines.push("", dependencySourceHint);
     return `${lines.join("\n")}\n`;
@@ -940,25 +952,14 @@ export function formatPackageVulnerabilitiesTerminal(
   );
   blocks.push(headerBlock.join("\n"));
 
-  if (payload.advisories && payload.advisories.length > 0) {
-    const rangeLimit = resolveAffectedRangesLimit(options.terminalWidth);
-    blocks.push(
-      formatAdvisoryList(
-        payload.advisories,
-        verbose,
-        useColors,
-        rangeLimit,
-        surface,
-        options.terminalWidth,
-      ),
-    );
-  }
+  if (directBlock) blocks.push(directBlock);
 
   const upgradeFooter = formatUpgradeFooter(payload.upgradePaths);
   if (upgradeFooter) blocks.push(upgradeFooter);
   if (relatedBlock) blocks.push(relatedBlock);
   if (assessmentNotice) blocks.push(assessmentNotice);
   if (transitiveBlock) blocks.push(transitiveBlock);
+  if (publicationsBlock) blocks.push(publicationsBlock);
   if (sourceBlock) blocks.push(sourceBlock);
   if (dependencySourceHint) blocks.push(dependencySourceHint);
 
@@ -1267,6 +1268,7 @@ function formatAdvisoryList(
   rangeLimit: number,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
+  publicationLinks: AdvisoryPublicationLinks,
 ): string {
   const renderedAdvisories =
     verbose || surface === "cli"
@@ -1286,6 +1288,7 @@ function formatAdvisoryList(
         rangeLimit,
         surface,
         terminalWidth,
+        publicationLinks.references(advisory.id, advisory.advisoryPublications),
       ),
     );
     lines.push("");
@@ -1369,13 +1372,15 @@ function formatAdvisoryLines(
   rangeLimit: number,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
+  publications: string,
 ): string[] {
   const rawLabel = severityColumnLabel(advisory);
   const padded = rawLabel.padEnd(labelWidth);
   const colouredLabel = severityColumnColor(advisory, useColors, padded);
 
   const parts: string[] = [colouredLabel];
-  if (advisory.id) parts.push(sanitizeIdentity(advisory.id));
+  if (advisory.id)
+    parts.push(`${sanitizeIdentity(advisory.id)}${publications}`);
   const assessment =
     advisory.relationship === "RELATED"
       ? undefined
@@ -1639,6 +1644,7 @@ interface FormatTransitiveAuditOptions {
   surface: VulnerabilitiesTextSurface;
   terminalWidth?: number;
   includeWithdrawn: boolean;
+  publicationLinks: AdvisoryPublicationLinks;
 }
 
 interface TransitiveTextRow {
@@ -1873,7 +1879,13 @@ function formatTransitiveOccurrence(
   );
   if (assessment !== undefined && assessment !== "affects this version")
     headlineParts.push(`[${sanitizeIdentity(assessment)}]`);
-  if (identity) headlineParts.push(identity);
+  if (identity) {
+    const publications = options.publicationLinks.references(
+      occurrence.id,
+      occurrence.advisoryPublications,
+    );
+    headlineParts.push(`${identity}${publications}`);
+  }
   const headline = `${TRANSITIVE_ROW_MARGIN}${headlineParts.join(TRANSITIVE_COLUMN_SEPARATOR)}`;
   const lines = formatTransitiveHeadline(
     headline,
