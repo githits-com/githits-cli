@@ -1158,7 +1158,7 @@ it.each(["cli", "mcp"] as const)(
         {
           kind: "DEPRECATED",
           scope: "RELEASE",
-          source: "npm_manifest",
+          source: "registry metadata",
           reason: "No longer supported",
           reasonCodes: [],
         },
