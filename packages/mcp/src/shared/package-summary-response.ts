@@ -11,8 +11,10 @@
  * - **Null-omitted.** Summary data scalars go missing when null; blocks go missing
  *   when every leaf is null; empty history arrays go missing. Backend assessment
  *   reasons retain their array, including an empty array. Agent
- *   callers receive present data only, not a skeleton. Publisher/source details
- *   expand only when verbose output is explicitly requested. Failure facts retain
+ *   callers receive present data only, not a skeleton, except licensing: licenseInfo
+ *   retains the full selected assessment and original evidence in both JSON modes,
+ *   independent of verbose, including explicit nulls. Verbose expands human-readable
+ *   licensing and separately expands lifecycle evidence in text and JSON. Failure facts retain
  *   an explicit null gitRef when source selection has not completed.
  * - **Stable.** Two identical queries produce byte-identical output
  *   (no clock-dependent fields, no iteration-order tricks), so the
@@ -34,6 +36,7 @@ import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
 import { formatCompactNumber } from "./format-number.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
+import { formatPackageLicense } from "./package-license-response.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
 import { terminalWidth } from "./terminal-width.js";
 import { formatVulnerabilityAssessmentReason } from "./vulnerability-assessment.js";
@@ -136,6 +139,7 @@ export interface LeanPackageSummary {
   versionCount?: number;
   description?: string;
   license?: string;
+  /** Full selected assessment and evidence in JSON, independent of verbose. */
   licenseInfo?: PackageSummary["package"]["licenseInfo"];
   homepage?: string;
   repository?: string;
@@ -499,6 +503,7 @@ function stripMarkdownHeading(line: string): string {
 // --------------------------------------------------------------------
 
 export interface FormatTerminalOptions {
+  syntax: "cli" | "mcp";
   verbose?: boolean;
   useColors?: boolean;
   /** Column width for wrapping the description line. Defaults to 80. */
@@ -515,7 +520,7 @@ export interface FormatTerminalOptions {
  */
 export function formatPackageSummaryTerminal(
   summary: PackageSummary,
-  options: FormatTerminalOptions = {},
+  options: FormatTerminalOptions,
 ): string {
   const lean = buildPackageSummarySuccessPayload(summary);
   const useColors = options.useColors ?? false;
@@ -528,10 +533,16 @@ export function formatPackageSummaryTerminal(
   const identity = lean.version
     ? `${colorize(lean.name, "bold", useColors)} @ ${lean.version}`
     : `${colorize(lean.name, "bold", useColors)} (no selected version)`;
-  sections.push(lean.license ? `${identity} | ${lean.license}` : identity);
+  const licensing = formatPackageLicense(summary.package, {
+    syntax: options.syntax,
+    verbose: options.verbose,
+    width,
+  });
+  sections.push(`${identity} | ${licensing.headline}`);
 
   const difference = formatRegistryLatestDifference(lean);
   if (difference) sections.push(wrapText(difference, width));
+  if (licensing.text) sections.push(licensing.text);
 
   // Description, wrapped.
   if (lean.description) {
@@ -866,11 +877,6 @@ function buildFieldList(
           summary.package.isLatest === true
             ? "This release"
             : lean.latestVersion,
-      });
-    if (!lean.license && lean.licenseInfo?.displayValue)
-      fields.push({
-        label: "License context",
-        value: lean.licenseInfo.displayValue,
       });
   }
 

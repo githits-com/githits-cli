@@ -291,10 +291,13 @@ describe("severityLabel — CVSS banding boundaries", () => {
 describe("formatPackageSummaryTerminal", () => {
   it("renders the default triage block with repository popularity and vulnerability status", () => {
     const output = formatPackageSummaryTerminal(defaultPackageSummary, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
-    expect(output).toContain("express @ 4.18.2 | MIT");
+    expect(output).toContain(
+      "express @ 4.18.2 | License information unavailable",
+    );
     expect(output).toContain("Fast, unopinionated");
     expect(output).toContain(
       "Repository       https://github.com/expressjs/express (63k stars, 14k forks, 123 issues)",
@@ -311,6 +314,7 @@ describe("formatPackageSummaryTerminal", () => {
 
   it("verbose mode adds GitHub details, advisory history, and Recent changes", () => {
     const output = formatPackageSummaryTerminal(defaultPackageSummary, {
+      syntax: "cli",
       verbose: true,
       useColors: false,
       now: FIXED_NOW,
@@ -330,6 +334,7 @@ describe("formatPackageSummaryTerminal", () => {
 
   it("wraps vulnerability status at standard width with aligned continuation", () => {
     const output = formatPackageSummaryTerminal(defaultPackageSummary, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
       terminalWidth: 80,
@@ -349,6 +354,7 @@ describe("formatPackageSummaryTerminal", () => {
 
   it("text output stays printable ASCII", () => {
     const output = formatPackageSummaryTerminal(defaultPackageSummary, {
+      syntax: "cli",
       verbose: true,
       useColors: false,
       now: FIXED_NOW,
@@ -363,6 +369,7 @@ describe("formatPackageSummaryTerminal", () => {
 
   it("no-color output contains no ANSI escape sequences", () => {
     const output = formatPackageSummaryTerminal(defaultPackageSummary, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
       verbose: true,
@@ -372,10 +379,12 @@ describe("formatPackageSummaryTerminal", () => {
 
   it("uses non-bold cyan for URL substrings without coloring repository statistics", () => {
     const colored = formatPackageSummaryTerminal(defaultPackageSummary, {
+      syntax: "cli",
       useColors: true,
       now: FIXED_NOW,
     });
     const plain = formatPackageSummaryTerminal(defaultPackageSummary, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -399,6 +408,7 @@ describe("formatPackageSummaryTerminal", () => {
       recentVulnerabilities: [],
     };
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -416,6 +426,7 @@ describe("formatPackageSummaryTerminal", () => {
       recentVulnerabilities: [],
     };
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -437,6 +448,7 @@ describe("formatPackageSummaryTerminal", () => {
     expect(payload.advisoryHistory).toMatchObject({ total: 5 });
 
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -456,6 +468,7 @@ describe("formatPackageSummaryTerminal", () => {
     const payload = buildPackageSummarySuccessPayload(fixture);
     expect(payload.vulnerabilities?.affectsLatest).toBe(false);
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -473,6 +486,7 @@ describe("formatPackageSummaryTerminal", () => {
       recentVulnerabilities: [],
     };
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
       terminalWidth: 80,
@@ -497,6 +511,7 @@ describe("formatPackageSummaryTerminal", () => {
       recentVulnerabilities: [],
     };
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -507,6 +522,7 @@ describe("formatPackageSummaryTerminal", () => {
 
   it("keeps vulnerability continuations within a narrow width", () => {
     const output = formatPackageSummaryTerminal(defaultPackageSummary, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
       terminalWidth: 40,
@@ -532,6 +548,7 @@ describe("formatPackageSummaryTerminal", () => {
     };
 
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -551,6 +568,7 @@ describe("formatPackageSummaryTerminal", () => {
     };
 
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -558,6 +576,7 @@ describe("formatPackageSummaryTerminal", () => {
 
     fixture.security.allVulnerabilityCount = 0;
     const zeroHistory = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -570,6 +589,7 @@ describe("formatPackageSummaryTerminal", () => {
     fixture.package.downloadsTotal = undefined;
     fixture.package.downloadsRefreshedAt = "2024-06-15T23:59:00Z";
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       verbose: true,
       useColors: false,
       now: FIXED_NOW,
@@ -578,20 +598,24 @@ describe("formatPackageSummaryTerminal", () => {
     expect(output).not.toContain("refreshed 2024-06-15");
   });
 
-  it("omits license separator when license is null", () => {
+  it("reports unavailable licensing when legacy metadata has no label", () => {
     const fixture = happyFixture();
     fixture.package.license = undefined;
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
-    expect(output.startsWith("express @ 4.18.2\n")).toBe(true);
+    expect(
+      output.startsWith("express @ 4.18.2 | License information unavailable\n"),
+    ).toBe(true);
   });
 
   it("renders without github block when fixture has no github repo", () => {
     const fixture = happyFixture();
     fixture.package.githubRepository = undefined;
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -603,6 +627,7 @@ describe("formatPackageSummaryTerminal", () => {
     const fixture = happyFixture();
     fixture.package.repositoryUrl = undefined;
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -617,6 +642,7 @@ describe("formatPackageSummaryTerminal", () => {
       fixture.package.githubRepository.archived = true;
     }
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
     });
@@ -629,6 +655,7 @@ describe("formatPackageSummaryTerminal", () => {
     const fixture = happyFixture();
     fixture.package.description = "lorem ipsum ".repeat(20).trim();
     const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
       useColors: false,
       now: FIXED_NOW,
       terminalWidth: undefined,
@@ -643,6 +670,7 @@ describe("formatPackageSummaryTerminal", () => {
 
   it("renders topics in verbose GitHub block", () => {
     const output = formatPackageSummaryTerminal(defaultPackageSummary, {
+      syntax: "cli",
       verbose: true,
       useColors: false,
       now: FIXED_NOW,
@@ -655,7 +683,7 @@ describe("formatPackageSummaryTerminal", () => {
 });
 
 describe("selected release and registry pointer", () => {
-  it("preserves the unpinned license label and scopes pinned license context", () => {
+  it("preserves compatibility JSON labels while text qualifies legacy context", () => {
     const fixture = happyFixture();
     fixture.package.license = "Apache-2.0";
     fixture.package.licenseInfo = {
@@ -664,16 +692,16 @@ describe("selected release and registry pointer", () => {
       scope: "REPOSITORY",
       status: "classified",
     };
-    expect(formatPackageSummaryTerminal(fixture).split("\n")[0]).toContain(
-      " | Apache-2.0",
-    );
+    expect(
+      formatPackageSummaryTerminal(fixture, { syntax: "cli" }).split("\n")[0],
+    ).toContain(" | License information unavailable");
     expect(buildPackageSummarySuccessPayload(fixture).license).toBe(
       "Apache-2.0",
     );
     fixture.requestedVersion = fixture.package.version;
-    const pinned = formatPackageSummaryTerminal(fixture);
+    const pinned = formatPackageSummaryTerminal(fixture, { syntax: "cli" });
     expect(pinned.split("\n")[0]).not.toContain("Apache-2.0");
-    expect(pinned).toMatch(/License context\s+Apache-2.0/);
+    expect(pinned).toContain("Unverified label: Apache-2.0 (origin unknown)");
     expect(buildPackageSummarySuccessPayload(fixture)).toMatchObject({
       licenseInfo: { displayValue: "Apache-2.0", scope: "REPOSITORY" },
     });
@@ -755,6 +783,7 @@ describe("selected release and registry pointer", () => {
       expect(payload.publishedAt).toBe(version ? "2024-01-02" : undefined);
       for (const verbose of [false, true]) {
         const text = formatPackageSummaryTerminal(fixture, {
+          syntax: "cli",
           verbose,
           now: FIXED_NOW,
         });
@@ -768,6 +797,7 @@ describe("selected release and registry pointer", () => {
         if (registry !== "NPM")
           expect(text).not.toContain("(what npm installs)");
         const narrow = formatPackageSummaryTerminal(fixture, {
+          syntax: "cli",
           verbose,
           now: FIXED_NOW,
           terminalWidth: 40,
@@ -788,7 +818,7 @@ describe("selected release and registry pointer", () => {
       version: "2.0.0",
       reason: "YANKED",
     };
-    const output = formatPackageSummaryTerminal(fixture);
+    const output = formatPackageSummaryTerminal(fixture, { syntax: "cli" });
     expect(output).toContain("latest 2.0.0 is yanked; no default release");
     expect(output).not.toContain("showing");
   });
@@ -800,7 +830,7 @@ describe("selected release and registry pointer", () => {
       version: "2.0.0",
       reason: "DEPRECATED",
     };
-    const output = formatPackageSummaryTerminal(fixture);
+    const output = formatPackageSummaryTerminal(fixture, { syntax: "cli" });
     expect(output).toContain("latest 2.0.0 is deprecated; no default release");
     expect(output).not.toContain("showing");
     expect(output).not.toContain("what npm installs");
@@ -811,8 +841,13 @@ describe("selected release and registry pointer", () => {
     expect(
       buildPackageSummarySuccessPayload(fixture).registryLatestDifference,
     ).toBeUndefined();
-    const output = formatPackageSummaryTerminal(fixture, { now: FIXED_NOW });
-    expect(output).toStartWith("express @ 4.18.2 | MIT\n");
+    const output = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
+      now: FIXED_NOW,
+    });
+    expect(output).toStartWith(
+      "express @ 4.18.2 | License information unavailable\n",
+    );
     expect(output).toContain("Latest:");
     expect(output).not.toContain("showing");
     expect(output).not.toContain("default release");
@@ -848,6 +883,7 @@ for (const verbose of [false, true]) {
         retryAfterSeconds: provenanceMs / 1000,
       };
       const output = formatPackageSummaryTerminal(summary, {
+        syntax: "cli",
         verbose,
         terminalWidth: 80,
         now: FIXED_NOW,
@@ -888,7 +924,7 @@ describe("combined overview uncertainty", () => {
     const payload = buildPackageSummarySuccessPayload(fixture);
     expect(payload.vulnerabilities?.assessmentStatus).toBe(assessmentStatus);
     expect(payload.advisoryHistory).toBeUndefined();
-    const text = formatPackageSummaryTerminal(fixture);
+    const text = formatPackageSummaryTerminal(fixture, { syntax: "cli" });
     expect(text).not.toContain("none affected");
     expect(text).not.toContain("\u001b");
     expect(text).toContain("Native history: unavailable");
@@ -906,7 +942,7 @@ describe("combined overview uncertainty", () => {
         assessmentReasons: ["RELATED_APPLICABILITY_UNPROVED"],
         unknownVulnerabilityCount: 0,
       };
-      const text = formatPackageSummaryTerminal(fixture);
+      const text = formatPackageSummaryTerminal(fixture, { syntax: "cli" });
       expect(text).toContain(
         count ? "1 affected" : "0 known to affect this release",
       );
@@ -929,7 +965,10 @@ describe("combined overview uncertainty", () => {
     const payload = buildPackageSummarySuccessPayload(fixture);
     expect(payload.vulnerabilities).toBeUndefined();
     expect(payload.advisoryHistory?.recent).toHaveLength(2);
-    const text = formatPackageSummaryTerminal(fixture, { verbose: true });
+    const text = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
+      verbose: true,
+    });
     expect(text).toContain("Latest: unavailable");
     expect(text.split("GHSA-xxxx-xxxx-xxxx")).toHaveLength(2);
   });
@@ -990,7 +1029,10 @@ describe("effective overview assessment facts", () => {
         unknownVulnerabilityCount: 0,
       };
       const before = buildPackageSummarySuccessPayload(fixture);
-      const text = formatPackageSummaryTerminal(fixture, { terminalWidth: 38 });
+      const text = formatPackageSummaryTerminal(fixture, {
+        syntax: "cli",
+        terminalWidth: 38,
+      });
       expect(text.replace(/\s+/g, " ")).toContain(explanation);
       expect(text.replace(/\s+/g, " ")).toContain(
         "Latest: 0 known to affect this release",
@@ -1014,7 +1056,9 @@ describe("effective overview assessment facts", () => {
       unknownVulnerabilityCount: 2,
       assessmentReasons: ["RELATED_APPLICABILITY_UNPROVED"],
     };
-    const text = formatPackageSummaryTerminal(fixture).replace(/\s+/g, " ");
+    const text = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
+    }).replace(/\s+/g, " ");
     expect(text).toContain("Latest: 1 affected");
     expect(text).toContain(
       "2 advisories could not be evaluated for this release.",
@@ -1035,7 +1079,10 @@ describe("effective overview assessment facts", () => {
       unknownVulnerabilityCount: 0,
     });
     for (const verbose of [false, true]) {
-      const text = formatPackageSummaryTerminal(fixture, { verbose });
+      const text = formatPackageSummaryTerminal(fixture, {
+        syntax: "cli",
+        verbose,
+      });
       expect(text).toContain("Latest: none affected");
       expect(text).not.toMatch(
         /Coverage|report below|pkg vulns|pkg_vulns|running|Start|Review|could not/,
@@ -1071,7 +1118,9 @@ it.each([
       assessmentReasons,
     };
     const before = buildPackageSummarySuccessPayload(fixture);
-    const text = formatPackageSummaryTerminal(fixture).replace(/\s+/g, " ");
+    const text = formatPackageSummaryTerminal(fixture, {
+      syntax: "cli",
+    }).replace(/\s+/g, " ");
     expect(
       text.match(/data (?:is )?unavailable for this registry/g),
     ).toHaveLength(1);

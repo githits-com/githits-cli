@@ -608,3 +608,61 @@ it("CLI/MCP preserve Googlesource replay addresses and canonical identity", asyn
   expect(text.content[0]!.text!).toContain(searchTarget);
   expect(text.content[0]!.text!).not.toContain(canonicalKey);
 });
+
+it.each(["PACKAGE", "REPOSITORY"] as const)(
+  "keeps lowercase cached %s labels on both text surfaces and raw JSON",
+  async (kind) => {
+    const result = structuredClone(defaultResolveTargetResult);
+    const candidate = {
+      ...result.targets[0]!,
+      kind,
+      license: "mit",
+      canonicalKey:
+        kind === "PACKAGE" ? "npm:express" : "github:expressjs/express",
+    };
+    result.best = {
+      ...result.best!,
+      kind,
+      canonicalKey: candidate.canonicalKey,
+    };
+    result.targets = [candidate];
+    result.protectedMatches = [];
+    const service = createMockResolveTargetService({
+      resolveTarget: mock(() => Promise.resolve(result)),
+    });
+    const writes: string[] = [];
+    const stdout = spyOn(process.stdout, "write").mockImplementation(
+      (chunk) => {
+        writes.push(String(chunk));
+        return true;
+      },
+    );
+    try {
+      await resolveAction(
+        "express",
+        {},
+        cliDeps({ resolveTargetService: service }),
+      );
+    } finally {
+      stdout.mockRestore();
+    }
+    const tool = createParityMcpTool("resolve_target", {
+      resolveTargetService: service,
+    });
+    const text = await tool.handler({ name: "express" }, {});
+    for (const output of [writes.join(""), text.content[0]!.text!]) {
+      expect(output).toContain("license label mit");
+      expect(output).not.toContain("license label MIT");
+    }
+    const cli = await cliJson(
+      "express",
+      {},
+      cliDeps({ resolveTargetService: service }),
+    );
+    const mcp = await tool.handler({ name: "express", format: "json" }, {});
+    expect(cli).toEqual(JSON.parse(mcp.content[0]!.text!));
+    expect(
+      (cli as { candidates: { license: string }[] }).candidates[0]!.license,
+    ).toBe("mit");
+  },
+);

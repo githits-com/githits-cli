@@ -629,6 +629,14 @@ When a new tool lands with both MCP and CLI surfaces:
   Both JSON surfaces preserve the generic `registryRepository: {id,name,url}`
   descriptor; unknown evidence is omitted. Dependency/vulnerability JSON retain
   their shared identity descriptor without changing their text.
+- **Licensing.** Both surfaces share a pure licensing presenter with required caller
+  syntax. Only `identifiedExpression` establishes the selected-release expression;
+  null is unidentified and missing legacy data is unavailable. CLI and MCP details
+  actions use the concrete resolved release and native syntax. Both JSON modes
+  retain the full selected assessment and original evidence independent of verbose,
+  including nested nulls, duplicate originals and exact supplied locators. This
+  licensing exception leaves the independent lifecycle verbosity rule below intact.
+  See [package license inspection](package-license-inspection.md).
 - **Native lifecycle inspection.** All modes select
   lifecycle evidence for the selected release within the same `packageInfo`
   request. Backend classification and content-safety normalization remain

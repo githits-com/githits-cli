@@ -455,8 +455,14 @@ popularity are package-wide observations. `registryRepository` describes the
 selected artifact repository, while `repository` gives the package source
 repository. Unpinned JSON `license` carries the display label. Pinned JSON
 `license` carries a release-qualified value when present. The `licenseInfo`
-object preserves display, attribution and release applicability, including
-publisher, repository and provider evidence classes.
+object preserves the full selected assessment and original evidence in both JSON
+modes, independent of `verbose`, including explicit null identification and
+nested evidence nulls. This is a deliberate exception to summary verbosity.
+Only `identifiedExpression` establishes a selected-release expression. Compact
+text qualifies unresolved terms and supplies an exact-release details action;
+verbose text expands originals, limitations, hashes and exact routes, including
+blockers and incomplete reads. Lifecycle evidence retains its separate verbosity
+contract. See [package license inspection](package-license-inspection.md).
 
 **Advisory scope.** `vulnerabilities.total`, affectedness, assessment completeness
 and reasons describe the selected release, using combined package-attributed

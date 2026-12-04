@@ -487,7 +487,7 @@ describe("formatResolveTargetTerminal", () => {
     );
 
     expect(output).toContain(
-      "  1. npm:express [exact] · package · protected exact-name match · 89M downloads/mo · license MIT",
+      "  1. npm:express [exact] · package · protected exact-name match · 89M downloads/mo · license label MIT",
     );
     expect(output).not.toContain("repo github:expressjs/express");
     expect(output).toContain(
@@ -496,8 +496,8 @@ describe("formatResolveTargetTerminal", () => {
     expect(output).toContain(
       "       site:expressjs.com · related site · docs 128 pages\n         Fast web framework",
     );
-    expect(output).not.toContain("license mit");
-    expect(output.match(/license MIT/g)).toHaveLength(1);
+    expect(output).not.toContain("license label mit");
+    expect(output.match(/license label MIT/g)).toHaveLength(1);
     expect(output).not.toContain("no docs");
     expect(output).not.toContain("no code");
     expect(output).not.toContain("readiness");
@@ -541,7 +541,7 @@ describe("formatResolveTargetTerminal", () => {
       { name: "express", useColors: false },
     );
     expect(withoutSite).toContain(
-      "npm:express [exact] · package · protected exact-name match · 89M downloads/mo · license MIT · docs 128 pages",
+      "npm:express [exact] · package · protected exact-name match · 89M downloads/mo · license label MIT · docs 128 pages",
     );
     expect(withoutSite).toContain(
       "github:expressjs/express · related repository · 66k stars · indexed repository snapshot (1.2k files)",
@@ -561,7 +561,7 @@ describe("formatResolveTargetTerminal", () => {
       { name: "express", useColors: false },
     );
     expect(withoutRepository).toContain(
-      "npm:express [exact] · package · protected exact-name match · 66k stars · 89M downloads/mo · repo github:expressjs/express · license MIT · indexed package snapshot (1.2k files)",
+      "npm:express [exact] · package · protected exact-name match · 66k stars · 89M downloads/mo · repo github:expressjs/express · license label MIT · indexed package snapshot (1.2k files)",
     );
     expect(withoutRepository).toContain(
       "site:expressjs.com · related site · docs 96 pages",
@@ -573,11 +573,11 @@ describe("formatResolveTargetTerminal", () => {
       { name: "express", useColors: false },
     );
     expect(solo).toContain(
-      "66k stars · 89M downloads/mo · repo github:expressjs/express · license MIT · docs 128 pages · indexed package snapshot (1.2k files)",
+      "66k stars · 89M downloads/mo · repo github:expressjs/express · license label MIT · docs 128 pages · indexed package snapshot (1.2k files)",
     );
   });
 
-  it("canonicalizes the verified MIT spelling for a standalone repository", () => {
+  it("preserves the raw cached license spelling for a standalone repository", () => {
     const repository = candidate({
       kind: "REPOSITORY",
       canonicalKey: "github:expressjs/express",
@@ -594,9 +594,9 @@ describe("formatResolveTargetTerminal", () => {
     );
 
     expect(output).toContain(
-      "github:expressjs/express [exact] · repository · 66k stars · license MIT · indexed repository snapshot (1.2k files)",
+      "github:expressjs/express [exact] · repository · 66k stars · license label mit · indexed repository snapshot (1.2k files)",
     );
-    expect(output).not.toContain("license mit");
+    expect(output).not.toContain("license label MIT");
   });
 
   it("preserves unverified mixed-case license spellings", () => {
@@ -613,7 +613,7 @@ describe("formatResolveTargetTerminal", () => {
       { name: "express repository", useColors: false },
     );
 
-    expect(output).toContain("license Mit");
+    expect(output).toContain("license label Mit");
   });
 
   it("keeps a related malicious warning local without blocking a safe best target", () => {

@@ -1,0 +1,566 @@
+import { describe, expect, it } from "bun:test";
+import type {
+  PackageIdentity,
+  PackageOverviewLicenseInfo,
+  PublisherLicenseEvidence,
+  RepositoryLicenseEvidence,
+} from "@githits/core-internal";
+import { formatPackageLicense } from "./package-license-response.js";
+
+const sha = "0123456789abcdef0123456789abcdef01234567";
+const hash = "0123456789abcdef".repeat(4);
+const time = "2026-12-04T18:20:30.123456Z";
+
+function identity(info?: PackageOverviewLicenseInfo): PackageIdentity {
+  return {
+    registry: "npm",
+    name: "@example/library",
+    version: "1.2.3",
+    license: "mit",
+    licenseInfo: info,
+  };
+}
+function assessment(
+  overrides: Partial<PackageOverviewLicenseInfo> = {},
+): PackageOverviewLicenseInfo {
+  return {
+    identifiedExpression: null,
+    displayValue: "Opaque terms",
+    releaseValue: "Opaque terms",
+    kind: "PUBLISHER_DECLARATION",
+    scope: "RELEASE",
+    status: "unrecognized",
+    explanation: "The retained terms are not identified for this release.",
+    ...overrides,
+  };
+}
+function publisher(): PublisherLicenseEvidence {
+  return {
+    coverage: "COMPLETE",
+    captureStatus: "PRESENT",
+    status: "UNRECOGNIZED",
+    reason: "PUBLISHER_RELEASE_METADATA",
+    controllingIndex: 0,
+    expression: null,
+    displayValue: "Opaque terms",
+    fileReferences: null,
+    npmLicensing: null,
+    archiveEvidence: null,
+    observations: [],
+  };
+}
+function repository(): RepositoryLicenseEvidence {
+  const action = {
+    target: `github:example/library@${sha}`,
+    path: "LICENSE:1-4",
+    selector: null,
+    startLine: null,
+    endLine: null,
+  };
+  return {
+    registry: "NPM",
+    name: "@example/library",
+    version: "1.2.3",
+    repositoryUrl: "https://github.com/example/library",
+    commitSha: sha,
+    mode: "git",
+    contractRevision: 7,
+    currentContract: true,
+    nativeManifestVersion: 30,
+    status: "unclassified",
+    checkedAt: time,
+    lastAttemptAt: time,
+    lastAttemptStatus: "analysis_limit",
+    root: "",
+    basis: "native_manifest",
+    artifactVerification: "not_checked",
+    conclusion: null,
+    manifests: [],
+    files: [
+      {
+        path: "LICENSE:1-4",
+        sha256: hash,
+        license: "MIT",
+        method: "license_text_match",
+        completeText: true,
+        sourceUrl: `https://github.com/example/library/blob/${sha}/LICENSE:1-4`,
+        readTarget: action,
+      },
+    ],
+    fileSelection: {
+      status: "scope_blocked",
+      blockers: [{ path: "nested/LICENSE", kind: "symlink" }],
+      incompleteReads: [
+        {
+          path: "-COPYING",
+          readStatus: "analysis_limit",
+          sourceUrl: null,
+          readTarget: {
+            ...action,
+            path: "-COPYING",
+            selector: "Terms",
+            startLine: 3,
+            endLine: 9,
+          },
+        },
+      ],
+    },
+  };
+}
+
+describe("selected-release license presentation", () => {
+  it("uses only the backend identification answer and keeps complete expressions", () => {
+    const info = assessment({
+      identifiedExpression: "MIT OR Apache-2.0",
+      limitations: [
+        {
+          code: "CAPTURE_INCOMPLETE",
+          source: "PUBLISHER",
+          message: "A secondary capture is incomplete.",
+        },
+      ],
+    });
+    const result = formatPackageLicense(identity(info), {
+      syntax: "cli",
+      verbose: true,
+    });
+    expect(result.headline).toBe(
+      "MIT OR Apache-2.0 (identified; publisher declaration)",
+    );
+    expect(result.text).toContain("A secondary capture is incomplete.");
+    expect(result.headline).not.toContain("unidentified");
+  });
+
+  it.each(["cli", "mcp"] as const)(
+    "keeps opaque terms and a concrete release details route for %s",
+    (syntax) => {
+      const result = formatPackageLicense(identity(assessment()), { syntax });
+      expect(result.headline).toBe("License not identified");
+      expect(result.text).toContain("Opaque terms");
+      expect(result.text).toContain(
+        "The retained terms are not identified for this release.",
+      );
+      expect(result.text).toContain(
+        syntax === "cli"
+          ? "githits pkg info 'npm:@example/library@1.2.3' --verbose"
+          : 'pkg_info target="npm:@example/library@1.2.3" verbose=true',
+      );
+      expect(result.text).not.toContain("Publisher declarations");
+    },
+  );
+
+  it("labels context, unknown origin and legacy missing identification without guessing", () => {
+    const context = formatPackageLicense(
+      identity(
+        assessment({
+          displayValue: "MIT",
+          releaseValue: undefined,
+          kind: "CONTEXT",
+          scope: "PACKAGE",
+        }),
+      ),
+      { syntax: "cli" },
+    );
+    expect(context.headline).toBe("License not identified");
+    expect(context.text).toContain("License context");
+    expect(context.text).toContain("package metadata");
+    const unknown = formatPackageLicense(
+      identity(
+        assessment({
+          displayValue: "MIT",
+          releaseValue: undefined,
+          kind: "UNKNOWN_ORIGIN",
+          scope: undefined,
+        }),
+      ),
+      { syntax: "cli" },
+    );
+    expect(unknown.text).toContain("Unverified label: MIT (origin unknown)");
+    const legacy = formatPackageLicense(
+      identity({
+        displayValue: "mit",
+        kind: "PUBLISHER_DECLARATION",
+        scope: "RELEASE",
+      }),
+      { syntax: "cli" },
+    );
+    expect(legacy.headline).toBe("License information unavailable");
+    expect(legacy.text).toContain("Unverified label: mit");
+    expect(formatPackageLicense(identity(), { syntax: "mcp" }).headline).toBe(
+      "License information unavailable",
+    );
+  });
+
+  it.each(["cli", "mcp"] as const)(
+    "retains completed files, blockers and exact incomplete-read actions for %s",
+    (syntax) => {
+      const info = assessment({
+        displayValue: undefined,
+        releaseValue: undefined,
+        repositoryEvidence: repository(),
+        limitations: [
+          {
+            code: "NEW_CODE",
+            source: "NEW_SOURCE",
+            message: "The backend has a new scoped explanation.",
+          },
+        ],
+      });
+      const before = JSON.stringify(info);
+      const result = formatPackageLicense(identity(info), {
+        syntax,
+        verbose: true,
+        width: 43,
+      });
+      expect(result.headline).toBe("License not identified");
+      for (const value of [
+        sha,
+        hash,
+        time,
+        "NEW_SOURCE",
+        "new scoped explanation",
+        "scope_blocked",
+        "nested/LICENSE",
+        "symlink",
+        "-COPYING",
+        "analysis_limit",
+      ])
+        expect(result.text.replace(/\s+/g, " ")).toContain(value);
+      expect(result.text).not.toContain("License context (release): mit");
+      expect(result.text).toContain(
+        syntax === "cli"
+          ? `githits read 'github:example/library@${sha}' 'LICENSE:1-4' --literal-path`
+          : `read target="github:example/library@${sha}" path="LICENSE:1-4"`,
+      );
+      expect(result.text).toContain(
+        syntax === "cli"
+          ? `githits read 'github:example/library@${sha}' --selector 'Terms' --lines 3-9 -- '-COPYING'`
+          : `path="-COPYING" selector="Terms" start_line=3 end_line=9`,
+      );
+      expect(result.text.match(/SHA-256:/g)).toHaveLength(1);
+      expect(result.text).not.toContain('path="nested/LICENSE"');
+      expect(result.text).not.toContain("no license exists");
+      expect(JSON.stringify(info)).toBe(before);
+    },
+  );
+
+  it("distinguishes unrecorded selection and supported no-candidate outcomes", () => {
+    const repo = { ...repository(), files: [], fileSelection: null };
+    expect(
+      formatPackageLicense(identity(assessment({ repositoryEvidence: repo })), {
+        syntax: "cli",
+        verbose: true,
+      }).text,
+    ).toContain("File selection: unrecorded");
+    const selected = {
+      ...repo,
+      fileSelection: {
+        status: "no_candidates",
+        blockers: [],
+        incompleteReads: [],
+      },
+    };
+    const text = formatPackageLicense(
+      identity(assessment({ repositoryEvidence: selected })),
+      { syntax: "cli", verbose: true },
+    ).text;
+    expect(text).toContain("no_candidates");
+    expect(text).not.toContain("no license file exists");
+    const unknownFile = repository();
+    unknownFile.files[0]!.license = null;
+    unknownFile.fileSelection = {
+      status: "selected",
+      blockers: [],
+      incompleteReads: [],
+    };
+    const unknown = formatPackageLicense(
+      identity(assessment({ repositoryEvidence: unknownFile })),
+      { syntax: "mcp", verbose: true },
+    );
+    expect(unknown.headline).toBe("License not identified");
+    expect(unknown.text).toContain("detection not identified");
+    expect(unknown.text).toContain(hash);
+    expect(unknown.text).toContain(
+      `read target="github:example/library@${sha}"`,
+    );
+  });
+
+  it("groups only empty absent observations with the same attribution and keeps originals complete", () => {
+    const evidence = publisher();
+    const absent = (
+      field: string,
+      scope: string,
+      version: string | null,
+      relationship = "CONTEXT",
+    ) => ({
+      relationship,
+      observation: {
+        source: "pypi_metadata",
+        scope,
+        field,
+        version,
+        statements: [],
+        relation: "SINGLE",
+        status: "ABSENT",
+        mavenLicenses: null,
+      },
+      interpretation: {
+        syntax: "spdx",
+        status: "ABSENT",
+        expression: null,
+        interpretationMethods: [],
+        issues: [],
+      },
+    });
+    evidence.observations = [
+      absent("license_expression", "RELEASE", "1.2.3"),
+      absent("license", "RELEASE", "1.2.3"),
+      absent("classifiers", "RELEASE", "1.2.3"),
+      absent("license", "PACKAGE", null),
+      absent("classifiers", "PACKAGE", null),
+      absent("license", "RELEASE", "1.2.2", "CONTROLLING"),
+      {
+        ...absent("license", "PACKAGE", null),
+        observation: {
+          ...absent("license", "PACKAGE", null).observation,
+          status: "PRESENT",
+          statements: [`α original\nsecond line ${"complete ".repeat(80)}`],
+        },
+      },
+    ];
+    const info = assessment({ publisherEvidence: evidence });
+    const before = JSON.stringify(info);
+    const text = formatPackageLicense(identity(info), {
+      syntax: "cli",
+      verbose: true,
+      width: 44,
+    }).text;
+    expect(text.match(/Absent fields/g)).toHaveLength(3);
+    expect(text.replace(/\s+/g, " ")).toContain(
+      "license_expression, license, classifiers",
+    );
+    expect(text).toContain("1.2.3");
+    expect(text).toContain("1.2.2");
+    expect(text).toContain("CONTROLLING");
+    expect(text).toContain("α original");
+    expect(text).toContain(`second line ${"complete ".repeat(80)}`);
+    expect(JSON.stringify(info)).toBe(before);
+  });
+
+  it("preserves source roles, references and native originals while neutralizing terminal controls", () => {
+    const evidence = publisher();
+    evidence.npmLicensing = {
+      source: "npm_manifest",
+      scope: "RELEASE",
+      captureStatus: "present",
+      manifestPath: "package.json",
+      original: { license: ["mit", null, { custom: "α\nβ" }] },
+      references: [
+        {
+          pointer: "/license/2/url",
+          url: "https://example.test/terms",
+          omissionReason: null,
+          readStatus: "not_read",
+        },
+      ],
+    };
+    evidence.fileReferences = {
+      source: "pypi_metadata",
+      scope: "RELEASE",
+      captureStatus: "present",
+      coverage: "complete",
+      version: "1.2.3",
+      manifestPath: null,
+      metadataUrl: "https://pypi.org/pypi/example/1.2.3/json",
+      references: [
+        {
+          role: "license_file",
+          field: "license_files",
+          readStatus: "missing",
+          value: "LICENSE",
+          valueOmissionReason: null,
+        },
+      ],
+    };
+    const info = assessment({
+      explanation: "Backend \u001b[31mreason\u001b[0m α.",
+      publisherEvidence: evidence,
+      sourceEvidence: {
+        provider: "pkg_go_dev",
+        method: "licensecheck",
+        url: "https://pkg.go.dev/example?licenses=true",
+        checkedAt: time,
+        status: "ambiguous",
+        files: [{ path: "LICENSE", detectedLicenses: ["MIT", "", "MIT"] }],
+      },
+      pubScoreEvidence: {
+        provider: "pub_dev",
+        method: "score_tags",
+        name: "example",
+        url: "https://pub.dev/api/packages/example/score",
+        scope: "PACKAGE",
+        checkedAt: time,
+        status: "classified",
+        tags: ["license:mit"],
+        identifiers: ["MIT"],
+        lastAttemptAt: time,
+        lastAttemptStatus: "unavailable",
+      },
+    });
+    const before = JSON.stringify(info);
+    const text = formatPackageLicense(identity(info), {
+      syntax: "mcp",
+      verbose: true,
+      width: 45,
+    }).text;
+    for (const value of [
+      "Backend reason α.",
+      "Native npm originals",
+      '"custom": "α\\nβ"',
+      "not_read",
+      "missing",
+      "Provider detections",
+      '["MIT","","MIT"]',
+      "Pub package context",
+      "license:mit",
+    ])
+      expect(text).toContain(value);
+    expect(text).not.toContain("\u001b");
+    expect(JSON.stringify(info)).toBe(before);
+  });
+});
+
+it("retains qualified Go source conclusions, manifest locators and inherited Maven originals", () => {
+  const repo = repository();
+  repo.registry = "GO";
+  repo.name = "example.org/module";
+  repo.conclusion = {
+    expression: "MIT AND BSD-3-Clause",
+    method: "whole_module",
+    statementPath: "go.mod",
+    readTarget: repo.files[0]!.readTarget,
+    qualifications: [
+      {
+        kind: "SUBDIRECTORY",
+        expression: "BSD-3-Clause",
+        scopeDescription: "Nested package only\nnot a root grant",
+      },
+    ],
+  };
+  repo.manifests = [
+    {
+      path: "go.mod",
+      nativeName: "go",
+      name: repo.name,
+      version: "v1.2.3",
+      readTarget: repo.files[0]!.readTarget,
+      fileReferences: null,
+      originals: [
+        {
+          field: "license",
+          authoredState: "PRESENT",
+          path: "go.mod",
+          state: "PRESENT",
+          values: ["Opaque original"],
+          readTarget: repo.files[0]!.readTarget,
+          declaringPath: "parent/go.mod",
+          declaringField: "license",
+          declaringReadTarget: repo.files[0]!.readTarget,
+          valueOmissionReason: null,
+          npmLicensing: null,
+        },
+      ],
+    },
+  ];
+  const pub = publisher();
+  pub.observations = [
+    {
+      relationship: "CONTEXT",
+      observation: {
+        source: "maven_pom",
+        scope: "RELEASE",
+        field: "licenses",
+        version: "1.2.3",
+        statements: [],
+        relation: "LIST",
+        status: "PRESENT",
+        mavenLicenses: {
+          complete: false,
+          diagnostics: [
+            { code: "PARENT_UNAVAILABLE", field: "parent", declaringPom: null },
+          ],
+          entries: [
+            {
+              original: {
+                name: `\${license.name}`,
+                url: `\${license.url}`,
+                distribution: "repo",
+                comments: "Original\nUnicode © terms",
+              },
+              resolved: {
+                name: "MIT",
+                url: "https://example.test/terms",
+                distribution: "repo",
+                comments: null,
+              },
+              declaringPom: {
+                groupId: "org.example",
+                artifactId: "parent",
+                version: "1.0",
+                repositoryId: "central",
+                section: "licenses",
+                index: 0,
+              },
+              diagnostics: [
+                { code: "UNRESOLVED", field: "comments", declaringPom: null },
+              ],
+            },
+          ],
+        },
+      },
+      interpretation: {
+        expression: null,
+        status: "UNRECOGNIZED",
+        syntax: "MAVEN",
+        interpretationMethods: [],
+        issues: [{ code: "UNRESOLVED", offset: 0, identifier: null }],
+      },
+    },
+  ];
+  const info = assessment({ repositoryEvidence: repo, publisherEvidence: pub });
+  const before = structuredClone(info);
+  const output = formatPackageLicense(identity(info), {
+    syntax: "cli",
+    verbose: true,
+    width: 60,
+  });
+  expect(output.headline).toBe("License not identified");
+  for (const value of [
+    "Independent source conclusion: MIT AND BSD-3-Clause",
+    "SUBDIRECTORY: BSD-3-Clause",
+    "Nested package only",
+    "Opaque original",
+    "Declaring path: parent/go.mod",
+    "org.example:parent@1.0",
+    "entry 0",
+    `\${license.name}`,
+    `\${license.url}`,
+    "Unicode © terms",
+    "Maven comments: UNRESOLVED",
+    "Maven parent: PARENT_UNAVAILABLE",
+    "at offset 0",
+  ])
+    expect(output.text.replace(/\s+/g, " ")).toContain(value);
+  expect(info).toEqual(before);
+  expect(output.text.match(/Read: /g)).toHaveLength(5);
+  repo.manifests[0]!.originals[0]!.readTarget = {
+    ...repo.manifests[0]!.readTarget,
+    selector: "original",
+  };
+  const distinct = formatPackageLicense(identity(info), {
+    syntax: "cli",
+    verbose: true,
+  });
+  expect(distinct.text).toContain("--selector 'original'");
+  expect(distinct.text.match(/Read: /g)).toHaveLength(6);
+});

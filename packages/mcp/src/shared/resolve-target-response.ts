@@ -487,7 +487,7 @@ export function formatResolveTargetEvidence(
     fields.push(`repo ${compactRepositoryUrl(target.repositoryUrl)}`);
   }
   const license = options.license ? formatLicense(target.license) : undefined;
-  if (license) fields.push(`license ${license}`);
+  if (license) fields.push(`license label ${license}`);
   const docs =
     options.docs && target.kind === "SITE" && !target.docsAvailable
       ? "docs: crawled on demand"
@@ -555,7 +555,7 @@ export function formatResolveTargetEvidenceNotes(
 function formatLicense(value: string | undefined): string | undefined {
   const license = sanitizeTerminalText(value ?? "").trim();
   if (!license) return undefined;
-  return license === "mit" ? "MIT" : license;
+  return license;
 }
 
 function formatDocsAvailability(
