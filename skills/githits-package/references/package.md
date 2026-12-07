@@ -9,7 +9,21 @@ when using this reference.
 
 ## Package Info
 
-`githits pkg info <registry:name>` returns default-release triage: license, description, repository popularity, downloads, selected-release publish age, and separate selected-release affected and package-wide advisory-history scopes. A skipped registry latest is explained; JSON keeps selected `version`/`publishedAt` separate from `latestVersion`/`latestVersionPublishedAt` and `registryLatestDifference`. If no release is selected, `version` is omitted. Use `--verbose` for GitHub language/topics/last-pushed, package-wide advisory history (all versions), published-version count, download freshness, and recent changes. Use `--json` only for code consuming raw fields or required fields absent from text.
+`githits pkg info <registry:name[@version]>` accepts the default release, an
+exact release such as `npm:express@4.21.2`, or a numeric prefix such as
+`npm:express@4`. JSON distinguishes the explicit `requestedVersion`, the
+selected `version` and `publishedAt`, and the observed registry latest
+(`latestVersion`, `latestVersionPublishedAt`, `registryLatestDifference`).
+A successful overview requires a concrete release. If a selector is missing
+from the registry, preserve the `VERSION_NOT_FOUND` error and any suggestions.
+
+The overview combines selected-release evidence with package description,
+current repository popularity and downloads. Use `--verbose` for GitHub
+language/topics/last-pushed, package-wide advisory history, published-version
+count, download freshness, and changelog notes. An explicit selector shows
+the selected release's notes. The default release shows a window through
+that release. Use `--json` only for code consuming raw fields or required
+fields absent from text.
 
 Selected-release security includes repository findings attributed to the package.
 Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated
@@ -63,6 +77,10 @@ Flags: `--severity low|medium|high|critical`, `--scope affected|non_affecting|un
 Direct-only is the default. `--transitive` adds vulnerability evidence for versions in the resolved dependency graph, at additional graph-analysis cost; it does not inspect a local application lockfile. `--severity` and `--scope` apply to root and dependency rows. `--include-withdrawn` affects direct rows only; transitive withdrawn advisories remain excluded. Use `--scope all` for affected, historical and unknown advisories, `--scope non_affecting` for historical rows, or `--scope unknown` for advisories that could not be evaluated, with readable reasons. Reports show unknown counts; treat an unknown assessment as unresolved, not as affected or safe, and verify it before concluding.
 
 CLI text shows every selected direct and transitive advisory row. `--verbose` adds aliases, dates, malicious-advisory markers, and complete range/fix evidence; `--json` retains structured advisory-wide affected ranges and fixed versions. Compact MCP text remains capped; use `verbose:true` for all selected rows.
+
+When available, text links displayed findings to original advisory
+publications and lists each URL once. JSON retains the source associations
+under `advisoryPublications` on each row.
 
 Repository findings attributed to the package join its advisory list and counts.
 Use `--verbose` or `--json` for per-finding provenance. Related matches have
@@ -133,6 +151,9 @@ Generated statements are not publisher-written notes. They follow original notes
 Batch form: `githits pkg upgrade-review --package <registry:name@current>..<target> --package <registry:name@current>..<target>`.
 
 Evidence includes current and target direct vulnerabilities, changelog range evidence, target deprecation metadata, peer dependency changes, dependency changes, and transitive security by default. Dependency-issue diffs are opt-in with `--dependency-issues`.
+
+Detailed reviews link displayed findings to original advisory publications
+when available. JSON retains `advisoryPublications` on the finding rows.
 
 Available migration-guide links appear in detailed reports and compact batch
 rows. JSON preserves their URLs and labels in `migrationGuides`. Guide contents
