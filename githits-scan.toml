@@ -1,0 +1,14 @@
+# githits-scan configuration. Paths are relative to the repository root.
+# Refresh with `githits-scan detect --save` after adding or removing
+# a lockfile; `githits-scan detect` (local, no upload) fails on drift.
+# Text bun.lock is supported. Workspace members (packages/*) are picked up
+# automatically from the root package.json workspaces.
+
+version = 1
+
+[lockfiles]
+include = [
+    "bun.lock",
+]
+exclude = []
+manifests = []
