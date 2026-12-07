@@ -71,6 +71,9 @@ release impact:
   dependency changes.
 - Bump `@githits/mcp` only for its public API, tool behavior, MCP guidance,
   schemas, MCP auth/error behavior, or remote-server-facing public types.
+- Changes to `skills/githits-mcp/SKILL.md`, including frontmatter, change both
+  the packaged CLI skill and the served `@githits/mcp` asset. Record release
+  impact for both packages.
 - A shared implementation change can require both bumps when it changes both
   shipped artifacts. CLI-only use of shared code does not by itself require an
   MCP bump.
