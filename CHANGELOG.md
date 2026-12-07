@@ -11,7 +11,6 @@ are historical records and change only to correct blatant factual errors.
 
 - **Version-aware package overview** - `githits pkg info` accepts an exact release or numeric prefix. It reports selected-release facts, the observed registry latest, and package-wide advisory history separately. Custom backends must provide the version-aware `packageInfo` schema.
 - **Skills over MCP** - Compatible local MCP clients can discover and load the bundled `githits-mcp` skill over MCP protocol `2026-07-28`.
-- **Repository dependency scanning** - The repository includes a GitHits Scan configuration for local checks of the Bun lockfile.
 
 ### Fixed
 
