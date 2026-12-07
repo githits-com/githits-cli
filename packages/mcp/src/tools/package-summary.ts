@@ -45,7 +45,7 @@ const schema: ZodRawShape = {
     .array(z.string())
     .optional()
     .describe(
-      `Batch of 1–${PACKAGE_SUMMARY_MAX_TARGETS} registry:name[@version] strings. Returns input order, including duplicates. Pass either target or targets.`,
+      `Batch of 1 to ${PACKAGE_SUMMARY_MAX_TARGETS} registry:name[@version] strings. Returns input order, including duplicates. Pass either target or targets.`,
     ),
   verbose: z
     .boolean()

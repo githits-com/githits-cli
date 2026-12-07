@@ -71,6 +71,7 @@ jobs:
           started=$SECONDS
           bun run smoke:cli:built
           bun run smoke:mcp:built
+          bun run smoke:pkg-info-batch --cli-entry dist/cli.js
           elapsed=$((SECONDS - started))
           echo "Combined built smoke: ${elapsed}s"
           test "$elapsed" -le 120

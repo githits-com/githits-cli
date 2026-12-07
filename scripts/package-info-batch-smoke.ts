@@ -80,6 +80,13 @@ const server = Bun.serve({
           extensions: { code: "NOT_FOUND" },
         });
       }
+      if (target.name === "throttled-fixture") {
+        errors.push({
+          path: [...path, "security"],
+          message: "Fixture private assessment detail",
+          extensions: { code: "RATE_LIMITED", retryable: true, retryAfter: 3 },
+        });
+      }
       return { info: fixtureInfo(target, includeVerboseFields) };
     });
     return Response.json({ data: { packageInfoBatch: data }, errors });
@@ -91,6 +98,7 @@ function fixtureInfo(target: Target, detailed: boolean): object {
     target.version === "2.32" ? "2.32.5" : (target.version ?? "5.2.1");
   return {
     package: { name: target.name, registry: target.registry },
+    ...(target.name === "throttled-fixture" ? { security: null } : {}),
     selectedVersion: {
       requestedVersion: target.version ?? null,
       resolvedVersion,
@@ -268,6 +276,21 @@ try {
     JSON.parse(optionalCli.stdout).results[0].fieldErrors[0].code,
     "NOT_FOUND",
   );
+
+  const throttled = "npm:throttled-fixture";
+  const throttledCli = await oneRequest(true, () =>
+    cli([...asOptions([throttled]), "--json"], 1),
+  );
+  const throttledMcp = await oneRequest(true, () =>
+    mcp({ targets: [throttled], format: "json" }),
+  );
+  assert.deepEqual(JSON.parse(throttledCli.stdout), JSON.parse(throttledMcp));
+  const throttledItem = JSON.parse(throttledMcp).results[0];
+  assert.equal(throttledItem.info.version, "5.2.1");
+  assert.equal(throttledItem.info.securityError.code, "RATE_LIMITED");
+  assert.equal(throttledItem.info.securityError.retryAfterSeconds, 3);
+  assert.equal(throttledItem.fieldErrors, undefined);
+  assert.doesNotMatch(throttledMcp, /Fixture private/);
 
   const full = Array.from({ length: 30 }, () => single);
   const maxCli = await oneRequest(true, () =>

@@ -67,7 +67,7 @@ if a custom host supplies only the old interface. No open product decisions.
    example.
 3. Verify with focused input, transport, error-mapping, formatter and adapter
    tests. Exercise built Node CLI and MCP using an isolated loopback GraphQL
-   fixture exposed as `smoke:pkg-info-batch` to assert the old output, one request, order, duplicates, 30 and 31
+   fixture exposed as `smoke:pkg-info-batch` and run in built-smoke CI to assert the old output, one request, order, duplicates, 30 and 31
    positions, mixed and all-failed status, and optional-error retention. Run the
    normal CLI/MCP smoke scripts and a targeted package-info descriptor eval on
    dev using the existing authenticated helper. Update CLI/MCP contract docs
