@@ -682,6 +682,50 @@ describe("upgrade statement projections", () => {
     });
 });
 
+describe("upgrade advisory publications", () => {
+  it.each(["text", "json", "triage"] as const)(
+    "selects publication pointers only for rows consumed by %s",
+    (changelogView) => {
+      const query = packageUpgradeReviewQuery({
+        packages: [identity],
+        includeTransitiveSecurity: true,
+        includeDependencyIssues: false,
+        changelogLimit: 20,
+        changelogView,
+      });
+      const fields =
+        "advisoryPublications { advisoryId originalId sourcePublisher url }";
+      const directFragment = query
+        .split("fragment PackageUpgradeAdvisoryFields")[1]
+        ?.split("fragment PackageUpgradeTransitivePackagePageFields")[0];
+      expect(directFragment?.includes(fields)).toBe(changelogView === "json");
+      for (const name of [
+        "added",
+        "removed",
+        "notAddressed",
+        "fixed",
+        "introduced",
+        "unchanged",
+      ]) {
+        const row = query
+          .split(`        ${name} {\n`)[1]
+          ?.split("\n        }")[0];
+        expect(row?.includes(fields)).toBe(
+          changelogView === "text" &&
+            ["added", "removed", "notAddressed"].includes(name),
+        );
+      }
+      expect(
+        query
+          .split("fragment PackageUpgradeTransitivePackagePageFields")[1]
+          ?.includes(fields),
+      ).toBe(changelogView !== "triage");
+      expect(query).not.toContain("sourceDetails");
+      expect(query).not.toContain("occurrenceSamples");
+    },
+  );
+});
+
 describe("upgrade migration guides", () => {
   for (const changelogView of ["text", "json", "triage"] as const) {
     for (const migrationGuides of [

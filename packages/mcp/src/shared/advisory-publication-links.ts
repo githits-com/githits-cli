@@ -1,0 +1,61 @@
+import type { AdvisoryPublication } from "@githits/core-internal";
+import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
+
+/** Collects references from rendered findings so each publication URL is printed once. */
+export class AdvisoryPublicationLinks {
+  private readonly links = new Map<
+    string,
+    { number: number; originals: Set<string> }
+  >();
+
+  references(
+    advisoryId: string | undefined,
+    publications: readonly AdvisoryPublication[] | undefined,
+  ): string {
+    const numbers = new Set<number>();
+    for (const publication of publications ?? []) {
+      if (
+        publication.advisoryId !== advisoryId ||
+        !isPublicationUrl(publication.url)
+      )
+        continue;
+      const { originalId, sourcePublisher, url } = publication;
+      let link = this.links.get(url);
+      if (!link) {
+        link = { number: this.links.size + 1, originals: new Set() };
+        this.links.set(url, link);
+      }
+      link.originals.add(
+        sanitizeTerminalText(`${originalId} (${sourcePublisher})`),
+      );
+      numbers.add(link.number);
+    }
+    return numbers.size ? ` [${[...numbers].join(",")}]` : "";
+  }
+
+  format(width: number): string[] {
+    if (!this.links.size) return [];
+    return [
+      "Advisory sources",
+      ...[...this.links].flatMap(([url, { number, originals }]) =>
+        wrapTerminalProse(
+          `  [${number}] ${[...originals].join(", ")} - ${url}`,
+          width,
+          "      ",
+        ),
+      ),
+    ];
+  }
+}
+
+function isPublicationUrl(value: string): boolean {
+  if (
+    !/^https?:\/\//i.test(value) ||
+    /\s/.test(value) ||
+    sanitizeTerminalText(value) !== value ||
+    !URL.canParse(value)
+  )
+    return false;
+  const url = new URL(value);
+  return !url.username && !url.password;
+}
