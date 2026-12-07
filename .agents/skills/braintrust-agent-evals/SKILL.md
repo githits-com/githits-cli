@@ -217,7 +217,8 @@ requests that export.
 ## Matched local Claude CLI skills runs
 
 Use the [local Claude procedure](../../../eval/agentic/README.md#compare-local-claude-cli-skills-runs)
-with both targets at clean immutable commits. Use the same first-party
+with both targets at clean immutable commits. Use the same clean harness
+commit, first-party
 Anthropic Claude Code settings, reporting contract, and prompts for both.
 Validate each run with `bun run agent:e2e:braintrust --run <run-dir>` and
 `--validate-only`, using `--as-baseline` for the base or

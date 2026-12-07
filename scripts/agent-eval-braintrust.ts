@@ -423,7 +423,7 @@ export interface BraintrustSdk {
 }
 
 const BRAINTRUST_EXPORTER_SCHEMA_VERSION = 3;
-const BRAINTRUST_EXPORTER_VERSION = "3";
+const CLAUDE_BRAINTRUST_EXPORTER_SCHEMA_VERSION = 4;
 
 interface LoadedBraintrustSuite {
   input: BraintrustSuiteInput;
@@ -1346,6 +1346,7 @@ function buildClaudeComparison(
         requestedModel: metadata.requestedModel,
         surface: metadata.surface,
         server: metadata.server,
+        measurementSha: metadata.measurementGit.sha,
         reportSchemaVersion: metadata.reportSchemaVersion,
         metricsSchemaVersion: metadata.metricsSchemaVersion,
         reportingContractSha256: metadata.reportingContractSha256,
@@ -1430,6 +1431,9 @@ export function buildBraintrustExperimentInit(
         claudeBaseline,
       )
     : undefined;
+  const exporterSchemaVersion = claudeComparison
+    ? CLAUDE_BRAINTRUST_EXPORTER_SCHEMA_VERSION
+    : BRAINTRUST_EXPORTER_SCHEMA_VERSION;
   const experimentMetadata: BraintrustExperimentMetadata = {
     model: metadata.requestedModel,
     reasoningEffort: metadata.reasoningEffort,
@@ -1458,10 +1462,8 @@ export function buildBraintrustExperimentInit(
       : {}),
     reportSchemaVersion: metadata.reportSchemaVersion,
     metricsSchemaVersion: metadata.metricsSchemaVersion,
-    exporterSchemaVersion: claudeComparison
-      ? 4
-      : BRAINTRUST_EXPORTER_SCHEMA_VERSION,
-    exporterVersion: claudeComparison ? "4" : BRAINTRUST_EXPORTER_VERSION,
+    exporterSchemaVersion,
+    exporterVersion: String(exporterSchemaVersion),
     ...(claudeComparison
       ? { agent: metadata.agent, surface: metadata.surface, claudeComparison }
       : {}),

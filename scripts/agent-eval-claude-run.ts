@@ -40,7 +40,7 @@ const claudeRunSchema = z.object({
   git: gitIdentity.extend({ dirty: z.literal(false) }),
   claudeSkills: z.object({
     provider: z.literal("anthropic"),
-    measurementGit: gitIdentity,
+    measurementGit: gitIdentity.extend({ dirty: z.literal(false) }),
     reportingContractSha256: sha256,
     resultSchemaSha256: sha256,
   }),

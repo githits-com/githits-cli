@@ -421,7 +421,7 @@ both workloads and the reporting contract. Each `--target-root` supplies the
 CLI and installed skills from its target commit.
 
 `--run <run-directory>` loads the contained run, metrics, and report evidence
-for one local Claude skills run from a clean target commit. One workload is one
+for one local Claude skills run from clean harness and target commits. One workload is one
 eval root. CLI skills rows have a null MCP scenario. Their stable input contains
 the workload ID, measurement-relative path when available, exact persisted
 prompt, and prompt SHA-256. Missing or escaping prompt evidence, mismatched
@@ -444,7 +444,7 @@ Use the ordered `toolObservations` and `raw_tool_events` to inspect activity.
 `--as-baseline` marks a local Claude experiment as a comparison baseline.
 `--base-experiment <name>` resolves an explicit baseline within the project.
 The comparison hash covers provider, Claude CLI version, requested model,
-per-workload observed model (including absence), invocation settings, report
+per-workload observed model (including absence), harness commit, invocation settings, report
 and schema identity, and the complete stable prompt set. The actual stored
 baseline eval inputs must also match before a candidate can initialize. The
 candidate links the experiment ID, records its name and target SHA, and verifies

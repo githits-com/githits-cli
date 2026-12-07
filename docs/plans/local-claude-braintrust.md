@@ -26,8 +26,8 @@ normalized CLI observations cannot currently establish.
 - A Claude run is explicitly designated a baseline or linked to an explicit
   Claude baseline name. The exporter owns compatibility because it has both
   normalized input and experiment metadata. Compare exact prompt/workload
-  identities, provider, Claude CLI version, requested and observed models, surface and
-  invocation settings, report contract, and schema versions. Resolve the name to
+  identities, provider, Claude CLI version, requested and observed models, surface,
+  clean harness commit, invocation settings, report contract, and schema versions. Resolve the name to
   the experiment ID and verify the stored eval inputs before initializing a
   candidate. Verify the actual linked base after publishing. Persist the base experiment ID, name and target SHA.
 - Verify rejection of malformed evidence and incompatible baselines before

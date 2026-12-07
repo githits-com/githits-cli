@@ -702,7 +702,7 @@ failure while preserving the earlier evidence.
 
 ### Compare local Claude CLI skills runs
 
-Run both targets from the same harness checkout with identical prompts and
+Run both targets from the same clean harness commit with identical prompts and
 Claude settings. Use clean target checkouts at full commits and the documented
 Claude and GitHits authentication. For example, in Bash or Zsh:
 

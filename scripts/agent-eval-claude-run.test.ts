@@ -38,6 +38,8 @@ interface RunFixtureOptions {
   timeoutSeconds?: number;
   terminal?: boolean;
   dirty?: boolean;
+  measurementSha?: string;
+  measurementDirty?: boolean;
   dryRun?: boolean;
 }
 
@@ -167,7 +169,11 @@ function claudeRun(options: RunFixtureOptions = {}): string {
     workloadConcurrency: 1,
     claudeSkills: {
       provider: options.provider ?? "anthropic",
-      measurementGit: { sha: "c".repeat(40), branch: "harness", dirty: false },
+      measurementGit: {
+        sha: options.measurementSha ?? "c".repeat(40),
+        branch: "harness",
+        dirty: options.measurementDirty ?? false,
+      },
       reportingContractSha256: "d".repeat(64),
       resultSchemaSha256: "e".repeat(64),
     },
@@ -253,6 +259,7 @@ describe("local Claude Braintrust export", () => {
     for (const options of [
       { dryRun: true },
       { dirty: true },
+      { measurementDirty: true },
       { provider: "other" },
     ]) {
       expect(() => preflightAndMapClaudeRun(claudeRun(options))).toThrow(
@@ -344,6 +351,7 @@ describe("local Claude Braintrust export", () => {
       { prompt: "A different prompt." },
       { effectiveModel: "another-model" },
       { timeoutSeconds: 30 },
+      { measurementSha: "f".repeat(40) },
     ]) {
       await expect(
         runBraintrustCli(
