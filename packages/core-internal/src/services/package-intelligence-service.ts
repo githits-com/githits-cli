@@ -80,14 +80,42 @@ import {
   type VersionRefRecovery,
 } from "./version-ref-recovery.js";
 
-export interface PackageSummaryParams {
+export interface PackageSummaryTarget {
   registry: PkgseerRegistry;
   packageName: string;
   /** Exact published version or numeric prefix. Omission uses registry read policy. */
   version?: string;
+}
+
+export interface PackageSummaryParams extends PackageSummaryTarget {
   /** Include verbose/json-only fields such as recent advisories and changes. */
   includeVerboseFields?: boolean;
 }
+
+export const PACKAGE_SUMMARY_MAX_TARGETS = 30;
+
+export interface PackageSummaryBatchParams {
+  targets: readonly PackageSummaryTarget[];
+  includeVerboseFields?: boolean;
+}
+
+export interface PackageSummaryBatchFieldError extends PkgseerErrorDetails {
+  /** GraphQL field path relative to the successful item's info. */
+  path: (string | number)[];
+  code:
+    | "NOT_FOUND"
+    | "RATE_LIMITED"
+    | "TIMEOUT"
+    | "UPSTREAM_ERROR"
+    | "INTERNAL_ERROR"
+    | "BACKEND_ERROR";
+  retryable: boolean;
+}
+
+/** A summary or a classified failure at the corresponding request position. */
+export type PackageSummaryBatchItem =
+  | { info: PackageSummary; fieldErrors?: PackageSummaryBatchFieldError[] }
+  | { error: Error };
 
 /** Logical artifact repository that supplied validated release metadata. */
 export interface RegistryRepository {
@@ -1061,6 +1089,11 @@ export interface PackageIntelligenceService {
     params: PackageSummaryParams,
     options?: ServiceRequestOptions,
   ): Promise<PackageSummary>;
+  /** Optional for existing MCP hosts that inject a single-target service. */
+  packageSummaryBatch?(
+    params: PackageSummaryBatchParams,
+    options?: ServiceRequestOptions,
+  ): Promise<PackageSummaryBatchItem[]>;
   packageVulnerabilities(
     params: PackageVulnerabilitiesParams,
     options?: ServiceRequestOptions,
@@ -1407,6 +1440,133 @@ query PackageInfoOverview(
   }
 }`;
 }
+
+const packageInfoBatchGraphQLResponseSchema = z.object({
+  data: z
+    .object({
+      packageInfoBatch: z
+        .array(z.object({ info: packageInfoOverviewSchema.nullable() }))
+        .nullable()
+        .optional(),
+    })
+    .nullable()
+    .optional(),
+  errors: z.array(graphQLErrorSchema).optional(),
+});
+
+// Keep the qualified backend projection within the 30-target complexity limit.
+const PACKAGE_INFO_BATCH_QUERY = `
+query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!) {
+  packageInfoBatch(targets: $targets) {
+    info {
+      package {
+        name
+        registry
+        description
+        homepage
+        repositoryUrl
+        latestVersion @include(if: $includeVerboseFields)
+        latestVersionPublishedAt @include(if: $includeVerboseFields)
+        versionCount @include(if: $includeVerboseFields)
+        downloadsLastMonth
+        downloadsTotal
+        downloadsRefreshedAt @include(if: $includeVerboseFields)
+        githubRepository {
+          stargazersCount
+          forksCount
+          openIssuesCount
+          archived
+          language @include(if: $includeVerboseFields)
+          topics @include(if: $includeVerboseFields)
+          pushedAt @include(if: $includeVerboseFields)
+        }
+      }
+      selectedVersion {
+        requestedVersion
+        resolvedVersion
+        isLatest
+        publishedAt
+        registryLatestDifference {
+          version
+          reason
+        }
+        licenseInfo {
+          displayValue
+          releaseValue @include(if: $includeVerboseFields)
+          kind @include(if: $includeVerboseFields)
+          scope @include(if: $includeVerboseFields)
+          status @include(if: $includeVerboseFields)
+        }
+        lifecycle {
+          findings {
+            kind
+            scope
+            source
+            sourceVersion
+            observedAt
+            reason
+            reasonCodes
+            replacement
+          }
+          retainedWarnings {
+            classification
+            reason
+          }
+          contentSafety {
+            filtered
+          }
+        }
+        registryRepository {
+          id
+          name
+          url
+        }
+      }
+      security {
+        selectedVersionAffected
+        assessmentStatus
+        assessmentComplete
+        assessmentReasons
+        affectedVulnerabilityCount
+        unknownVulnerabilityCount
+      }
+      advisoryHistory: nativeAdvisoryHistory {
+        total
+        recent @include(if: $includeVerboseFields) {
+          osvId
+          summary
+          severityScore
+          publishedAt
+        }
+      }
+    }
+    ... on PackageInfoDefaultItem {
+      info {
+        selectedVersion {
+          recentChangelogs(limit: 3) @include(if: $includeVerboseFields) {
+            version
+            publishedAt
+            body
+          }
+        }
+      }
+    }
+    ... on PackageInfoExplicitItem {
+      info {
+        selectedVersion {
+          changelog @include(if: $includeVerboseFields) {
+            hasChangelog
+            entry {
+              publishedAt
+              body
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`;
 
 // --------------------------------------------------------------------
 // Zod schema + query for packageVulnerabilities
@@ -3268,59 +3428,93 @@ export class PackageIntelligenceServiceImpl
     params: PackageSummaryParams,
     options?: ServiceRequestOptions,
   ): Promise<PackageSummary> {
-    const signal = options?.signal;
-    return withServiceDiagnostics(
-      this.runtime.diagnostics,
+    return this.requestPackageOverview(
       "pkg-intel.summary.request",
-      () =>
-        executeWithTokenRefresh({
-          getToken: () => this.tokenProvider.getToken(),
-          forceRefresh: () => this.tokenProvider.forceRefresh(),
-          shouldRefresh: isTokenRefreshableError,
-          signal,
-          executeWithToken: (token) =>
-            this.executePackageSummary(token, params, signal),
-        }),
+      packageInfoOverviewQuery(params.version !== undefined),
+      {
+        registry: params.registry,
+        name: params.packageName,
+        version: params.version,
+        includeVerboseFields: params.includeVerboseFields !== false,
+      },
+      options?.signal,
+      (body) => this.decodePackageSummary(body, params.version !== undefined),
     );
   }
 
-  private async executePackageSummary(
-    token: string,
-    params: PackageSummaryParams,
-    signal: AbortSignal | undefined,
-  ): Promise<PackageSummary> {
-    let response: PkgseerGraphqlResponse;
-    try {
-      response = await postPkgseerGraphql({
-        endpointUrl: this.endpointUrl,
-        token,
-        query: packageInfoOverviewQuery(params.version !== undefined),
-        variables: {
-          registry: params.registry,
-          name: params.packageName,
-          version: params.version,
-          includeVerboseFields: params.includeVerboseFields !== false,
-        },
-        signal,
-        fetchFn: this.fetchFn,
-        clientHeaders: this.runtime.clientHeaders,
-        userAgent: this.runtime.userAgent,
-        diagnostics: this.runtime.diagnostics,
-      });
-    } catch (cause) {
-      if (cause instanceof PkgseerTransportError) {
-        throw this.createTransportError(cause);
-      }
-      throw cause;
-    }
-
-    if (response.status < 200 || response.status >= 300) {
-      throw this.createHttpError(response);
-    }
-
-    const parsed = packageInfoOverviewGraphQLResponseSchema.safeParse(
-      response.parsedBody,
+  /** Fetch all requested positions under the backend's shared admission budget. */
+  async packageSummaryBatch(
+    params: PackageSummaryBatchParams,
+    options?: ServiceRequestOptions,
+  ): Promise<PackageSummaryBatchItem[]> {
+    const count = params.targets.length;
+    if (count < 1 || count > PACKAGE_SUMMARY_MAX_TARGETS)
+      throw new PackageIntelligenceValidationError(
+        `Package info batches accept 1 to ${PACKAGE_SUMMARY_MAX_TARGETS} targets.`,
+      );
+    return this.requestPackageOverview(
+      "pkg-intel.summary-batch.request",
+      PACKAGE_INFO_BATCH_QUERY,
+      {
+        targets: params.targets.map(({ registry, packageName, version }) => ({
+          registry,
+          name: packageName,
+          version,
+        })),
+        includeVerboseFields: params.includeVerboseFields !== false,
+      },
+      options?.signal,
+      (body) => this.decodePackageSummaryBatch(body, params.targets),
     );
+  }
+
+  private async requestPackageOverview<T>(
+    operation: string,
+    query: string,
+    variables: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+    decode: (body: unknown) => T,
+  ): Promise<T> {
+    return withServiceDiagnostics(this.runtime.diagnostics, operation, () =>
+      executeWithTokenRefresh({
+        getToken: () => this.tokenProvider.getToken(),
+        forceRefresh: () => this.tokenProvider.forceRefresh(),
+        shouldRefresh: isTokenRefreshableError,
+        signal,
+        executeWithToken: async (token) => {
+          let response: PkgseerGraphqlResponse;
+          try {
+            response = await postPkgseerGraphql({
+              endpointUrl: this.endpointUrl,
+              token,
+              query,
+              variables,
+              signal,
+              fetchFn: this.fetchFn,
+              clientHeaders: this.runtime.clientHeaders,
+              userAgent: this.runtime.userAgent,
+              diagnostics: this.runtime.diagnostics,
+            });
+          } catch (cause) {
+            if (cause instanceof PkgseerTransportError) {
+              throw this.createTransportError(cause);
+            }
+            throw cause;
+          }
+          if (response.status < 200 || response.status >= 300) {
+            throw this.createHttpError(response);
+          }
+          return decode(response.parsedBody);
+        },
+      }),
+    );
+  }
+
+  private decodePackageSummary(
+    body: unknown,
+    explicit: boolean,
+  ): PackageSummary {
+    const parsed = packageInfoOverviewGraphQLResponseSchema.safeParse(body);
     if (!parsed.success) {
       throw new MalformedPackageIntelligenceResponseError(
         "Malformed response from the package-intelligence service.",
@@ -3336,6 +3530,77 @@ export class PackageIntelligenceServiceImpl
       );
     }
 
+    return this.normalizePackageSummary(data, errors, explicit);
+  }
+
+  private decodePackageSummaryBatch(
+    body: unknown,
+    targets: readonly PackageSummaryTarget[],
+  ): PackageSummaryBatchItem[] {
+    const parsed = packageInfoBatchGraphQLResponseSchema.safeParse(body);
+    if (!parsed.success) throw malformedPackageOverviewBatch();
+    const data = parsed.data.data?.packageInfoBatch;
+    const errors = parsed.data.errors ?? [];
+    if (!data && errors.length) throw this.createGraphQLError(errors);
+    if (!data || data.length !== targets.length)
+      throw malformedPackageOverviewBatch();
+
+    const itemErrors = data.map(
+      (): PackageIntelligenceGraphQLResponseError[] => [],
+    );
+    const globalErrors: PackageIntelligenceGraphQLResponseError[] = [];
+    for (const error of errors) {
+      const [root, index, field] = error.path ?? [];
+      const bucket =
+        root === "packageInfoBatch" &&
+        typeof index === "number" &&
+        field === "info"
+          ? itemErrors[index]
+          : undefined;
+      (bucket ?? globalErrors).push(error);
+    }
+    if (globalErrors.length) throw this.createGraphQLError(globalErrors);
+
+    return data.map(({ info }, index) => {
+      const errors = itemErrors[index] ?? [];
+      for (const error of errors) {
+        const mapped = this.createGraphQLError([error]);
+        // Bad selectors are reported at the rejected position; admission is global.
+        if (isOverviewAdmissionError(mapped)) throw mapped;
+      }
+      if (!info || errors.some(({ path }) => path?.length === 3)) {
+        return {
+          error: errors.length
+            ? this.createGraphQLError(errors)
+            : malformedPackageOverviewBatch(),
+        };
+      }
+      const overviewErrors: PackageIntelligenceGraphQLResponseError[] = [];
+      const fieldErrors: PackageSummaryBatchFieldError[] = [];
+      for (const error of errors) {
+        const path = error.path?.slice(3) ?? [];
+        const overviewError = { ...error, path: ["packageInfo", ...path] };
+        const facet = overviewOptionalFacet(info, overviewError);
+        if (facet && isGraphQLRateLimit(error))
+          overviewErrors.push(overviewError);
+        else fieldErrors.push(summaryBatchFieldError(error, path));
+      }
+      return {
+        info: this.normalizePackageSummary(
+          info,
+          overviewErrors,
+          targets[index]?.version !== undefined,
+        ),
+        ...(fieldErrors.length ? { fieldErrors } : {}),
+      };
+    });
+  }
+
+  private normalizePackageSummary(
+    data: z.infer<typeof packageInfoOverviewSchema>,
+    errors: PackageIntelligenceGraphQLResponseError[],
+    explicit: boolean,
+  ): PackageSummary {
     const optionalErrors: Record<
       OverviewOptionalFacet,
       PackageIntelligenceGraphQLResponseError[]
@@ -3358,11 +3623,8 @@ export class PackageIntelligenceServiceImpl
       // Optional metadata must never mask an admission or client protocol error.
       const mapped = this.createGraphQLError([error]);
       if (
-        mapped instanceof AuthenticationError ||
-        mapped instanceof PackageIntelligenceAccessError ||
-        mapped instanceof PackageIntelligenceFeatureFlagRequiredError ||
-        mapped instanceof PackageIntelligenceValidationError ||
-        mapped instanceof ClientUpdateRequiredError
+        isOverviewAdmissionError(mapped) ||
+        mapped instanceof PackageIntelligenceValidationError
       )
         throw mapped;
       optionalErrors[facet].push(error);
@@ -3403,7 +3665,7 @@ export class PackageIntelligenceServiceImpl
     );
     const changelogError = summaryMetadataRateLimit(
       [...optionalErrors.changelog, ...optionalErrors.recentChangelogs],
-      `${params.version === undefined ? "Recent changelogs" : "Selected-release changelog"} temporarily unavailable (RATE_LIMITED).`,
+      `${explicit ? "Selected-release changelog" : "Recent changelogs"} temporarily unavailable (RATE_LIMITED).`,
     );
     return {
       package: {
@@ -5208,6 +5470,51 @@ function isGraphQLRateLimit(
   error: PackageIntelligenceGraphQLResponseError,
 ): boolean {
   return error.extensions?.code === "RATE_LIMITED";
+}
+
+function isOverviewAdmissionError(error: Error): boolean {
+  return (
+    error instanceof AuthenticationError ||
+    error instanceof PackageIntelligenceAccessError ||
+    error instanceof PackageIntelligenceFeatureFlagRequiredError ||
+    error instanceof ClientUpdateRequiredError
+  );
+}
+
+function malformedPackageOverviewBatch(): MalformedPackageIntelligenceResponseError {
+  return new MalformedPackageIntelligenceResponseError(
+    "Malformed batch response from the package-intelligence service.",
+  );
+}
+
+/** Nullable field errors can contain private provider prose. Keep only public facts. */
+function summaryBatchFieldError(
+  error: PackageIntelligenceGraphQLResponseError,
+  path: (number | string)[],
+): PackageSummaryBatchFieldError {
+  const code = error.extensions?.code;
+  return {
+    path: path.map((part) =>
+      typeof part === "string" && !/^[_A-Za-z][_0-9A-Za-z]*$/.test(part)
+        ? "unknownField"
+        : part,
+    ),
+    code:
+      code === "NOT_FOUND" ||
+      code === "RATE_LIMITED" ||
+      code === "TIMEOUT" ||
+      code === "UPSTREAM_ERROR" ||
+      code === "INTERNAL_ERROR"
+        ? code
+        : "BACKEND_ERROR",
+    retryable:
+      typeof error.extensions?.retryable === "boolean"
+        ? error.extensions.retryable
+        : code === "RATE_LIMITED" || code === "TIMEOUT",
+    ...(code === "RATE_LIMITED"
+      ? parsePkgseerErrorDetails(error.extensions)
+      : {}),
+  };
 }
 
 /** Reuse the nullable-source error shape without exposing backend messages. */

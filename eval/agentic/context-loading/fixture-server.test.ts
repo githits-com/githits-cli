@@ -68,7 +68,7 @@ describe("context fixture MCP contract", () => {
       });
       expect(oldOnlyInfo.isError).toBe(true);
       expect(JSON.stringify(oldOnlyInfo.content)).toContain(
-        "Invalid arguments",
+        "CONTEXT_FIXTURE_UNSUPPORTED",
       );
       expect(JSON.stringify(oldOnlyInfo.content)).not.toContain(
         "fixed context-loading fixture",

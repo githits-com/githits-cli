@@ -442,7 +442,8 @@ published version or a numeric prefix to one release. The shared parser and
 request builder normalize the target before the request. An absent version
 uses registry read policy. Typed `VERSION_NOT_FOUND` preserves the requested
 version, observed registry latest and available registry releases when supplied.
-Missing or non-string MCP targets fail SDK validation.
+The SDK rejects non-string MCP targets. The handler requires a `target` or a
+nonempty `targets` array.
 
 One strict GraphQL `packageInfo` request provides package and release facts.
 A successful response contains a concrete `selectedVersion` for both an
@@ -494,6 +495,12 @@ the client retains the typed error classification.
 error classifier with `githits pkg info`. Qualify the required `packageInfo`
 history and changelog fields in the target environment before release or hosted
 adoption.
+
+**Package overview batches.** `pkg_info` accepts `targets` with 1–30 package
+specs, each using its own default, exact release or numeric prefix. Use
+`target` for a single overview. Results follow the input order, including
+repeated packages. JSON batch results preserve selected releases and show
+per-target lookup errors, version suggestions and nullable evidence failures.
 
 ### `pkg_vulns` response shape
 

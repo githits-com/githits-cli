@@ -15,7 +15,7 @@
  * `{ params }` — no `defaulted` array.
  */
 
-import type { PackageSummaryParams } from "@githits/core-internal";
+import type { PackageSummaryTarget } from "@githits/core-internal";
 import {
   PKGSEER_REGISTRY_LIST,
   parsePkgseerRegistryArg,
@@ -23,6 +23,7 @@ import {
 } from "@githits/core-internal";
 import {
   InvalidPackageSpecError,
+  parsePackageSpec,
   UnsupportedRegistryError,
 } from "./package-spec.js";
 
@@ -36,7 +37,7 @@ export interface PackageSummaryRequestInput {
 }
 
 export interface PackageSummaryRequestBuildResult {
-  params: PackageSummaryParams;
+  params: PackageSummaryTarget;
 }
 
 export function buildPackageSummaryParams(
@@ -65,4 +66,14 @@ export function buildPackageSummaryParams(
       ...(version === undefined ? {} : { version }),
     },
   };
+}
+
+/** Parse the public target grammar into one strict package overview request. */
+export function parsePackageSummaryTarget(spec: string): PackageSummaryTarget {
+  const parsed = parsePackageSpec(spec);
+  return buildPackageSummaryParams({
+    registry: parsed.registry,
+    packageName: parsed.name,
+    version: parsed.version,
+  }).params;
 }

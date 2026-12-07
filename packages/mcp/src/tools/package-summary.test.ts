@@ -39,7 +39,12 @@ describe("createPackageSummaryTool — metadata", () => {
       "advisory history (all versions)",
     );
     expect(tool.description).not.toContain("`advisory_scope:");
-    expect(Object.keys(tool.schema)).toEqual(["target", "verbose", "format"]);
+    expect(Object.keys(tool.schema)).toEqual([
+      "target",
+      "targets",
+      "verbose",
+      "format",
+    ]);
     expect(tool.schema.target?.description).toContain(
       "for example npm:express@4.21.2 or npm:@types/node",
     );
@@ -455,3 +460,48 @@ for (const mode of [
     },
   );
 }
+
+describe("pkg_info batch input", () => {
+  it("keeps the existing target path when the optional targets array is empty", async () => {
+    const packageSummary = mock(() => Promise.resolve(defaultPackageSummary));
+    const packageSummaryBatch = mock(() => Promise.resolve([]));
+    const tool = createPackageSummaryTool(
+      createMockPackageIntelligenceService({
+        packageSummary,
+        packageSummaryBatch,
+      }),
+    );
+    const result = await tool.handler({
+      target: "npm:express",
+      targets: [],
+      format: "json",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(parseText(result)).toHaveProperty("name", "express");
+    expect(packageSummary).toHaveBeenCalledTimes(1);
+    expect(packageSummaryBatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {},
+    { target: "npm:express", targets: ["pypi:requests"] },
+    { targets: ["npm:express", " "] },
+  ])(
+    "rejects %j without submitting an ambiguous or malformed batch",
+    async (args) => {
+      const packageSummary = mock(() => Promise.resolve(defaultPackageSummary));
+      const packageSummaryBatch = mock(() => Promise.resolve([]));
+      const tool = createPackageSummaryTool(
+        createMockPackageIntelligenceService({
+          packageSummary,
+          packageSummaryBatch,
+        }),
+      );
+      const result = await tool.handler({ ...args, format: "json" });
+      expect(result.isError).toBe(true);
+      expect(parseText(result)).toHaveProperty("code", "INVALID_ARGUMENT");
+      expect(packageSummary).not.toHaveBeenCalled();
+      expect(packageSummaryBatch).not.toHaveBeenCalled();
+    },
+  );
+});

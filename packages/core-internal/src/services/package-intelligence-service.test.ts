@@ -4439,3 +4439,231 @@ describe("PackageIntelligenceServiceImpl — packageDependencies", () => {
     ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
   });
 });
+
+describe("packageSummaryBatch", () => {
+  const ENDPOINT = "https://pkgseer.dev";
+  const exact = {
+    registry: "NPM",
+    packageName: "express",
+    version: "4.21.2",
+  } as const;
+  const missing = { ...exact, version: "99.0.0" };
+  const prefix = {
+    registry: "PYPI",
+    packageName: "requests",
+    version: "2.32",
+  } as const;
+  const unpinned = { registry: "NPM", packageName: "express" } as const;
+
+  function info(
+    name: string,
+    registry: string,
+    requestedVersion: string | null,
+    resolvedVersion: string,
+  ): object {
+    return {
+      package: { name, registry },
+      selectedVersion: { requestedVersion, resolvedVersion, isLatest: false },
+    };
+  }
+
+  it.each([false, true])(
+    "uses one qualified operation for ordered targets (detailed=%s)",
+    async (includeVerboseFields) => {
+      const targets = [unpinned, exact, prefix, exact];
+      const wire = mock((_url: unknown, _init?: RequestInit) =>
+        Promise.resolve(
+          jsonResponse({
+            data: {
+              packageInfoBatch: [
+                { info: info("express", "NPM", null, "5.2.1") },
+                { info: info("express", "NPM", "4.21.2", "4.21.2") },
+                { info: info("requests", "PYPI", "2.32", "2.32.5") },
+                { info: info("express", "NPM", "4.21.2", "4.21.2") },
+              ],
+            },
+          }),
+        ),
+      );
+      const service = new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(wire),
+      );
+      const results = await service.packageSummaryBatch({
+        targets,
+        includeVerboseFields,
+      });
+      expect(wire).toHaveBeenCalledTimes(1);
+      const { query, variables } = JSON.parse(
+        String(wire.mock.calls[0]?.[1]?.body),
+      );
+      expect(variables).toEqual({
+        includeVerboseFields,
+        targets: [
+          { registry: "NPM", name: "express" },
+          { registry: "NPM", name: "express", version: "4.21.2" },
+          { registry: "PYPI", name: "requests", version: "2.32" },
+          { registry: "NPM", name: "express", version: "4.21.2" },
+        ],
+      });
+      expect(query).toContain(
+        "query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!)",
+      );
+      expect(query).toContain(
+        "latestVersion @include(if: $includeVerboseFields)",
+      );
+      expect(query).toContain(
+        "releaseValue @include(if: $includeVerboseFields)",
+      );
+      expect(query).toContain("recent @include(if: $includeVerboseFields)");
+      expect(query).toMatch(
+        /\.\.\. on PackageInfoDefaultItem\s*\{\s*info\s*\{\s*selectedVersion\s*\{\s*recentChangelogs\(limit: 3\) @include\(if: \$includeVerboseFields\)/,
+      );
+      expect(query).toMatch(
+        /\.\.\. on PackageInfoExplicitItem\s*\{\s*info\s*\{\s*selectedVersion\s*\{\s*changelog @include\(if: \$includeVerboseFields\)/,
+      );
+      expect(
+        results.map((item) => "info" in item && item.info.package.version),
+      ).toEqual(["5.2.1", "4.21.2", "2.32.5", "4.21.2"]);
+    },
+  );
+
+  it("keeps typed lookup, validation and nullable evidence errors at their index", async () => {
+    const selected = {
+      ...HAPPY_BODY.data.packageInfo,
+      selectedVersion: {
+        requestedVersion: "4.21.2",
+        resolvedVersion: "4.21.2",
+        isLatest: false,
+        changelog: null,
+      },
+    };
+    const wire = mock(() =>
+      Promise.resolve(
+        jsonResponse({
+          data: {
+            packageInfoBatch: [
+              { info: null },
+              { info: selected },
+              { info: null },
+              { info: selected },
+            ],
+          },
+          errors: [
+            {
+              path: [
+                "packageInfoBatch",
+                1,
+                "info",
+                "selectedVersion",
+                "changelog",
+              ],
+              message: "Private changelog source detail",
+              extensions: { code: "NOT_FOUND", internal: "Private extension" },
+            },
+            {
+              path: ["packageInfoBatch", 0, "info"],
+              message: "Version unavailable",
+              extensions: {
+                code: "VERSION_NOT_FOUND",
+                package: "npm:express",
+                requested_version: "99.0.0",
+                available_package_versions: ["4.21.2"],
+              },
+            },
+            {
+              path: ["packageInfoBatch", 2, "info"],
+              message: "Invalid selector",
+              extensions: { code: "VALIDATION_ERROR" },
+            },
+          ],
+        }),
+      ),
+    );
+    const service = new PackageIntelligenceServiceImpl(
+      ENDPOINT,
+      createMockTokenProvider(),
+      asFetchFn(wire),
+    );
+    const results = await service.packageSummaryBatch({
+      targets: [missing, exact, { ...exact, version: "^4" }, exact],
+    });
+    expect(results[0]).toMatchObject({
+      error: {
+        name: "PackageIntelligenceVersionNotFoundError",
+        availableVersions: ["4.21.2"],
+      },
+    });
+    expect(results[1]).toMatchObject({
+      info: { package: { version: "4.21.2" } },
+      fieldErrors: [
+        {
+          path: ["selectedVersion", "changelog"],
+          code: "NOT_FOUND",
+          retryable: false,
+        },
+      ],
+    });
+    expect(JSON.stringify(results[1])).not.toContain("Private");
+    expect(results[2]).toMatchObject({
+      error: { name: "PackageIntelligenceValidationError" },
+    });
+    expect(results[3]).toMatchObject({
+      info: { package: { version: "4.21.2" } },
+    });
+    expect(results[3]).not.toHaveProperty("fieldErrors");
+  });
+
+  it.each([
+    [
+      "unscoped",
+      {
+        path: ["packageInfoBatch"],
+        message: "Forbidden",
+        extensions: { code: "FORBIDDEN" },
+      },
+    ],
+    [
+      "item-scoped",
+      {
+        path: ["packageInfoBatch", 0, "info"],
+        message: "Forbidden",
+        extensions: { code: "FORBIDDEN" },
+      },
+    ],
+  ])("raises %s access errors for the whole call", async (_label, error) => {
+    const service = new PackageIntelligenceServiceImpl(
+      ENDPOINT,
+      createMockTokenProvider(),
+      asFetchFn(
+        mock(() =>
+          Promise.resolve(
+            jsonResponse({
+              data: { packageInfoBatch: [{ info: null }] },
+              errors: [error],
+            }),
+          ),
+        ),
+      ),
+    );
+    await expect(
+      service.packageSummaryBatch({ targets: [exact] }),
+    ).rejects.toBeInstanceOf(PackageIntelligenceAccessError);
+  });
+
+  it("rejects a response with missing positions", async () => {
+    const service = new PackageIntelligenceServiceImpl(
+      ENDPOINT,
+      createMockTokenProvider(),
+      asFetchFn(
+        mock(() =>
+          Promise.resolve(jsonResponse({ data: { packageInfoBatch: [] } })),
+        ),
+      ),
+    );
+    await expect(
+      service.packageSummaryBatch({ targets: [exact] }),
+    ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
+  });
+});

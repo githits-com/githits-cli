@@ -35,7 +35,7 @@ remains human-readable.
 | `settings clear <key>` | clearable setting key | `--json` | Clear the default language or replace blocked license IDs with an empty list |
 | `settings terms` | — | `--json` | Show the current Terms of Service acceptance state |
 | `settings terms accept` | — | `--yes`, `--json` | Confirm and accept the current Terms of Service |
-| `pkg info <spec>` | package spec | `--verbose`, `--json` | Show an overview of the default or specified release, downloads, license, and vulnerabilities |
+| `pkg info [spec]` | package spec or repeatable `--package` | `--verbose`, `--json` | Inspect up to 30 package releases, including downloads, license and vulnerabilities |
 | `vulns <ids...>` | one or several CVE/OSV IDs or recorded aliases | `--verbose`, `--json` | Attributed source and backend-grouped affected packages across IDs; reads all available package pages with explicit partial outcomes |
 | `pkg vulns <spec>` | package spec (optional `@version`) | `--severity`, `--scope`, `--include-withdrawn`, `--transitive`, `--details`, `--verbose`, `--json` | List known vulnerabilities for a package (npm/pypi/hex/crates/nuget/maven/packagist/rubygems/go/swift/pub), optionally including affected versions resolved in its dependency graph |
 | `pkg deps <spec>` | package spec (optional `@version`) | `--lifecycle`, `--depth`, `--issues`, `--verbose`, `--json` | Analyse dependencies: direct runtime deps, structured groups, optional capped transitive graph, and opt-in dependency issue analysis (npm/pypi/hex/crates/nuget/maven/zig/vcpkg/packagist/rubygems/go/swift/pub) |
@@ -621,6 +621,7 @@ githits pkg info npm:express
 githits pkg info pypi:requests --verbose
 githits pkg info crates:serde --json
 githits pkg info npm:@types/node
+githits pkg info --package npm:express@4.21.2 --package pypi:requests@2.32 --json
 ```
 
 Use `<registry>:<name>[@<version>]`. Scoped npm names such as
@@ -658,6 +659,23 @@ details?}` on stderr. The CLI exits 1 when either a default or an explicit
 release cannot be acquired. A confirmed version miss is `VERSION_NOT_FOUND`
 and retains available version suggestions. Nullable metadata throttles retain
 the selected-release overview on stdout with exit status 1.
+
+In batch mode, pass one to 30 `--package` flags. Choose that form or the
+positional spec. Each position selects its own release. Results follow the
+input order and retain repeated targets. Batch JSON on stdout contains
+`results`, with `target` and `info` for a resolved release, or `target`,
+`error`, `code`, `retryable` and any `details` for a failed lookup. The `info`
+object uses the single-release JSON shape. Additional nullable evidence
+errors appear beside it in `fieldErrors`, with a field `path`, `code` and
+`retryable` flag. For example, an unavailable changelog can leave the release
+usable. Detailed and JSON output include the registry's latest pointer and
+release-qualified license provenance when available.
+
+The CLI prints every result and exits 1 if any target fails or any evidence
+source is throttled. Other nullable evidence errors are reported without
+changing the exit status. Request-wide failures use the usual stderr
+error envelope. Run `bun run smoke:pkg-info-batch --cli-entry dist/cli.js`
+after the build to check CLI and MCP batching against a local GraphQL fixture.
 
 **Troubleshooting.** `GITHITS_DEBUG=pkg-intel` emits PII-safe classified-error diagnostics (area, event, code, error class, detail keys). Use `GITHITS_DEBUG=*` to enable all non-sensitive package/source diagnostics.
 

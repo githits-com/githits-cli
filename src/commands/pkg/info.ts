@@ -1,11 +1,15 @@
 import type { PackageIntelligenceService } from "@githits/core-internal";
-import { PKGSEER_REGISTRY_LIST } from "@githits/core-internal";
 import {
-  buildPackageSummaryParams,
+  PACKAGE_SUMMARY_MAX_TARGETS,
+  PKGSEER_REGISTRY_LIST,
+} from "@githits/core-internal";
+import {
   buildPackageSummarySuccessPayload,
   formatPackageSummaryTerminal,
+  hasPackageSummaryThrottle,
   InvalidPackageSpecError,
-  parsePackageSpec,
+  parsePackageSummaryTarget,
+  renderPackageSummaryBatch,
   requireAuth,
   shouldUseColors,
 } from "@githits/mcp/internal";
@@ -18,6 +22,7 @@ import {
 } from "../format-mapped-error.js";
 
 export interface PkgInfoCommandOptions {
+  package?: string[];
   verbose?: boolean;
   json?: boolean;
 }
@@ -33,7 +38,7 @@ export interface PkgInfoCommandDependencies {
  * Core `pkg info` action. Uses the shared package selector and overview formatter.
  */
 export async function pkgInfoAction(
-  spec: string,
+  spec: string | undefined,
   options: PkgInfoCommandOptions,
   deps: PkgInfoCommandDependencies,
 ): Promise<void> {
@@ -51,26 +56,39 @@ export async function pkgInfoAction(
       );
     }
 
-    const parsed = parsePackageSpec(spec);
+    if (options.package?.length) {
+      if (spec !== undefined) {
+        throw new InvalidPackageSpecError(
+          "Pass a positional package spec or repeatable --package entries, not both.",
+        );
+      }
+      const batch = await renderPackageSummaryBatch(
+        deps.packageIntelligenceService,
+        options.package,
+        {
+          format: options.json ? "json" : "text",
+          surface: "cli",
+          verbose: options.verbose,
+          useColors: !options.json && shouldUseColors(),
+          terminalWidth: process.stdout.columns,
+          mapError: mapPackageIntelligenceErrorForCli,
+        },
+      );
+      process.stdout.write(`${batch.output}\n`);
+      if (batch.failed || batch.throttled) process.exitCode = 1;
+      return;
+    }
+    if (spec === undefined)
+      throw new InvalidPackageSpecError(
+        "Pass a positional package spec or repeatable --package entries.",
+      );
 
-    const { params } = buildPackageSummaryParams({
-      registry: parsed.registry,
-      packageName: parsed.name,
-      version: parsed.version,
-    });
     const summary = await deps.packageIntelligenceService.packageSummary({
-      ...params,
+      ...parsePackageSummaryTarget(spec),
       includeVerboseFields: options.json === true || options.verbose === true,
     });
 
-    if (
-      summary.package.githubRepositoryError ||
-      summary.package.registryRepositoryError ||
-      summary.securityError ||
-      summary.advisoryHistoryError ||
-      summary.changelogError
-    )
-      process.exitCode = 1;
+    if (hasPackageSummaryThrottle(summary)) process.exitCode = 1;
 
     if (options.json) {
       const payload = buildPackageSummarySuccessPayload(summary, {
@@ -122,6 +140,9 @@ Package spec: <registry>:<name>[@<version>]. Supported registries: ${PKGSEER_REG
 
 Examples: githits pkg info npm:express
           githits pkg info npm:express@4.21.2
+          githits pkg info --package npm:express@4.21.2 --package pypi:requests@2.32
+
+Use a positional spec or up to ${PACKAGE_SUMMARY_MAX_TARGETS} repeatable --package entries.
 
 Use an exact published version or a numeric prefix for the newest stable match.
 Omit the version for the default selected release and any skipped registry latest.`;
@@ -131,7 +152,13 @@ export function registerPkgInfoCommand(pkgCommand: Command): Command {
     .command("info")
     .summary("Show a package overview")
     .description(PKG_INFO_DESCRIPTION)
-    .argument("<spec>", "Package spec, e.g. npm:express or npm:express@4.21.2")
+    .argument("[spec]", "Package spec, e.g. npm:express or npm:express@4.21.2")
+    .option(
+      "--package <spec>",
+      `Repeatable batch entry (maximum ${PACKAGE_SUMMARY_MAX_TARGETS}): <registry>:<name>[@<version>]`,
+      (value: string, packages: string[]): string[] => [...packages, value],
+      [] as string[],
+    )
     .option(
       "-v, --verbose",
       "Show lifecycle sources, collection times and publisher details, plus GitHub metadata, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes",
@@ -140,13 +167,24 @@ export function registerPkgInfoCommand(pkgCommand: Command): Command {
       "--json",
       "Emit JSON with requested and resolved versions, registry latest, license provenance, advisory history, changelog summaries, and compact lifecycle warnings. Add --verbose for publisher explanations and source evidence",
     )
-    .action(async (spec: string, options: PkgInfoCommandOptions) => {
-      const deps = await createContainer();
-      await pkgInfoAction(spec, options, {
-        packageIntelligenceService: deps.packageIntelligenceService,
-        codeNavigationUrl: deps.codeNavigationUrl,
-        hasValidToken: deps.hasValidToken,
-        mcpUrl: deps.mcpUrl,
-      });
-    });
+    .action(
+      async (
+        spec: string | undefined,
+        options: PkgInfoCommandOptions,
+        command: Command,
+      ) => {
+        // Missing input still uses Commander's pre-auth argument error.
+        if (spec === undefined && !options.package?.length)
+          command.error("error: missing required argument 'spec'", {
+            code: "commander.missingArgument",
+          });
+        const deps = await createContainer();
+        await pkgInfoAction(spec, options, {
+          packageIntelligenceService: deps.packageIntelligenceService,
+          codeNavigationUrl: deps.codeNavigationUrl,
+          hasValidToken: deps.hasValidToken,
+          mcpUrl: deps.mcpUrl,
+        });
+      },
+    );
 }

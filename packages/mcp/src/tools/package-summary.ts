@@ -1,9 +1,13 @@
 import type { PackageIntelligenceService } from "@githits/core-internal";
-import { PKGSEER_REGISTRY_LIST } from "@githits/core-internal";
+import {
+  PACKAGE_SUMMARY_MAX_TARGETS,
+  PKGSEER_REGISTRY_LIST,
+} from "@githits/core-internal";
 import { z } from "zod";
 import { mapPackageIntelligenceError } from "../shared/package-intelligence-error-map.js";
-import { parsePackageSpec } from "../shared/package-spec.js";
-import { buildPackageSummaryParams } from "../shared/package-summary-request.js";
+import { InvalidPackageSpecError } from "../shared/package-spec.js";
+import { renderPackageSummaryBatch } from "../shared/package-summary-batch.js";
+import { parsePackageSummaryTarget } from "../shared/package-summary-request.js";
 import {
   buildPackageSummarySuccessPayload,
   formatPackageSummaryTerminal,
@@ -12,6 +16,7 @@ import { serviceRequestArgs } from "../shared/service-request-args.js";
 import { PKG_INFO_GUARDRAIL } from "./guardrails.js";
 import { mcpMappedErrorResult, throwIfCallerCancellation } from "./shared.js";
 import {
+  errorResult,
   OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
   type ToolDefinition,
   textResult,
@@ -19,20 +24,28 @@ import {
 } from "./types.js";
 
 export interface PackageSummaryArgs {
-  target: string;
+  target?: string;
+  targets?: readonly string[];
   verbose?: boolean;
   format?: "text" | "json";
 }
 
 /**
  * Strings remain permissive so package parsing and request validation
- * return mapped domain errors. Missing or non-string targets fail SDK validation.
+ * return mapped domain errors. Non-string target values fail SDK validation.
  */
 const schema: ZodRawShape = {
   target: z
     .string()
+    .optional()
     .describe(
       `Package registry:name[@version], for example npm:express@4.21.2 or npm:@types/node. Use an exact version or numeric prefix. Registries: ${PKGSEER_REGISTRY_LIST}.`,
+    ),
+  targets: z
+    .array(z.string())
+    .optional()
+    .describe(
+      `Batch of 1–${PACKAGE_SUMMARY_MAX_TARGETS} registry:name[@version] strings. Returns input order, including duplicates. Pass either target or targets.`,
     ),
   verbose: z
     .boolean()
@@ -50,7 +63,7 @@ const schema: ZodRawShape = {
 
 export const DESCRIPTION_BASE: string =
   "Assess package health and adoption for a default or specified release. " +
-  "Provide a package target with an optional exact version or numeric prefix. Omission uses the default selected release and explains a skipped registry latest. " +
+  `Provide a package target with an optional exact version or numeric prefix. For a batch, pass targets with up to ${PACKAGE_SUMMARY_MAX_TARGETS} such strings and get one result per input position, including failures and duplicates. Omitting a version uses the default selected release and explains a skipped registry latest. ` +
   "Registry and source Git repository URLs, when reported, do not establish binary provenance or current availability. Default text returns these URLs, license, description, repository popularity " +
   "(stars/forks/issues and [ARCHIVED] when applicable), downloads, " +
   "publish age, selected-release affected count, and separate package-wide advisory " +
@@ -72,12 +85,26 @@ export function createPackageSummaryTool(
     annotations: OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args, context) => {
       try {
-        const target = parsePackageSpec(args.target.trim());
-        const { params } = buildPackageSummaryParams({
-          registry: target.registry,
-          packageName: target.name,
-          version: target.version,
-        });
+        if (args.targets?.length) {
+          if (args.target?.trim())
+            throw new InvalidPackageSpecError(
+              "Pass either target or targets, not both.",
+            );
+          const batch = await renderPackageSummaryBatch(
+            service,
+            args.targets,
+            { surface: "mcp", format: args.format, verbose: args.verbose },
+            context?.signal,
+          );
+          return batch.failed === args.targets.length
+            ? errorResult(batch.output)
+            : textResult(batch.output);
+        }
+        if (args.target === undefined)
+          throw new InvalidPackageSpecError(
+            "Pass a target or a nonempty targets array.",
+          );
+        const params = parsePackageSummaryTarget(args.target.trim());
         const textFormat = isTextFormat(args.format);
         const summary = await service.packageSummary(
           {

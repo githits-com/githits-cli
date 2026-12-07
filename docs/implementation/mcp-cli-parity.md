@@ -610,8 +610,9 @@ When a new tool lands with both MCP and CLI surfaces:
 
 - **Permissive MCP schema + in-handler validation.**
   Both surfaces use `parsePackageSpec` and `buildPackageSummaryParams`.
-  MCP requires string `target`; domain errors use the shared mapped envelope,
-  while missing or non-string targets fail SDK schema validation.
+  MCP accepts a string `target` or a nonempty `targets` array of those strings.
+  An empty array is equivalent to omission. Domain errors use the shared
+  mapped envelope. The SDK rejects non-string target values.
 - **Version selection.** Both surfaces accept an exact release or numeric
   prefix in the existing target and preserve typed version suggestions.
   `requestedVersion` carries the explicit selector. `version` and
@@ -623,6 +624,22 @@ When a new tool lands with both MCP and CLI surfaces:
   `vulnerabilities.total` is selected-release affectedness and
   `advisoryHistory.total` is package-wide non-withdrawn, deduplicated history.
   History remains renderable when the nullable selected-release count is unavailable.
+- **Ordered batches.** CLI repeatable `--package` and MCP `targets` submit one
+  `packageInfoBatch` operation for 1–30 targets, including repeated positions.
+  The caller chooses either the single or the batch form. The batch query
+  uses the qualified projection from backend PR #4662. Detailed mode selects
+  recent changes on `PackageInfoDefaultItem` and exact notes on
+  `PackageInfoExplicitItem`. The service reuses strict selected-release
+  normalization and maps indexed errors to their own positions. Auth, access,
+  client compatibility and unscoped failures retain whole-request behavior.
+  Batch JSON includes `results[]` with the original `target` and either its
+  `info` or the mapped error fields, including version suggestions when
+  available. Additional nullable evidence errors accompany `info` as safe
+  `fieldErrors`. CLI writes the batch to stdout and exits 1 for any failed
+  target or throttle. MCP reports `isError` when all targets fail. The
+  single-target form and exact changelog operation keep their existing
+  contracts. Custom MCP service providers may implement `packageSummaryBatch`
+  to opt in. The concrete package intelligence client supports both forms.
 - **Package registry.** Both text surfaces add the same `Package registry` row
   after `Repository` when selected-release acquisition evidence matches the
   displayed version.

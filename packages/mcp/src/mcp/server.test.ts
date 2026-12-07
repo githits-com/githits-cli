@@ -570,7 +570,7 @@ describe("MCP compact target schemas", () => {
         "wait_timeout_ms",
       ],
     ],
-    ["pkg_info", ["format", "target", "verbose"]],
+    ["pkg_info", ["format", "target", "targets", "verbose"]],
     [
       "pkg_vulns",
       [
@@ -620,7 +620,15 @@ describe("MCP compact target schemas", () => {
     expect(Object.keys(schema.properties ?? {}).sort(), name).toEqual([
       ...properties,
     ]);
-    expect(schema.required, name).toEqual(["target"]);
+    if (name === "pkg_info") {
+      expect(schema.required, name).toBeUndefined();
+      expect(schema.properties?.targets).toMatchObject({
+        type: "array",
+        items: { type: "string" },
+      });
+    } else {
+      expect(schema.required, name).toEqual(["target"]);
+    }
     expect(schema.properties?.target, name).toMatchObject({
       type: "string",
     });
