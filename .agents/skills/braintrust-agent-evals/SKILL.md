@@ -9,7 +9,7 @@ metadata:
 
 Use this skill for read-only inspection of the GitHits agent-eval history in the
 Braintrust project `githits-cli-agent-evals`, or when the user explicitly asks
-to export a validated local suite. The normalized exporter stores one top-level
+to export a validated local suite or Claude CLI skills run. The normalized exporter stores one top-level
 eval span per scenario/workload cell plus structural tool children; see
 [`docs/implementation/agentic-eval-metrics.md`](../../../docs/implementation/agentic-eval-metrics.md)
 for the field contract.
@@ -128,7 +128,8 @@ card; quality is ungraded and a single canary does not prove repeat consistency.
 For current comparisons, inspect experiment-level `metadata.channel` and
 `baseExperiment` in the safe exporter result or CI summary. A current main
 baseline has a `main-r...-a...` name and `channel: main`; PR and local exports
-resolve the newest such main experiment before initialization. The exporter
+from Codex suites resolve the newest such main experiment before
+initialization. The exporter
 reports the actual linked base `{id, name}` after `fetchBaseExperiment()`.
 Validate-only reports the base as unresolved/not queried and performs no
 discovery. The first main run is a one-time bootstrap; PR and default-local
@@ -212,3 +213,23 @@ rejected because they cannot produce accurate structural children; an observed
 started-only call remains an open child. Zero-tool legacy rows remain
 exportable. Do not create or upload a new experiment unless the user explicitly
 requests that export.
+
+## Matched local Claude CLI skills runs
+
+Use the [local Claude procedure](../../../eval/agentic/README.md#compare-local-claude-cli-skills-runs)
+with both targets at clean immutable commits. Use the same first-party
+Anthropic Claude Code settings, reporting contract, and prompts for both.
+Validate each run with `bun run agent:e2e:braintrust --run <run-dir>` and
+`--validate-only`, using `--as-baseline` for the base or
+`--base-experiment <returned-baseline-name>` for the candidate. Run the same
+entrypoint through the authenticated `bt eval` invocation above for export.
+Use the actual experiment name reported by the baseline export.
+
+The candidate verifies the baseline's provider, model, surface, settings,
+prompt identities, and stored eval inputs before initialization. After export,
+inspect its actual `baseExperiment` and experiment metadata
+`claudeComparison.baseline` for the baseline target SHA. Claude rows keep
+observed CLI starts in `metadata.toolObservations` and their raw event count.
+Use eval-root queries for this telemetry. Logical tool totals and per-command
+completion remain unknown. Claude's reported USD is an estimate. Preserve
+unknown values and keep all raw stream and authentication artifacts local.

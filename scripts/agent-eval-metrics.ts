@@ -109,6 +109,12 @@ const costSchema = z.discriminatedUnion("kind", [
     rateSnapshot: lunaRateSnapshotSchema,
   }),
   z.object({
+    kind: z.literal("claude_reported"),
+    usd: z.number().nonnegative(),
+    uncertainty: z.literal("provider_reported_not_billed_cost"),
+    rateSnapshot: z.null(),
+  }),
+  z.object({
     kind: z.literal("unknown"),
     usd: z.null(),
     uncertainty: z.literal("unknown"),
@@ -561,6 +567,60 @@ function unavailableCodexWarnings(
   return warnings;
 }
 
+const claudeTerminalSchema = z.object({
+  usage: z
+    .object({
+      input_tokens: nonNegativeInteger,
+      cache_read_input_tokens: nonNegativeInteger,
+      cache_creation_input_tokens: nonNegativeInteger,
+      output_tokens: nonNegativeInteger,
+    })
+    .optional()
+    .catch(undefined),
+  total_cost_usd: z.number().nonnegative().optional().catch(undefined),
+});
+
+/** Claude's terminal result reports aggregate usage and a cost estimate. */
+function adaptClaudeUsage(stdout: string, model?: string): AgentUsageMetrics {
+  let terminal: unknown;
+  for (const line of stdout.split("\n")) {
+    try {
+      const event = JSON.parse(line) as Record<string, unknown> | null;
+      if (event?.type === "result") terminal = event;
+    } catch {
+      // Ignore non-JSON lines emitted by the CLI.
+    }
+  }
+  const parsed = claudeTerminalSchema.safeParse(terminal);
+  if (!parsed.success) {
+    return unknownMetrics("claude", model, ["claude_terminal_result_missing"]);
+  }
+  const { usage, total_cost_usd: costUsd } = parsed.data;
+  return agentUsageMetricsSchema.parse({
+    ...unknownMetrics("claude", model, []),
+    normalizedTokens: {
+      uncachedInputTokens: usage?.input_tokens ?? null,
+      cachedInputTokens: usage?.cache_read_input_tokens ?? null,
+      cacheWriteInputTokens: usage?.cache_creation_input_tokens ?? null,
+      outputTokens: usage?.output_tokens ?? null,
+      reasoningOutputTokens: null,
+    },
+    cost:
+      costUsd === undefined
+        ? unknownCost()
+        : {
+            kind: "claude_reported",
+            usd: costUsd,
+            uncertainty: "provider_reported_not_billed_cost",
+            rateSnapshot: null,
+          },
+    warnings: [
+      ...(usage === undefined ? ["claude_terminal_usage_unavailable"] : []),
+      ...(costUsd === undefined ? ["claude_terminal_cost_unavailable"] : []),
+    ],
+  });
+}
+
 /**
  * Adapts one agent JSONL stream into a validated, provider-neutral usage
  * record. Codex usage is sourced from its final turn.completed aggregate.
@@ -570,6 +630,7 @@ export function adaptAgentUsage(
   agent: EvalAgent,
   model?: string,
 ): AgentUsageMetrics {
+  if (agent === "claude") return adaptClaudeUsage(stdout, model);
   if (agent !== "codex") {
     return unknownMetrics(agent, model, ["adapter_not_implemented"]);
   }

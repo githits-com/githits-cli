@@ -700,6 +700,50 @@ The workflow renders the existing report and retains raw artifacts for 14 days
 before exporting; a final no-secret step names scenario, report, or Braintrust
 failure while preserving the earlier evidence.
 
+### Compare local Claude CLI skills runs
+
+Run both targets from the same harness checkout with identical prompts and
+Claude settings. Use clean target checkouts at full commits and the documented
+Claude and GitHits authentication. For example, in Bash or Zsh:
+
+```bash
+eval_args=(--agent claude --model claude-sonnet-5-5 --surface skills --server local
+  --workload eval/agentic/workloads/package-overview-vulnerabilities.md)
+bun run agent:e2e "${eval_args[@]}" --target-root ../baseline --out .agent-eval/claude-base
+bun run agent:e2e "${eval_args[@]}" --target-root ../candidate --out .agent-eval/claude-candidate
+```
+
+Validate the baseline offline, then export it to the existing project. Reuse an
+authenticated `bt` profile and take the experiment name from the export
+result.
+
+```bash
+bun run agent:e2e:braintrust --run .agent-eval/claude-base --as-baseline --validate-only
+bt eval --runner bun --no-auto-instrumentation scripts/agent-eval-braintrust.ts -- \
+  --run .agent-eval/claude-base --as-baseline \
+  --result-out .agent-eval/claude-base-braintrust.json
+```
+
+Use that returned name for the candidate. Validate-only checks the local
+artifacts. A network export also checks the named baseline's compatibility and
+persisted inputs, then confirms the linked base ID in Braintrust.
+
+```bash
+bun run agent:e2e:braintrust --run .agent-eval/claude-candidate \
+  --base-experiment <returned-baseline-name> --validate-only
+bt eval --runner bun --no-auto-instrumentation scripts/agent-eval-braintrust.ts -- \
+  --run .agent-eval/claude-candidate --base-experiment <returned-baseline-name> \
+  --result-out .agent-eval/claude-candidate-braintrust.json
+```
+
+Supply `--branch` for detached targets. `--run` accepts a single first-party
+Anthropic Claude Code run from the local CLI skills surface. It uses the
+provenance written by this version of the harness. Run artifacts produced
+before this provenance was recorded need a fresh eval. Use
+`metadata.toolObservations` or `metrics.raw_tool_events` to compare observed
+CLI activity. Claude's CLI observations lack per-command completion and
+logical-call counts, so the exporter leaves those metrics unavailable.
+
 Inspect persisted history with the authenticated profile:
 
 ```bash
@@ -1269,7 +1313,7 @@ Luna cost is a reproducible base-rate estimate using the stored rate snapshot,
 not billed or exact cost. A turn aggregate above 272,000 inclusive input
 tokens retains the estimate and warns that request-level long-context pricing
 cannot be attributed. Missing or invalid Codex terminal telemetry is unknown,
-not zero. Claude and OpenCode currently emit unknown usage/cost with
+not zero. OpenCode currently emits unknown usage/cost with
 `adapter_not_implemented`. See
 `docs/implementation/agentic-eval-metrics.md` for the complete derivation and
 limitations.

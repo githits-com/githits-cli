@@ -7,6 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { relative, resolve } from "node:path";
+import { commitSha, loadClaudeEvalRun } from "./agent-eval-claude-run.ts";
 import type {
   AgentEvalMetrics,
   AgentEvalRecord,
@@ -28,9 +29,9 @@ export interface BraintrustSuiteInput {
 }
 
 export interface BraintrustRowInput {
-  scenario: AgentEvalSuiteScenario;
+  scenario: AgentEvalSuiteScenario | null;
   workloadId: string;
-  workloadPath: string;
+  workloadPath: string | null;
   prompt: string;
   promptSha256: string;
 }
@@ -138,13 +139,13 @@ export interface BraintrustToolSpanDescriptor
 
 export interface BraintrustRowMetadata {
   [key: string]: unknown;
-  suiteLabel: string;
-  suiteId: string;
-  suiteName: string;
-  suiteSha256: string;
+  suiteLabel?: string;
+  suiteId?: string;
+  suiteName?: string;
+  suiteSha256?: string;
   cellId: string;
   runId: string;
-  scenario: AgentEvalSuiteScenario;
+  scenario: AgentEvalSuiteScenario | null;
   workloadId: string;
   guidanceProfile: string;
   intentProfile: string;
@@ -154,7 +155,7 @@ export interface BraintrustRowMetadata {
   requestedModel: string | null;
   resolvedModel: string | null;
   reasoningEffort: string | null;
-  codexReportFormat: string;
+  codexReportFormat: string | null;
   agentVersion: string | null;
   surface: string;
   server: string;
@@ -173,6 +174,8 @@ export interface BraintrustRowMetadata {
   toolTelemetryKnown: boolean;
   toolSequence?: BraintrustToolSequenceEntry[];
   toolCounts?: BraintrustToolCount[];
+  toolObservations?: BraintrustToolSequenceEntry[];
+  provider?: "anthropic";
 }
 
 export interface BraintrustRow {
@@ -200,6 +203,11 @@ export interface BraintrustSuiteSummary {
 export interface BraintrustMappingResult {
   rows: BraintrustRow[];
   suites: BraintrustSuiteSummary[];
+  claudeRun?: {
+    provider: "anthropic";
+    timeoutSeconds: number;
+    workloadConcurrency: number;
+  };
 }
 
 export interface BraintrustExportOptions {
@@ -212,6 +220,7 @@ export interface BraintrustExportOptions {
   pullRequestNumber?: string;
   baseExperiment?: string;
   baseExperimentId?: string;
+  asBaseline?: boolean;
   now?: Date;
   githubRunId?: string;
   githubRunAttempt?: string;
@@ -230,7 +239,7 @@ export interface BraintrustRowEvent {
 export interface BraintrustExperimentMetadata {
   model: string | null;
   reasoningEffort: string | null;
-  codexReportFormat: string;
+  codexReportFormat: string | null;
   [key: string]: unknown;
   source: BraintrustExportOptions["source"];
   channel?: "local" | "main" | "pr";
@@ -243,12 +252,35 @@ export interface BraintrustExperimentMetadata {
   suites: BraintrustSuiteSummary[];
   targetGit: BraintrustGitIdentity;
   measurementGit: BraintrustGitIdentity;
-  suiteSchemaVersion: number;
+  suiteSchemaVersion?: number;
   reportSchemaVersion: number;
   metricsSchemaVersion: number;
   exporterSchemaVersion: number;
   exporterVersion: string;
+  claudeComparison?: ClaudeComparison;
 }
+
+interface ClaudeBaseline extends BraintrustBaseExperiment {
+  targetSha: string;
+}
+
+interface ClaudeComparison {
+  role: "baseline" | "candidate";
+  matchSha256: string;
+  provider: "anthropic";
+  agentVersion: string | null;
+  timeoutSeconds: number;
+  workloadConcurrency: number;
+  resolvedModels: (string | null)[];
+  baseline?: ClaudeBaseline;
+}
+
+type ClaudeBaseResolver = (
+  project: string,
+  name: string,
+  matchSha256: string,
+  inputs: BraintrustRowInput[],
+) => Promise<ClaudeBaseline>;
 
 export interface BraintrustExperimentInit {
   project: string;
@@ -324,6 +356,7 @@ export interface BraintrustExportResult {
 
 export interface BraintrustCliOptions extends BraintrustExportOptions {
   suites: BraintrustSuiteInput[];
+  runPath?: string;
   resultOut?: string;
   validateOnly: boolean;
 }
@@ -335,6 +368,7 @@ export interface BraintrustCliResult {
   experiment: string;
   rowCount: number;
   suites: BraintrustSuiteSummary[];
+  runId?: string;
   url?: string;
   baseExperiment: BraintrustBaseExperiment | null;
 }
@@ -344,6 +378,7 @@ export interface BraintrustCliRuntime {
   env?: Readonly<Record<string, string | undefined>>;
   publisherFactory?: BraintrustPublisherFactory;
   baseResolver?: (project: string) => Promise<BraintrustBaseExperiment | null>;
+  claudeBaseResolver?: ClaudeBaseResolver;
   writeFile?: (path: string, contents: string) => void;
   print?: (line: string) => void;
 }
@@ -814,6 +849,27 @@ function rowMetrics(
       "tokens",
       providerUsage.input_tokens + providerUsage.output_tokens,
     );
+  } else if (record.agent === "claude") {
+    const {
+      uncachedInputTokens,
+      cachedInputTokens,
+      cacheWriteInputTokens,
+      outputTokens,
+    } = record.usage.normalizedTokens;
+    knownMetric(metrics, "prompt_cached_tokens", cachedInputTokens);
+    knownMetric(metrics, "prompt_cache_creation_tokens", cacheWriteInputTokens);
+    knownMetric(metrics, "completion_tokens", outputTokens);
+    if (
+      uncachedInputTokens !== null &&
+      cachedInputTokens !== null &&
+      cacheWriteInputTokens !== null
+    ) {
+      const inputTokens =
+        uncachedInputTokens + cachedInputTokens + cacheWriteInputTokens;
+      knownMetric(metrics, "prompt_tokens", inputTokens);
+      if (outputTokens !== null)
+        knownMetric(metrics, "tokens", inputTokens + outputTokens);
+    }
   }
   knownMetric(metrics, "estimated_cost", record.usage.cost.usd);
   if (telemetry.known) {
@@ -947,22 +1003,45 @@ function buildToolSpanDescriptors(
   });
 }
 
+interface RowEvidence {
+  metrics: AgentEvalMetrics;
+  report: AgentEvalReport;
+  record: AgentEvalRecord;
+  workload: WorkloadReport;
+}
+
+interface RowSource {
+  suite?: Pick<
+    BraintrustRowMetadata,
+    "suiteLabel" | "suiteId" | "suiteName" | "suiteSha256"
+  >;
+  warnings: string[];
+  provider?: "anthropic";
+  codexReportFormat: string | null;
+  targetGit: BraintrustGitIdentity;
+  measurementGit: BraintrustGitIdentity;
+  reportingContractSha256: string;
+  resultSchemaSha256: string;
+}
+
+interface RowCell {
+  id: string;
+  scenario: BraintrustRowInput["scenario"];
+  workloadId: string;
+  workloadPath: string | null;
+  status: string;
+}
+
 function rowMetadata(
-  input: BraintrustSuiteInput,
-  suite: AgentEvalImportedSuite,
-  scenario: AgentEvalSuiteScenario,
-  workloadId: string,
-  cellId: string,
-  metrics: AgentEvalMetrics,
-  record: AgentEvalRecord,
-  report: AgentEvalReport,
-  workload: WorkloadReport,
+  source: RowSource,
+  cell: RowCell,
+  { metrics, record, report, workload }: RowEvidence,
   telemetry: ReturnType<typeof toolTelemetry>,
 ): BraintrustRowMetadata {
   const cost = record.usage.cost;
   const warnings = uniqueSorted(
     [
-      ...suite.artifact.warnings.map(normalizeSuiteWarning),
+      ...source.warnings,
       ...report.metricsWarnings,
       ...report.warnings,
       ...record.warnings,
@@ -976,42 +1055,32 @@ function rowMetadata(
     workload.validationViolations.map((violation) => violation.category),
   );
   return {
-    suiteLabel: input.label,
-    suiteId: suite.artifact.suiteId,
-    suiteName: suite.artifact.suiteName,
-    suiteSha256: suite.sha256,
-    cellId,
+    ...source.suite,
+    cellId: cell.id,
     runId: metrics.runId,
-    scenario,
-    workloadId,
+    scenario: cell.scenario,
+    workloadId: cell.workloadId,
     guidanceProfile: record.guidanceProfile ?? "unknown",
     intentProfile: record.intentProfile,
     intentFragmentHash: record.intentFragmentHash,
     agent: record.agent,
-    model: record.resolvedModel ?? record.requestedModel,
+    model:
+      record.resolvedModel ?? (source.provider ? null : record.requestedModel),
     requestedModel: record.requestedModel,
     resolvedModel: record.resolvedModel,
     reasoningEffort: record.reasoningEffort,
-    codexReportFormat: suite.artifact.matrix.codexReportFormat,
+    codexReportFormat: source.codexReportFormat,
     agentVersion: record.agentVersion,
+    ...(source.provider ? { provider: source.provider } : {}),
     surface: record.surface,
     server: record.server,
     experimentalTools: record.experimentalTools,
-    targetGit: {
-      branch: suite.artifact.targetGit.branch,
-      sha: suite.artifact.targetGit.sha,
-      dirty: suite.artifact.targetGit.dirty,
-    },
-    measurementGit: {
-      branch: suite.artifact.measurementGit.branch,
-      sha: suite.artifact.measurementGit.sha,
-      dirty: suite.artifact.measurementGit.dirty,
-    },
+    targetGit: source.targetGit,
+    measurementGit: source.measurementGit,
     reportSchemaVersion: report.schemaVersion,
     metricsSchemaVersion: metrics.schemaVersion,
-    reportingContractSha256:
-      suite.artifact.contentIdentity.reportingContract.sha256,
-    resultSchemaSha256: suite.artifact.contentIdentity.resultSchema.sha256,
+    reportingContractSha256: source.reportingContractSha256,
+    resultSchemaSha256: source.resultSchemaSha256,
     costKind: cost.kind,
     costUncertainty: cost.uncertainty,
     ...(cost.kind === "base_rate_estimate"
@@ -1020,22 +1089,20 @@ function rowMetadata(
     warnings,
     validationCategories,
     toolTelemetryKnown: telemetry.known,
+    ...(source.provider ? { toolObservations: record.tools.sequence } : {}),
     ...(telemetry.known
       ? { toolSequence: telemetry.sequence, toolCounts: telemetry.counts }
       : {}),
   };
 }
 
-function mapCell(
+function mapSuiteCell(
   input: BraintrustSuiteInput,
   suite: AgentEvalImportedSuite,
   cell: AgentEvalImportedSuite["artifact"]["cells"][number],
 ): BraintrustRow {
-  const { metrics, record, report, workload } = reportWorkloadFor(
-    suite,
-    cell.scenario,
-    cell.workloadId,
-  );
+  const evidence = reportWorkloadFor(suite, cell.scenario, cell.workloadId);
+  const { record } = evidence;
   assert(
     isContainedRelativePath(cell.workloadPath) &&
       !cell.workloadPath.includes("\\"),
@@ -1049,15 +1116,47 @@ function mapCell(
       record.server === suite.artifact.matrix.server,
     `mixed agent/model/reasoning/surface/server identity in ${cell.id}`,
   );
+  const { artifact } = suite;
+  return mapCell(
+    {
+      suite: {
+        suiteLabel: input.label,
+        suiteId: artifact.suiteId,
+        suiteName: artifact.suiteName,
+        suiteSha256: suite.sha256,
+      },
+      warnings: artifact.warnings.map(normalizeSuiteWarning),
+      codexReportFormat: artifact.matrix.codexReportFormat,
+      targetGit: artifact.targetGit,
+      measurementGit: artifact.measurementGit,
+      reportingContractSha256:
+        artifact.contentIdentity.reportingContract.sha256,
+      resultSchemaSha256: artifact.contentIdentity.resultSchema.sha256,
+    },
+    cell,
+    evidence,
+  );
+}
+
+function mapCell(
+  source: RowSource,
+  cell: RowCell,
+  evidence: RowEvidence,
+): BraintrustRow {
+  const { record, report, workload } = evidence;
   const prompt = readPromptArtifact(report, workload);
   const telemetry = toolTelemetry(record, workload);
   const spanTimes = recordedSpanTimes(record);
-  const toolSpans = buildToolSpanDescriptors(
-    record,
-    telemetry,
-    spanTimes,
-    cell.id,
-  );
+  if (source.provider) {
+    assert(
+      spanTimes.startTime !== undefined && spanTimes.endTime !== undefined,
+      `${cell.id}: Claude row has no valid recorded interval`,
+    );
+  }
+  // Claude's observed shell starts do not establish logical GitHits call lifecycles.
+  const toolSpans = source.provider
+    ? []
+    : buildToolSpanDescriptors(record, telemetry, spanTimes, cell.id);
   const final = workload.finalReport;
   const finalStatus = record.finalStatus ?? final?.status;
   const output: BraintrustRowOutput = {
@@ -1091,18 +1190,7 @@ function mapCell(
     },
     output,
     metrics: rowMetrics(record, telemetry),
-    metadata: rowMetadata(
-      input,
-      suite,
-      cell.scenario,
-      cell.workloadId,
-      cell.id,
-      metrics,
-      record,
-      report,
-      workload,
-      telemetry,
-    ),
+    metadata: rowMetadata(source, cell, evidence, telemetry),
     tags: telemetry.tags,
     toolSpans,
     ...spanTimes,
@@ -1153,12 +1241,15 @@ export function preflightAndMapBraintrustRows(
   for (const item of loaded) preflightSuite(item, expectedIdentity, seenCells);
 
   const rows = loaded.flatMap(({ input, suite }) =>
-    suite.artifact.cells.map((cell) => mapCell(input, suite, cell)),
+    suite.artifact.cells.map((cell) => mapSuiteCell(input, suite, cell)),
   );
   rows.sort(
     (left, right) =>
-      compareStrings(left.metadata.suiteLabel, right.metadata.suiteLabel) ||
-      compareStrings(left.input.scenario, right.input.scenario) ||
+      compareStrings(
+        left.metadata.suiteLabel ?? "",
+        right.metadata.suiteLabel ?? "",
+      ) ||
+      compareStrings(left.input.scenario ?? "", right.input.scenario ?? "") ||
       compareStrings(left.input.workloadId, right.input.workloadId),
   );
   return {
@@ -1177,6 +1268,46 @@ export function preflightAndMapBraintrustRows(
   };
 }
 
+/** Maps a single local run through the same normalized row contract as suites. */
+export function preflightAndMapClaudeRun(
+  path: string,
+): BraintrustMappingResult {
+  const { metadata, report, metrics, cells } = loadClaudeEvalRun(path);
+  const { provider, ...identity } = metadata.claudeSkills;
+  const source: RowSource = {
+    ...identity,
+    targetGit: metadata.git,
+    provider,
+    warnings: [],
+    codexReportFormat: null,
+  };
+  return {
+    suites: [],
+    claudeRun: {
+      provider,
+      timeoutSeconds: metadata.timeoutSeconds,
+      workloadConcurrency: metadata.workloadConcurrency,
+    },
+    rows: cells
+      .map(({ workload, workloadPath, record }) =>
+        mapCell(
+          source,
+          {
+            id: `skills/${workload.id}`,
+            scenario: null,
+            workloadId: workload.id,
+            workloadPath,
+            status: workload.status === "timeout" ? "failed" : workload.status,
+          },
+          { metrics, report, workload, record },
+        ),
+      )
+      .sort((left, right) =>
+        compareStrings(left.input.workloadId, right.input.workloadId),
+      ),
+  };
+}
+
 function rowEvent(row: BraintrustRow): BraintrustRowEvent {
   return {
     input: row.input,
@@ -1188,14 +1319,69 @@ function rowEvent(row: BraintrustRow): BraintrustRowEvent {
   };
 }
 
+function buildClaudeComparison(
+  rows: BraintrustRow[],
+  run: NonNullable<BraintrustMappingResult["claudeRun"]>,
+  options: BraintrustExportOptions,
+  baseline?: ClaudeBaseline,
+): ClaudeComparison {
+  const first = rows[0];
+  assert(first, "cannot compare a Claude run without rows");
+  assert(options.source === "local", "Claude run exports require local source");
+  assert(
+    Boolean(options.asBaseline) !== (options.baseExperiment !== undefined),
+    "Claude runs require exactly one of --as-baseline or --base-experiment",
+  );
+  const { metadata } = first;
+  assert(
+    options.sha === undefined || options.sha === metadata.targetGit.sha,
+    "Claude export SHA must match the measured target commit",
+  );
+  const matchSha256 = createHash("sha256")
+    .update(
+      JSON.stringify({
+        ...run,
+        agent: metadata.agent,
+        agentVersion: metadata.agentVersion,
+        requestedModel: metadata.requestedModel,
+        surface: metadata.surface,
+        server: metadata.server,
+        reportSchemaVersion: metadata.reportSchemaVersion,
+        metricsSchemaVersion: metadata.metricsSchemaVersion,
+        reportingContractSha256: metadata.reportingContractSha256,
+        resultSchemaSha256: metadata.resultSchemaSha256,
+        cells: rows.map(({ input, metadata: row }) => ({
+          workloadId: input.workloadId,
+          workloadPath: input.workloadPath,
+          promptSha256: input.promptSha256,
+          resolvedModel: row.resolvedModel,
+          intentProfile: row.intentProfile,
+        })),
+      }),
+    )
+    .digest("hex");
+  return {
+    ...run,
+    role: options.asBaseline ? "baseline" : "candidate",
+    matchSha256,
+    agentVersion: metadata.agentVersion,
+    resolvedModels: [...new Set(rows.map((row) => row.metadata.resolvedModel))],
+    ...(baseline ? { baseline } : {}),
+  };
+}
+
 export function buildBraintrustExperimentInit(
   mapping: BraintrustMappingResult,
   options: BraintrustExportOptions,
+  claudeBaseline?: ClaudeBaseline,
 ): BraintrustExperimentInit {
   const firstRow = mapping.rows[0];
   assert(firstRow, "cannot build experiment metadata without mapped rows");
   const firstSuite = mapping.suites[0];
-  assert(firstSuite, "cannot build experiment metadata without mapped suites");
+  assert(
+    firstSuite || mapping.claudeRun,
+    "cannot build experiment metadata without mapped evidence",
+  );
   const { metadata } = firstRow;
   const branch =
     options.branch !== undefined
@@ -1236,6 +1422,14 @@ export function buildBraintrustExperimentInit(
   ) {
     assertNonEmptyIdentity(options.baseExperimentId, "base experiment ID");
   }
+  const claudeComparison = mapping.claudeRun
+    ? buildClaudeComparison(
+        mapping.rows,
+        mapping.claudeRun,
+        options,
+        claudeBaseline,
+      )
+    : undefined;
   const experimentMetadata: BraintrustExperimentMetadata = {
     model: metadata.requestedModel,
     reasoningEffort: metadata.reasoningEffort,
@@ -1259,23 +1453,32 @@ export function buildBraintrustExperimentInit(
     suites: mapping.suites,
     targetGit: metadata.targetGit,
     measurementGit: metadata.measurementGit,
-    suiteSchemaVersion: firstSuite.suiteSchemaVersion,
+    ...(firstSuite
+      ? { suiteSchemaVersion: firstSuite.suiteSchemaVersion }
+      : {}),
     reportSchemaVersion: metadata.reportSchemaVersion,
     metricsSchemaVersion: metadata.metricsSchemaVersion,
-    exporterSchemaVersion: BRAINTRUST_EXPORTER_SCHEMA_VERSION,
-    exporterVersion: BRAINTRUST_EXPORTER_VERSION,
+    exporterSchemaVersion: claudeComparison
+      ? 4
+      : BRAINTRUST_EXPORTER_SCHEMA_VERSION,
+    exporterVersion: claudeComparison ? "4" : BRAINTRUST_EXPORTER_VERSION,
+    ...(claudeComparison
+      ? { agent: metadata.agent, surface: metadata.surface, claudeComparison }
+      : {}),
   };
   return {
     project: options.project,
     experiment: identity.experiment,
     update: false,
-    ...(options.baseExperiment !== undefined
+    ...(!mapping.claudeRun && options.baseExperiment !== undefined
       ? { baseExperiment: options.baseExperiment }
       : {}),
-    ...(options.baseExperiment === undefined &&
-    options.baseExperimentId !== undefined
-      ? { baseExperimentId: options.baseExperimentId }
-      : {}),
+    ...(claudeBaseline
+      ? { baseExperimentId: claudeBaseline.id }
+      : options.baseExperiment === undefined &&
+          options.baseExperimentId !== undefined
+        ? { baseExperimentId: options.baseExperimentId }
+        : {}),
     tags: identity.tags,
     metadata: experimentMetadata,
     repoInfo: {
@@ -1339,6 +1542,27 @@ interface BraintrustListedExperiment {
   metadata?: Record<string, unknown> | null;
 }
 
+interface BraintrustReadonlyExperiment {
+  id: Promise<string>;
+  fetch(options: { batchSize: number }): AsyncIterable<{
+    input?: unknown;
+    span_attributes?: Record<string, unknown>;
+  }>;
+}
+
+type OpenBraintrustExperiment = (
+  project: string,
+  name: string,
+) => Promise<BraintrustReadonlyExperiment>;
+
+async function openBraintrustExperiment(
+  project: string,
+  name: string,
+): Promise<BraintrustReadonlyExperiment> {
+  const { init } = await import("braintrust");
+  return init({ project, experiment: name, open: true, setCurrent: false });
+}
+
 function listedExperiments(value: unknown): BraintrustListedExperiment[] {
   assert(
     typeof value === "object" && value !== null && "objects" in value,
@@ -1381,6 +1605,22 @@ export async function resolveBraintrustMainExperiment(
   project: string,
   injectedSdk?: BraintrustSdk,
 ): Promise<BraintrustBaseExperiment | null> {
+  return safeBaseExperiment(
+    await findBraintrustExperiment(
+      project,
+      (experiment) =>
+        experiment.metadata?.channel === "main" &&
+        /^main-r\d+-a\d+$/.test(experiment.name),
+      injectedSdk,
+    ),
+  );
+}
+
+async function findBraintrustExperiment(
+  project: string,
+  matches: (experiment: BraintrustListedExperiment) => boolean,
+  injectedSdk?: BraintrustSdk,
+): Promise<BraintrustListedExperiment | null> {
   const sdk =
     injectedSdk ?? ((await import("braintrust")) as unknown as BraintrustSdk);
   assert(typeof sdk.login === "function", "Braintrust login is unavailable");
@@ -1401,14 +1641,8 @@ export async function resolveBraintrustMainExperiment(
         0,
       ),
     );
-    for (const experiment of page) {
-      if (
-        experiment.metadata?.channel === "main" &&
-        /^main-r\d+-a\d+$/.test(experiment.name)
-      ) {
-        return safeBaseExperiment(experiment);
-      }
-    }
+    const experiment = page.find(matches);
+    if (experiment) return experiment;
     if (page.length < Number(BRAINTRUST_EXPERIMENT_PAGE_SIZE)) return null;
     const final = page[page.length - 1];
     assert(final, "Braintrust experiment list page is empty");
@@ -1416,16 +1650,96 @@ export async function resolveBraintrustMainExperiment(
   }
 }
 
+/** Resolves the compatible named Claude baseline before creating a candidate. */
+export async function resolveBraintrustClaudeBaseline(
+  project: string,
+  name: string,
+  matchSha256: string,
+  inputs: BraintrustRowInput[],
+  injectedSdk?: BraintrustSdk,
+  openExperiment: OpenBraintrustExperiment = openBraintrustExperiment,
+): Promise<ClaudeBaseline> {
+  const experiment = await findBraintrustExperiment(
+    project,
+    (candidate) => candidate.name === name,
+    injectedSdk,
+  );
+  assert(experiment, "named Claude Braintrust baseline was not found");
+  const metadata = experiment.metadata;
+  const comparison = metadata?.claudeComparison as
+    | Partial<ClaudeComparison>
+    | undefined;
+  const target = metadata?.targetGit as
+    | Partial<BraintrustGitIdentity>
+    | undefined;
+  const sha = commitSha.safeParse(target?.sha);
+  assert(
+    metadata?.agent === "claude" &&
+      metadata.surface === "skills" &&
+      metadata.channel === "local" &&
+      comparison?.role === "baseline" &&
+      comparison.provider === "anthropic" &&
+      comparison.matchSha256 === matchSha256 &&
+      target?.dirty === false &&
+      sha.success,
+    "incompatible Claude baseline: compare its provider, model, settings, and prompt identities",
+  );
+  const stored = await openExperiment(project, name);
+  assert(
+    (await stored.id) === experiment.id,
+    "Claude baseline lookup returned a different experiment",
+  );
+  const unmatched = new Map(inputs.map((input) => [input.workloadId, input]));
+  for await (const row of stored.fetch({ batchSize: inputs.length + 1 })) {
+    if (row.span_attributes?.type !== "eval") continue;
+    const input = row.input as Partial<BraintrustRowInput> | null | undefined;
+    const matched = input?.workloadId
+      ? unmatched.get(input.workloadId)
+      : undefined;
+    assert(
+      matched &&
+        input &&
+        matched.scenario === input.scenario &&
+        matched.workloadPath === input.workloadPath &&
+        matched.promptSha256 === input.promptSha256 &&
+        matched.prompt === input.prompt,
+      "Claude baseline contains an unexpected, duplicate, or changed eval input",
+    );
+    unmatched.delete(matched.workloadId);
+  }
+  assert(
+    unmatched.size === 0,
+    "Claude baseline is missing persisted eval rows",
+  );
+  return { id: experiment.id, name: experiment.name, targetSha: sha.data };
+}
+
 export async function publishBraintrustRows(
   mapping: BraintrustMappingResult,
   options: BraintrustExportOptions,
   publisherFactory: BraintrustPublisherFactory = createBraintrustPublisher,
   baseResolver?: (project: string) => Promise<BraintrustBaseExperiment | null>,
+  claudeBaseResolver: ClaudeBaseResolver = resolveBraintrustClaudeBaseline,
 ): Promise<BraintrustExportResult> {
   let resolvedOptions = options;
+  let claudeBaseline: ClaudeBaseline | undefined;
   const channel =
     options.channel ?? (options.source === "local" ? "local" : "main");
-  if (options.baseExperiment !== undefined) {
+  if (mapping.claudeRun) {
+    const comparison = buildClaudeComparison(
+      mapping.rows,
+      mapping.claudeRun,
+      options,
+    );
+    if (options.baseExperiment !== undefined) {
+      claudeBaseline = await claudeBaseResolver(
+        options.project,
+        options.baseExperiment,
+        comparison.matchSha256,
+        mapping.rows.map((row) => row.input),
+      );
+    }
+  } else if (options.baseExperiment !== undefined) {
     cliAssert(
       options.source === "local",
       "explicit base experiment is only permitted for local exports",
@@ -1444,7 +1758,11 @@ export async function publishBraintrustRows(
       ...(base !== null ? { baseExperimentId: base.id } : {}),
     };
   }
-  const init = buildBraintrustExperimentInit(mapping, resolvedOptions);
+  const init = buildBraintrustExperimentInit(
+    mapping,
+    resolvedOptions,
+    claudeBaseline,
+  );
   const publisher = await publisherFactory(init);
   for (const row of mapping.rows) {
     const span = publisher.startSpan({
@@ -1470,6 +1788,13 @@ export async function publishBraintrustRows(
   }
   await publisher.flush();
   const baseExperiment = await publisher.fetchBaseExperiment();
+  if (claudeBaseline) {
+    assert(
+      baseExperiment?.id === claudeBaseline.id &&
+        baseExperiment.name === claudeBaseline.name,
+      "Braintrust readback did not confirm the linked Claude baseline",
+    );
+  }
   const experiment = await publisher.name();
   const url = await publisher.permalink();
   return {
@@ -1545,6 +1870,8 @@ export function parseBraintrustArgs(
   let githubRunAttempt: string | undefined;
   let githubRunUrl: string | undefined;
   let resultOut: string | undefined;
+  let runPath: string | undefined;
+  let asBaseline = false;
   let validateOnly = false;
   let experimentWasExplicit = false;
 
@@ -1553,15 +1880,17 @@ export function parseBraintrustArgs(
     if (!flag?.startsWith("--")) {
       cliAssert(false, `unknown argument: ${flag ?? ""}`);
     }
-    if (flag === "--validate-only") {
+    if (flag === "--validate-only" || flag === "--as-baseline") {
       cliAssert(!seenFlags.has(flag), `duplicate argument: ${flag}`);
       seenFlags.add(flag);
-      validateOnly = true;
+      if (flag === "--validate-only") validateOnly = true;
+      else asBaseline = true;
       continue;
     }
 
     cliAssert(
       flag === "--suite" ||
+        flag === "--run" ||
         flag === "--project" ||
         flag === "--experiment" ||
         flag === "--source" ||
@@ -1592,6 +1921,9 @@ export function parseBraintrustArgs(
     cliAssert(!seenFlags.has(flag), `duplicate argument: ${flag}`);
     seenFlags.add(flag);
     switch (flag) {
+      case "--run":
+        runPath = parsed.value;
+        break;
       case "--project":
         project = parsed.value;
         break;
@@ -1640,7 +1972,19 @@ export function parseBraintrustArgs(
     }
   }
 
-  cliAssert(suites.length > 0, "at least one --suite is required");
+  cliAssert(
+    runPath === undefined ? suites.length > 0 : suites.length === 0,
+    "specify a Claude --run or one or more Codex --suite inputs",
+  );
+  if (runPath !== undefined) {
+    cliAssert(source === "local", "--run requires --source local");
+    cliAssert(
+      asBaseline !== (baseExperiment !== undefined),
+      "--run requires exactly one of --as-baseline or --base-experiment",
+    );
+  } else {
+    cliAssert(!asBaseline, "--as-baseline requires --run");
+  }
   const hasGithubMetadata =
     githubRunId !== undefined ||
     githubRunAttempt !== undefined ||
@@ -1693,6 +2037,8 @@ export function parseBraintrustArgs(
 
   return {
     suites,
+    ...(runPath !== undefined ? { runPath } : {}),
+    ...(asBaseline ? { asBaseline } : {}),
     project,
     source,
     channel: channel ?? (source === "local" ? "local" : "main"),
@@ -1731,6 +2077,7 @@ function buildCliResult(
     experiment,
     rowCount: mapping.rows.length,
     suites: mapping.suites,
+    ...(mapping.claudeRun ? { runId: mapping.rows[0]?.metadata.runId } : {}),
     ...(url !== undefined ? { url } : {}),
     baseExperiment,
   };
@@ -1750,7 +2097,10 @@ export async function runBraintrustCli(
 ): Promise<BraintrustCliResult> {
   const now = runtime.now?.() ?? new Date();
   const parsedOptions = parseBraintrustArgs(argv, now);
-  const mapping = preflightAndMapBraintrustRows(parsedOptions.suites);
+  const mapping =
+    parsedOptions.runPath === undefined
+      ? preflightAndMapBraintrustRows(parsedOptions.suites)
+      : preflightAndMapClaudeRun(parsedOptions.runPath);
   const options: BraintrustCliOptions = { ...parsedOptions, now };
   const init = buildBraintrustExperimentInit(mapping, options);
   let result: BraintrustCliResult;
@@ -1774,6 +2124,7 @@ export async function runBraintrustCli(
       runtime.publisherFactory,
       runtime.baseResolver ??
         ((project) => resolveBraintrustMainExperiment(project)),
+      runtime.claudeBaseResolver,
     );
     result = buildCliResult(
       "export",
