@@ -95,6 +95,8 @@ async fn maps_public_problem_responses_without_echoing_details() {
         (400, r#"{"code":"VALIDATION_ERROR"}"#),
         (429, r#"{"code":"RATE_LIMITED"}"#),
         (502, r#"{"code":"UPSTREAM_ERROR"}"#),
+        (500, ""),
+        (200, r#"{"invalid":true}"#),
         (504, r#"{"code":"TIMEOUT"}"#),
     ] {
         let (url, wire) = server(status, body).await;
@@ -136,7 +138,11 @@ async fn maps_public_problem_responses_without_echoing_details() {
                 assert_eq!(status, 429);
                 assert_eq!(retry_after_seconds, Some(12));
             }
-            ApiError::UpstreamFailure => assert_eq!(status, 502),
+            ApiError::UpstreamFailure { retryable } => {
+                assert!(matches!(status, 500 | 502));
+                assert_eq!(retryable, status == 502);
+            }
+            ApiError::MalformedResponse => assert_eq!(status, 200),
             ApiError::Timeout => assert_eq!(status, 504),
             other => panic!("unexpected error {other:?}"),
         }

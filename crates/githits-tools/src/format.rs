@@ -1,6 +1,7 @@
 mod text;
 
 pub use text::{TextOptions, format_text};
+pub(crate) use text::{sanitize, wrap};
 
 use crate::PackageResult;
 use githits_api::{Changelog, LifecycleFinding, LifecycleWarning};

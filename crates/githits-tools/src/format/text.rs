@@ -411,7 +411,7 @@ fn relative_date(value: Option<&str>, now: OffsetDateTime) -> Option<String> {
     Some("just now".into())
 }
 
-fn sanitize(text: &str) -> String {
+pub(crate) fn sanitize(text: &str) -> String {
     static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x1f\x7f-\x9f]")
             .expect("valid terminal control pattern")
@@ -419,7 +419,7 @@ fn sanitize(text: &str) -> String {
     CONTROL.replace_all(text, "").into_owned()
 }
 
-fn wrap(text: &str, width: usize) -> String {
+pub(crate) fn wrap(text: &str, width: usize) -> String {
     let normal = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean = sanitize(&normal);
     let mut current = String::new();

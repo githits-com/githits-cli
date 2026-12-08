@@ -19,8 +19,9 @@ Run `Target::run()` with the host's `PackageApi` implementation, then use
 `format_json()` or `format_text()` on the successful result. Text takes the
 host's width, color setting and clock through `TextOptions`.
 Invalid inputs and API failures return a `ToolError` with the shared error
-message, code, retryability and structured details. The binary supplies any
-local credential recovery instructions.
+message, code, retryability and structured details. Its JSON and text
+formatters are shared across adapters. The binary supplies local credential
+and command recovery instructions to the formatter.
 
 The `ApiClient` implementation from `githits-api` is re-exported by
 `githits-tools`. It takes a base URL, a provider that

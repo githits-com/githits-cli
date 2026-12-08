@@ -19,10 +19,10 @@ pub struct BearerToken(header::HeaderValue);
 impl BearerToken {
     pub fn new(token: &str) -> Result<Self, ApiError> {
         if token.is_empty() {
-            return Err(ApiError::Unauthenticated);
+            return Err(ApiError::MissingCredential);
         }
         let mut value = header::HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|_| ApiError::Unauthenticated)?;
+            .map_err(|_| ApiError::InvalidCredential)?;
         value.set_sensitive(true);
         Ok(Self(value))
     }
@@ -42,6 +42,10 @@ pub struct RequestDiagnostics<'a> {
 pub enum ApiError {
     #[error("Invalid public API configuration.")]
     InvalidConfiguration,
+    #[error("No local GitHits authentication token found.")]
+    MissingCredential,
+    #[error("The supplied authentication credential is invalid.")]
+    InvalidCredential,
     #[error("Authentication required.")]
     Unauthenticated,
     #[error("Access denied.")]
@@ -60,8 +64,10 @@ pub enum ApiError {
     RateLimited { retry_after_seconds: Option<u64> },
     #[error("The public API request timed out.")]
     Timeout,
-    #[error("The public API could not return a valid response.")]
-    UpstreamFailure,
+    #[error("The public API request failed.")]
+    UpstreamFailure { retryable: bool },
+    #[error("The public API returned an invalid response.")]
+    MalformedResponse,
     #[error("The public API could not be reached.")]
     Network,
 }
@@ -73,29 +79,35 @@ impl ApiError {
             code: String,
             #[serde(default)]
             available_package_versions: Vec<String>,
+            retryable: Option<bool>,
         }
 
+        let problem = serde_json::from_slice::<Problem>(bytes).ok();
+        let retryable = problem
+            .as_ref()
+            .and_then(|problem| problem.retryable)
+            .unwrap_or(matches!(status.as_u16(), 502 | 503));
         match status.as_u16() {
             400 | 422 => Self::InvalidRequest,
             401 => Self::Unauthenticated,
             403 => Self::Forbidden,
-            404 => match serde_json::from_slice::<Problem>(bytes) {
-                Ok(problem) => match problem.code.as_str() {
+            404 => match problem {
+                Some(problem) => match problem.code.as_str() {
                     "PACKAGE_NOT_FOUND" => Self::PackageNotFound,
                     "VERSION_NOT_FOUND" => Self::VersionNotFound {
                         available_versions: problem.available_package_versions,
                     },
                     "NO_RELEASED_VERSIONS" => Self::NoReleasedVersions,
                     "NO_CURRENT_RELEASE" => Self::NoCurrentRelease,
-                    _ => Self::UpstreamFailure,
+                    _ => Self::UpstreamFailure { retryable },
                 },
-                Err(_) => Self::UpstreamFailure,
+                None => Self::UpstreamFailure { retryable },
             },
             429 => Self::RateLimited {
                 retry_after_seconds,
             },
             504 => Self::Timeout,
-            _ => Self::UpstreamFailure,
+            _ => Self::UpstreamFailure { retryable },
         }
     }
 }
@@ -210,7 +222,7 @@ impl ApiClient {
 
         match response {
             Ok(status) if status.is_success() => {
-                serde_json::from_slice(&bytes).map_err(|_| ApiError::UpstreamFailure)
+                serde_json::from_slice(&bytes).map_err(|_| ApiError::MalformedResponse)
             }
             Ok(status) => Err(ApiError::from_response(status, &bytes, retry_after_seconds)),
             Err(error) if error.is_timeout() => Err(ApiError::Timeout),

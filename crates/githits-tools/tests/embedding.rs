@@ -224,6 +224,28 @@ async fn embedding_host_gets_the_same_mapped_error_envelope() {
             "details":{"retryAfterSeconds":12}
         })
     );
+    assert!(error.text(80, None).contains("Try again in 12 seconds."));
+}
+
+#[tokio::test]
+async fn distinguishes_a_missing_credential_from_api_authentication_rejection() {
+    use githits_tools::{ApiClient, Url};
+    let api = ApiClient::new(
+        Url::parse("http://127.0.0.1:1").unwrap(),
+        || Err(ApiError::MissingCredential),
+        |_| panic!("missing local credentials must prevent an HTTP request"),
+    )
+    .unwrap();
+    let target = Target::parse("npm:express").unwrap();
+    let Err(error) = target.run(&api, Format::Text, false).await else {
+        panic!("expected local authentication error");
+    };
+    assert_eq!(error.code, "AUTH_REQUIRED");
+    assert_eq!(error.details, Some(json!({"authSource": "local"})));
+    assert_eq!(
+        error.text(80, Some("Run githits login.")),
+        "No local GitHits authentication token found.\n\nRun githits login."
+    );
 }
 
 #[tokio::test]

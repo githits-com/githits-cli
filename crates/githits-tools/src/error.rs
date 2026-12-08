@@ -1,4 +1,4 @@
-use crate::{ApiError, Target};
+use crate::{ApiError, Target, format};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::fmt;
@@ -29,6 +29,43 @@ impl ToolError {
         serde_json::to_string(self).expect("serializable tool error")
     }
 
+    /// Render shared terminal and MCP error text. A host may supply recovery
+    /// instructions, kept on their own lines so commands can be copied.
+    pub fn text(&self, width: usize, recovery: Option<&str>) -> String {
+        let width = if width == 0 { 80 } else { width.min(80) };
+        let retry_seconds = self
+            .details
+            .as_ref()
+            .and_then(|details| details.get("retryAfterSeconds"))
+            .and_then(Value::as_u64);
+        let mut message = self.message.clone();
+        if self.retryable
+            && let Some(seconds) = retry_seconds
+        {
+            let timing = match seconds {
+                0 => "Try again now.".into(),
+                1 => "Try again in 1 second.".into(),
+                _ => format!("Try again in {seconds} seconds."),
+            };
+            message.push(' ');
+            message.push_str(&timing);
+        }
+        let mut text = format::wrap(&message, width);
+        if let Some(recovery) = recovery {
+            text.push_str("\n\n");
+            text.push_str(
+                &recovery
+                    .lines()
+                    .map(format::sanitize)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        } else if self.retryable && retry_seconds.is_none() {
+            text.push_str("\n\nTry again.");
+        }
+        text
+    }
+
     pub(crate) fn argument(message: impl Into<String>) -> Self {
         Self::new("INVALID_ARGUMENT", message, false)
     }
@@ -36,6 +73,10 @@ impl ToolError {
     pub(crate) fn from_api(error: ApiError, target: &Target) -> Self {
         let message = error.to_string();
         match error {
+            ApiError::MissingCredential | ApiError::InvalidCredential => Self {
+                details: Some(json!({"authSource": "local"})),
+                ..Self::new("AUTH_REQUIRED", message, false)
+            },
             ApiError::Unauthenticated => Self {
                 details: Some(json!({"authSource": "server"})),
                 ..Self::new(
@@ -68,7 +109,10 @@ impl ToolError {
                 }
             }
             ApiError::NoReleasedVersions => Self::new("NOT_FOUND", message, false),
-            ApiError::NoCurrentRelease => Self::new("NO_CURRENT_RELEASE", message, false),
+            ApiError::NoCurrentRelease => Self {
+                details: Some(json!({"graphqlCode":"NO_CURRENT_RELEASE"})),
+                ..Self::new("BACKEND_ERROR", message, false)
+            },
             ApiError::InvalidRequest | ApiError::InvalidConfiguration => Self::argument(message),
             ApiError::RateLimited {
                 retry_after_seconds,
@@ -78,7 +122,10 @@ impl ToolError {
             },
             ApiError::Timeout => Self::new("TIMEOUT", message, true),
             ApiError::Network => Self::new("NETWORK", message, true),
-            ApiError::UpstreamFailure => Self::new("BACKEND_ERROR", message, true),
+            ApiError::UpstreamFailure { retryable } => {
+                Self::new("BACKEND_ERROR", message, retryable)
+            }
+            ApiError::MalformedResponse => Self::new("PROTOCOL_ERROR", message, false),
         }
     }
 }
