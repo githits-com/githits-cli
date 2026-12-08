@@ -311,16 +311,14 @@ pub fn format_grep_error(
         }
         return lines.join("\n");
     }
-    let mut output = error.text(options.width, None);
-    if let Some(hint) = details["hint"].as_str() {
-        let hint = sanitize(hint);
-        if options.syntax == GrepSyntax::Cli {
-            output.push_str(&format!("\n  hint: {hint}"));
-        } else {
-            output.push_str(&format!("\n\n{hint}"));
+    match (options.syntax, details["hint"].as_str()) {
+        (GrepSyntax::Mcp, Some(hint)) => error.text_with_hint(options.width, hint),
+        (GrepSyntax::Cli, Some(hint)) => {
+            let output = error.text(options.width, None);
+            format!("{output}\n  hint: {}", sanitize(hint))
         }
+        (_, None) => error.text(options.width, None),
     }
-    output
 }
 
 pub(super) fn preparation_reason(reason: &str) -> &str {

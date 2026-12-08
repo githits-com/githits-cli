@@ -700,20 +700,28 @@ fn repository_label(repo: &str, sha: Option<&str>) -> String {
     let label = Url::parse(repo)
         .ok()
         .and_then(|url| {
-            let prefix = match url.host_str()? {
-                "github.com" => "github",
-                "gitlab.com" => "gitlab",
-                "codeberg.org" => "codeberg",
-                "git.launchpad.net" => "launchpad",
+            if url.query().is_some()
+                || url.fragment().is_some()
+                || url.port().is_some()
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
+                return None;
+            }
+            let path = url.path().strip_prefix('/')?.trim_end_matches('/');
+            let segments = path.split('/').count();
+            let prefix = match (url.host_str()?, url.scheme(), segments) {
+                ("github.com", "https" | "http", 2) => "github",
+                ("gitlab.com", "https", 2..) if !path.contains("/-/") => "gitlab",
+                ("codeberg.org", "https", 2) => "codeberg",
+                ("git.launchpad.net" | "code.launchpad.net", "https", 3 | 4 | 6)
+                    if path.starts_with('~') && !path.ends_with(".git") =>
+                {
+                    "launchpad"
+                }
                 _ => return None,
             };
-            Some(format!(
-                "{prefix}:{}",
-                url.path()
-                    .trim_matches('/')
-                    .trim_end_matches(".git")
-                    .replace('@', "%40")
-            ))
+            Some(format!("{prefix}:{}", path.replace('@', "%40")))
         })
         .unwrap_or_else(|| repo.into());
     sha.map(|value| format!("{label}@{}", value.chars().take(8).collect::<String>()))

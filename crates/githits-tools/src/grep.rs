@@ -274,6 +274,7 @@ fn validate_result(result: &GrepResponse) -> Result<(), ToolError> {
             let item = evidence(hit);
             let line = &item.line_slice.content;
             !indices.contains(&item.target_index)
+                || item.read.path.is_some() != matches!(hit, GrepHit::Repository { .. })
                 || item.line == 0
                 || item.match_start_byte > item.match_end_byte
                 || item.match_end_byte > line.len() as u64

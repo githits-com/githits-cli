@@ -122,6 +122,8 @@ pub struct GrepSlice {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct GrepReadAction {
     pub target: String,
+    // Required on the wire, with an explicit null for a page locator.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub path: Option<String>,
     pub start_line: u64,
     pub end_line: u64,

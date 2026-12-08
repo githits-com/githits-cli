@@ -310,6 +310,8 @@ async fn rejects_malformed_results_before_rendering_byte_spans() {
         ("/next_cursor", json!("")),
         ("/hits/0/target_index", json!(9)),
         ("/hits/0/line", json!(0)),
+        ("/hits/0/read/path", json!(null)),
+        ("/hits/1/read/path", json!("not-a-site-path")),
         ("/hits/0/match_start_byte", json!(4)), // Inside é.
         ("/hits/0/match_end_byte", json!(4)),
         ("/hits/0/match_end_byte", json!(5)),
@@ -348,7 +350,7 @@ async fn terminal_preparation_hints_translate_unknown_reasons_and_omit_echoes() 
         ]
     });
     let cli = options(GrepSyntax::Cli);
-    let error = run_fixture(Err((409, &fixture.to_string())), cli)
+    let mut error = run_fixture(Err((409, &fixture.to_string())), cli)
         .await
         .unwrap_err();
     assert_eq!(error.code, "NOT_FOUND");
@@ -368,7 +370,36 @@ async fn terminal_preparation_hints_translate_unknown_reasons_and_omit_echoes() 
     );
     let rendered = format_grep_error(&error, None, cli);
     assert_eq!(rendered.matches("Site has no searchable pages.").count(), 1);
-    assert!(rendered.contains("hint: Target 2: target is unavailable"));
+    assert!(rendered.ends_with(
+        "  hint: Target 2: target is unavailablenpm:example: package source was not found"
+    ));
+
+    let mcp = options(GrepSyntax::Mcp);
+    error.retryable = true;
+    assert_eq!(
+        format_grep_error(&error, None, mcp),
+        concat!(
+            "Cannot resolve the repository. Site has no searchable pages.\n\n",
+            "Target 2: target is unavailable\n",
+            "npm:example: package source was not found\n\n",
+            "Try again."
+        )
+    );
+    let narrow = GrepTextOptions { width: 30, ..mcp };
+    assert!(format_grep_error(&error, None, narrow).ends_with(concat!(
+        "Target 2: target is\nunavailable\n",
+        "npm:example: package source\nwas not found\n\n",
+        "Try again."
+    )));
+
+    let details = error.details.as_mut().unwrap();
+    details["action"] = details["hint"].clone();
+    assert_eq!(
+        format_grep_error(&error, None, mcp)
+            .matches("Target 2:")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -614,4 +645,54 @@ async fn merges_unicode_highlight_spans_and_quotes_exact_read_locators() {
     assert!(!mcp.contains('\t'));
     assert!(!mcp.contains('\u{1b}'));
     assert!(mcp.contains(r#"cursor="opaque test cursor""#));
+}
+
+#[test]
+fn site_read_locator_must_include_an_explicit_null_path() {
+    let mut fixture: Value = serde_json::from_str(MIXED).unwrap();
+    fixture["hits"][1]["read"]
+        .as_object_mut()
+        .unwrap()
+        .remove("path");
+    let error = serde_json::from_value::<GrepResponse>(fixture).unwrap_err();
+    assert_eq!(error.to_string(), "missing field \x60path\x60");
+}
+
+#[tokio::test]
+async fn repository_labels_preserve_names_and_non_repository_urls() {
+    for (url, label) in [
+        (
+            "https://github.com/example/example.git",
+            "github:example/example.git",
+        ),
+        (
+            "https://github.com/example/example/tree/main",
+            "https://github.com/example/example/tree/main",
+        ),
+        (
+            "https://github.com/example/example?view=1",
+            "https://github.com/example/example?view=1",
+        ),
+        (
+            "https://code.launchpad.net/~owner/+git/repo",
+            "launchpad:~owner/+git/repo",
+        ),
+        (
+            "https://example.googlesource.com/repo",
+            "https://example.googlesource.com/repo",
+        ),
+    ] {
+        let mut fixture: Value = serde_json::from_str(MIXED).unwrap();
+        fixture["targets"][0]["repo_url"] = json!(url);
+        let text = run_fixture(
+            Ok(&fixture.to_string()),
+            GrepTextOptions {
+                width: 120,
+                ..options(GrepSyntax::Mcp)
+            },
+        )
+        .await
+        .unwrap();
+        assert!(text.contains(&format!("  - {label}@01234567")), "{text}");
+    }
 }
