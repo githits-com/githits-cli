@@ -26,33 +26,33 @@ pub(crate) struct GrepArgs {
     #[arg(short = 's', long, overrides_with = "ignore_case")]
     case_sensitive: bool,
     /// Lines after each match.
-    #[arg(short = 'A', long)]
+    #[arg(short = 'A', long, allow_hyphen_values = true)]
     after_context: Vec<String>,
     /// Lines before each match.
-    #[arg(short = 'B', long)]
+    #[arg(short = 'B', long, allow_hyphen_values = true)]
     before_context: Vec<String>,
     /// Lines on both sides. -A and -B override their respective side.
-    #[arg(short = 'C', long)]
+    #[arg(short = 'C', long, allow_hyphen_values = true)]
     context: Vec<String>,
     /// Exact source path, applied to all source targets. Repeatable.
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     path: Vec<String>,
     /// Source path prefix. Repeatable.
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     path_prefix: Vec<String>,
     /// Source path glob. Repeatable.
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     glob: Vec<String>,
     /// Repository files: source, documentation, or all (default all).
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     corpus: Option<String>,
     /// Global match cap from 1 to 1000.
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     limit: Option<String>,
     /// Continue with the same ordered operands and controls.
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     cursor: Option<String>,
-    #[arg(long, help = format!("Wait for target preparation (0-{MAX_GREP_WAIT_TIMEOUT_MS} ms, default 30000)"))]
+    #[arg(long, allow_hyphen_values = true, help = format!("Wait for target preparation (0-{MAX_GREP_WAIT_TIMEOUT_MS} ms, default 30000)"))]
     wait: Option<String>,
     /// Emit the detailed JSON page.
     #[arg(long)]
@@ -145,11 +145,7 @@ impl GrepArgs {
         };
         let json = self.json;
         let target = (self.targets.len() == 1).then(|| self.targets[0].clone());
-        let result = match self.input() {
-            Ok(input) => execute(input, options).await,
-            Err(error) => Err(error),
-        };
-        match result {
+        match self.execute(options).await {
             Ok(text) if writeln!(stdout().lock(), "{text}").is_ok() => ExitCode::SUCCESS,
             Ok(_) => ExitCode::FAILURE,
             Err(error) => {
@@ -164,18 +160,27 @@ impl GrepArgs {
             }
         }
     }
+    async fn execute(self, options: GrepTextOptions) -> Result<String, Failure> {
+        // The CLI checks authentication before validating the search controls.
+        let environment = crate::Environment::from_env()?;
+        let token = environment.credential()?;
+        let search = self.input()?.prepare(GrepSyntax::Cli)?;
+        let api = client(environment, token)?;
+        if let Some(notice) = search.text_notice() {
+            eprintln!("{notice}");
+        }
+        search.run(&api, options).await
+    }
 }
 
-pub(crate) async fn execute(input: GrepInput, options: GrepTextOptions) -> Result<String, Failure> {
-    let search = input.prepare(options.syntax)?;
+pub(crate) async fn execute_mcp(
+    input: GrepInput,
+    options: GrepTextOptions,
+) -> Result<String, Failure> {
+    let search = input.prepare(GrepSyntax::Mcp)?;
     let environment = crate::Environment::from_env()?;
     let token = environment.credential()?;
     let api = client(environment, token)?;
-    if options.syntax == GrepSyntax::Cli
-        && let Some(notice) = search.text_notice()
-    {
-        eprintln!("{notice}");
-    }
     search.run(&api, options).await
 }
 

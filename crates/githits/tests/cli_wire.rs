@@ -92,30 +92,70 @@ fn grep_cli_parser_failures_keep_the_json_error_contract() {
 }
 
 #[test]
-fn grep_cli_rejects_a_wait_over_the_advertised_limit() {
+fn grep_cli_rejects_wait_outside_the_advertised_range() {
+    for wait in ["-1", "210001"] {
+        let output = Command::new(CLI)
+            .args(["grep", "router", "npm:express", "--wait", wait, "--json"])
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr).unwrap(),
+            serde_json::json!({
+                "error":"--wait must be a safe integer from 0 to 210000.",
+                "code":"INVALID_ARGUMENT",
+                "retryable":false
+            })
+        );
+    }
+}
+
+#[test]
+fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
+    for (flag, value, message) in [
+        ("-A", "-1", "--after-context: nonnegative safe integer required. Got \"-1\"."),
+        ("--limit", "-5", "--limit must be a safe integer from 1 to 1000."),
+    ] {
+        let output = Command::new(CLI)
+            .args(["grep", "router", "npm:express", flag, value, "--json"])
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        assert_eq!(error["error"], message);
+    }
+
+    let config_root = std::env::temp_dir().join(format!(
+        "githits-cli-{}-{}-grep-auth",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+    ));
+    std::fs::create_dir(&config_root).unwrap();
     let output = Command::new(CLI)
-        .args([
-            "grep",
-            "router",
-            "npm:express",
-            "--wait",
-            "210001",
-            "--json",
-        ])
-        .env("GITHITS_ENV", "invalid")
+        .args(["grep", "router", "npm:express", "--wait", "210001", "--json"])
+        .env("GITHITS_ENV", "prod")
+        .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
         .env_remove("GITHITS_API_TOKEN")
+        .env("GITHITS_AUTH_STORAGE", "file")
+        .env("XDG_CONFIG_HOME", &config_root)
+        .env("APPDATA", &config_root)
         .output()
         .unwrap();
+    let _ = std::fs::remove_dir_all(&config_root);
     assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    assert_eq!(
-        serde_json::from_slice::<Value>(&output.stderr).unwrap(),
-        serde_json::json!({
-            "error":"--wait must be a safe integer from 0 to 210000.",
-            "code":"INVALID_ARGUMENT",
-            "retryable":false
-        })
-    );
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "AUTH_REQUIRED");
 }
 
 #[test]

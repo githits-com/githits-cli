@@ -752,8 +752,12 @@ describe("unified grep CLI", () => {
     }
   });
 
-  it.each(["package_version_not_found", "repository_ref_not_found"] as const)(
-    "retains additional blockers and path facts for %s in text",
+  it.each([
+    "package_version_not_found",
+    "repository_ref_not_found",
+    "repository_not_found",
+  ] as const)(
+    "retains additional blockers and path facts for %s on separate lines",
     async (reason) => {
       const issues = [
         {
@@ -793,10 +797,13 @@ describe("unified grep CLI", () => {
             }),
           ),
         ).rejects.toThrow("exit");
-        const text = String(error.mock.calls[0]?.[0]).replace(/\s+/g, " ");
+        const text = String(error.mock.calls[0]?.[0]);
         expect(text).toContain("First target diagnostic.");
-        expect(text).toContain("npm:a: path lib/a.js");
-        expect(text).toContain("npm:b: repository was not found");
+        expect(text).toContain(
+          reason === "repository_not_found"
+            ? "  hint: npm:a: path lib/a.js\n    npm:b: repository was not found"
+            : "\n\nnpm:a: path lib/a.js\nnpm:b: repository was not found",
+        );
         expect(text).not.toMatch(/repository_not_found|--wait/);
       } finally {
         error.mockRestore();

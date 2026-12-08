@@ -129,7 +129,7 @@ async fn call_grep(mut arguments: Value) -> CallToolResult {
         width: 80,
         color: false,
     };
-    let output = crate::grep::execute(input, options).await;
+    let output = crate::grep::execute_mcp(input, options).await;
     match output {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
