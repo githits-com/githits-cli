@@ -13,6 +13,8 @@ import {
   assertSearchTerminalText,
   assertTransitiveVulnerabilityText,
   buildMcpParityCommand,
+  comparePkgInfoJson,
+  comparePkgInfoText,
   EXPECTED_STABLE_TOP_LEVEL_COMMANDS,
   EXPECTED_TOP_LEVEL_COMMANDS,
   formatCliLiveCohortSummary,
@@ -25,7 +27,7 @@ import { parseMcpCallArgs } from "./mcp-call.ts";
 import { parseMcpSmokeArgs, STABLE_MCP_SMOKE_CONFIG } from "./mcp-smoke.ts";
 import { toStdioLaunch } from "./smoke-launch-target.ts";
 
-it("normalizes explicit package info gaps and refreshing fields while preserving source dates", () => {
+it("normalizes refreshing package info fields while preserving gaps and source dates", () => {
   expect(
     normalizePkgInfoComparisonJson({
       results: [
@@ -50,16 +52,76 @@ it("normalizes explicit package info gaps and refreshing fields while preserving
       {
         target: "npm:express",
         info: {
+          licenseInfo: { releaseValue: "MIT" },
           publishedAt: "2024-12-05",
           downloads: { lastMonth: "number", refreshedAt: "string" },
           github: { stars: "number", lastPushedAt: "2026-12-07" },
-          vulnerabilities: { assessmentStatus: "NON_AFFECTING" },
+          vulnerabilities: {
+            assessmentComplete: true,
+            coverageGaps: [{ message: "Synthetic coverage gap" }],
+            assessmentStatus: "NON_AFFECTING",
+          },
         },
       },
     ],
   });
   expect(parseCliSmokeArgs(["--case", "pkg_info"]).caseName).toBe("pkg_info");
   expect(parseMcpSmokeArgs(["--case", "pkg_info"]).caseName).toBe("pkg_info");
+});
+
+it("reports each absent public API JSON field at its batch position", () => {
+  const actual = {
+    results: [
+      {
+        target: "npm:a",
+        info: { license: "MIT", downloads: { lastMonth: 10 } },
+      },
+      {
+        target: "npm:a",
+        info: { license: "MIT", downloads: { lastMonth: 11 } },
+      },
+    ],
+  };
+  const expected = structuredClone(actual);
+  const gaps = { licenseInfo: { releaseValue: "MIT" } };
+  Object.assign(expected.results[0]?.info ?? {}, gaps);
+  Object.assign(expected.results[1]?.info ?? {}, gaps);
+  expect(comparePkgInfoJson(actual, expected)).toEqual({
+    known: ["results.0.info.licenseInfo", "results.1.info.licenseInfo"],
+    unexpected: [],
+  });
+  Object.assign(actual.results[0]?.info ?? {}, gaps);
+  expect(comparePkgInfoJson(actual, expected)).toEqual({
+    known: ["results.1.info.licenseInfo"],
+    unexpected: [],
+  });
+  Object.assign(actual.results[1]?.info ?? {}, {
+    licenseInfo: { releaseValue: "ISC" },
+  });
+  expect(comparePkgInfoJson(actual, expected)).toEqual({
+    known: [],
+    unexpected: ["results.1.info.licenseInfo.releaseValue"],
+  });
+});
+
+it("reports TypeScript-only text lines and sections while detecting changed rendered gaps", () => {
+  const expected =
+    "title\n\nRepository  repo (20 stars)\nPackage registry  registry\nDownloads  100 / month\n\nRecent changes\n  1.0.0";
+  const native = "title\n\nRepository  repo (25 stars)\nDownloads  101 / month";
+  expect(comparePkgInfoText(native, expected)).toEqual({
+    known: ["Package registry", "Recent changes"],
+    unexpected: [],
+  });
+  expect(
+    comparePkgInfoText(`${native}\n\nRecent changes\n  1.0.0`, expected),
+  ).toEqual({
+    known: ["Package registry"],
+    unexpected: [],
+  });
+  expect(
+    comparePkgInfoText(`${native}\n\nRecent changes\n  2.0.0`, expected)
+      .unexpected,
+  ).toEqual(["terminal text"]);
 });
 
 describe("CLI search smoke contract", () => {

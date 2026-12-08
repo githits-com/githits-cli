@@ -1,6 +1,8 @@
 use crate::{DataGroup, PackageApi, PackageInfo, PackageRequest, ToolError};
 use serde::Deserialize;
 
+pub const MAX_PKG_INFO_TARGETS: usize = 30;
+
 pub(crate) const REGISTRIES: &[&str] = &[
     "npm",
     "pypi",
@@ -36,11 +38,47 @@ pub enum Format {
 
 #[derive(Debug, Deserialize)]
 pub struct PkgInfoInput {
-    pub target: String,
+    #[serde(default, deserialize_with = "present_target")]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub targets: Vec<String>,
     #[serde(default)]
     pub verbose: bool,
     #[serde(default)]
     pub format: Format,
+}
+
+// An omitted target is allowed. A supplied target must be a string.
+fn present_target<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(value).map(Some)
+}
+
+impl PkgInfoInput {
+    /// Validate the selection before parsing each package spec.
+    pub fn specs(&self) -> Result<&[String], ToolError> {
+        if self.targets.is_empty() {
+            return self
+                .target
+                .as_ref()
+                .map(std::slice::from_ref)
+                .ok_or_else(|| ToolError::argument("Pass a target or a nonempty targets array."));
+        }
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|target| !target.trim().is_empty())
+        {
+            return Err(ToolError::argument(
+                "Pass either target or targets, not both.",
+            ));
+        }
+        if self.targets.len() > MAX_PKG_INFO_TARGETS {
+            return Err(ToolError::argument(format!(
+                "Package info batches accept 1 to {MAX_PKG_INFO_TARGETS} targets."
+            )));
+        }
+        Ok(&self.targets)
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]

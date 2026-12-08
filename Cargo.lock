@@ -484,6 +484,7 @@ version = "0.43.0"
 dependencies = [
  "apple-native-keyring-store",
  "clap",
+ "futures-util",
  "githits-tools",
  "keyring-core",
  "rmcp",

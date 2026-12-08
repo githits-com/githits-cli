@@ -1,8 +1,10 @@
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CLI: &str = env!("CARGO_BIN_EXE_githits");
@@ -126,6 +128,28 @@ fn auth_storage_errors_identify_the_source_and_invalid_setting() {
     }
 }
 
+fn read_request(client: &mut TcpStream) -> String {
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut request = Vec::new();
+    while !request.ends_with(b"\r\n\r\n") {
+        let mut chunk = [0; 1024];
+        let count = client.read(&mut chunk).unwrap();
+        assert_ne!(count, 0);
+        request.extend_from_slice(&chunk[..count]);
+    }
+    String::from_utf8(request).unwrap()
+}
+
+fn respond(client: &mut TcpStream, status: &str, body: &str) {
+    write!(
+        client,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    ).unwrap();
+}
+
 fn package_server(
     status: &'static str,
     body: &'static str,
@@ -134,24 +158,109 @@ fn package_server(
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
         let (mut client, _) = listener.accept().unwrap();
-        client
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") {
-            let mut chunk = [0; 1024];
-            let count = client.read(&mut chunk).unwrap();
-            assert_ne!(count, 0);
-            request.extend_from_slice(&chunk[..count]);
-        }
-        write!(
-            client,
-            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        ).unwrap();
-        String::from_utf8(request).unwrap()
+        let request = read_request(&mut client);
+        respond(&mut client, status, body);
+        request
     });
     (url, server)
+}
+
+#[test]
+fn pkg_info_batch_bounds_parallel_requests_and_preserves_every_position() {
+    let targets = [
+        "npm:slow-fixture",
+        "npm:missing-fixture",
+        "npm:duplicate-fixture",
+        "npm:duplicate-fixture",
+        "npm:fifth-fixture",
+        "npm:sixth-fixture",
+    ];
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let active = Arc::new(AtomicUsize::new(0));
+        let mut peak = 0;
+        let mut requests = Vec::new();
+        for _ in targets {
+            let (mut client, _) = listener.accept().unwrap();
+            peak = peak.max(active.fetch_add(1, Ordering::SeqCst) + 1);
+            let active = Arc::clone(&active);
+            requests.push(std::thread::spawn(move || {
+                let request = read_request(&mut client);
+                let delay = if request.starts_with("GET /v1/packages/npm/slow-fixture?") {
+                    160
+                } else {
+                    80
+                };
+                std::thread::sleep(Duration::from_millis(delay));
+                active.fetch_sub(1, Ordering::SeqCst);
+                if request.starts_with("GET /v1/packages/npm/missing-fixture?") {
+                    respond(
+                        &mut client,
+                        "404 Not Found",
+                        r#"{"code":"PACKAGE_NOT_FOUND"}"#,
+                    );
+                } else {
+                    respond(&mut client, "200 OK", EXPRESS);
+                }
+            }));
+        }
+        for request in requests {
+            request.join().unwrap();
+        }
+        peak
+    });
+    let output = Command::new(CLI)
+        .args(["pkg", "info", "--json"])
+        .args(targets.into_iter().flat_map(|target| ["--package", target]))
+        .env("GITHITS_ENV", "prod")
+        .env("GITHITS_PUBLIC_API_URL", url)
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .env_remove("GITHITS_DEBUG")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+    assert!((2..=4).contains(&server.join().unwrap()));
+    let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let items = payload["results"].as_array().unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item["target"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        targets
+    );
+    assert_eq!(items[1]["code"], "NOT_FOUND");
+    assert_eq!(items[2], items[3]);
+    assert_eq!(items[5]["info"]["version"], "4.21.2");
+}
+
+#[test]
+fn pkg_info_batch_rejects_mixed_inputs_and_over_limit_batches_before_requests() {
+    let batch = ["--package", "npm:express"].repeat(31);
+    for (args, expected) in [
+        (
+            &["npm:express", "--package", "npm:react"][..],
+            "Pass a positional package spec or repeatable --package entries, not both.",
+        ),
+        (&batch, "Package info batches accept 1 to 30 targets."),
+    ] {
+        let output = Command::new(CLI)
+            .args(["pkg", "info", "--json"])
+            .args(args)
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .env_remove("GITHITS_DEBUG")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        assert_eq!(error["error"], expected);
+    }
 }
 
 #[test]

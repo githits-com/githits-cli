@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 githits-tools.workspace = true
 rmcp = { version = "3.12.1", default-features = false, features = ["server", "transport-io"] }
 serde.workspace = true

@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 use time::macros::format_description;
 use unicode_width::UnicodeWidthStr;
 
+#[derive(Clone, Copy)]
 pub struct TextOptions {
     pub width: usize,
     pub color: bool,
@@ -30,6 +31,14 @@ impl Default for TextOptions {
 
 /// Render the CLI text, including its terminating newline.
 pub fn format_text(result: &PackageResult, options: TextOptions) -> String {
+    format_package_text(result, options, None)
+}
+
+pub(super) fn format_package_text(
+    result: &PackageResult,
+    options: TextOptions,
+    position: Option<usize>,
+) -> String {
     let report = &result.report;
     let package = &report.package;
     let release = &report.selected_version;
@@ -47,10 +56,16 @@ pub fn format_text(result: &PackageResult, options: TextOptions) -> String {
         }
     };
 
-    let name = color(&package.name, "1");
+    let identity =
+        position.map(|position| format!("[{position}] {}:{}", package.registry, package.name));
+    let name = color(identity.as_deref().unwrap_or(&package.name), "1");
     let version = sanitize(&release.resolved_version);
     let mut header = format!("{name} @ {version}");
-    if let Some(license) = release.license.as_deref().filter(|value| !value.is_empty()) {
+    let compact_selected_batch =
+        position.is_some() && release.requested_version.is_some() && !result.verbose;
+    if !compact_selected_batch
+        && let Some(license) = release.license.as_deref().filter(|value| !value.is_empty())
+    {
         header.push_str(&format!(" | {}", sanitize(license)));
     }
     let mut sections = vec![header];
@@ -63,18 +78,20 @@ pub fn format_text(result: &PackageResult, options: TextOptions) -> String {
     }
 
     let mut fields = Vec::new();
-    if let Some(requested) = &release.requested_version {
-        if requested != &release.resolved_version {
-            fields.push(("Requested", requested.clone()));
-        }
-        if let Some(latest) = &package.latest_version {
-            let latest = if release.is_latest {
-                "This release"
-            } else {
-                latest
-            };
-            fields.push(("Registry latest", latest.into()));
-        }
+    if let Some(requested) = &release.requested_version
+        && requested != &release.resolved_version
+    {
+        fields.push(("Requested", requested.clone()));
+    }
+    if (position.is_some() || release.requested_version.is_some())
+        && let Some(latest) = &package.latest_version
+    {
+        let latest = if position.is_none() && release.is_latest {
+            "This release"
+        } else {
+            latest
+        };
+        fields.push(("Registry latest", latest.into()));
     }
     let mut popularity = Vec::new();
     if let Some(github) = &package.github_repository {

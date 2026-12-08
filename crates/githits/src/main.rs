@@ -4,9 +4,10 @@ mod mcp;
 use auth::Environment;
 use clap::error::{ContextKind, ErrorKind};
 use clap::{Parser, Subcommand};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use githits_tools::{
     ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
-    format_pkg_info_json, format_text,
+    format_pkg_info_batch, format_pkg_info_json, format_text,
 };
 use serde_json::json;
 use std::env;
@@ -39,7 +40,11 @@ enum PackageCommand {
     /// Show a package overview.
     Info {
         /// Package spec, e.g. npm:express or npm:express@4.21.2.
-        spec: String,
+        #[arg(required_unless_present = "packages")]
+        spec: Option<String>,
+        /// Repeat for a batch of up to 30 package specs.
+        #[arg(long = "package", value_name = "SPEC")]
+        packages: Vec<String>,
         /// Show lifecycle sources, publisher details, GitHub metadata and changelog notes.
         #[arg(short, long)]
         verbose: bool,
@@ -66,12 +71,14 @@ async fn main() -> ExitCode {
             command:
                 PackageCommand::Info {
                     spec,
+                    packages,
                     verbose,
                     json,
                 },
         } => {
             let input = PkgInfoInput {
                 target: spec,
+                targets: packages,
                 verbose,
                 format: if json { Format::Json } else { Format::Text },
             };
@@ -88,40 +95,18 @@ async fn main() -> ExitCode {
                 ..TextOptions::default()
             };
             let width = options.width;
-            match execute(&input, options).await {
+            match execute(&input, options, Surface::Cli).await {
                 Ok(output) => {
                     let mut out = stdout().lock();
-                    let written = if json {
-                        writeln!(out, "{output}")
-                    } else {
-                        write!(out, "{output}")
-                    };
-                    if written.is_ok() {
+                    if writeln!(out, "{}", output.text.trim_end()).is_ok() && output.failed == 0 {
                         ExitCode::SUCCESS
                     } else {
                         ExitCode::FAILURE
                     }
                 }
                 Err(failure) => {
-                    let failure = failure.with_version_retry(|target| {
-                        let operand = if target.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric() || b"_:@%+=,./-".contains(&byte)
-                        }) {
-                            target.to_owned()
-                        } else {
-                            format!("'{}'", target.replace('\'', "'\"'\"'"))
-                        };
-                        let verbose = if verbose { " --verbose" } else { "" };
-                        let json = if json { " --json" } else { "" };
-                        format!("Try: githits pkg info {operand}{verbose}{json}")
-                    });
                     if json {
-                        let result = format_pkg_info_json(&input.target, Err(&failure));
-                        if failure.is_lookup_error() {
-                            println!("{result}");
-                        } else {
-                            eprintln!("{result}");
-                        }
+                        eprintln!("{}", failure.json());
                     } else {
                         eprintln!("{}", error_text(&failure, width));
                     }
@@ -186,10 +171,63 @@ fn parse_cli() -> Result<Cli, ExitCode> {
     Err(ExitCode::FAILURE)
 }
 
-async fn execute(input: &PkgInfoInput, options: TextOptions) -> Result<String, Failure> {
+const PACKAGE_REQUEST_CONCURRENCY: usize = 4;
+
+#[derive(Clone, Copy)]
+enum Surface {
+    Cli,
+    Mcp,
+}
+
+struct PackageOutput {
+    text: String,
+    failed: usize,
+    total: usize,
+}
+
+impl Surface {
+    fn retry(self, target: &str, input: &PkgInfoInput) -> String {
+        match self {
+            Self::Mcp => format!("Retry pkg_info with target={}.", json!(target)),
+            Self::Cli => {
+                let operand = if target
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_:@%+=,./-".contains(&byte))
+                {
+                    target.to_owned()
+                } else {
+                    format!("'{}'", target.replace('\'', "'\"'\"'"))
+                };
+                let verbose = if input.verbose { " --verbose" } else { "" };
+                let json = if input.format == Format::Json {
+                    " --json"
+                } else {
+                    ""
+                };
+                format!("Try: githits pkg info {operand}{verbose}{json}")
+            }
+        }
+    }
+}
+
+async fn execute(
+    input: &PkgInfoInput,
+    options: TextOptions,
+    surface: Surface,
+) -> Result<PackageOutput, Failure> {
     let environment = Environment::from_env()?;
     let credential = environment.credential()?;
-    let target = Target::parse(&input.target)?;
+    let batch = !input.targets.is_empty();
+    if matches!(surface, Surface::Cli) && batch && input.target.is_some() {
+        return Err(configuration(
+            "Pass a positional package spec or repeatable --package entries, not both.",
+        ));
+    }
+    let specs = input.specs()?;
+    let targets = specs
+        .iter()
+        .map(|spec| Target::parse(spec))
+        .collect::<Result<Vec<_>, _>>()?;
     let debug = env::var("GITHITS_DEBUG").is_ok_and(|value| {
         value
             .split(',')
@@ -206,10 +244,47 @@ async fn execute(input: &PkgInfoInput, options: TextOptions) -> Result<String, F
         },
     )
     .map_err(|_| configuration("Invalid GITHITS_PUBLIC_API_URL."))?;
-    let report = target.run(&api, input.format, input.verbose).await?;
-    Ok(match input.format {
-        Format::Text => format_text(&report, options),
-        Format::Json => format_pkg_info_json(&input.target, Ok(&report)).to_string(),
+    let reports: Vec<_> = stream::iter(targets)
+        .map(|target| {
+            let api = &api;
+            async move {
+                let result = target.run(api, input.format, input.verbose).await;
+                Ok(match result {
+                    Err(error) if matches!(error.code, "AUTH_REQUIRED" | "ACCESS_DENIED") => {
+                        return Err(error);
+                    }
+                    Err(error) => {
+                        Err(error.with_version_retry(|target| surface.retry(target, input)))
+                    }
+                    Ok(report) => Ok(report),
+                })
+            }
+        })
+        .buffered(PACKAGE_REQUEST_CONCURRENCY)
+        .try_collect()
+        .await?;
+    let results: Vec<_> = specs.iter().map(String::as_str).zip(reports).collect();
+    let failed = results.iter().filter(|(_, result)| result.is_err()).count();
+    let text = if batch {
+        format_pkg_info_batch(&results, input.format, options)
+    } else {
+        let (target, result) = results
+            .into_iter()
+            .next()
+            .expect("a single lookup has one result");
+        match (input.format, result) {
+            (Format::Text, Ok(report)) => format_text(&report, options),
+            (Format::Json, Ok(report)) => format_pkg_info_json(target, Ok(&report)).to_string(),
+            (Format::Json, Err(error)) if error.is_lookup_error() => {
+                format_pkg_info_json(target, Err(&error)).to_string()
+            }
+            (_, Err(error)) => return Err(error),
+        }
+    };
+    Ok(PackageOutput {
+        text,
+        failed,
+        total: specs.len(),
     })
 }
 
