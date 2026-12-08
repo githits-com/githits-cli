@@ -226,6 +226,16 @@ fn pkg_info_json_reports_a_lookup_failure_in_stdout_with_exit_status_one() {
             assert_eq!(payload["results"].as_array().unwrap().len(), 1);
             assert_eq!(payload["results"][0]["target"], "npm:missing-fixture");
             assert_eq!(payload["results"][0]["code"], code);
+            if body.contains("NO_CURRENT_RELEASE") {
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stdout).trim_end(),
+                    concat!(
+                        r#"{"results":[{"target":"npm:missing-fixture","#,
+                        r#""error":"The package has no current release. Request an exact published version.","#,
+                        r#""code":"BACKEND_ERROR","retryable":false,"details":{"graphqlCode":"NO_CURRENT_RELEASE"}}]}"#
+                    )
+                );
+            }
         } else {
             assert!(output.stdout.is_empty());
             let payload: Value = serde_json::from_slice(&output.stderr).unwrap();

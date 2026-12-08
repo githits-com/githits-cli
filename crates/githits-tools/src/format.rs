@@ -17,7 +17,9 @@ pub fn format_pkg_info_json(target: &str, result: Result<&PackageResult, &ToolEr
         Ok(report) => json!({"target": target, "info": format_json(report)}),
         Err(error) if error.is_lookup_error() => {
             let mut item = json!(error);
-            item["target"] = json!(target);
+            item.as_object_mut()
+                .expect("tool error serializes as an object")
+                .shift_insert(0, "target".into(), json!(target));
             item
         }
         Err(error) => return json!(error),
