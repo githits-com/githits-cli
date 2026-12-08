@@ -43,6 +43,15 @@ exports to register, execute and format `pkg_info` with a mock API.
 API problems use typed codes and recovery fields. Validation errors include
 the public problem reason when present and its code in `details.apiCode`.
 
+The `GrepApi` boundary sends a single `POST /v1/grep` per page. The caller
+supplies ordered targets, matching controls and an optional cursor. The public
+API owns target expansion, search and continuation. A first-page request has a
+30-second transport allowance in addition to its requested preparation wait.
+The maximum preparation wait is 210000 ms. Continuations use the transport
+allowance alone. `GrepProblem` preserves the API's search error code, HTTP
+status, retry guidance and any structured preparation issues so the host can
+render recovery without making a second request.
+
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an
 explicit version, it also requests the selected-release changelog body to

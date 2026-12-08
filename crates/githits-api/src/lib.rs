@@ -1,12 +1,14 @@
 //! Async client for the GitHits public API. The caller supplies credentials,
 //! the base URL, and the destination for diagnostics.
 
+mod grep;
 mod package;
 
+pub use grep::*;
 pub use package::*;
 pub use reqwest::Url;
 
-use reqwest::{StatusCode, header};
+use reqwest::{RequestBuilder, StatusCode, header};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -135,6 +137,8 @@ fn retry_after(value: &header::HeaderValue) -> Option<u64> {
     Some(remaining.ceil().max(0.0) as u64)
 }
 
+const REQUEST_ALLOWANCE: Duration = Duration::from_secs(30);
+
 type CredentialProvider = dyn Fn() -> Result<BearerToken, ApiError> + Send + Sync;
 type DiagnosticsSink = dyn Fn(RequestDiagnostics<'_>) + Send + Sync;
 
@@ -173,7 +177,7 @@ impl ApiClient {
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .timeout(Duration::from_secs(30))
+            .timeout(REQUEST_ALLOWANCE)
             .build()
             .map_err(|_| ApiError::InvalidConfiguration)?;
         Ok(Self {
@@ -195,12 +199,7 @@ impl ApiClient {
                 detail: None,
             });
         }
-        let token = (self.credentials)()?;
-        let mut url = self.base_url.clone();
-        url.path_segments_mut()
-            .map_err(|_| ApiError::InvalidConfiguration)?
-            .pop_if_empty()
-            .extend(["v1", "packages", request.registry, request.name]);
+        let url = self.url(["v1", "packages", request.registry, request.name])?;
         let fields = request
             .groups
             .iter()
@@ -215,11 +214,32 @@ impl ApiClient {
             http_request = http_request.query(&[("version", version)]);
         }
 
+        let response = self.send(http_request, "GET", url.path()).await?;
+        if response.status.is_success() {
+            serde_json::from_slice(&response.bytes).map_err(|_| ApiError::MalformedResponse)
+        } else {
+            Err(response.into_api_error())
+        }
+    }
+
+    fn url<'a>(&self, segments: impl IntoIterator<Item = &'a str>) -> Result<Url, ApiError> {
+        let mut url = self.base_url.clone();
+        url.path_segments_mut()
+            .map_err(|_| ApiError::InvalidConfiguration)?
+            .pop_if_empty()
+            .extend(segments);
+        Ok(url)
+    }
+
+    async fn send(
+        &self,
+        request: RequestBuilder,
+        method: &'static str,
+        path: &str,
+    ) -> Result<ApiResponse, ApiError> {
+        let token = (self.credentials)()?;
         let start = Instant::now();
-        let response = http_request
-            .header(header::AUTHORIZATION, token.0)
-            .send()
-            .await;
+        let response = request.header(header::AUTHORIZATION, token.0).send().await;
         let mut status = None;
         let mut retry_after_seconds = None;
         let mut bytes = Vec::new();
@@ -239,20 +259,67 @@ impl ApiClient {
         }
         .await;
         (self.diagnostics)(RequestDiagnostics {
-            method: "GET",
-            path: url.path(),
+            method,
+            path,
             status: status.map(|value| value.as_u16()),
             duration: start.elapsed(),
             bytes: bytes.len(),
         });
-
         match response {
-            Ok(status) if status.is_success() => {
-                serde_json::from_slice(&bytes).map_err(|_| ApiError::MalformedResponse)
-            }
-            Ok(status) => Err(ApiError::from_response(status, &bytes, retry_after_seconds)),
+            Ok(status) => Ok(ApiResponse {
+                status,
+                retry_after_seconds,
+                bytes,
+            }),
             Err(error) if error.is_timeout() => Err(ApiError::Timeout),
             Err(_) => Err(ApiError::Network),
+        }
+    }
+}
+
+struct ApiResponse {
+    status: StatusCode,
+    retry_after_seconds: Option<u64>,
+    bytes: Vec<u8>,
+}
+
+impl ApiResponse {
+    fn into_api_error(self) -> ApiError {
+        ApiError::from_response(self.status, &self.bytes, self.retry_after_seconds)
+    }
+}
+
+impl GrepApi for ApiClient {
+    async fn grep(&self, request: GrepRequest) -> Result<GrepResponse, GrepError> {
+        // The API never waits on a continuation. Cap only the HTTP allowance;
+        // the API still receives and validates the caller's unchanged value.
+        let wait_ms = request
+            .wait_timeout_ms
+            .unwrap_or_default()
+            .min(MAX_GREP_WAIT_TIMEOUT_MS);
+        let timeout = if request
+            .cursor
+            .as_deref()
+            .is_some_and(|cursor| !cursor.trim().is_empty())
+        {
+            REQUEST_ALLOWANCE
+        } else {
+            REQUEST_ALLOWANCE + Duration::from_millis(u64::from(wait_ms))
+        };
+        let url = self.url(["v1", "grep"])?;
+        let http_request = self.http.post(url.clone()).timeout(timeout).json(&request);
+        let response = self.send(http_request, "POST", url.path()).await?;
+        if response.status.is_success() {
+            return serde_json::from_slice(&response.bytes)
+                .map_err(|_| ApiError::MalformedResponse.into());
+        }
+        match serde_json::from_slice::<GrepProblem>(&response.bytes) {
+            Ok(mut problem) => {
+                problem.status = response.status.as_u16();
+                problem.retry_after_seconds = response.retry_after_seconds;
+                Err(problem.into())
+            }
+            Err(_) => Err(response.into_api_error().into()),
         }
     }
 }

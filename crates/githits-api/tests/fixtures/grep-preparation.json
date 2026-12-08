@@ -1,0 +1,39 @@
+{
+  "type": "https://api.githits.dev/problems/grep-target-preparation-required",
+  "title": "Grep target preparation required",
+  "status": 409,
+  "detail": "Some targets could not be searched.",
+  "instance": "urn:request:fixture",
+  "code": "GREP_TARGET_PREPARATION_REQUIRED",
+  "retryable": true,
+  "target_issues": [
+    {
+      "input_index": 0,
+      "target": "npm:example@1.2.3",
+      "reason": "repository_indexing",
+      "retryable": true,
+      "progress_ref": "source-progress-fixture",
+      "suggested_site_targets": [],
+      "message": "Source indexing is still running.",
+      "repo_url": "https://github.com/example/example",
+      "requested_version": "1.2.3",
+      "suggested_refs": [{"ref": "refs/heads/main", "version": null}],
+      "available_refs": [{"ref": "refs/tags/v1.2.2", "version": "1.2.2"}],
+      "available_versions": null
+    },
+    {
+      "input_index": null,
+      "target": null,
+      "reason": "documentation_publishing",
+      "retryable": true,
+      "progress_ref": null,
+      "suggested_site_targets": ["site:docs.example.test/reference"],
+      "message": null,
+      "repo_url": null,
+      "requested_version": null,
+      "suggested_refs": null,
+      "available_refs": null,
+      "available_versions": null
+    }
+  ]
+}
