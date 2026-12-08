@@ -88,9 +88,16 @@ describe("agent skills packaging", () => {
 
     expectContainsAll(mcpContent, [
       "package-relative paths for packages",
-      "swift:github.com/<owner>/<repo>",
-      "zig:gh/<owner>/<repo>",
+      "REGISTRY:NAME@VERSION",
+      "npm:express@5.2.1",
+      "swift:github.com/OWNER/REPO",
+      "zig:gh/OWNER/REPO",
     ]);
+    const targetGuidance = mcpContent
+      .split(/\r?\n\r?\n/)
+      .find((paragraph) => paragraph.startsWith("Packages use "));
+    expect(targetGuidance).toBeDefined();
+    expect(targetGuidance).not.toMatch(/<[A-Za-z][^>\n]*>/);
     for (const content of [codeReference]) {
       expectContainsAll(content, [
         "swift:github.com/<owner>/<repo>",
