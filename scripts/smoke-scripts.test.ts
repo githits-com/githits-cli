@@ -17,12 +17,50 @@ import {
   EXPECTED_TOP_LEVEL_COMMANDS,
   formatCliLiveCohortSummary,
   JSON_PARITY_FIXTURES,
+  normalizePkgInfoComparisonJson,
   parseCliSmokeArgs,
   parseRootHelpCommands,
 } from "./cli-smoke.ts";
 import { parseMcpCallArgs } from "./mcp-call.ts";
 import { parseMcpSmokeArgs, STABLE_MCP_SMOKE_CONFIG } from "./mcp-smoke.ts";
 import { toStdioLaunch } from "./smoke-launch-target.ts";
+
+it("normalizes explicit package info gaps and refreshing fields while preserving source dates", () => {
+  expect(
+    normalizePkgInfoComparisonJson({
+      results: [
+        {
+          target: "npm:express",
+          info: {
+            licenseInfo: { releaseValue: "MIT" },
+            publishedAt: "2024-12-05",
+            downloads: { lastMonth: 123, refreshedAt: "2026-12-08" },
+            github: { stars: 45, lastPushedAt: "2026-12-07" },
+            vulnerabilities: {
+              assessmentComplete: true,
+              coverageGaps: [{ message: "Synthetic coverage gap" }],
+              assessmentStatus: "NON_AFFECTING",
+            },
+          },
+        },
+      ],
+    }),
+  ).toEqual({
+    results: [
+      {
+        target: "npm:express",
+        info: {
+          publishedAt: "2024-12-05",
+          downloads: { lastMonth: "number", refreshedAt: "string" },
+          github: { stars: "number", lastPushedAt: "2026-12-07" },
+          vulnerabilities: { assessmentStatus: "NON_AFFECTING" },
+        },
+      },
+    ],
+  });
+  expect(parseCliSmokeArgs(["--case", "pkg_info"]).caseName).toBe("pkg_info");
+  expect(parseMcpSmokeArgs(["--case", "pkg_info"]).caseName).toBe("pkg_info");
+});
 
 describe("CLI search smoke contract", () => {
   const valid = `No results available yet.
@@ -619,6 +657,7 @@ describe("smoke script options", () => {
     expect(compactPackageFixtures).toEqual([
       {
         name: "pkg_info",
+        pinnedTarget: "npm:express@5.2.1",
         cliArgs: ["pkg", "info", "npm:express", "--json"],
         mcpTool: "pkg_info",
         mcpArgs: { target: "npm:express", format: "json" },
@@ -1008,6 +1047,7 @@ it("keeps cargo metadata parity smoke on the client-normalized path", () => {
     JSON_PARITY_FIXTURES.find(({ name }) => name === "pkg_info_cargo"),
   ).toEqual({
     name: "pkg_info_cargo",
+    pinnedTarget: "cargo:serde@1.0.228",
     cliArgs: ["pkg", "info", "cargo:serde", "--json"],
     mcpTool: "pkg_info",
     mcpArgs: { target: "cargo:serde", format: "json" },

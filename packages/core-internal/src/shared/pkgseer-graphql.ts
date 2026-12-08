@@ -25,7 +25,10 @@
 
 import { validateServiceUrl } from "../services/config.js";
 import type { ServiceDiagnostics } from "../services/runtime-diagnostics.js";
-import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithTimeout } from "./fetch-timeout.js";
+import {
+  DEFAULT_FETCH_TIMEOUT_MS,
+  fetchTextWithDiagnostics,
+} from "./fetch-timeout.js";
 import {
   httpRateLimitExtensions,
   parsePkgseerErrorDetails,
@@ -106,9 +109,9 @@ export async function postPkgseerGraphql(
   );
   const clientHeaders = request.clientHeaders?.();
 
-  let received: { response: Response; responseBody: string };
+  let received: { response: Response; body: string };
   try {
-    received = await fetchWithTimeout(
+    received = await fetchTextWithDiagnostics(
       `${baseUrl(endpointUrl)}/api/graphql`,
       {
         method: "POST",
@@ -125,7 +128,7 @@ export async function postPkgseerGraphql(
         }),
       },
       { fetchFn: request.fetchFn, timeoutMs },
-      async (response) => ({ response, responseBody: await response.text() }),
+      request.diagnostics,
     );
   } catch (cause) {
     request.signal?.throwIfAborted();
@@ -142,7 +145,7 @@ export async function postPkgseerGraphql(
     );
   }
 
-  const { response, responseBody } = received;
+  const { response, body: responseBody } = received;
   request.signal?.throwIfAborted();
   const parsedBody = parseJsonOrNull(responseBody);
   throwIfTermsAcceptanceRequired(parsedBody);

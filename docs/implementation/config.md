@@ -90,7 +90,17 @@ Package/source access uses the OSS service URL selected by `GITHITS_ENV` unless 
 | `GITHITS_DISABLE_SKILL_UPDATE` | Disable local MCP skill maintenance when non-empty | `1` |
 | `GITHITS_SESSION_ID` | Override automatic session detection (`[A-Za-z0-9_-]{1,64}`) | `factory_run-42_agent-a` |
 | `GITHITS_TELEMETRY` | Emit end-of-run timing spans to stderr for local profiling | `1` |
+| `GITHITS_DEBUG` | Enable one or more diagnostic areas on stderr | `http-request` |
 | `GITHITS_DISABLE_UPDATE_CHECK` | Disable npm latest-version update notices | `1` |
+
+### HTTP request diagnostics
+
+`GITHITS_DEBUG=http-request` emits one JSON line per completed or failed request
+from the shared GraphQL and REST transports. Each event includes the method,
+URL path, HTTP status when received, duration in milliseconds, and response
+body bytes after HTTP decoding. The event excludes query parameters, headers,
+and request and response content. The experimental Rust binary emits the same
+request fields for its public API calls. See [Rust workspace](rust-workspace.md).
 
 ### Request session identifiers
 

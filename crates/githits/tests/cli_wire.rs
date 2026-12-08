@@ -1,0 +1,264 @@
+use serde_json::Value;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const CLI: &str = env!("CARGO_BIN_EXE_githits");
+const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
+
+#[test]
+fn requires_https_for_non_loopback_overrides_before_loading_credentials() {
+    for url in ["", "http://example.test"] {
+        let output = Command::new(CLI)
+            .args(["pkg", "info", "npm:express", "--json"])
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_AUTH_STORAGE", "invalid-mode")
+            .env_remove("GITHITS_API_TOKEN")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("Invalid GITHITS_PUBLIC_API_URL")
+        );
+    }
+}
+
+#[test]
+fn malformed_package_info_commands_keep_the_json_error_contract() {
+    for (args, message) in [
+        (
+            vec!["pkg", "info", "--json"],
+            "error: missing required argument 'spec'",
+        ),
+        (
+            vec!["pkg", "info", "npm:express", "--unknown-option", "--json"],
+            "error: unknown option '--unknown-option'",
+        ),
+    ] {
+        let output = Command::new(CLI)
+            .args(args)
+            .env("GITHITS_ENV", "invalid")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        assert_eq!(error["error"], message);
+        assert_eq!(error["retryable"], false);
+    }
+}
+
+#[test]
+fn auth_storage_errors_identify_the_source_and_invalid_setting() {
+    struct ConfigFixture(PathBuf);
+    impl Drop for ConfigFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let config_root = std::env::temp_dir().join(format!(
+        "githits-cli-{}-{}-auth-config",
+        std::process::id(),
+        timestamp.as_nanos(),
+    ));
+    std::fs::create_dir(&config_root).unwrap();
+    let fixture = ConfigFixture(config_root);
+    let config_root = &fixture.0;
+    let config_dir = config_root.join("githits");
+    std::fs::create_dir(&config_dir).unwrap();
+    let config_file = config_dir.join("config.toml");
+    let invalid = " invalid-storage-fixture ";
+    let mode_error = format!(
+        "Invalid auth storage mode \"{invalid}\". Use \"keychain\" or \"file\". File mode stores OAuth credentials unencrypted on disk."
+    );
+    let path = config_file.display();
+    let cases = [
+        (
+            invalid,
+            String::new(),
+            format!("Invalid GITHITS_AUTH_STORAGE: {mode_error}"),
+        ),
+        (
+            "",
+            format!("[auth]\nstorage = \"{invalid}\""),
+            format!("Invalid GitHits config at {path}: {mode_error}"),
+        ),
+        (
+            "",
+            "[auth]\nstorage = malformed-fixture".into(),
+            format!(
+                "Cannot parse GitHits config at {path}: string values must be quoted, expected literal string at line 2, column 11"
+            ),
+        ),
+    ];
+    let outputs = cases.map(|(mode, raw_toml, expected)| {
+        std::fs::write(&config_file, raw_toml).unwrap();
+        let output = Command::new(CLI)
+            .args(["pkg", "info", "npm:express", "--json"])
+            .env("GITHITS_ENV", "prod")
+            .env_remove("GITHITS_PUBLIC_API_URL")
+            .env_remove("GITHITS_API_TOKEN")
+            .env("GITHITS_AUTH_STORAGE", mode)
+            .env("XDG_CONFIG_HOME", config_root)
+            .env("APPDATA", config_root)
+            .output()
+            .unwrap();
+        (output, expected)
+    });
+    for (output, expected) in outputs {
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        assert_eq!(error["error"], expected);
+        assert_eq!(error["retryable"], false);
+    }
+}
+
+fn package_server(
+    status: &'static str,
+    body: &'static str,
+) -> (String, std::thread::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut chunk = [0; 1024];
+            let count = client.read(&mut chunk).unwrap();
+            assert_ne!(count, 0);
+            request.extend_from_slice(&chunk[..count]);
+        }
+        write!(
+            client,
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ).unwrap();
+        String::from_utf8(request).unwrap()
+    });
+    (url, server)
+}
+
+#[test]
+fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
+    let (url, server) = package_server("200 OK", EXPRESS);
+    let output = Command::new(CLI)
+        .args(["pkg", "info", "npm:express@4.21.2", "--json"])
+        .env("GITHITS_ENV", "dev")
+        .env("GITHITS_PUBLIC_API_URL", url)
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .env("GITHITS_DEBUG", "http-request")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["results"].as_array().unwrap().len(), 1);
+    assert_eq!(payload["results"][0]["target"], "npm:express@4.21.2");
+    assert_eq!(payload["results"][0]["info"]["version"], "4.21.2");
+    let diagnostics: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(diagnostics["method"], "GET");
+    assert_eq!(diagnostics["path"], "/v1/packages/npm/express");
+    assert_eq!(diagnostics["status"], 200);
+    assert_eq!(diagnostics["responseBytes"], EXPRESS.len());
+    assert!(
+        !String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("local-cli-wire-fixture")
+    );
+    let request = server.join().unwrap();
+    assert!(request.starts_with("GET /v1/packages/npm/express?"));
+    assert!(request.contains("version=4.21.2"));
+    assert!(request.contains("selected_version.changelog.body"));
+}
+
+#[test]
+fn pkg_info_json_reports_a_lookup_failure_in_stdout_with_exit_status_one() {
+    for (status, body, code, target_error) in [
+        (
+            "404 Not Found",
+            r#"{"code":"PACKAGE_NOT_FOUND"}"#,
+            "NOT_FOUND",
+            true,
+        ),
+        (
+            "404 Not Found",
+            r#"{"code":"NO_CURRENT_RELEASE"}"#,
+            "BACKEND_ERROR",
+            true,
+        ),
+        (
+            "502 Bad Gateway",
+            r#"{"code":"UPSTREAM_ERROR"}"#,
+            "BACKEND_ERROR",
+            true,
+        ),
+        ("502 Bad Gateway", "", "BACKEND_ERROR", false),
+    ] {
+        let (url, server) = package_server(status, body);
+        let output = Command::new(CLI)
+            .args(["pkg", "info", "npm:missing-fixture", "--json"])
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .env_remove("GITHITS_DEBUG")
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        if target_error {
+            assert!(output.stderr.is_empty());
+            let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(payload["results"].as_array().unwrap().len(), 1);
+            assert_eq!(payload["results"][0]["target"], "npm:missing-fixture");
+            assert_eq!(payload["results"][0]["code"], code);
+            if body.contains("NO_CURRENT_RELEASE") {
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stdout).trim_end(),
+                    concat!(
+                        r#"{"results":[{"target":"npm:missing-fixture","#,
+                        r#""error":"The package has no current release. Request an exact published version.","#,
+                        r#""code":"BACKEND_ERROR","retryable":false,"details":{"graphqlCode":"NO_CURRENT_RELEASE"}}]}"#
+                    )
+                );
+            }
+        } else {
+            assert!(output.stdout.is_empty());
+            let payload: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(payload["code"], code);
+        }
+    }
+}
+
+#[test]
+fn help_and_version_are_available_with_invalid_network_configuration() {
+    for args in [
+        vec!["--help"],
+        vec!["--version"],
+        vec!["pkg", "info", "--help"],
+    ] {
+        let output = Command::new(CLI)
+            .args(args)
+            .env("GITHITS_ENV", "wrong")
+            .env("GITHITS_PUBLIC_API_URL", "wrong")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(!output.stdout.is_empty());
+        assert!(output.stderr.is_empty());
+    }
+}

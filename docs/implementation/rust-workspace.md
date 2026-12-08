@@ -1,12 +1,13 @@
 # Rust workspace
 
-The root Cargo workspace builds the experimental GitHits Rust libraries. The
+The root Cargo workspace builds the experimental GitHits Rust CLI and libraries. The
 published CLI and MCP package remain TypeScript.
 
 | Crate | Ownership |
 | --- | --- |
 | `githits-api` | Typed requests and responses for the GitHits public API, HTTP errors, timeouts and request diagnostics. |
 | `githits-tools` | Tool definitions, package target parsing, API group selection and shared text and JSON output. |
+| `githits` | Command parsing, stdio MCP adaptation, service configuration and local credential lookup. |
 
 ## Embedding
 
@@ -15,9 +16,11 @@ by `definitions()` in its own tool registry. Each entry supplies a name,
 description, JSON Schema and four tool annotations. The host can deserialize the
 arguments as `PkgInfoInput`, parse its target with `Target::parse()`, and route
 the request based on the canonical registry, package name and optional version.
-Run `Target::run()` with the host's `PackageApi` implementation, then use
-`format_json()` or `format_text()` on the successful result. Text takes the
-host's width, color setting and clock through `TextOptions`.
+Run `Target::run()` with the host's `PackageApi` implementation. Use
+`format_pkg_info_json()` for the JSON result contract, `format_json()` for
+just the successful overview, or `format_text()` for its text. Text takes
+the host's width, color setting, clock, and optional unresolved-advisory
+action through `TextOptions`.
 Invalid inputs and API failures return a `ToolError` with the shared error
 message, code, retryability and structured details. Its JSON and text
 formatters are shared across adapters. The binary supplies local credential
@@ -33,8 +36,8 @@ byte count. The libraries read no configuration files, environment variables,
 or keychain entries. An embedding host is responsible for credential lookup,
 storage and renewal. The integration test in `githits-tools` uses its public
 exports to register, execute and format `pkg_info` with a mock API.
-API problems use typed codes and recovery fields. Public error output uses
-library-authored messages so upstream response text stays out of errors.
+API problems use typed codes and recovery fields. Validation errors include
+the public problem reason when present and its code in `details.apiCode`.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an
@@ -42,6 +45,29 @@ explicit version, it also requests the selected-release changelog body to
 derive a short summary. Optional public API data is omitted from JSON when
 unavailable. The package-wide advisory count and selected-release affected
 count retain their separate meanings.
+
+## CLI and authentication
+
+The release build produces `target/release/githits`. Use `pkg info` for text,
+`pkg info --json` for structured output and `mcp start` to serve `pkg_info`
+over stdio. The native CLI and MCP tool accept one target. JSON lookup output
+has a `results` array with one entry containing the original target and its
+overview or lookup error. The public API URL defaults to `https://api.githits.dev`.
+`GITHITS_ENV=dev` selects `https://api-dev.githits.dev`, and
+`GITHITS_PUBLIC_API_URL` overrides either preset and accepts HTTPS and HTTP
+loopback URLs. `GITHITS_MCP_URL` changes the credential namespace.
+
+The binary first uses `GITHITS_API_TOKEN` when set. Otherwise it reads the
+existing TypeScript CLI credential in that MCP URL's namespace, using the
+macOS Keychain by default or the canonical `auth/auth.json` file in explicit
+file mode. `GITHITS_AUTH_STORAGE` takes precedence over `[auth].storage`
+in `config.toml`. File mode uses the platform GitHits configuration directory
+documented in [Configuration](config.md). It also checks the legacy TypeScript
+locations, preferring the newest entry by creation time or the canonical entry
+when timestamps are ambiguous. The spike reads these files in place. Renew an
+expired login with `npx githits@latest login` in the corresponding environment.
+macOS may request Keychain access when a locally rebuilt binary first reads an
+existing login.
 
 ## Local checks
 
@@ -55,3 +81,16 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo nextest run --locked --workspace
 cargo deny --locked check
 ```
+
+The native smoke subsets use the same runners as the TypeScript CLI and MCP.
+Build the TypeScript CLI with `bun run build` before comparing both implementations.
+
+```sh
+bun run smoke:cli -- --case pkg_info --cli-bin target/release/githits
+bun run smoke:mcp -- --case pkg_info --cli-bin target/release/githits
+bun run smoke:cli -- --case pkg_info --cli-bin target/release/githits --compare-cli-entry dist/cli.js
+```
+
+The subset checks unauthenticated handling using an isolated config and uses
+the current login for live calls. Comparison pins the release inputs, disables
+color, and compares CLI and MCP text and JSON at the pipe's default width.

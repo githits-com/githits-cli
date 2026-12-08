@@ -289,6 +289,19 @@ describe("severityLabel — CVSS banding boundaries", () => {
 });
 
 describe("formatPackageSummaryTerminal", () => {
+  it("strips terminal controls from unwrapped text while preserving the JSON values", () => {
+    const fixture = happyFixture();
+    fixture.package.homepage = `https://expressjs.com/${ESC}[31m`;
+    fixture.package.repositoryUrl = `https://github.com/${ESC}[31mexpressjs/express`;
+    const output = formatPackageSummaryTerminal(fixture, { now: FIXED_NOW });
+    expect(output).not.toContain(ESC);
+    expect(output).toContain("https://expressjs.com/");
+    expect(output).toContain("https://github.com/expressjs/express");
+    expect(buildPackageSummarySuccessPayload(fixture).homepage).toBe(
+      fixture.package.homepage,
+    );
+  });
+
   it("renders the default triage block with repository popularity and vulnerability status", () => {
     const output = formatPackageSummaryTerminal(defaultPackageSummary, {
       useColors: false,

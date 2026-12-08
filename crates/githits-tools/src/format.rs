@@ -3,7 +3,7 @@ mod text;
 pub use text::{TextOptions, format_text};
 pub(crate) use text::{sanitize, wrap};
 
-use crate::PackageResult;
+use crate::{PackageResult, ToolError};
 use githits_api::{Changelog, LifecycleFinding, LifecycleWarning};
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -11,7 +11,23 @@ use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime, UtcOffset};
 
-/// Project the public API report onto the existing CLI and MCP JSON shape.
+/// Render the single-target result envelope or an error that applies to the whole call.
+pub fn format_pkg_info_json(target: &str, result: Result<&PackageResult, &ToolError>) -> Value {
+    let item = match result {
+        Ok(report) => json!({"target": target, "info": format_json(report)}),
+        Err(error) if error.is_lookup_error() => {
+            let mut item = json!(error);
+            item.as_object_mut()
+                .expect("tool error serializes as an object")
+                .shift_insert(0, "target".into(), json!(target));
+            item
+        }
+        Err(error) => return json!(error),
+    };
+    json!({"results": [item]})
+}
+
+/// Project the public API report onto the JSON overview inside a successful result.
 pub fn format_json(result: &PackageResult) -> Value {
     let report = &result.report;
     let package = &report.package;

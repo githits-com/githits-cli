@@ -1,6 +1,6 @@
 use githits_tools::{
     ApiError, DataGroup, Format, PackageApi, PackageInfo, PackageRequest, PkgInfoInput, Target,
-    TextOptions, ToolDefinition, definitions, format_json, format_text,
+    TextOptions, ToolDefinition, definitions, format_json, format_pkg_info_json, format_text,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -22,7 +22,7 @@ impl TestHost {
             .unwrap();
         match input.format {
             Format::Text => json!(format_text(&result, TextOptions::default())),
-            Format::Json => format_json(&result),
+            Format::Json => format_pkg_info_json(&input.target, Ok(&result)),
         }
     }
 }
@@ -63,6 +63,21 @@ const MINIMAL: &str = r#"{
     "selected_version":{"requested_version":null,"resolved_version":"1.0.0","is_latest":true}
 }"#;
 
+#[test]
+fn pkg_info_descriptor_preserves_its_first_sentence_and_prefix() {
+    let [definition] = definitions();
+    assert_eq!(definition.name, "pkg_info");
+    let (first_sentence, _) = definition.description.split_once('.').unwrap();
+    assert_eq!(
+        first_sentence,
+        "Assess package health and adoption for a default or specified release"
+    );
+    assert_eq!(
+        definition.description.chars().take(80).collect::<String>(),
+        "Assess package health and adoption for a default or specified release. Provide a"
+    );
+}
+
 #[tokio::test]
 async fn a_host_registers_runs_and_formats_a_tool_through_the_library() {
     let host = TestHost {
@@ -85,16 +100,15 @@ async fn a_host_registers_runs_and_formats_a_tool_through_the_library() {
     assert!(definition.annotations.open_world);
     assert!(definition.annotations.idempotent);
     assert!(!definition.annotations.destructive);
-    assert_eq!(
-        definition.description.split_once(". ").unwrap().0,
-        "Assess package health and adoption for a default or specified release"
-    );
-    let json = host
+    let response = host
         .call(
             "pkg_info",
             json!({"target":"npm:express@4.21.2","format":"json"}),
         )
         .await;
+    assert_eq!(response["results"].as_array().unwrap().len(), 1);
+    assert_eq!(response["results"][0]["target"], "npm:express@4.21.2");
+    let json = &response["results"][0]["info"];
     assert_eq!(json["registry"], "npm");
     assert!(json.to_string().starts_with(
         r#"{"registry":"npm","name":"express","requestedVersion":"4.21.2","version":"4.21.2","#
@@ -136,8 +150,36 @@ async fn missing_facets_render_as_absent_and_unavailable() {
     assert_eq!(
         host.call("pkg_info", json!({"target":"npm:tiny","format":"json"}))
             .await,
-        json!({"registry":"npm","name":"tiny","version":"1.0.0","latestVersion":"1.0.0"})
+        json!({"results":[{"target":"npm:tiny","info":{"registry":"npm","name":"tiny","version":"1.0.0","latestVersion":"1.0.0"}}]})
     );
+}
+
+#[tokio::test]
+async fn unresolved_advisories_include_the_host_action_for_the_resolved_release() {
+    let mut fixture: Value = serde_json::from_str(EXPRESS).unwrap();
+    fixture["security"]["unknown_vulnerability_count"] = json!(1);
+    let fixture = fixture.to_string();
+    let target = Target::parse("npm:express@4.21").unwrap();
+    let result = target
+        .run(
+            &TestApi {
+                groups: COMPACT,
+                fixture: &fixture,
+            },
+            Format::Text,
+            false,
+        )
+        .await
+        .unwrap();
+    let text = format_text(
+        &result,
+        TextOptions {
+            unresolved_advisory_action: Some(|target| format!("fixture action {target}")),
+            ..TextOptions::default()
+        },
+    );
+    assert!(text.contains("Registry latest"));
+    assert!(text.contains("Inspect unresolved advisories: fixture action npm:express@4.21.2"));
 }
 
 #[tokio::test]
@@ -225,6 +267,43 @@ async fn embedding_host_gets_the_same_mapped_error_envelope() {
         })
     );
     assert!(error.text(80, None).contains("Try again in 12 seconds."));
+}
+
+#[tokio::test]
+async fn pub_target_exposes_the_public_api_validation_reason() {
+    struct Rejected(Option<&'static str>);
+    impl PackageApi for Rejected {
+        async fn package_info(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+            assert_eq!(request.registry, "pub");
+            Err(ApiError::InvalidRequest {
+                code: Some("VALIDATION_ERROR".into()),
+                detail: self.0.map(str::to_owned),
+            })
+        }
+    }
+
+    let target = Target::parse("pub:http").unwrap();
+    let reason = "registry: must be a supported registry.";
+    let fallback = "The public API rejected the request.";
+    for (detail, message) in [
+        (Some(reason), reason),
+        (Some(" \t"), fallback),
+        (None, fallback),
+    ] {
+        let Err(error) = target.run(&Rejected(detail), Format::Json, false).await else {
+            panic!("expected invalid request tool error");
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(&error.json()).unwrap(),
+            json!({
+                "error":message,
+                "code":"INVALID_ARGUMENT",
+                "retryable":false,
+                "details":{"apiCode":"VALIDATION_ERROR"}
+            })
+        );
+        assert_eq!(error.text(80, None), message);
+    }
 }
 
 #[tokio::test]

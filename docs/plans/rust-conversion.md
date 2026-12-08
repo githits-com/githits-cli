@@ -152,11 +152,13 @@ CI:
 | Item | Status | Resolved by | Latest phase |
 | --- | --- | --- | --- |
 | CLI login tokens and personal tokens work through the public API | Existing TypeScript OAuth logins work with the public API in production and development. Personal tokens remain unverified. | Authenticated package-info calls | Spike part 1 |
-| The Rust `keyring` crate reads entries the TypeScript CLI wrote (naming; macOS and Linux) | Unverified; `@napi-rs/keyring` wraps the Rust `keyring` crate | Spike part 1 on macOS; Windows chunking in the host-features phase | Host features |
+| Rust reads the Keychain entries the TypeScript CLI wrote | Verified with the native macOS Keychain adapter and existing production and development logins. Windows chunking and Linux secret service remain in the host-features phase. | Authenticated release-binary package-info calls | Host features |
+| Config field validation matches TypeScript for incorrectly typed `auth` and `auth.storage` | Decide whether to fix TypeScript accepting a non-table `auth` value, such as a TOML date, before matching its behavior. | Port config parsing and validation. | Host features (phase 5) |
 | The public API path is efficient enough for each tool | Unknown; the gateway adds a network hop | Spike measurements, then each tool port | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known gaps for `pkg info` and `grep` (above); others unknown | Field contract table per tool | Each tool port |
 | Porting rate and total effort | Unknown | Spike part 2 report | Spike part 2 |
 | An external host can embed `githits-tools` without depending on the binary | Designed for; unproven | Embedding test in spike part 1 | Spike part 1 |
+| The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
 
 ## Cross-cutting considerations
 
@@ -204,6 +206,8 @@ CI:
 | 6 | Distribution | npm package launches per-platform native binaries (macOS, Linux, Windows); release pipeline rehearsed without publishing | 4, 5 |
 | 7 | Cutover | Short TypeScript freeze; the Rust release replaces the TypeScript CLI, expected as a major version; TypeScript CLI code removed | 6; public API generally available |
 | 8 | Library consumers | `@githits/mcp` consumers can move to the Rust libraries; `@githits/mcp` deprecation decided | 7 |
+
+Cutover requires output that backs every Rust tool descriptor claim. Close the public API gaps or revise the shared descriptors before shipping.
 
 Public API additions start in phase 1. Each tool's field contract table feeds
 the public API work, so gaps close while later tools are ported. Phases 4 and
@@ -372,7 +376,7 @@ and embedding contract is in [Rust workspace](../implementation/rust-workspace.m
   (proves the library); 1b, the binary (CLI, MCP, credential lookup),
   TypeScript diagnostics, smoke subset, comparison and measurements. If 1a
   alone exceeds the budget, port the formatter's verbose sections in 1b. The
-  phase outcome is met when both have merged.
+  phase outcome is met after the workspace, single-target binary, and a follow-up that ports the TypeScript multi-target CLI and MCP descriptor have merged.
 
 ## Phase 2: Spike part 2, `grep` and go/no-go
 

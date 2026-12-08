@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export interface CliLaunchTarget {
-  kind: "source" | "built";
+  kind: "source" | "built" | "native";
   argv: readonly [executable: string, ...baseArgs: string[]];
   cliEntry?: string;
 }
@@ -22,48 +22,57 @@ export const SOURCE_CLI_LAUNCH_TARGET: CliLaunchTarget = {
   ],
 };
 
-/** Extracts and validates the shared --cli-entry option without consuming script options. */
+/** Extracts a built JavaScript entry or native binary without consuming script options. */
 export function parseCliLaunchTarget(
   argv: readonly string[],
   cwd = process.cwd(),
 ): ParsedCliLaunchTarget {
-  let cliEntry: string | undefined;
+  let launch: { option: "--cli-entry" | "--cli-bin"; path: string } | undefined;
   const remainingArgs: string[] = [];
 
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
-    if (value !== "--cli-entry") {
+    if (value !== "--cli-entry" && value !== "--cli-bin") {
       if (value !== undefined) remainingArgs.push(value);
       continue;
     }
 
-    if (cliEntry !== undefined) {
-      throw new Error("--cli-entry may only be specified once");
+    if (launch !== undefined) {
+      if (value === launch.option) {
+        throw new Error(`${value} may only be specified once`);
+      }
+      throw new Error("Specify one of --cli-entry or --cli-bin");
     }
     const entry = argv[index + 1];
     if (!entry || entry.startsWith("--")) {
-      throw new Error("--cli-entry requires a file path");
+      throw new Error(`${value} requires a file path`);
     }
-    cliEntry = resolve(cwd, entry);
+    launch = { option: value, path: resolve(cwd, entry) };
     index += 1;
   }
 
-  if (cliEntry === undefined) {
+  if (launch === undefined) {
     return { target: SOURCE_CLI_LAUNCH_TARGET, remainingArgs };
   }
 
   let isFile = false;
   try {
-    isFile = statSync(cliEntry).isFile();
+    isFile = statSync(launch.path).isFile();
   } catch {
     // The shared validation error below includes the resolved path.
   }
   if (!isFile) {
-    throw new Error(`--cli-entry must reference an existing file: ${cliEntry}`);
+    throw new Error(
+      `${launch.option} must reference an existing file: ${launch.path}`,
+    );
   }
 
+  const cliEntry = launch.path;
   return {
-    target: { kind: "built", argv: ["node", cliEntry], cliEntry },
+    target:
+      launch.option === "--cli-bin"
+        ? { kind: "native", argv: [cliEntry], cliEntry }
+        : { kind: "built", argv: ["node", cliEntry], cliEntry },
     remainingArgs,
   };
 }
@@ -84,7 +93,9 @@ export function toStdioLaunch(
 }
 
 export function forwardedCliEntryArgs(target: CliLaunchTarget): string[] {
-  return target.cliEntry ? ["--cli-entry", target.cliEntry] : [];
+  return target.cliEntry
+    ? [target.kind === "native" ? "--cli-bin" : "--cli-entry", target.cliEntry]
+    : [];
 }
 
 export function formatCliLaunchTarget(target: CliLaunchTarget): string {

@@ -1,3 +1,5 @@
+import type { ServiceDiagnostics } from "../services/runtime-diagnostics.js";
+
 export const DEFAULT_FETCH_TIMEOUT_MS = 120_000;
 
 /** Preparation waits shared by CLI/MCP adapters and direct service callers. */
@@ -102,4 +104,40 @@ export function isFetchTimeoutError(
   error: unknown,
 ): error is FetchTimeoutError {
   return error instanceof FetchTimeoutError;
+}
+
+/** Read the response within its deadline and measure the decoded HTTP payload. */
+export async function fetchTextWithDiagnostics(
+  url: string,
+  init: RequestInit,
+  options: FetchWithTimeoutOptions,
+  diagnostics: ServiceDiagnostics | undefined,
+): Promise<{ response: Response; body: string }> {
+  const area = "http-request";
+  if (!diagnostics?.isEnabled(area)) {
+    return fetchWithTimeout(url, init, options, async (response) => ({
+      response,
+      body: await response.text(),
+    }));
+  }
+
+  const start = performance.now();
+  let status: number | null = null;
+  let responseBytes = 0;
+  try {
+    return await fetchWithTimeout(url, init, options, async (response) => {
+      status = response.status;
+      const buffer = await response.arrayBuffer();
+      responseBytes = buffer.byteLength;
+      return { response, body: new TextDecoder().decode(buffer) };
+    });
+  } finally {
+    diagnostics.debug(area, {
+      method: init.method ?? "GET",
+      path: new URL(url).pathname,
+      status,
+      durationMs: performance.now() - start,
+      responseBytes,
+    });
+  }
 }

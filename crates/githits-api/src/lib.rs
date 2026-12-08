@@ -59,13 +59,18 @@ pub enum ApiError {
     #[error("The package has no current release. Request an exact published version.")]
     NoCurrentRelease,
     #[error("The public API rejected the request.")]
-    InvalidRequest,
+    InvalidRequest {
+        code: Option<String>,
+        detail: Option<String>,
+    },
     #[error("The public API rate limited the request.")]
     RateLimited { retry_after_seconds: Option<u64> },
     #[error("The public API request timed out.")]
     Timeout,
     #[error("The public API request failed.")]
     UpstreamFailure { retryable: bool },
+    #[error("The public API request failed.")]
+    TargetUpstreamFailure { retryable: bool },
     #[error("The public API returned an invalid response.")]
     MalformedResponse,
     #[error("The public API could not be reached.")]
@@ -77,6 +82,7 @@ impl ApiError {
         #[derive(Deserialize)]
         struct Problem {
             code: String,
+            detail: Option<String>,
             #[serde(default)]
             available_package_versions: Vec<String>,
             retryable: Option<bool>,
@@ -88,7 +94,11 @@ impl ApiError {
             .and_then(|problem| problem.retryable)
             .unwrap_or(matches!(status.as_u16(), 502 | 503));
         match status.as_u16() {
-            400 | 422 => Self::InvalidRequest,
+            400 | 422 => {
+                let (code, detail) =
+                    problem.map_or((None, None), |problem| (Some(problem.code), problem.detail));
+                Self::InvalidRequest { code, detail }
+            }
             401 => Self::Unauthenticated,
             403 => Self::Forbidden,
             404 => match problem {
@@ -106,6 +116,9 @@ impl ApiError {
             429 => Self::RateLimited {
                 retry_after_seconds,
             },
+            502 if problem.is_some_and(|problem| problem.code == "UPSTREAM_ERROR") => {
+                Self::TargetUpstreamFailure { retryable }
+            }
             504 => Self::Timeout,
             _ => Self::UpstreamFailure { retryable },
         }
@@ -133,12 +146,13 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    pub fn new(
-        base_url: Url,
-        credentials: impl Fn() -> Result<BearerToken, ApiError> + Send + Sync + 'static,
-        diagnostics: impl Fn(RequestDiagnostics<'_>) + Send + Sync + 'static,
-    ) -> Result<Self, ApiError> {
-        if !matches!(base_url.scheme(), "https" | "http")
+    /// Validate the transport before a host loads its credential.
+    pub fn validate_base_url(base_url: &Url) -> Result<(), ApiError> {
+        let loopback = matches!(
+            base_url.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]")
+        );
+        if !(base_url.scheme() == "https" || (base_url.scheme() == "http" && loopback))
             || base_url.host().is_none()
             || !base_url.username().is_empty()
             || base_url.password().is_some()
@@ -147,6 +161,15 @@ impl ApiClient {
         {
             return Err(ApiError::InvalidConfiguration);
         }
+        Ok(())
+    }
+
+    pub fn new(
+        base_url: Url,
+        credentials: impl Fn() -> Result<BearerToken, ApiError> + Send + Sync + 'static,
+        diagnostics: impl Fn(RequestDiagnostics<'_>) + Send + Sync + 'static,
+    ) -> Result<Self, ApiError> {
+        Self::validate_base_url(&base_url)?;
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
@@ -167,7 +190,10 @@ impl ApiClient {
             .iter()
             .any(|value| matches!(*value, "" | "." | ".."))
         {
-            return Err(ApiError::InvalidRequest);
+            return Err(ApiError::InvalidRequest {
+                code: None,
+                detail: None,
+            });
         }
         let token = (self.credentials)()?;
         let mut url = self.base_url.clone();

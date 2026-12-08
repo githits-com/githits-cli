@@ -44,6 +44,8 @@ interface ErrorEnvelope {
 export interface CliSmokeOptions {
   mode: "live" | "unauthenticated";
   target: CliLaunchTarget;
+  caseName?: "pkg_info";
+  compare?: CliLaunchTarget;
 }
 
 export type CliLiveCohortStatus = "passed" | "skipped";
@@ -62,6 +64,7 @@ interface JsonParityFixture {
   mcpTool: string;
   mcpArgs: Record<string, unknown>;
   expectedStatus?: string;
+  pinnedTarget?: string;
 }
 
 const DEFAULT_TEXT_LIMIT = 20_000;
@@ -110,18 +113,21 @@ export const JSON_PARITY_FIXTURES: JsonParityFixture[] = [
     cliArgs: ["pkg", "info", "npm:express", "--json"],
     mcpTool: "pkg_info",
     mcpArgs: { target: "npm:express", format: "json" },
+    pinnedTarget: SMOKE_PACKAGE_SPEC,
   },
   {
     name: "pkg_info_selected_release",
     cliArgs: ["pkg", "info", "npm:express@4.21.2", "--json"],
     mcpTool: "pkg_info",
     mcpArgs: { target: "npm:express@4.21.2", format: "json" },
+    pinnedTarget: "npm:express@4.21.2",
   },
   {
     name: "pkg_info_cargo",
     cliArgs: ["pkg", "info", "cargo:serde", "--json"],
     mcpTool: "pkg_info",
     mcpArgs: { target: "cargo:serde", format: "json" },
+    pinnedTarget: "cargo:serde@1.0.228",
   },
   {
     name: "pkg_deps",
@@ -382,9 +388,27 @@ export function parseCliSmokeArgs(
   const parsed = parseCliLaunchTarget(argv, cwd);
   let mode: CliSmokeOptions["mode"] = "live";
   let modeSpecified = false;
+  let caseName: CliSmokeOptions["caseName"];
+  let compare: CliLaunchTarget | undefined;
 
   for (let index = 0; index < parsed.remainingArgs.length; index += 1) {
     const value = parsed.remainingArgs[index];
+    if (value === "--case") {
+      if (caseName || parsed.remainingArgs[index + 1] !== "pkg_info") {
+        throw new Error("--case must specify pkg_info once");
+      }
+      caseName = "pkg_info";
+      index += 1;
+      continue;
+    }
+    if (value === "--compare-cli-entry") {
+      if (compare)
+        throw new Error("--compare-cli-entry may only be specified once");
+      const entry = parsed.remainingArgs[index + 1] ?? "";
+      compare = parseCliLaunchTarget(["--cli-entry", entry], cwd).target;
+      index += 1;
+      continue;
+    }
     if (value !== "--mode") {
       throw new Error(`Unknown CLI smoke option: ${value}`);
     }
@@ -398,7 +422,22 @@ export function parseCliSmokeArgs(
     index += 1;
   }
 
-  return { mode, target: parsed.target };
+  if (
+    compare &&
+    (caseName !== "pkg_info" ||
+      parsed.target.kind !== "native" ||
+      mode !== "live")
+  ) {
+    throw new Error(
+      "--compare-cli-entry requires --case pkg_info, --cli-bin and live mode",
+    );
+  }
+  return {
+    mode,
+    target: parsed.target,
+    ...(caseName && { caseName }),
+    ...(compare && { compare }),
+  };
 }
 
 export function buildMcpParityCommand(
@@ -958,9 +997,10 @@ function assertInlineSearchError(result: CommandResult, context: string): void {
 async function runCliWithEnv(
   args: string[],
   baseEnv: NodeJS.ProcessEnv | Record<string, string | undefined>,
+  target = cliLaunchTarget,
 ): Promise<CommandResult> {
   return trackSmokeStep(`cli ${formatCliCommand(args)}`, async () => {
-    const proc = Bun.spawn(appendCliArgs(cliLaunchTarget, args), {
+    const proc = Bun.spawn(appendCliArgs(target, args), {
       stdout: "pipe",
       stderr: "pipe",
       cwd: baseEnv.HOME,
@@ -978,31 +1018,30 @@ async function runCliWithEnv(
   });
 }
 
-async function runMcpJson(
+async function runMcpOutput(
   toolName: string,
   args: Record<string, unknown>,
   env: Record<string, string>,
-): Promise<unknown> {
+  target = cliLaunchTarget,
+  expectedExit = 0,
+): Promise<string> {
   return trackSmokeStep(`mcp parity ${toolName}`, async () => {
-    const proc = Bun.spawn(
-      buildMcpParityCommand(cliLaunchTarget, toolName, args),
-      {
-        stdout: "pipe",
-        stderr: "pipe",
-        cwd: env.HOME,
-        env,
-      },
-    );
+    const proc = Bun.spawn(buildMcpParityCommand(target, toolName, args), {
+      stdout: "pipe",
+      stderr: "pipe",
+      cwd: env.HOME,
+      env,
+    });
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
       proc.exited,
     ]);
     assert(
-      exitCode === 0,
+      exitCode === expectedExit,
       `${toolName} MCP parity call failed (${exitCode})\n${stderr}`,
     );
-    return parseJson(stdout, `${toolName} MCP parity`);
+    return expectedExit === 0 ? stdout : stderr;
   });
 }
 
@@ -1044,11 +1083,12 @@ function jsonContractShape(value: unknown): unknown {
 
 async function assertJsonParity(
   env: Record<string, string> = inheritedEnv(),
+  fixtures = JSON_PARITY_FIXTURES,
 ): Promise<void> {
   const runCli = (args: string[]): Promise<CommandResult> =>
     runCliWithEnv(args, env);
   await mapWithConcurrency(
-    JSON_PARITY_FIXTURES,
+    fixtures,
     JSON_PARITY_CONCURRENCY,
     async (fixture) => {
       await trackSmokeStep(`json parity ${fixture.name}`, async () => {
@@ -1056,7 +1096,9 @@ async function assertJsonParity(
           runCli(fixture.cliArgs).then((result) =>
             assertJsonOutput(result, `${fixture.name} CLI parity`),
           ),
-          runMcpJson(fixture.mcpTool, fixture.mcpArgs, env),
+          runMcpOutput(fixture.mcpTool, fixture.mcpArgs, env).then((output) =>
+            parseJson(output, `${fixture.mcpTool} MCP parity`),
+          ),
         ]);
         // Dev endpoints may return stale cached data first and refresh in the
         // background, so concurrent CLI/MCP calls can legitimately see different
@@ -1078,6 +1120,257 @@ async function assertJsonParity(
       });
     },
   );
+}
+
+const PKG_INFO_PARITY_FIXTURES = JSON_PARITY_FIXTURES.filter(
+  (fixture) => fixture.mcpTool === "pkg_info",
+);
+
+const PUBLIC_API_PKG_INFO_GAPS = [
+  "licenseInfo",
+  "registryLatestDifference",
+  "registryRepository",
+  "recentChanges",
+  "advisoryHistory.recent",
+  "vulnerabilities.recent",
+  "vulnerabilities.assessmentComplete",
+  "vulnerabilities.assessmentReasons",
+  "vulnerabilities.coverageGaps",
+] as const;
+
+const REFRESHING_PKG_INFO_FIELDS = [
+  "downloads.lastMonth",
+  "downloads.total",
+  "downloads.refreshedAt",
+  "github.stars",
+  "github.forks",
+  "github.openIssues",
+] as const;
+
+export function normalizePkgInfoComparisonJson(value: unknown): unknown {
+  const result = structuredClone(value);
+  for (const [paths, omit] of [
+    [PUBLIC_API_PKG_INFO_GAPS, true],
+    [REFRESHING_PKG_INFO_FIELDS, false],
+  ] as const) {
+    for (const path of paths) {
+      const parts = path.split(".");
+      const key = parts.pop() ?? "";
+      let owner: unknown = result;
+      for (const part of ["results", "0", "info", ...parts]) {
+        owner =
+          owner && typeof owner === "object"
+            ? (owner as Record<string, unknown>)[part]
+            : undefined;
+      }
+      if (owner && typeof owner === "object" && Object.hasOwn(owner, key)) {
+        const fields = owner as Record<string, unknown>;
+        if (omit) delete fields[key];
+        else fields[key] = fields[key] === null ? null : typeof fields[key];
+      }
+    }
+  }
+  return result;
+}
+
+function normalizePkgInfoComparisonText(text: string): string {
+  return text
+    .trimEnd()
+    .split("\n\n")
+    .filter(
+      (section) =>
+        !/^(?:Native advisory history \(all versions\)|Recent changes)\n/.test(
+          section,
+        ),
+    )
+    .join("\n\n")
+    .split("\n")
+    .flatMap((line) => {
+      if (/^(?:Package registry|License context) +/.test(line)) return [];
+      if (line.startsWith("Downloads ")) {
+        return line
+          .replace(/\b\d+(?:\.\d+)?[kMB]?(?= (?:\/ month|total)\b)/, "<count>")
+          .replace(/; refreshed \d{4}-\d{2}-\d{2}$/, "; refreshed <date>");
+      }
+      if (/^(?:Repository|GitHub) +/.test(line)) {
+        return line.replace(
+          /\b\d+(?:\.\d+)?[kMB]?(?= (?:stars|forks|issues)\b)/g,
+          "<count>",
+        );
+      }
+      return line;
+    })
+    .join("\n");
+}
+
+async function assertPkgInfoComparison(
+  baseline: CliLaunchTarget,
+  env: Record<string, string>,
+): Promise<void> {
+  for (const fixture of PKG_INFO_PARITY_FIXTURES) {
+    const pinned = fixture.pinnedTarget;
+    assert(pinned, `${fixture.name} needs a pinned comparison target`);
+    const mismatches: string[] = [];
+    for (const [format, verbose] of [
+      ["text", false],
+      ["json", false],
+      ["text", true],
+      ["json", true],
+    ] as const) {
+      const cliArgs = [...fixture.cliArgs.slice(0, 2), pinned];
+      if (verbose) cliArgs.push("--verbose");
+      if (format === "json") cliArgs.push("--json");
+      const mcpArgs = { ...fixture.mcpArgs, target: pinned, format, verbose };
+      for (const surface of ["CLI", "MCP"] as const) {
+        const context = `${pinned} ${surface} ${verbose ? "verbose " : ""}${format}`;
+        const run = async (target: CliLaunchTarget): Promise<unknown> => {
+          if (surface === "CLI") {
+            const result = await runCliWithEnv(cliArgs, env, target);
+            return format === "json"
+              ? assertJsonOutput(result, context)
+              : assertTerminalOutput(result, context);
+          }
+          const output = await runMcpOutput(
+            fixture.mcpTool,
+            mcpArgs,
+            env,
+            target,
+          );
+          return format === "json" ? parseJson(output, context) : output;
+        };
+        const expected = await run(baseline);
+        const actual = await run(cliLaunchTarget);
+        const normalize =
+          format === "json"
+            ? normalizePkgInfoComparisonJson
+            : (value: unknown) => normalizePkgInfoComparisonText(String(value));
+        if (!Bun.deepEquals(normalize(actual), normalize(expected))) {
+          mismatches.push(
+            `${context}\nTypeScript: ${JSON.stringify(normalize(expected))}\nRust: ${JSON.stringify(normalize(actual))}`,
+          );
+        } else {
+          console.log(`Matched ${context}`);
+        }
+      }
+    }
+    assert(mismatches.length === 0, mismatches.join("\n"));
+  }
+}
+
+async function assertPkgInfoAuthComparison(
+  baseline: CliLaunchTarget,
+  env: Record<string, string>,
+): Promise<void> {
+  const target = "npm:express@4.21.2";
+  for (const format of ["text", "json"] as const) {
+    const args = ["pkg", "info", target];
+    if (format === "json") args.push("--json");
+    const expected = await runCliWithEnv(args, env, baseline);
+    const actual = await runCliWithEnv(args, env);
+    assert(
+      expected.exitCode === 1 && actual.exitCode === 1,
+      "pkg info auth should exit 1",
+    );
+    assert(
+      expected.stdout === "" && actual.stdout === "",
+      "pkg info auth should keep stdout empty",
+    );
+    const authOutput = (text: string): unknown =>
+      format === "json"
+        ? parseJson(text, "pkg_info auth comparison")
+        : text.trimEnd();
+    assertDeepEqual(
+      authOutput(actual.stderr),
+      authOutput(expected.stderr),
+      `CLI unauthenticated ${format}`,
+    );
+
+    const mcpArgs = { target, format };
+    const expectedMcp = await runMcpOutput(
+      "pkg_info",
+      mcpArgs,
+      env,
+      baseline,
+      1,
+    );
+    const actualMcp = await runMcpOutput(
+      "pkg_info",
+      mcpArgs,
+      env,
+      cliLaunchTarget,
+      1,
+    );
+    assertDeepEqual(
+      authOutput(actualMcp),
+      authOutput(expectedMcp),
+      `MCP unauthenticated ${format}`,
+    );
+    console.log(`Matched unauthenticated CLI and MCP ${format}`);
+  }
+}
+
+async function runPkgInfoCliSubset(options: CliSmokeOptions): Promise<void> {
+  const isolated = createIsolatedSmokeEnvironment("githits-cli-pkg-info-");
+  const args = ["pkg", "info", "npm:express"];
+  try {
+    for (const invalid of [
+      ["pkg", "info", "--json"],
+      [...args, "--unknown-option", "--json"],
+    ]) {
+      assertJsonErrorCode(
+        await runCliWithEnv(invalid, isolated.env),
+        "pkg info parser error",
+        "INVALID_ARGUMENT",
+      );
+    }
+    assertJsonErrorCode(
+      await runCliWithEnv([...args, "--json"], isolated.env),
+      "pkg info auth",
+      "AUTH_REQUIRED",
+    );
+    const text = await runCliWithEnv(args, isolated.env);
+    assert(
+      text.exitCode !== 0 && text.stderr.includes("githits login"),
+      "pkg info text must include the login action",
+    );
+    if (options.compare)
+      await assertPkgInfoAuthComparison(options.compare, isolated.env);
+    console.log("CLI pkg_info unauthenticated smoke passed");
+  } finally {
+    isolated.cleanup();
+  }
+  if (options.mode === "unauthenticated") return;
+  const env = {
+    ...inheritedEnv(),
+    GITHITS_DISABLE_UPDATE_CHECK: "1",
+    GITHITS_DISABLE_SKILL_UPDATE: "1",
+    NO_COLOR: "1",
+  };
+  if (options.compare) {
+    await assertPkgInfoComparison(options.compare, env);
+    return;
+  }
+  const probe = await runCliWithEnv([...args, "--json"], env);
+  if (
+    probe.exitCode !== 0 &&
+    assertCleanErrorEnvelope(probe.stderr, "pkg info auth probe").code ===
+      "AUTH_REQUIRED"
+  ) {
+    console.log("AUTH_REQUIRED: live pkg_info smoke skipped");
+    return;
+  }
+  assertJsonOutput(probe, "pkg info auth probe");
+  await assertPkgInfoCli(env, options.target.kind === "native");
+  assertJsonErrorCode(
+    await runCliWithEnv(
+      ["pkg", "info", "npm:express@99999.0.0", "--json"],
+      env,
+    ),
+    "pkg info version not found",
+    "VERSION_NOT_FOUND",
+  );
+  await assertJsonParity(env, PKG_INFO_PARITY_FIXTURES);
+  console.log("CLI pkg_info live smoke passed");
 }
 
 async function assertUnauthenticatedBehavior(): Promise<void> {
@@ -1694,6 +1987,122 @@ async function runResolveLiveSmoke(env: Record<string, string>): Promise<void> {
   );
 }
 
+async function assertPkgInfoCli(
+  env: Record<string, string>,
+  publicApi = false,
+): Promise<void> {
+  const runCli = (args: string[]): Promise<CommandResult> =>
+    runCliWithEnv(args, env);
+  const pkgInfoText = assertTerminalOutput(
+    await runCli(["pkg", "info", "npm:express"]),
+    "pkg info terminal",
+  );
+  assert(
+    pkgInfoText.includes("express"),
+    "pkg info terminal missing package name",
+  );
+  assert(
+    pkgInfoText.includes("Repository") && pkgInfoText.includes("stars"),
+    "pkg info terminal missing repository popularity",
+  );
+  assert(
+    pkgInfoText.includes("Vulnerabilities"),
+    "pkg info terminal missing vulnerability status",
+  );
+  assert(
+    pkgInfoText.includes("Latest:"),
+    "pkg info terminal missing latest vulnerability scope",
+  );
+  assert(
+    pkgInfoText.includes("Native history:"),
+    "pkg info terminal missing package-wide vulnerability history scope",
+  );
+  assert(
+    !pkgInfoText.includes("Install") && !pkgInfoText.includes("Usage"),
+    "pkg info terminal should not include quickstart fields",
+  );
+
+  const pkgInfoJson = assertSinglePackageOverview(
+    assertJsonOutput(
+      await runCli(["pkg", "info", "npm:express", "--json"]),
+      "pkg info json",
+    ),
+    "npm:express",
+    "pkg info json",
+  );
+  let rustVersion: string | undefined;
+  for (const target of ["crates:serde", "cargo:serde"]) {
+    const context = `pkg info ${target}`;
+    const metadata = assertSinglePackageOverview(
+      assertJsonOutput(
+        await runCli(["pkg", "info", target, "--json"]),
+        context,
+      ),
+      target,
+      context,
+    );
+    assertRecord(metadata, context);
+    assert(
+      metadata.registry === "crates" && metadata.name === "serde",
+      `${context}: expected canonical crates identity`,
+    );
+    assert(typeof metadata.version === "string", `${context}: missing version`);
+    if (rustVersion !== undefined)
+      assert(
+        metadata.version === rustVersion,
+        `${context}: alias version mismatch`,
+      );
+    rustVersion = metadata.version;
+  }
+  assertRecord(pkgInfoJson, "pkg info json");
+  assert(pkgInfoJson.registry === "npm", "pkg info json registry mismatch");
+  assert(pkgInfoJson.name === "express", "pkg info json name mismatch");
+  assert(
+    typeof pkgInfoJson.version === "string",
+    "pkg info json missing version",
+  );
+  assert(
+    typeof pkgInfoJson.latestVersion === "string",
+    "pkg info json missing registry latest version",
+  );
+  assert(
+    typeof pkgInfoJson.versionCount === "number",
+    "pkg info json missing version count",
+  );
+  assertRecord(pkgInfoJson.downloads, "pkg info json downloads");
+  assert(
+    typeof pkgInfoJson.downloads.refreshedAt === "string",
+    "pkg info json missing download refresh date",
+  );
+  assertRecord(pkgInfoJson.advisoryHistory, "pkg info json advisory history");
+  assert(
+    typeof pkgInfoJson.advisoryHistory.total === "number",
+    "pkg info json missing advisory history count",
+  );
+  if (pkgInfoJson.vulnerabilities !== undefined) {
+    assertRecord(
+      pkgInfoJson.vulnerabilities,
+      "overview selected vulnerabilities",
+    );
+    if (!publicApi) {
+      assert(
+        typeof pkgInfoJson.vulnerabilities.assessmentComplete === "boolean",
+        "overview missing combined completeness",
+      );
+    }
+    assert(
+      JSON.stringify(pkgInfoJson.vulnerabilities.recent) ===
+        JSON.stringify(pkgInfoJson.advisoryHistory.recent),
+      "deprecated history alias differs from canonical history",
+    );
+  }
+
+  assert(
+    !("install" in pkgInfoJson) && !("usage" in pkgInfoJson),
+    "pkg info json should not include quickstart fields",
+  );
+}
+
 async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   for (const probe of [
     {
@@ -1839,112 +2248,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   assertRecord(exampleJson, "example json");
   assert(typeof exampleJson.result === "string", "example json missing result");
 
-  const pkgInfoText = assertTerminalOutput(
-    await runCli(["pkg", "info", "npm:express"]),
-    "pkg info terminal",
-  );
-  assert(
-    pkgInfoText.includes("express"),
-    "pkg info terminal missing package name",
-  );
-  assert(
-    pkgInfoText.includes("Repository") && pkgInfoText.includes("stars"),
-    "pkg info terminal missing repository popularity",
-  );
-  assert(
-    pkgInfoText.includes("Vulnerabilities"),
-    "pkg info terminal missing vulnerability status",
-  );
-  assert(
-    pkgInfoText.includes("Latest:"),
-    "pkg info terminal missing latest vulnerability scope",
-  );
-  assert(
-    pkgInfoText.includes("Native history:"),
-    "pkg info terminal missing package-wide vulnerability history scope",
-  );
-  assert(
-    !pkgInfoText.includes("Install") && !pkgInfoText.includes("Usage"),
-    "pkg info terminal should not include quickstart fields",
-  );
-
-  const pkgInfoJson = assertSinglePackageOverview(
-    assertJsonOutput(
-      await runCli(["pkg", "info", "npm:express", "--json"]),
-      "pkg info json",
-    ),
-    "npm:express",
-    "pkg info json",
-  );
-  let rustVersion: string | undefined;
-  for (const target of ["crates:serde", "cargo:serde"]) {
-    const context = `pkg info ${target}`;
-    const metadata = assertSinglePackageOverview(
-      assertJsonOutput(
-        await runCli(["pkg", "info", target, "--json"]),
-        context,
-      ),
-      target,
-      context,
-    );
-    assertRecord(metadata, context);
-    assert(
-      metadata.registry === "crates" && metadata.name === "serde",
-      `${context}: expected canonical crates identity`,
-    );
-    assert(typeof metadata.version === "string", `${context}: missing version`);
-    if (rustVersion !== undefined)
-      assert(
-        metadata.version === rustVersion,
-        `${context}: alias version mismatch`,
-      );
-    rustVersion = metadata.version;
-  }
-  assertRecord(pkgInfoJson, "pkg info json");
-  assert(pkgInfoJson.registry === "npm", "pkg info json registry mismatch");
-  assert(pkgInfoJson.name === "express", "pkg info json name mismatch");
-  assert(
-    typeof pkgInfoJson.version === "string",
-    "pkg info json missing version",
-  );
-  assert(
-    typeof pkgInfoJson.latestVersion === "string",
-    "pkg info json missing registry latest version",
-  );
-  assert(
-    typeof pkgInfoJson.versionCount === "number",
-    "pkg info json missing version count",
-  );
-  assertRecord(pkgInfoJson.downloads, "pkg info json downloads");
-  assert(
-    typeof pkgInfoJson.downloads.refreshedAt === "string",
-    "pkg info json missing download refresh date",
-  );
-  assertRecord(pkgInfoJson.advisoryHistory, "pkg info json advisory history");
-  assert(
-    typeof pkgInfoJson.advisoryHistory.total === "number",
-    "pkg info json missing advisory history count",
-  );
-  if (pkgInfoJson.vulnerabilities !== undefined) {
-    assertRecord(
-      pkgInfoJson.vulnerabilities,
-      "overview selected vulnerabilities",
-    );
-    assert(
-      typeof pkgInfoJson.vulnerabilities.assessmentComplete === "boolean",
-      "overview missing combined completeness",
-    );
-    assert(
-      JSON.stringify(pkgInfoJson.vulnerabilities.recent) ===
-        JSON.stringify(pkgInfoJson.advisoryHistory.recent),
-      "deprecated history alias differs from canonical history",
-    );
-  }
-
-  assert(
-    !("install" in pkgInfoJson) && !("usage" in pkgInfoJson),
-    "pkg info json should not include quickstart fields",
-  );
+  await assertPkgInfoCli(env);
 
   const depsText = assertTerminalOutput(
     await runCli(["pkg", "deps", "npm:express"]),
@@ -3215,12 +3519,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     );
   }
 
-  const invalidJson = await runCli([
-    "pkg",
-    "info",
-    "npm:express@4.18.0",
-    "--json",
-  ]);
+  const invalidJson = await runCli(["pkg", "info", "npm:express@", "--json"]);
   assertJsonErrorCode(
     invalidJson,
     "pkg info invalid json error",
@@ -3234,6 +3533,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   process.stderr.write(
     `[smoke] CLI launch target: ${formatCliLaunchTarget(options.target)}\n`,
   );
+  if (options.caseName === "pkg_info") {
+    await runPkgInfoCliSubset(options);
+    return;
+  }
   await assertUnauthenticatedBehavior();
   await assertLegacyExperimentalOptInIgnored();
   if (options.mode === "unauthenticated") {

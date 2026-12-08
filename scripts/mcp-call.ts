@@ -43,7 +43,7 @@ export function parseMcpCallArgs(
   const parsed = parseCliLaunchTarget(argv, cwd);
   assert(
     parsed.remainingArgs.length === 2,
-    "usage: bun run scripts/mcp-call.ts [--cli-entry <path>] <tool> <json-args>",
+    "usage: bun run scripts/mcp-call.ts [--cli-entry <path> | --cli-bin <path>] <tool> <json-args>",
   );
   const [toolName, rawArgs] = parsed.remainingArgs;
   assert(toolName, "MCP parity tool name is required");

@@ -13,6 +13,8 @@ pub struct TextOptions {
     pub width: usize,
     pub color: bool,
     pub now: SystemTime,
+    /// Host-formatted command for a release with unresolved advisories.
+    pub unresolved_advisory_action: Option<fn(&str) -> String>,
 }
 
 impl Default for TextOptions {
@@ -21,6 +23,7 @@ impl Default for TextOptions {
             width: 80,
             color: false,
             now: SystemTime::now(),
+            unresolved_advisory_action: None,
         }
     }
 }
@@ -163,6 +166,22 @@ pub fn format_text(result: &PackageResult, options: TextOptions) -> String {
         })
         .collect::<Vec<_>>();
     sections.push(lines.join("\n"));
+
+    if let Some(action) = options.unresolved_advisory_action
+        && report
+            .security
+            .as_ref()
+            .is_some_and(|security| security.unknown_vulnerability_count > 0)
+    {
+        let target = sanitize(&format!(
+            "{}:{}@{}",
+            package.registry, package.name, release.resolved_version
+        ));
+        sections.push(format!(
+            "Inspect unresolved advisories: {}",
+            sanitize(&action(&target))
+        ));
+    }
 
     if let Some(lifecycle) = &release.lifecycle
         && (!lifecycle.findings.is_empty() || !lifecycle.retained_warnings.is_empty())

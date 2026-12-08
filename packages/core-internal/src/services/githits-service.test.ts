@@ -77,6 +77,34 @@ describe("GitHitsServiceImpl", () => {
   });
 
   describe("search", () => {
+    it("reports successful HTTP metrics without credentials or content", async () => {
+      const debug = mock(() => {});
+      const body = "résultat";
+      service = new GitHitsServiceImpl(
+        API_URL,
+        TOKEN,
+        asFetchFn(mock(async () => new Response(body))),
+        undefined,
+        {
+          diagnostics: {
+            withOperation: (_name, operation) => operation(),
+            isEnabled: (area) => area === "http-request",
+            debug,
+          },
+        },
+      );
+      expect(await service.search({ query: "fixture query" })).toBe(body);
+      expect(debug).toHaveBeenCalledTimes(1);
+      expect(debug).toHaveBeenCalledWith("http-request", {
+        method: "POST",
+        path: "/search",
+        status: 200,
+        durationMs: expect.any(Number),
+        responseBytes: new TextEncoder().encode(body).byteLength,
+      });
+      expect(JSON.stringify(debug.mock.calls)).not.toContain(TOKEN);
+    });
+
     it.each(["cli", "mcp", "url"] as const)(
       "serializes explicit %s source presentation and preserves Markdown",
       async (sourceFormat) => {

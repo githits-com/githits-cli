@@ -537,10 +537,15 @@ export function formatPackageSummaryTerminal(
     options.position === undefined
       ? lean.name
       : `[${options.position}] ${lean.registry}:${lean.name}`;
+  const styledName = colorize(sanitizeTerminalText(name), "bold", useColors);
   const identity = lean.version
-    ? `${colorize(name, "bold", useColors)} @ ${lean.version}`
-    : `${colorize(name, "bold", useColors)} (no selected version)`;
-  sections.push(lean.license ? `${identity} | ${lean.license}` : identity);
+    ? `${styledName} @ ${sanitizeTerminalText(lean.version)}`
+    : `${styledName} (no selected version)`;
+  sections.push(
+    lean.license
+      ? `${identity} | ${sanitizeTerminalText(lean.license)}`
+      : identity,
+  );
 
   const difference = formatRegistryLatestDifference(lean);
   if (difference) sections.push(wrapText(difference, width));
@@ -926,7 +931,9 @@ function buildFieldList(
     });
 
   if (lean.repository) {
-    const repositoryParts = [colorize(lean.repository, "cyan", useColors)];
+    const repositoryParts = [
+      colorize(sanitizeTerminalText(lean.repository), "cyan", useColors),
+    ];
     const githubPopularity = formatGithubPopularity(lean.github);
     if (githubPopularity) repositoryParts.push(`(${githubPopularity})`);
     fields.push({
@@ -942,13 +949,13 @@ function buildFieldList(
   if (lean.registryRepository) {
     fields.push({
       label: "Package registry",
-      value: `${lean.registryRepository.name} (${colorize(lean.registryRepository.url, "cyan", useColors)})`,
+      value: `${sanitizeTerminalText(lean.registryRepository.name)} (${colorize(sanitizeTerminalText(lean.registryRepository.url), "cyan", useColors)})`,
     });
   }
   if (lean.homepage) {
     fields.push({
       label: "Homepage",
-      value: colorize(lean.homepage, "cyan", useColors),
+      value: colorize(sanitizeTerminalText(lean.homepage), "cyan", useColors),
     });
   }
 
@@ -1128,12 +1135,18 @@ function formatVerboseGithub(
 ): string | undefined {
   const fields: LabelledField[] = [];
   if (github.language)
-    fields.push({ label: "Language", value: github.language });
+    fields.push({
+      label: "Language",
+      value: sanitizeTerminalText(github.language),
+    });
   if (github.lastPushedAt) {
     fields.push({ label: "Last pushed", value: github.lastPushedAt });
   }
   if (github.topics && github.topics.length > 0) {
-    fields.push({ label: "Topics", value: github.topics.join(", ") });
+    fields.push({
+      label: "Topics",
+      value: sanitizeTerminalText(github.topics.join(", ")),
+    });
   }
   const labelWidth = Math.max(10, ...fields.map((field) => field.label.length));
   return fields.length > 0
@@ -1160,9 +1173,9 @@ function formatVerboseAdvisories(
     const parts: string[] = [];
     const label = (advisory.severityLabel ?? "").padEnd(labelWidth);
     if (label.trim().length > 0) parts.push(label);
-    if (advisory.id) parts.push(advisory.id);
+    if (advisory.id) parts.push(sanitizeTerminalText(advisory.id));
     if (advisory.publishedAt) parts.push(advisory.publishedAt);
-    if (advisory.summary) parts.push(advisory.summary);
+    if (advisory.summary) parts.push(sanitizeTerminalText(advisory.summary));
     lines.push(`  ${parts.join("  ")}`);
   }
   return lines.join("\n");
@@ -1175,9 +1188,9 @@ function formatVerboseChanges(
 ): string {
   const lines = [highlight(heading, useColors)];
   for (const entry of entries) {
-    const parts: string[] = [entry.version];
+    const parts: string[] = [sanitizeTerminalText(entry.version)];
     if (entry.date) parts.push(entry.date);
-    if (entry.summary) parts.push(entry.summary);
+    if (entry.summary) parts.push(sanitizeTerminalText(entry.summary));
     lines.push(`  ${parts.join("  ")}`);
   }
   return lines.join("\n");
