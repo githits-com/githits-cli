@@ -1023,6 +1023,7 @@ async function runMcpOutput(
   args: Record<string, unknown>,
   env: Record<string, string>,
   target = cliLaunchTarget,
+  expectedExit = 0,
 ): Promise<string> {
   return trackSmokeStep(`mcp parity ${toolName}`, async () => {
     const proc = Bun.spawn(buildMcpParityCommand(target, toolName, args), {
@@ -1037,10 +1038,10 @@ async function runMcpOutput(
       proc.exited,
     ]);
     assert(
-      exitCode === 0,
+      exitCode === expectedExit,
       `${toolName} MCP parity call failed (${exitCode})\n${stderr}`,
     );
-    return stdout;
+    return expectedExit === 0 ? stdout : stderr;
   });
 }
 
@@ -1255,6 +1256,58 @@ async function assertPkgInfoComparison(
   }
 }
 
+async function assertPkgInfoAuthComparison(
+  baseline: CliLaunchTarget,
+  env: Record<string, string>,
+): Promise<void> {
+  const target = "npm:express@4.21.2";
+  for (const format of ["text", "json"] as const) {
+    const args = ["pkg", "info", target];
+    if (format === "json") args.push("--json");
+    const expected = await runCliWithEnv(args, env, baseline);
+    const actual = await runCliWithEnv(args, env);
+    assert(
+      expected.exitCode === 1 && actual.exitCode === 1,
+      "pkg info auth should exit 1",
+    );
+    assert(
+      expected.stdout === "" && actual.stdout === "",
+      "pkg info auth should keep stdout empty",
+    );
+    const authOutput = (text: string): unknown =>
+      format === "json"
+        ? parseJson(text, "pkg_info auth comparison")
+        : text.trimEnd();
+    assertDeepEqual(
+      authOutput(actual.stderr),
+      authOutput(expected.stderr),
+      `CLI unauthenticated ${format}`,
+    );
+
+    const mcpArgs = { target, format };
+    const expectedMcp = await runMcpOutput(
+      "pkg_info",
+      mcpArgs,
+      env,
+      baseline,
+      1,
+    );
+    const actualMcp = await runMcpOutput(
+      "pkg_info",
+      mcpArgs,
+      env,
+      cliLaunchTarget,
+      1,
+    );
+    assertDeepEqual(
+      authOutput(actualMcp),
+      authOutput(expectedMcp),
+      `MCP unauthenticated ${format}`,
+    );
+    console.log(`Matched unauthenticated CLI and MCP ${format}`);
+  }
+}
+
 async function runPkgInfoCliSubset(options: CliSmokeOptions): Promise<void> {
   const isolated = createIsolatedSmokeEnvironment("githits-cli-pkg-info-");
   const args = ["pkg", "info", "npm:express"];
@@ -1279,6 +1332,8 @@ async function runPkgInfoCliSubset(options: CliSmokeOptions): Promise<void> {
       text.exitCode !== 0 && text.stderr.includes("githits login"),
       "pkg info text must include the login action",
     );
+    if (options.compare)
+      await assertPkgInfoAuthComparison(options.compare, isolated.env);
     console.log("CLI pkg_info unauthenticated smoke passed");
   } finally {
     isolated.cleanup();

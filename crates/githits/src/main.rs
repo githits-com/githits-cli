@@ -230,17 +230,40 @@ fn auth_failure(code: &'static str, message: &str, source: &str) -> Failure {
     }
 }
 
-fn auth_action(error: &Failure) -> Option<&'static str> {
-    match error.code {
-        "AUTH_REQUIRED" => Some("githits login"),
-        "REAUTH_REQUIRED" => Some("npx githits@latest login"),
-        _ => None,
-    }
-}
-
 fn error_text(error: &Failure, width: usize) -> String {
-    let recovery = auth_action(error).map(|action| format!(
-        "To authenticate:\n  {action}\n\nOr set GITHITS_API_TOKEN environment variable.\n\nNeed help? support@githits.com"
-    ));
-    error.text(width, recovery.as_deref())
+    let action = match error.code {
+        "AUTH_REQUIRED"
+            if error
+                .details
+                .as_ref()
+                .and_then(|details| details.get("authSource"))
+                .and_then(serde_json::Value::as_str)
+                == Some("server") =>
+        {
+            return format!(
+                "{error} Re-authenticate with `githits login` or update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com."
+            );
+        }
+        "AUTH_REQUIRED" => "githits login",
+        "REAUTH_REQUIRED" => "npx githits@latest login",
+        _ => return error.text(width, None),
+    };
+    let namespace = Environment::from_env()
+        .ok()
+        .and_then(|env| {
+            let mut url = githits_tools::Url::parse(&env.mcp_namespace).ok()?;
+            url.set_password(None).ok()?;
+            url.set_username("").ok()?;
+            url.set_query(None);
+            url.set_fragment(None);
+            let namespace = url.as_str().trim_end_matches('/');
+            (namespace != "https://mcp.githits.com").then(|| {
+                format!("  Environment: {namespace}\n  You're using a custom environment.\n\n")
+            })
+        })
+        .unwrap_or_default();
+    let recovery = format!(
+        "{namespace}To authenticate:\n  {action}\n\nOr set GITHITS_API_TOKEN environment variable.\n\nNeed help? support@githits.com"
+    );
+    error.text(width, Some(&recovery))
 }

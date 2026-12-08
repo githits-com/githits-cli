@@ -485,6 +485,7 @@ dependencies = [
  "apple-native-keyring-store",
  "clap",
  "githits-tools",
+ "keyring-core",
  "rmcp",
  "serde",
  "serde_json",

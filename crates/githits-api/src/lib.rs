@@ -133,12 +133,13 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    pub fn new(
-        base_url: Url,
-        credentials: impl Fn() -> Result<BearerToken, ApiError> + Send + Sync + 'static,
-        diagnostics: impl Fn(RequestDiagnostics<'_>) + Send + Sync + 'static,
-    ) -> Result<Self, ApiError> {
-        if !matches!(base_url.scheme(), "https" | "http")
+    /// Validate the transport before a host loads its credential.
+    pub fn validate_base_url(base_url: &Url) -> Result<(), ApiError> {
+        let loopback = matches!(
+            base_url.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]")
+        );
+        if !(base_url.scheme() == "https" || (base_url.scheme() == "http" && loopback))
             || base_url.host().is_none()
             || !base_url.username().is_empty()
             || base_url.password().is_some()
@@ -147,6 +148,15 @@ impl ApiClient {
         {
             return Err(ApiError::InvalidConfiguration);
         }
+        Ok(())
+    }
+
+    pub fn new(
+        base_url: Url,
+        credentials: impl Fn() -> Result<BearerToken, ApiError> + Send + Sync + 'static,
+        diagnostics: impl Fn(RequestDiagnostics<'_>) + Send + Sync + 'static,
+    ) -> Result<Self, ApiError> {
+        Self::validate_base_url(&base_url)?;
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())

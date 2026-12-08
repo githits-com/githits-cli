@@ -19,6 +19,7 @@ toml = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
+keyring-core = "1"
 
 [lints]
 workspace = true

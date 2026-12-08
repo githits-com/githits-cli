@@ -8,6 +8,15 @@ const EXPRESS: &str = include_str!("fixtures/express-4.21.2.json");
 const VERSION_NOT_FOUND: &str = include_str!("fixtures/version-not-found.json");
 const LOCAL_TOKEN: &str = "local-wire-test-token";
 
+#[test]
+fn rejects_plain_http_beyond_loopback() {
+    let remote = Url::parse("http://example.test/").unwrap();
+    assert!(matches!(
+        ApiClient::new(remote, || BearerToken::new(LOCAL_TOKEN), |_| {}),
+        Err(ApiError::InvalidConfiguration)
+    ));
+}
+
 async fn server(status: u16, body: &'static str) -> (Url, tokio::task::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();

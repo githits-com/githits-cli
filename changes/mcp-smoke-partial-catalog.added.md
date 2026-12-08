@@ -1,6 +1,6 @@
 ---
 "githits": none
-"@githits/mcp": minor
+"@githits/mcp": patch
 ---
 
-- **Partial MCP smoke catalogs** - Allow callers of `runMcpSmoke` to validate an expected tool subset while preserving the full catalog checks by default.
+- **Partial MCP smoke catalogs** - Allow callers of `runMcpSmoke` to validate an expected tool subset, including package info with optional assessment completeness. The default suite retains the full catalog checks.

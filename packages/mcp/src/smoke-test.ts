@@ -24,7 +24,10 @@ export interface McpSmokeCaller {
 export interface McpSmokeOptions {
   mode?: "read-only" | "dev";
   includeLiveTools?: boolean;
-  /** Check a partial catalog and run the live pkg_info cohort when present. */
+  /**
+   * Check a partial catalog and run the live pkg_info cohort when present.
+   * That cohort permits an absent combined assessment completeness field.
+   */
   expectedTools?: readonly string[];
   logger?: Pick<Console, "log" | "error">;
 }

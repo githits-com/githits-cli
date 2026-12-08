@@ -1,4 +1,4 @@
-use crate::{Failure, auth_action, error_text, execute};
+use crate::{Failure, execute};
 use githits_tools::{Format, PkgInfoInput, TextOptions, definitions};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -7,6 +7,7 @@ use rmcp::model::{
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ServerHandler, ServiceExt};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::future::Future;
 
@@ -58,9 +59,13 @@ where
                 None,
             ));
         }
-        let input: PkgInfoInput =
-            serde_json::from_value(Value::Object(request.arguments.unwrap_or_default()))
-                .map_err(|_| ErrorData::invalid_params("Invalid pkg_info arguments.", None))?;
+        let arguments = Value::Object(request.arguments.unwrap_or_default());
+        let Ok(input) = PkgInfoInput::deserialize(&arguments) else {
+            return Ok(
+                CallToolResult::error(vec![ContentBlock::text(invalid_arguments(&arguments))])
+                    .into(),
+            );
+        };
         let format = input.format;
         let result = match (self.0)(input).await {
             Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
@@ -68,11 +73,30 @@ where
                 let mut error = error.with_version_retry(|target| {
                     format!("Retry pkg_info with target={}.", json!(target))
                 });
-                if let Some(action) = auth_action(&error) {
-                    error.details = Some(json!({"action": action}));
+                if let Some(Value::Object(details)) = &mut error.details {
+                    let action = match error.code {
+                        "AUTH_REQUIRED"
+                            if details.get("authSource").and_then(Value::as_str)
+                                == Some("server") =>
+                        {
+                            Some(
+                                "Re-authenticate with `githits login` or update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.",
+                            )
+                        }
+                        "AUTH_REQUIRED" => Some(
+                            "Run `githits login`, or set GITHITS_API_TOKEN, then retry this tool call.",
+                        ),
+                        "REAUTH_REQUIRED" => {
+                            Some("Run `npx githits@latest login`, then retry this tool call.")
+                        }
+                        _ => None,
+                    };
+                    if let Some(action) = action {
+                        details.insert("action".into(), json!(action));
+                    }
                 }
                 let output = match format {
-                    Format::Text => error_text(&error, 80),
+                    Format::Text => error.text(80, None),
                     Format::Json => error.json(),
                 };
                 CallToolResult::error(vec![ContentBlock::text(output)])
@@ -80,6 +104,40 @@ where
         };
         Ok(result.into())
     }
+}
+
+fn invalid_arguments(arguments: &Value) -> String {
+    let json_type = |value: Option<&Value>| match value {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+    };
+    let mut issues = Vec::new();
+    let target = json_type(arguments.get("target"));
+    if target != "string" {
+        issues.push(format!(
+            "target: Invalid input: expected string, received {target}"
+        ));
+    }
+    let verbose = json_type(arguments.get("verbose"));
+    if !matches!(verbose, "undefined" | "boolean") {
+        issues.push(format!(
+            "verbose: Invalid input: expected boolean, received {verbose}"
+        ));
+    }
+    if let Some(format) = arguments.get("format")
+        && !matches!(format.as_str(), Some("text" | "json"))
+    {
+        issues.push("format: Invalid option: expected one of \"text\"|\"json\"".into());
+    }
+    format!(
+        "Input validation error: Invalid arguments for tool pkg_info: {}",
+        issues.join("; ")
+    )
 }
 
 pub async fn serve_stdio() -> Result<(), ()> {
@@ -106,6 +164,13 @@ mod tests {
     async fn advertises_and_calls_pkg_info_over_json_rpc() {
         let (client_io, server_io) = tokio::io::duplex(16_384);
         let server = McpServer(|input: PkgInfoInput| async move {
+            if input.target == "npm:missing-auth" {
+                return Err(crate::auth_failure(
+                    "AUTH_REQUIRED",
+                    "No local GitHits authentication token found.",
+                    "local",
+                ));
+            }
             assert_eq!(input.target, "npm:express@4.21.2");
             Ok(match input.format {
                 Format::Json => {
@@ -137,6 +202,12 @@ mod tests {
             json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
                 "name":"pkg_info","arguments":{"target":"npm:express@4.21.2"}
             }}),
+            json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{
+                "name":"pkg_info","arguments":{"format":"json"}
+            }}),
+            json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{
+                "name":"pkg_info","arguments":{"target":"npm:missing-auth","format":"json"}
+            }}),
         ];
         for request in requests {
             write
@@ -164,6 +235,24 @@ mod tests {
                     assert_eq!(output["version"], "4.21.2");
                 }
                 4 => assert_eq!(result["content"][0]["text"], "express @ 4.21.2"),
+                5 => {
+                    assert_eq!(result["isError"], true);
+                    assert_eq!(
+                        result["content"][0]["text"],
+                        "Input validation error: Invalid arguments for tool pkg_info: target: Invalid input: expected string, received undefined"
+                    );
+                }
+                6 => {
+                    assert_eq!(result["isError"], true);
+                    let error: Value =
+                        serde_json::from_str(result["content"][0]["text"].as_str().unwrap())
+                            .unwrap();
+                    assert_eq!(error["details"]["authSource"], "local");
+                    assert_eq!(
+                        error["details"]["action"],
+                        "Run `githits login`, or set GITHITS_API_TOKEN, then retry this tool call."
+                    );
+                }
                 _ => unreachable!(),
             }
         }

@@ -1,5 +1,5 @@
 use crate::{Failure, auth_failure, configuration};
-use githits_tools::{BearerToken, Url};
+use githits_tools::{ApiClient, BearerToken, Url};
 use serde::Deserialize;
 use serde_json::Value;
 use std::cmp::Reverse;
@@ -32,15 +32,9 @@ impl Environment {
             .to_str()
             .and_then(|value| Url::parse(value).ok())
             .ok_or_else(|| configuration("Invalid GITHITS_PUBLIC_API_URL: expected an HTTPS URL or an HTTP loopback URL."))?;
-        let loopback = matches!(
-            api_url.host_str(),
-            Some("localhost" | "127.0.0.1" | "[::1]")
-        );
-        if !(api_url.scheme() == "https" || (api_url.scheme() == "http" && loopback)) {
-            return Err(configuration(
+        ApiClient::validate_base_url(&api_url).map_err(|_| configuration(
                 "Invalid GITHITS_PUBLIC_API_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1].",
-            ));
-        }
+            ))?;
         let mcp_namespace = env_value("GITHITS_MCP_URL").unwrap_or_else(|| mcp.into());
         Ok(Self {
             api_url,
@@ -154,7 +148,7 @@ fn read_stored_token(namespace: &str) -> Result<Option<StoredToken>, Failure> {
         }
     };
     match mode.trim().to_ascii_lowercase().as_str() {
-        "keychain" | "" => Ok(read_keychain(namespace)),
+        "keychain" | "" => read_keychain(namespace),
         "file" => Ok(read_file(namespace)),
         _ => Err(configuration(
             "Invalid auth storage mode. Use \"keychain\" or \"file\".",
@@ -240,21 +234,29 @@ fn select_file_token(
 }
 
 #[cfg(target_os = "macos")]
-fn read_keychain(namespace: &str) -> Option<StoredToken> {
+fn read_keychain(namespace: &str) -> Result<Option<StoredToken>, Failure> {
     use apple_native_keyring_store::keychain::{Cred, MacKeychainDomain};
-    let entry = Cred::build(
+    let credential = Cred::build(
         MacKeychainDomain::User,
         "githits",
         &format!("v1:tokens:{namespace}"),
     )
-    .ok()?;
-    serde_json::from_str(&entry.get_password().ok()?).ok()
+    .and_then(|entry| entry.get_password());
+    match credential {
+        Ok(contents) => Ok(serde_json::from_str(&contents).ok()),
+        Err(keyring_core::Error::NoEntry) => Ok(None),
+        Err(_) => Err(Failure::new(
+            "UNKNOWN",
+            "Could not read the GitHits credential from the macOS Keychain. Grant Keychain access or set GITHITS_API_TOKEN.",
+            false,
+        )),
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read_keychain(_namespace: &str) -> Option<StoredToken> {
+fn read_keychain(_namespace: &str) -> Result<Option<StoredToken>, Failure> {
     // Platform keychain support beyond macOS belongs to the host-features phase.
-    None
+    Ok(None)
 }
 
 #[cfg(test)]
