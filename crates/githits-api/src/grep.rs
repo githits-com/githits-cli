@@ -53,13 +53,13 @@ pub enum GrepCorpus {
     All,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct GrepPathSelector {
     pub kind: GrepSelectorKind,
     pub value: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GrepSelectorKind {
     Exact,
@@ -67,7 +67,7 @@ pub enum GrepSelectorKind {
     Glob,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GrepResponse {
     pub hits: Vec<GrepHit>,
     pub targets: Vec<GrepTargetStatus>,
@@ -77,7 +77,7 @@ pub struct GrepResponse {
     pub total_matches: u64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GrepHit {
     Repository {
@@ -95,7 +95,7 @@ pub enum GrepHit {
     },
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GrepHitEvidence {
     pub target_index: u64,
     pub line: u64,
@@ -111,7 +111,7 @@ pub struct GrepHitEvidence {
     pub content_safety: GrepSafety,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GrepSlice {
     pub content: String,
     pub start_byte: u64,
@@ -119,21 +119,23 @@ pub struct GrepSlice {
     pub original_line_bytes: u64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GrepReadAction {
     pub target: String,
+    // Required on the wire, with an explicit null for a page locator.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub path: Option<String>,
     pub start_line: u64,
     pub end_line: u64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GrepSafety {
     pub filtered: bool,
     pub modifications: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GrepTargetStatus {
     pub target_index: u64,
     pub requested_input_indices: Vec<u64>,
@@ -158,7 +160,7 @@ pub struct GrepTargetStatus {
     pub url_prefixes: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GrepFileIssue {
     pub file_path: String,
     pub code: String,
@@ -169,7 +171,7 @@ pub struct GrepFileIssue {
     pub content_safety: GrepSafety,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GrepUnavailableTarget {
     pub input_index: u64,
     pub target: String,
@@ -177,7 +179,7 @@ pub struct GrepUnavailableTarget {
     pub details: GrepTargetIssueDetails,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GrepPreparationIssue {
     pub input_index: Option<u64>,
     pub target: Option<String>,
@@ -185,7 +187,7 @@ pub struct GrepPreparationIssue {
     pub details: GrepTargetIssueDetails,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GrepTargetIssueDetails {
     pub reason: String,
     pub retryable: bool,
@@ -199,7 +201,7 @@ pub struct GrepTargetIssueDetails {
     pub available_versions: Option<Vec<GrepAvailableVersion>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GrepAvailableVersion {
     pub r#ref: String,
     pub version: Option<String>,

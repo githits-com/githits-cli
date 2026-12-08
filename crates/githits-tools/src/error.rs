@@ -60,6 +60,14 @@ impl ToolError {
     /// Render shared terminal and MCP error text. A host may supply recovery
     /// instructions, kept on their own lines so commands can be copied.
     pub fn text(&self, width: usize, recovery: Option<&str>) -> String {
+        self.render_text(width, recovery, None)
+    }
+
+    pub(crate) fn text_with_hint(&self, width: usize, hint: &str) -> String {
+        self.render_text(width, None, Some(hint))
+    }
+
+    fn render_text(&self, width: usize, recovery: Option<&str>, hint: Option<&str>) -> String {
         let width = if width == 0 { 80 } else { width.min(80) };
         let retry_seconds = self
             .details
@@ -91,6 +99,14 @@ impl ToolError {
             };
             lines[0].push(' ');
             lines[0].push_str(&timing);
+        }
+        if let Some(hint) = hint
+            && !hint.is_empty()
+            && recovery != Some(hint)
+            && !lines.join("\n").contains(hint)
+        {
+            lines.push(String::new());
+            lines.extend(hint.lines().map(str::to_owned));
         }
         let mut text = lines
             .iter()
