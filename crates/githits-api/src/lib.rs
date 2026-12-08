@@ -289,23 +289,21 @@ impl ApiResponse {
     }
 }
 
+fn grep_timeout(wait_ms: Option<u32>, cursor: Option<&str>) -> Duration {
+    let wait_ms = if cursor.is_some_and(|cursor| !cursor.trim().is_empty()) {
+        0
+    } else {
+        wait_ms.unwrap_or_default().min(MAX_GREP_WAIT_TIMEOUT_MS)
+    };
+    // Leave time for the server to deliver its own deadline response and
+    // retain the TypeScript client's minimum for ordinary requests.
+    (REQUEST_ALLOWANCE + Duration::from_millis(u64::from(wait_ms)) + Duration::from_secs(5))
+        .max(Duration::from_secs(120))
+}
+
 impl GrepApi for ApiClient {
     async fn grep(&self, request: GrepRequest) -> Result<GrepResponse, GrepError> {
-        // The API never waits on a continuation. Cap only the HTTP allowance;
-        // the API still receives and validates the caller's unchanged value.
-        let wait_ms = request
-            .wait_timeout_ms
-            .unwrap_or_default()
-            .min(MAX_GREP_WAIT_TIMEOUT_MS);
-        let timeout = if request
-            .cursor
-            .as_deref()
-            .is_some_and(|cursor| !cursor.trim().is_empty())
-        {
-            REQUEST_ALLOWANCE
-        } else {
-            REQUEST_ALLOWANCE + Duration::from_millis(u64::from(wait_ms))
-        };
+        let timeout = grep_timeout(request.wait_timeout_ms, request.cursor.as_deref());
         let url = self.url(["v1", "grep"])?;
         let http_request = self.http.post(url.clone()).timeout(timeout).json(&request);
         let response = self.send(http_request, "POST", url.path()).await?;
@@ -333,6 +331,21 @@ impl PackageApi for ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grep_transport_can_receive_the_server_deadline_response() {
+        for (wait_ms, cursor, seconds) in [
+            (None, None, 120),
+            (Some(30_000), None, 120),
+            (Some(120_000), None, 155),
+            (Some(210_000), None, 245),
+            (Some(210_001), None, 245),
+            (Some(210_000), Some("opaque"), 120),
+            (Some(210_000), Some("  "), 245),
+        ] {
+            assert_eq!(grep_timeout(wait_ms, cursor), Duration::from_secs(seconds));
+        }
+    }
 
     #[test]
     fn retry_after_accepts_both_header_forms() {
