@@ -1,0 +1,84 @@
+{
+  "package": {
+    "registry": "npm",
+    "name": "express",
+    "latest_version": "5.3.0",
+    "description": "Fast, unopinionated, minimalist web framework",
+    "homepage": "https://expressjs.com/",
+    "repository_url": "https://github.com/expressjs/express",
+    "version_count": 290,
+    "latest_version_published_at": "2026-10-09T12:56:54.505Z",
+    "downloads": {
+      "last_month": 856857274,
+      "total": null,
+      "refreshed_at": "2026-12-07T19:03:58Z"
+    },
+    "github_repository": {
+      "owner": "expressjs",
+      "name": "express",
+      "stars": 69859,
+      "forks": 26159,
+      "subscribers": 1720,
+      "open_issues": 269,
+      "archived": false,
+      "language": "JavaScript",
+      "license_key": "mit",
+      "topics": ["express", "javascript", "nodejs", "server"],
+      "pushed_at": "2026-12-01T10:19:48.000000Z",
+      "created_at": "2009-06-26T18:56:01.000000Z"
+    }
+  },
+  "selected_version": {
+    "requested_version": "4.21.2",
+    "resolved_version": "4.21.2",
+    "is_latest": false,
+    "published_at": "2024-12-05T22:31:40Z",
+    "license": "MIT",
+    "deprecated": false,
+    "deprecation_reason": null,
+    "changelog": {
+      "detail_source": "changelog_file",
+      "has_changelog": true,
+      "entry": {
+        "version": "4.21.2",
+        "normalized_version": "4.21.2",
+        "published_at": "2024-12-05T22:31:40Z",
+        "html_url": "https://github.com/expressjs/express/blob/1faf228935aa0a13111f92c28ee795be64ce3f0f/History.md#L1-L8",
+        "body": "  * deps: path-to-regexp@0.1.12\n    - Fix backtracking protection\n  * deps: path-to-regexp@0.1.11\n    - Throws an error on invalid path values"
+      }
+    },
+    "lifecycle": {
+      "findings": [],
+      "checks": {
+        "deprecation": {
+          "status": "checked",
+          "reason": null
+        },
+        "withdrawal": {
+          "status": "not_collected",
+          "reason": null
+        },
+        "registry_archival": {
+          "status": "not_collected",
+          "reason": null
+        },
+        "repository_archival": {
+          "status": "not_collected",
+          "reason": null
+        }
+      },
+      "retained_warnings": [],
+      "content_safety": {
+        "filtered": false,
+        "modifications": []
+      }
+    }
+  },
+  "security": {
+    "selected_version_affected": false,
+    "assessment_status": "non_affecting",
+    "unknown_vulnerability_count": 0,
+    "affected_vulnerability_count": 0,
+    "package_vulnerability_count": 5
+  }
+}

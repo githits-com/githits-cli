@@ -1,0 +1,452 @@
+use super::{changelog_summary, date, publisher_reason, publisher_replacement, timestamp};
+use crate::PackageResult;
+use githits_api::{Lifecycle, Security};
+use regex::Regex;
+use std::borrow::Cow;
+use std::sync::LazyLock;
+use std::time::SystemTime;
+use time::OffsetDateTime;
+use time::macros::format_description;
+use unicode_width::UnicodeWidthStr;
+
+pub struct TextOptions {
+    pub width: usize,
+    pub color: bool,
+    pub now: SystemTime,
+}
+
+impl Default for TextOptions {
+    fn default() -> Self {
+        Self {
+            width: 80,
+            color: false,
+            now: SystemTime::now(),
+        }
+    }
+}
+
+/// Render the CLI text, including its terminating newline.
+pub fn format_text(result: &PackageResult, options: TextOptions) -> String {
+    let report = &result.report;
+    let package = &report.package;
+    let release = &report.selected_version;
+    let width = options.width.clamp(1, 80);
+    let color = |text: &str, code: &str| {
+        let safe = sanitize(text);
+        if options.color {
+            format!("\x1b[{code}m{safe}\x1b[0m")
+        } else {
+            safe
+        }
+    };
+
+    let name = color(&package.name, "1");
+    let version = sanitize(&release.resolved_version);
+    let mut header = format!("{name} @ {version}");
+    if let Some(license) = release.license.as_deref().filter(|value| !value.is_empty()) {
+        header.push_str(&format!(" | {}", sanitize(license)));
+    }
+    let mut sections = vec![header];
+    if let Some(description) = package
+        .description
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        sections.push(wrap(description, width));
+    }
+
+    let mut fields = Vec::new();
+    if let Some(requested) = &release.requested_version {
+        if requested != &release.resolved_version {
+            fields.push(("Requested", requested.clone()));
+        }
+        if let Some(latest) = &package.latest_version {
+            let latest = if release.is_latest {
+                "This release"
+            } else {
+                latest
+            };
+            fields.push(("Registry latest", latest.into()));
+        }
+    }
+    let mut popularity = Vec::new();
+    if let Some(github) = &package.github_repository {
+        if github.archived == Some(true) {
+            popularity.push("[ARCHIVED]".into());
+        }
+        for (count, label) in [
+            (github.stars, "stars"),
+            (github.forks, "forks"),
+            (github.open_issues, "issues"),
+        ] {
+            if let Some(count) = count {
+                popularity.push(format!("{} {label}", compact_number(count)));
+            }
+        }
+    }
+    let popularity = popularity.join(", ");
+    if let Some(repository) = package
+        .repository_url
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        let mut repository = color(repository, "36");
+        if !popularity.is_empty() {
+            repository.push_str(&format!(" ({popularity})"));
+        }
+        fields.push(("Repository", repository));
+    } else if !popularity.is_empty() {
+        fields.push(("GitHub", popularity));
+    }
+    if let Some(homepage) = package
+        .homepage
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        fields.push(("Homepage", color(homepage, "36")));
+    }
+    if let Some(published) = relative_date(release.published_at.as_deref(), options.now.into()) {
+        fields.push(("Published", published));
+    }
+    if result.verbose
+        && let Some(count) = package.version_count
+    {
+        fields.push(("Versions", format!("{} published", compact_number(count))));
+    }
+    if let Some(downloads) = &package.downloads {
+        let count = downloads
+            .last_month
+            .map(|count| (count, "/ month"))
+            .or_else(|| downloads.total.map(|count| (count, "total")));
+        if let Some((count, unit)) = count {
+            let mut value = format!("{} {unit}", compact_number(count));
+            if result.verbose
+                && let Some(refreshed) = date(downloads.refreshed_at.as_deref())
+            {
+                value.push_str(&format!("; refreshed {refreshed}"));
+            }
+            fields.push(("Downloads", value));
+        }
+    }
+    let label = if release.requested_version.is_some() || !release.is_latest {
+        "Selected"
+    } else {
+        "Latest"
+    };
+    fields.push((
+        "Vulnerabilities",
+        vulnerability_status(report.security.as_ref(), label),
+    ));
+
+    // The vulnerability label is always present and fixes the column width
+    // for the fields supplied by the public API.
+    const LABEL_WIDTH: usize = "Vulnerabilities".len();
+    let indent = " ".repeat(LABEL_WIDTH + 2);
+    let value_width = width.saturating_sub(indent.len()).max(1);
+    let lines = fields
+        .into_iter()
+        .map(|(label, value)| {
+            let value = match label {
+                "Requested" | "Registry latest" | "Vulnerabilities" => value
+                    .lines()
+                    .map(|line| wrap(line, value_width))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .replace('\n', &format!("\n{indent}")),
+                _ => value,
+            };
+            format!("{label:LABEL_WIDTH$}  {value}")
+        })
+        .collect::<Vec<_>>();
+    sections.push(lines.join("\n"));
+
+    if let Some(lifecycle) = &release.lifecycle
+        && (!lifecycle.findings.is_empty() || !lifecycle.retained_warnings.is_empty())
+    {
+        sections.push(format_lifecycle(
+            lifecycle,
+            result.verbose,
+            &release.resolved_version,
+            width,
+        ));
+    }
+    if result.verbose {
+        if let Some(github) = &package.github_repository {
+            let mut fields = Vec::new();
+            if let Some(language) = github.language.as_deref().filter(|value| !value.is_empty()) {
+                fields.push(("Language", sanitize(language)));
+            }
+            if let Some(last_pushed) = date(github.pushed_at.as_deref()) {
+                fields.push(("Last pushed", last_pushed));
+            }
+            if let Some(topics) = github.topics.as_ref().filter(|topics| !topics.is_empty()) {
+                fields.push(("Topics", sanitize(&topics.join(", "))));
+            }
+            if !fields.is_empty() {
+                let padding = fields
+                    .iter()
+                    .map(|(label, _)| label.len())
+                    .max()
+                    .unwrap_or(10)
+                    .max(10);
+                let mut lines = vec![color("GitHub", "1;36")];
+                lines.extend(
+                    fields
+                        .into_iter()
+                        .map(|(label, value)| format!("  {label:padding$}  {value}")),
+                );
+                sections.push(lines.join("\n"));
+            }
+        }
+        if let Some(notes) = release
+            .changelog
+            .as_ref()
+            .filter(|_| release.requested_version.is_some())
+        {
+            let heading = color("Selected-release changelog", "1;36");
+            let line = if notes.has_changelog {
+                let mut fields = vec![sanitize(&notes.entry.version)];
+                fields.extend(date(notes.entry.published_at.as_deref()));
+                fields.extend(
+                    changelog_summary(notes.entry.body.as_deref()).map(|value| sanitize(&value)),
+                );
+                fields.join("  ")
+            } else {
+                "No notes for this release.".into()
+            };
+            sections.push(format!("{heading}\n  {line}"));
+        }
+    }
+    format!("{}\n", sections.join("\n\n"))
+}
+
+fn vulnerability_status(security: Option<&Security>, label: &str) -> String {
+    let mut lines = Vec::new();
+    if let Some(security) = security {
+        let total = security.affected_vulnerability_count;
+        let unknown = security.unknown_vulnerability_count;
+        let status = if total > 0 {
+            format!("{total} affected")
+        } else {
+            match security.assessment_status.as_str() {
+                "unsupported" => "vulnerability data unavailable for this registry".into(),
+                "not_assessed" => "no release assessed".into(),
+                "unknown" => "0 known to affect this release".into(),
+                "affected" | "non_affecting" if unknown > 0 => {
+                    "0 known to affect this release".into()
+                }
+                "affected" | "non_affecting" => "none affected".into(),
+                status => status.to_ascii_uppercase(),
+            }
+        };
+        lines.push(format!("{label}: {status}"));
+        if unknown > 0 {
+            let noun = if unknown == 1 {
+                "advisory"
+            } else {
+                "advisories"
+            };
+            lines.push(format!(
+                "{unknown} {noun} could not be evaluated for this release."
+            ));
+        }
+    } else {
+        lines.push(format!("{label}: unavailable"));
+    }
+    let history = match security.and_then(|data| data.package_vulnerability_count) {
+        Some(0) => "none known across all versions".into(),
+        Some(1) => "1 known advisory across all versions".into(),
+        Some(total) => format!("{total} known advisories across all versions"),
+        None => "unavailable".into(),
+    };
+    lines.push(format!("Native history: {history}"));
+    lines.join("\n")
+}
+
+fn format_lifecycle(lifecycle: &Lifecycle, verbose: bool, version: &str, width: usize) -> String {
+    let mut lines = Vec::new();
+    let mut truncated = false;
+    if verbose {
+        lines.push("Lifecycle".into());
+    }
+    let mut append = |text: &str, indent: usize| {
+        let prefix = " ".repeat(indent.min(width - 1));
+        let continuation = " ".repeat((indent + 2).min(width - 1));
+        let wrapped =
+            wrap(text, width - continuation.len()).replace('\n', &format!("\n{continuation}"));
+        lines.push(format!("{prefix}{wrapped}"));
+    };
+    for finding in &lifecycle.findings {
+        let (reason, shortened) = publisher_reason(finding.reason.as_deref(), verbose);
+        truncated |= shortened;
+        let replacement = publisher_replacement(reason.as_deref(), finding.replacement.as_deref());
+        let kind = match finding.kind.as_str() {
+            "deprecated" => "Deprecated",
+            "retired" => "Retired",
+            "abandoned" => "Abandoned",
+            "discontinued" => "Discontinued",
+            "yanked" => "Yanked",
+            "partially_yanked" => "Partially yanked",
+            "retracted" => "Retracted",
+            "unlisted" => "Unlisted",
+            kind => kind,
+        };
+        let label = match finding.scope.as_str() {
+            "package" => format!("{kind} (package-wide)"),
+            "files" => format!("{kind} (files)"),
+            "release" => kind.into(),
+            scope => format!("{kind} ({})", scope.to_ascii_uppercase()),
+        };
+        if verbose {
+            append(&label, 0);
+            if let Some(reason) = reason {
+                append(&format!("Publisher reason: {reason}"), 2);
+            }
+            if let Some(replacement) = replacement {
+                append(
+                    &format!("Replacement suggested by publisher: {replacement}"),
+                    2,
+                );
+            }
+            let scope = match finding.source_version.as_deref() {
+                Some(source) if source == version => " (selected release)".into(),
+                Some(source) => format!(" (version {source})"),
+                None => String::new(),
+            };
+            append(&format!("Source: {}{scope}", finding.source), 2);
+            if let Some(collected) = timestamp(finding.observed_at.as_deref()) {
+                let format = format_description!("[year]-[month]-[day] [hour]:[minute]");
+                if let Ok(collected) = collected.format(format) {
+                    append(&format!("Collected: {collected} UTC"), 2);
+                }
+            }
+            if !finding.reason_codes.is_empty() {
+                append(
+                    &format!("Publisher codes: {}", finding.reason_codes.join(", ")),
+                    2,
+                );
+            }
+        } else {
+            let mut details = Vec::new();
+            details.extend(reason.map(Cow::into_owned));
+            details.extend(replacement.map(|value| format!("publisher suggests {value}")));
+            let text = if details.is_empty() {
+                format!("{label}.")
+            } else {
+                format!("{label}: {}", details.join("; "))
+            };
+            append(&text, 0);
+        }
+    }
+    for warning in &lifecycle.retained_warnings {
+        let (reason, shortened) = publisher_reason(warning.reason.as_deref(), verbose);
+        truncated |= shortened;
+        let classification = match warning.classification.as_str() {
+            "legacy_unclassified" => "unclassified".into(),
+            value => value.to_ascii_uppercase(),
+        };
+        let label = format!("Publisher warning ({classification})");
+        let text = if let Some(reason) = reason {
+            format!("{label}: {reason}")
+        } else {
+            format!("{label}.")
+        };
+        append(&text, 0);
+    }
+    if lifecycle.content_safety.filtered {
+        if verbose {
+            append(
+                "Publisher text was filtered by the backend; it remains untrusted.",
+                0,
+            );
+        } else {
+            lines.push(wrap("Publisher text filtered.", width));
+        }
+    }
+    if truncated {
+        lines.push(wrap("Full publisher reason in verbose output.", width));
+    }
+    lines.join("\n")
+}
+
+fn compact_number(count: u64) -> String {
+    for (unit, suffix) in [(1_000_000_000, "B"), (1_000_000, "M"), (1_000, "k")] {
+        if count >= unit {
+            let scaled = count / unit;
+            if scaled < 10 {
+                let fraction = (count % unit) / (unit / 10);
+                return format!("{scaled}.{fraction}{suffix}");
+            }
+            return format!("{scaled}{suffix}");
+        }
+    }
+    count.to_string()
+}
+
+fn relative_date(value: Option<&str>, now: OffsetDateTime) -> Option<String> {
+    let published = timestamp(value)?;
+    if published > now {
+        return Some(published.date().to_string());
+    }
+    let seconds = (now - published).whole_seconds();
+    for (size, name) in [
+        (31_536_000, "year"),
+        (2_592_000, "month"),
+        (86_400, "day"),
+        (3_600, "hour"),
+        (60, "minute"),
+    ] {
+        if seconds >= size {
+            let count = seconds / size;
+            let suffix = if count == 1 { "" } else { "s" };
+            return Some(format!("{count} {name}{suffix} ago"));
+        }
+    }
+    Some("just now".into())
+}
+
+fn sanitize(text: &str) -> String {
+    static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x1f\x7f-\x9f]")
+            .expect("valid terminal control pattern")
+    });
+    CONTROL.replace_all(text, "").into_owned()
+}
+
+fn wrap(text: &str, width: usize) -> String {
+    let normal = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clean = sanitize(&normal);
+    let mut current = String::new();
+    let mut lines = Vec::new();
+    for word in clean.split_whitespace() {
+        if word.width() > width {
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
+            for character in word.chars() {
+                let had_content = !current.is_empty();
+                current.push(character);
+                if had_content && current.width() > width {
+                    current.pop();
+                    lines.push(std::mem::take(&mut current));
+                    current.push(character);
+                }
+                if current.width() >= width {
+                    lines.push(std::mem::take(&mut current));
+                }
+            }
+        } else if current.is_empty() {
+            current.push_str(word);
+        } else if current.width() + 1 + word.width() > width {
+            lines.push(std::mem::take(&mut current));
+            current.push_str(word);
+        } else {
+            current.push(' ');
+            current.push_str(word);
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines.join("\n")
+}

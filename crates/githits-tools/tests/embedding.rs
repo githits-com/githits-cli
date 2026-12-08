@@ -1,0 +1,207 @@
+use githits_tools::{
+    ApiError, DataGroup, Format, PackageApi, PackageInfo, PackageRequest, PkgInfoInput, Target,
+    TextOptions, ToolDefinition, definitions, format_json, format_text,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::time::{Duration, UNIX_EPOCH};
+
+struct TestHost {
+    registry: BTreeMap<&'static str, ToolDefinition>,
+    api: TestApi,
+}
+
+impl TestHost {
+    async fn call(&self, tool: &str, args: Value) -> Value {
+        assert!(self.registry.contains_key(tool));
+        let input: PkgInfoInput = serde_json::from_value(args).unwrap();
+        let target = Target::parse(&input.target).unwrap();
+        let result = target
+            .run(&self.api, input.format, input.verbose)
+            .await
+            .unwrap();
+        match input.format {
+            Format::Text => json!(format_text(&result, TextOptions::default())),
+            Format::Json => format_json(&result),
+        }
+    }
+}
+
+struct TestApi {
+    groups: &'static [DataGroup],
+    fixture: &'static str,
+}
+
+impl PackageApi for TestApi {
+    async fn package_info(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+        assert_eq!(request.groups, self.groups);
+        Ok(serde_json::from_str(self.fixture).unwrap())
+    }
+}
+
+const COMPACT: &[DataGroup] = &[
+    DataGroup::Package,
+    DataGroup::SelectedVersion,
+    DataGroup::Downloads,
+    DataGroup::GithubRepository,
+    DataGroup::Security,
+    DataGroup::Lifecycle,
+];
+const DETAILED: &[DataGroup] = &[
+    DataGroup::Package,
+    DataGroup::SelectedVersion,
+    DataGroup::Downloads,
+    DataGroup::GithubRepository,
+    DataGroup::Security,
+    DataGroup::Lifecycle,
+    DataGroup::ChangelogBody,
+];
+const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
+const CORE_JS: &str = include_str!("core-js-2.6.12.json");
+const MINIMAL: &str = r#"{
+    "package": {"registry":"npm","name":"tiny","latest_version":"1.0.0"},
+    "selected_version":{"requested_version":null,"resolved_version":"1.0.0","is_latest":true}
+}"#;
+
+#[tokio::test]
+async fn a_host_registers_runs_and_formats_a_tool_through_the_library() {
+    let host = TestHost {
+        registry: definitions()
+            .into_iter()
+            .map(|tool| (tool.name, tool))
+            .collect(),
+        api: TestApi {
+            groups: DETAILED,
+            fixture: EXPRESS,
+        },
+    };
+    let definition = &host.registry["pkg_info"];
+    assert_eq!(definition.input_schema["required"], json!(["target"]));
+    assert_eq!(
+        definition.input_schema["properties"]["format"]["default"],
+        "text"
+    );
+    assert!(definition.annotations.read_only);
+    assert!(definition.annotations.open_world);
+    assert!(definition.annotations.idempotent);
+    assert!(!definition.annotations.destructive);
+    assert_eq!(
+        definition.description.split_once(". ").unwrap().0,
+        "Assess package health and adoption for a default or specified release"
+    );
+    let json = host
+        .call(
+            "pkg_info",
+            json!({"target":"npm:express@4.21.2","format":"json"}),
+        )
+        .await;
+    assert_eq!(json["registry"], "npm");
+    assert_eq!(json["requestedVersion"], "4.21.2");
+    assert_eq!(json["version"], "4.21.2");
+    assert_eq!(json["downloads"]["refreshedAt"], "2026-12-07");
+    assert_eq!(json["github"]["openIssues"], 269);
+    assert_eq!(
+        json["vulnerabilities"],
+        json!({
+            "total":0,"affectsSelectedVersion":false,"assessmentStatus":"NON_AFFECTING","unknownVulnerabilityCount":0
+        })
+    );
+    assert_eq!(json["advisoryHistory"]["total"], 5);
+    assert_eq!(
+        json["selectedChangelog"]["entry"]["summary"],
+        "* deps: path-to-regexp@0.1.12"
+    );
+    assert!(!json.as_object().unwrap().contains_key("licenseInfo"));
+}
+
+#[tokio::test]
+async fn missing_facets_render_as_absent_and_unavailable() {
+    let host = TestHost {
+        registry: definitions()
+            .into_iter()
+            .map(|tool| (tool.name, tool))
+            .collect(),
+        api: TestApi {
+            groups: COMPACT,
+            fixture: MINIMAL,
+        },
+    };
+    assert_eq!(
+        host.call("pkg_info", json!({"target":"npm:tiny"})).await,
+        "tiny @ 1.0.0\n\nVulnerabilities  Latest: unavailable\n                 Native history: unavailable\n"
+    );
+    assert_eq!(
+        host.call("pkg_info", json!({"target":"npm:tiny","format":"json"}))
+            .await,
+        json!({"registry":"npm","name":"tiny","version":"1.0.0","latestVersion":"1.0.0"})
+    );
+}
+
+#[tokio::test]
+async fn compact_and_verbose_share_lifecycle_projection_and_use_distinct_groups() {
+    let target = Target::parse("npm:core-js@2.6.12").unwrap();
+    let compact = target
+        .run(
+            &TestApi {
+                groups: COMPACT,
+                fixture: CORE_JS,
+            },
+            Format::Text,
+            false,
+        )
+        .await
+        .unwrap();
+    let verbose = target
+        .run(
+            &TestApi {
+                groups: DETAILED,
+                fixture: CORE_JS,
+            },
+            Format::Text,
+            true,
+        )
+        .await
+        .unwrap();
+    let options = || TextOptions {
+        width: 80,
+        now: UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+        ..TextOptions::default()
+    };
+    let text = format_text(&compact, options());
+    assert!(text.starts_with("core-js @ 2.6.12 | MIT\n"));
+    assert!(text.contains("Deprecated: core-js@<3.23.3"));
+    assert!(text.contains("Full publisher reason in verbose output."));
+    let lifecycle = &format_json(&compact)["lifecycle"]["findings"][0];
+    assert_eq!(lifecycle["kind"], "DEPRECATED");
+    assert_eq!(lifecycle["reasonTruncated"], true);
+    assert!(!lifecycle.as_object().unwrap().contains_key("source"));
+
+    let text = format_text(&verbose, options());
+    assert!(text.contains("Source: npm.deprecated (selected release)"));
+    assert!(text.contains("Selected-release changelog"));
+    assert!(text.contains("Published        6 years ago"));
+    let lifecycle = &format_json(&verbose)["lifecycle"]["findings"][0];
+    assert_eq!(lifecycle["source"], "npm.deprecated");
+    assert!(
+        !lifecycle
+            .as_object()
+            .unwrap()
+            .contains_key("reasonTruncated")
+    );
+}
+
+#[test]
+fn validates_registry_qualified_specs_and_normalizes_the_cargo_alias() {
+    let target = Target::parse("npm:@types/node@22.0.0").unwrap();
+    assert_eq!(target.name, "@types/node");
+    assert_eq!(target.version.as_deref(), Some("22.0.0"));
+    assert_eq!(Target::parse("cargo:serde").unwrap().registry, "crates");
+    assert_eq!(Target::parse("npm:@types/node").unwrap().version, None);
+    assert_eq!(
+        Target::parse("other:thing").unwrap_err().code,
+        "UNSUPPORTED_REGISTRY"
+    );
+    for spec in ["", "express", "npm:", "npm:express@", "npm: .."] {
+        assert_eq!(Target::parse(spec).unwrap_err().code, "INVALID_ARGUMENT");
+    }
+}

@@ -151,7 +151,7 @@ CI:
 
 | Item | Status | Resolved by | Latest phase |
 | --- | --- | --- | --- |
-| CLI login tokens and personal tokens work through the public API | Likely: the gateway forwards the token to the services that accept it today. No live call made yet | One authenticated call | Spike part 1 |
+| CLI login tokens and personal tokens work through the public API | Existing TypeScript OAuth logins work with the public API in production and development. Personal tokens remain unverified. | Authenticated package-info calls | Spike part 1 |
 | The Rust `keyring` crate reads entries the TypeScript CLI wrote (naming; macOS and Linux) | Unverified; `@napi-rs/keyring` wraps the Rust `keyring` crate | Spike part 1 on macOS; Windows chunking in the host-features phase | Host features |
 | The public API path is efficient enough for each tool | Unknown; the gateway adds a network hop | Spike measurements, then each tool port | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known gaps for `pkg info` and `grep` (above); others unknown | Field contract table per tool | Each tool port |
@@ -210,6 +210,11 @@ the public API work, so gaps close while later tools are ported. Phases 4 and
 5 can run as parallel lanes. Phases 3–8 get tactical detail at reorientation.
 
 ## Phase 1: Spike part 1, workspace, library boundary and `pkg info`
+
+The workspace, Rust CI job and embeddable `pkg_info` implementation land in
+the first PR. The second PR adds the binary, TypeScript request diagnostics,
+smoke coverage, and the cross-implementation measurements. The durable crate
+and embedding contract is in [Rust workspace](../implementation/rust-workspace.md).
 
 **Outcome.**
 

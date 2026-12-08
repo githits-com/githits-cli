@@ -1,0 +1,195 @@
+//! Async client for the GitHits public API. The caller supplies credentials,
+//! the base URL, and the destination for diagnostics.
+
+mod package;
+
+pub use package::*;
+pub use reqwest::Url;
+
+use reqwest::{StatusCode, header};
+use serde::Deserialize;
+use std::time::{Duration, Instant};
+use thiserror::Error;
+
+/// A bearer credential whose debug output is redacted by its header value.
+#[derive(Clone, Debug)]
+pub struct BearerToken(header::HeaderValue);
+
+impl BearerToken {
+    pub fn new(token: &str) -> Result<Self, ApiError> {
+        if token.is_empty() {
+            return Err(ApiError::Unauthenticated);
+        }
+        let mut value = header::HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| ApiError::Unauthenticated)?;
+        value.set_sensitive(true);
+        Ok(Self(value))
+    }
+}
+
+/// One completed request, including failures before an HTTP response arrives.
+#[derive(Debug)]
+pub struct RequestDiagnostics<'a> {
+    pub method: &'static str,
+    pub path: &'a str,
+    pub status: Option<u16>,
+    pub duration: Duration,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Error)]
+pub enum ApiError {
+    #[error("Invalid public API configuration.")]
+    InvalidConfiguration,
+    #[error("Authentication required.")]
+    Unauthenticated,
+    #[error("Access denied.")]
+    Forbidden,
+    #[error("Package not found.")]
+    PackageNotFound,
+    #[error("Version not found.")]
+    VersionNotFound { available_versions: Vec<String> },
+    #[error("The package has no published releases.")]
+    NoReleasedVersions,
+    #[error("The package has no current release. Request an exact published version.")]
+    NoCurrentRelease,
+    #[error("The public API rejected the request.")]
+    InvalidRequest,
+    #[error("The public API rate limited the request.")]
+    RateLimited,
+    #[error("The public API could not return a valid response.")]
+    UpstreamFailure,
+    #[error("The public API could not be reached.")]
+    Network,
+}
+
+impl ApiError {
+    fn from_response(status: StatusCode, bytes: &[u8]) -> Self {
+        #[derive(Deserialize)]
+        struct Problem {
+            code: String,
+            #[serde(default)]
+            available_package_versions: Vec<String>,
+        }
+
+        match status.as_u16() {
+            400 | 422 => Self::InvalidRequest,
+            401 => Self::Unauthenticated,
+            403 => Self::Forbidden,
+            404 => match serde_json::from_slice::<Problem>(bytes) {
+                Ok(problem) => match problem.code.as_str() {
+                    "PACKAGE_NOT_FOUND" => Self::PackageNotFound,
+                    "VERSION_NOT_FOUND" => Self::VersionNotFound {
+                        available_versions: problem.available_package_versions,
+                    },
+                    "NO_RELEASED_VERSIONS" => Self::NoReleasedVersions,
+                    "NO_CURRENT_RELEASE" => Self::NoCurrentRelease,
+                    _ => Self::UpstreamFailure,
+                },
+                Err(_) => Self::UpstreamFailure,
+            },
+            429 => Self::RateLimited,
+            _ => Self::UpstreamFailure,
+        }
+    }
+}
+
+type CredentialProvider = dyn Fn() -> Result<BearerToken, ApiError> + Send + Sync;
+type DiagnosticsSink = dyn Fn(RequestDiagnostics<'_>) + Send + Sync;
+
+pub struct ApiClient {
+    http: reqwest::Client,
+    base_url: Url,
+    credentials: Box<CredentialProvider>,
+    diagnostics: Box<DiagnosticsSink>,
+}
+
+impl ApiClient {
+    pub fn new(
+        base_url: Url,
+        credentials: impl Fn() -> Result<BearerToken, ApiError> + Send + Sync + 'static,
+        diagnostics: impl Fn(RequestDiagnostics<'_>) + Send + Sync + 'static,
+    ) -> Result<Self, ApiError> {
+        if !matches!(base_url.scheme(), "https" | "http")
+            || base_url.host().is_none()
+            || !base_url.username().is_empty()
+            || base_url.password().is_some()
+            || base_url.query().is_some()
+            || base_url.fragment().is_some()
+        {
+            return Err(ApiError::InvalidConfiguration);
+        }
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|_| ApiError::InvalidConfiguration)?;
+        Ok(Self {
+            http,
+            base_url,
+            credentials: Box::new(credentials),
+            diagnostics: Box::new(diagnostics),
+        })
+    }
+
+    async fn get_package(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+        let token = (self.credentials)()?;
+        let mut url = self.base_url.clone();
+        url.path_segments_mut()
+            .map_err(|_| ApiError::InvalidConfiguration)?
+            .pop_if_empty()
+            .extend(["v1", "packages", request.registry, request.name]);
+        let fields = request
+            .groups
+            .iter()
+            .map(|group| group.selector())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut http_request = self.http.get(url.clone());
+        if !fields.is_empty() {
+            http_request = http_request.query(&[("fields", fields)]);
+        }
+        if let Some(version) = request.version {
+            http_request = http_request.query(&[("version", version)]);
+        }
+
+        let start = Instant::now();
+        let response = http_request
+            .header(header::AUTHORIZATION, token.0)
+            .send()
+            .await;
+        let mut status = None;
+        let mut bytes = Vec::new();
+        let response = async {
+            let mut response = response?;
+            status = Some(response.status());
+            while let Some(chunk) = response.chunk().await? {
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok::<_, reqwest::Error>(response.status())
+        }
+        .await;
+        (self.diagnostics)(RequestDiagnostics {
+            method: "GET",
+            path: url.path(),
+            status: status.map(|value| value.as_u16()),
+            duration: start.elapsed(),
+            bytes: bytes.len(),
+        });
+
+        match response {
+            Ok(status) if status.is_success() => {
+                serde_json::from_slice(&bytes).map_err(|_| ApiError::UpstreamFailure)
+            }
+            Ok(status) => Err(ApiError::from_response(status, &bytes)),
+            Err(_) => Err(ApiError::Network),
+        }
+    }
+}
+
+impl PackageApi for ApiClient {
+    async fn package_info(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+        self.get_package(request).await
+    }
+}

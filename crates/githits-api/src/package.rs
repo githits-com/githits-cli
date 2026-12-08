@@ -1,0 +1,146 @@
+use crate::ApiError;
+use serde::Deserialize;
+use std::future::Future;
+
+/// The request boundary an embedding host can implement for tests.
+pub trait PackageApi: Send + Sync {
+    fn package_info(
+        &self,
+        request: PackageRequest<'_>,
+    ) -> impl Future<Output = Result<PackageInfo, ApiError>> + Send;
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PackageRequest<'a> {
+    pub registry: &'a str,
+    pub name: &'a str,
+    pub version: Option<&'a str>,
+    pub groups: &'a [DataGroup],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DataGroup {
+    Package,
+    SelectedVersion,
+    Downloads,
+    GithubRepository,
+    Security,
+    ChangelogBody,
+    Lifecycle,
+}
+
+impl DataGroup {
+    pub fn selector(self) -> &'static str {
+        match self {
+            Self::Package => "package",
+            Self::SelectedVersion => "selected_version",
+            Self::Downloads => "package.downloads",
+            Self::GithubRepository => "package.github_repository",
+            Self::Security => "security",
+            Self::ChangelogBody => "selected_version.changelog.body",
+            Self::Lifecycle => "selected_version.lifecycle",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PackageInfo {
+    pub package: Package,
+    pub selected_version: SelectedVersion,
+    pub security: Option<Security>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Package {
+    pub registry: String,
+    pub name: String,
+    pub latest_version: Option<String>,
+    pub latest_version_published_at: Option<String>,
+    pub version_count: Option<u64>,
+    pub description: Option<String>,
+    pub homepage: Option<String>,
+    pub repository_url: Option<String>,
+    pub downloads: Option<Downloads>,
+    pub github_repository: Option<GithubRepository>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Downloads {
+    pub last_month: Option<u64>,
+    pub total: Option<u64>,
+    pub refreshed_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GithubRepository {
+    pub stars: Option<u64>,
+    pub forks: Option<u64>,
+    pub open_issues: Option<u64>,
+    pub archived: Option<bool>,
+    pub language: Option<String>,
+    pub topics: Option<Vec<String>>,
+    pub pushed_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SelectedVersion {
+    pub requested_version: Option<String>,
+    pub resolved_version: String,
+    pub is_latest: bool,
+    pub published_at: Option<String>,
+    pub license: Option<String>,
+    pub changelog: Option<Changelog>,
+    pub lifecycle: Option<Lifecycle>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Changelog {
+    pub has_changelog: bool,
+    pub entry: ChangelogEntry,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangelogEntry {
+    pub version: String,
+    pub published_at: Option<String>,
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Lifecycle {
+    pub findings: Vec<LifecycleFinding>,
+    pub retained_warnings: Vec<LifecycleWarning>,
+    pub content_safety: ContentSafety,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LifecycleFinding {
+    pub kind: String,
+    pub scope: String,
+    pub source: String,
+    pub source_version: Option<String>,
+    pub observed_at: Option<String>,
+    pub reason: Option<String>,
+    pub reason_codes: Vec<String>,
+    pub replacement: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LifecycleWarning {
+    pub classification: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ContentSafety {
+    pub filtered: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Security {
+    pub affected_vulnerability_count: u64,
+    pub selected_version_affected: bool,
+    pub assessment_status: String,
+    pub unknown_vulnerability_count: u64,
+    pub package_vulnerability_count: Option<u64>,
+}
