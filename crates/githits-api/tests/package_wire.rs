@@ -6,6 +6,7 @@ use tokio::net::TcpListener;
 
 const EXPRESS: &str = include_str!("fixtures/express-4.21.2.json");
 const VERSION_NOT_FOUND: &str = include_str!("fixtures/version-not-found.json");
+const VALIDATION_ERROR: &str = include_str!("fixtures/validation-error.json");
 const LOCAL_TOKEN: &str = "local-wire-test-token";
 
 #[test]
@@ -95,13 +96,14 @@ async fn encodes_a_scoped_package_and_reports_success_diagnostics() {
 }
 
 #[tokio::test]
-async fn maps_public_problem_responses_without_echoing_details() {
+async fn maps_public_problem_responses() {
     for (status, body) in [
         (401, r#"{"code":"AUTHENTICATION_REQUIRED"}"#),
         (404, r#"{"code":"PACKAGE_NOT_FOUND"}"#),
         (404, VERSION_NOT_FOUND),
         (404, r#"{"code":"NO_CURRENT_RELEASE"}"#),
-        (400, r#"{"code":"VALIDATION_ERROR"}"#),
+        (400, VALIDATION_ERROR),
+        (422, ""),
         (429, r#"{"code":"RATE_LIMITED"}"#),
         (502, r#"{"code":"UPSTREAM_ERROR"}"#),
         (500, ""),
@@ -140,7 +142,17 @@ async fn maps_public_problem_responses_without_echoing_details() {
                 assert_eq!(available_versions.first().unwrap(), "5.3.0");
             }
             ApiError::NoCurrentRelease => assert!(body.contains("NO_CURRENT_RELEASE")),
-            ApiError::InvalidRequest => assert_eq!(status, 400),
+            ApiError::InvalidRequest { code, detail } => match status {
+                400 => {
+                    assert_eq!(code.as_deref(), Some("VALIDATION_ERROR"));
+                    assert_eq!(
+                        detail.as_deref(),
+                        Some("registry: must be a supported registry.")
+                    );
+                }
+                422 => assert_eq!((code, detail), (None, None)),
+                other => panic!("unexpected status {other}"),
+            },
             ApiError::RateLimited {
                 retry_after_seconds,
             } => {
@@ -176,7 +188,13 @@ async fn refuses_path_segments_the_url_library_would_drop() {
                 groups: &[],
             })
             .await;
-        assert!(matches!(error, Err(ApiError::InvalidRequest)));
+        assert!(matches!(
+            error,
+            Err(ApiError::InvalidRequest {
+                code: None,
+                detail: None
+            })
+        ));
     }
 }
 

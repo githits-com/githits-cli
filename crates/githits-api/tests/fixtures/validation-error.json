@@ -1,0 +1,8 @@
+{
+  "type": "about:blank",
+  "title": "Validation error",
+  "status": 400,
+  "detail": "registry: must be a supported registry.",
+  "instance": "wire-validation-fixture",
+  "code": "VALIDATION_ERROR"
+}

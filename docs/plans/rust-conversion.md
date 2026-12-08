@@ -207,6 +207,8 @@ CI:
 | 7 | Cutover | Short TypeScript freeze; the Rust release replaces the TypeScript CLI, expected as a major version; TypeScript CLI code removed | 6; public API generally available |
 | 8 | Library consumers | `@githits/mcp` consumers can move to the Rust libraries; `@githits/mcp` deprecation decided | 7 |
 
+Cutover requires output that backs every Rust tool descriptor claim. Close the public API gaps or revise the shared descriptors before shipping.
+
 Public API additions start in phase 1. Each tool's field contract table feeds
 the public API work, so gaps close while later tools are ported. Phases 4 and
 5 can run as parallel lanes. Phases 3–8 get tactical detail at reorientation.

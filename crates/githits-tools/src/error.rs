@@ -169,7 +169,11 @@ impl ToolError {
                 details: Some(json!({"graphqlCode":"NO_CURRENT_RELEASE"})),
                 ..Self::new("BACKEND_ERROR", message, false)
             },
-            ApiError::InvalidRequest | ApiError::InvalidConfiguration => Self::argument(message),
+            ApiError::InvalidRequest { code, detail } => Self {
+                details: code.map(|code| json!({"apiCode": code})),
+                ..Self::argument(detail.unwrap_or(message))
+            },
+            ApiError::InvalidConfiguration => Self::argument(message),
             ApiError::RateLimited {
                 retry_after_seconds,
             } => Self {

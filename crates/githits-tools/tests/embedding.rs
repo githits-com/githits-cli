@@ -63,6 +63,21 @@ const MINIMAL: &str = r#"{
     "selected_version":{"requested_version":null,"resolved_version":"1.0.0","is_latest":true}
 }"#;
 
+#[test]
+fn pkg_info_descriptor_preserves_its_first_sentence_and_prefix() {
+    let [definition] = definitions();
+    assert_eq!(definition.name, "pkg_info");
+    let (first_sentence, _) = definition.description.split_once('.').unwrap();
+    assert_eq!(
+        first_sentence,
+        "Assess package health and adoption for a default or specified release"
+    );
+    assert_eq!(
+        definition.description.chars().take(80).collect::<String>(),
+        "Assess package health and adoption for a default or specified release. Provide a"
+    );
+}
+
 #[tokio::test]
 async fn a_host_registers_runs_and_formats_a_tool_through_the_library() {
     let host = TestHost {
@@ -85,10 +100,6 @@ async fn a_host_registers_runs_and_formats_a_tool_through_the_library() {
     assert!(definition.annotations.open_world);
     assert!(definition.annotations.idempotent);
     assert!(!definition.annotations.destructive);
-    assert_eq!(
-        definition.description.split_once(". ").unwrap().0,
-        "Assess package health and adoption for a default or specified release"
-    );
     let json = host
         .call(
             "pkg_info",
@@ -225,6 +236,38 @@ async fn embedding_host_gets_the_same_mapped_error_envelope() {
         })
     );
     assert!(error.text(80, None).contains("Try again in 12 seconds."));
+}
+
+#[tokio::test]
+async fn pub_target_exposes_the_public_api_validation_reason() {
+    struct Rejected;
+    impl PackageApi for Rejected {
+        async fn package_info(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+            assert_eq!(request.registry, "pub");
+            Err(ApiError::InvalidRequest {
+                code: Some("VALIDATION_ERROR".into()),
+                detail: Some("registry: must be a supported registry.".into()),
+            })
+        }
+    }
+
+    let target = Target::parse("pub:http").unwrap();
+    let Err(error) = target.run(&Rejected, Format::Json, false).await else {
+        panic!("expected invalid request tool error");
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(&error.json()).unwrap(),
+        json!({
+            "error":"registry: must be a supported registry.",
+            "code":"INVALID_ARGUMENT",
+            "retryable":false,
+            "details":{"apiCode":"VALIDATION_ERROR"}
+        })
+    );
+    assert_eq!(
+        error.text(80, None),
+        "registry: must be a supported registry."
+    );
 }
 
 #[tokio::test]

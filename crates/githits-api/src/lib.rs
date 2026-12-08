@@ -59,7 +59,10 @@ pub enum ApiError {
     #[error("The package has no current release. Request an exact published version.")]
     NoCurrentRelease,
     #[error("The public API rejected the request.")]
-    InvalidRequest,
+    InvalidRequest {
+        code: Option<String>,
+        detail: Option<String>,
+    },
     #[error("The public API rate limited the request.")]
     RateLimited { retry_after_seconds: Option<u64> },
     #[error("The public API request timed out.")]
@@ -77,6 +80,7 @@ impl ApiError {
         #[derive(Deserialize)]
         struct Problem {
             code: String,
+            detail: Option<String>,
             #[serde(default)]
             available_package_versions: Vec<String>,
             retryable: Option<bool>,
@@ -88,7 +92,11 @@ impl ApiError {
             .and_then(|problem| problem.retryable)
             .unwrap_or(matches!(status.as_u16(), 502 | 503));
         match status.as_u16() {
-            400 | 422 => Self::InvalidRequest,
+            400 | 422 => {
+                let (code, detail) =
+                    problem.map_or((None, None), |problem| (Some(problem.code), problem.detail));
+                Self::InvalidRequest { code, detail }
+            }
             401 => Self::Unauthenticated,
             403 => Self::Forbidden,
             404 => match problem {
@@ -177,7 +185,10 @@ impl ApiClient {
             .iter()
             .any(|value| matches!(*value, "" | "." | ".."))
         {
-            return Err(ApiError::InvalidRequest);
+            return Err(ApiError::InvalidRequest {
+                code: None,
+                detail: None,
+            });
         }
         let token = (self.credentials)()?;
         let mut url = self.base_url.clone();
