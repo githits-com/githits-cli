@@ -67,7 +67,10 @@ const MINIMAL: &str = r#"{
 
 #[test]
 fn pkg_info_descriptor_preserves_its_first_sentence_and_prefix() {
-    let [definition] = definitions();
+    let definition = definitions()
+        .into_iter()
+        .find(|tool| tool.name == "pkg_info")
+        .unwrap();
     assert_eq!(definition.name, "pkg_info");
     let (first_sentence, _) = definition.description.split_once('.').unwrap();
     assert_eq!(
