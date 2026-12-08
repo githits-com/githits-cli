@@ -1,8 +1,9 @@
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CLI: &str = env!("CARGO_BIN_EXE_githits");
 const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
@@ -58,10 +59,23 @@ fn malformed_package_info_commands_keep_the_json_error_contract() {
 
 #[test]
 fn auth_storage_errors_identify_the_source_and_invalid_setting() {
-    let config_root =
-        std::env::temp_dir().join(format!("githits-cli-{}-auth-config", std::process::id()));
-    let config_dir = config_root.join("githits");
+    struct ConfigFixture(PathBuf);
+    impl Drop for ConfigFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let config_root = std::env::temp_dir().join(format!(
+        "githits-cli-{}-{}-auth-config",
+        std::process::id(),
+        timestamp.as_nanos(),
+    ));
     std::fs::create_dir(&config_root).unwrap();
+    let fixture = ConfigFixture(config_root);
+    let config_root = &fixture.0;
+    let config_dir = config_root.join("githits");
     std::fs::create_dir(&config_dir).unwrap();
     let config_file = config_dir.join("config.toml");
     let invalid = " invalid-storage-fixture ";
@@ -96,13 +110,12 @@ fn auth_storage_errors_identify_the_source_and_invalid_setting() {
             .env_remove("GITHITS_PUBLIC_API_URL")
             .env_remove("GITHITS_API_TOKEN")
             .env("GITHITS_AUTH_STORAGE", mode)
-            .env("XDG_CONFIG_HOME", &config_root)
-            .env("APPDATA", &config_root)
+            .env("XDG_CONFIG_HOME", config_root)
+            .env("APPDATA", config_root)
             .output()
             .unwrap();
         (output, expected)
     });
-    std::fs::remove_dir_all(config_root).unwrap();
     for (output, expected) in outputs {
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());

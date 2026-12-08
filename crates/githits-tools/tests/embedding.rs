@@ -240,34 +240,39 @@ async fn embedding_host_gets_the_same_mapped_error_envelope() {
 
 #[tokio::test]
 async fn pub_target_exposes_the_public_api_validation_reason() {
-    struct Rejected;
+    struct Rejected(Option<&'static str>);
     impl PackageApi for Rejected {
         async fn package_info(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
             assert_eq!(request.registry, "pub");
             Err(ApiError::InvalidRequest {
                 code: Some("VALIDATION_ERROR".into()),
-                detail: Some("registry: must be a supported registry.".into()),
+                detail: self.0.map(str::to_owned),
             })
         }
     }
 
     let target = Target::parse("pub:http").unwrap();
-    let Err(error) = target.run(&Rejected, Format::Json, false).await else {
-        panic!("expected invalid request tool error");
-    };
-    assert_eq!(
-        serde_json::from_str::<Value>(&error.json()).unwrap(),
-        json!({
-            "error":"registry: must be a supported registry.",
-            "code":"INVALID_ARGUMENT",
-            "retryable":false,
-            "details":{"apiCode":"VALIDATION_ERROR"}
-        })
-    );
-    assert_eq!(
-        error.text(80, None),
-        "registry: must be a supported registry."
-    );
+    let reason = "registry: must be a supported registry.";
+    let fallback = "The public API rejected the request.";
+    for (detail, message) in [
+        (Some(reason), reason),
+        (Some(" \t"), fallback),
+        (None, fallback),
+    ] {
+        let Err(error) = target.run(&Rejected(detail), Format::Json, false).await else {
+            panic!("expected invalid request tool error");
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(&error.json()).unwrap(),
+            json!({
+                "error":message,
+                "code":"INVALID_ARGUMENT",
+                "retryable":false,
+                "details":{"apiCode":"VALIDATION_ERROR"}
+            })
+        );
+        assert_eq!(error.text(80, None), message);
+    }
 }
 
 #[tokio::test]

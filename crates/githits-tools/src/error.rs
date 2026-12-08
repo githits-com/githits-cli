@@ -171,7 +171,11 @@ impl ToolError {
             },
             ApiError::InvalidRequest { code, detail } => Self {
                 details: code.map(|code| json!({"apiCode": code})),
-                ..Self::argument(detail.unwrap_or(message))
+                ..Self::argument(
+                    detail
+                        .filter(|detail| !detail.trim().is_empty())
+                        .unwrap_or(message),
+                )
             },
             ApiError::InvalidConfiguration => Self::argument(message),
             ApiError::RateLimited {
