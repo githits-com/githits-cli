@@ -71,12 +71,16 @@ where
                 None,
             ));
         }
-        let arguments = Value::Object(request.arguments.unwrap_or_default());
+        let mut arguments = Value::Object(request.arguments.unwrap_or_default());
         let Ok(input) = PkgInfoInput::deserialize(&arguments) else {
-            return Ok(
-                CallToolResult::error(vec![ContentBlock::text(invalid_arguments(&arguments))])
-                    .into(),
-            );
+            let schema = definitions()
+                .into_iter()
+                .find(|tool| tool.name == "pkg_info")
+                .expect("package info is registered")
+                .input_schema;
+            let mut issues = Vec::new();
+            schema_issues(&schema, &mut arguments, "", &mut issues);
+            return Ok(invalid_tool_input("pkg_info", &issues.join(", ")).into());
         };
         let format = input.format;
         let output = match input.specs() {
@@ -106,24 +110,19 @@ where
 }
 
 async fn call_grep(mut arguments: Value) -> CallToolResult {
-    let bad_input = |message: String| {
-        CallToolResult::error(vec![ContentBlock::text(format!(
-            "Input validation error: Invalid arguments for tool grep: {message}"
-        ))])
-    };
     let mut issues = Vec::new();
-    grep_schema_issues(
+    schema_issues(
         &githits_tools::grep_definition().input_schema,
         &mut arguments,
         "",
         &mut issues,
     );
     if !issues.is_empty() {
-        return bad_input(issues.join(", "));
+        return invalid_tool_input("grep", &issues.join(", "));
     }
     let input = match GrepInput::deserialize(&arguments) {
         Ok(input) => input,
-        Err(error) => return bad_input(error.to_string()),
+        Err(error) => return invalid_tool_input("grep", &error.to_string()),
     };
     let format = input.format;
     let target = (input.targets.len() == 1).then(|| input.targets[0].target.clone());
@@ -148,7 +147,7 @@ async fn call_grep(mut arguments: Value) -> CallToolResult {
 
 /// Collect every schema issue in schema property order, as the TypeScript
 /// MCP server's validator reports them, and normalize integral numbers.
-fn grep_schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec<String>) {
+fn schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec<String>) {
     let kind = schema["type"].as_str().expect("grep schema type");
     let mut issue = |message: String| issues.push(format!("{path}: {message}"));
     if let Some(options) = schema["enum"].as_array()
@@ -161,7 +160,7 @@ fn grep_schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mu
             .join("|");
         return issue(format!("Invalid option: expected one of {options}"));
     }
-    let actual = json_type(Some(value));
+    let actual = json_type(value);
     let expected = if kind == "integer" { "number" } else { kind };
     if actual != expected {
         return issue(format!(
@@ -180,7 +179,7 @@ fn grep_schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mu
                     format!("{path}.{key}")
                 };
                 if let Some(field) = value.get_mut(key) {
-                    grep_schema_issues(property, field, &key_path, issues);
+                    schema_issues(property, field, &key_path, issues);
                 } else if schema["required"]
                     .as_array()
                     .is_some_and(|fields| fields.iter().any(|field| field == key))
@@ -206,7 +205,7 @@ fn grep_schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mu
                 issue(format!("Too big: expected array to have <={max} items"));
             }
             for (index, item) in values.iter_mut().enumerate() {
-                grep_schema_issues(&schema["items"], item, &format!("{path}.{index}"), issues);
+                schema_issues(&schema["items"], item, &format!("{path}.{index}"), issues);
             }
         }
         "integer" => {
@@ -252,58 +251,21 @@ fn add_auth_action(error: &mut Failure) {
     }
 }
 
-fn json_type(value: Option<&Value>) -> &'static str {
+fn json_type(value: &Value) -> &'static str {
     match value {
-        None => "undefined",
-        Some(Value::Null) => "null",
-        Some(Value::Bool(_)) => "boolean",
-        Some(Value::Number(_)) => "number",
-        Some(Value::String(_)) => "string",
-        Some(Value::Array(_)) => "array",
-        Some(Value::Object(_)) => "object",
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
 }
 
-fn invalid_arguments(arguments: &Value) -> String {
-    let mut issues = Vec::new();
-    let target = json_type(arguments.get("target"));
-    if !matches!(target, "undefined" | "string") {
-        issues.push(format!(
-            "target: Invalid input: expected string, received {target}"
-        ));
-    }
-    if let Some(targets) = arguments.get("targets") {
-        if let Some(targets) = targets.as_array() {
-            for (index, target) in targets.iter().enumerate() {
-                if !target.is_string() {
-                    issues.push(format!(
-                        "targets.{index}: Invalid input: expected string, received {}",
-                        json_type(Some(target))
-                    ));
-                }
-            }
-        } else {
-            issues.push(format!(
-                "targets: Invalid input: expected array, received {}",
-                json_type(Some(targets))
-            ));
-        }
-    }
-    let verbose = json_type(arguments.get("verbose"));
-    if !matches!(verbose, "undefined" | "boolean") {
-        issues.push(format!(
-            "verbose: Invalid input: expected boolean, received {verbose}"
-        ));
-    }
-    if let Some(format) = arguments.get("format")
-        && !matches!(format.as_str(), Some("text" | "json"))
-    {
-        issues.push("format: Invalid option: expected one of \"text\"|\"json\"".into());
-    }
-    format!(
-        "Input validation error: Invalid arguments for tool pkg_info: {}",
-        issues.join(", ")
-    )
+fn invalid_tool_input(name: &str, message: &str) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(format!(
+        "Input validation error: Invalid arguments for tool {name}: {message}"
+    ))])
 }
 
 pub async fn serve_stdio() -> Result<(), ()> {
@@ -347,7 +309,7 @@ mod tests {
             ),
         ] {
             let mut issues = Vec::new();
-            grep_schema_issues(&schema, &mut arguments, "", &mut issues);
+            schema_issues(&schema, &mut arguments, "", &mut issues);
             assert_eq!(issues.join(", "), expected);
         }
     }

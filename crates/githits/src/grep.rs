@@ -207,3 +207,87 @@ fn context(values: &[String], name: &str) -> Result<Option<i64>, Failure> {
     }
     Ok(last)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Cli, Command};
+    use clap::{CommandFactory, FromArgMatches};
+
+    fn parse(operands: &[&str]) -> GrepArgs {
+        let matches = Cli::command()
+            .try_get_matches_from(
+                ["githits", "grep", "router"]
+                    .into_iter()
+                    .chain(operands.iter().copied()),
+            )
+            .unwrap();
+        let Command::Grep(mut args) = Cli::from_arg_matches(&matches).unwrap().command else {
+            unreachable!();
+        };
+        args.order_selectors(matches.subcommand_matches("grep").unwrap());
+        *args
+    }
+
+    #[test]
+    fn mixed_targets_keep_selector_order_and_side_context_controls() {
+        let input = parse(&[
+            "npm:express",
+            "site:expressjs.com/en",
+            "--glob",
+            "g*",
+            "--path",
+            "a.js",
+            "--path-prefix",
+            "lib/",
+            "--path",
+            "b.js",
+            "--corpus",
+            "source",
+            "-C",
+            "3",
+            "-A",
+            "1",
+        ])
+        .input()
+        .unwrap();
+        let scopes = &input.targets;
+        assert_eq!(scopes[0].target, "npm:express");
+        assert_eq!(scopes[0].corpus.as_deref(), Some("source"));
+        assert_eq!(
+            scopes[0]
+                .path_selectors
+                .iter()
+                .map(|selector| (selector.kind, selector.value.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (GrepSelectorKind::Glob, "g*"),
+                (GrepSelectorKind::Exact, "a.js"),
+                (GrepSelectorKind::Prefix, "lib/"),
+                (GrepSelectorKind::Exact, "b.js")
+            ]
+        );
+        assert_eq!(scopes[1].target, "site:expressjs.com/en");
+        assert!(scopes[1].corpus.is_none());
+        assert!(scopes[1].path_selectors.is_empty());
+        assert_eq!(input.context_lines_before, Some(3));
+        assert_eq!(input.context_lines_after, Some(1));
+
+        let input = parse(&["npm:express", "-C", "3", "-B", "2"])
+            .input()
+            .unwrap();
+        assert_eq!(input.context_lines_before, Some(2));
+        assert_eq!(input.context_lines_after, Some(3));
+    }
+
+    #[test]
+    fn site_only_targets_reject_source_flags() {
+        let error = parse(&["site:expressjs.com/en", "--path", "a.js"])
+            .input()
+            .unwrap_err();
+        assert_eq!(
+            error.message,
+            "Source flags require a package or repository operand."
+        );
+    }
+}
