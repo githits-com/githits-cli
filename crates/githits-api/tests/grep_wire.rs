@@ -139,6 +139,7 @@ async fn preserves_preparation_reasons_and_recovery_metadata() {
     assert_eq!(body(&wire.await.unwrap())["wait_timeout_ms"], 0);
     assert_eq!(problem.status, 409);
     assert_eq!(problem.code, "GREP_TARGET_PREPARATION_REQUIRED");
+    assert_eq!(problem.instance.as_deref(), Some("urn:request:fixture"));
     assert_eq!(problem.detail, "Some targets could not be searched.");
     assert_eq!(problem.retryable, Some(true));
 
@@ -209,7 +210,7 @@ async fn retains_public_admission_failures_and_rate_limit_information() {
         ),
         (
             429,
-            r#"{"code":"QUOTA_EXCEEDED","detail":"Request allowance exceeded."}"#,
+            r#"{"code":"QUOTA_EXCEEDED","detail":"Request allowance exceeded.","pool":"requests","limit":200,"resets_at":"2030-01-01T00:00:00Z"}"#,
             "QUOTA_EXCEEDED",
             Some(12),
         ),
@@ -224,8 +225,39 @@ async fn retains_public_admission_failures_and_rate_limit_information() {
         assert_eq!(problem.status, status);
         assert_eq!(problem.code, code);
         assert_eq!(problem.retry_after_seconds, retry_after);
+        if status == 429 {
+            assert_eq!(problem.pool.as_deref(), Some("requests"));
+            assert_eq!(problem.limit, Some(200));
+            assert_eq!(problem.resets_at.as_deref(), Some("2030-01-01T00:00:00Z"));
+        }
         assert_eq!(body(&wire.await.unwrap())["wait_timeout_ms"], 210001);
     }
+}
+
+#[tokio::test]
+async fn retains_public_terms_recovery_links() {
+    const TERMS: &str = r#"{
+        "code": "TERMS_ACCEPTANCE_REQUIRED",
+        "detail": "Accept the terms to continue.",
+        "terms_url": "https://example.test/terms",
+        "acceptance_url": "https://example.test/settings"
+    }"#;
+    let (url, wire) = server(403, TERMS).await;
+    let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+    let GrepError::Problem(problem) = client.grep(request(0)).await.unwrap_err() else {
+        panic!("expected typed terms problem");
+    };
+    assert_eq!(problem.status, 403);
+    assert_eq!(problem.code, "TERMS_ACCEPTANCE_REQUIRED");
+    assert_eq!(
+        problem.terms_url.as_deref(),
+        Some("https://example.test/terms")
+    );
+    assert_eq!(
+        problem.acceptance_url.as_deref(),
+        Some("https://example.test/settings")
+    );
+    wire.await.unwrap();
 }
 
 #[tokio::test]

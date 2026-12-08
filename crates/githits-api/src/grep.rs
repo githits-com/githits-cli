@@ -210,7 +210,7 @@ pub enum GrepError {
     #[error(transparent)]
     Transport(#[from] ApiError),
     #[error(transparent)]
-    Problem(#[from] GrepProblem),
+    Problem(#[from] Box<GrepProblem>),
 }
 
 /// A public search failure with the source diagnostic and preparation evidence.
@@ -221,7 +221,13 @@ pub struct GrepProblem {
     pub status: u16,
     pub code: String,
     pub detail: String,
+    pub instance: Option<String>,
     pub retryable: Option<bool>,
+    pub terms_url: Option<String>,
+    pub acceptance_url: Option<String>,
+    pub pool: Option<String>,
+    pub limit: Option<u64>,
+    pub resets_at: Option<String>,
     #[serde(skip)]
     pub retry_after_seconds: Option<u64>,
     #[serde(default)]

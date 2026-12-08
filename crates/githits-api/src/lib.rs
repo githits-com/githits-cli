@@ -317,7 +317,7 @@ impl GrepApi for ApiClient {
             Ok(mut problem) => {
                 problem.status = response.status.as_u16();
                 problem.retry_after_seconds = response.retry_after_seconds;
-                Err(problem.into())
+                Err(Box::new(problem).into())
             }
             Err(_) => Err(response.into_api_error().into()),
         }
