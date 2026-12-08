@@ -96,6 +96,9 @@ async fn a_host_registers_runs_and_formats_a_tool_through_the_library() {
         )
         .await;
     assert_eq!(json["registry"], "npm");
+    assert!(json.to_string().starts_with(
+        r#"{"registry":"npm","name":"express","requestedVersion":"4.21.2","version":"4.21.2","#
+    ));
     assert_eq!(json["requestedVersion"], "4.21.2");
     assert_eq!(json["version"], "4.21.2");
     assert_eq!(json["downloads"]["refreshedAt"], "2026-12-07");
@@ -168,6 +171,16 @@ async fn compact_and_verbose_share_lifecycle_projection_and_use_distinct_groups(
         ..TextOptions::default()
     };
     let text = format_text(&compact, options());
+    assert_eq!(
+        text,
+        format_text(
+            &compact,
+            TextOptions {
+                width: 0,
+                ..options()
+            }
+        )
+    );
     assert!(text.starts_with("core-js @ 2.6.12 | MIT\n"));
     assert!(text.contains("Deprecated: core-js@<3.23.3"));
     assert!(text.contains("Full publisher reason in verbose output."));
@@ -187,6 +200,29 @@ async fn compact_and_verbose_share_lifecycle_projection_and_use_distinct_groups(
             .as_object()
             .unwrap()
             .contains_key("reasonTruncated")
+    );
+}
+
+#[tokio::test]
+async fn embedding_host_gets_the_same_mapped_error_envelope() {
+    struct Limited;
+    impl PackageApi for Limited {
+        async fn package_info(&self, _: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+            Err(ApiError::RateLimited {
+                retry_after_seconds: Some(12),
+            })
+        }
+    }
+    let target = Target::parse("npm:express").unwrap();
+    let Err(error) = target.run(&Limited, Format::Json, false).await else {
+        panic!("expected rate-limited tool error");
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(&error.json()).unwrap(),
+        json!({
+            "error":"The public API rate limited the request.","code":"RATE_LIMITED","retryable":true,
+            "details":{"retryAfterSeconds":12}
+        })
     );
 }
 

@@ -266,6 +266,8 @@ and embedding contract is in [Rust workspace](../implementation/rust-workspace.m
    - The text formatter ported from
      `packages/mcp/src/shared/package-summary-response.ts`, and the identical
      JSON shape. Fields from the gap table render as absent.
+   - Shared tool error codes, messages and details come from `githits-tools`.
+     The binary adds recovery instructions for local credentials and commands.
 6. **`githits` binary.**
    - clap `pkg info`.
    - `mcp start` serving the tool over stdio with `rmcp`.

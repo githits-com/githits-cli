@@ -10,6 +10,7 @@ use reqwest::{StatusCode, header};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 use thiserror::Error;
+use time::{OffsetDateTime, format_description::well_known::Rfc2822};
 
 /// A bearer credential whose debug output is redacted by its header value.
 #[derive(Clone, Debug)]
@@ -56,7 +57,9 @@ pub enum ApiError {
     #[error("The public API rejected the request.")]
     InvalidRequest,
     #[error("The public API rate limited the request.")]
-    RateLimited,
+    RateLimited { retry_after_seconds: Option<u64> },
+    #[error("The public API request timed out.")]
+    Timeout,
     #[error("The public API could not return a valid response.")]
     UpstreamFailure,
     #[error("The public API could not be reached.")]
@@ -64,7 +67,7 @@ pub enum ApiError {
 }
 
 impl ApiError {
-    fn from_response(status: StatusCode, bytes: &[u8]) -> Self {
+    fn from_response(status: StatusCode, bytes: &[u8], retry_after_seconds: Option<u64>) -> Self {
         #[derive(Deserialize)]
         struct Problem {
             code: String,
@@ -88,10 +91,23 @@ impl ApiError {
                 },
                 Err(_) => Self::UpstreamFailure,
             },
-            429 => Self::RateLimited,
+            429 => Self::RateLimited {
+                retry_after_seconds,
+            },
+            504 => Self::Timeout,
             _ => Self::UpstreamFailure,
         }
     }
+}
+
+fn retry_after(value: &header::HeaderValue) -> Option<u64> {
+    let value = value.to_str().ok()?;
+    if let Ok(seconds) = value.parse() {
+        return Some(seconds);
+    }
+    let deadline = OffsetDateTime::parse(value, &Rfc2822).ok()?;
+    let remaining = (deadline - OffsetDateTime::now_utc()).as_seconds_f64();
+    Some(remaining.ceil().max(0.0) as u64)
 }
 
 type CredentialProvider = dyn Fn() -> Result<BearerToken, ApiError> + Send + Sync;
@@ -134,6 +150,13 @@ impl ApiClient {
     }
 
     async fn get_package(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+        // The URL library drops dot segments rather than encoding them.
+        if [request.registry, request.name]
+            .iter()
+            .any(|value| matches!(*value, "" | "." | ".."))
+        {
+            return Err(ApiError::InvalidRequest);
+        }
         let token = (self.credentials)()?;
         let mut url = self.base_url.clone();
         url.path_segments_mut()
@@ -160,10 +183,17 @@ impl ApiClient {
             .send()
             .await;
         let mut status = None;
+        let mut retry_after_seconds = None;
         let mut bytes = Vec::new();
         let response = async {
             let mut response = response?;
             status = Some(response.status());
+            if response.status() == StatusCode::TOO_MANY_REQUESTS {
+                retry_after_seconds = response
+                    .headers()
+                    .get(header::RETRY_AFTER)
+                    .and_then(retry_after);
+            }
             while let Some(chunk) = response.chunk().await? {
                 bytes.extend_from_slice(&chunk);
             }
@@ -182,7 +212,8 @@ impl ApiClient {
             Ok(status) if status.is_success() => {
                 serde_json::from_slice(&bytes).map_err(|_| ApiError::UpstreamFailure)
             }
-            Ok(status) => Err(ApiError::from_response(status, &bytes)),
+            Ok(status) => Err(ApiError::from_response(status, &bytes, retry_after_seconds)),
+            Err(error) if error.is_timeout() => Err(ApiError::Timeout),
             Err(_) => Err(ApiError::Network),
         }
     }
@@ -191,5 +222,28 @@ impl ApiClient {
 impl PackageApi for ApiClient {
     async fn package_info(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
         self.get_package(request).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_accepts_both_header_forms() {
+        assert_eq!(
+            retry_after(&header::HeaderValue::from_static("30")),
+            Some(30)
+        );
+        assert_eq!(
+            retry_after(&header::HeaderValue::from_static(
+                "Wed, 01 Jan 2020 00:00:00 GMT"
+            )),
+            Some(0)
+        );
+        assert_eq!(
+            retry_after(&header::HeaderValue::from_static("invalid")),
+            None
+        );
     }
 }

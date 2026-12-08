@@ -18,14 +18,20 @@ the request based on the canonical registry, package name and optional version.
 Run `Target::run()` with the host's `PackageApi` implementation, then use
 `format_json()` or `format_text()` on the successful result. Text takes the
 host's width, color setting and clock through `TextOptions`.
+Invalid inputs and API failures return a `ToolError` with the shared error
+message, code, retryability and structured details. The binary supplies any
+local credential recovery instructions.
 
-The HTTP implementation in `githits-api` takes a base URL, a provider that
+The `ApiClient` implementation from `githits-api` is re-exported by
+`githits-tools`. It takes a base URL, a provider that
 supplies a bearer credential per request, and a diagnostics callback.
 Diagnostics contain method, path, status when available, duration and response
 byte count. The libraries read no configuration files, environment variables,
 or keychain entries. An embedding host is responsible for credential lookup,
 storage and renewal. The integration test in `githits-tools` uses its public
 exports to register, execute and format `pkg_info` with a mock API.
+API problems use typed codes and recovery fields. Public error output uses
+library-authored messages so upstream response text stays out of errors.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an

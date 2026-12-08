@@ -30,7 +30,11 @@ pub fn format_text(result: &PackageResult, options: TextOptions) -> String {
     let report = &result.report;
     let package = &report.package;
     let release = &report.selected_version;
-    let width = options.width.clamp(1, 80);
+    let width = if options.width == 0 {
+        80
+    } else {
+        options.width.min(80)
+    };
     let color = |text: &str, code: &str| {
         let safe = sanitize(text);
         if options.color {
@@ -281,20 +285,22 @@ fn format_lifecycle(lifecycle: &Lifecycle, verbose: bool, version: &str, width: 
         truncated |= shortened;
         let replacement = publisher_replacement(reason.as_deref(), finding.replacement.as_deref());
         let kind = match finding.kind.as_str() {
-            "deprecated" => "Deprecated",
-            "retired" => "Retired",
-            "abandoned" => "Abandoned",
-            "discontinued" => "Discontinued",
-            "yanked" => "Yanked",
-            "partially_yanked" => "Partially yanked",
-            "retracted" => "Retracted",
-            "unlisted" => "Unlisted",
-            kind => kind,
-        };
+            "deprecated" => Some("Deprecated"),
+            "retired" => Some("Retired"),
+            "abandoned" => Some("Abandoned"),
+            "discontinued" => Some("Discontinued"),
+            "yanked" => Some("Yanked"),
+            "partially_yanked" => Some("Partially yanked"),
+            "retracted" => Some("Retracted"),
+            "unlisted" => Some("Unlisted"),
+            _ => None,
+        }
+        .map(Cow::Borrowed)
+        .unwrap_or_else(|| Cow::Owned(finding.kind.to_ascii_uppercase()));
         let label = match finding.scope.as_str() {
             "package" => format!("{kind} (package-wide)"),
             "files" => format!("{kind} (files)"),
-            "release" => kind.into(),
+            "release" => kind.into_owned(),
             scope => format!("{kind} ({})", scope.to_ascii_uppercase()),
         };
         if verbose {

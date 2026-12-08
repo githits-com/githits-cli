@@ -12,6 +12,7 @@ publish = false
 githits-api = { path = "crates/githits-api" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+time = { version = "0.3.55", features = ["parsing"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 
 [workspace.lints.rust]

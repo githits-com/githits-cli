@@ -1,11 +1,16 @@
 //! Transport-neutral GitHits tool definitions, execution and output.
 
+mod error;
 mod format;
 mod pkg_info;
 
+pub use error::ToolError;
 pub use format::{TextOptions, format_json, format_text};
-pub use githits_api::{ApiError, DataGroup, PackageApi, PackageInfo, PackageRequest};
-pub use pkg_info::{Format, InvalidInput, PackageResult, PkgInfoInput, Target};
+pub use githits_api::{
+    ApiClient, ApiError, BearerToken, DataGroup, PackageApi, PackageInfo, PackageRequest,
+    RequestDiagnostics, Url,
+};
+pub use pkg_info::{Format, PackageResult, PkgInfoInput, Target};
 
 use serde_json::{Value, json};
 

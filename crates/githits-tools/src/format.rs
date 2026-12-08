@@ -99,10 +99,10 @@ pub fn format_json(result: &PackageResult) -> Value {
         "publishedAt": date(release.published_at.as_deref()),
         "downloads": downloads,
         "github": github,
-        "vulnerabilities": vulnerabilities,
         "advisoryHistory": advisory_history,
-        "selectedChangelog": changelog,
+        "vulnerabilities": vulnerabilities,
         "lifecycle": lifecycle,
+        "selectedChangelog": changelog,
     }))
 }
 

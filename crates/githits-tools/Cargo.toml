@@ -10,8 +10,8 @@ publish.workspace = true
 githits-api.workspace = true
 regex = "1"
 serde.workspace = true
-serde_json.workspace = true
-time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
+time = { workspace = true, features = ["formatting", "macros"] }
 unicode-width = "0.2"
 
 [dev-dependencies]

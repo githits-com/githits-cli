@@ -20,8 +20,13 @@ async fn server(status: u16, body: &'static str) -> (Url, tokio::task::JoinHandl
             assert_ne!(count, 0);
             request.extend_from_slice(&chunk[..count]);
         }
+        let retry = if status == 429 {
+            "Retry-After: 12\r\n"
+        } else {
+            ""
+        };
         let response = format!(
-            "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{retry}Connection: close\r\n\r\n{body}",
             body.len()
         );
         stream.write_all(response.as_bytes()).await.unwrap();
@@ -90,6 +95,7 @@ async fn maps_public_problem_responses_without_echoing_details() {
         (400, r#"{"code":"VALIDATION_ERROR"}"#),
         (429, r#"{"code":"RATE_LIMITED"}"#),
         (502, r#"{"code":"UPSTREAM_ERROR"}"#),
+        (504, r#"{"code":"TIMEOUT"}"#),
     ] {
         let (url, wire) = server(status, body).await;
         let client = ApiClient::new(
@@ -124,10 +130,38 @@ async fn maps_public_problem_responses_without_echoing_details() {
             }
             ApiError::NoCurrentRelease => assert!(body.contains("NO_CURRENT_RELEASE")),
             ApiError::InvalidRequest => assert_eq!(status, 400),
-            ApiError::RateLimited => assert_eq!(status, 429),
+            ApiError::RateLimited {
+                retry_after_seconds,
+            } => {
+                assert_eq!(status, 429);
+                assert_eq!(retry_after_seconds, Some(12));
+            }
             ApiError::UpstreamFailure => assert_eq!(status, 502),
+            ApiError::Timeout => assert_eq!(status, 504),
             other => panic!("unexpected error {other:?}"),
         }
+    }
+}
+
+#[tokio::test]
+async fn refuses_path_segments_the_url_library_would_drop() {
+    let url = Url::parse("http://127.0.0.1:1").unwrap();
+    let client = ApiClient::new(
+        url,
+        || panic!("invalid paths must never retrieve a credential"),
+        |_| panic!("invalid paths must never send an HTTP request"),
+    )
+    .unwrap();
+    for (registry, name) in [("", "express"), ("npm", "."), ("npm", ".."), ("npm", "")] {
+        let error = client
+            .package_info(PackageRequest {
+                registry,
+                name,
+                version: None,
+                groups: &[],
+            })
+            .await;
+        assert!(matches!(error, Err(ApiError::InvalidRequest)));
     }
 }
 
