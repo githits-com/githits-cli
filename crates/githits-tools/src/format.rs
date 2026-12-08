@@ -52,10 +52,16 @@ pub fn format_json(result: &PackageResult) -> Value {
             "lastPushedAt": date(data.pushed_at.as_deref()),
         }))
     });
-    let changelog =
-        release.changelog.as_ref().filter(|_| explicit).map(
-            |notes| json!({"hasChangelog": notes.has_changelog, "entry": changelog_entry(notes)}),
-        );
+    let changelog = release
+        .changelog
+        .as_ref()
+        .filter(|_| explicit)
+        .map(|notes| {
+            json!({
+                "hasChangelog": notes.has_changelog,
+                "entry": changelog_entry(notes, &release.resolved_version)
+            })
+        });
     let lifecycle = release
         .lifecycle
         .as_ref()
@@ -125,9 +131,9 @@ fn warning_json(warning: &LifecycleWarning, verbose: bool) -> Value {
     }))
 }
 
-fn changelog_entry(notes: &Changelog) -> Value {
+fn changelog_entry(notes: &Changelog, resolved_version: &str) -> Value {
     without_nulls(json!({
-        "version": notes.entry.version,
+        "version": resolved_version,
         "date": date(notes.entry.published_at.as_deref()),
         "summary": changelog_summary(notes.entry.body.as_deref())
     }))

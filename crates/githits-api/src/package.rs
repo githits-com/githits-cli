@@ -101,7 +101,6 @@ pub struct Changelog {
 
 #[derive(Debug, Deserialize)]
 pub struct ChangelogEntry {
-    pub version: String,
     pub published_at: Option<String>,
     pub body: Option<String>,
 }

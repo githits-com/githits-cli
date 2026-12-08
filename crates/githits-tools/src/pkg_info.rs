@@ -97,12 +97,11 @@ impl Target {
                 .iter()
                 .copied()
                 .find(|&registry| registry == prefix)
-                .ok_or_else(|| InvalidInput {
-                    code: "UNSUPPORTED_REGISTRY",
-                    message: format!(
+                .ok_or_else(|| {
+                    InvalidInput::argument(format!(
                         "Unsupported registry \"{prefix}\". Supported: {}.",
                         REGISTRIES.join(", ")
-                    ),
+                    ))
                 })?
         };
         let (name, version) = match rest.rsplit_once('@') {

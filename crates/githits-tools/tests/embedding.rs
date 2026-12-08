@@ -8,7 +8,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 struct TestHost {
     registry: BTreeMap<&'static str, ToolDefinition>,
-    api: TestApi,
+    api: TestApi<'static>,
 }
 
 impl TestHost {
@@ -27,12 +27,12 @@ impl TestHost {
     }
 }
 
-struct TestApi {
+struct TestApi<'a> {
     groups: &'static [DataGroup],
-    fixture: &'static str,
+    fixture: &'a str,
 }
 
-impl PackageApi for TestApi {
+impl PackageApi for TestApi<'_> {
     async fn package_info(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
         assert_eq!(request.groups, self.groups);
         Ok(serde_json::from_str(self.fixture).unwrap())
@@ -190,6 +190,26 @@ async fn compact_and_verbose_share_lifecycle_projection_and_use_distinct_groups(
     );
 }
 
+#[tokio::test]
+async fn changelog_identity_is_the_resolved_release_even_when_the_source_tag_differs() {
+    let target = Target::parse("npm:express@4.21.2").unwrap();
+    for version in [Value::Null, json!("v4.21.2")] {
+        let mut fixture: Value = serde_json::from_str(EXPRESS).unwrap();
+        fixture["selected_version"]["changelog"]["entry"]["version"] = version;
+        let fixture = fixture.to_string();
+        let api = TestApi {
+            groups: DETAILED,
+            fixture: &fixture,
+        };
+        let output = target.run(&api, Format::Json, true).await.unwrap();
+        assert_eq!(
+            format_json(&output)["selectedChangelog"]["entry"]["version"],
+            "4.21.2"
+        );
+        assert!(format_text(&output, TextOptions::default()).contains("\n  4.21.2  2024-12-05"));
+    }
+}
+
 #[test]
 fn validates_registry_qualified_specs_and_normalizes_the_cargo_alias() {
     let target = Target::parse("npm:@types/node@22.0.0").unwrap();
@@ -199,7 +219,7 @@ fn validates_registry_qualified_specs_and_normalizes_the_cargo_alias() {
     assert_eq!(Target::parse("npm:@types/node").unwrap().version, None);
     assert_eq!(
         Target::parse("other:thing").unwrap_err().code,
-        "UNSUPPORTED_REGISTRY"
+        "INVALID_ARGUMENT"
     );
     for spec in ["", "express", "npm:", "npm:express@", "npm: .."] {
         assert_eq!(Target::parse(spec).unwrap_err().code, "INVALID_ARGUMENT");

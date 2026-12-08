@@ -205,7 +205,7 @@ pub fn format_text(result: &PackageResult, options: TextOptions) -> String {
         {
             let heading = color("Selected-release changelog", "1;36");
             let line = if notes.has_changelog {
-                let mut fields = vec![sanitize(&notes.entry.version)];
+                let mut fields = vec![sanitize(&release.resolved_version)];
                 fields.extend(date(notes.entry.published_at.as_deref()));
                 fields.extend(
                     changelog_summary(notes.entry.body.as_deref()).map(|value| sanitize(&value)),
