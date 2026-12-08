@@ -310,6 +310,7 @@ fn invalid(message: impl Into<String>) -> ToolError {
     ToolError::new("INVALID_ARGUMENT", message, false)
 }
 
+/// The grep descriptor for hosts registering the search tool explicitly.
 pub fn grep_definition() -> ToolDefinition {
     ToolDefinition {
         name: "grep",

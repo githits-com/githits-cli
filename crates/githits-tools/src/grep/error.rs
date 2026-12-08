@@ -1,4 +1,4 @@
-use super::{DEFAULT_WAIT_MS, GrepSyntax, GrepTextOptions, json_output, text};
+use super::{DEFAULT_WAIT_MS, GrepSyntax, GrepTextOptions, MAX_GREP_TARGETS, json_output, text};
 use crate::{ToolError, format::sanitize};
 use githits_api::{ApiError, GrepError, GrepPreparationIssue, GrepProblem};
 use serde_json::{Value, json};
@@ -103,9 +103,10 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
         (_, 504) => "TIMEOUT",
         _ => "BACKEND_ERROR",
     };
-    let retryable = problem
-        .retryable
-        .unwrap_or(matches!(code, "INDEXING" | "TIMEOUT" | "RATE_LIMITED"));
+    let retryable = problem.retryable.unwrap_or(
+        matches!(code, "INDEXING" | "TIMEOUT" | "RATE_LIMITED")
+            || (code == "BACKEND_ERROR" && problem.status >= 500),
+    );
     // Retain the legacy error key when both APIs expose the same grep code.
     let key = if public_code.starts_with("GREP_") || public_code.starts_with("MULTI_GREP_") {
         "graphqlCode"
@@ -125,30 +126,43 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
             problem
                 .target_issues
                 .iter()
+                .take(MAX_GREP_TARGETS)
                 .map(issue_json)
                 .collect::<Vec<_>>()
         );
         let hints = problem
             .target_issues
             .iter()
+            .take(MAX_GREP_TARGETS)
             .enumerate()
             .filter_map(|(index, issue)| {
-                if index == 0 && code != "INDEXING" {
+                if index == 0
+                    && code != "INDEXING"
+                    && public_code == "GREP_TARGET_PREPARATION_REQUIRED"
+                {
                     return None;
                 }
                 let reason = preparation_reason(&issue.details.reason);
-                let reason = if reason == issue.details.reason && code == "INDEXING" {
+                let reason = if reason != issue.details.reason {
+                    reason
+                } else if code == "INDEXING" {
                     "target is being prepared"
                 } else {
-                    reason
+                    "target is unavailable"
                 };
-                let message = issue.details.message.as_deref().filter(|message| {
-                    !message.ends_with(&format!("Reason: {}.", issue.details.reason))
-                });
                 let diagnostic = if code == "INDEXING" {
                     reason
+                } else if let Some(message) = issue.details.message.as_deref() {
+                    if message.is_empty() || problem.detail.contains(message) {
+                        return None;
+                    }
+                    if message.ends_with(&format!("Reason: {}.", issue.details.reason)) {
+                        reason
+                    } else {
+                        message
+                    }
                 } else {
-                    message.unwrap_or(reason)
+                    reason
                 };
                 let target = issue_label(issue)
                     .map(|name| format!("{name}: "))
@@ -210,15 +224,33 @@ fn issue_label(issue: &GrepPreparationIssue) -> Option<String> {
 
 fn issue_json(issue: &GrepPreparationIssue) -> Value {
     let details = &issue.details;
-    json!({
-        "input_index": issue.input_index, "target": issue.target, "reason": details.reason,
-        "retryable": details.retryable, "progress_ref": details.progress_ref,
-        "message": details.message, "repo_url": details.repo_url,
-        "suggested_refs": json_output::refs(details.suggested_refs.as_deref()),
-        "available_refs": json_output::refs(details.available_refs.as_deref()),
-        "available_versions": json_output::refs(details.available_versions.as_deref()),
-        "suggested_site_targets": details.suggested_site_targets,
-    })
+    let mut fields = serde_json::Map::from_iter([
+        ("input_index".into(), json!(issue.input_index)),
+        ("target".into(), json!(issue.target)),
+        ("reason".into(), json!(details.reason)),
+        ("retryable".into(), json!(details.retryable)),
+        ("progress_ref".into(), json!(details.progress_ref)),
+        ("message".into(), json!(details.message)),
+        ("repo_url".into(), json!(details.repo_url)),
+        (
+            "suggested_refs".into(),
+            json_output::refs(details.suggested_refs.as_deref()),
+        ),
+        (
+            "available_refs".into(),
+            json_output::refs(details.available_refs.as_deref()),
+        ),
+        (
+            "available_versions".into(),
+            json_output::refs(details.available_versions.as_deref()),
+        ),
+        (
+            "suggested_site_targets".into(),
+            json!(details.suggested_site_targets),
+        ),
+    ]);
+    fields.retain(|_, value| !value.is_null());
+    Value::Object(fields)
 }
 
 pub fn format_grep_error(
