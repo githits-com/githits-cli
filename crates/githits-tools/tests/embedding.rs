@@ -268,6 +268,7 @@ async fn renders_version_recovery_with_the_host_action() {
     let error = error.with_version_retry(|target| format!("Try: git-test pkg info {target}"));
     let text = error.text(80, None);
     assert!(text.starts_with("Version not found: npm:express@99.0.0.\n"));
+    assert!(error.text(18, None).contains("\nnpm:express@99.0.0.\n"));
     assert!(text.contains("Did you mean 6.0.0, 5.0.0, 4.0.0, 3.0.0, 2.0.0 (+1 more)?"));
     assert!(text.ends_with("Try: git-test pkg info npm:express@6.0.0"));
     let json: Value = serde_json::from_str(&error.json()).unwrap();

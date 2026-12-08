@@ -83,7 +83,7 @@ impl ToolError {
         }
         let mut text = lines
             .iter()
-            .map(|line| format::wrap(line, width))
+            .map(|line| format::wrap(line, width, false))
             .collect::<Vec<_>>()
             .join("\n");
         if let Some(recovery) = recovery {

@@ -56,7 +56,7 @@ pub fn format_text(result: &PackageResult, options: TextOptions) -> String {
         .as_deref()
         .filter(|value| !value.is_empty())
     {
-        sections.push(wrap(description, width));
+        sections.push(wrap(description, width, true));
     }
 
     let mut fields = Vec::new();
@@ -153,7 +153,7 @@ pub fn format_text(result: &PackageResult, options: TextOptions) -> String {
             let value = match label {
                 "Requested" | "Registry latest" | "Vulnerabilities" => value
                     .lines()
-                    .map(|line| wrap(line, value_width))
+                    .map(|line| wrap(line, value_width, true))
                     .collect::<Vec<_>>()
                     .join("\n")
                     .replace('\n', &format!("\n{indent}")),
@@ -276,8 +276,8 @@ fn format_lifecycle(lifecycle: &Lifecycle, verbose: bool, version: &str, width: 
     let mut append = |text: &str, indent: usize| {
         let prefix = " ".repeat(indent.min(width - 1));
         let continuation = " ".repeat((indent + 2).min(width - 1));
-        let wrapped =
-            wrap(text, width - continuation.len()).replace('\n', &format!("\n{continuation}"));
+        let wrapped = wrap(text, width - continuation.len(), true)
+            .replace('\n', &format!("\n{continuation}"));
         lines.push(format!("{prefix}{wrapped}"));
     };
     for finding in &lifecycle.findings {
@@ -366,11 +366,15 @@ fn format_lifecycle(lifecycle: &Lifecycle, verbose: bool, version: &str, width: 
                 0,
             );
         } else {
-            lines.push(wrap("Publisher text filtered.", width));
+            lines.push(wrap("Publisher text filtered.", width, true));
         }
     }
     if truncated {
-        lines.push(wrap("Full publisher reason in verbose output.", width));
+        lines.push(wrap(
+            "Full publisher reason in verbose output.",
+            width,
+            true,
+        ));
     }
     lines.join("\n")
 }
@@ -419,13 +423,13 @@ pub(crate) fn sanitize(text: &str) -> String {
     CONTROL.replace_all(text, "").into_owned()
 }
 
-pub(crate) fn wrap(text: &str, width: usize) -> String {
+pub(crate) fn wrap(text: &str, width: usize, break_long_words: bool) -> String {
     let normal = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean = sanitize(&normal);
     let mut current = String::new();
     let mut lines = Vec::new();
     for word in clean.split_whitespace() {
-        if word.width() > width {
+        if break_long_words && word.width() > width {
             if !current.is_empty() {
                 lines.push(std::mem::take(&mut current));
             }
