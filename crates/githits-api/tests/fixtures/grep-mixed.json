@@ -1,0 +1,121 @@
+{
+  "hits": [
+    {
+      "kind": "repository",
+      "file_path": "src/café.ts",
+      "repo_url": "https://github.com/example/example",
+      "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+      "repository_file_path": "packages/example/src/café.ts",
+      "target_index": 0,
+      "line": 6,
+      "line_content": "café pattern",
+      "line_slice": {
+        "content": "café pattern",
+        "start_byte": 0,
+        "end_byte": 13,
+        "original_line_bytes": 13
+      },
+      "context_before_slices": [
+        {
+          "content": "// Before",
+          "start_byte": 0,
+          "end_byte": 9,
+          "original_line_bytes": 9
+        }
+      ],
+      "context_after_slices": [],
+      "match_start_byte": 6,
+      "match_end_byte": 13,
+      "source_match_start_byte": 6,
+      "source_match_end_byte": 13,
+      "read": {
+        "target": "github:example/example@0123456789abcdef0123456789abcdef01234567",
+        "path": "packages/example/src/café.ts",
+        "start_line": 6,
+        "end_line": 6
+      },
+      "content_safety": { "filtered": false, "modifications": [] }
+    },
+    {
+      "kind": "site",
+      "page_url": "https://docs.example.test/reference",
+      "target_index": 1,
+      "line": 9,
+      "line_content": "pattern",
+      "line_slice": {
+        "content": "pattern",
+        "start_byte": 0,
+        "end_byte": 7,
+        "original_line_bytes": 7
+      },
+      "context_before_slices": [],
+      "context_after_slices": [],
+      "match_start_byte": 0,
+      "match_end_byte": 7,
+      "source_match_start_byte": 0,
+      "source_match_end_byte": 7,
+      "read": {
+        "target": "https://docs.example.test/reference",
+        "path": null,
+        "start_line": 9,
+        "end_line": 9
+      },
+      "content_safety": {
+        "filtered": true,
+        "modifications": ["future_normalization"]
+      }
+    }
+  ],
+  "targets": [
+    {
+      "target_index": 0,
+      "requested_input_indices": [0, 1],
+      "kind": "repository",
+      "target": "npm:example@1.2.3",
+      "traversal": "complete",
+      "readiness": "current",
+      "error_code": null,
+      "retryable": false,
+      "public_message": null,
+      "requested_ref": "v1.2.3",
+      "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+      "corpus": "source",
+      "files_scanned": 1,
+      "files_in_scope": 1,
+      "binary_files_skipped": 0,
+      "files_too_large_skipped": 0,
+      "file_issues": [],
+      "file_issues_omitted": 0,
+      "repo_url": "https://github.com/example/example",
+      "canonical_site": null,
+      "url_prefixes": []
+    },
+    {
+      "target_index": 1,
+      "requested_input_indices": [0, 2],
+      "kind": "site",
+      "target": "site:docs.example.test",
+      "traversal": "resumable_limit",
+      "readiness": "current",
+      "error_code": null,
+      "retryable": false,
+      "public_message": null,
+      "requested_ref": null,
+      "commit_sha": null,
+      "corpus": null,
+      "files_scanned": 1,
+      "files_in_scope": 3,
+      "binary_files_skipped": 0,
+      "files_too_large_skipped": 0,
+      "file_issues": [],
+      "file_issues_omitted": 0,
+      "repo_url": null,
+      "canonical_site": "https://docs.example.test",
+      "url_prefixes": ["https://docs.example.test/"]
+    }
+  ],
+  "unavailable_targets": [],
+  "traversal": "resumable_limit",
+  "next_cursor": "opaque test cursor",
+  "total_matches": 2
+}
