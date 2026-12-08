@@ -1,6 +1,7 @@
 use githits_tools::{
     ApiError, DataGroup, Format, PackageApi, PackageInfo, PackageRequest, PkgInfoInput, Target,
-    TextOptions, ToolDefinition, definitions, format_json, format_pkg_info_json, format_text,
+    TextOptions, ToolDefinition, ToolError, definitions, format_json, format_pkg_info_batch,
+    format_pkg_info_json, format_text,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -15,14 +16,15 @@ impl TestHost {
     async fn call(&self, tool: &str, args: Value) -> Value {
         assert!(self.registry.contains_key(tool));
         let input: PkgInfoInput = serde_json::from_value(args).unwrap();
-        let target = Target::parse(&input.target).unwrap();
+        let spec = &input.specs().unwrap()[0];
+        let target = Target::parse(spec).unwrap();
         let result = target
             .run(&self.api, input.format, input.verbose)
             .await
             .unwrap();
         match input.format {
             Format::Text => json!(format_text(&result, TextOptions::default())),
-            Format::Json => format_pkg_info_json(&input.target, Ok(&result)),
+            Format::Json => format_pkg_info_json(spec, Ok(&result)),
         }
     }
 }
@@ -78,6 +80,30 @@ fn pkg_info_descriptor_preserves_its_first_sentence_and_prefix() {
     );
 }
 
+#[test]
+fn pkg_info_accepts_one_input_form_and_caps_batches_at_thirty() {
+    let input = |args| serde_json::from_value::<PkgInfoInput>(args).unwrap();
+    let specs = vec!["npm:express"; 30];
+    let batch = input(json!({"target":" ", "targets": specs}));
+    assert_eq!(batch.specs().unwrap(), specs);
+    let single = input(json!({"target":"npm:express", "targets":[]}));
+    assert_eq!(single.specs().unwrap(), ["npm:express"]);
+    for (args, message) in [
+        (json!({}), "Pass a target or a nonempty targets array."),
+        (
+            json!({"target":"npm:react", "targets":["npm:express"]}),
+            "Pass either target or targets, not both.",
+        ),
+        (
+            json!({"targets": vec!["npm:express";31]}),
+            "Package info batches accept 1 to 30 targets.",
+        ),
+    ] {
+        assert_eq!(input(args).specs().unwrap_err().message, message);
+    }
+    assert!(serde_json::from_value::<PkgInfoInput>(json!({"target":null})).is_err());
+}
+
 #[tokio::test]
 async fn a_host_registers_runs_and_formats_a_tool_through_the_library() {
     let host = TestHost {
@@ -91,7 +117,11 @@ async fn a_host_registers_runs_and_formats_a_tool_through_the_library() {
         },
     };
     let definition = &host.registry["pkg_info"];
-    assert_eq!(definition.input_schema["required"], json!(["target"]));
+    assert!(definition.input_schema.get("required").is_none());
+    assert_eq!(
+        definition.input_schema["properties"]["targets"]["items"]["type"],
+        "string"
+    );
     assert_eq!(
         definition.input_schema["properties"]["format"]["default"],
         "text"
@@ -180,6 +210,22 @@ async fn unresolved_advisories_include_the_host_action_for_the_resolved_release(
     );
     assert!(text.contains("Registry latest"));
     assert!(text.contains("Inspect unresolved advisories: fixture action npm:express@4.21.2"));
+    let without_action = format_text(&result, TextOptions::default());
+    assert!(without_action.contains("1 advisory could not be evaluated"));
+    assert!(!without_action.contains("Inspect unresolved advisories:"));
+    let batch_text = format_pkg_info_batch(
+        &[
+            ("npm:express@4.21", Ok(result)),
+            (
+                "npm:missing-fixture",
+                Err(ToolError::new("NOT_FOUND", "Package not found.", false)),
+            ),
+        ],
+        Format::Text,
+        TextOptions::default(),
+    );
+    assert!(batch_text.starts_with("Package info: 1/2 resolved\n\n[1] npm:express @ 4.21.2\n"));
+    assert!(batch_text.ends_with("\n\n[2] npm:missing-fixture\nPackage not found."));
 }
 
 #[tokio::test]

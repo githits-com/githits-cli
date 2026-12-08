@@ -1,5 +1,5 @@
-use crate::{Failure, execute};
-use githits_tools::{Format, PkgInfoInput, TextOptions, definitions, format_pkg_info_json};
+use crate::{Failure, PackageOutput, Surface, execute};
+use githits_tools::{Format, PkgInfoInput, TextOptions, definitions};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
@@ -16,7 +16,7 @@ struct McpServer<F>(F);
 impl<F, Output> ServerHandler for McpServer<F>
 where
     F: Fn(PkgInfoInput) -> Output + Send + Sync + 'static,
-    Output: Future<Output = Result<String, Failure>> + Send + 'static,
+    Output: Future<Output = Result<PackageOutput, Failure>> + Send + 'static,
 {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
@@ -69,13 +69,20 @@ where
             );
         };
         let format = input.format;
-        let target = input.target.clone();
-        let result = match (self.0)(input).await {
-            Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
-            Err(error) => {
-                let mut error = error.with_version_retry(|target| {
-                    format!("Retry pkg_info with target={}.", json!(target))
-                });
+        let output = match input.specs() {
+            Ok(_) => (self.0)(input).await,
+            Err(error) => Err(error),
+        };
+        let result = match output {
+            Ok(output) => {
+                let content = vec![ContentBlock::text(output.text.trim_end())];
+                if output.failed == output.total {
+                    CallToolResult::error(content)
+                } else {
+                    CallToolResult::success(content)
+                }
+            }
+            Err(mut error) => {
                 if let Some(Value::Object(details)) = &mut error.details {
                     let action = match error.code {
                         "AUTH_REQUIRED"
@@ -100,7 +107,7 @@ where
                 }
                 let output = match format {
                     Format::Text => error.text(80, None),
-                    Format::Json => format_pkg_info_json(&target, Err(&error)).to_string(),
+                    Format::Json => error.json(),
                 };
                 CallToolResult::error(vec![ContentBlock::text(output)])
             }
@@ -121,10 +128,27 @@ fn invalid_arguments(arguments: &Value) -> String {
     };
     let mut issues = Vec::new();
     let target = json_type(arguments.get("target"));
-    if target != "string" {
+    if !matches!(target, "undefined" | "string") {
         issues.push(format!(
             "target: Invalid input: expected string, received {target}"
         ));
+    }
+    if let Some(targets) = arguments.get("targets") {
+        if let Some(targets) = targets.as_array() {
+            for (index, target) in targets.iter().enumerate() {
+                if !target.is_string() {
+                    issues.push(format!(
+                        "targets.{index}: Invalid input: expected string, received {}",
+                        json_type(Some(target))
+                    ));
+                }
+            }
+        } else {
+            issues.push(format!(
+                "targets: Invalid input: expected array, received {}",
+                json_type(Some(targets))
+            ));
+        }
     }
     let verbose = json_type(arguments.get("verbose"));
     if !matches!(verbose, "undefined" | "boolean") {
@@ -154,7 +178,7 @@ pub async fn serve_stdio() -> Result<(), ()> {
             }),
             ..TextOptions::default()
         };
-        execute(&input, options).await
+        execute(&input, options, Surface::Mcp).await
     });
     server
         .serve(rmcp::transport::stdio())
@@ -175,23 +199,34 @@ mod tests {
     async fn advertises_and_calls_pkg_info_over_json_rpc() {
         let (client_io, server_io) = tokio::io::duplex(16_384);
         let server = McpServer(|input: PkgInfoInput| async move {
-            if input.target == "npm:missing-auth" {
+            let specs = input.specs().unwrap();
+            if specs[0] == "npm:missing-auth" {
                 return Err(crate::auth_failure(
                     "AUTH_REQUIRED",
                     "No local GitHits authentication token found.",
                     "local",
                 ));
             }
-            if input.target == "npm:missing-fixture" {
-                return Err(Failure::new("NOT_FOUND", "Package not found.", false));
-            }
-            assert_eq!(input.target, "npm:express@4.21.2");
-            Ok(match input.format {
+            let failed = specs
+                .iter()
+                .filter(|target| *target == "npm:missing-fixture")
+                .count();
+            let text = match input.format {
                 Format::Json => json!({
-                    "results": [{"target": input.target, "info": {"version": "4.21.2"}}]
+                    "results": specs.iter().map(|target| if target == "npm:missing-fixture" {
+                        json!({"target": target, "code": "NOT_FOUND"})
+                    } else {
+                        assert_eq!(target, "npm:express@4.21.2");
+                        json!({"target": target, "info": {"version": "4.21.2"}})
+                    }).collect::<Vec<_>>()
                 })
                 .to_string(),
                 Format::Text => "express @ 4.21.2\n".into(),
+            };
+            Ok(PackageOutput {
+                text,
+                failed,
+                total: specs.len(),
             })
         });
         let task = tokio::spawn(async move {
@@ -229,6 +264,15 @@ mod tests {
             json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{
                 "name":"pkg_info","arguments":{"target":"npm:missing-fixture","format":"json"}
             }}),
+            json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{
+                "name":"pkg_info","arguments":{"targets":["npm:missing-fixture","npm:express@4.21.2","npm:express@4.21.2"],"format":"json"}
+            }}),
+            json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{
+                "name":"pkg_info","arguments":{"targets":["npm:missing-fixture","npm:missing-fixture"],"format":"json"}
+            }}),
+            json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{
+                "name":"pkg_info","arguments":{"targets":[false],"format":"json"}
+            }}),
         ];
         for request in requests {
             write
@@ -252,6 +296,10 @@ mod tests {
                     assert_eq!(result["tools"].as_array().unwrap().len(), 1);
                     assert_eq!(result["tools"][0]["name"], "pkg_info");
                     assert_eq!(result["tools"][0]["annotations"]["readOnlyHint"], true);
+                    assert_eq!(
+                        result["tools"][0]["inputSchema"]["properties"]["targets"]["type"],
+                        "array"
+                    );
                 }
                 3 => {
                     let output: Value =
@@ -267,10 +315,10 @@ mod tests {
                 4 => assert_eq!(result["content"][0]["text"], "express @ 4.21.2"),
                 5 => {
                     assert_eq!(result["isError"], true);
-                    assert_eq!(
-                        result["content"][0]["text"],
-                        "Input validation error: Invalid arguments for tool pkg_info: target: Invalid input: expected string, received undefined"
-                    );
+                    let error: Value =
+                        serde_json::from_str(result["content"][0]["text"].as_str().unwrap())
+                            .unwrap();
+                    assert_eq!(error["error"], "Pass a target or a nonempty targets array.");
                 }
                 6 => {
                     assert_eq!(result["isError"], true);
@@ -297,6 +345,27 @@ mod tests {
                             .unwrap();
                     assert_eq!(output["results"][0]["target"], "npm:missing-fixture");
                     assert_eq!(output["results"][0]["code"], "NOT_FOUND");
+                }
+                9 | 10 => {
+                    let all_failed = request["id"] == 10;
+                    assert_eq!(result["isError"] == true, all_failed);
+                    let output: Value =
+                        serde_json::from_str(result["content"][0]["text"].as_str().unwrap())
+                            .unwrap();
+                    let items = output["results"].as_array().unwrap();
+                    assert_eq!(items.len(), if all_failed { 2 } else { 3 });
+                    assert_eq!(items[0]["code"], "NOT_FOUND");
+                    if !all_failed {
+                        assert_eq!(items[1], items[2]);
+                        assert_eq!(items[1]["info"]["version"], "4.21.2");
+                    }
+                }
+                11 => {
+                    assert_eq!(result["isError"], true);
+                    assert_eq!(
+                        result["content"][0]["text"],
+                        "Input validation error: Invalid arguments for tool pkg_info: targets.0: Invalid input: expected string, received boolean"
+                    );
                 }
                 _ => unreachable!(),
             }

@@ -3,7 +3,7 @@ mod text;
 pub use text::{TextOptions, format_text};
 pub(crate) use text::{sanitize, wrap};
 
-use crate::{PackageResult, ToolError};
+use crate::{Format, PackageResult, ToolError};
 use githits_api::{Changelog, LifecycleFinding, LifecycleWarning};
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -13,18 +13,57 @@ use time::{Date, OffsetDateTime, UtcOffset};
 
 /// Render the single-target result envelope or an error that applies to the whole call.
 pub fn format_pkg_info_json(target: &str, result: Result<&PackageResult, &ToolError>) -> Value {
-    let item = match result {
+    if let Err(error) = result
+        && !error.is_lookup_error()
+    {
+        return json!(error);
+    }
+    json!({"results": [pkg_info_item(target, result)]})
+}
+
+fn pkg_info_item(target: &str, result: Result<&PackageResult, &ToolError>) -> Value {
+    match result {
         Ok(report) => json!({"target": target, "info": format_json(report)}),
-        Err(error) if error.is_lookup_error() => {
+        Err(error) => {
             let mut item = json!(error);
             item.as_object_mut()
                 .expect("tool error serializes as an object")
                 .shift_insert(0, "target".into(), json!(target));
             item
         }
-        Err(error) => return json!(error),
-    };
-    json!({"results": [item]})
+    }
+}
+
+/// Render ordered batch items. The host handles failures that apply to the whole call.
+pub fn format_pkg_info_batch(
+    items: &[(&str, Result<PackageResult, ToolError>)],
+    format: Format,
+    options: TextOptions,
+) -> String {
+    if format == Format::Json {
+        let results: Vec<_> = items
+            .iter()
+            .map(|(target, result)| pkg_info_item(target, result.as_ref()))
+            .collect();
+        return json!({"results": results}).to_string();
+    }
+
+    let resolved = items.iter().filter(|(_, result)| result.is_ok()).count();
+    let mut sections = vec![format!("Package info: {resolved}/{} resolved", items.len())];
+    for (index, (target, result)) in items.iter().enumerate() {
+        let position = index + 1;
+        sections.push(match result {
+            Ok(report) => text::format_package_text(report, options, Some(position))
+                .trim_end()
+                .to_owned(),
+            Err(error) => format!(
+                "[{position}] {}\n{}",
+                sanitize(target),
+                error.text(options.width, None),
+            ),
+        });
+    }
+    sections.join("\n\n")
 }
 
 /// Project the public API report onto the JSON overview inside a successful result.

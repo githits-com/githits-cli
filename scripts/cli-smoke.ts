@@ -1126,7 +1126,7 @@ const PKG_INFO_PARITY_FIXTURES = JSON_PARITY_FIXTURES.filter(
   (fixture) => fixture.mcpTool === "pkg_info",
 );
 
-const PUBLIC_API_PKG_INFO_GAPS = [
+const PUBLIC_API_PKG_INFO_GAPS = new Set([
   "licenseInfo",
   "registryLatestDifference",
   "registryRepository",
@@ -1136,7 +1136,7 @@ const PUBLIC_API_PKG_INFO_GAPS = [
   "vulnerabilities.assessmentComplete",
   "vulnerabilities.assessmentReasons",
   "vulnerabilities.coverageGaps",
-] as const;
+]);
 
 const REFRESHING_PKG_INFO_FIELDS = [
   "downloads.lastMonth",
@@ -1147,46 +1147,93 @@ const REFRESHING_PKG_INFO_FIELDS = [
   "github.openIssues",
 ] as const;
 
+function asComparisonRecord(
+  value: unknown,
+): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
 export function normalizePkgInfoComparisonJson(value: unknown): unknown {
   const result = structuredClone(value);
-  for (const [paths, omit] of [
-    [PUBLIC_API_PKG_INFO_GAPS, true],
-    [REFRESHING_PKG_INFO_FIELDS, false],
-  ] as const) {
-    for (const path of paths) {
-      const parts = path.split(".");
-      const key = parts.pop() ?? "";
-      let owner: unknown = result;
-      for (const part of ["results", "0", "info", ...parts]) {
-        owner =
-          owner && typeof owner === "object"
-            ? (owner as Record<string, unknown>)[part]
-            : undefined;
-      }
-      if (owner && typeof owner === "object" && Object.hasOwn(owner, key)) {
-        const fields = owner as Record<string, unknown>;
-        if (omit) delete fields[key];
-        else fields[key] = fields[key] === null ? null : typeof fields[key];
+  const items = asComparisonRecord(result)?.results;
+  if (!Array.isArray(items)) return result;
+  for (const item of items) {
+    const info = asComparisonRecord(item)?.info;
+    for (const path of REFRESHING_PKG_INFO_FIELDS) {
+      const [group, field] = path.split(".") as [string, string];
+      const owner = asComparisonRecord(asComparisonRecord(info)?.[group]);
+      if (owner && Object.hasOwn(owner, field)) {
+        owner[field] = owner[field] === null ? null : typeof owner[field];
       }
     }
   }
   return result;
 }
 
+interface PackageComparison {
+  known: string[];
+  unexpected: string[];
+}
+
+export function comparePkgInfoJson(
+  actual: unknown,
+  expected: unknown,
+): PackageComparison {
+  const diff: PackageComparison = { known: [], unexpected: [] };
+  function compare(left: unknown, right: unknown, path: string): void {
+    if (Bun.deepEquals(left, right)) return;
+    const field = /^results\.\d+\.info\.(.+)$/.exec(path)?.[1];
+    if (
+      left === undefined &&
+      right !== undefined &&
+      field &&
+      PUBLIC_API_PKG_INFO_GAPS.has(field)
+    ) {
+      diff.known.push(path);
+      return;
+    }
+    if (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length
+    ) {
+      for (const [i, value] of left.entries()) {
+        compare(value, right[i], `${path}.${i}`);
+      }
+      return;
+    }
+    const leftRecord = asComparisonRecord(left);
+    const rightRecord = asComparisonRecord(right);
+    if (leftRecord && rightRecord) {
+      for (const key of new Set([
+        ...Object.keys(rightRecord),
+        ...Object.keys(leftRecord),
+      ])) {
+        compare(
+          leftRecord[key],
+          rightRecord[key],
+          path ? `${path}.${key}` : key,
+        );
+      }
+      return;
+    }
+    diff.unexpected.push(path || "response");
+  }
+  compare(
+    normalizePkgInfoComparisonJson(actual),
+    normalizePkgInfoComparisonJson(expected),
+    "",
+  );
+  return diff;
+}
+
 function normalizePkgInfoComparisonText(text: string): string {
   return text
     .trimEnd()
-    .split("\n\n")
-    .filter(
-      (section) =>
-        !/^(?:Native advisory history \(all versions\)|Recent changes)\n/.test(
-          section,
-        ),
-    )
-    .join("\n\n")
     .split("\n")
-    .flatMap((line) => {
-      if (/^(?:Package registry|License context) +/.test(line)) return [];
+    .map((line) => {
       if (line.startsWith("Downloads ")) {
         return line
           .replace(/\b\d+(?:\.\d+)?[kMB]?(?= (?:\/ month|total)\b)/, "<count>")
@@ -1203,26 +1250,92 @@ function normalizePkgInfoComparisonText(text: string): string {
     .join("\n");
 }
 
+export function comparePkgInfoText(
+  actual: string,
+  expected: string,
+): PackageComparison {
+  const diff: PackageComparison = { known: [], unexpected: [] };
+  function compareParts(
+    left: string[],
+    right: string[],
+    gapLabel: RegExp,
+    compare: (actual: string, expected: string) => boolean,
+  ): boolean {
+    let index = 0;
+    for (const part of right) {
+      const native = left[index];
+      if (native !== part) {
+        const gap = gapLabel.exec(part)?.[1];
+        if (gap && (!native || gapLabel.exec(native)?.[1] !== gap)) {
+          diff.known.push(gap);
+          continue;
+        }
+        if (native === undefined || !compare(native, part)) return false;
+      }
+      index++;
+    }
+    return index === left.length;
+  }
+  const baseline = normalizePkgInfoComparisonText(expected);
+  const native = normalizePkgInfoComparisonText(actual);
+  if (
+    !compareParts(
+      native.split("\n\n"),
+      baseline.split("\n\n"),
+      /^(Native advisory history \(all versions\)|Recent changes)\n/,
+      (left, right) =>
+        compareParts(
+          left.split("\n"),
+          right.split("\n"),
+          /^(Package registry|License context) +/,
+          () => false,
+        ),
+    )
+  )
+    diff.unexpected.push("terminal text");
+  return diff;
+}
+
 async function assertPkgInfoComparison(
   baseline: CliLaunchTarget,
   env: Record<string, string>,
 ): Promise<void> {
-  for (const fixture of PKG_INFO_PARITY_FIXTURES) {
-    const pinned = fixture.pinnedTarget;
-    assert(pinned, `${fixture.name} needs a pinned comparison target`);
-    const mismatches: string[] = [];
+  const pinned = PKG_INFO_PARITY_FIXTURES.map((fixture) => {
+    assert(
+      fixture.pinnedTarget,
+      `${fixture.name} needs a pinned comparison target`,
+    );
+    return fixture.pinnedTarget;
+  });
+  const cases = [
+    ...pinned.map((target) => ({
+      label: target,
+      cli: [target],
+      mcp: { target },
+    })),
+    {
+      label: "batch with duplicate targets",
+      cli: [...pinned, ...pinned.slice(0, 1)].flatMap((target) => [
+        "--package",
+        target,
+      ]),
+      mcp: { targets: [...pinned, ...pinned.slice(0, 1)] },
+    },
+  ];
+  const mismatches: string[] = [];
+  for (const fixture of cases) {
     for (const [format, verbose] of [
       ["text", false],
       ["json", false],
       ["text", true],
       ["json", true],
     ] as const) {
-      const cliArgs = [...fixture.cliArgs.slice(0, 2), pinned];
+      const cliArgs = ["pkg", "info", ...fixture.cli];
       if (verbose) cliArgs.push("--verbose");
       if (format === "json") cliArgs.push("--json");
-      const mcpArgs = { ...fixture.mcpArgs, target: pinned, format, verbose };
+      const mcpArgs = { ...fixture.mcp, format, verbose };
       for (const surface of ["CLI", "MCP"] as const) {
-        const context = `${pinned} ${surface} ${verbose ? "verbose " : ""}${format}`;
+        const context = `${fixture.label} ${surface} ${verbose ? "verbose " : ""}${format}`;
         const run = async (target: CliLaunchTarget): Promise<unknown> => {
           if (surface === "CLI") {
             const result = await runCliWithEnv(cliArgs, env, target);
@@ -1230,31 +1343,31 @@ async function assertPkgInfoComparison(
               ? assertJsonOutput(result, context)
               : assertTerminalOutput(result, context);
           }
-          const output = await runMcpOutput(
-            fixture.mcpTool,
-            mcpArgs,
-            env,
-            target,
-          );
+          const output = await runMcpOutput("pkg_info", mcpArgs, env, target);
           return format === "json" ? parseJson(output, context) : output;
         };
         const expected = await run(baseline);
         const actual = await run(cliLaunchTarget);
-        const normalize =
+        const diff =
           format === "json"
-            ? normalizePkgInfoComparisonJson
-            : (value: unknown) => normalizePkgInfoComparisonText(String(value));
-        if (!Bun.deepEquals(normalize(actual), normalize(expected))) {
-          mismatches.push(
-            `${context}\nTypeScript: ${JSON.stringify(normalize(expected))}\nRust: ${JSON.stringify(normalize(actual))}`,
+            ? comparePkgInfoJson(actual, expected)
+            : comparePkgInfoText(String(actual), String(expected));
+        if (diff.known.length) {
+          console.log(
+            `Known public API differences for ${context}: ${diff.known.join(", ")}`,
           );
-        } else {
+        }
+        if (diff.unexpected.length) {
+          mismatches.push(
+            `${context}: ${diff.unexpected.join(", ")}\nTypeScript: ${JSON.stringify(expected)}\nRust: ${JSON.stringify(actual)}`,
+          );
+        } else if (diff.known.length === 0) {
           console.log(`Matched ${context}`);
         }
       }
     }
-    assert(mismatches.length === 0, mismatches.join("\n"));
   }
+  assert(mismatches.length === 0, mismatches.join("\n"));
 }
 
 async function assertPkgInfoAuthComparison(

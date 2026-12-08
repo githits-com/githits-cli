@@ -14,13 +14,17 @@ published CLI and MCP package remain TypeScript.
 An embedding host can depend on `githits-tools` and register the entries returned
 by `definitions()` in its own tool registry. Each entry supplies a name,
 description, JSON Schema and four tool annotations. The host can deserialize the
-arguments as `PkgInfoInput`, parse its target with `Target::parse()`, and route
-the request based on the canonical registry, package name and optional version.
+arguments as `PkgInfoInput`, select one or more specs with `PkgInfoInput::specs()`,
+and parse each with `Target::parse()`.
 Run `Target::run()` with the host's `PackageApi` implementation. Use
 `format_pkg_info_json()` for the JSON result contract, `format_json()` for
 just the successful overview, or `format_text()` for its text. Text takes
 the host's width, color setting, clock, and optional unresolved-advisory
 action through `TextOptions`.
+Use `format_pkg_info_batch()` for an ordered set of results and errors. The host
+owns request concurrency and supplies any retry or unresolved-advisory action.
+Leave `TextOptions.unresolved_advisory_action` unset for a host without an advisory
+tool.
 Invalid inputs and API failures return a `ToolError` with the shared error
 message, code, retryability and structured details. Its JSON and text
 formatters are shared across adapters. The binary supplies local credential
@@ -50,9 +54,13 @@ count retain their separate meanings.
 
 The release build produces `target/release/githits`. Use `pkg info` for text,
 `pkg info --json` for structured output and `mcp start` to serve `pkg_info`
-over stdio. The native CLI and MCP tool accept one target. JSON lookup output
-has a `results` array with one entry containing the original target and its
-overview or lookup error. The public API URL defaults to `https://api.githits.dev`.
+over stdio. Use a positional spec or up to 30 repeated `--package` flags in
+the CLI, and `target` or `targets` in MCP. The native host sends at most four
+package requests concurrently for each batch. JSON has one `results` entry for
+each input position, including duplicates and lookup errors. Batch text numbers
+the positions and reports how many resolved. The CLI exits with status 1 when
+any lookup fails. MCP returns a tool error if every lookup fails.
+The public API URL defaults to `https://api.githits.dev`.
 `GITHITS_ENV=dev` selects `https://api-dev.githits.dev`, and
 `GITHITS_PUBLIC_API_URL` overrides either preset and accepts HTTPS and HTTP
 loopback URLs. `GITHITS_MCP_URL` changes the credential namespace.
@@ -92,5 +100,7 @@ bun run smoke:cli -- --case pkg_info --cli-bin target/release/githits --compare-
 ```
 
 The subset checks unauthenticated handling using an isolated config and uses
-the current login for live calls. Comparison pins the release inputs, disables
-color, and compares CLI and MCP text and JSON at the pipe's default width.
+the current login for live calls. Comparison pins single-target and batch
+release inputs, disables color, and compares CLI and MCP text and JSON at the
+pipe's default width. It reports known public API differences separately and
+normalizes counts and refresh dates that can change between requests.
