@@ -197,7 +197,13 @@ describe("package summary release selection", () => {
       expect(request.query).toMatch(
         /\blatestVersion\s+latestVersionPublishedAt @include/,
       );
-      expect(request.query).not.toMatch(/\b(htmlUrl|statements)\b/);
+      // Licensing originals legitimately select statements; changelog breadth
+      // must still stay on the existing exact entry projection.
+      const changelogSelection = request.query.match(
+        /changelog @include\(if: \$includeVerboseFields\) \{[^}]*\}/,
+      )?.[0];
+      expect(changelogSelection).toBeDefined();
+      expect(changelogSelection).not.toMatch(/\b(htmlUrl|statements)\b/);
     },
   );
 

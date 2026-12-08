@@ -534,6 +534,24 @@ describe("runMcpSmoke", () => {
     },
   );
 
+  it("rejects licensing evidence discarded from JSON without verbose", async () => {
+    const caller = createCaller(async (name, args) => {
+      const result = smokeResponse(name, args);
+      if (
+        name !== "pkg_info" ||
+        args.format !== "json" ||
+        args.verbose === true
+      )
+        return result;
+      const payload = JSON.parse(resultText(result, "fixture"));
+      delete payload.licenseInfo.repositoryEvidence;
+      return jsonResult(payload);
+    });
+    await expect(runMcpSmoke(caller)).rejects.toThrow(
+      "pkg_info licensing JSON missing repositoryEvidence without verbose",
+    );
+  });
+
   it("rejects internal lifecycle checks leaking into verbose JSON", async () => {
     const caller = createCaller(async (name, args) => {
       const result = smokeResponse(name, args);
@@ -1639,7 +1657,7 @@ function smokeResponse(
       return textResult("example\nsolution_id: smoke");
     case "pkg_info":
       return textResult(
-        "express\nRepository 1 stars\n" +
+        "express | MIT (identified; publisher declaration)\nRepository 1 stars\n" +
           "Vulnerabilities  Latest: none affected\n                 Native history: 5 known advisories across all versions",
       );
     case "pkg_deps":
@@ -1813,6 +1831,15 @@ function smokeJsonResponse(
         version: "1.0.0",
         latestVersion: "1.0.0",
         versionCount: 42,
+        licenseInfo: {
+          identifiedExpression: null,
+          selectedObservationIndex: null,
+          publisherEvidence: { observations: [] },
+          sourceEvidence: null,
+          repositoryEvidence: null,
+          pubScoreEvidence: null,
+          limitations: [],
+        },
         downloads: { refreshedAt: "2024-06-15" },
         advisoryHistory: { total: 5 },
       });

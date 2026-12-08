@@ -39,6 +39,11 @@ describe("createPackageSummaryTool — metadata", () => {
       "advisory history (all versions)",
     );
     expect(tool.description).not.toContain("`advisory_scope:");
+    expect(tool.description).toContain("Licensing JSON always contains");
+    expect(tool.schema.verbose?.description).toContain(
+      "Expand human-readable licensing",
+    );
+    expect(tool.schema.format?.description).toContain("independent of verbose");
     expect(Object.keys(tool.schema)).toEqual(["target", "verbose", "format"]);
     expect(tool.schema.target?.description).toContain(
       "for example npm:express@4.21.2 or npm:@types/node",
@@ -436,7 +441,9 @@ for (const mode of [
         });
         expect(JSON.parse(text)).toHaveProperty("downloads");
       } else {
-        expect(text).toContain("express @ 4.18.2 | MIT");
+        expect(text).toContain(
+          "express @ 4.18.2 | License information unavailable",
+        );
         expect(text.replace(/\s+/g, " ")).toContain("Try again in 2 seconds.");
         if (mode === "both")
           expect(text.replace(/\s+/g, " ")).toContain(

@@ -1041,6 +1041,12 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_info default missing package name",
   );
   assert(
+    /License not identified|License information unavailable|\(identified;/.test(
+      pkgInfoText,
+    ),
+    "pkg_info terminal missing licensing answer",
+  );
+  assert(
     pkgInfoText.includes("Repository") && pkgInfoText.includes("stars"),
     "pkg_info default missing repository popularity",
   );
@@ -1095,6 +1101,26 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     rustVersion = metadata.version;
   }
   assertRecord(pkgInfoJson, "pkg_info json");
+  assertRecord(pkgInfoJson.licenseInfo, "pkg_info licensing JSON");
+  assert(
+    pkgInfoJson.licenseInfo.identifiedExpression === null ||
+      typeof pkgInfoJson.licenseInfo.identifiedExpression === "string",
+    "pkg_info licensing JSON missing identification answer",
+  );
+  for (const field of [
+    "publisherEvidence",
+    "sourceEvidence",
+    "repositoryEvidence",
+    "pubScoreEvidence",
+    "selectedObservationIndex",
+    "limitations",
+  ]) {
+    assert(
+      field in pkgInfoJson.licenseInfo,
+      `pkg_info licensing JSON missing ${field} without verbose`,
+    );
+  }
+
   assert(pkgInfoJson.registry === "npm", "pkg_info json registry mismatch");
   assert(pkgInfoJson.name === "express", "pkg_info json name mismatch");
   assert(

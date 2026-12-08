@@ -60,6 +60,13 @@ import {
 } from "./indexing-estimates.js";
 import type { VulnerabilitySourceEntry } from "./osv-source-details.js";
 import {
+  normalisePackageOverviewLicenseInfo,
+  PACKAGE_LICENSE_INFORMATION_SELECTION,
+  type PackageOverviewLicenseInfo,
+  packageLicenseCompactInformationSchema,
+  packageLicenseInformationSchema,
+} from "./package-license-information.js";
+import {
   type PackageLifecycle,
   packageLifecycleSchema,
 } from "./package-lifecycle.js";
@@ -79,6 +86,8 @@ import {
   parseVersionRefRecovery,
   type VersionRefRecovery,
 } from "./version-ref-recovery.js";
+
+export type * from "./package-license-information.js";
 
 export interface PackageSummaryParams {
   registry: PkgseerRegistry;
@@ -139,15 +148,6 @@ export interface PackageIdentity {
   githubRepositoryError?: PackageSummaryMetadataError;
   /** Explicit temporary failure of optional selected-release registry provenance. */
   registryRepositoryError?: PackageSummaryMetadataError;
-}
-
-/** Provenance for the license displayed with the selected release. */
-export interface PackageOverviewLicenseInfo {
-  displayValue?: string;
-  releaseValue?: string;
-  kind?: string;
-  scope?: string;
-  status?: string;
 }
 
 /** A nullable summary metadata failure; independently readable facts remain valid. */
@@ -1310,15 +1310,7 @@ const packageInfoOverviewSchema = z.object({
       .nullable()
       .optional(),
     recentChangelogs: z.array(changelogEntrySchema).nullable().optional(),
-    licenseInfo: z
-      .object({
-        displayValue: z.string().nullable().optional(),
-        releaseValue: z.string().nullable().optional(),
-        kind: z.string().optional(),
-        scope: z.string().nullable().optional(),
-        status: z.string().optional(),
-      })
-      .optional(),
+    licenseInfo: packageLicenseCompactInformationSchema.optional(),
     lifecycle: packageLifecycleSchema.optional(),
     registryRepository: registryRepositorySchema.nullable().optional(),
     changelog: z
@@ -1338,6 +1330,25 @@ const packageInfoOverviewGraphQLResponseSchema = z.object({
     .optional(),
   errors: z.array(graphQLErrorSchema).optional(),
 });
+
+// Detail fields are omitted by the compact query, but required when selected.
+const packageInfoOverviewDetailedGraphQLResponseSchema =
+  packageInfoOverviewGraphQLResponseSchema.extend({
+    data: z
+      .object({
+        packageInfo: packageInfoOverviewSchema
+          .extend({
+            selectedVersion:
+              packageInfoOverviewSchema.shape.selectedVersion.extend({
+                licenseInfo: packageLicenseInformationSchema.optional(),
+              }),
+          })
+          .nullable()
+          .optional(),
+      })
+      .nullable()
+      .optional(),
+  });
 
 function packageInfoOverviewQuery(explicitSelection: boolean): string {
   return `
@@ -1374,11 +1385,7 @@ query PackageInfoOverview(
       }`
       }
       licenseInfo {
-        displayValue
-        releaseValue ${explicitSelection ? "" : "@include(if: $includeVerboseFields)"}
-        kind @include(if: $includeVerboseFields)
-        scope @include(if: $includeVerboseFields)
-        status @include(if: $includeVerboseFields)
+        ${PACKAGE_LICENSE_INFORMATION_SELECTION}
       }
       lifecycle {
         findings { kind scope source sourceVersion observedAt reason reasonCodes replacement }
@@ -3318,9 +3325,11 @@ export class PackageIntelligenceServiceImpl
       throw this.createHttpError(response);
     }
 
-    const parsed = packageInfoOverviewGraphQLResponseSchema.safeParse(
-      response.parsedBody,
-    );
+    const responseSchema =
+      params.includeVerboseFields === false
+        ? packageInfoOverviewGraphQLResponseSchema
+        : packageInfoOverviewDetailedGraphQLResponseSchema;
+    const parsed = responseSchema.safeParse(response.parsedBody);
     if (!parsed.success) {
       throw new MalformedPackageIntelligenceResponseError(
         "Malformed response from the package-intelligence service.",
@@ -3417,13 +3426,7 @@ export class PackageIntelligenceServiceImpl
         publishedAt: selected.publishedAt ?? undefined,
         license: license?.displayValue ?? undefined,
         licenseInfo: license
-          ? {
-              displayValue: license.displayValue ?? undefined,
-              releaseValue: license.releaseValue ?? undefined,
-              kind: license.kind,
-              scope: license.scope ?? undefined,
-              status: license.status,
-            }
+          ? normalisePackageOverviewLicenseInfo(license)
           : undefined,
         registryLatestDifference:
           selected.registryLatestDifference ?? undefined,

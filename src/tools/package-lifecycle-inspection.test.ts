@@ -10,6 +10,14 @@ import { createMockTokenProvider } from "../services/test-helpers.js";
 
 // Minimal authored wire evidence, not a captured registry inventory. Every case
 // exercises HTTP decoding plus the real CLI/MCP output path without paid calls.
+function mcpActions(cli: string): string {
+  return cli.replace(
+    /License details: githits pkg info '([^']+)' --verbose/g,
+    (_line, target: string) =>
+      `License details: pkg_info target=${JSON.stringify(target)} verbose=true`,
+  );
+}
+
 function assessment(
   findings: Array<Record<string, unknown>> = [],
   deprecation = "CHECKED",
@@ -445,7 +453,7 @@ describe("native lifecycle inspection causal path", () => {
       const cliText = await cliOutput(service, testCase.target, false);
       const mcpText = await tool.handler({ target: testCase.target });
       expect(mcpText.isError).toBeUndefined();
-      expect(mcpText.content[0]!.text).toBe(cliText);
+      expect(mcpText.content[0]!.text).toBe(mcpActions(cliText));
       const prose = cliText.replace(/\s+/g, " ");
       expect(prose).toContain(compactTextCases[index]!);
       for (const detail of [
@@ -535,6 +543,7 @@ describe("native lifecycle inspection causal path", () => {
       packageName: "request",
     });
     const output = formatPackageSummaryTerminal(summary, {
+      syntax: "cli",
       terminalWidth: 38,
       useColors: false,
       verbose: true,
@@ -603,6 +612,7 @@ describe("native lifecycle inspection causal path", () => {
       packageName: "request",
     });
     const text = formatPackageSummaryTerminal(summary, {
+      syntax: "cli",
       terminalWidth: 38,
       verbose: true,
     });
@@ -657,7 +667,9 @@ describe("native lifecycle inspection causal path", () => {
     const text = await createPackageSummaryTool(service).handler({
       target: cases[4]!.target,
     });
-    expect(text.content[0]!.text).not.toContain("protobuf@v1.5.4");
+    expect(
+      text.content[0]!.text!.replace(/^License details:.*$/gm, ""),
+    ).not.toContain("protobuf@v1.5.4");
     expect(text.content[0]!.text).toContain("package-wide");
   });
 
@@ -857,7 +869,10 @@ describe("native lifecycle inspection causal path", () => {
       registry: "NPM",
       packageName: "request",
     });
-    const narrow = formatPackageSummaryTerminal(summary, { terminalWidth: 39 });
+    const narrow = formatPackageSummaryTerminal(summary, {
+      syntax: "cli",
+      terminalWidth: 39,
+    });
     expect(narrow).not.toMatch(
       /(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])/,
     );
@@ -981,7 +996,7 @@ it.each([false, true])(
         format: json ? "json" : "text",
       });
       expect(mcp.isError).toBeUndefined();
-      expect(mcp.content[0]!.text).toBe(cli);
+      expect(mcp.content[0]!.text).toBe(mcpActions(cli));
       if (json) {
         const result = JSON.parse(cli);
         expect(result.lifecycle.findings[0]).toMatchObject({
@@ -1040,7 +1055,7 @@ for (const combined of [false, true]) {
           format: json ? "json" : "text",
         });
         expect(mcp.isError).toBeUndefined();
-        expect(mcp.content[0]!.text).toBe(cli);
+        expect(mcp.content[0]!.text).toBe(mcpActions(cli));
         if (json) {
           const result = JSON.parse(cli);
           expect(result.lifecycle.findings[0].kind).toBe("DEPRECATED");

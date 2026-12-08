@@ -81,6 +81,7 @@ export async function pkgInfoAction(
     }
 
     const output = formatPackageSummaryTerminal(summary, {
+      syntax: "cli",
       verbose: options.verbose,
       useColors: shouldUseColors(),
     });
@@ -110,8 +111,10 @@ Default output shows license, description, repository popularity
 (stars/forks/issues and [ARCHIVED] when applicable), downloads,
 publish age, selected-release affected count, and separate package-wide advisory
 history count, plus compact lifecycle warnings when present. Omitted warnings do
-not establish health. --verbose adds full publisher explanations and source
-evidence in text or JSON. Publisher replacements are advice, not upgrade
+not establish health. Licensing JSON always contains the full selected assessment and evidence,
+independent of --verbose. --verbose expands licensing originals and inspection
+routes in text, and separately expands lifecycle explanations and source
+evidence in text and JSON. Publisher replacements are advice, not upgrade
 recommendations. Verbose text also adds GitHub language/topics/last-pushed,
 published-version count, download refresh date, package-wide advisory history
 (all versions), and recent changes or exact selected-release notes.
@@ -134,11 +137,11 @@ export function registerPkgInfoCommand(pkgCommand: Command): Command {
     .argument("<spec>", "Package spec, e.g. npm:express or npm:express@4.21.2")
     .option(
       "-v, --verbose",
-      "Show lifecycle sources, collection times and publisher details, plus GitHub metadata, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes",
+      "Expand licensing originals and inspection routes in text; add lifecycle sources, collection times and publisher details in text and JSON, plus GitHub metadata, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes",
     )
     .option(
       "--json",
-      "Emit JSON with requested and resolved versions, registry latest, license provenance, advisory history, changelog summaries, and compact lifecycle warnings. Add --verbose for publisher explanations and source evidence",
+      "Emit JSON with requested and resolved versions, registry latest, full licensing assessment and original evidence independent of --verbose, advisory history, changelog summaries, and compact lifecycle warnings. Add --verbose for lifecycle explanations and source evidence",
     )
     .action(async (spec: string, options: PkgInfoCommandOptions) => {
       const deps = await createContainer();

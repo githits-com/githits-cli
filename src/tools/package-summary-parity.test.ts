@@ -38,6 +38,14 @@ import {
   isProcessExitSentinel,
 } from "./parity-test-helpers.js";
 
+function mcpActions(cli: string): string {
+  return cli.replace(
+    /License details: githits pkg info '([^']+)' --verbose/g,
+    (_line, target: string) =>
+      `License details: pkg_info target=${JSON.stringify(target)} verbose=true`,
+  );
+}
+
 function cliDeps(
   overrides: Partial<PkgInfoCommandDependencies> = {},
 ): PkgInfoCommandDependencies {
@@ -420,7 +428,7 @@ describe("package_summary parity", () => {
         }
         const result = await tool.handler({ target, verbose }, {});
         expect(result.isError).toBeUndefined();
-        expect(result.content[0]?.text).toBe(cliText);
+        expect(result.content[0]?.text).toBe(mcpActions(cliText));
         expect(cliText).toContain(`${name} @ ${version}`);
         expect(cliText).toMatch(/Registry latest\s+99\.0\.0/);
         expect(cliText).toContain("Selected: 5 affected");
@@ -756,7 +764,9 @@ describe("selected-release CLI/MCP parity", () => {
           packageIntelligenceService: service,
         });
         const result = await tool.handler({ target, verbose }, {});
-        expect(writes.join("").trimEnd()).toBe(result.content[0]?.text ?? "");
+        expect(mcpActions(writes.join("").trimEnd())).toBe(
+          result.content[0]?.text ?? "",
+        );
         const text = result.content[0]?.text ?? "";
         if (reason) {
           expect(text).toContain(`latest ${latestVersion}`);
@@ -854,7 +864,7 @@ describe("effective overview text parity", () => {
       const result = await tool.handler({ target: "npm:express" }, {});
       const cli = output.join("").trimEnd();
       const mcp = result.content[0]?.text ?? "";
-      expect(cli).toBe(mcp);
+      expect(mcpActions(cli)).toBe(mcp);
       expect(cli).toContain(
         complete
           ? "Latest: none affected"
@@ -867,6 +877,94 @@ describe("effective overview text parity", () => {
         /Coverage|githits pkg vulns|pkg_vulns|Review|--scope all/,
       );
       expect(packageSummary).toHaveBeenCalledTimes(2);
+    },
+  );
+});
+
+describe("full licensing JSON contract", () => {
+  it.each([false, true])(
+    "keeps every licensing record on both surfaces with verbose=%s",
+    async (verbose) => {
+      const summary = structuredClone(defaultPackageSummary);
+      summary.package.licenseInfo = {
+        identifiedExpression: null,
+        displayValue: "MIT",
+        kind: "CONTEXT",
+        scope: "REPOSITORY",
+        status: "unknown",
+        explanation: "A cached label does not establish this release.",
+        selectedObservationIndex: null,
+        publisherEvidence: {
+          reason: "No controlling statement",
+          controllingIndex: null,
+          expression: null,
+          displayValue: null,
+          status: "unknown",
+          coverage: "complete",
+          captureStatus: "captured",
+          observations: [],
+          fileReferences: null,
+          npmLicensing: {
+            source: "registry",
+            scope: "RELEASE",
+            captureStatus: "captured",
+            manifestPath: "package.json",
+            original: [null, "", 0, "MIT", "MIT"],
+            references: [],
+          },
+          archiveEvidence: null,
+        },
+        sourceEvidence: null,
+        repositoryEvidence: null,
+        pubScoreEvidence: null,
+        limitations: [
+          {
+            code: "FUTURE_LIMIT",
+            source: "new_provider",
+            message: "New backend evidence limitation.",
+          },
+        ],
+      };
+      const before = structuredClone(summary.package.licenseInfo);
+      const packageSummary = mock(() => Promise.resolve(summary));
+      const service = createMockPackageIntelligenceService({ packageSummary });
+      const writes: string[] = [];
+      const log = spyOn(console, "log").mockImplementation((value) => {
+        writes.push(String(value));
+      });
+      try {
+        await pkgInfoAction(
+          "npm:express@4",
+          { json: true, verbose },
+          cliDeps({ packageIntelligenceService: service }),
+        );
+      } finally {
+        log.mockRestore();
+      }
+      const tool = createParityMcpTool("pkg_info", {
+        packageIntelligenceService: service,
+      });
+      const mcp = await tool.handler(
+        { target: "npm:express@4", format: "json", verbose },
+        {},
+      );
+      const cli = JSON.parse(writes[0]!);
+      expect(cli).toEqual(JSON.parse(mcp.content[0]!.text!));
+      expect(cli.licenseInfo).toEqual(before);
+      expect(cli.licenseInfo.identifiedExpression).toBeNull();
+      expect(cli.licenseInfo.publisherEvidence.npmLicensing.original).toEqual([
+        null,
+        "",
+        0,
+        "MIT",
+        "MIT",
+      ]);
+      expect(summary.package.licenseInfo).toEqual(before);
+      expect(packageSummary.mock.calls).toHaveLength(2);
+      for (const [params] of packageSummary.mock.calls as unknown as [
+        { includeVerboseFields: boolean },
+      ][])
+        expect(params.includeVerboseFields).toBe(true);
     },
   );
 });
