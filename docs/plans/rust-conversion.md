@@ -151,10 +151,10 @@ CI:
 
 | Item | Status | Resolved by | Latest phase |
 | --- | --- | --- | --- |
-| CLI login tokens and personal tokens work through the public API | Existing TypeScript OAuth logins work with the public API in production and development. Personal tokens remain unverified. | Authenticated package-info calls | Spike part 1 |
+| The public API accepts personal tokens | Existing TypeScript OAuth logins work in production and development. Personal tokens remain unverified. | One authenticated public API call with a personal token | Host features |
 | Rust reads the Keychain entries the TypeScript CLI wrote | Verified with the native macOS Keychain adapter and existing production and development logins. Windows chunking and Linux secret service remain in the host-features phase. | Authenticated release-binary package-info calls | Host features |
 | Config field validation matches TypeScript for incorrectly typed `auth` and `auth.storage` | Decide whether to fix TypeScript accepting a non-table `auth` value, such as a TOML date, before matching its behavior. | Port config parsing and validation. | Host features (phase 5) |
-| The public API path is efficient enough for each tool | Unknown; the gateway adds a network hop | Spike measurements, then each tool port | Each tool port |
+| The public API path is efficient enough for each tool | Single-target and batch `pkg info` measured. Other tools remain unverified. | [Single-target timings](https://github.com/githits-com/githits-cli/pull/599) and [batch timings](https://github.com/githits-com/githits-cli/pull/600). Measure each tool as it is ported. | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info` and `grep`; others unknown | Field contract table per tool | Each tool port |
 | Porting rate and total effort | Unknown | Spike part 2 report | Spike part 2 |
 | An external host can embed `githits-tools` without depending on the binary | Verified by the spike part 1 embedding test. | `crates/githits-tools/tests/embedding.rs` | Spike part 1 |
