@@ -55,7 +55,7 @@ Read known symbols with \`read\` selector before searching. Follow needed helper
 
 ## Versions, research, and recovery
 
-Targets: packages use \`<registry>:<name>@version\` (such as \`npm:express\`, never literal \`registry:\`), repositories \`github:owner/repo@ref\` or another supported provider, and docs \`site:host[/path]\`. Swift uses \`swift:github.com/<owner>/<repo>\`; Zig uses \`zig:gh/<owner>/<repo>\`. Never infer a provider. Omit suffixes for default selection; \`#\` selects a symbol/heading, not a revision.
+Packages use \`REGISTRY:NAME@VERSION\`, for example \`npm:express@5.2.1\`. Repositories use \`github:OWNER/REPO@REF\` or another supported provider. Docs use \`site:HOST\` or \`site:HOST/PATH\`. Swift uses \`swift:github.com/OWNER/REPO\`. Zig uses \`zig:gh/OWNER/REPO\`. Replace uppercase placeholders with actual values. Use the verified registry or provider. Omit the version or ref for default selection. Use \`#\` for a symbol or heading selector and \`@\` for a revision.
 
 Package reads accept exact published versions or numeric prefixes: \`npm:express@5\` selects newest eligible stable 5.x.y; \`crates:tokio@1.43\` selects 1.43.x. Use component matching in every ecosystem; do not pass ranges (\`^\`, \`~\`, comparisons, unions, intervals). Use \`from..to\` for release comparisons.
 

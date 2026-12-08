@@ -88,8 +88,10 @@ describe("agent skills packaging", () => {
 
     expectContainsAll(mcpContent, [
       "package-relative paths for packages",
-      "swift:github.com/<owner>/<repo>",
-      "zig:gh/<owner>/<repo>",
+      "REGISTRY:NAME@VERSION",
+      "npm:express@5.2.1",
+      "swift:github.com/OWNER/REPO",
+      "zig:gh/OWNER/REPO",
     ]);
     for (const content of [codeReference]) {
       expectContainsAll(content, [
