@@ -111,9 +111,11 @@ describe("version/ref recovery at actual MCP boundaries", () => {
       const args =
         tool === "pkg_info" ? { target: "npm:express" } : { name: "express" };
       const result = await definition.handler({ ...args, format: "json" }, {});
-      expect(
-        JSON.parse(result.content[0]!.text).details.availablePackageVersions,
-      ).toEqual(ext.available_package_versions);
+      const json = JSON.parse(result.content[0]!.text);
+      const failurePayload = tool === "pkg_info" ? json.results[0] : json;
+      expect(failurePayload.details.availablePackageVersions).toEqual(
+        ext.available_package_versions,
+      );
       const text = (await definition.handler(args, {})).content[0]!.text;
       expect(text).not.toContain(`Retry ${tool}`);
     },

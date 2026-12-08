@@ -9,7 +9,17 @@ when using this reference.
 
 ## Package Info
 
-`githits pkg info <registry:name>` returns default-release triage: license, description, repository popularity, downloads, selected-release publish age, and separate selected-release affected and package-wide advisory-history scopes. A skipped registry latest is explained; JSON keeps selected `version`/`publishedAt` separate from `latestVersion`/`latestVersionPublishedAt` and `registryLatestDifference`. If no release is selected, `version` is omitted. Use `--verbose` for GitHub language/topics/last-pushed, package-wide advisory history (all versions), published-version count, download freshness, and recent changes. Use `--json` only for code consuming raw fields or required fields absent from text.
+`githits pkg info <registry:name>[@<version>]` reports the default, exact, or
+prefix-selected release. Repeat `--package` for up to 30 targets on CLI
+versions with batch support. In those versions, `--json` returns `results`
+even for a single target. Read `results[i].info` for a resolved release or the
+entry's error fields for a failed lookup. Each `info` separates the selected
+`version` and `publishedAt` from the observed `latestVersion` and
+`latestVersionPublishedAt`. Text shows the observed registry latest for batch
+entries and explains a skipped latest release. Use `--verbose` for expanded
+repository, history, lifecycle and changelog fields. For unresolved advisories,
+follow the suggested exact-release `pkg vulns --scope unknown` call. Use
+`--json` only for code consuming raw fields or required fields absent from text.
 
 Selected-release security includes repository findings attributed to the package.
 Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated

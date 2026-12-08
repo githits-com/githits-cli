@@ -348,8 +348,24 @@ function serviceFor(body: unknown): {
     [];
   const fetchFn = mock(
     async (_url: unknown, init?: RequestInit): Promise<Response> => {
-      requests.push(JSON.parse(String(init?.body)));
-      return Response.json(body);
+      const request = JSON.parse(String(init?.body));
+      requests.push(request);
+      if (!request.query.includes("query PackageInfoBatch"))
+        return Response.json(body);
+      const { data, errors } = body as {
+        data: { packageInfo: unknown };
+        errors?: Array<{ path?: (string | number)[] }>;
+      };
+      return Response.json({
+        data: { packageInfoBatch: [{ info: data.packageInfo }] },
+        errors: errors?.map((error) => ({
+          ...error,
+          path:
+            error.path?.[0] === "packageInfo"
+              ? ["packageInfoBatch", 0, "info", ...error.path.slice(1)]
+              : error.path,
+        })),
+      });
     },
   );
   return {
@@ -397,8 +413,8 @@ async function cliOutput(
 }
 
 function assertSelection(query: string): void {
-  expect(query).toContain(
-    "packageInfo(registry: $registry, name: $name, version: $version)",
+  expect(query).toMatch(
+    /packageInfo(?:\(registry: \$registry|Batch\(targets: \$targets)/,
   );
   expect(query).toMatch(/selectedVersion\s*\{[\s\S]*lifecycle\s*\{/);
   for (const selection of [
@@ -412,7 +428,7 @@ function assertSelection(query: string): void {
   expect(query).not.toContain("registryArchival");
   expect(query).not.toContain("repositoryArchival");
   const lifecycleSelection = query
-    .split("lifecycle {")[1]!
+    .split(/lifecycle\s*\{/)[1]!
     .split("registryRepository")[0]!;
   expect(lifecycleSelection).not.toMatch(
     /\b(registry|name|version|category)\b/,
@@ -430,13 +446,15 @@ describe("native lifecycle inspection causal path", () => {
       const tool = createPackageSummaryTool(service);
       const cliJson = JSON.parse(
         await cliOutput(service, testCase.target, true),
-      );
+      ).results[0].info;
       const mcpJson = await tool.handler({
         target: testCase.target,
         format: "json",
       });
       expect(mcpJson.isError).toBeUndefined();
-      expect(JSON.parse(mcpJson.content[0]!.text!)).toEqual(cliJson);
+      expect(JSON.parse(mcpJson.content[0]!.text!).results[0].info).toEqual(
+        cliJson,
+      );
       expect(cliJson.lifecycle).toEqual(compactCases[index]);
       if (compactCases[index] === undefined)
         expect(cliJson).not.toHaveProperty("lifecycle");
@@ -470,13 +488,15 @@ describe("native lifecycle inspection causal path", () => {
         expect(prose.match(/Retained old warning/g)).toHaveLength(1);
       const verboseJson = JSON.parse(
         await cliOutput(service, testCase.target, true, true),
-      );
+      ).results[0].info;
       const verboseMcpJson = await tool.handler({
         target: testCase.target,
         format: "json",
         verbose: true,
       });
-      expect(JSON.parse(verboseMcpJson.content[0]!.text!)).toEqual(verboseJson);
+      expect(
+        JSON.parse(verboseMcpJson.content[0]!.text!).results[0].info,
+      ).toEqual(verboseJson);
       expect(verboseJson.lifecycle).toEqual(verboseCases[index]);
       if (verboseJson.lifecycle)
         expect(verboseJson.lifecycle).not.toHaveProperty("checks");
@@ -554,12 +574,13 @@ describe("native lifecycle inspection causal path", () => {
       format: "json",
     });
     expect(result.isError).toBeUndefined();
-    expect(JSON.parse(result.content[0]!.text!)).not.toHaveProperty(
-      "lifecycle",
-    );
-    expect(JSON.parse(result.content[0]!.text!).registryRepository?.id).toBe(
-      "public",
-    );
+    expect(
+      JSON.parse(result.content[0]!.text!).results[0].info,
+    ).not.toHaveProperty("lifecycle");
+    expect(
+      JSON.parse(result.content[0]!.text!).results[0].info.registryRepository
+        ?.id,
+    ).toBe("public");
     const text = await createPackageSummaryTool(service).handler({
       target: "npm:request",
     });
@@ -652,7 +673,8 @@ describe("native lifecycle inspection causal path", () => {
       format: "json",
       verbose: true,
     });
-    const lifecycle = JSON.parse(result.content[0]!.text!).lifecycle;
+    const lifecycle = JSON.parse(result.content[0]!.text!).results[0].info
+      .lifecycle;
     expect(lifecycle.findings[0]).not.toHaveProperty("version");
     const text = await createPackageSummaryTool(service).handler({
       target: cases[4]!.target,
@@ -693,7 +715,9 @@ describe("native lifecycle inspection causal path", () => {
       verbose: true,
     });
     expect(result.isError).toBeUndefined();
-    expect(JSON.parse(result.content[0]!.text!).lifecycle).toEqual({
+    expect(
+      JSON.parse(result.content[0]!.text!).results[0].info.lifecycle,
+    ).toEqual({
       findings: [
         {
           kind: "FUTURE_KIND",
@@ -757,7 +781,8 @@ describe("native lifecycle inspection causal path", () => {
       target: "npm:request",
       format: "json",
     });
-    const compact = JSON.parse(result.content[0]!.text!).lifecycle;
+    const compact = JSON.parse(result.content[0]!.text!).results[0].info
+      .lifecycle;
     expect(compact.findings[0].reason.length).toBeLessThanOrEqual(160);
     expect(compact.findings[0].reasonTruncated).toBe(true);
     expect(compact.findings[0].replacement).toBe(replacement);
@@ -772,7 +797,8 @@ describe("native lifecycle inspection causal path", () => {
       verbose: true,
     });
     expect(
-      JSON.parse(full.content[0]!.text!).lifecycle.findings[0].reason,
+      JSON.parse(full.content[0]!.text!).results[0].info.lifecycle.findings[0]
+        .reason,
     ).toBe(reason);
   });
 
@@ -811,7 +837,8 @@ describe("native lifecycle inspection causal path", () => {
         target: "npm:request",
         format: "json",
       });
-      const item = JSON.parse(json.content[0]!.text!).lifecycle.findings[0];
+      const item = JSON.parse(json.content[0]!.text!).results[0].info.lifecycle
+        .findings[0];
       expect(item.replacement).toBe(retained ? replacement : undefined);
       const text = await tool.handler({ target: "npm:request" });
       const prose = text.content[0]!.text!.replace(/\s+/g, " ");
@@ -844,7 +871,7 @@ describe("native lifecycle inspection causal path", () => {
       target: "npm:request",
       format: "json",
     });
-    const json = JSON.parse(result.content[0]!.text!).lifecycle;
+    const json = JSON.parse(result.content[0]!.text!).results[0].info.lifecycle;
     for (const item of [json.findings[0], json.retainedWarnings[0]]) {
       expect(item.reason).toBe(`${"😀".repeat(157)}...`);
       expect(item.reasonTruncated).toBe(true);
@@ -899,7 +926,9 @@ describe("native lifecycle inspection causal path", () => {
       format: "json",
       verbose: true,
     });
-    expect(JSON.parse(json.content[0]!.text!).lifecycle).toEqual({
+    expect(
+      JSON.parse(json.content[0]!.text!).results[0].info.lifecycle,
+    ).toEqual({
       findings: [
         {
           kind: "DEPRECATED",
@@ -983,7 +1012,7 @@ it.each([false, true])(
       expect(mcp.isError).toBeUndefined();
       expect(mcp.content[0]!.text).toBe(cli);
       if (json) {
-        const result = JSON.parse(cli);
+        const result = JSON.parse(cli).results[0].info;
         expect(result.lifecycle.findings[0]).toMatchObject({
           kind: "DEPRECATED",
           reason: "No longer supported",
@@ -1042,7 +1071,7 @@ for (const combined of [false, true]) {
         expect(mcp.isError).toBeUndefined();
         expect(mcp.content[0]!.text).toBe(cli);
         if (json) {
-          const result = JSON.parse(cli);
+          const result = JSON.parse(cli).results[0].info;
           expect(result.lifecycle.findings[0].kind).toBe("DEPRECATED");
           expect(result).not.toHaveProperty("registryRepository");
           expect(result.vulnerabilities.total).toBe(0);

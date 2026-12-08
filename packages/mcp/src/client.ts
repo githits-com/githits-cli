@@ -114,6 +114,7 @@ export type {
   ServiceDiagnostics,
   ServiceRequestOptions,
   TokenProvider,
+  VulnerabilityCoverageGap,
   VulnerabilityEvidence,
 } from "@githits/core-internal";
 export {

@@ -3,7 +3,10 @@ import {
   buildCliDocsReadCommand,
   shellQuoteExact,
 } from "@githits/mcp/internal";
-import { isResolveDirectTargetUnwarned } from "@githits/mcp/smoke-test";
+import {
+  assertSinglePackageOverview,
+  isResolveDirectTargetUnwarned,
+} from "@githits/mcp/smoke-test";
 import {
   createIsolatedSmokeEnvironment,
   createScopedSmokeEnvironment,
@@ -1865,15 +1868,23 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "pkg info terminal should not include quickstart fields",
   );
 
-  const pkgInfoJson = assertJsonOutput(
-    await runCli(["pkg", "info", "npm:express", "--json"]),
+  const pkgInfoJson = assertSinglePackageOverview(
+    assertJsonOutput(
+      await runCli(["pkg", "info", "npm:express", "--json"]),
+      "pkg info json",
+    ),
+    "npm:express",
     "pkg info json",
   );
   let rustVersion: string | undefined;
   for (const target of ["crates:serde", "cargo:serde"]) {
     const context = `pkg info ${target}`;
-    const metadata = assertJsonOutput(
-      await runCli(["pkg", "info", target, "--json"]),
+    const metadata = assertSinglePackageOverview(
+      assertJsonOutput(
+        await runCli(["pkg", "info", target, "--json"]),
+        context,
+      ),
+      target,
       context,
     );
     assertRecord(metadata, context);

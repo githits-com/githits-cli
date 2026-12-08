@@ -624,22 +624,28 @@ When a new tool lands with both MCP and CLI surfaces:
   `vulnerabilities.total` is selected-release affectedness and
   `advisoryHistory.total` is package-wide non-withdrawn, deduplicated history.
   History remains renderable when the nullable selected-release count is unavailable.
-- **Ordered batches.** CLI repeatable `--package` and MCP `targets` submit one
-  `packageInfoBatch` operation for 1–30 targets, including repeated positions.
-  The caller chooses either the single or the batch form. The batch query
-  uses the qualified projection from backend PR #4662. Detailed mode selects
-  recent changes on `PackageInfoDefaultItem` and exact notes on
-  `PackageInfoExplicitItem`. The service reuses strict selected-release
-  normalization and maps indexed errors to their own positions. Auth, access,
-  client compatibility and unscoped failures retain whole-request behavior.
-  Batch JSON includes `results[]` with the original `target` and either its
-  `info` or the mapped error fields, including version suggestions when
-  available. Additional nullable evidence errors accompany `info` as safe
-  `fieldErrors`. CLI writes the batch to stdout and exits 1 for any failed
-  target or throttle. MCP reports `isError` when all targets fail. The
-  single-target form and exact changelog operation keep their existing
-  contracts. Custom MCP service providers may implement `packageSummaryBatch`
-  to opt in. The concrete package intelligence client supports both forms.
+- **Unified JSON.** CLI and MCP return an ordered `results[]` for both one
+  target and a batch. Every position contains the submitted `target` and its
+  `info` or mapped lookup error, including version suggestions when available.
+  Consumers of the previous flat JSON should read `results[0].info`. Optional
+  evidence errors can accompany `info` as `fieldErrors`. CLI prints results on
+  stdout and exits 1 for any failed target or throttled evidence. MCP reports
+  `isError` when all targets fail. Authentication, access, client compatibility
+  and unscoped failures retain the request-wide error envelope.
+- **Ordered batches.** CLI repeatable `--package` and MCP `targets` inspect 1–30
+  targets in one `packageInfoBatch` operation. The concrete client uses the same
+  operation for a single JSON target. Every submitted position is preserved,
+  including repeated targets. Detailed mode selects recent changes on
+  `PackageInfoDefaultItem` and exact notes on `PackageInfoExplicitItem`. Batch
+  text uses one numbered release heading per result and shows the observed
+  registry latest. The core service owns release normalization and error paths.
+  Existing MCP providers with only `packageSummary` can serve standalone text
+  and one-entry JSON. Exact changelog calls keep their own operation.
+- **Advisory coverage.** Package info reads the backend's failed or incomplete
+  checks, their explanations, next steps, and any scheduled retry time. JSON
+  keeps this evidence in `info.vulnerabilities.coverageGaps` when present. Text
+  also offers a `pkg vulns --scope unknown` or `pkg_vulns advisory_scope="unknown"`
+  call pinned to the resolved release when its assessment has unresolved advisories.
 - **Package registry.** Both text surfaces add the same `Package registry` row
   after `Repository` when selected-release acquisition evidence matches the
   displayed version.
@@ -697,9 +703,9 @@ When a new tool lands with both MCP and CLI surfaces:
   one notice naming each affected field and using the largest reported retry
   delay. MCP returns the overview without `isError`. CLI prints the result and
   sets exit status 1.
-  Global, authentication, malformed and selected-identity failures remain whole-tool
-  errors. A failed default or explicit acquisition is a typed root error.
-  An unavailable exact changelog source omits its notes.
+  Global, authentication and malformed responses remain whole-tool errors.
+  Package lookup failures in JSON carry a typed error at their position.
+  An unavailable exact changelog can leave the selected release usable.
 - **Evidence-only vulnerability field.** Both compact text surfaces use the same
   `Latest:` (or `Selected:` for an explicit or differing selection) and `Native history:` labels and do
   not append an inline action. CLI help

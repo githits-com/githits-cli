@@ -647,6 +647,27 @@ function searchFormatterLines(lines: string[]): string[] {
   });
 }
 
+/** Assert the one-result package overview contract used by both smoke clients. */
+export function assertSinglePackageOverview(
+  payload: unknown,
+  target: string,
+  context: string,
+): Record<string, unknown> {
+  assertRecord(payload, context);
+  assert(
+    Array.isArray(payload.results) && payload.results.length === 1,
+    `${context}: expected one package overview result`,
+  );
+  const [item] = payload.results;
+  assertRecord(item, context);
+  assert(
+    item.target === target,
+    `${context}: expected the requested package target`,
+  );
+  assertRecord(item.info, context);
+  return item.info;
+}
+
 export function assertJsonResult(
   result: McpSmokeToolResult,
   context: string,
@@ -1067,18 +1088,26 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_info default should omit lifecycle diagnostics",
   );
 
-  const pkgInfoJson = assertJsonResult(
-    await callTool(caller, "pkg_info", {
-      target: "npm:express",
-      format: "json",
-    }),
-    "pkg_info json",
+  const pkgInfoJson = assertSinglePackageOverview(
+    assertJsonResult(
+      await callTool(caller, "pkg_info", {
+        target: "npm:express",
+        format: "json",
+      }),
+      "pkg_info json",
+    ),
+    "npm:express",
+    "pkgInfoJson",
   );
   let rustVersion: string | undefined;
   for (const target of ["crates:serde", "cargo:serde"]) {
     const context = `pkg_info ${target}`;
-    const metadata = assertJsonResult(
-      await callTool(caller, "pkg_info", { target, format: "json" }),
+    const metadata = assertSinglePackageOverview(
+      assertJsonResult(
+        await callTool(caller, "pkg_info", { target, format: "json" }),
+        context,
+      ),
+      target,
       context,
     );
     assertRecord(metadata, context);
@@ -1109,12 +1138,16 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     typeof pkgInfoJson.versionCount === "number",
     "pkg_info json missing version count",
   );
-  const selectedInfo = assertJsonResult(
-    await callTool(caller, "pkg_info", {
-      target: "npm:express@4.21.2",
-      format: "json",
-    }),
-    "pkg_info selected release",
+  const selectedInfo = assertSinglePackageOverview(
+    assertJsonResult(
+      await callTool(caller, "pkg_info", {
+        target: "npm:express@4.21.2",
+        format: "json",
+      }),
+      "pkg_info selected release",
+    ),
+    "npm:express@4.21.2",
+    "selectedInfo",
   );
   assertRecord(selectedInfo, "pkg_info selected release");
   assert(
@@ -1132,13 +1165,17 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     selectedInfo.selectedChangelog.entry.version === selectedInfo.version,
     "pkg_info selected changelog must describe the resolved release",
   );
-  const pkgInfoVerboseJson = assertJsonResult(
-    await callTool(caller, "pkg_info", {
-      target: "npm:express",
-      format: "json",
-      verbose: true,
-    }),
-    "pkg_info verbose json",
+  const pkgInfoVerboseJson = assertSinglePackageOverview(
+    assertJsonResult(
+      await callTool(caller, "pkg_info", {
+        target: "npm:express",
+        format: "json",
+        verbose: true,
+      }),
+      "pkg_info verbose json",
+    ),
+    "npm:express",
+    "pkgInfoVerboseJson",
   );
   assertRecord(pkgInfoVerboseJson, "pkg_info verbose json");
   for (const [mode, payload] of [

@@ -4,7 +4,6 @@ import {
   PKGSEER_REGISTRY_LIST,
 } from "@githits/core-internal";
 import {
-  buildPackageSummarySuccessPayload,
   formatPackageSummaryTerminal,
   hasPackageSummaryThrottle,
   InvalidPackageSpecError,
@@ -56,15 +55,20 @@ export async function pkgInfoAction(
       );
     }
 
-    if (options.package?.length) {
-      if (spec !== undefined) {
-        throw new InvalidPackageSpecError(
-          "Pass a positional package spec or repeatable --package entries, not both.",
-        );
-      }
+    const packages = options.package?.length ? options.package : undefined;
+    if (packages && spec !== undefined)
+      throw new InvalidPackageSpecError(
+        "Pass a positional package spec or repeatable --package entries, not both.",
+      );
+    const input = packages ?? spec;
+    if (input === undefined)
+      throw new InvalidPackageSpecError(
+        "Pass a positional package spec or repeatable --package entries.",
+      );
+    if (typeof input !== "string" || options.json) {
       const batch = await renderPackageSummaryBatch(
         deps.packageIntelligenceService,
-        options.package,
+        input,
         {
           format: options.json ? "json" : "text",
           surface: "cli",
@@ -74,31 +78,21 @@ export async function pkgInfoAction(
           mapError: mapPackageIntelligenceErrorForCli,
         },
       );
-      process.stdout.write(`${batch.output}\n`);
+      if (options.json) console.log(batch.output);
+      else process.stdout.write(`${batch.output}\n`);
       if (batch.failed || batch.throttled) process.exitCode = 1;
       return;
     }
-    if (spec === undefined)
-      throw new InvalidPackageSpecError(
-        "Pass a positional package spec or repeatable --package entries.",
-      );
 
     const summary = await deps.packageIntelligenceService.packageSummary({
-      ...parsePackageSummaryTarget(spec),
-      includeVerboseFields: options.json === true || options.verbose === true,
+      ...parsePackageSummaryTarget(input),
+      includeVerboseFields: options.verbose === true,
     });
 
     if (hasPackageSummaryThrottle(summary)) process.exitCode = 1;
 
-    if (options.json) {
-      const payload = buildPackageSummarySuccessPayload(summary, {
-        verbose: options.verbose,
-      });
-      console.log(JSON.stringify(payload));
-      return;
-    }
-
     const output = formatPackageSummaryTerminal(summary, {
+      surface: "cli",
       verbose: options.verbose,
       useColors: shouldUseColors(),
     });
@@ -165,7 +159,7 @@ export function registerPkgInfoCommand(pkgCommand: Command): Command {
     )
     .option(
       "--json",
-      "Emit JSON with requested and resolved versions, registry latest, license provenance, advisory history, changelog summaries, and compact lifecycle warnings. Add --verbose for publisher explanations and source evidence",
+      "Emit a results array with one entry per target. Each entry contains an overview or a lookup error. Add --verbose for publisher explanations and source evidence",
     )
     .action(
       async (

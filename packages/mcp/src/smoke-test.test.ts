@@ -527,7 +527,7 @@ describe("runMcpSmoke", () => {
         const result = smokeResponse(name, args);
         if (name !== "pkg_info" || args.format !== "json") return result;
         const payload = JSON.parse(resultText(result, "fixture"));
-        payload.lifecycle = lifecycle;
+        payload.results[0].info.lifecycle = lifecycle;
         return jsonResult(payload);
       });
       await expect(runMcpSmoke(caller)).resolves.toBeUndefined();
@@ -544,7 +544,7 @@ describe("runMcpSmoke", () => {
       )
         return result;
       const payload = JSON.parse(resultText(result, "fixture"));
-      payload.lifecycle = {
+      payload.results[0].info.lifecycle = {
         findings: [],
         retainedWarnings: [],
         checks: {},
@@ -1790,31 +1790,45 @@ function smokeJsonResponse(
     case "pkg_info":
       if (args.target === "npm:express@4.21.2") {
         return jsonResult({
-          registry: "npm",
-          name: "express",
-          requestedVersion: "4.21.2",
-          version: "4.21.2",
-          latestVersion: "5.3.0",
-          selectedChangelog: {
-            hasChangelog: true,
-            entry: { version: "4.21.2" },
-          },
+          results: [
+            {
+              target: args.target,
+              info: {
+                registry: "npm",
+                name: "express",
+                requestedVersion: "4.21.2",
+                version: "4.21.2",
+                latestVersion: "5.3.0",
+                selectedChangelog: {
+                  hasChangelog: true,
+                  entry: { version: "4.21.2" },
+                },
+              },
+            },
+          ],
         });
       }
       return jsonResult({
-        registry:
-          args.target === "cargo:serde" || args.target === "crates:serde"
-            ? "crates"
-            : "npm",
-        name:
-          args.target === "cargo:serde" || args.target === "crates:serde"
-            ? "serde"
-            : "express",
-        version: "1.0.0",
-        latestVersion: "1.0.0",
-        versionCount: 42,
-        downloads: { refreshedAt: "2024-06-15" },
-        advisoryHistory: { total: 5 },
+        results: [
+          {
+            target: args.target,
+            info: {
+              registry:
+                args.target === "cargo:serde" || args.target === "crates:serde"
+                  ? "crates"
+                  : "npm",
+              name:
+                args.target === "cargo:serde" || args.target === "crates:serde"
+                  ? "serde"
+                  : "express",
+              version: "1.0.0",
+              latestVersion: "1.0.0",
+              versionCount: 42,
+              downloads: { refreshedAt: "2024-06-15" },
+              advisoryHistory: { total: 5 },
+            },
+          },
+        ],
       });
     case "pkg_deps":
       if (args.include_issues === true) {

@@ -4510,8 +4510,9 @@ describe("packageSummaryBatch", () => {
       expect(query).toContain(
         "query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!)",
       );
+      expect(query).toMatch(/\blatestVersion\s*\n/);
       expect(query).toContain(
-        "latestVersion @include(if: $includeVerboseFields)",
+        "coverageGaps { check reason message nextStep retryAt }",
       );
       expect(query).toContain(
         "releaseValue @include(if: $includeVerboseFields)",

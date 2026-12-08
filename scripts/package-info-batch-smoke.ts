@@ -97,7 +97,33 @@ function fixtureInfo(target: Target, detailed: boolean): object {
   const resolvedVersion =
     target.version === "2.32" ? "2.32.5" : (target.version ?? "5.2.1");
   return {
-    package: { name: target.name, registry: target.registry },
+    package: {
+      name: target.name,
+      registry: target.registry,
+      latestVersion: target.name === "requests" ? "2.33.0" : "5.2.1",
+    },
+    ...(target.name === "requests"
+      ? {
+          security: {
+            selectedVersionAffected: false,
+            assessmentStatus: "UNKNOWN",
+            assessmentComplete: false,
+            assessmentReasons: ["MISSING_RANGES", "SOURCE_INCOMPLETE"],
+            affectedVulnerabilityCount: 0,
+            unknownVulnerabilityCount: 1,
+            coverageGaps: [
+              {
+                check: "package_version_ranges",
+                reason: "missing_ranges",
+                message:
+                  "The advisory publisher did not supply affected versions or a usable range.",
+                nextStep:
+                  "Check the publisher's advisory and fix history for the selected release.",
+              },
+            ],
+          },
+        }
+      : {}),
     ...(target.name === "throttled-fixture" ? { security: null } : {}),
     selectedVersion: {
       requestedVersion: target.version ?? null,
@@ -208,17 +234,20 @@ try {
     mcp({ target: single, format: "json" }),
   );
   assert.deepEqual(JSON.parse(singleCli.stdout), JSON.parse(singleMcp));
-  assert.equal(JSON.parse(singleMcp).version, "4.21.2");
-  assert.equal(JSON.parse(singleMcp).results, undefined);
+  const singleItems = JSON.parse(singleMcp).results;
+  assert.equal(singleItems.length, 1);
+  assert.equal(singleItems[0].target, single);
+  assert.equal(singleItems[0].info.version, "4.21.2");
+  assert.equal(JSON.parse(singleMcp).version, undefined);
   const singleText = await oneRequest(false, () => cli([single], 0));
   assert.equal(
     singleText.stdout.trimEnd(),
     await oneRequest(false, () => mcp({ target: single })),
   );
   assert.match(singleText.stdout, /^express @ 4\.21\.2\n/);
-  assert.equal(
-    requests.slice(0, 4).some(({ variables }) => variables.targets),
-    false,
+  assert.deepEqual(
+    requests.slice(0, 4).map(({ variables }) => variables.targets?.length),
+    [1, 1, undefined, undefined],
   );
 
   const mixedCli = await oneRequest(true, () =>
@@ -238,6 +267,11 @@ try {
   assert.deepEqual(results[1].details.availablePackageVersions, ["4.21.2"]);
   assert.equal(results[2].info.requestedVersion, "2.32");
   assert.equal(results[2].info.version, "2.32.5");
+  assert.equal(
+    results[2].info.vulnerabilities.coverageGaps[0].reason,
+    "missing_ranges",
+  );
+  assert.deepEqual(results[4], singleItems[0]);
   assert.equal(results[3].info.version, "22.10.0");
   assert.equal(results[3].fieldErrors[0].code, "NOT_FOUND");
   assert.deepEqual(results[4], results[5]);
@@ -261,9 +295,37 @@ try {
   const mixedMcpText = await oneRequest(false, () => mcp({ targets }));
   for (const output of [mixedText.stdout, mixedMcpText]) {
     assert.match(output, /Version not found/);
-    assert.match(output, /requests @ 2\.32\.5/);
+    assert.match(output, /^\[3\] pypi:requests @ 2\.32\.5/m);
+    assert.match(output, /Registry latest +2\.33\.0/);
+    assert.match(
+      output,
+      /The advisory publisher did not supply affected versions or a usable range/,
+    );
+    assert.doesNotMatch(
+      output,
+      /Some advisory results could not be determined/,
+    );
     assert.equal(output.match(/express @ 4\.21\.2/g)?.length, 2);
+    assert.doesNotMatch(output, /^express @/m);
   }
+  assert.match(
+    mixedText.stdout,
+    /githits pkg vulns ['"]?pypi:requests@2\.32\.5['"]? --scope unknown/,
+  );
+  assert.match(
+    mixedMcpText,
+    /pkg_vulns target="pypi:requests@2\.32\.5" advisory_scope="unknown"/,
+  );
+  const missingCli = await oneRequest(true, () => cli([missing, "--json"], 1));
+  assert.equal(missingCli.stderr, "");
+  assert.equal(
+    JSON.parse(missingCli.stdout).results[0].code,
+    "VERSION_NOT_FOUND",
+  );
+  const missingMcp = await oneRequest(true, () =>
+    mcp({ target: missing, format: "json" }, true),
+  );
+  assert.equal(JSON.parse(missingMcp).results[0].code, "VERSION_NOT_FOUND");
   const verboseText = await oneRequest(true, () =>
     mcp({ targets: [targets[3]], verbose: true }),
   );

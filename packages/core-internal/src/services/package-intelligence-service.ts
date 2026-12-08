@@ -202,6 +202,15 @@ export interface VulnerabilityOverview {
   publishedAt?: string;
 }
 
+/** An incomplete advisory check and the available evidence or recovery step. */
+export interface VulnerabilityCoverageGap {
+  check: string;
+  reason: string;
+  message: string;
+  nextStep: string;
+  retryAt?: string;
+}
+
 export interface PackageSecurityOverview {
   /** Combined confirmed findings for the matched selected release. */
   vulnerabilityCount?: number;
@@ -212,6 +221,7 @@ export interface PackageSecurityOverview {
   assessmentStatus?: string;
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
+  coverageGaps?: VulnerabilityCoverageGap[];
   unknownVulnerabilityCount?: number;
   recentVulnerabilities?: VulnerabilityOverview[];
 }
@@ -1297,6 +1307,17 @@ const packageInfoSecuritySchema = z.object({
   assessmentStatus: z.string(),
   assessmentComplete: z.boolean(),
   assessmentReasons: z.array(z.string()),
+  coverageGaps: z
+    .array(
+      z.object({
+        check: z.string(),
+        reason: z.string(),
+        message: z.string(),
+        nextStep: z.string(),
+        retryAt: z.string().nullable().optional(),
+      }),
+    )
+    .optional(),
   affectedVulnerabilityCount: z.number().int().nonnegative(),
   unknownVulnerabilityCount: z.number().int().nonnegative(),
 });
@@ -1429,6 +1450,7 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
+      coverageGaps { check reason message nextStep retryAt }
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1465,7 +1487,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         description
         homepage
         repositoryUrl
-        latestVersion @include(if: $includeVerboseFields)
+        latestVersion
         latestVersionPublishedAt @include(if: $includeVerboseFields)
         versionCount @include(if: $includeVerboseFields)
         downloadsLastMonth
@@ -1527,6 +1549,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentStatus
         assessmentComplete
         assessmentReasons
+        coverageGaps { check reason message nextStep retryAt }
         affectedVulnerabilityCount
         unknownVulnerabilityCount
       }
@@ -3708,6 +3731,12 @@ export class PackageIntelligenceServiceImpl
                     assessmentStatus: assessment.assessmentStatus,
                     assessmentComplete: assessment.assessmentComplete,
                     assessmentReasons: assessment.assessmentReasons,
+                    coverageGaps: assessment.coverageGaps?.map(
+                      ({ retryAt, ...gap }) => ({
+                        ...gap,
+                        ...(retryAt ? { retryAt } : {}),
+                      }),
+                    ),
                     unknownVulnerabilityCount:
                       assessment.unknownVulnerabilityCount,
                   }

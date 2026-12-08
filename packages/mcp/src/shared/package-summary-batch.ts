@@ -2,8 +2,11 @@ import {
   MalformedPackageIntelligenceResponseError,
   PACKAGE_SUMMARY_MAX_TARGETS,
   type PackageIntelligenceService,
+  PackageIntelligenceTargetNotFoundError,
+  PackageIntelligenceVersionNotFoundError,
   type PackageSummary,
   type PackageSummaryBatchFieldError,
+  type PackageSummaryBatchItem,
 } from "@githits/core-internal";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
@@ -37,26 +40,52 @@ interface BatchOutput {
 /** Report positions in input order and reuse the per-release overview on both surfaces. */
 export async function renderPackageSummaryBatch(
   service: PackageIntelligenceService,
-  targets: readonly string[],
+  input: string | readonly string[],
   options: BatchOptions,
   signal?: AbortSignal,
 ): Promise<BatchOutput> {
+  const targets = typeof input === "string" ? [input] : input;
   if (targets.length < 1 || targets.length > PACKAGE_SUMMARY_MAX_TARGETS)
     throw new InvalidPackageSpecError(
       `Package info batches accept 1 to ${PACKAGE_SUMMARY_MAX_TARGETS} targets.`,
     );
-  const params = targets.map((target) =>
-    parsePackageSummaryTarget(target.trim()),
-  );
-  if (!service.packageSummaryBatch)
+  const json = options.format === "json";
+  const includeVerboseFields = json || options.verbose === true;
+  let items: PackageSummaryBatchItem[];
+  if (service.packageSummaryBatch) {
+    items = await service.packageSummaryBatch(
+      {
+        targets: targets.map((target) =>
+          parsePackageSummaryTarget(target.trim()),
+        ),
+        includeVerboseFields,
+      },
+      ...serviceRequestArgs(signal),
+    );
+  } else if (typeof input === "string") {
+    // MCP hosts can still inject an implementation with just packageSummary.
+    const params = parsePackageSummaryTarget(input.trim());
+    try {
+      const info = await service.packageSummary(
+        { ...params, includeVerboseFields },
+        ...serviceRequestArgs(signal),
+      );
+      items = [{ info }];
+    } catch (error) {
+      if (
+        !(
+          error instanceof PackageIntelligenceTargetNotFoundError ||
+          error instanceof PackageIntelligenceVersionNotFoundError
+        )
+      )
+        throw error;
+      items = [{ error }];
+    }
+  } else {
     throw new InvalidPackageSpecError(
       "Package info batch support is not configured in this host. Use a single package target.",
     );
-  const json = options.format === "json";
-  const items = await service.packageSummaryBatch(
-    { targets: params, includeVerboseFields: json || options.verbose === true },
-    ...serviceRequestArgs(signal),
-  );
+  }
   if (items.length !== targets.length)
     throw new MalformedPackageIntelligenceResponseError(
       "Package info batch did not return one result per target.",
@@ -83,12 +112,7 @@ export async function renderPackageSummaryBatch(
             retryable: error.retryable ?? false,
             details: error.details,
           }
-        : formatBatchRow(
-            index,
-            targets.length,
-            target,
-            formatMappedErrorText(error, { width: options.terminalWidth }),
-          );
+        : `[${index + 1}] ${sanitizeTerminalText(target)}\n${formatMappedErrorText(error, { width: options.terminalWidth })}`;
     }
     const { info, fieldErrors } = item;
     if (
@@ -102,17 +126,15 @@ export async function renderPackageSummaryBatch(
         info: buildPackageSummarySuccessPayload(info, options),
         fieldErrors,
       };
-    const overview = formatPackageSummaryTerminal(info, options).trimEnd();
+    const overview = formatPackageSummaryTerminal(info, {
+      ...options,
+      position: index + 1,
+    }).trimEnd();
     const notices =
       fieldErrors?.map((error) =>
         formatFieldError(error, options.terminalWidth),
       ) ?? [];
-    return formatBatchRow(
-      index,
-      targets.length,
-      target,
-      [overview, ...notices].join("\n\n"),
-    );
+    return [overview, ...notices].join("\n\n");
   });
   const output = json
     ? JSON.stringify({ results })
@@ -149,15 +171,6 @@ function batchRecovery(
     tool: "pkg_info",
     args: { target, format: options.format, verbose: options.verbose },
   };
-}
-
-function formatBatchRow(
-  index: number,
-  total: number,
-  target: string,
-  body: string,
-): string {
-  return `${index + 1}/${total} ${sanitizeTerminalText(target)}\n${body}`;
 }
 
 function formatFieldError(

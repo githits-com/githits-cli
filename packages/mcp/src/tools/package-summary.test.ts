@@ -135,7 +135,7 @@ describe("createPackageSummaryTool — happy path", () => {
     );
     expect(text).not.toContain("githits pkg vulns");
     expect(text).not.toContain("Install");
-    expect(() => JSON.parse(text)).toThrow();
+    expect(() => JSON.parse(text).results[0].info).toThrow();
   });
 
   it("returns verbose text when verbose=true", async () => {
@@ -164,7 +164,7 @@ describe("createPackageSummaryTool — happy path", () => {
       { target: "npm:express", format: "json" },
       {},
     );
-    const payload = parseText(result) as Record<string, unknown>;
+    const payload = JSON.parse(result.content[0]?.text ?? "").results[0].info;
     expect(payload.registry).toBe("npm");
     expect(payload.name).toBe("express");
     expect(payload.version).toBe("4.18.2");
@@ -288,11 +288,8 @@ describe("createPackageSummaryTool — service errors", () => {
       {},
     );
     expect(result.isError).toBe(true);
-    const payload = parseText(result) as {
-      code: string;
-      error: string;
-      retryable: boolean;
-    };
+    const payload = JSON.parse(result.content[0]?.text ?? "").results[0];
+    expect(payload.target).toBe("npm:ghost");
     expect(payload.code).toBe("NOT_FOUND");
     expect(payload.retryable).toBe(false);
     expect(payload.error).toBe("Package not found");
@@ -410,7 +407,8 @@ for (const mode of [
       expect(result.isError).toBeUndefined();
       const text = result.content[0]!.text;
       if (mode === "security") {
-        const payload = format === "json" ? JSON.parse(text) : undefined;
+        const payload =
+          format === "json" ? JSON.parse(text).results[0].info : undefined;
         if (payload) {
           expect(payload.vulnerabilities).toBeUndefined();
           expect(payload.securityError).toEqual(summary.securityError);
@@ -419,7 +417,7 @@ for (const mode of [
       }
       if (mode === "history") {
         if (format === "json") {
-          const payload = JSON.parse(text);
+          const payload = JSON.parse(text).results[0].info;
           expect(payload.vulnerabilities.total).toBe(5);
           expect(payload.advisoryHistory).toBeUndefined();
           expect(payload.advisoryHistoryError).toEqual(
@@ -429,7 +427,7 @@ for (const mode of [
       }
 
       if (format === "json") {
-        expect(JSON.parse(text)).toMatchObject({
+        expect(JSON.parse(text).results[0].info).toMatchObject({
           name: "express",
           version: "4.18.2",
           ...(mode === "github" || mode === "both"
@@ -439,7 +437,7 @@ for (const mode of [
             ? { provenanceError: summary.package.registryRepositoryError }
             : {}),
         });
-        expect(JSON.parse(text)).toHaveProperty("downloads");
+        expect(JSON.parse(text).results[0].info).toHaveProperty("downloads");
       } else {
         expect(text).toContain("express @ 4.18.2 | MIT");
         expect(text.replace(/\s+/g, " ")).toContain("Try again in 2 seconds.");
@@ -462,9 +460,11 @@ for (const mode of [
 }
 
 describe("pkg_info batch input", () => {
-  it("keeps the existing target path when the optional targets array is empty", async () => {
+  it("uses the positional target when the optional targets array is empty", async () => {
     const packageSummary = mock(() => Promise.resolve(defaultPackageSummary));
-    const packageSummaryBatch = mock(() => Promise.resolve([]));
+    const packageSummaryBatch = mock(() =>
+      Promise.resolve([{ info: defaultPackageSummary }]),
+    );
     const tool = createPackageSummaryTool(
       createMockPackageIntelligenceService({
         packageSummary,
@@ -477,9 +477,14 @@ describe("pkg_info batch input", () => {
       format: "json",
     });
     expect(result.isError).toBeUndefined();
-    expect(parseText(result)).toHaveProperty("name", "express");
-    expect(packageSummary).toHaveBeenCalledTimes(1);
-    expect(packageSummaryBatch).not.toHaveBeenCalled();
+    expect(parseText(result)).toMatchObject({
+      results: [{ target: "npm:express", info: { name: "express" } }],
+    });
+    expect(packageSummary).not.toHaveBeenCalled();
+    expect(packageSummaryBatch).toHaveBeenCalledWith({
+      targets: [{ registry: "NPM", packageName: "express" }],
+      includeVerboseFields: true,
+    });
   });
 
   it.each([
