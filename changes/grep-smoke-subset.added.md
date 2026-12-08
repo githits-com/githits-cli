@@ -1,6 +1,6 @@
 ---
 "githits": none
-"@githits/mcp": minor
+"@githits/mcp": patch
 ---
 
-- **Grep smoke subset** - Select `grep` in the MCP smoke runner's expected tools to verify mixed-source matching and continuation. Read replay runs when the host also lists `read` in the subset.
+- **Grep smoke subset** - An `expectedTools` subset containing `grep` now runs live grep and allows absent `pathWarnings`. Read replay runs when the subset includes `read`, and the default full suite still requires path warnings.

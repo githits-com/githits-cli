@@ -117,8 +117,16 @@ fn grep_cli_rejects_wait_outside_the_advertised_range() {
 #[test]
 fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
     for (flag, value, message) in [
-        ("-A", "-1", "--after-context: nonnegative safe integer required. Got \"-1\"."),
-        ("--limit", "-5", "--limit must be a safe integer from 1 to 1000."),
+        (
+            "-A",
+            "-1",
+            "--after-context: nonnegative safe integer required. Got \"-1\".",
+        ),
+        (
+            "--limit",
+            "-5",
+            "--limit must be a safe integer from 1 to 1000.",
+        ),
     ] {
         let output = Command::new(CLI)
             .args(["grep", "router", "npm:express", flag, value, "--json"])
@@ -143,7 +151,14 @@ fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
     ));
     std::fs::create_dir(&config_root).unwrap();
     let output = Command::new(CLI)
-        .args(["grep", "router", "npm:express", "--wait", "210001", "--json"])
+        .args([
+            "grep",
+            "router",
+            "npm:express",
+            "--wait",
+            "210001",
+            "--json",
+        ])
         .env("GITHITS_ENV", "prod")
         .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
         .env_remove("GITHITS_API_TOKEN")

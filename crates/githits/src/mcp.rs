@@ -111,12 +111,15 @@ async fn call_grep(mut arguments: Value) -> CallToolResult {
             "Input validation error: Invalid arguments for tool grep: {message}"
         ))])
     };
-    if let Some(issue) = grep_schema_issue(
+    let mut issues = Vec::new();
+    grep_schema_issues(
         &githits_tools::grep_definition().input_schema,
         &mut arguments,
         "",
-    ) {
-        return bad_input(issue);
+        &mut issues,
+    );
+    if !issues.is_empty() {
+        return bad_input(issues.join(", "));
     }
     let input = match GrepInput::deserialize(&arguments) {
         Ok(input) => input,
@@ -143,9 +146,11 @@ async fn call_grep(mut arguments: Value) -> CallToolResult {
     }
 }
 
-fn grep_schema_issue(schema: &Value, value: &mut Value, path: &str) -> Option<String> {
+/// Collect every schema issue in schema property order, as the TypeScript
+/// MCP server's validator reports them, and normalize integral numbers.
+fn grep_schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec<String>) {
     let kind = schema["type"].as_str().expect("grep schema type");
-    let issue = |message| Some(format!("{path}: {message}"));
+    let mut issue = |message: String| issues.push(format!("{path}: {message}"));
     if let Some(options) = schema["enum"].as_array()
         && !options.contains(value)
     {
@@ -175,14 +180,12 @@ fn grep_schema_issue(schema: &Value, value: &mut Value, path: &str) -> Option<St
                     format!("{path}.{key}")
                 };
                 if let Some(field) = value.get_mut(key) {
-                    if let Some(issue) = grep_schema_issue(property, field, &key_path) {
-                        return Some(issue);
-                    }
+                    grep_schema_issues(property, field, &key_path, issues);
                 } else if schema["required"]
                     .as_array()
                     .is_some_and(|fields| fields.iter().any(|field| field == key))
                 {
-                    return Some(format!(
+                    issues.push(format!(
                         "{key_path}: Invalid input: expected {}, received undefined",
                         property["type"].as_str().unwrap()
                     ));
@@ -195,19 +198,15 @@ fn grep_schema_issue(schema: &Value, value: &mut Value, path: &str) -> Option<St
             if let Some(min) = schema["minItems"].as_u64()
                 && size < min
             {
-                return issue(format!("Too small: expected array to have >={min} items"));
+                issue(format!("Too small: expected array to have >={min} items"));
             }
             if let Some(max) = schema["maxItems"].as_u64()
                 && size > max
             {
-                return issue(format!("Too big: expected array to have <={max} items"));
+                issue(format!("Too big: expected array to have <={max} items"));
             }
             for (index, item) in values.iter_mut().enumerate() {
-                if let Some(issue) =
-                    grep_schema_issue(&schema["items"], item, &format!("{path}.{index}"))
-                {
-                    return Some(issue);
-                }
+                grep_schema_issues(&schema["items"], item, &format!("{path}.{index}"), issues);
             }
         }
         "integer" => {
@@ -229,7 +228,6 @@ fn grep_schema_issue(schema: &Value, value: &mut Value, path: &str) -> Option<St
         }
         _ => {}
     }
-    None
 }
 
 fn add_auth_action(error: &mut Failure) {
@@ -335,6 +333,25 @@ pub async fn serve_stdio() -> Result<(), ()> {
 mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    #[test]
+    fn grep_schema_reports_every_issue_in_schema_order() {
+        let schema = githits_tools::grep_definition().input_schema;
+        for (mut arguments, expected) in [
+            (
+                json!({}),
+                "targets: Invalid input: expected array, received undefined, pattern: Invalid input: expected string, received undefined",
+            ),
+            (
+                json!({"targets": [5, {"target": 3}], "pattern": "a"}),
+                "targets.0: Invalid input: expected object, received number, targets.1.target: Invalid input: expected string, received number",
+            ),
+        ] {
+            let mut issues = Vec::new();
+            grep_schema_issues(&schema, &mut arguments, "", &mut issues);
+            assert_eq!(issues.join(", "), expected);
+        }
+    }
+
     #[tokio::test]
     async fn grep_mcp_rejects_an_over_cap_wait_before_authentication() {
         let response = call_grep(json!({
