@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   DEFAULT_WAIT_TIMEOUT_MS,
   MAX_DISCOVERY_WAIT_TIMEOUT_MS,
+  MAX_GREP_LIST_WAIT_TIMEOUT_MS,
 } from "../shared/code-navigation-defaults.js";
 import {
   mapListError,
@@ -106,10 +107,10 @@ const schema: ZodRawShape = {
     .number()
     .int()
     .min(0)
-    .max(300_000)
+    .max(MAX_GREP_LIST_WAIT_TIMEOUT_MS)
     .optional()
     .describe(
-      `Maximum wait for indexing in milliseconds (0-300000; default ${DEFAULT_WAIT_TIMEOUT_MS}).`,
+      `Maximum wait for indexing in milliseconds (0-${MAX_GREP_LIST_WAIT_TIMEOUT_MS}; default ${DEFAULT_WAIT_TIMEOUT_MS}).`,
     ),
   format: z
     .enum(["text", "json"])

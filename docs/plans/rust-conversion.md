@@ -40,7 +40,7 @@ Users see no change until cutover. No Rust artifact is released before then.
 | The public API accepts the same bearer tokens and forwards them to the same services the TypeScript CLI calls | Public API reference; not yet confirmed by a live call (see assumptions) |
 | Public `research` is one blocking request (210-second deadline) without progress. The TypeScript CLI shows live progress by sending progress-correlation headers to the backend `/ask` endpoint | Public API reference; `packages/core-internal/src/services/agentic-ask-service.ts`, `progress-request.ts` |
 | Public package info returns selectable data groups. It lacks fields the TypeScript `pkg info` shows, including license provenance (kind, scope, status), registry repository, security-assessment completeness and reasons, and native advisory history | `packages/core-internal/src/services/package-intelligence-service.ts` (package summary query) vs the public API package-info reference |
-| TypeScript `grep` accepts `wait_timeout_ms` up to 300000; public `grep` rejects values above 210000 | `packages/mcp/src/tools/grep.ts` (schema) vs the public API grep reference |
+| TypeScript and the public API cap `grep` `wait_timeout_ms` at 210000 | `packages/mcp/src/tools/grep.ts` (schema) vs the public API grep reference |
 | `npx githits@latest` is the documented run path in `init`, skills and the MCP registry entry | `src/commands/init/init.ts` (`AGENT_SAFE_CLI`), `server.json` `runtimeHint: "npx"` |
 | Required PR checks are the TypeScript CI jobs and Gitleaks; a PR run takes about 2 minutes | Repository "Required checks" ruleset; last five `pr.yml` runs |
 | Smoke suites take a launch target (`--cli-entry`, run under Node), have no case filter, and require the complete tool catalog. `cli-smoke.ts` already compares CLI `--json` with MCP `format: "json"` through `scripts/mcp-call.ts` | `scripts/smoke-launch-target.ts`, `scripts/cli-smoke.ts`, `scripts/mcp-smoke.ts`, `packages/mcp/src/smoke-test.ts` |
@@ -392,11 +392,8 @@ and embedding contract is in [Rust workspace](../implementation/rust-workspace.m
 flow covers the indexing-wait behaviour other discovery tools share, so it
 tests efficiency and the hardest output behaviour early.
 
-**Known gap before coding.** Calls with `wait_timeout_ms` between 210001 and
-300000 are valid today but rejected by the public API. Do not clamp silently.
-File it as a public API addition and record it in the field contract table.
-Parity is claimed only once the public API accepts the range, or the user
-accepts a lower advertised maximum.
+**Wait limit.** TypeScript and the public API accept `wait_timeout_ms` through
+210000. The Rust CLI and MCP must reject larger waits with a validation error.
 
 **Steps.**
 

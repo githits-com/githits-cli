@@ -13,6 +13,9 @@ export const MAX_WAIT_TIMEOUT_MS = 60_000;
 /** Discovery readiness ceiling below the standard 125-second Cloudflare origin limit. */
 export const MAX_DISCOVERY_WAIT_TIMEOUT_MS = 120_000;
 
+/** Maximum accepted preparation wait for unified grep and list. */
+export const MAX_GREP_LIST_WAIT_TIMEOUT_MS = 210_000;
+
 /** Default and maximum line spans enforced by the MCP `read` surface. */
 export const MCP_READ_DEFAULT_SPAN = 150;
 export const MCP_READ_MAX_SPAN = 300;

@@ -54,6 +54,14 @@ describe("unified grep request normalization", () => {
       0,
     );
   });
+  it("passes the maximum preparation wait and rejects a millisecond more", () => {
+    expect(
+      buildGrepParams({ ...input, waitTimeoutMs: 210_000 }).waitTimeoutMs,
+    ).toBe(210_000);
+    expect(() => buildGrepParams({ ...input, waitTimeoutMs: 210_001 })).toThrow(
+      "waitTimeoutMs must be a safe integer from 0 to 210000.",
+    );
+  });
   it("preserves ordered scopes, raw locators and selector bytes without expansion", () => {
     const targets = [
       {
@@ -166,7 +174,6 @@ describe("unified grep request normalization", () => {
       { contextLinesBefore: 0.5 },
       { maxMatches: 0 },
       { maxMatches: 1001 },
-      { waitTimeoutMs: 300001 },
       { waitTimeoutMs: NaN },
       {
         targets: [

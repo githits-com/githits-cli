@@ -3,7 +3,10 @@ import type {
   GrepParams,
   GrepPathSelector,
 } from "@githits/core-internal";
-import { DEFAULT_WAIT_TIMEOUT_MS } from "./code-navigation-defaults.js";
+import {
+  DEFAULT_WAIT_TIMEOUT_MS,
+  MAX_GREP_LIST_WAIT_TIMEOUT_MS,
+} from "./code-navigation-defaults.js";
 import { resolveGrepContext } from "./grep-context.js";
 import { InvalidArgumentError } from "./package-spec.js";
 
@@ -101,7 +104,7 @@ export function buildGrepParams(input: GrepRequestInput): GrepParams {
     input.waitTimeoutMs,
     "waitTimeoutMs",
     0,
-    300_000,
+    MAX_GREP_LIST_WAIT_TIMEOUT_MS,
   );
   const cursor = normalizeCursor(input.cursor);
 

@@ -60,7 +60,7 @@ lib/express.js` for an exact source file or `--path-prefix lib/` for a directory
 the client does not reinterpret path-looking operands as selectors.
 
 `--limit` caps the entire page (1–1,000, backend
-default 100), unlike grep/rg's per-file `-m`. `--wait` accepts 0–300,000 ms, default 30,000 on the first page.
+default 100), unlike grep/rg's per-file `-m`. `--wait` accepts 0–210,000 ms, default 30,000 on the first page.
 Explicit zero returns without preparation wait; cursor continuation never waits.
 Empty cursors start page one; nonblank cursors remain opaque and unchanged.
 

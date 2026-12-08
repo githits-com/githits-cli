@@ -278,17 +278,23 @@ describe("buildListParams", () => {
     expect(buildListParams(input({ limit: 500 })).limit).toBe(500);
     expect(buildListParams(input({ waitTimeoutMs: 0 })).waitTimeoutMs).toBe(0);
     expect(
-      buildListParams(input({ waitTimeoutMs: 300_000 })).waitTimeoutMs,
-    ).toBe(300_000);
+      buildListParams(input({ waitTimeoutMs: 210_000 })).waitTimeoutMs,
+    ).toBe(210_000);
 
     for (const limit of [0, 501, 1.5, Number.NaN]) {
       expectInvalid("limit", () => buildListParams(input({ limit })));
     }
-    for (const waitTimeoutMs of [-1, 300_001, 0.5, Number.NaN]) {
+    for (const waitTimeoutMs of [-1, 210_001, 0.5, Number.NaN]) {
       expectInvalid("waitTimeoutMs", () =>
         buildListParams(input({ waitTimeoutMs })),
       );
     }
+  });
+
+  it("names the wait limit in the validation error", () => {
+    expect(() => buildListParams(input({ waitTimeoutMs: 210_001 }))).toThrow(
+      "waitTimeoutMs must be an integer from 0 to 210000.",
+    );
   });
 
   it("rejects source filters for trimmed, case-sensitive site targets", () => {
