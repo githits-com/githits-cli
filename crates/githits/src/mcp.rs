@@ -1,5 +1,5 @@
-use crate::{Failure, execute, lookup_error_result};
-use githits_tools::{Format, PkgInfoInput, TextOptions, definitions};
+use crate::{Failure, execute};
+use githits_tools::{Format, PkgInfoInput, TextOptions, definitions, format_pkg_info_json};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
@@ -100,9 +100,7 @@ where
                 }
                 let output = match format {
                     Format::Text => error.text(80, None),
-                    Format::Json => {
-                        lookup_error_result(&error, &target).unwrap_or_else(|| error.json())
-                    }
+                    Format::Json => format_pkg_info_json(&target, Err(&error)).to_string(),
                 };
                 CallToolResult::error(vec![ContentBlock::text(output)])
             }
@@ -189,9 +187,10 @@ mod tests {
             }
             assert_eq!(input.target, "npm:express@4.21.2");
             Ok(match input.format {
-                Format::Json => crate::single_result(
-                    json!({"target": input.target, "info": {"version": "4.21.2"}}),
-                ),
+                Format::Json => json!({
+                    "results": [{"target": input.target, "info": {"version": "4.21.2"}}]
+                })
+                .to_string(),
                 Format::Text => "express @ 4.21.2\n".into(),
             })
         });

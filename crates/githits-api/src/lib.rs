@@ -69,6 +69,8 @@ pub enum ApiError {
     Timeout,
     #[error("The public API request failed.")]
     UpstreamFailure { retryable: bool },
+    #[error("The public API request failed.")]
+    TargetUpstreamFailure { retryable: bool },
     #[error("The public API returned an invalid response.")]
     MalformedResponse,
     #[error("The public API could not be reached.")]
@@ -114,6 +116,9 @@ impl ApiError {
             429 => Self::RateLimited {
                 retry_after_seconds,
             },
+            502 if problem.is_some_and(|problem| problem.code == "UPSTREAM_ERROR") => {
+                Self::TargetUpstreamFailure { retryable }
+            }
             504 => Self::Timeout,
             _ => Self::UpstreamFailure { retryable },
         }

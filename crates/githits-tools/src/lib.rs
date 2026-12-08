@@ -5,7 +5,7 @@ mod format;
 mod pkg_info;
 
 pub use error::ToolError;
-pub use format::{TextOptions, format_json, format_text};
+pub use format::{TextOptions, format_json, format_pkg_info_json, format_text};
 pub use githits_api::{
     ApiClient, ApiError, BearerToken, DataGroup, PackageApi, PackageInfo, PackageRequest,
     RequestDiagnostics, Url,

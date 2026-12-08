@@ -188,22 +188,50 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
 
 #[test]
 fn pkg_info_json_reports_a_lookup_failure_in_stdout_with_exit_status_one() {
-    let (url, server) = package_server("404 Not Found", r#"{"code":"PACKAGE_NOT_FOUND"}"#);
-    let output = Command::new(CLI)
-        .args(["pkg", "info", "npm:missing-fixture", "--json"])
-        .env("GITHITS_ENV", "prod")
-        .env("GITHITS_PUBLIC_API_URL", url)
-        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
-        .env_remove("GITHITS_DEBUG")
-        .output()
-        .unwrap();
-    server.join().unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stderr.is_empty());
-    let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(payload["results"].as_array().unwrap().len(), 1);
-    assert_eq!(payload["results"][0]["target"], "npm:missing-fixture");
-    assert_eq!(payload["results"][0]["code"], "NOT_FOUND");
+    for (status, body, code, target_error) in [
+        (
+            "404 Not Found",
+            r#"{"code":"PACKAGE_NOT_FOUND"}"#,
+            "NOT_FOUND",
+            true,
+        ),
+        (
+            "404 Not Found",
+            r#"{"code":"NO_CURRENT_RELEASE"}"#,
+            "BACKEND_ERROR",
+            true,
+        ),
+        (
+            "502 Bad Gateway",
+            r#"{"code":"UPSTREAM_ERROR"}"#,
+            "BACKEND_ERROR",
+            true,
+        ),
+        ("502 Bad Gateway", "", "BACKEND_ERROR", false),
+    ] {
+        let (url, server) = package_server(status, body);
+        let output = Command::new(CLI)
+            .args(["pkg", "info", "npm:missing-fixture", "--json"])
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .env_remove("GITHITS_DEBUG")
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        if target_error {
+            assert!(output.stderr.is_empty());
+            let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(payload["results"].as_array().unwrap().len(), 1);
+            assert_eq!(payload["results"][0]["target"], "npm:missing-fixture");
+            assert_eq!(payload["results"][0]["code"], code);
+        } else {
+            assert!(output.stdout.is_empty());
+            let payload: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(payload["code"], code);
+        }
+    }
 }
 
 #[test]

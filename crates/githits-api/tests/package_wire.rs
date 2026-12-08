@@ -106,6 +106,7 @@ async fn maps_public_problem_responses() {
         (422, ""),
         (429, r#"{"code":"RATE_LIMITED"}"#),
         (502, r#"{"code":"UPSTREAM_ERROR"}"#),
+        (502, ""),
         (500, ""),
         (200, r#"{"invalid":true}"#),
         (504, r#"{"code":"TIMEOUT"}"#),
@@ -162,6 +163,12 @@ async fn maps_public_problem_responses() {
             ApiError::UpstreamFailure { retryable } => {
                 assert!(matches!(status, 500 | 502));
                 assert_eq!(retryable, status == 502);
+                assert!(body.is_empty());
+            }
+            ApiError::TargetUpstreamFailure { retryable } => {
+                assert_eq!(status, 502);
+                assert!(retryable);
+                assert!(body.contains("UPSTREAM_ERROR"));
             }
             ApiError::MalformedResponse => assert_eq!(status, 200),
             ApiError::Timeout => assert_eq!(status, 504),

@@ -16,10 +16,11 @@ by `definitions()` in its own tool registry. Each entry supplies a name,
 description, JSON Schema and four tool annotations. The host can deserialize the
 arguments as `PkgInfoInput`, parse its target with `Target::parse()`, and route
 the request based on the canonical registry, package name and optional version.
-Run `Target::run()` with the host's `PackageApi` implementation, then use
-`format_json()` or `format_text()` on the successful result. These format the
-overview for one release. Text takes the host's width, color setting, clock,
-and optional unresolved-advisory action through `TextOptions`.
+Run `Target::run()` with the host's `PackageApi` implementation. Use
+`format_pkg_info_json()` for the JSON result contract, `format_json()` for
+just the successful overview, or `format_text()` for its text. Text takes
+the host's width, color setting, clock, and optional unresolved-advisory
+action through `TextOptions`.
 Invalid inputs and API failures return a `ToolError` with the shared error
 message, code, retryability and structured details. Its JSON and text
 formatters are shared across adapters. The binary supplies local credential

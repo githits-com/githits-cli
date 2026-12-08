@@ -1,6 +1,6 @@
 use githits_tools::{
     ApiError, DataGroup, Format, PackageApi, PackageInfo, PackageRequest, PkgInfoInput, Target,
-    TextOptions, ToolDefinition, definitions, format_json, format_text,
+    TextOptions, ToolDefinition, definitions, format_json, format_pkg_info_json, format_text,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -22,7 +22,7 @@ impl TestHost {
             .unwrap();
         match input.format {
             Format::Text => json!(format_text(&result, TextOptions::default())),
-            Format::Json => format_json(&result),
+            Format::Json => format_pkg_info_json(&input.target, Ok(&result)),
         }
     }
 }
@@ -100,12 +100,15 @@ async fn a_host_registers_runs_and_formats_a_tool_through_the_library() {
     assert!(definition.annotations.open_world);
     assert!(definition.annotations.idempotent);
     assert!(!definition.annotations.destructive);
-    let json = host
+    let response = host
         .call(
             "pkg_info",
             json!({"target":"npm:express@4.21.2","format":"json"}),
         )
         .await;
+    assert_eq!(response["results"].as_array().unwrap().len(), 1);
+    assert_eq!(response["results"][0]["target"], "npm:express@4.21.2");
+    let json = &response["results"][0]["info"];
     assert_eq!(json["registry"], "npm");
     assert!(json.to_string().starts_with(
         r#"{"registry":"npm","name":"express","requestedVersion":"4.21.2","version":"4.21.2","#
@@ -147,7 +150,7 @@ async fn missing_facets_render_as_absent_and_unavailable() {
     assert_eq!(
         host.call("pkg_info", json!({"target":"npm:tiny","format":"json"}))
             .await,
-        json!({"registry":"npm","name":"tiny","version":"1.0.0","latestVersion":"1.0.0"})
+        json!({"results":[{"target":"npm:tiny","info":{"registry":"npm","name":"tiny","version":"1.0.0","latestVersion":"1.0.0"}}]})
     );
 }
 

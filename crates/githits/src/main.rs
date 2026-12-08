@@ -6,9 +6,9 @@ use clap::error::{ContextKind, ErrorKind};
 use clap::{Parser, Subcommand};
 use githits_tools::{
     ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
-    format_json, format_text,
+    format_pkg_info_json, format_text,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use std::env;
 use std::io::{IsTerminal, Write, stdout};
 use std::process::ExitCode;
@@ -116,10 +116,11 @@ async fn main() -> ExitCode {
                         format!("Try: githits pkg info {operand}{verbose}{json}")
                     });
                     if json {
-                        if let Some(result) = lookup_error_result(&failure, &input.target) {
+                        let result = format_pkg_info_json(&input.target, Err(&failure));
+                        if failure.is_lookup_error() {
                             println!("{result}");
                         } else {
-                            eprintln!("{}", failure.json());
+                            eprintln!("{result}");
                         }
                     } else {
                         eprintln!("{}", error_text(&failure, width));
@@ -208,21 +209,7 @@ async fn execute(input: &PkgInfoInput, options: TextOptions) -> Result<String, F
     let report = target.run(&api, input.format, input.verbose).await?;
     Ok(match input.format {
         Format::Text => format_text(&report, options),
-        Format::Json => {
-            single_result(json!({"target": input.target, "info": format_json(&report)}))
-        }
-    })
-}
-
-fn single_result(item: Value) -> String {
-    json!({"results": [item]}).to_string()
-}
-
-fn lookup_error_result(error: &Failure, target: &str) -> Option<String> {
-    matches!(error.code, "NOT_FOUND" | "VERSION_NOT_FOUND").then(|| {
-        let mut item = json!(error);
-        item["target"] = json!(target);
-        single_result(item)
+        Format::Json => format_pkg_info_json(&input.target, Ok(&report)).to_string(),
     })
 }
 

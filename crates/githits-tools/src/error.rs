@@ -29,6 +29,17 @@ impl ToolError {
         serde_json::to_string(self).expect("serializable tool error")
     }
 
+    /// Does this failure belong to the requested package rather than to the whole call?
+    pub fn is_lookup_error(&self) -> bool {
+        matches!(self.code, "NOT_FOUND" | "VERSION_NOT_FOUND")
+            || self.details.as_ref().is_some_and(|details| {
+                matches!(
+                    details["graphqlCode"].as_str(),
+                    Some("NO_CURRENT_RELEASE" | "UPSTREAM_ERROR")
+                )
+            })
+    }
+
     /// Add a host-formatted retry command for the first available release.
     pub fn with_version_retry(mut self, action: impl FnOnce(&str) -> String) -> Self {
         let replacement = self
@@ -189,6 +200,10 @@ impl ToolError {
             ApiError::UpstreamFailure { retryable } => {
                 Self::new("BACKEND_ERROR", message, retryable)
             }
+            ApiError::TargetUpstreamFailure { retryable } => Self {
+                details: Some(json!({"graphqlCode":"UPSTREAM_ERROR"})),
+                ..Self::new("BACKEND_ERROR", message, retryable)
+            },
             ApiError::MalformedResponse => Self::new("PROTOCOL_ERROR", message, false),
         }
     }
