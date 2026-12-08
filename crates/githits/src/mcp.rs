@@ -136,7 +136,7 @@ fn invalid_arguments(arguments: &Value) -> String {
     }
     format!(
         "Input validation error: Invalid arguments for tool pkg_info: {}",
-        issues.join("; ")
+        issues.join(", ")
     )
 }
 
@@ -208,6 +208,9 @@ mod tests {
             json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{
                 "name":"pkg_info","arguments":{"target":"npm:missing-auth","format":"json"}
             }}),
+            json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{
+                "name":"pkg_info","arguments":{"target":5,"verbose":1,"format":null}
+            }}),
         ];
         for request in requests {
             write
@@ -251,6 +254,13 @@ mod tests {
                     assert_eq!(
                         error["details"]["action"],
                         "Run `githits login`, or set GITHITS_API_TOKEN, then retry this tool call."
+                    );
+                }
+                7 => {
+                    assert_eq!(result["isError"], true);
+                    assert_eq!(
+                        result["content"][0]["text"],
+                        "Input validation error: Invalid arguments for tool pkg_info: target: Invalid input: expected string, received number, verbose: Invalid input: expected boolean, received number, format: Invalid option: expected one of \"text\"|\"json\""
                     );
                 }
                 _ => unreachable!(),
