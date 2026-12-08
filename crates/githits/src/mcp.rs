@@ -2,8 +2,8 @@ use crate::{Failure, execute};
 use githits_tools::{Format, PkgInfoInput, TextOptions, definitions};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
-    ToolAnnotations,
+    Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    Tool, ToolAnnotations,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ServerHandler, ServiceExt};
@@ -19,7 +19,9 @@ where
     Output: Future<Output = Result<String, Failure>> + Send + 'static,
 {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
+            Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
+        )
     }
 
     async fn list_tools(
@@ -225,7 +227,11 @@ mod tests {
             assert_eq!(response["id"], request["id"]);
             let result = &response["result"];
             match request["id"].as_u64().unwrap() {
-                1 => assert!(result["capabilities"]["tools"].is_object()),
+                1 => {
+                    assert!(result["capabilities"]["tools"].is_object());
+                    assert_eq!(result["serverInfo"]["name"], "githits");
+                    assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
+                }
                 2 => {
                     assert_eq!(result["tools"].as_array().unwrap().len(), 1);
                     assert_eq!(result["tools"][0]["name"], "pkg_info");

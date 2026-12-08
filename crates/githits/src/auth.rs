@@ -137,22 +137,22 @@ fn config_dir() -> Option<PathBuf> {
 }
 
 fn read_stored_token(namespace: &str) -> Result<Option<StoredToken>, Failure> {
-    let mode = match env_value("GITHITS_AUTH_STORAGE") {
-        Some(mode) => mode,
-        None => {
-            let config = read_auth_config()?;
-            config
+    let (mode, source) = match env_value("GITHITS_AUTH_STORAGE") {
+        Some(mode) => (mode, "GITHITS_AUTH_STORAGE"),
+        None => (
+            read_auth_config()?
                 .auth
                 .and_then(|auth| auth.storage)
-                .unwrap_or_default()
-        }
+                .unwrap_or_default(),
+            "auth.storage in GitHits config.toml",
+        ),
     };
     match mode.trim().to_ascii_lowercase().as_str() {
         "keychain" | "" => read_keychain(namespace),
         "file" => Ok(read_file(namespace)),
-        _ => Err(configuration(
-            "Invalid auth storage mode. Use \"keychain\" or \"file\".",
-        )),
+        _ => Err(configuration(&format!(
+            "Invalid {source}. Use \"keychain\" or \"file\"."
+        ))),
     }
 }
 
@@ -180,11 +180,18 @@ fn read_auth_config() -> Result<Config, Failure> {
     for path in config_dir().into_iter().chain(mac_legacy_config_dir()) {
         match fs::read_to_string(path.join("config.toml")) {
             Ok(contents) => {
-                return toml::from_str(&contents)
-                    .map_err(|_| configuration("Invalid GitHits config.toml."));
+                return toml::from_str(&contents).map_err(|_| {
+                    configuration(
+                        "Could not parse GitHits config.toml. Set auth.storage to \"keychain\" or \"file\".",
+                    )
+                });
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(configuration("Could not read GitHits config.toml.")),
+            Err(_) => {
+                return Err(configuration(
+                    "Could not read GitHits config.toml. Check the file or set GITHITS_AUTH_STORAGE to \"keychain\" or \"file\".",
+                ));
+            }
         }
     }
     Ok(Config::default())

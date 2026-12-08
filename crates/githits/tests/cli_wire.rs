@@ -57,6 +57,55 @@ fn malformed_package_info_commands_keep_the_json_error_contract() {
 }
 
 #[test]
+fn auth_storage_errors_identify_the_source_without_echoing_its_contents() {
+    let config_root =
+        std::env::temp_dir().join(format!("githits-cli-{}-auth-config", std::process::id()));
+    let config_dir = config_root.join("githits");
+    std::fs::create_dir(&config_root).unwrap();
+    std::fs::create_dir(&config_dir).unwrap();
+    let config_file = config_dir.join("config.toml");
+    let invalid = "invalid-storage-fixture";
+    let cases = [
+        (Some(invalid), "", "GITHITS_AUTH_STORAGE"),
+        (
+            None,
+            "[auth]\nstorage = \"invalid-storage-fixture\"",
+            "auth.storage in GitHits config.toml",
+        ),
+        (
+            None,
+            "[auth]\nstorage = invalid-storage-fixture",
+            "Could not parse GitHits config.toml",
+        ),
+    ];
+    let outputs = cases.map(|(mode, raw_toml, source)| {
+        std::fs::write(&config_file, raw_toml).unwrap();
+        let output = Command::new(CLI)
+            .args(["pkg", "info", "npm:express", "--json"])
+            .env("GITHITS_ENV", "prod")
+            .env_remove("GITHITS_PUBLIC_API_URL")
+            .env_remove("GITHITS_API_TOKEN")
+            .env("GITHITS_AUTH_STORAGE", mode.unwrap_or_default())
+            .env("XDG_CONFIG_HOME", &config_root)
+            .env("APPDATA", &config_root)
+            .output()
+            .unwrap();
+        (output, source)
+    });
+    std::fs::remove_dir_all(config_root).unwrap();
+    for (output, source) in outputs {
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains(source));
+        assert!(message.contains("\"keychain\" or \"file\""));
+        assert!(!message.contains(invalid));
+    }
+}
+
+#[test]
 fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
