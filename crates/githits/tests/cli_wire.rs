@@ -126,8 +126,10 @@ fn auth_storage_errors_identify_the_source_and_invalid_setting() {
     }
 }
 
-#[test]
-fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
+fn package_server(
+    status: &'static str,
+    body: &'static str,
+) -> (String, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
@@ -144,11 +146,17 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
         }
         write!(
             client,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{EXPRESS}",
-            EXPRESS.len()
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
         ).unwrap();
         String::from_utf8(request).unwrap()
     });
+    (url, server)
+}
+
+#[test]
+fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
+    let (url, server) = package_server("200 OK", EXPRESS);
     let output = Command::new(CLI)
         .args(["pkg", "info", "npm:express@4.21.2", "--json"])
         .env("GITHITS_ENV", "dev")
@@ -159,7 +167,9 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
         .unwrap();
     assert!(output.status.success());
     let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(payload["version"], "4.21.2");
+    assert_eq!(payload["results"].as_array().unwrap().len(), 1);
+    assert_eq!(payload["results"][0]["target"], "npm:express@4.21.2");
+    assert_eq!(payload["results"][0]["info"]["version"], "4.21.2");
     let diagnostics: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(diagnostics["method"], "GET");
     assert_eq!(diagnostics["path"], "/v1/packages/npm/express");
@@ -174,6 +184,26 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     assert!(request.starts_with("GET /v1/packages/npm/express?"));
     assert!(request.contains("version=4.21.2"));
     assert!(request.contains("selected_version.changelog.body"));
+}
+
+#[test]
+fn pkg_info_json_reports_a_lookup_failure_in_stdout_with_exit_status_one() {
+    let (url, server) = package_server("404 Not Found", r#"{"code":"PACKAGE_NOT_FOUND"}"#);
+    let output = Command::new(CLI)
+        .args(["pkg", "info", "npm:missing-fixture", "--json"])
+        .env("GITHITS_ENV", "prod")
+        .env("GITHITS_PUBLIC_API_URL", url)
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .env_remove("GITHITS_DEBUG")
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+    let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["results"].as_array().unwrap().len(), 1);
+    assert_eq!(payload["results"][0]["target"], "npm:missing-fixture");
+    assert_eq!(payload["results"][0]["code"], "NOT_FOUND");
 }
 
 #[test]

@@ -1135,6 +1135,7 @@ const PUBLIC_API_PKG_INFO_GAPS = [
   "vulnerabilities.recent",
   "vulnerabilities.assessmentComplete",
   "vulnerabilities.assessmentReasons",
+  "vulnerabilities.coverageGaps",
 ] as const;
 
 const REFRESHING_PKG_INFO_FIELDS = [
@@ -1156,7 +1157,7 @@ export function normalizePkgInfoComparisonJson(value: unknown): unknown {
       const parts = path.split(".");
       const key = parts.pop() ?? "";
       let owner: unknown = result;
-      for (const part of parts) {
+      for (const part of ["results", "0", "info", ...parts]) {
         owner =
           owner && typeof owner === "object"
             ? (owner as Record<string, unknown>)[part]

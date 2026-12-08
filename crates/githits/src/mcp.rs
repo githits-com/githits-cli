@@ -1,4 +1,4 @@
-use crate::{Failure, execute};
+use crate::{Failure, execute, lookup_error_result};
 use githits_tools::{Format, PkgInfoInput, TextOptions, definitions};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -69,6 +69,7 @@ where
             );
         };
         let format = input.format;
+        let target = input.target.clone();
         let result = match (self.0)(input).await {
             Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
             Err(error) => {
@@ -99,7 +100,9 @@ where
                 }
                 let output = match format {
                     Format::Text => error.text(80, None),
-                    Format::Json => error.json(),
+                    Format::Json => {
+                        lookup_error_result(&error, &target).unwrap_or_else(|| error.json())
+                    }
                 };
                 CallToolResult::error(vec![ContentBlock::text(output)])
             }
@@ -143,10 +146,18 @@ fn invalid_arguments(arguments: &Value) -> String {
 }
 
 pub async fn serve_stdio() -> Result<(), ()> {
-    let server =
-        McpServer(
-            |input: PkgInfoInput| async move { execute(&input, TextOptions::default()).await },
-        );
+    let server = McpServer(|input: PkgInfoInput| async move {
+        let options = TextOptions {
+            unresolved_advisory_action: Some(|target| {
+                format!(
+                    "pkg_vulns target={} advisory_scope=\"unknown\"",
+                    json!(target)
+                )
+            }),
+            ..TextOptions::default()
+        };
+        execute(&input, options).await
+    });
     server
         .serve(rmcp::transport::stdio())
         .await
@@ -173,11 +184,14 @@ mod tests {
                     "local",
                 ));
             }
+            if input.target == "npm:missing-fixture" {
+                return Err(Failure::new("NOT_FOUND", "Package not found.", false));
+            }
             assert_eq!(input.target, "npm:express@4.21.2");
             Ok(match input.format {
-                Format::Json => {
-                    json!({"registry":"npm","name":"express","version":"4.21.2"}).to_string()
-                }
+                Format::Json => crate::single_result(
+                    json!({"target": input.target, "info": {"version": "4.21.2"}}),
+                ),
                 Format::Text => "express @ 4.21.2\n".into(),
             })
         });
@@ -213,6 +227,9 @@ mod tests {
             json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{
                 "name":"pkg_info","arguments":{"target":5,"verbose":1,"format":null}
             }}),
+            json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{
+                "name":"pkg_info","arguments":{"target":"npm:missing-fixture","format":"json"}
+            }}),
         ];
         for request in requests {
             write
@@ -241,7 +258,12 @@ mod tests {
                     let output: Value =
                         serde_json::from_str(result["content"][0]["text"].as_str().unwrap())
                             .unwrap();
-                    assert_eq!(output["version"], "4.21.2");
+                    assert_eq!(
+                        output,
+                        json!({
+                            "results":[{"target":"npm:express@4.21.2","info":{"version":"4.21.2"}}]
+                        })
+                    );
                 }
                 4 => assert_eq!(result["content"][0]["text"], "express @ 4.21.2"),
                 5 => {
@@ -268,6 +290,14 @@ mod tests {
                         result["content"][0]["text"],
                         "Input validation error: Invalid arguments for tool pkg_info: target: Invalid input: expected string, received number, verbose: Invalid input: expected boolean, received number, format: Invalid option: expected one of \"text\"|\"json\""
                     );
+                }
+                8 => {
+                    assert_eq!(result["isError"], true);
+                    let output: Value =
+                        serde_json::from_str(result["content"][0]["text"].as_str().unwrap())
+                            .unwrap();
+                    assert_eq!(output["results"][0]["target"], "npm:missing-fixture");
+                    assert_eq!(output["results"][0]["code"], "NOT_FOUND");
                 }
                 _ => unreachable!(),
             }

@@ -66,7 +66,7 @@ pub fn definitions() -> [ToolDefinition; 1] {
                     "type": "string",
                     "enum": ["text", "json"],
                     "default": "text",
-                    "description": "Omit for text. Use json when code consumes raw fields. JSON distinguishes requestedVersion, resolved version, and registry latest. It includes license provenance, advisoryHistory, versionCount, downloads.refreshedAt, changelog summaries, and compact lifecycle warnings. Add verbose=true for full lifecycle explanations and source evidence."
+                    "description": "Omit for text. JSON returns one results entry with the target and its info or lookup error. Info distinguishes requestedVersion, resolved version, and registry latest. It includes license provenance, advisoryHistory, versionCount, downloads.refreshedAt, changelog summaries, and compact lifecycle warnings. Add verbose=true for full lifecycle explanations and source evidence."
                 }
             }
         }),

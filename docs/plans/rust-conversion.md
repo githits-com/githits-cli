@@ -376,7 +376,7 @@ and embedding contract is in [Rust workspace](../implementation/rust-workspace.m
   (proves the library); 1b, the binary (CLI, MCP, credential lookup),
   TypeScript diagnostics, smoke subset, comparison and measurements. If 1a
   alone exceeds the budget, port the formatter's verbose sections in 1b. The
-  phase outcome is met when both have merged.
+  phase outcome is met after the workspace, single-target binary, and a follow-up that ports the TypeScript multi-target CLI and MCP descriptor have merged.
 
 ## Phase 2: Spike part 2, `grep` and go/no-go
 

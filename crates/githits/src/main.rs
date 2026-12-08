@@ -8,7 +8,7 @@ use githits_tools::{
     ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
     format_json, format_text,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::env;
 use std::io::{IsTerminal, Write, stdout};
 use std::process::ExitCode;
@@ -79,6 +79,12 @@ async fn main() -> ExitCode {
                 width: terminal_size::terminal_size_of(stdout())
                     .map_or(80, |(terminal_size::Width(width), _)| width.into()),
                 color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+                unresolved_advisory_action: Some(|target| {
+                    format!(
+                        "githits pkg vulns '{}' --scope unknown",
+                        target.replace('\'', "'\"'\"'")
+                    )
+                }),
                 ..TextOptions::default()
             };
             let width = options.width;
@@ -109,12 +115,15 @@ async fn main() -> ExitCode {
                         let json = if json { " --json" } else { "" };
                         format!("Try: githits pkg info {operand}{verbose}{json}")
                     });
-                    let output = if json {
-                        failure.json()
+                    if json {
+                        if let Some(result) = lookup_error_result(&failure, &input.target) {
+                            println!("{result}");
+                        } else {
+                            eprintln!("{}", failure.json());
+                        }
                     } else {
-                        error_text(&failure, width)
-                    };
-                    eprintln!("{output}");
+                        eprintln!("{}", error_text(&failure, width));
+                    }
                     ExitCode::FAILURE
                 }
             }
@@ -199,7 +208,21 @@ async fn execute(input: &PkgInfoInput, options: TextOptions) -> Result<String, F
     let report = target.run(&api, input.format, input.verbose).await?;
     Ok(match input.format {
         Format::Text => format_text(&report, options),
-        Format::Json => format_json(&report).to_string(),
+        Format::Json => {
+            single_result(json!({"target": input.target, "info": format_json(&report)}))
+        }
+    })
+}
+
+fn single_result(item: Value) -> String {
+    json!({"results": [item]}).to_string()
+}
+
+fn lookup_error_result(error: &Failure, target: &str) -> Option<String> {
+    matches!(error.code, "NOT_FOUND" | "VERSION_NOT_FOUND").then(|| {
+        let mut item = json!(error);
+        item["target"] = json!(target);
+        single_result(item)
     })
 }
 

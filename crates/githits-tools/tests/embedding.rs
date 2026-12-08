@@ -152,6 +152,34 @@ async fn missing_facets_render_as_absent_and_unavailable() {
 }
 
 #[tokio::test]
+async fn unresolved_advisories_include_the_host_action_for_the_resolved_release() {
+    let mut fixture: Value = serde_json::from_str(EXPRESS).unwrap();
+    fixture["security"]["unknown_vulnerability_count"] = json!(1);
+    let fixture = fixture.to_string();
+    let target = Target::parse("npm:express@4.21").unwrap();
+    let result = target
+        .run(
+            &TestApi {
+                groups: COMPACT,
+                fixture: &fixture,
+            },
+            Format::Text,
+            false,
+        )
+        .await
+        .unwrap();
+    let text = format_text(
+        &result,
+        TextOptions {
+            unresolved_advisory_action: Some(|target| format!("fixture action {target}")),
+            ..TextOptions::default()
+        },
+    );
+    assert!(text.contains("Registry latest"));
+    assert!(text.contains("Inspect unresolved advisories: fixture action npm:express@4.21.2"));
+}
+
+#[tokio::test]
 async fn compact_and_verbose_share_lifecycle_projection_and_use_distinct_groups() {
     let target = Target::parse("npm:core-js@2.6.12").unwrap();
     let compact = target

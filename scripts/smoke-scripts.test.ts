@@ -28,20 +28,35 @@ import { toStdioLaunch } from "./smoke-launch-target.ts";
 it("normalizes explicit package info gaps and refreshing fields while preserving source dates", () => {
   expect(
     normalizePkgInfoComparisonJson({
-      licenseInfo: { releaseValue: "MIT" },
-      publishedAt: "2024-12-05",
-      downloads: { lastMonth: 123, refreshedAt: "2026-12-08" },
-      github: { stars: 45, lastPushedAt: "2026-12-07" },
-      vulnerabilities: {
-        assessmentComplete: true,
-        assessmentStatus: "NON_AFFECTING",
-      },
+      results: [
+        {
+          target: "npm:express",
+          info: {
+            licenseInfo: { releaseValue: "MIT" },
+            publishedAt: "2024-12-05",
+            downloads: { lastMonth: 123, refreshedAt: "2026-12-08" },
+            github: { stars: 45, lastPushedAt: "2026-12-07" },
+            vulnerabilities: {
+              assessmentComplete: true,
+              coverageGaps: [{ message: "Synthetic coverage gap" }],
+              assessmentStatus: "NON_AFFECTING",
+            },
+          },
+        },
+      ],
     }),
   ).toEqual({
-    publishedAt: "2024-12-05",
-    downloads: { lastMonth: "number", refreshedAt: "string" },
-    github: { stars: "number", lastPushedAt: "2026-12-07" },
-    vulnerabilities: { assessmentStatus: "NON_AFFECTING" },
+    results: [
+      {
+        target: "npm:express",
+        info: {
+          publishedAt: "2024-12-05",
+          downloads: { lastMonth: "number", refreshedAt: "string" },
+          github: { stars: "number", lastPushedAt: "2026-12-07" },
+          vulnerabilities: { assessmentStatus: "NON_AFFECTING" },
+        },
+      },
+    ],
   });
   expect(parseCliSmokeArgs(["--case", "pkg_info"]).caseName).toBe("pkg_info");
   expect(parseMcpSmokeArgs(["--case", "pkg_info"]).caseName).toBe("pkg_info");
