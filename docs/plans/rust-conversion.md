@@ -167,8 +167,8 @@ CI:
   namespaces, so existing logins carry over without migration. The libraries
   never read credentials themselves; hosts supply them.
 - **Performance.** Each ported tool records end-to-end latency, request
-  duration and response bytes against the TypeScript baseline (method in spike
-  part 1). Public API data-group selection replaces the TypeScript `@include`
+  duration and response bytes against the TypeScript baseline using the
+  [spike measurement method](#phase-2-spike-part-2-grep-and-gono-go). Public API data-group selection replaces the TypeScript `@include`
   field controls, and tests assert which groups each output mode requests.
 - **Compatibility.** Same commands, flags, environment variables
   (`GITHITS_ENV`, URL overrides, `GITHITS_API_TOKEN`, `GITHITS_DEBUG`), config
@@ -257,8 +257,9 @@ error. Target resolutions, path warnings and indexing estimates remain
 
 **Steps.**
 
-1. **Field contract table** for grep, as in phase 1. Include package targets
-   that expand into repository and documentation-site evidence.
+1. **Field contract table.** Map each field consumed by CLI and MCP text and
+   JSON to its public API source or a gap. Include package targets that expand
+   into repository and documentation-site evidence. Put the table on the PR.
 2. **Increment 2a: client and models.**
    - The grep operation in `githits-api`.
    - Response models for repository and site hits, preparation and
