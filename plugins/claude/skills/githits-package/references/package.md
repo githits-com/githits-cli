@@ -9,17 +9,25 @@ when using this reference.
 
 ## Package Info
 
-`githits pkg info <registry:name>[@<version>]` reports the default, exact, or
-prefix-selected release. Repeat `--package` for up to 30 targets on CLI
-versions with batch support. In those versions, `--json` returns `results`
-even for a single target. Read `results[i].info` for a resolved release or the
-entry's error fields for a failed lookup. Each `info` separates the selected
-`version` and `publishedAt` from the observed `latestVersion` and
-`latestVersionPublishedAt`. Text shows the observed registry latest for batch
-entries and explains a skipped latest release. Use `--verbose` for expanded
-repository, history, lifecycle and changelog fields. For unresolved advisories,
-follow the suggested exact-release `pkg vulns --scope unknown` call. Use
-`--json` only for code consuming raw fields or required fields absent from text.
+`githits pkg info <registry:name[@version]>` accepts the default release, an
+exact release such as `npm:express@4.21.2`, or a numeric prefix such as
+`npm:express@4`. On CLI versions with batch support, repeat `--package` for up
+to 30 targets. In those versions, JSON returns `results` even for one target.
+Each successful `results[i].info` distinguishes the explicit `requestedVersion`,
+the selected `version` and `publishedAt`, and the observed registry latest
+(`latestVersion`, `latestVersionPublishedAt`, `registryLatestDifference`).
+Batch text shows the observed registry latest for each resolved entry when
+available. A successful overview requires a concrete release. If a selector
+is missing from the registry, preserve `VERSION_NOT_FOUND` and its suggestions
+from the result entry.
+
+The overview combines selected-release evidence with package description,
+current repository popularity and downloads. Use `--verbose` for GitHub
+language/topics/last-pushed, package-wide advisory history, published-version
+count, download freshness, and changelog notes. An explicit selector shows
+the selected release's notes. The default release shows a window through
+that release. Use `--json` only for code consuming raw fields or required
+fields absent from text.
 
 Selected-release security includes repository findings attributed to the package.
 Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated
@@ -27,7 +35,8 @@ Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated
 is available. If the selected-release assessment is unavailable, the overview
 can still show package metadata and native history. Recoverable security rate
 limits appear as `securityError` in JSON. Preserve that uncertainty and use
-`pkg vulns` when you need advisory-level evidence.
+`pkg vulns` when you need advisory-level evidence. For unresolved findings,
+follow the suggested exact-release `pkg vulns --scope unknown` call.
 
 Default output includes lifecycle warnings for the selected release and applicable
 package-wide findings. Use `--verbose` for the full publisher explanation and
@@ -73,6 +82,10 @@ Flags: `--severity low|medium|high|critical`, `--scope affected|non_affecting|un
 Direct-only is the default. `--transitive` adds vulnerability evidence for versions in the resolved dependency graph, at additional graph-analysis cost; it does not inspect a local application lockfile. `--severity` and `--scope` apply to root and dependency rows. `--include-withdrawn` affects direct rows only; transitive withdrawn advisories remain excluded. Use `--scope all` for affected, historical and unknown advisories, `--scope non_affecting` for historical rows, or `--scope unknown` for advisories that could not be evaluated, with readable reasons. Reports show unknown counts; treat an unknown assessment as unresolved, not as affected or safe, and verify it before concluding.
 
 CLI text shows every selected direct and transitive advisory row. `--verbose` adds aliases, dates, malicious-advisory markers, and complete range/fix evidence; `--json` retains structured advisory-wide affected ranges and fixed versions. Compact MCP text remains capped; use `verbose:true` for all selected rows.
+
+When available, text links displayed findings to original advisory
+publications and lists each URL once. JSON retains the source associations
+under `advisoryPublications` on each row.
 
 Repository findings attributed to the package join its advisory list and counts.
 Use `--verbose` or `--json` for per-finding provenance. Related matches have
@@ -143,6 +156,9 @@ Generated statements are not publisher-written notes. They follow original notes
 Batch form: `githits pkg upgrade-review --package <registry:name@current>..<target> --package <registry:name@current>..<target>`.
 
 Evidence includes current and target direct vulnerabilities, changelog range evidence, target deprecation metadata, peer dependency changes, dependency changes, and transitive security by default. Dependency-issue diffs are opt-in with `--dependency-issues`.
+
+Detailed reviews link displayed findings to original advisory publications
+when available. JSON retains `advisoryPublications` on the finding rows.
 
 Available migration-guide links appear in detailed reports and compact batch
 rows. JSON preserves their URLs and labels in `migrationGuides`. Guide contents

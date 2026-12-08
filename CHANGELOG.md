@@ -5,6 +5,30 @@ changes use independent files under [`changes/`](changes/README.md) and are
 consolidated here only during release preparation. Dated, versioned sections
 are historical records and change only to correct blatant factual errors.
 
+## [githits 0.43.0] - 2026-12-07
+
+### Added
+
+- **Version-aware package overview** - `githits pkg info` accepts an exact release or numeric prefix. It reports selected-release facts, the observed registry latest, and package-wide advisory history separately. Custom backends must provide the version-aware `packageInfo` schema.
+- **Skills over MCP** - Compatible local MCP clients can discover and load the bundled `githits-mcp` skill over MCP protocol `2026-07-28`.
+
+### Fixed
+
+- **Advisory publication links** - `pkg vulns` and `pkg upgrade-review` link displayed direct and transitive findings to their original publications when available. Text lists each URL once, and JSON retains source attribution per finding. Custom backends must support the `advisoryPublications` projection.
+
+## [@githits/mcp 0.43.0] - 2026-12-07
+
+Hosted MCP users receive these changes after the hosted service adopts and deploys this version. Hosted skill discovery also requires the service to register the catalog.
+
+### Added
+
+- **Version-aware package overview** - `pkg_info` accepts an exact release or numeric prefix in `target`. It reports selected-release facts, the observed registry latest, and package-wide advisory history separately. Custom backends must provide the version-aware `packageInfo` schema.
+- **MCP skill catalog** - Embedders can use `loadGitHitsSkill()` to register the bundled GitHits guide for discovery by compatible clients over MCP protocol `2026-07-28`.
+
+### Fixed
+
+- **Advisory publication links** - `pkg_vulns` and `pkg_upgrade_review` link displayed direct and transitive findings to their original publications when available. Text lists each URL once, and JSON retains source attribution per finding. Custom backends must support the `advisoryPublications` projection.
+
 ## [githits 0.42.0] - 2026-12-03
 
 ### Added

@@ -15,7 +15,7 @@ Use this skill for CLI work. With an available hosted GitHits connector, use `gi
 
 | Need | Command |
 | --- | --- |
-| Metadata, registry source, default release, or maintenance | `githits pkg info <registry:name>` |
+| Metadata, registry source, selected release, or maintenance | `githits pkg info <registry:name[@version]>` |
 | Advisory ID and affected packages | `githits vulns <ids...>` (CLI-only) |
 | Installed-version advisory status | `githits pkg vulns <registry:name@version>` |
 | Full current advisory reports for a package | `githits pkg vulns <registry:name@version> --details` |
@@ -45,7 +45,7 @@ Keep default text; use `--json` only when code consumes raw fields or text lacks
 
 Package reads accept exact published versions or numeric prefixes: `npm:express@5` selects newest eligible stable 5.x.y; `crates:tokio@1.43` selects 1.43.x. Use component matching in every ecosystem; do not pass ranges (`^`, `~`, comparisons, unions, intervals). Use `from..to` for release comparisons.
 
-`pkg info` accepts default, exact, and numeric prefix selectors. With batch support, repeat `--package` for up to 30 targets. In those CLI versions, JSON returns `results` even for one target. Read `results[i].info` for the selected release or its sibling error fields for a failed lookup. Keep the resolved `version` and `publishedAt` separate from the observed `latestVersion` and `latestVersionPublishedAt`. For unresolved advisory findings, follow the exact-release `pkg vulns --scope unknown` call. Retrieval time does not prove registry freshness.
+`pkg info` defaults to the backend-selected release. With an exact version or numeric prefix, use the resolved release when citing version-specific facts. With batch support, repeat `--package` for up to 30 targets. In those CLI versions, JSON returns `results` even for one target. Read `results[i].info` for the release or the entry's error fields for a failed lookup. The overview distinguishes `requestedVersion`, selected `version` and `publishedAt`, and observed `latestVersion`, `latestVersionPublishedAt`, and `registryLatestDifference`. Repository popularity and downloads are current package observations. Keep selected-release affectedness separate from package-wide advisory history. To investigate unresolved findings, use the suggested exact-release `pkg vulns --scope unknown` call.
 
 Preserve inspected versions, unknown advisory assessments, withdrawn status, and coverage limits. Unknown does not mean unaffected. No matching advisory does not establish safety; resolver CLEAR is not a vulnerability assessment. Page counts are not necessarily inventory totals. Preserve served provenance and diff scope; never guess tags or infer package-wide absence from capped or sibling-only changes.
 
