@@ -1,0 +1,80 @@
+{
+  "package": {
+    "registry": "npm",
+    "name": "core-js",
+    "latest_version": "3.51.0",
+    "description": "Standard library",
+    "homepage": "https://core-js.io",
+    "repository_url": "https://github.com/zloirock/core-js",
+    "version_count": 290,
+    "latest_version_published_at": "2026-10-19T11:00:41.243Z"
+  },
+  "selected_version": {
+    "requested_version": "2.6.12",
+    "resolved_version": "2.6.12",
+    "is_latest": false,
+    "published_at": "2020-11-25T18:08:47Z",
+    "license": "MIT",
+    "deprecated": true,
+    "deprecation_reason": "core-js@<3.23.3 is no longer maintained and not recommended for usage due to the number of issues. Because of the V8 engine whims, feature detection in old core-js versions could cause a slowdown up to 100x even if nothing is polyfilled. Some versions have web compatibility issues. Please, upgrade your dependencies to the actual version of core-js.",
+    "changelog": {
+      "detail_source": "changelog_file",
+      "has_changelog": true,
+      "entry": {
+        "version": "2.6.12",
+        "normalized_version": "2.6.12",
+        "published_at": "2020-11-25T18:08:47Z",
+        "html_url": "https://github.com/zloirock/core-js/blob/ffb783b746849c2b14258e6bef6106f1dcab2a66/CHANGELOG.md#L2-L6",
+        "body": "- Added code points / code units explicit feature detection in `String#at` for preventing breakage code which use obsolete `String#at` proposal polyfill\n- Added `OPEN_SOURCE_CONTRIBUTOR` detection in `postinstall`\n- Added Drone CI detection in `postinstall`"
+      }
+    },
+    "lifecycle": {
+      "findings": [
+        {
+          "registry": "npm",
+          "name": "core-js",
+          "version": "2.6.12",
+          "category": "deprecation",
+          "kind": "deprecated",
+          "scope": "release",
+          "source": "npm.deprecated",
+          "source_version": "2.6.12",
+          "observed_at": "2026-12-08T09:47:14Z",
+          "reason": "core-js@<3.23.3 is no longer maintained and not recommended for usage due to the number of issues. Because of the V8 engine whims, feature detection in old core-js versions could cause a slowdown up to 100x even if nothing is polyfilled. Some versions have web compatibility issues. Please, upgrade your dependencies to the actual version of core-js.",
+          "reason_codes": [],
+          "replacement": null
+        }
+      ],
+      "checks": {
+        "deprecation": {
+          "status": "checked",
+          "reason": null
+        },
+        "withdrawal": {
+          "status": "not_collected",
+          "reason": null
+        },
+        "registry_archival": {
+          "status": "not_collected",
+          "reason": null
+        },
+        "repository_archival": {
+          "status": "not_collected",
+          "reason": null
+        }
+      },
+      "retained_warnings": [],
+      "content_safety": {
+        "filtered": false,
+        "modifications": []
+      }
+    }
+  },
+  "security": {
+    "selected_version_affected": false,
+    "assessment_status": "non_affecting",
+    "unknown_vulnerability_count": 0,
+    "affected_vulnerability_count": 0,
+    "package_vulnerability_count": 0
+  }
+}

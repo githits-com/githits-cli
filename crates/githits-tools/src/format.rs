@@ -1,0 +1,241 @@
+mod text;
+
+pub use text::{TextOptions, format_text};
+pub(crate) use text::{sanitize, wrap};
+
+use crate::PackageResult;
+use githits_api::{Changelog, LifecycleFinding, LifecycleWarning};
+use serde_json::{Value, json};
+use std::borrow::Cow;
+use time::format_description::well_known::Rfc3339;
+use time::macros::format_description;
+use time::{Date, OffsetDateTime, UtcOffset};
+
+/// Project the public API report onto the existing CLI and MCP JSON shape.
+pub fn format_json(result: &PackageResult) -> Value {
+    let report = &result.report;
+    let package = &report.package;
+    let release = &report.selected_version;
+    let explicit = release.requested_version.is_some();
+    let vulnerabilities = report.security.as_ref().map(|security| {
+        let affects_key = if explicit {
+            "affectsSelectedVersion"
+        } else {
+            "affectsLatest"
+        };
+        json!({
+            "total": security.affected_vulnerability_count,
+            (affects_key): security.selected_version_affected,
+            "assessmentStatus": security.assessment_status.to_ascii_uppercase(),
+            "unknownVulnerabilityCount": security.unknown_vulnerability_count,
+        })
+    });
+    let advisory_history = report
+        .security
+        .as_ref()
+        .and_then(|security| security.package_vulnerability_count)
+        .map(|total| json!({"total": total}));
+    let downloads = package.downloads.as_ref().and_then(|data| {
+        nonempty_object(json!({
+            "lastMonth": data.last_month,
+            "total": data.total,
+            "refreshedAt": date(data.refreshed_at.as_deref()),
+        }))
+    });
+    let github = package.github_repository.as_ref().and_then(|data| {
+        nonempty_object(json!({
+            "stars": data.stars,
+            "forks": data.forks,
+            "openIssues": data.open_issues,
+            "archived": data.archived,
+            "language": data.language.as_deref().filter(|value| !value.is_empty()),
+            "topics": data.topics.as_ref().filter(|topics| !topics.is_empty()),
+            "lastPushedAt": date(data.pushed_at.as_deref()),
+        }))
+    });
+    let changelog = release
+        .changelog
+        .as_ref()
+        .filter(|_| explicit)
+        .map(|notes| {
+            json!({
+                "hasChangelog": notes.has_changelog,
+                "entry": changelog_entry(notes, &release.resolved_version)
+            })
+        });
+    let lifecycle = release
+        .lifecycle
+        .as_ref()
+        .filter(|data| !data.findings.is_empty() || !data.retained_warnings.is_empty())
+        .map(|data| {
+            let findings = data
+                .findings
+                .iter()
+                .map(|finding| finding_json(finding, result.verbose))
+                .collect::<Vec<_>>();
+            let warnings = data
+                .retained_warnings
+                .iter()
+                .map(|warning| warning_json(warning, result.verbose))
+                .collect::<Vec<_>>();
+            without_nulls(json!({
+                "findings": (!findings.is_empty()).then_some(findings),
+                "retainedWarnings": (!warnings.is_empty()).then_some(warnings),
+                "contentSafety": data.content_safety.filtered.then(|| json!({"filtered": true})),
+            }))
+        });
+
+    without_nulls(json!({
+        "registry": package.registry,
+        "name": package.name,
+        "requestedVersion": release.requested_version,
+        "version": release.resolved_version,
+        "latestVersion": package.latest_version,
+        "latestVersionPublishedAt": date(package.latest_version_published_at.as_deref()),
+        "versionCount": package.version_count,
+        "description": package.description,
+        "license": release.license,
+        "homepage": package.homepage,
+        "repository": package.repository_url,
+        "publishedAt": date(release.published_at.as_deref()),
+        "downloads": downloads,
+        "github": github,
+        "advisoryHistory": advisory_history,
+        "vulnerabilities": vulnerabilities,
+        "lifecycle": lifecycle,
+        "selectedChangelog": changelog,
+    }))
+}
+
+fn finding_json(finding: &LifecycleFinding, verbose: bool) -> Value {
+    let (reason, truncated) = publisher_reason(finding.reason.as_deref(), verbose);
+    let replacement = publisher_replacement(reason.as_deref(), finding.replacement.as_deref());
+    without_nulls(json!({
+        "kind": finding.kind.to_ascii_uppercase(),
+        "scope": (finding.scope != "release").then(|| finding.scope.to_ascii_uppercase()),
+        "reason": reason,
+        "reasonTruncated": truncated.then_some(true),
+        "replacement": replacement,
+        "source": (verbose && !finding.source.is_empty()).then_some(&finding.source),
+        "sourceVersion": finding.source_version.as_deref().filter(|value| verbose && !value.is_empty()),
+        "observedAt": finding.observed_at.as_deref().filter(|value| verbose && !value.is_empty()),
+        "reasonCodes": (verbose && !finding.reason_codes.is_empty()).then_some(&finding.reason_codes),
+    }))
+}
+
+fn warning_json(warning: &LifecycleWarning, verbose: bool) -> Value {
+    let (reason, truncated) = publisher_reason(warning.reason.as_deref(), verbose);
+    without_nulls(json!({
+        "classification": warning.classification.to_ascii_uppercase(),
+        "reason": reason,
+        "reasonTruncated": truncated.then_some(true),
+    }))
+}
+
+fn changelog_entry(notes: &Changelog, resolved_version: &str) -> Value {
+    without_nulls(json!({
+        "version": resolved_version,
+        "date": date(notes.entry.published_at.as_deref()),
+        "summary": changelog_summary(notes.entry.body.as_deref())
+    }))
+}
+
+fn without_nulls(mut object: Value) -> Value {
+    object
+        .as_object_mut()
+        .expect("formatter builds an object")
+        .retain(|_, value| !value.is_null());
+    object
+}
+
+fn nonempty_object(object: Value) -> Option<Value> {
+    let object = without_nulls(object);
+    (!object.as_object()?.is_empty()).then_some(object)
+}
+
+fn timestamp(value: Option<&str>) -> Option<OffsetDateTime> {
+    let value = value?;
+    if let Ok(timestamp) = OffsetDateTime::parse(value, &Rfc3339) {
+        return Some(timestamp.to_offset(UtcOffset::UTC));
+    }
+    Some(
+        Date::parse(value, format_description!("[year]-[month]-[day]"))
+            .ok()?
+            .midnight()
+            .assume_utc(),
+    )
+}
+
+fn date(value: Option<&str>) -> Option<String> {
+    Some(timestamp(value)?.date().to_string())
+}
+
+fn changelog_summary(body: Option<&str>) -> Option<String> {
+    let first = body?
+        .lines()
+        .map(str::trim)
+        .map(|line| {
+            let suffix = line.trim_start_matches('#');
+            let heading = (1..=6).contains(&(line.len() - suffix.len()));
+            if heading && suffix.starts_with(char::is_whitespace) {
+                suffix.trim_start()
+            } else {
+                line
+            }
+        })
+        .find(|line| !line.is_empty())?;
+    // The existing summary limit is expressed in UTF-16 code units.
+    if first.encode_utf16().count() > 120 {
+        let mut length = 0;
+        let shortened: String = first
+            .chars()
+            .take_while(|character| {
+                length += character.len_utf16();
+                length <= 117
+            })
+            .collect();
+        return Some(format!("{}...", shortened.trim_end()));
+    }
+    Some(first.into())
+}
+
+fn publisher_reason(reason: Option<&str>, verbose: bool) -> (Option<Cow<'_, str>>, bool) {
+    let Some(reason) = reason.filter(|reason| !reason.trim().is_empty()) else {
+        return (None, false);
+    };
+    if verbose {
+        return (Some(Cow::Borrowed(reason)), false);
+    }
+    let normalized = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.chars().count() > 160 {
+        let shortened: String = normalized.chars().take(157).collect();
+        return (Some(format!("{}...", shortened.trim_end()).into()), true);
+    }
+    (Some(normalized.into()), false)
+}
+
+fn publisher_replacement<'a>(
+    reason: Option<&str>,
+    replacement: Option<&'a str>,
+) -> Option<&'a str> {
+    let replacement = replacement?.trim();
+    let package_char =
+        |character: char| character.is_alphanumeric() || "@._/~+-".contains(character);
+    if replacement.is_empty() {
+        return None;
+    }
+    let reason = reason.unwrap_or_default();
+    let already_mentioned = reason.match_indices(replacement).any(|(start, _)| {
+        let before = reason[..start].chars().next_back();
+        let after = &reason[start + replacement.len()..];
+        before.is_none_or(|character| !package_char(character))
+            && (after
+                .chars()
+                .next()
+                .is_none_or(|character| !package_char(character))
+                || after
+                    .strip_prefix('.')
+                    .is_some_and(|suffix| suffix.chars().next().is_none_or(char::is_whitespace)))
+    });
+    (!already_mentioned).then_some(replacement)
+}

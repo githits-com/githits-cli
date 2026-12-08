@@ -1,0 +1,261 @@
+//! Async client for the GitHits public API. The caller supplies credentials,
+//! the base URL, and the destination for diagnostics.
+
+mod package;
+
+pub use package::*;
+pub use reqwest::Url;
+
+use reqwest::{StatusCode, header};
+use serde::Deserialize;
+use std::time::{Duration, Instant};
+use thiserror::Error;
+use time::{OffsetDateTime, format_description::well_known::Rfc2822};
+
+/// A bearer credential whose debug output is redacted by its header value.
+#[derive(Clone, Debug)]
+pub struct BearerToken(header::HeaderValue);
+
+impl BearerToken {
+    pub fn new(token: &str) -> Result<Self, ApiError> {
+        if token.is_empty() {
+            return Err(ApiError::MissingCredential);
+        }
+        let mut value = header::HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| ApiError::InvalidCredential)?;
+        value.set_sensitive(true);
+        Ok(Self(value))
+    }
+}
+
+/// One completed request, including failures before an HTTP response arrives.
+#[derive(Debug)]
+pub struct RequestDiagnostics<'a> {
+    pub method: &'static str,
+    pub path: &'a str,
+    pub status: Option<u16>,
+    pub duration: Duration,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Error)]
+pub enum ApiError {
+    #[error("Invalid public API configuration.")]
+    InvalidConfiguration,
+    #[error("No local GitHits authentication token found.")]
+    MissingCredential,
+    #[error("The supplied authentication credential is invalid.")]
+    InvalidCredential,
+    #[error("Authentication required.")]
+    Unauthenticated,
+    #[error("Access denied.")]
+    Forbidden,
+    #[error("Package not found.")]
+    PackageNotFound,
+    #[error("Version not found.")]
+    VersionNotFound { available_versions: Vec<String> },
+    #[error("The package has no published releases.")]
+    NoReleasedVersions,
+    #[error("The package has no current release. Request an exact published version.")]
+    NoCurrentRelease,
+    #[error("The public API rejected the request.")]
+    InvalidRequest,
+    #[error("The public API rate limited the request.")]
+    RateLimited { retry_after_seconds: Option<u64> },
+    #[error("The public API request timed out.")]
+    Timeout,
+    #[error("The public API request failed.")]
+    UpstreamFailure { retryable: bool },
+    #[error("The public API returned an invalid response.")]
+    MalformedResponse,
+    #[error("The public API could not be reached.")]
+    Network,
+}
+
+impl ApiError {
+    fn from_response(status: StatusCode, bytes: &[u8], retry_after_seconds: Option<u64>) -> Self {
+        #[derive(Deserialize)]
+        struct Problem {
+            code: String,
+            #[serde(default)]
+            available_package_versions: Vec<String>,
+            retryable: Option<bool>,
+        }
+
+        let problem = serde_json::from_slice::<Problem>(bytes).ok();
+        let retryable = problem
+            .as_ref()
+            .and_then(|problem| problem.retryable)
+            .unwrap_or(matches!(status.as_u16(), 502 | 503));
+        match status.as_u16() {
+            400 | 422 => Self::InvalidRequest,
+            401 => Self::Unauthenticated,
+            403 => Self::Forbidden,
+            404 => match problem {
+                Some(problem) => match problem.code.as_str() {
+                    "PACKAGE_NOT_FOUND" => Self::PackageNotFound,
+                    "VERSION_NOT_FOUND" => Self::VersionNotFound {
+                        available_versions: problem.available_package_versions,
+                    },
+                    "NO_RELEASED_VERSIONS" => Self::NoReleasedVersions,
+                    "NO_CURRENT_RELEASE" => Self::NoCurrentRelease,
+                    _ => Self::UpstreamFailure { retryable },
+                },
+                None => Self::UpstreamFailure { retryable },
+            },
+            429 => Self::RateLimited {
+                retry_after_seconds,
+            },
+            504 => Self::Timeout,
+            _ => Self::UpstreamFailure { retryable },
+        }
+    }
+}
+
+fn retry_after(value: &header::HeaderValue) -> Option<u64> {
+    let value = value.to_str().ok()?;
+    if let Ok(seconds) = value.parse() {
+        return Some(seconds);
+    }
+    let deadline = OffsetDateTime::parse(value, &Rfc2822).ok()?;
+    let remaining = (deadline - OffsetDateTime::now_utc()).as_seconds_f64();
+    Some(remaining.ceil().max(0.0) as u64)
+}
+
+type CredentialProvider = dyn Fn() -> Result<BearerToken, ApiError> + Send + Sync;
+type DiagnosticsSink = dyn Fn(RequestDiagnostics<'_>) + Send + Sync;
+
+pub struct ApiClient {
+    http: reqwest::Client,
+    base_url: Url,
+    credentials: Box<CredentialProvider>,
+    diagnostics: Box<DiagnosticsSink>,
+}
+
+impl ApiClient {
+    pub fn new(
+        base_url: Url,
+        credentials: impl Fn() -> Result<BearerToken, ApiError> + Send + Sync + 'static,
+        diagnostics: impl Fn(RequestDiagnostics<'_>) + Send + Sync + 'static,
+    ) -> Result<Self, ApiError> {
+        if !matches!(base_url.scheme(), "https" | "http")
+            || base_url.host().is_none()
+            || !base_url.username().is_empty()
+            || base_url.password().is_some()
+            || base_url.query().is_some()
+            || base_url.fragment().is_some()
+        {
+            return Err(ApiError::InvalidConfiguration);
+        }
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|_| ApiError::InvalidConfiguration)?;
+        Ok(Self {
+            http,
+            base_url,
+            credentials: Box::new(credentials),
+            diagnostics: Box::new(diagnostics),
+        })
+    }
+
+    async fn get_package(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+        // The URL library drops dot segments rather than encoding them.
+        if [request.registry, request.name]
+            .iter()
+            .any(|value| matches!(*value, "" | "." | ".."))
+        {
+            return Err(ApiError::InvalidRequest);
+        }
+        let token = (self.credentials)()?;
+        let mut url = self.base_url.clone();
+        url.path_segments_mut()
+            .map_err(|_| ApiError::InvalidConfiguration)?
+            .pop_if_empty()
+            .extend(["v1", "packages", request.registry, request.name]);
+        let fields = request
+            .groups
+            .iter()
+            .map(|group| group.selector())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut http_request = self.http.get(url.clone());
+        if !fields.is_empty() {
+            http_request = http_request.query(&[("fields", fields)]);
+        }
+        if let Some(version) = request.version {
+            http_request = http_request.query(&[("version", version)]);
+        }
+
+        let start = Instant::now();
+        let response = http_request
+            .header(header::AUTHORIZATION, token.0)
+            .send()
+            .await;
+        let mut status = None;
+        let mut retry_after_seconds = None;
+        let mut bytes = Vec::new();
+        let response = async {
+            let mut response = response?;
+            status = Some(response.status());
+            if response.status() == StatusCode::TOO_MANY_REQUESTS {
+                retry_after_seconds = response
+                    .headers()
+                    .get(header::RETRY_AFTER)
+                    .and_then(retry_after);
+            }
+            while let Some(chunk) = response.chunk().await? {
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok::<_, reqwest::Error>(response.status())
+        }
+        .await;
+        (self.diagnostics)(RequestDiagnostics {
+            method: "GET",
+            path: url.path(),
+            status: status.map(|value| value.as_u16()),
+            duration: start.elapsed(),
+            bytes: bytes.len(),
+        });
+
+        match response {
+            Ok(status) if status.is_success() => {
+                serde_json::from_slice(&bytes).map_err(|_| ApiError::MalformedResponse)
+            }
+            Ok(status) => Err(ApiError::from_response(status, &bytes, retry_after_seconds)),
+            Err(error) if error.is_timeout() => Err(ApiError::Timeout),
+            Err(_) => Err(ApiError::Network),
+        }
+    }
+}
+
+impl PackageApi for ApiClient {
+    async fn package_info(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+        self.get_package(request).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_accepts_both_header_forms() {
+        assert_eq!(
+            retry_after(&header::HeaderValue::from_static("30")),
+            Some(30)
+        );
+        assert_eq!(
+            retry_after(&header::HeaderValue::from_static(
+                "Wed, 01 Jan 2020 00:00:00 GMT"
+            )),
+            Some(0)
+        );
+        assert_eq!(
+            retry_after(&header::HeaderValue::from_static("invalid")),
+            None
+        );
+    }
+}

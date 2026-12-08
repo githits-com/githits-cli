@@ -102,6 +102,14 @@ to CLI/local MCP processes; an existing hosted MCP connection must be configured
 to use `https://mcp-dev.githits.com` separately. Endpoint details and recovery
 rules are in `docs/implementation/config.md`.
 
+### Rust workspace
+
+Run `cargo build --locked --workspace --release` for a release build.
+Use `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`,
+`cargo nextest run --locked --workspace`, and `cargo deny --locked check`
+to match CI. See `docs/implementation/rust-workspace.md` for crate ownership
+and embedding.
+
 ## Development Workflow (Docs-driven)
 
 - Proposals -> Plans -> Implementation -> Completion

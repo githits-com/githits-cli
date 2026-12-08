@@ -1,0 +1,21 @@
+[package]
+name = "githits-tools"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+githits-api.workspace = true
+regex = "1"
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+time = { workspace = true, features = ["formatting", "macros"] }
+unicode-width = "0.2"
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true
