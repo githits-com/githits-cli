@@ -37,14 +37,14 @@ Users see no change until cutover. No Rust artifact is released before then.
 | ~200 PRs and +104k/−33k lines in `src` and `packages` merged in the last 90 days | `git log --since=90.days --first-parent main` |
 | TypeScript tools call the package/source GraphQL service and backend REST directly, with OAuth access tokens or personal API tokens | `docs/implementation/config.md`, `docs/implementation/auth.md` |
 | The public API has a route for every CLI/MCP tool. `research` and target resolution are experimental routes; `quick_start` is local guidance | Public API reference (v1) |
-| The public API accepts the same bearer tokens and forwards them to the same services the TypeScript CLI calls | Public API reference; not yet confirmed by a live call (see assumptions) |
+| Existing TypeScript OAuth logins work through the public API in production and development. Personal tokens remain unverified. | Authenticated comparisons in [#599](https://github.com/githits-com/githits-cli/pull/599) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
 | Public `research` is one blocking request (210-second deadline) without progress. The TypeScript CLI shows live progress by sending progress-correlation headers to the backend `/ask` endpoint | Public API reference; `packages/core-internal/src/services/agentic-ask-service.ts`, `progress-request.ts` |
-| Public package info returns selectable data groups. It lacks fields the TypeScript `pkg info` shows, including license provenance (kind, scope, status), registry repository, security-assessment completeness and reasons, and native advisory history | `packages/core-internal/src/services/package-intelligence-service.ts` (package summary query) vs the public API package-info reference |
-| TypeScript and the public API cap `grep` `wait_timeout_ms` at 210000 | `packages/mcp/src/tools/grep.ts` (schema) vs the public API grep reference |
+| The [public API parity work](#public-api-parity) owns the remaining `pkg info` gaps and the approved batch operation. | Field contract and comparisons in [#597](https://github.com/githits-com/githits-cli/pull/597) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
+| TypeScript `grep` and `list` cap `wait_timeout_ms` at 210000 to match the public API. | CLI and MCP validation and public API reference |
 | `npx githits@latest` is the documented run path in `init`, skills and the MCP registry entry | `src/commands/init/init.ts` (`AGENT_SAFE_CLI`), `server.json` `runtimeHint: "npx"` |
-| Required PR checks are the TypeScript CI jobs and Gitleaks; a PR run takes about 2 minutes | Repository "Required checks" ruleset; last five `pr.yml` runs |
-| Smoke suites take a launch target (`--cli-entry`, run under Node), have no case filter, and require the complete tool catalog. `cli-smoke.ts` already compares CLI `--json` with MCP `format: "json"` through `scripts/mcp-call.ts` | `scripts/smoke-launch-target.ts`, `scripts/cli-smoke.ts`, `scripts/mcp-smoke.ts`, `packages/mcp/src/smoke-test.ts` |
-| `GITHITS_DEBUG` diagnostics from the shared transports cover failures and rate limits, not successful requests | Shared GraphQL transport in `packages/core-internal/src/shared/` |
+| The `ci / Rust` job runs on every PR and passed on `main`. Adding it to the required checks ruleset is pending user action. | `.github/workflows/ci.yml` and the [main Rust job](https://github.com/githits-com/githits-cli/actions/runs/48059610582/job/147453954480) |
+| Smoke suites support a `pkg_info` subset against a compiled CLI or a native binary. The CLI smoke can also compare text, JSON and MCP between those launch targets. | [Rust workspace checks](../implementation/rust-workspace.md#local-checks) |
+| TypeScript and Rust report response status, duration and bytes for successful requests under `GITHITS_DEBUG`. | [#599](https://github.com/githits-com/githits-cli/pull/599) |
 | Credentials live in the OS keychain via `@napi-rs/keyring` (chunked on Windows) or in files under `~/.config/githits`, keyed by MCP URL | `docs/implementation/auth.md`, `src/services/auth-storage.ts` |
 
 ## Scope
@@ -155,9 +155,9 @@ CI:
 | Rust reads the Keychain entries the TypeScript CLI wrote | Verified with the native macOS Keychain adapter and existing production and development logins. Windows chunking and Linux secret service remain in the host-features phase. | Authenticated release-binary package-info calls | Host features |
 | Config field validation matches TypeScript for incorrectly typed `auth` and `auth.storage` | Decide whether to fix TypeScript accepting a non-table `auth` value, such as a TOML date, before matching its behavior. | Port config parsing and validation. | Host features (phase 5) |
 | The public API path is efficient enough for each tool | Unknown; the gateway adds a network hop | Spike measurements, then each tool port | Each tool port |
-| The public API data covers every field each TypeScript tool shows | Known gaps for `pkg info` and `grep` (above); others unknown | Field contract table per tool | Each tool port |
+| The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info` and `grep`; others unknown | Field contract table per tool | Each tool port |
 | Porting rate and total effort | Unknown | Spike part 2 report | Spike part 2 |
-| An external host can embed `githits-tools` without depending on the binary | Designed for; unproven | Embedding test in spike part 1 | Spike part 1 |
+| An external host can embed `githits-tools` without depending on the binary | Verified by the spike part 1 embedding test. | `crates/githits-tools/tests/embedding.rs` | Spike part 1 |
 | The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
 
 ## Cross-cutting considerations
@@ -207,176 +207,34 @@ CI:
 | 7 | Cutover | Short TypeScript freeze; the Rust release replaces the TypeScript CLI, expected as a major version; TypeScript CLI code removed | 6; public API generally available |
 | 8 | Library consumers | `@githits/mcp` consumers can move to the Rust libraries; `@githits/mcp` deprecation decided | 7 |
 
+Rust `pkg info` moves to the approved batch operation and selected evidence when
+the public API deploys them. Both are Phase 4 dependencies for closing its gaps.
+
 Cutover requires output that backs every Rust tool descriptor claim. Close the public API gaps or revise the shared descriptors before shipping.
 
-Public API additions start in phase 1. Each tool's field contract table feeds
-the public API work, so gaps close while later tools are ported. Phases 4 and
-5 can run as parallel lanes. Phases 3–8 get tactical detail at reorientation.
+### Public API parity
+
+The public API parity plan owns the open gaps. Approved package-info additions
+expose license provenance, skipped-release reasons, registry repository, advisory
+history, recent changes and security coverage gaps behind selectors. The approved
+`POST /v1/packages/batch` operation returns per-facet partial results. The
+approved grep additions expose target resolutions, path warnings and indexing
+estimates behind selectors. These fields remain gaps until deployment.
+
+Each tool's field contract table feeds the public API work, so gaps can close
+while later tools are ported. Phases 4 and 5 can run as parallel lanes.
+Phases 3–8 get tactical detail at reorientation.
 
 ## Phase 1: Spike part 1, workspace, library boundary and `pkg info`
 
-The workspace, Rust CI job and embeddable `pkg_info` implementation land in
-the first PR. The second PR adds the binary, TypeScript request diagnostics,
-smoke coverage, and the cross-implementation measurements. The durable crate
-and embedding contract is in [Rust workspace](../implementation/rust-workspace.md).
-
-**Outcome.**
-
-- A release build of the Rust CLI runs `pkg info` (text and `--json`), and its
-  stdio MCP server runs `pkg_info`. Both reach the public API with the
-  credentials the TypeScript CLI already stored.
-- An embedding test proves another host can register and run the tool using
-  only `githits-tools`.
-- Output equals the TypeScript CLI's for the same parameters, except fields
-  the public API does not expose yet. Each of those is listed and filed as a
-  public API addition.
-- Efficiency against the TypeScript baseline is measured.
-- Rust CI runs on every PR.
-
-**Steps.**
-
-1. **Field contract first, before any Rust code.** Write a table mapping every
-   field the TypeScript `pkg info` compact, verbose and JSON outputs consume to
-   a public API data group, or to "missing". Missing fields become public API
-   additions. The table goes in the PR description.
-2. **Workspace.**
-   - Root `Cargo.toml` with members under `crates/`.
-   - `rust-toolchain.toml` pinned to a current stable release, with
-     `rust-version` declared.
-   - Workspace lints: `unsafe_code = "forbid"`, clippy `-D warnings`.
-   - `deny.toml` licence allowlist.
-   - Root `.gitignore` adds `target/`.
-3. **CI.** A `Rust` job in `.github/workflows/ci.yml` runs fmt, clippy, tests
-   (cargo-nextest) and cargo-deny, with a cargo cache. After its first green
-   run on `main`, ask the user to add it to the "Required checks" ruleset (a
-   repository setting change).
-4. **`githits-api`.**
-   - Async `reqwest` (rustls) client.
-   - Base URL from `GITHITS_ENV` / `GITHITS_PUBLIC_API_URL`, resolved by the
-     binary and passed in. Bearer token from an injected credential provider.
-   - One operation: `GET /v1/packages/{registry}/{name}`, with data-group
-     selection and an optional version.
-   - Problem responses map to a typed error: unauthenticated, not found,
-     invalid request, rate limited, upstream failure, network.
-   - Every request, successful or not, reports method, path, status, duration
-     and response bytes to an injected diagnostics sink, never headers. The
-     binary prints them under `GITHITS_DEBUG`.
-5. **`githits-tools`.**
-   - The `pkg_info` definition: name, description and input schema copied from
-     the TypeScript descriptor for now, plus annotations.
-   - Input parsing and validation, including package specs.
-   - The data groups each output mode needs.
-   - Execution through `githits-api`.
-   - The text formatter ported from
-     `packages/mcp/src/shared/package-summary-response.ts`, and the identical
-     JSON shape. Fields from the gap table render as absent.
-   - Shared tool error codes, details, and text and JSON rendering come from
-     `githits-tools`. The binary supplies recovery instructions for local
-     credentials and command syntax for a version retry.
-6. **`githits` binary.**
-   - clap `pkg info`.
-   - `mcp start` serving the tool over stdio with `rmcp`.
-   - Read-only credential lookup: `GITHITS_API_TOKEN`, otherwise the stored
-     login from the keychain or file storage under the current MCP-URL
-     namespace (`src/services/auth-storage.ts`, `keychain-auth-storage.ts`,
-     `mode-aware-file-auth-storage.ts`).
-   - An expired token produces "run `npx githits@latest login`". No refresh
-     yet.
-7. **Embedding test.** An integration test outside the binary crate uses only
-   the public API of `githits-tools`:
-   - lists the definitions and registers `pkg_info` in a minimal test host;
-   - runs it against a mock API client;
-   - formats the result.
-
-   This proves the library boundary the outcome requires.
-8. **TypeScript measurement hook.** The shared GraphQL and REST transports
-   print a `GITHITS_DEBUG` line on success as well as on failure, using the
-   same fields as the Rust client. This is a small, permanent diagnostics
-   improvement.
-9. **Side-by-side comparison and smoke subset.**
-   - Add a native launch target to `scripts/smoke-launch-target.ts`.
-   - Add a case filter to `cli-smoke.ts` and `mcp-smoke.ts`.
-   - Add an expected-tools option to `packages/mcp/src/smoke-test.ts`, so the
-     catalog and `quick_start` assertions check only the tools the binary
-     provides.
-   - Full-suite defaults stay unchanged.
-   - Add a comparison mode to `cli-smoke.ts` that runs each selected case
-     against both launch targets (CLI `--json`, text, and MCP via
-     `scripts/mcp-call.ts`) and diffs the outputs. It reuses the case list and
-     the existing CLI/MCP parity code rather than adding a new harness.
-   - Live data can change between two calls, which is why today's CLI/MCP
-     comparator checks shape only. Comparison cases therefore use pinned
-     inputs (exact package versions, fixed refs) and run back to back, with
-     width and color pinned. A short explicit list of refreshing values (for
-     example download counts and refresh times) is compared for presence and
-     type only. Everything else, including source dates, must be equal.
-     Fixed-data equality across implementations is not available, because the
-     two implementations read different upstream APIs.
-10. **Measure and record on the PR.**
-    - Commands: `pkg info npm:express`, `pkg info npm:express@4.21.2` and
-      `pkg info cargo:serde`, each compact and `--json`.
-    - 20 warm runs per command per CLI with `hyperfine` against production,
-      using the release-built Rust binary and the built TypeScript CLI under
-      Node. Report end-to-end p50/p95.
-    - Request duration, response bytes and request count per command, from
-      both CLIs' `GITHITS_DEBUG` lines.
-    - Rust binary size.
-    - The comparison result, with every difference traced to a gap-table entry.
-
-**Edge cases.**
-
-- Version not found vs package not found; unknown registry; scoped npm names.
-- Missing optional data (no GitHub data, no security data).
-- 401 from the API; no stored credentials; expired stored token.
-- An invalid `GITHITS_ENV` must not break `--help` or `--version` (repository
-  rule: no eager network config validation).
-
-**Tests.**
-
-- `githits-api`: request path, query and group selection per mode, and
-  problem-to-error mapping, using recorded development-API bodies (a handful
-  of fixtures, each under ~10 KB).
-- `githits-tools`: definitions, validation, and formatter output for full,
-  partial and minimal packages, with a mock client.
-- Binary: credential lookup order with a fake store; `pkg info` and
-  `mcp start` wire tests (raw JSON-RPC over an in-memory pipe).
-- Embedding test (step 7).
-- TypeScript: the success diagnostics line is emitted and contains no
-  credentials.
-- Live: the comparison and smoke subset prove behaviour beyond unit tests.
-
-**Docs.**
-
-- New `docs/implementation/rust-workspace.md`: crate ownership, the embedding
-  contract, commands, credential lookup.
-- `AGENTS.md`: Rust command lines.
-- The success diagnostics line, documented where `docs/implementation/config.md`
-  describes `GITHITS_DEBUG`.
-- A `changes/` fragment for the TypeScript-visible changes.
-
-**Acceptance.**
-
-- The release-built Rust `pkg info` and `pkg info --json` succeed against
-  production with an existing TypeScript CLI login, and against development
-  with `GITHITS_ENV=dev`.
-- The side-by-side comparison of the pinned cases (text, `--json`, MCP) shows
-  no differences except gap-table fields and the listed refreshing values.
-- The filtered `pkg info` and `pkg_info` smoke cases pass against the Rust
-  binary, unauthenticated and authenticated, except assertions on gap-table
-  fields.
-- The full TypeScript smoke suites still pass with default options.
-- The embedding test passes.
-- The `Rust` CI job passes and runs on every PR.
-- The PR records the efficiency table, the field contract table, the binary
-  size, and implementation line counts (Rust vs the TypeScript it replaces).
-- Each gap is filed as a public API addition or v2 item.
-- Implementation stays within ~2k changed lines per PR. Estimate the
-  components before starting. If the total exceeds the budget, split into:
-  1a, workspace, CI, `githits-api`, `githits-tools` and the embedding test
-  (proves the library); 1b, the binary (CLI, MCP, credential lookup),
-  TypeScript diagnostics, smoke subset, comparison and measurements. If 1a
-  alone exceeds the budget, port the formatter's verbose sections in 1b. The
-  phase outcome is met after the workspace, single-target binary, and a follow-up that ports the TypeScript multi-target CLI and MCP descriptor have merged.
+The workspace and Rust CI are live. The embeddable `pkg_info` tool uses the
+public API with the existing TypeScript login in both environments. The release
+binary and stdio MCP support single-target and ordered batch lookups. Comparison
+and performance evidence is recorded in [the workspace PR](https://github.com/githits-com/githits-cli/pull/597),
+[the binary PR](https://github.com/githits-com/githits-cli/pull/599) and
+[the batch PR](https://github.com/githits-com/githits-cli/pull/600). See
+[Rust workspace](../implementation/rust-workspace.md) for the embedding contract,
+credential lookup and checks.
 
 ## Phase 2: Spike part 2, `grep` and go/no-go
 
@@ -392,8 +250,10 @@ and embedding contract is in [Rust workspace](../implementation/rust-workspace.m
 flow covers the indexing-wait behaviour other discovery tools share, so it
 tests efficiency and the hardest output behaviour early.
 
-**Wait limit.** TypeScript and the public API accept `wait_timeout_ms` through
-210000. The Rust CLI and MCP must reject larger waits with a validation error.
+**Known gaps before coding.** Wait parity covers 0–210000 ms after the TypeScript
+cap change. The Rust CLI and MCP must reject larger waits with a validation
+error. Target resolutions, path warnings and indexing estimates remain
+[public API gaps](#public-api-parity) until their approved selectors ship.
 
 **Steps.**
 
@@ -412,13 +272,18 @@ tests efficiency and the hardest output behaviour early.
      owns.
    - The CLI command and MCP tool.
 4. **Comparison and smoke.**
-   - Run the grep cases side by side and through the smoke subset.
+   - Run pinned grep cases back to back through both implementations and the
+     smoke subset. Compare CLI text, JSON and MCP with fixed width and color.
+     Compare explicitly listed refreshing values for presence and type, and
+     report public API gaps as known differences.
    - Grep smoke assertions that replay hits through `read` are separated from
      the grep subset and run once `read` is ported.
-5. **Measure** with phase 1's method, on already-prepared targets: one
-   package-scoped and one repository-scoped pattern, each compact and
-   `--json`. One cold target is timed as evidence only, since preparation may
-   finish within the wait.
+5. **Measure** an already-prepared package-scoped and repository-scoped pattern,
+   each compact and `--json`. Use the release-built Rust binary and built
+   TypeScript CLI under Node. Take 20 warm production runs per case and report
+   end-to-end p50/p95, request count, duration and response bytes, plus Rust
+   binary size. Time one cold target as evidence, since preparation may finish
+   within the wait.
 
 Estimate 2a and 2b before starting. Ship them as one PR if they fit within
 ~2k implementation lines together, otherwise as two.
