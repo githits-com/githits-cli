@@ -40,6 +40,33 @@ describe("postPkgseerGraphql", () => {
   const ENDPOINT = "https://pkgseer.dev";
   const TOKEN = "test-token";
 
+  it("reports the successful HTTP status, duration and bytes without request or response content", async () => {
+    const debug = mock(() => {});
+    const diagnostics: ServiceDiagnostics = {
+      withOperation: (_name, operation) => operation(),
+      isEnabled: (area) => area === "http-request",
+      debug,
+    };
+    const body = '{"data":{"name":"café"}}';
+    await postPkgseerGraphql({
+      endpointUrl: ENDPOINT,
+      token: TOKEN,
+      query: "query { x }",
+      variables: {},
+      diagnostics,
+      fetchFn: asFetchFn(mock(async () => makeResponse(body))),
+    });
+    expect(debug).toHaveBeenCalledTimes(1);
+    expect(debug).toHaveBeenCalledWith("http-request", {
+      method: "POST",
+      path: "/api/graphql",
+      status: 200,
+      durationMs: expect.any(Number),
+      responseBytes: new TextEncoder().encode(body).byteLength,
+    });
+    expect(JSON.stringify(debug.mock.calls)).not.toContain(TOKEN);
+  });
+
   it("classifies a stalled response body as a transport timeout instead of empty JSON", async () => {
     const fetchFn = asFetchFn(
       mock(

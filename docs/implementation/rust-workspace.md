@@ -1,12 +1,13 @@
 # Rust workspace
 
-The root Cargo workspace builds the experimental GitHits Rust libraries. The
+The root Cargo workspace builds the experimental GitHits Rust CLI and libraries. The
 published CLI and MCP package remain TypeScript.
 
 | Crate | Ownership |
 | --- | --- |
 | `githits-api` | Typed requests and responses for the GitHits public API, HTTP errors, timeouts and request diagnostics. |
 | `githits-tools` | Tool definitions, package target parsing, API group selection and shared text and JSON output. |
+| `githits` | Command parsing, stdio MCP adaptation, service configuration and local credential lookup. |
 
 ## Embedding
 
@@ -43,6 +44,24 @@ derive a short summary. Optional public API data is omitted from JSON when
 unavailable. The package-wide advisory count and selected-release affected
 count retain their separate meanings.
 
+## CLI and authentication
+
+The release build produces `target/release/githits`. Use `pkg info` for text,
+`pkg info --json` for structured output and `mcp start` to serve `pkg_info`
+over stdio. The public API URL defaults to `https://api.githits.dev`.
+`GITHITS_ENV=dev` selects `https://api-dev.githits.dev`, and
+`GITHITS_PUBLIC_API_URL` overrides either preset. `GITHITS_MCP_URL` changes the
+credential namespace.
+
+The binary first uses `GITHITS_API_TOKEN` when set. Otherwise it reads the
+existing TypeScript CLI credential in that MCP URL's namespace, using the
+macOS Keychain by default or the canonical `auth/auth.json` file in explicit
+file mode. `GITHITS_AUTH_STORAGE` takes precedence over `[auth].storage`
+in `config.toml`. File mode uses the platform GitHits configuration directory
+documented in [Configuration](config.md). The spike's credential access is
+read-only. Renew an expired login with `npx githits@latest login` in the
+corresponding environment.
+
 ## Local checks
 
 The Rust toolchain file pins the compiler and installs rustfmt and Clippy.
@@ -55,3 +74,16 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo nextest run --locked --workspace
 cargo deny --locked check
 ```
+
+The native smoke subsets use the same runners as the TypeScript CLI and MCP.
+Build the TypeScript CLI with `bun run build` before comparing both implementations.
+
+```sh
+bun run smoke:cli -- --case pkg_info --cli-bin target/release/githits
+bun run smoke:mcp -- --case pkg_info --cli-bin target/release/githits
+bun run smoke:cli -- --case pkg_info --cli-bin target/release/githits --compare-cli-entry dist/cli.js
+```
+
+The subset checks unauthenticated handling using an isolated config and uses
+the current login for live calls. Comparison pins the release inputs, disables
+color, and compares CLI and MCP text and JSON at the pipe's default width.

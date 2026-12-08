@@ -152,7 +152,7 @@ CI:
 | Item | Status | Resolved by | Latest phase |
 | --- | --- | --- | --- |
 | CLI login tokens and personal tokens work through the public API | Existing TypeScript OAuth logins work with the public API in production and development. Personal tokens remain unverified. | Authenticated package-info calls | Spike part 1 |
-| The Rust `keyring` crate reads entries the TypeScript CLI wrote (naming; macOS and Linux) | Unverified; `@napi-rs/keyring` wraps the Rust `keyring` crate | Spike part 1 on macOS; Windows chunking in the host-features phase | Host features |
+| Rust reads the Keychain entries the TypeScript CLI wrote | Verified with the native macOS Keychain adapter and existing production and development logins. Windows chunking and Linux secret service remain in the host-features phase. | Authenticated release-binary package-info calls | Host features |
 | The public API path is efficient enough for each tool | Unknown; the gateway adds a network hop | Spike measurements, then each tool port | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known gaps for `pkg info` and `grep` (above); others unknown | Field contract table per tool | Each tool port |
 | Porting rate and total effort | Unknown | Spike part 2 report | Spike part 2 |

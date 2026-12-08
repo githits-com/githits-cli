@@ -24,6 +24,8 @@ export interface McpSmokeCaller {
 export interface McpSmokeOptions {
   mode?: "read-only" | "dev";
   includeLiveTools?: boolean;
+  /** Check a partial catalog and run the live pkg_info cohort when present. */
+  expectedTools?: readonly string[];
   logger?: Pick<Console, "log" | "error">;
 }
 
@@ -914,143 +916,10 @@ export function assertMcpResolveText(resolveTextBody: string): void {
   }
 }
 
-async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
-  for (const probe of [
-    {
-      tool: "pkg_deps",
-      target: "npm:express@99.99.99",
-      code: "VERSION_NOT_FOUND",
-      fact: "availablePackageVersions",
-    },
-    {
-      tool: "list",
-      target: "github:expressjs/express@v99.99.99-nope",
-      code: "REF_NOT_FOUND",
-      fact: "suggestedRefs",
-    },
-  ]) {
-    const result = await callTool(caller, probe.tool, { target: probe.target });
-    assert(
-      result.isError === true,
-      "recovery probe must fail for the original target",
-    );
-    const text = resultText(result, "version/ref recovery text");
-    assert(
-      text.includes(`Retry ${probe.tool} with target=`),
-      "recovery probe missing native argument correction",
-    );
-    const envelope = assertCleanErrorEnvelope(
-      await callTool(caller, probe.tool, {
-        target: probe.target,
-        format: "json",
-      }),
-      "version/ref recovery JSON",
-    );
-    assert(
-      envelope.code === probe.code,
-      "recovery probe lost backend error code",
-    );
-    const details = (envelope as { details?: Record<string, unknown> }).details;
-    const alternatives = details?.[probe.fact];
-    assert(
-      Array.isArray(alternatives) && alternatives.length > 0,
-      "recovery probe dropped structured alternatives",
-    );
-    assert(
-      typeof details?.action === "string" &&
-        details.action.startsWith(`Retry ${probe.tool} with target=`),
-      "recovery probe JSON missing native action",
-    );
-  }
-  await runResolveSmoke(caller);
-  const diffArgs = {
-    target: "npm:express",
-    from: "5.2.0",
-    to: "5.2.1",
-    max_files: 2,
-  };
-  const diffText = assertDefaultText(
-    await callTool(caller, "code_diff", diffArgs),
-    "code_diff default",
-  );
-  assert(
-    diffText.includes("Resolved endpoints:") &&
-      diffText.includes("Scope: repository"),
-    "code_diff default missing exact resolution or scope",
-  );
-  const diffJson = assertJsonResult(
-    await callTool(caller, "code_diff", { ...diffArgs, format: "json" }),
-    "code_diff json",
-  );
-  assertRecord(diffJson, "code_diff json");
-  assertRecord(diffJson.from, "code_diff from");
-  assertRecord(diffJson.to, "code_diff to");
-  assertRecord(diffJson.scope, "code_diff scope");
-  assert(
-    diffJson.view === "name-status" &&
-      diffJson.from.requested === diffArgs.from &&
-      diffJson.to.requested === diffArgs.to &&
-      diffJson.scope.status === "repository",
-    "code_diff default projection or identity mismatch",
-  );
-  assert(
-    Array.isArray(diffJson.files) &&
-      diffJson.files.length > 0 &&
-      diffJson.files.length <= 2 &&
-      diffJson.hasMoreFiles === true,
-    "code_diff file bound or truncation missing",
-  );
-  const diffPatch = assertJsonResult(
-    await callTool(caller, "code_diff", {
-      ...diffArgs,
-      view: "patch",
-      path_glob: "lib/utils.js",
-      format: "json",
-    }),
-    "code_diff scoped patch",
-  );
-  assertRecord(diffPatch, "code_diff scoped patch");
-  assert(
-    diffPatch.view === "patch" &&
-      Array.isArray(diffPatch.files) &&
-      diffPatch.files.length === 1,
-    "code_diff scoped patch missing filtered file",
-  );
-  const diffFile = diffPatch.files[0];
-  assertRecord(diffFile, "code_diff patch file");
-  assert(
-    diffFile.path === "lib/utils.js" &&
-      typeof diffFile.patch === "string" &&
-      diffFile.patch.startsWith("diff --git"),
-    "code_diff scoped patch missing unified content",
-  );
-
-  const exampleText = assertDefaultText(
-    await callTool(caller, "get_example", {
-      query: "express hello world",
-      language: "javascript",
-    }),
-    "get_example default",
-  );
-  assert(
-    exampleText.includes("solution_id:"),
-    "get_example default missing solution_id hint",
-  );
-
-  const exampleJson = assertJsonResult(
-    await callTool(caller, "get_example", {
-      query: "express hello world",
-      language: "javascript",
-      format: "json",
-    }),
-    "get_example json",
-  );
-  assertRecord(exampleJson, "get_example json");
-  assert(
-    typeof exampleJson.result === "string",
-    "get_example json missing result",
-  );
-
+async function runPkgInfoSmoke(
+  caller: McpSmokeCaller,
+  subset = false,
+): Promise<void> {
   const pkgInfoText = assertDefaultText(
     await callTool(caller, "pkg_info", {
       target: "npm:express",
@@ -1228,10 +1097,12 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
       pkgInfoJson.vulnerabilities,
       "overview selected vulnerabilities",
     );
-    assert(
-      typeof pkgInfoJson.vulnerabilities.assessmentComplete === "boolean",
-      "overview missing combined completeness",
-    );
+    if (!subset) {
+      assert(
+        typeof pkgInfoJson.vulnerabilities.assessmentComplete === "boolean",
+        "overview missing combined completeness",
+      );
+    }
     assert(
       JSON.stringify(pkgInfoJson.vulnerabilities.recent) ===
         JSON.stringify(pkgInfoJson.advisoryHistory.recent),
@@ -1243,6 +1114,146 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     !("install" in pkgInfoJson) && !("usage" in pkgInfoJson),
     "pkg_info json should not include quickstart fields",
   );
+}
+
+async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
+  for (const probe of [
+    {
+      tool: "pkg_deps",
+      target: "npm:express@99.99.99",
+      code: "VERSION_NOT_FOUND",
+      fact: "availablePackageVersions",
+    },
+    {
+      tool: "list",
+      target: "github:expressjs/express@v99.99.99-nope",
+      code: "REF_NOT_FOUND",
+      fact: "suggestedRefs",
+    },
+  ]) {
+    const result = await callTool(caller, probe.tool, { target: probe.target });
+    assert(
+      result.isError === true,
+      "recovery probe must fail for the original target",
+    );
+    const text = resultText(result, "version/ref recovery text");
+    assert(
+      text.includes(`Retry ${probe.tool} with target=`),
+      "recovery probe missing native argument correction",
+    );
+    const envelope = assertCleanErrorEnvelope(
+      await callTool(caller, probe.tool, {
+        target: probe.target,
+        format: "json",
+      }),
+      "version/ref recovery JSON",
+    );
+    assert(
+      envelope.code === probe.code,
+      "recovery probe lost backend error code",
+    );
+    const details = (envelope as { details?: Record<string, unknown> }).details;
+    const alternatives = details?.[probe.fact];
+    assert(
+      Array.isArray(alternatives) && alternatives.length > 0,
+      "recovery probe dropped structured alternatives",
+    );
+    assert(
+      typeof details?.action === "string" &&
+        details.action.startsWith(`Retry ${probe.tool} with target=`),
+      "recovery probe JSON missing native action",
+    );
+  }
+  await runResolveSmoke(caller);
+  const diffArgs = {
+    target: "npm:express",
+    from: "5.2.0",
+    to: "5.2.1",
+    max_files: 2,
+  };
+  const diffText = assertDefaultText(
+    await callTool(caller, "code_diff", diffArgs),
+    "code_diff default",
+  );
+  assert(
+    diffText.includes("Resolved endpoints:") &&
+      diffText.includes("Scope: repository"),
+    "code_diff default missing exact resolution or scope",
+  );
+  const diffJson = assertJsonResult(
+    await callTool(caller, "code_diff", { ...diffArgs, format: "json" }),
+    "code_diff json",
+  );
+  assertRecord(diffJson, "code_diff json");
+  assertRecord(diffJson.from, "code_diff from");
+  assertRecord(diffJson.to, "code_diff to");
+  assertRecord(diffJson.scope, "code_diff scope");
+  assert(
+    diffJson.view === "name-status" &&
+      diffJson.from.requested === diffArgs.from &&
+      diffJson.to.requested === diffArgs.to &&
+      diffJson.scope.status === "repository",
+    "code_diff default projection or identity mismatch",
+  );
+  assert(
+    Array.isArray(diffJson.files) &&
+      diffJson.files.length > 0 &&
+      diffJson.files.length <= 2 &&
+      diffJson.hasMoreFiles === true,
+    "code_diff file bound or truncation missing",
+  );
+  const diffPatch = assertJsonResult(
+    await callTool(caller, "code_diff", {
+      ...diffArgs,
+      view: "patch",
+      path_glob: "lib/utils.js",
+      format: "json",
+    }),
+    "code_diff scoped patch",
+  );
+  assertRecord(diffPatch, "code_diff scoped patch");
+  assert(
+    diffPatch.view === "patch" &&
+      Array.isArray(diffPatch.files) &&
+      diffPatch.files.length === 1,
+    "code_diff scoped patch missing filtered file",
+  );
+  const diffFile = diffPatch.files[0];
+  assertRecord(diffFile, "code_diff patch file");
+  assert(
+    diffFile.path === "lib/utils.js" &&
+      typeof diffFile.patch === "string" &&
+      diffFile.patch.startsWith("diff --git"),
+    "code_diff scoped patch missing unified content",
+  );
+
+  const exampleText = assertDefaultText(
+    await callTool(caller, "get_example", {
+      query: "express hello world",
+      language: "javascript",
+    }),
+    "get_example default",
+  );
+  assert(
+    exampleText.includes("solution_id:"),
+    "get_example default missing solution_id hint",
+  );
+
+  const exampleJson = assertJsonResult(
+    await callTool(caller, "get_example", {
+      query: "express hello world",
+      language: "javascript",
+      format: "json",
+    }),
+    "get_example json",
+  );
+  assertRecord(exampleJson, "get_example json");
+  assert(
+    typeof exampleJson.result === "string",
+    "get_example json missing result",
+  );
+
+  await runPkgInfoSmoke(caller);
 
   const depsText = assertDefaultText(
     await callTool(caller, "pkg_deps", {
@@ -2509,6 +2520,7 @@ export async function runMcpSmoke(
 ): Promise<void> {
   const logger = options.logger ?? console;
   const includeLiveTools = options.includeLiveTools ?? true;
+  const expectedTools = options.expectedTools ?? EXPECTED_MCP_TOOLS;
   const toolsResponse = await caller.listTools();
   const toolNames = new Set(toolsResponse.tools.map((tool) => tool.name));
   assert(
@@ -2519,10 +2531,12 @@ export async function runMcpSmoke(
     !toolNames.has("code_grep"),
     "listTools advertises retired code_grep instead of grep",
   );
-  for (const expected of EXPECTED_MCP_TOOLS) {
+  for (const expected of expectedTools) {
     assert(toolNames.has(expected), `listTools missing ${expected}`);
   }
-  for (const tool of toolsResponse.tools) {
+  for (const tool of toolsResponse.tools.filter(
+    (tool) => !options.expectedTools || expectedTools.includes(tool.name),
+  )) {
     const expectedReadOnlyHint =
       tool.name !== "get_example" && tool.name !== "research";
     assert(
@@ -2544,33 +2558,38 @@ export async function runMcpSmoke(
     );
   }
 
-  const quickStart = assertDefaultText(
-    await callTool(caller, "quick_start", {}),
-    "quick_start default",
-  );
-  for (const expected of [
-    "## Choose a tool",
-    "`search`",
-    "`list`",
-    "`grep`",
-    "`read`",
-    "`code_diff`",
-    "`resolve_target`",
-    "`research`",
-  ]) {
+  if (expectedTools.includes("quick_start")) {
+    const quickStart = assertDefaultText(
+      await callTool(caller, "quick_start", {}),
+      "quick_start default",
+    );
+    const routed = [
+      "search",
+      "list",
+      "grep",
+      "read",
+      "code_diff",
+      "resolve_target",
+      "research",
+    ]
+      .filter((name) => expectedTools.includes(name))
+      .map((name) => `\`${name}\``);
+    for (const expected of ["## Choose a tool", ...routed]) {
+      assert(
+        quickStart.includes(expected),
+        `quick_start default missing ${expected}`,
+      );
+    }
     assert(
-      quickStart.includes(expected),
-      `quick_start default missing ${expected}`,
+      !quickStart.includes("code_grep"),
+      "quick_start still routes matching to retired code_grep",
     );
   }
-  assert(
-    !quickStart.includes("code_grep"),
-    "quick_start still routes matching to retired code_grep",
-  );
 
-  if (!includeLiveTools) return;
+  if (!includeLiveTools || !expectedTools.includes("pkg_info")) return;
   if (await assertLiveOrAuthRequired(caller, logger)) {
-    await runLiveSmoke(caller);
+    if (options.expectedTools) await runPkgInfoSmoke(caller, true);
+    else await runLiveSmoke(caller);
     logger.log("MCP smoke passed");
   }
 }

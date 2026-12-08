@@ -1,0 +1,77 @@
+use serde_json::Value;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::process::Command;
+use std::time::Duration;
+
+const CLI: &str = env!("CARGO_BIN_EXE_githits");
+const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
+
+#[test]
+fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut chunk = [0; 1024];
+            let count = client.read(&mut chunk).unwrap();
+            assert_ne!(count, 0);
+            request.extend_from_slice(&chunk[..count]);
+        }
+        write!(
+            client,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{EXPRESS}",
+            EXPRESS.len()
+        ).unwrap();
+        String::from_utf8(request).unwrap()
+    });
+    let output = Command::new(CLI)
+        .args(["pkg", "info", "npm:express@4.21.2", "--json"])
+        .env("GITHITS_ENV", "dev")
+        .env("GITHITS_PUBLIC_API_URL", url)
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .env("GITHITS_DEBUG", "http-request")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["version"], "4.21.2");
+    let diagnostics: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(diagnostics["method"], "GET");
+    assert_eq!(diagnostics["path"], "/v1/packages/npm/express");
+    assert_eq!(diagnostics["status"], 200);
+    assert_eq!(diagnostics["responseBytes"], EXPRESS.len());
+    assert!(
+        !String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("local-cli-wire-fixture")
+    );
+    let request = server.join().unwrap();
+    assert!(request.starts_with("GET /v1/packages/npm/express?"));
+    assert!(request.contains("version=4.21.2"));
+    assert!(request.contains("selected_version.changelog.body"));
+}
+
+#[test]
+fn help_and_version_are_available_with_invalid_network_configuration() {
+    for args in [
+        vec!["--help"],
+        vec!["--version"],
+        vec!["pkg", "info", "--help"],
+    ] {
+        let output = Command::new(CLI)
+            .args(args)
+            .env("GITHITS_ENV", "wrong")
+            .env("GITHITS_PUBLIC_API_URL", "wrong")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(!output.stdout.is_empty());
+        assert!(output.stderr.is_empty());
+    }
+}

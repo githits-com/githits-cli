@@ -1,7 +1,7 @@
 import {
   DEFAULT_FETCH_TIMEOUT_MS,
   FetchTimeoutError,
-  fetchWithTimeout,
+  fetchTextWithDiagnostics,
   isFetchTimeoutError,
 } from "../shared/fetch-timeout.js";
 import { parseHttpErrorDetail } from "../shared/http-error-detail.js";
@@ -221,11 +221,11 @@ export class GitHitsServiceImpl implements GitHitsService {
     const apiUrl = validateServiceUrl(this.apiUrl, "GITHITS_API_URL");
     const fetchOptions = this.fetchOptions(defaultTimeoutMs);
     try {
-      return await fetchWithTimeout(
+      return await fetchTextWithDiagnostics(
         `${apiUrl.replace(/\/+$/, "")}${path}`,
         init,
         fetchOptions,
-        async (response) => ({ response, body: await response.text() }),
+        this.runtime.diagnostics,
       );
     } catch (cause) {
       if (isCallerAbort(cause, init.signal)) throw cause;

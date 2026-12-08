@@ -257,6 +257,20 @@ describe("MCP smoke-test helpers", () => {
 });
 
 describe("runMcpSmoke", () => {
+  it("runs the package info cohort for a partial catalog without invoking unrelated tools", async () => {
+    const calls: string[] = [];
+    const caller = createCaller(async (name, args) => {
+      calls.push(name);
+      return smokeResponse(name, args);
+    });
+    const { tools } = await caller.listTools();
+    caller.listTools = async () => ({
+      tools: tools.filter((tool) => tool.name === "pkg_info"),
+    });
+    await runMcpSmoke(caller, { expectedTools: ["pkg_info"] });
+    expect(new Set(calls)).toEqual(new Set(["pkg_info"]));
+  });
+
   it("accepts complete changelog and upgrade evidence beyond the compact budget", async () => {
     const caller = createCaller(async (name, args) => {
       if (

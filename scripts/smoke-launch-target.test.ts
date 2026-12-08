@@ -64,6 +64,20 @@ describe("smoke CLI launch targets", () => {
     });
   });
 
+  it("launches native binaries directly and forwards the native selector", () => {
+    const { entry } = createEntry("native output/githits");
+    const { target } = parseCliLaunchTarget(["--cli-bin", entry]);
+    expect(target.kind).toBe("native");
+    expect(toStdioLaunch(target, ["mcp", "start"])).toEqual({
+      command: entry,
+      args: ["mcp", "start"],
+    });
+    expect(forwardedCliEntryArgs(target)).toEqual(["--cli-bin", entry]);
+    expect(() =>
+      parseCliLaunchTarget(["--cli-bin", entry, "--cli-entry", entry]),
+    ).toThrow("Specify one of --cli-entry or --cli-bin");
+  });
+
   it("builds the source stdio launch without a shell command", () => {
     const { target } = parseCliLaunchTarget([]);
 

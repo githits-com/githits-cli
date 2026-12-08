@@ -36,6 +36,7 @@ import {
 export interface McpSmokeScriptOptions {
   mode: "live" | "registration";
   target: CliLaunchTarget;
+  caseName?: "pkg_info";
 }
 
 export const STABLE_MCP_SMOKE_CONFIG = "[experimental]\ntools = false\n";
@@ -53,9 +54,18 @@ export function parseMcpSmokeArgs(
   const parsed = parseCliLaunchTarget(argv, cwd);
   let mode: McpSmokeScriptOptions["mode"] = "live";
   let modeSpecified = false;
+  let caseName: McpSmokeScriptOptions["caseName"];
 
   for (let index = 0; index < parsed.remainingArgs.length; index += 1) {
     const value = parsed.remainingArgs[index];
+    if (value === "--case") {
+      if (caseName || parsed.remainingArgs[index + 1] !== "pkg_info") {
+        throw new Error("--case must specify pkg_info once");
+      }
+      caseName = "pkg_info";
+      index += 1;
+      continue;
+    }
     if (value !== "--mode") {
       throw new Error(`Unknown MCP smoke option: ${value}`);
     }
@@ -69,7 +79,7 @@ export function parseMcpSmokeArgs(
     index += 1;
   }
 
-  return { mode, target: parsed.target };
+  return { mode, target: parsed.target, ...(caseName && { caseName }) };
 }
 
 function createSmokeCaller(client: Client): McpSmokeCaller {
@@ -536,6 +546,34 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   process.stderr.write(
     `[smoke] CLI launch target: ${formatCliLaunchTarget(options.target)}\n`,
   );
+  if (options.caseName === "pkg_info") {
+    const smoke = (client: Client): Promise<void> =>
+      runMcpSmoke(createSmokeCaller(client), { expectedTools: ["pkg_info"] });
+    const isolated = createIsolatedSmokeEnvironment("githits-mcp-pkg-info-");
+    try {
+      await withMcpClient(options.target, isolated.env, [], smoke);
+    } finally {
+      isolated.cleanup();
+    }
+    if (options.mode === "registration") return;
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        (entry): entry is [string, string] => entry[1] !== undefined,
+      ),
+    );
+    await withMcpClient(
+      options.target,
+      {
+        ...env,
+        GITHITS_DISABLE_UPDATE_CHECK: "1",
+        GITHITS_DISABLE_SKILL_UPDATE: "1",
+        NO_COLOR: "1",
+      },
+      [],
+      smoke,
+    );
+    return;
+  }
   if (options.mode === "registration") {
     await runRegistrationSmoke(options.target);
     await runLegacyOptInRegistrationSmoke(options.target);
