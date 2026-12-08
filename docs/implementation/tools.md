@@ -809,7 +809,8 @@ Explicit zero remains zero; unified grep continuation never waits. Every CLI
 `--wait` value and MCP `wait_timeout_ms` value uses milliseconds. Indexing HTTP
 budgets share `max(120000, waitTimeoutMs + 30000)`; these are per-request client
 budgets, separate from backend readiness and production proxy limits. Unified
-list and grep accept up to 210000 ms, matching the public API limit. Generated
+list and grep accept up to 210000 ms, matching the public API limit. The full
+wait duration remains unverified through the production edge. Generated
 recommendations retain their 120000 ms cap.
 GraphQL and REST example body reads run within the original HTTP deadline,
 so expiry maps to `TIMEOUT` rather than malformed JSON or `UNKNOWN`. Research,

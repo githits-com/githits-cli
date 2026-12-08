@@ -98,7 +98,7 @@ If a missing or ambiguous site returns suggested site targets, retry one of thos
 
 `githits list <target> [paths...]` browses one package source tree, repository snapshot, or explicit `site:<host[/path]>` inventory. Package/repository inventories include local documentation files; hosted documentation requires a site target. Quote glob selectors so the shell does not expand them. Add `--recursive` to traverse matched directories.
 
-Useful flags: repeatable `--file-type`, `--language`, `--intent`, `--limit` (1-500), `--after`, `--wait` (milliseconds; default 30000; see `githits list --help` for the supported range), `--silent`, `--json`. Text lists paths with direct read guidance; `--silent` emits paths only. JSON retains read/browse actions, lifecycle metadata, and `nextCursor`. Continue by replaying the same selection with the returned opaque cursor. Prefer exact emitted read actions to reconstructed locators.
+Useful flags: repeatable `--file-type`, `--language`, `--intent`, `--limit` (1-500), `--after`, `--wait` (milliseconds, 0-210000; default 30000), `--silent`, `--json`. Text lists paths with direct read guidance; `--silent` emits paths only. JSON retains read/browse actions, lifecycle metadata, and `nextCursor`. Continue by replaying the same selection with the returned opaque cursor. Prefer exact emitted read actions to reconstructed locators.
 
 When package scope is unavailable, use the offered pinned repository-root
 retry if broader scope is appropriate. Its paths are relative to that root.
@@ -146,7 +146,7 @@ locators; copy the target and optional path and use `read --lines` for more
 context. Counts describe the returned page. Continue only when needed with
 `--cursor` and the same ordered targets, pattern/type, filters, case mode, context counts, and match limit. To change them, omit the cursor and start a new request.
 `--limit` is a global page cap (1-1000), and `--wait` is a first-page
-preparation wait in milliseconds (default 30000; see `githits grep --help` for the supported range). Cursor
+preparation wait in milliseconds (0-210000; default 30000). Cursor
 continuation never waits; explicit `--wait 0` skips first-page preparation.
 
 When no matches are found, change the pattern, broaden the file scope, or use

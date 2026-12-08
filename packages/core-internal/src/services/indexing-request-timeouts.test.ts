@@ -20,7 +20,7 @@ describe("indexing request wait and HTTP budgets", () => {
       surface === "search" || surface === "searchStatus"
         ? 120_000
         : surface === "list" || surface === "grep"
-          ? 300_000
+          ? 210_000
           : 60_000;
     it.each([undefined, 0, maximum])(
       `${surface} sends the effective wait for %s`,
