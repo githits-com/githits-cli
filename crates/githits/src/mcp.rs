@@ -148,7 +148,7 @@ async fn call_grep(mut arguments: Value) -> CallToolResult {
 /// Collect every schema issue in schema property order, as the TypeScript
 /// MCP server's validator reports them, and normalize integral numbers.
 fn schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec<String>) {
-    let kind = schema["type"].as_str().expect("grep schema type");
+    let kind = schema["type"].as_str().expect("tool schema type");
     let mut issue = |message: String| issues.push(format!("{path}: {message}"));
     if let Some(options) = schema["enum"].as_array()
         && !options.contains(value)
@@ -171,7 +171,7 @@ fn schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec
         "object" => {
             let properties = schema["properties"]
                 .as_object()
-                .expect("grep schema object");
+                .expect("tool schema object");
             for (key, property) in properties {
                 let key_path = if path.is_empty() {
                     key.clone()
