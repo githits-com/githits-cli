@@ -315,7 +315,12 @@ pub fn format_grep_error(
         (GrepSyntax::Mcp, Some(hint)) => error.text_with_hint(options.width, hint),
         (GrepSyntax::Cli, Some(hint)) => {
             let output = error.text(options.width, None);
-            format!("{output}\n  hint: {}", sanitize(hint))
+            let hint = hint
+                .lines()
+                .map(sanitize)
+                .collect::<Vec<_>>()
+                .join("\n    ");
+            format!("{output}\n  hint: {hint}")
         }
         (_, None) => error.text(options.width, None),
     }

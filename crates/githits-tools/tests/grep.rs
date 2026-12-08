@@ -371,7 +371,7 @@ async fn terminal_preparation_hints_translate_unknown_reasons_and_omit_echoes() 
     let rendered = format_grep_error(&error, None, cli);
     assert_eq!(rendered.matches("Site has no searchable pages.").count(), 1);
     assert!(rendered.ends_with(
-        "  hint: Target 2: target is unavailablenpm:example: package source was not found"
+        "  hint: Target 2: target is unavailable\n    npm:example: package source was not found"
     ));
 
     let mcp = options(GrepSyntax::Mcp);
