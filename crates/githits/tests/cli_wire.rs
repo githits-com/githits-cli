@@ -60,6 +60,65 @@ fn malformed_package_info_commands_keep_the_json_error_contract() {
 }
 
 #[test]
+fn grep_cli_parser_failures_keep_the_json_error_contract() {
+    for (args, message) in [
+        (
+            vec!["grep", "--json"],
+            "error: missing required argument 'pattern'",
+        ),
+        (
+            vec!["grep", "router", "--json"],
+            "error: missing required argument 'targets'",
+        ),
+        (
+            vec![
+                "grep",
+                "router",
+                "npm:express",
+                "--unknown-option",
+                "--json",
+            ],
+            "error: unknown option '--unknown-option'",
+        ),
+    ] {
+        let output = Command::new(CLI).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        assert_eq!(error["error"], message);
+        assert_eq!(error["retryable"], false);
+    }
+}
+
+#[test]
+fn grep_cli_rejects_a_wait_over_the_advertised_limit() {
+    let output = Command::new(CLI)
+        .args([
+            "grep",
+            "router",
+            "npm:express",
+            "--wait",
+            "210001",
+            "--json",
+        ])
+        .env("GITHITS_ENV", "invalid")
+        .env_remove("GITHITS_API_TOKEN")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stderr).unwrap(),
+        serde_json::json!({
+            "error":"--wait must be a safe integer from 0 to 210000.",
+            "code":"INVALID_ARGUMENT",
+            "retryable":false
+        })
+    );
+}
+
+#[test]
 fn auth_storage_errors_identify_the_source_and_invalid_setting() {
     struct ConfigFixture(PathBuf);
     impl Drop for ConfigFixture {

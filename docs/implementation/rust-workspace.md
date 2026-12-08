@@ -60,6 +60,18 @@ derive a short summary. Optional public API data is omitted from JSON when
 unavailable. The package-wide advisory count and selected-release affected
 count retain their separate meanings.
 
+### Grep
+
+Register the `grep` descriptor from `definitions()`. Deserialize the arguments
+as `GrepInput` and call `prepare()` before opening a network connection. It
+preserves the caller's ordered targets, checks the wait limit, applies the
+first-page default of 30000 ms and sends a zero wait when continuing a page.
+Run `GrepSearch::run()` with the host's `GrepApi` and text options. JSON keeps
+the ordered result evidence and includes `contextClamping` when requested
+context was capped. Text uses the same sources, read locators and recovery
+facts. Logical target resolution, path warnings and indexing estimates are
+omitted until the public API supplies them.
+
 ## CLI and authentication
 
 The release build produces `target/release/githits`. Use `pkg info` for text,
@@ -107,6 +119,8 @@ Build the TypeScript CLI with `bun run build` before comparing both implementati
 bun run smoke:cli -- --case pkg_info --cli-bin target/release/githits
 bun run smoke:mcp -- --case pkg_info --cli-bin target/release/githits
 bun run smoke:cli -- --case pkg_info --cli-bin target/release/githits --compare-cli-entry dist/cli.js
+bun run smoke:cli -- --case grep --cli-bin target/release/githits --compare-cli-entry dist/cli.js
+bun run smoke:mcp -- --case grep --cli-bin target/release/githits
 ```
 
 The subset checks unauthenticated handling using an isolated config and uses
@@ -114,3 +128,6 @@ the current login for live calls. Comparison pins single-target and batch
 release inputs, disables color, and compares CLI and MCP text and JSON at the
 pipe's default width. It reports known public API differences separately and
 normalizes counts and refresh dates that can change between requests.
+The grep subset tests repository and hosted-documentation matching and
+continuation. It retains the emitted read locators. The full TypeScript suite
+also replays those locators through the `read` tool.

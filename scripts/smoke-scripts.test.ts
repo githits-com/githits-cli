@@ -13,6 +13,7 @@ import {
   assertSearchTerminalText,
   assertTransitiveVulnerabilityText,
   buildMcpParityCommand,
+  compareGrepJson,
   comparePkgInfoJson,
   comparePkgInfoText,
   EXPECTED_STABLE_TOP_LEVEL_COMMANDS,
@@ -1113,5 +1114,27 @@ it("keeps cargo metadata parity smoke on the client-normalized path", () => {
     cliArgs: ["pkg", "info", "cargo:serde", "--json"],
     mcpTool: "pkg_info",
     mcpArgs: { target: "cargo:serde", format: "json" },
+  });
+});
+
+it("selects the grep smoke subset and reports gaps without hiding mismatches", () => {
+  expect(parseCliSmokeArgs(["--case", "grep"]).caseName).toBe("grep");
+  expect(parseMcpSmokeArgs(["--case", "grep"]).caseName).toBe("grep");
+  const expected = {
+    hits: [{ line: 12 }],
+    nextCursor: "first",
+    targetResolutions: [],
+    indexingEstimates: [],
+    pathWarnings: ["diagnosed path"],
+  };
+  expect(
+    compareGrepJson({ hits: [{ line: 13 }], nextCursor: "other" }, expected),
+  ).toEqual({
+    known: ["targetResolutions", "indexingEstimates", "pathWarnings"],
+    unexpected: ["hits.0.line", "nextCursor"],
+  });
+  expect(compareGrepJson({ ...expected, pathWarnings: [] }, expected)).toEqual({
+    known: [],
+    unexpected: ["pathWarnings"],
   });
 });

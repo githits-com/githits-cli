@@ -44,7 +44,7 @@ interface ErrorEnvelope {
 export interface CliSmokeOptions {
   mode: "live" | "unauthenticated";
   target: CliLaunchTarget;
-  caseName?: "pkg_info";
+  caseName?: "pkg_info" | "grep";
   compare?: CliLaunchTarget;
 }
 
@@ -394,10 +394,11 @@ export function parseCliSmokeArgs(
   for (let index = 0; index < parsed.remainingArgs.length; index += 1) {
     const value = parsed.remainingArgs[index];
     if (value === "--case") {
-      if (caseName || parsed.remainingArgs[index + 1] !== "pkg_info") {
-        throw new Error("--case must specify pkg_info once");
+      const requested = parsed.remainingArgs[index + 1];
+      if (caseName || (requested !== "pkg_info" && requested !== "grep")) {
+        throw new Error("--case must specify pkg_info or grep once");
       }
-      caseName = "pkg_info";
+      caseName = requested;
       index += 1;
       continue;
     }
@@ -424,12 +425,10 @@ export function parseCliSmokeArgs(
 
   if (
     compare &&
-    (caseName !== "pkg_info" ||
-      parsed.target.kind !== "native" ||
-      mode !== "live")
+    (!caseName || parsed.target.kind !== "native" || mode !== "live")
   ) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info, --cli-bin and live mode",
+      "--compare-cli-entry requires --case pkg_info or grep, --cli-bin and live mode",
     );
   }
   return {
@@ -1177,20 +1176,15 @@ interface PackageComparison {
   unexpected: string[];
 }
 
-export function comparePkgInfoJson(
+function compareJsonFields(
   actual: unknown,
   expected: unknown,
+  isKnownGap: (path: string) => boolean,
 ): PackageComparison {
   const diff: PackageComparison = { known: [], unexpected: [] };
   function compare(left: unknown, right: unknown, path: string): void {
     if (Bun.deepEquals(left, right)) return;
-    const field = /^results\.\d+\.info\.(.+)$/.exec(path)?.[1];
-    if (
-      left === undefined &&
-      right !== undefined &&
-      field &&
-      PUBLIC_API_PKG_INFO_GAPS.has(field)
-    ) {
+    if (left === undefined && right !== undefined && isKnownGap(path)) {
       diff.known.push(path);
       return;
     }
@@ -1221,12 +1215,38 @@ export function comparePkgInfoJson(
     }
     diff.unexpected.push(path || "response");
   }
-  compare(
+  compare(actual, expected, "");
+  return diff;
+}
+
+export function comparePkgInfoJson(
+  actual: unknown,
+  expected: unknown,
+): PackageComparison {
+  return compareJsonFields(
     normalizePkgInfoComparisonJson(actual),
     normalizePkgInfoComparisonJson(expected),
-    "",
+    (path) => {
+      const field = /^results\.\d+\.info\.(.+)$/.exec(path)?.[1];
+      return field !== undefined && PUBLIC_API_PKG_INFO_GAPS.has(field);
+    },
   );
-  return diff;
+}
+
+const PUBLIC_API_GREP_GAPS = new Set([
+  "targetResolutions",
+  "pathWarnings",
+  "indexingEstimates",
+  "details.indexingEstimate",
+]);
+
+export function compareGrepJson(
+  actual: unknown,
+  expected: unknown,
+): PackageComparison {
+  return compareJsonFields(actual, expected, (path) =>
+    PUBLIC_API_GREP_GAPS.has(path),
+  );
 }
 
 function normalizePkgInfoComparisonText(text: string): string {
@@ -1484,6 +1504,145 @@ async function runPkgInfoCliSubset(options: CliSmokeOptions): Promise<void> {
   );
   await assertJsonParity(env, PKG_INFO_PARITY_FIXTURES);
   console.log("CLI pkg_info live smoke passed");
+}
+
+const GREP_PINNED_REPOSITORY =
+  "github:expressjs/express@dbac741a49a5a64336b70c06e85c2e2706e36336";
+
+async function runGrepCliSubset(options: CliSmokeOptions): Promise<void> {
+  const isolate = createIsolatedSmokeEnvironment("githits-cli-grep-");
+  const input = [
+    "grep",
+    "router",
+    SMOKE_PACKAGE_SPEC,
+    "--path",
+    "lib/express.js",
+    "--limit",
+    "1",
+    "--wait",
+    "0",
+  ];
+  try {
+    assertJsonErrorCode(
+      await runCliWithEnv([...input, "--json"], isolate.env),
+      "grep auth",
+      "AUTH_REQUIRED",
+    );
+    console.log("CLI grep unauthenticated smoke passed");
+  } finally {
+    isolate.cleanup();
+  }
+  if (options.mode === "unauthenticated") return;
+  const env = {
+    ...inheritedEnv(),
+    GITHITS_DISABLE_UPDATE_CHECK: "1",
+    GITHITS_DISABLE_SKILL_UPDATE: "1",
+    NO_COLOR: "1",
+  };
+  const probe = await runCliWithEnv([...input, "--json"], env);
+  if (
+    probe.exitCode !== 0 &&
+    assertCleanErrorEnvelope(probe.stderr, "grep auth probe").code ===
+      "AUTH_REQUIRED"
+  ) {
+    assert(!options.compare, "Authenticated grep comparison requires a login");
+    console.log("AUTH_REQUIRED: live grep smoke skipped");
+    return;
+  }
+  const first = assertJsonOutput(probe, "grep first page");
+  assertRecord(first, "grep first page");
+  assert(
+    typeof first.nextCursor === "string" &&
+      Array.isArray(first.hits) &&
+      first.hits.length === 1,
+    "grep first page must return one hit and a cursor",
+  );
+  const cursor = first.nextCursor;
+  const args = { pattern: "router", max_matches: 1, wait_timeout_ms: 0 };
+  for (const [label, target, path, next] of [
+    ["package", SMOKE_PACKAGE_SPEC, "lib/express.js", undefined],
+    ["repository", GREP_PINNED_REPOSITORY, "lib/express.js", undefined],
+    ["hosted docs", "site:expressjs.com/en", undefined, undefined],
+    ["continuation", SMOKE_PACKAGE_SPEC, "lib/express.js", cursor],
+  ] as const) {
+    const cli = ["grep", args.pattern, target, "--limit", "1", "--wait", "0"];
+    if (path) cli.push("--path", path);
+    if (next) cli.push("--cursor", next);
+    const mcp = {
+      ...args,
+      targets: [
+        {
+          target,
+          ...(path && { path_selectors: [{ kind: "exact", value: path }] }),
+        },
+      ],
+      ...(next && { cursor: next }),
+    };
+    for (const format of ["text", "json"] as const) {
+      for (const surface of ["CLI", "MCP"] as const) {
+        const context = `grep ${label} ${surface} ${format}`;
+        const run = async (target: CliLaunchTarget): Promise<unknown> => {
+          if (surface === "CLI") {
+            const result = await runCliWithEnv(
+              format === "json" ? [...cli, "--json"] : cli,
+              env,
+              target,
+            );
+            return format === "json"
+              ? assertJsonOutput(result, context)
+              : assertTerminalOutput(result, context);
+          }
+          const output = await runMcpOutput(
+            "grep",
+            { ...mcp, format },
+            env,
+            target,
+          );
+          return format === "json"
+            ? parseJson(output, context)
+            : output.trimEnd();
+        };
+        const expected = options.compare
+          ? await run(options.compare)
+          : undefined;
+        const actual = await run(options.target);
+        if (format === "json") {
+          assertRecord(actual, context);
+          assert(
+            Array.isArray(actual.hits) &&
+              actual.hits.length > 0 &&
+              Array.isArray(actual.targets),
+            `${context}: missing hit and target evidence`,
+          );
+        } else {
+          assert(
+            typeof actual === "string" &&
+              actual.includes("Sources:") &&
+              actual.includes("Read:"),
+            `${context}: missing sources or read locators`,
+          );
+        }
+        if (!options.compare) continue;
+        const diff =
+          format === "json"
+            ? compareGrepJson(actual, expected)
+            : {
+                known: [],
+                unexpected: actual === expected ? [] : ["terminal text"],
+              };
+        assert(
+          diff.unexpected.length === 0,
+          `${context}: unexpected differences: ${diff.unexpected.join(", ")}`,
+        );
+        console.log(
+          diff.known.length
+            ? `Known public API differences for ${context}: ${diff.known.join(", ")}`
+            : `Matched ${context}`,
+        );
+      }
+    }
+  }
+  console.log("CLI grep live smoke passed");
 }
 
 async function assertUnauthenticatedBehavior(): Promise<void> {
@@ -3646,6 +3805,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   process.stderr.write(
     `[smoke] CLI launch target: ${formatCliLaunchTarget(options.target)}\n`,
   );
+  if (options.caseName === "grep") {
+    await runGrepCliSubset(options);
+    return;
+  }
   if (options.caseName === "pkg_info") {
     await runPkgInfoCliSubset(options);
     return;
