@@ -706,15 +706,15 @@ When a new tool lands with both MCP and CLI surfaces:
   Global, authentication and malformed responses remain whole-tool errors.
   Package lookup failures in JSON carry a typed error at their position.
   An unavailable exact changelog can leave the selected release usable.
-- **Evidence-only vulnerability field.** Both compact text surfaces use the same
-  `Latest:` (or `Selected:` for an explicit or differing selection) and `Native history:` labels and do
-  not append an inline action. CLI help
-  routes full-history inspection to
-  `githits pkg vulns <registry>:<name> --scope all`; the MCP descriptor routes it
-  to `pkg_vulns` with `advisory_scope: "all"`. Package-summary text otherwise
-  differs only through ANSI and width inputs: color-enabled CLI output uses
-  non-bold cyan for repository/homepage URL substrings, while no-color CLI and
-  MCP retain identical content and hierarchy.
+- **Vulnerability field.** Both compact text surfaces use the same `Latest:`
+  or `Selected:` label for release affectedness and `Native history:` for the
+  package-wide advisory count. When unresolved advisory findings exist, their
+  coverage explanation includes the exact-release follow-up described above.
+  CLI help routes full-history inspection to
+  `githits pkg vulns <registry>:<name> --scope all`. The MCP descriptor routes it
+  to `pkg_vulns` with `advisory_scope: "all"`. Both share the same overview
+  layout and use their own follow-up syntax. Color-enabled CLI output uses
+  non-bold cyan for repository and homepage URLs.
 - **Compact versus detailed fetching.** Default text requests
   `includeVerboseFields: false`; verbose text and JSON request `true` on both
   surfaces. Native advisory count is selected in every mode. Detailed modes

@@ -472,13 +472,13 @@ describe("pkg_info batch input", () => {
       }),
     );
     const result = await tool.handler({
-      target: "npm:express",
+      target: " NPM:express ",
       targets: [],
       format: "json",
     });
     expect(result.isError).toBeUndefined();
     expect(parseText(result)).toMatchObject({
-      results: [{ target: "npm:express", info: { name: "express" } }],
+      results: [{ target: " NPM:express ", info: { name: "express" } }],
     });
     expect(packageSummary).not.toHaveBeenCalled();
     expect(packageSummaryBatch).toHaveBeenCalledWith({

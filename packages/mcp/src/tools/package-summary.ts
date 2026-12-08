@@ -83,8 +83,8 @@ export function createPackageSummaryTool(
     handler: async (args, context) => {
       try {
         const targets = args.targets?.length ? args.targets : undefined;
-        const target = args.target?.trim();
-        if (targets && target)
+        const target = args.target;
+        if (targets && target?.trim())
           throw new InvalidPackageSpecError(
             "Pass either target or targets, not both.",
           );
@@ -106,7 +106,7 @@ export function createPackageSummaryTool(
         }
         const summary = await service.packageSummary(
           {
-            ...parsePackageSummaryTarget(input),
+            ...parsePackageSummaryTarget(input.trim()),
             includeVerboseFields: args.verbose === true,
           },
           ...serviceRequestArgs(context?.signal),
