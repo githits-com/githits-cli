@@ -153,6 +153,7 @@ CI:
 | --- | --- | --- | --- |
 | CLI login tokens and personal tokens work through the public API | Existing TypeScript OAuth logins work with the public API in production and development. Personal tokens remain unverified. | Authenticated package-info calls | Spike part 1 |
 | Rust reads the Keychain entries the TypeScript CLI wrote | Verified with the native macOS Keychain adapter and existing production and development logins. Windows chunking and Linux secret service remain in the host-features phase. | Authenticated release-binary package-info calls | Host features |
+| Config field validation matches TypeScript for incorrectly typed `auth` and `auth.storage` | Decide whether to fix TypeScript accepting a non-table `auth` value, such as a TOML date, before matching its behavior. | Port config parsing and validation. | Host features (phase 5) |
 | The public API path is efficient enough for each tool | Unknown; the gateway adds a network hop | Spike measurements, then each tool port | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known gaps for `pkg info` and `grep` (above); others unknown | Field contract table per tool | Each tool port |
 | Porting rate and total effort | Unknown | Spike part 2 report | Spike part 2 |
