@@ -27,9 +27,20 @@ impl Environment {
                 return Err(configuration("Invalid GITHITS_ENV: use prod or dev."));
             }
         };
-        let api_url = env_value("GITHITS_PUBLIC_API_URL").unwrap_or_else(|| api.into());
-        let api_url =
-            Url::parse(&api_url).map_err(|_| configuration("Invalid GITHITS_PUBLIC_API_URL."))?;
+        let api_url = env::var_os("GITHITS_PUBLIC_API_URL").unwrap_or_else(|| api.into());
+        let api_url = api_url
+            .to_str()
+            .and_then(|value| Url::parse(value).ok())
+            .ok_or_else(|| configuration("Invalid GITHITS_PUBLIC_API_URL: expected an HTTPS URL or an HTTP loopback URL."))?;
+        let loopback = matches!(
+            api_url.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]")
+        );
+        if !(api_url.scheme() == "https" || (api_url.scheme() == "http" && loopback)) {
+            return Err(configuration(
+                "Invalid GITHITS_PUBLIC_API_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1].",
+            ));
+        }
         let mcp_namespace = env_value("GITHITS_MCP_URL").unwrap_or_else(|| mcp.into());
         Ok(Self {
             api_url,

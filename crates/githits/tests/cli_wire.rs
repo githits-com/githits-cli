@@ -8,6 +8,29 @@ const CLI: &str = env!("CARGO_BIN_EXE_githits");
 const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
 
 #[test]
+fn requires_https_for_non_loopback_overrides_before_loading_credentials() {
+    for url in ["", "http://example.test"] {
+        let output = Command::new(CLI)
+            .args(["pkg", "info", "npm:express", "--json"])
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_AUTH_STORAGE", "invalid-mode")
+            .env_remove("GITHITS_API_TOKEN")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("Invalid GITHITS_PUBLIC_API_URL")
+        );
+    }
+}
+
+#[test]
 fn malformed_package_info_commands_keep_the_json_error_contract() {
     for (args, message) in [
         (

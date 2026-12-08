@@ -50,8 +50,8 @@ The release build produces `target/release/githits`. Use `pkg info` for text,
 `pkg info --json` for structured output and `mcp start` to serve `pkg_info`
 over stdio. The public API URL defaults to `https://api.githits.dev`.
 `GITHITS_ENV=dev` selects `https://api-dev.githits.dev`, and
-`GITHITS_PUBLIC_API_URL` overrides either preset. `GITHITS_MCP_URL` changes the
-credential namespace.
+`GITHITS_PUBLIC_API_URL` overrides either preset and accepts HTTPS and HTTP
+loopback URLs. `GITHITS_MCP_URL` changes the credential namespace.
 
 The binary first uses `GITHITS_API_TOKEN` when set. Otherwise it reads the
 existing TypeScript CLI credential in that MCP URL's namespace, using the
@@ -62,6 +62,8 @@ documented in [Configuration](config.md). It also checks the legacy TypeScript
 locations, preferring the newest entry by creation time or the canonical entry
 when timestamps are ambiguous. The spike reads these files in place. Renew an
 expired login with `npx githits@latest login` in the corresponding environment.
+macOS may request Keychain access when a locally rebuilt binary first reads an
+existing login.
 
 ## Local checks
 
