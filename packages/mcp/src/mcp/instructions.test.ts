@@ -63,7 +63,7 @@ describe("buildMcpQuickStart", () => {
       "repository-relative paths",
       "returned site/page locators",
       "Replace uppercase placeholders with actual values",
-      "Use the verified registry or provider",
+      "Never infer a provider",
       "Omit the version or ref for default selection",
       "Use `#` for a symbol or heading selector and `@` for a revision",
       "Do not guess tags",
