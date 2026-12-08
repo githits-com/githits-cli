@@ -57,51 +57,59 @@ fn malformed_package_info_commands_keep_the_json_error_contract() {
 }
 
 #[test]
-fn auth_storage_errors_identify_the_source_without_echoing_its_contents() {
+fn auth_storage_errors_identify_the_source_and_invalid_setting() {
     let config_root =
         std::env::temp_dir().join(format!("githits-cli-{}-auth-config", std::process::id()));
     let config_dir = config_root.join("githits");
     std::fs::create_dir(&config_root).unwrap();
     std::fs::create_dir(&config_dir).unwrap();
     let config_file = config_dir.join("config.toml");
-    let invalid = "invalid-storage-fixture";
+    let invalid = " invalid-storage-fixture ";
+    let mode_error = format!(
+        "Invalid auth storage mode \"{invalid}\". Use \"keychain\" or \"file\". File mode stores OAuth credentials unencrypted on disk."
+    );
+    let path = config_file.display();
     let cases = [
-        (Some(invalid), "", "GITHITS_AUTH_STORAGE"),
         (
-            None,
-            "[auth]\nstorage = \"invalid-storage-fixture\"",
-            "auth.storage in GitHits config.toml",
+            invalid,
+            String::new(),
+            format!("Invalid GITHITS_AUTH_STORAGE: {mode_error}"),
         ),
         (
-            None,
-            "[auth]\nstorage = invalid-storage-fixture",
-            "Could not parse GitHits config.toml",
+            "",
+            format!("[auth]\nstorage = \"{invalid}\""),
+            format!("Invalid GitHits config at {path}: {mode_error}"),
+        ),
+        (
+            "",
+            "[auth]\nstorage = malformed-fixture".into(),
+            format!(
+                "Cannot parse GitHits config at {path}: string values must be quoted, expected literal string at line 2, column 11"
+            ),
         ),
     ];
-    let outputs = cases.map(|(mode, raw_toml, source)| {
+    let outputs = cases.map(|(mode, raw_toml, expected)| {
         std::fs::write(&config_file, raw_toml).unwrap();
         let output = Command::new(CLI)
             .args(["pkg", "info", "npm:express", "--json"])
             .env("GITHITS_ENV", "prod")
             .env_remove("GITHITS_PUBLIC_API_URL")
             .env_remove("GITHITS_API_TOKEN")
-            .env("GITHITS_AUTH_STORAGE", mode.unwrap_or_default())
+            .env("GITHITS_AUTH_STORAGE", mode)
             .env("XDG_CONFIG_HOME", &config_root)
             .env("APPDATA", &config_root)
             .output()
             .unwrap();
-        (output, source)
+        (output, expected)
     });
     std::fs::remove_dir_all(config_root).unwrap();
-    for (output, source) in outputs {
+    for (output, expected) in outputs {
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["code"], "INVALID_ARGUMENT");
-        let message = error["error"].as_str().unwrap();
-        assert!(message.contains(source));
-        assert!(message.contains("\"keychain\" or \"file\""));
-        assert!(!message.contains(invalid));
+        assert_eq!(error["error"], expected);
+        assert_eq!(error["retryable"], false);
     }
 }
 

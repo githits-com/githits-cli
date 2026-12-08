@@ -157,6 +157,7 @@ CI:
 | The public API data covers every field each TypeScript tool shows | Known gaps for `pkg info` and `grep` (above); others unknown | Field contract table per tool | Each tool port |
 | Porting rate and total effort | Unknown | Spike part 2 report | Spike part 2 |
 | An external host can embed `githits-tools` without depending on the binary | Designed for; unproven | Embedding test in spike part 1 | Spike part 1 |
+| The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
 
 ## Cross-cutting considerations
 

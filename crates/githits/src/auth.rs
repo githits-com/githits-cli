@@ -107,7 +107,7 @@ fn expired_credential() -> Failure {
     )
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 struct Config {
     auth: Option<AuthConfig>,
 }
@@ -115,6 +115,24 @@ struct Config {
 #[derive(Deserialize)]
 struct AuthConfig {
     storage: Option<String>,
+}
+
+enum StorageMode {
+    Keychain,
+    File,
+}
+
+impl StorageMode {
+    fn parse(value: &str, source: impl FnOnce() -> String) -> Result<Self, Failure> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "keychain" | "" => Ok(Self::Keychain),
+            "file" => Ok(Self::File),
+            _ => Err(configuration(&format!(
+                "{}: Invalid auth storage mode \"{value}\". Use \"keychain\" or \"file\". File mode stores OAuth credentials unencrypted on disk.",
+                source(),
+            ))),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -137,22 +155,14 @@ fn config_dir() -> Option<PathBuf> {
 }
 
 fn read_stored_token(namespace: &str) -> Result<Option<StoredToken>, Failure> {
-    let (mode, source) = match env_value("GITHITS_AUTH_STORAGE") {
-        Some(mode) => (mode, "GITHITS_AUTH_STORAGE"),
-        None => (
-            read_auth_config()?
-                .auth
-                .and_then(|auth| auth.storage)
-                .unwrap_or_default(),
-            "auth.storage in GitHits config.toml",
-        ),
+    let mode = env::var("GITHITS_AUTH_STORAGE").ok();
+    let mode = match mode.filter(|mode| !mode.trim().is_empty()) {
+        Some(mode) => StorageMode::parse(&mode, || "Invalid GITHITS_AUTH_STORAGE".into())?,
+        None => read_configured_storage_mode()?,
     };
-    match mode.trim().to_ascii_lowercase().as_str() {
-        "keychain" | "" => read_keychain(namespace),
-        "file" => Ok(read_file(namespace)),
-        _ => Err(configuration(&format!(
-            "Invalid {source}. Use \"keychain\" or \"file\"."
-        ))),
+    match mode {
+        StorageMode::Keychain => read_keychain(namespace),
+        StorageMode::File => Ok(read_file(namespace)),
     }
 }
 
@@ -176,25 +186,50 @@ fn mac_legacy_config_dir() -> Option<PathBuf> {
         .map(|home| home.join("Library/Application Support/githits"))
 }
 
-fn read_auth_config() -> Result<Config, Failure> {
-    for path in config_dir().into_iter().chain(mac_legacy_config_dir()) {
-        match fs::read_to_string(path.join("config.toml")) {
+fn read_configured_storage_mode() -> Result<StorageMode, Failure> {
+    for dir in config_dir().into_iter().chain(mac_legacy_config_dir()) {
+        let path = dir.join("config.toml");
+        match fs::read_to_string(&path) {
             Ok(contents) => {
-                return toml::from_str(&contents).map_err(|_| {
-                    configuration(
-                        "Could not parse GitHits config.toml. Set auth.storage to \"keychain\" or \"file\".",
-                    )
+                let config: Config = toml::from_str(&contents).map_err(|error| {
+                    let mut detail = error.message().to_owned();
+                    if let Some(span) = error.span() {
+                        let (mut line, mut column) = (1, 1);
+                        for (_, character) in
+                            contents.char_indices().take_while(|(i, _)| *i < span.start)
+                        {
+                            if character == '\n' {
+                                line += 1;
+                                column = 1;
+                            } else {
+                                column += 1;
+                            }
+                        }
+                        detail = format!("{detail} at line {line}, column {column}");
+                    }
+                    configuration(&format!(
+                        "Cannot parse GitHits config at {}: {detail}",
+                        path.display(),
+                    ))
+                })?;
+                let mode = config
+                    .auth
+                    .and_then(|auth| auth.storage)
+                    .unwrap_or_default();
+                return StorageMode::parse(&mode, || {
+                    format!("Invalid GitHits config at {}", path.display())
                 });
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => {
-                return Err(configuration(
-                    "Could not read GitHits config.toml. Check the file or set GITHITS_AUTH_STORAGE to \"keychain\" or \"file\".",
-                ));
+            Err(error) => {
+                return Err(configuration(&format!(
+                    "Cannot parse GitHits config at {}: {error}",
+                    path.display(),
+                )));
             }
         }
     }
-    Ok(Config::default())
+    Ok(StorageMode::Keychain)
 }
 
 fn read_token_file(path: &Path, namespace: &str) -> Option<StoredToken> {
