@@ -1,6 +1,6 @@
 use githits_tools::{
     ApiError, DataGroup, Format, PackageApi, PackageInfo, PackageRequest, PkgInfoInput, Target,
-    TextOptions, ToolDefinition, definitions, format_json, format_pkg_info_batch,
+    TextOptions, ToolDefinition, ToolError, definitions, format_json, format_pkg_info_batch,
     format_pkg_info_json, format_text,
 };
 use serde_json::{Value, json};
@@ -214,11 +214,18 @@ async fn unresolved_advisories_include_the_host_action_for_the_resolved_release(
     assert!(without_action.contains("1 advisory could not be evaluated"));
     assert!(!without_action.contains("Inspect unresolved advisories:"));
     let batch_text = format_pkg_info_batch(
-        &[("npm:express@4.21", Ok(result))],
+        &[
+            ("npm:express@4.21", Ok(result)),
+            (
+                "npm:missing-fixture",
+                Err(ToolError::new("NOT_FOUND", "Package not found.", false)),
+            ),
+        ],
         Format::Text,
         TextOptions::default(),
     );
-    assert!(batch_text.starts_with("Package info: 1/1 resolved\n\n[1] npm:express @ 4.21.2\n"));
+    assert!(batch_text.starts_with("Package info: 1/2 resolved\n\n[1] npm:express @ 4.21.2\n"));
+    assert!(batch_text.ends_with("\n\n[2] npm:missing-fixture\nPackage not found."));
 }
 
 #[tokio::test]

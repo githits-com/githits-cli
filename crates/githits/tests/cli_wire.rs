@@ -237,6 +237,51 @@ fn pkg_info_batch_bounds_parallel_requests_and_preserves_every_position() {
 }
 
 #[test]
+fn pkg_info_batch_reports_auth_and_access_failures_for_the_whole_call() {
+    for (status, code) in [
+        ("401 Unauthorized", "AUTH_REQUIRED"),
+        ("403 Forbidden", "ACCESS_DENIED"),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut client, _) = listener.accept().unwrap();
+                let request = read_request(&mut client);
+                if request.starts_with("GET /v1/packages/npm/express?") {
+                    respond(&mut client, "200 OK", EXPRESS);
+                } else {
+                    assert!(request.starts_with("GET /v1/packages/npm/blocked-fixture?"));
+                    respond(&mut client, status, "{}");
+                }
+            }
+        });
+        let output = Command::new(CLI)
+            .args([
+                "pkg",
+                "info",
+                "--json",
+                "--package",
+                "npm:express",
+                "--package",
+                "npm:blocked-fixture",
+            ])
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .env_remove("GITHITS_DEBUG")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], code);
+        assert!(error.get("results").is_none());
+        server.join().unwrap();
+    }
+}
+
+#[test]
 fn pkg_info_batch_rejects_mixed_inputs_and_over_limit_batches_before_requests() {
     let batch = ["--package", "npm:express"].repeat(31);
     for (args, expected) in [
