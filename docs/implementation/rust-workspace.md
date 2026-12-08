@@ -58,9 +58,10 @@ existing TypeScript CLI credential in that MCP URL's namespace, using the
 macOS Keychain by default or the canonical `auth/auth.json` file in explicit
 file mode. `GITHITS_AUTH_STORAGE` takes precedence over `[auth].storage`
 in `config.toml`. File mode uses the platform GitHits configuration directory
-documented in [Configuration](config.md). The spike's credential access is
-read-only. Renew an expired login with `npx githits@latest login` in the
-corresponding environment.
+documented in [Configuration](config.md). It also checks the legacy TypeScript
+locations, preferring the newest entry by creation time or the canonical entry
+when timestamps are ambiguous. The spike reads these files in place. Renew an
+expired login with `npx githits@latest login` in the corresponding environment.
 
 ## Local checks
 

@@ -2,6 +2,7 @@ mod auth;
 mod mcp;
 
 use auth::Environment;
+use clap::error::{ContextKind, ErrorKind};
 use clap::{Parser, Subcommand};
 use githits_tools::{
     ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
@@ -56,7 +57,11 @@ enum McpCommand {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    match Cli::parse().command {
+    let cli = match parse_cli() {
+        Ok(cli) => cli,
+        Err(exit) => return exit,
+    };
+    match cli.command {
         Command::Pkg {
             command:
                 PackageCommand::Info {
@@ -125,6 +130,50 @@ async fn main() -> ExitCode {
             }
         }
     }
+}
+
+fn parse_cli() -> Result<Cli, ExitCode> {
+    let argv: Vec<_> = env::args_os().collect();
+    let error = match Cli::try_parse_from(&argv) {
+        Ok(cli) => return Ok(cli),
+        Err(error) => error,
+    };
+    if matches!(
+        error.kind(),
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+    ) {
+        return Err(if error.print().is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
+    let package_json = argv.get(1).is_some_and(|arg| arg == "pkg")
+        && argv.get(2).is_some_and(|arg| arg == "info")
+        && argv
+            .iter()
+            .skip(3)
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--json");
+    if package_json {
+        let message = match error.kind() {
+            ErrorKind::MissingRequiredArgument => "error: missing required argument 'spec'".into(),
+            ErrorKind::UnknownArgument => error.get(ContextKind::InvalidArg).map_or_else(
+                || "error: unknown option".into(),
+                |arg| format!("error: unknown option '{arg}'"),
+            ),
+            _ => error
+                .to_string()
+                .lines()
+                .next()
+                .unwrap_or("error: invalid arguments")
+                .to_owned(),
+        };
+        eprintln!("{}", configuration(&message).json());
+    } else {
+        let _ = error.print();
+    }
+    Err(ExitCode::FAILURE)
 }
 
 async fn execute(input: &PkgInfoInput, options: TextOptions) -> Result<String, Failure> {

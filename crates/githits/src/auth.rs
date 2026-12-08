@@ -1,10 +1,12 @@
 use crate::{Failure, auth_failure, configuration};
 use githits_tools::{BearerToken, Url};
 use serde::Deserialize;
+use serde_json::Value;
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -56,6 +58,7 @@ fn env_value(key: &str) -> Option<String> {
 struct StoredToken {
     access_token: String,
     expires_at: Option<String>,
+    created_at: Option<String>,
 }
 
 fn resolve_credential(
@@ -112,7 +115,7 @@ struct AuthConfig {
 #[derive(Deserialize)]
 struct AuthFile {
     version: u8,
-    tokens: BTreeMap<String, StoredToken>,
+    tokens: BTreeMap<String, Value>,
 }
 
 fn config_dir() -> Option<PathBuf> {
@@ -132,15 +135,7 @@ fn read_stored_token(namespace: &str) -> Result<Option<StoredToken>, Failure> {
     let mode = match env_value("GITHITS_AUTH_STORAGE") {
         Some(mode) => mode,
         None => {
-            let config = match config_dir().map(|path| fs::read_to_string(path.join("config.toml")))
-            {
-                Some(Ok(contents)) => toml::from_str::<Config>(&contents)
-                    .map_err(|_| configuration("Invalid GitHits config.toml."))?,
-                Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(configuration("Could not read GitHits config.toml."));
-                }
-                _ => Config::default(),
-            };
+            let config = read_auth_config()?;
             config
                 .auth
                 .and_then(|auth| auth.storage)
@@ -157,12 +152,80 @@ fn read_stored_token(namespace: &str) -> Result<Option<StoredToken>, Failure> {
 }
 
 fn read_file(namespace: &str) -> Option<StoredToken> {
-    let path = config_dir()?.join("auth/auth.json");
+    let canonical =
+        config_dir().and_then(|path| read_token_file(&path.join("auth/auth.json"), namespace));
+    let legacy_paths = mac_legacy_config_dir()
+        .map(|path| path.join("auth/auth.json"))
+        .into_iter()
+        .chain(env::home_dir().map(|home| home.join(".githits/auth.json")));
+    select_file_token(
+        canonical,
+        legacy_paths.filter_map(|path| read_token_file(&path, namespace)),
+    )
+}
+
+fn mac_legacy_config_dir() -> Option<PathBuf> {
+    cfg!(target_os = "macos")
+        .then(env::home_dir)
+        .flatten()
+        .map(|home| home.join("Library/Application Support/githits"))
+}
+
+fn read_auth_config() -> Result<Config, Failure> {
+    for path in config_dir().into_iter().chain(mac_legacy_config_dir()) {
+        match fs::read_to_string(path.join("config.toml")) {
+            Ok(contents) => {
+                return toml::from_str(&contents)
+                    .map_err(|_| configuration("Invalid GitHits config.toml."));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(configuration("Could not read GitHits config.toml.")),
+        }
+    }
+    Ok(Config::default())
+}
+
+fn read_token_file(path: &Path, namespace: &str) -> Option<StoredToken> {
     let contents = fs::read(path).ok()?;
     let mut store: AuthFile = serde_json::from_slice(&contents).ok()?;
-    (store.version == 1)
-        .then(|| store.tokens.remove(namespace))
-        .flatten()
+    if store.version != 1 {
+        return None;
+    }
+    serde_json::from_value(store.tokens.remove(namespace)?).ok()
+}
+
+fn select_file_token(
+    canonical: Option<StoredToken>,
+    legacy: impl Iterator<Item = StoredToken>,
+) -> Option<StoredToken> {
+    let mut candidates: Vec<_> = canonical
+        .into_iter()
+        .map(|token| (true, token))
+        .chain(legacy.map(|token| (false, token)))
+        .map(|(canonical, token)| {
+            let timestamp = token
+                .created_at
+                .as_deref()
+                .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok());
+            (canonical, token, timestamp)
+        })
+        .collect();
+    if candidates.len() < 2 {
+        return candidates.pop().map(|(_, token, _)| token);
+    }
+    candidates.sort_by_key(|(_, _, timestamp)| Reverse(*timestamp));
+    if candidates
+        .iter()
+        .all(|(_, _, timestamp)| timestamp.is_some())
+        && candidates[0].2 != candidates[1].2
+    {
+        return candidates.into_iter().next().map(|(_, token, _)| token);
+    }
+    // As in the TypeScript file store, ties or invalid timestamps are ambiguous.
+    candidates
+        .into_iter()
+        .find(|(canonical, _, _)| *canonical)
+        .map(|(_, token, _)| token)
 }
 
 #[cfg(target_os = "macos")]
@@ -188,6 +251,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn file_mode_preserves_legacy_lookup_and_canonical_ambiguity_rules() {
+        let token = |access_token: &str, created_at: &str| StoredToken {
+            access_token: access_token.into(),
+            expires_at: None,
+            created_at: Some(created_at.into()),
+        };
+        let older = || token("older-file-fixture", "2025-01-01T00:00:00Z");
+        let newer = || token("newer-file-fixture", "2026-01-01T00:00:00Z");
+        let same_age = || token("legacy-file-fixture", "2025-01-01T00:00:00Z");
+        assert_eq!(
+            select_file_token(None, [newer()].into_iter())
+                .unwrap()
+                .access_token,
+            "newer-file-fixture",
+        );
+        assert_eq!(
+            select_file_token(Some(older()), [newer()].into_iter())
+                .unwrap()
+                .access_token,
+            "newer-file-fixture",
+        );
+        assert_eq!(
+            select_file_token(Some(older()), [same_age()].into_iter())
+                .unwrap()
+                .access_token,
+            "older-file-fixture",
+        );
+        assert_eq!(
+            select_file_token(
+                Some(older()),
+                [token("undated-file", "invalid")].into_iter()
+            )
+            .unwrap()
+            .access_token,
+            "older-file-fixture",
+        );
+        assert!(select_file_token(None, [older(), same_age()].into_iter()).is_none());
+    }
+
+    #[test]
     fn credential_lookup_prefers_the_environment_and_detects_expiry() {
         let now = OffsetDateTime::UNIX_EPOCH;
         let result = resolve_credential(Some("fixture"), || panic!("store must not be read"), now);
@@ -197,6 +300,7 @@ mod tests {
         let token = |date: &str| StoredToken {
             access_token: "fixture".into(),
             expires_at: Some(date.into()),
+            created_at: None,
         };
         let result = resolve_credential(None, || Ok(Some(token("1971-01-01T00:00:00Z"))), now);
         assert!(result.is_ok());

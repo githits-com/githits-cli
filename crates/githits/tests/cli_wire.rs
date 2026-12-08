@@ -8,6 +8,32 @@ const CLI: &str = env!("CARGO_BIN_EXE_githits");
 const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
 
 #[test]
+fn malformed_package_info_commands_keep_the_json_error_contract() {
+    for (args, message) in [
+        (
+            vec!["pkg", "info", "--json"],
+            "error: missing required argument 'spec'",
+        ),
+        (
+            vec!["pkg", "info", "npm:express", "--unknown-option", "--json"],
+            "error: unknown option '--unknown-option'",
+        ),
+    ] {
+        let output = Command::new(CLI)
+            .args(args)
+            .env("GITHITS_ENV", "invalid")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        assert_eq!(error["error"], message);
+        assert_eq!(error["retryable"], false);
+    }
+}
+
+#[test]
 fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());

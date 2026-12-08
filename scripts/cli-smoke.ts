@@ -1259,6 +1259,16 @@ async function runPkgInfoCliSubset(options: CliSmokeOptions): Promise<void> {
   const isolated = createIsolatedSmokeEnvironment("githits-cli-pkg-info-");
   const args = ["pkg", "info", "npm:express"];
   try {
+    for (const invalid of [
+      ["pkg", "info", "--json"],
+      [...args, "--unknown-option", "--json"],
+    ]) {
+      assertJsonErrorCode(
+        await runCliWithEnv(invalid, isolated.env),
+        "pkg info parser error",
+        "INVALID_ARGUMENT",
+      );
+    }
     assertJsonErrorCode(
       await runCliWithEnv([...args, "--json"], isolated.env),
       "pkg info auth",
@@ -3453,12 +3463,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     );
   }
 
-  const invalidJson = await runCli([
-    "pkg",
-    "info",
-    "npm:express@4.18.0",
-    "--json",
-  ]);
+  const invalidJson = await runCli(["pkg", "info", "npm:express@", "--json"]);
   assertJsonErrorCode(
     invalidJson,
     "pkg info invalid json error",
