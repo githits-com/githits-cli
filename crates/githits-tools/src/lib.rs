@@ -39,8 +39,8 @@ pub struct ToolAnnotations {
     pub open_world: bool,
 }
 
-pub fn definitions() -> [ToolDefinition; 2] {
-    [package_definition(), grep_definition()]
+pub fn definitions() -> [ToolDefinition; 1] {
+    [package_definition()]
 }
 
 fn package_definition() -> ToolDefinition {

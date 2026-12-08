@@ -1,6 +1,6 @@
 use githits_tools::{
     GrepApi, GrepError, GrepInput, GrepRequest, GrepResponse, GrepSyntax, GrepTextOptions,
-    MAX_GREP_WAIT_TIMEOUT_MS, definitions, format_grep_error,
+    MAX_GREP_WAIT_TIMEOUT_MS, format_grep_error, grep_definition,
 };
 use serde_json::{Value, json};
 
@@ -57,10 +57,7 @@ fn options(syntax: GrepSyntax) -> GrepTextOptions {
 
 #[test]
 fn grep_descriptor_leads_with_the_selection_sentence() {
-    let grep = definitions()
-        .into_iter()
-        .find(|tool| tool.name == "grep")
-        .unwrap();
+    let grep = grep_definition();
     let (sentence, _) = grep.description.split_once('.').unwrap();
     assert_eq!(
         sentence,
