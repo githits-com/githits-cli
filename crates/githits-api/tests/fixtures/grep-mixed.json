@@ -9,8 +9,20 @@
       "target_index": 0,
       "line": 6,
       "line_content": "café pattern",
-      "line_slice": {"content": "café pattern", "start_byte": 0, "end_byte": 13, "original_line_bytes": 13},
-      "context_before_slices": [{"content": "// Before", "start_byte": 0, "end_byte": 9, "original_line_bytes": 9}],
+      "line_slice": {
+        "content": "café pattern",
+        "start_byte": 0,
+        "end_byte": 13,
+        "original_line_bytes": 13
+      },
+      "context_before_slices": [
+        {
+          "content": "// Before",
+          "start_byte": 0,
+          "end_byte": 9,
+          "original_line_bytes": 9
+        }
+      ],
       "context_after_slices": [],
       "match_start_byte": 6,
       "match_end_byte": 13,
@@ -22,7 +34,7 @@
         "start_line": 6,
         "end_line": 6
       },
-      "content_safety": {"filtered": false, "modifications": []}
+      "content_safety": { "filtered": false, "modifications": [] }
     },
     {
       "kind": "site",
@@ -30,15 +42,28 @@
       "target_index": 1,
       "line": 9,
       "line_content": "pattern",
-      "line_slice": {"content": "pattern", "start_byte": 0, "end_byte": 7, "original_line_bytes": 7},
+      "line_slice": {
+        "content": "pattern",
+        "start_byte": 0,
+        "end_byte": 7,
+        "original_line_bytes": 7
+      },
       "context_before_slices": [],
       "context_after_slices": [],
       "match_start_byte": 0,
       "match_end_byte": 7,
       "source_match_start_byte": 0,
       "source_match_end_byte": 7,
-      "read": {"target": "https://docs.example.test/reference", "path": null, "start_line": 9, "end_line": 9},
-      "content_safety": {"filtered": true, "modifications": ["future_normalization"]}
+      "read": {
+        "target": "https://docs.example.test/reference",
+        "path": null,
+        "start_line": 9,
+        "end_line": 9
+      },
+      "content_safety": {
+        "filtered": true,
+        "modifications": ["future_normalization"]
+      }
     }
   ],
   "targets": [

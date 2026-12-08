@@ -17,8 +17,8 @@
       "message": "Source indexing is still running.",
       "repo_url": "https://github.com/example/example",
       "requested_version": "1.2.3",
-      "suggested_refs": [{"ref": "refs/heads/main", "version": null}],
-      "available_refs": [{"ref": "refs/tags/v1.2.2", "version": "1.2.2"}],
+      "suggested_refs": [{ "ref": "refs/heads/main", "version": null }],
+      "available_refs": [{ "ref": "refs/tags/v1.2.2", "version": "1.2.2" }],
       "available_versions": null
     },
     {
