@@ -249,6 +249,42 @@ async fn distinguishes_a_missing_credential_from_api_authentication_rejection() 
 }
 
 #[tokio::test]
+async fn renders_version_recovery_with_the_host_action() {
+    struct Unpublished;
+    impl PackageApi for Unpublished {
+        async fn package_info(&self, _: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+            Err(ApiError::VersionNotFound {
+                available_versions: (1..=6)
+                    .rev()
+                    .map(|number| format!("{number}.0.0"))
+                    .collect(),
+            })
+        }
+    }
+    let target = Target::parse("npm:express@99.0.0").unwrap();
+    let Err(error) = target.run(&Unpublished, Format::Text, false).await else {
+        panic!("expected version not found");
+    };
+    let error = error.with_version_retry(|target| format!("Try: git-test pkg info {target}"));
+    let text = error.text(80, None);
+    assert!(text.starts_with("Version not found: npm:express@99.0.0.\n"));
+    assert!(text.contains("Did you mean 6.0.0, 5.0.0, 4.0.0, 3.0.0, 2.0.0 (+1 more)?"));
+    assert!(text.ends_with("Try: git-test pkg info npm:express@6.0.0"));
+    let json: Value = serde_json::from_str(&error.json()).unwrap();
+    assert_eq!(
+        json["details"]["action"],
+        "Try: git-test pkg info npm:express@6.0.0"
+    );
+    assert_eq!(
+        json["details"]["availablePackageVersions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+}
+
+#[tokio::test]
 async fn changelog_identity_is_the_resolved_release_even_when_the_source_tag_differs() {
     let target = Target::parse("npm:express@4.21.2").unwrap();
     for version in [Value::Null, json!("v4.21.2")] {

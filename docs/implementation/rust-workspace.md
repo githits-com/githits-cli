@@ -22,6 +22,8 @@ Invalid inputs and API failures return a `ToolError` with the shared error
 message, code, retryability and structured details. Its JSON and text
 formatters are shared across adapters. The binary supplies local credential
 and command recovery instructions to the formatter.
+For an unavailable version, `with_version_retry()` selects a published version
+and lets the host format the retry action for both text and JSON.
 
 The `ApiClient` implementation from `githits-api` is re-exported by
 `githits-tools`. It takes a base URL, a provider that

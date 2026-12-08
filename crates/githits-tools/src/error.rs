@@ -29,6 +29,23 @@ impl ToolError {
         serde_json::to_string(self).expect("serializable tool error")
     }
 
+    /// Add a host-formatted retry command for the first available release.
+    pub fn with_version_retry(mut self, action: impl FnOnce(&str) -> String) -> Self {
+        let replacement = self
+            .version_details()
+            .and_then(|(package, _, suggestions)| {
+                suggestions
+                    .first()
+                    .map(|version| format!("{package}@{version}"))
+            });
+        if let (Some(replacement), Some(details)) = (replacement, &mut self.details)
+            && details.get("action").is_none()
+        {
+            details["action"] = json!(action(&replacement));
+        }
+        self
+    }
+
     /// Render shared terminal and MCP error text. A host may supply recovery
     /// instructions, kept on their own lines so commands can be copied.
     pub fn text(&self, width: usize, recovery: Option<&str>) -> String {
@@ -38,7 +55,21 @@ impl ToolError {
             .as_ref()
             .and_then(|details| details.get("retryAfterSeconds"))
             .and_then(Value::as_u64);
-        let mut message = self.message.clone();
+        let recovery = recovery.or_else(|| self.details.as_ref()?.get("action")?.as_str());
+        let mut lines = if let Some((package, requested, suggestions)) = self.version_details() {
+            let mut lines = vec![format!("Version not found: {package}@{requested}.")];
+            if suggestions.len() > 1 || recovery.is_none() {
+                let shown = suggestions.len().min(5);
+                let mut summary = suggestions[..shown].join(", ");
+                if suggestions.len() > shown {
+                    summary.push_str(&format!(" (+{} more)", suggestions.len() - shown));
+                }
+                lines.push(format!("Did you mean {summary}?"));
+            }
+            lines
+        } else {
+            vec![self.message.clone()]
+        };
         if self.retryable
             && let Some(seconds) = retry_seconds
         {
@@ -47,10 +78,14 @@ impl ToolError {
                 1 => "Try again in 1 second.".into(),
                 _ => format!("Try again in {seconds} seconds."),
             };
-            message.push(' ');
-            message.push_str(&timing);
+            lines[0].push(' ');
+            lines[0].push_str(&timing);
         }
-        let mut text = format::wrap(&message, width);
+        let mut text = lines
+            .iter()
+            .map(|line| format::wrap(line, width))
+            .collect::<Vec<_>>()
+            .join("\n");
         if let Some(recovery) = recovery {
             text.push_str("\n\n");
             text.push_str(
@@ -64,6 +99,27 @@ impl ToolError {
             text.push_str("\n\nTry again.");
         }
         text
+    }
+
+    fn version_details(&self) -> Option<(&str, &str, Vec<&str>)> {
+        if self.code != "VERSION_NOT_FOUND" {
+            return None;
+        }
+        let details = self.details.as_ref()?;
+        let package = details.get("package")?.as_str()?.trim();
+        let version = details.get("requestedVersion")?.as_str()?.trim();
+        let suggestions: Vec<_> = details
+            .get("availablePackageVersions")?
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|value| !value.is_empty() && !value.contains('\0'))
+            .collect();
+        (!package.is_empty() && !version.is_empty() && !suggestions.is_empty()).then_some((
+            package,
+            version,
+            suggestions,
+        ))
     }
 
     pub(crate) fn argument(message: impl Into<String>) -> Self {
@@ -81,7 +137,7 @@ impl ToolError {
                 details: Some(json!({"authSource": "server"})),
                 ..Self::new(
                     "AUTH_REQUIRED",
-                    "GitHits authentication was rejected.",
+                    "GitHits could not accept the authentication token.",
                     false,
                 )
             },

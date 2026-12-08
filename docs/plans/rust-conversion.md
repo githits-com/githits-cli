@@ -268,7 +268,7 @@ and embedding contract is in [Rust workspace](../implementation/rust-workspace.m
      JSON shape. Fields from the gap table render as absent.
    - Shared tool error codes, details, and text and JSON rendering come from
      `githits-tools`. The binary supplies recovery instructions for local
-     credentials and commands.
+     credentials and command syntax for a version retry.
 6. **`githits` binary.**
    - clap `pkg info`.
    - `mcp start` serving the tool over stdio with `rmcp`.
