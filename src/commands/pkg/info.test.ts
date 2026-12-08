@@ -98,7 +98,7 @@ describe("pkgInfoAction", () => {
     );
 
     const output = logSpy.mock.calls[0]?.[0] as string;
-    const payload = JSON.parse(output);
+    const payload = JSON.parse(output).results[0].info;
     expect(payload.name).toBe("express");
     expect(payload.registry).toBe("npm");
     expect(payload.version).toBe("4.18.2");
@@ -249,36 +249,40 @@ describe("pkgInfoAction", () => {
     exitSpy.mockRestore();
   });
 
-  it("routes service classification through --json error envelope", async () => {
-    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
-    const exitSpy = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("process.exit");
-    });
-
-    const service = createMockPackageIntelligenceService({
-      packageSummary: mock(() =>
-        Promise.reject(
-          new PackageIntelligenceTargetNotFoundError("Package not found"),
-        ),
-      ),
-    });
-
+  it("returns lookup failures inside single-target JSON on stdout", async () => {
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    const previous = process.exitCode;
     try {
+      const service = createMockPackageIntelligenceService({
+        packageSummary: mock(() =>
+          Promise.reject(
+            new PackageIntelligenceTargetNotFoundError("Package not found"),
+          ),
+        ),
+      });
       await pkgInfoAction(
         "npm:ghost",
         { json: true },
         createDeps({ packageIntelligenceService: service }),
       );
-    } catch {
-      // expected
+      expect(error).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+      expect(JSON.parse(log.mock.calls[0]?.[0] as string)).toEqual({
+        results: [
+          {
+            target: "npm:ghost",
+            code: "NOT_FOUND",
+            error: "Package not found",
+            retryable: false,
+          },
+        ],
+      });
+    } finally {
+      log.mockRestore();
+      error.mockRestore();
+      process.exitCode = previous ?? 0;
     }
-
-    const output = errorSpy.mock.calls[0]?.[0] as string;
-    const payload = JSON.parse(output);
-    expect(payload.code).toBe("NOT_FOUND");
-    expect(payload.error).toBe("Package not found");
-    errorSpy.mockRestore();
-    exitSpy.mockRestore();
   });
 
   it("preserves CLI auth remediation for service auth failures", async () => {
@@ -500,7 +504,7 @@ for (const mode of [
         expect(error).not.toHaveBeenCalled();
         const text = stdout.join("");
         if (mode === "security") {
-          const payload = json ? JSON.parse(text) : undefined;
+          const payload = json ? JSON.parse(text).results[0].info : undefined;
           if (payload) {
             expect(payload.vulnerabilities).toBeUndefined();
             expect(payload.securityError).toEqual(summary.securityError);
@@ -509,7 +513,7 @@ for (const mode of [
         }
         if (mode === "history") {
           if (json) {
-            const payload = JSON.parse(text);
+            const payload = JSON.parse(text).results[0].info;
             expect(payload.vulnerabilities.total).toBe(5);
             expect(payload.advisoryHistory).toBeUndefined();
             expect(payload.advisoryHistoryError).toEqual(
@@ -519,7 +523,7 @@ for (const mode of [
         }
 
         if (json) {
-          expect(JSON.parse(text)).toMatchObject({
+          expect(JSON.parse(text).results[0].info).toMatchObject({
             name: "express",
             version: "4.18.2",
             ...(mode === "github" || mode === "both"

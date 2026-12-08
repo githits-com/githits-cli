@@ -50,10 +50,16 @@ function cliDeps(
   };
 }
 
+function parseOverview(text: string): unknown {
+  const payload = JSON.parse(text);
+  return payload.results?.[0]?.info ?? payload.results?.[0] ?? payload;
+}
+
 async function cliJson(
   spec: string,
   deps: PkgInfoCommandDependencies = cliDeps(),
 ): Promise<unknown> {
+  const previous = process.exitCode;
   const logSpy = spyOn(console, "log").mockImplementation(() => {});
   const errSpy = spyOn(console, "error").mockImplementation(() => {});
   const exitSpy = spyOn(process, "exit").mockImplementation(() => {
@@ -68,8 +74,9 @@ async function cliJson(
     const fromLog = logSpy.mock.calls[0]?.[0] as string | undefined;
     const fromErr = errSpy.mock.calls[0]?.[0] as string | undefined;
     const raw = fromLog ?? fromErr;
-    return raw ? JSON.parse(raw) : undefined;
+    return raw ? parseOverview(raw) : undefined;
   } finally {
+    process.exitCode = previous ?? 0;
     logSpy.mockRestore();
     errSpy.mockRestore();
     exitSpy.mockRestore();
@@ -89,7 +96,7 @@ async function mcpJson(
   const result = await tool.handler({ ...args, format: "json" }, {});
   const text = result.content[0]?.text ?? "";
   return {
-    json: JSON.parse(text),
+    json: parseOverview(text),
     isError: result.isError,
   };
 }
@@ -339,6 +346,7 @@ describe("package_summary parity", () => {
     expect(cli).toEqual(json);
     expect(cli).toEqual({
       error: "Package 'npm:ghost' not found.",
+      target: "npm:ghost",
       code: "NOT_FOUND",
       retryable: false,
     });
@@ -432,7 +440,7 @@ describe("package_summary parity", () => {
       const cli = await cliJson(target, deps);
       const mcp = await tool.handler({ target, format: "json" }, {});
       expect(mcp.isError).toBeUndefined();
-      expect(cli).toEqual(JSON.parse(mcp.content[0]?.text ?? ""));
+      expect(cli).toEqual(parseOverview(mcp.content[0]?.text ?? ""));
       expect(cli).toMatchObject({
         name,
         requestedVersion,
@@ -534,14 +542,24 @@ describe("package_summary parity", () => {
       },
     },
   ])(
-    "returns a typed root failure on both surfaces for $target",
+    "returns a typed lookup failure on both surfaces for $target",
     async ({ target, message, extensions, expected }) => {
-      const fetchFn = mock(async () =>
-        Response.json({
-          data: { packageInfo: null },
-          errors: [{ message, path: ["packageInfo"], extensions }],
-        }),
-      );
+      const fetchFn = mock(async (_url: unknown, init?: RequestInit) => {
+        const { query } = JSON.parse(String(init?.body));
+        const batch = query.includes("query PackageInfoBatch");
+        return Response.json({
+          data: batch
+            ? { packageInfoBatch: [{ info: null }] }
+            : { packageInfo: null },
+          errors: [
+            {
+              message,
+              path: batch ? ["packageInfoBatch", 0, "info"] : ["packageInfo"],
+              extensions,
+            },
+          ],
+        });
+      });
       const service = new PackageIntelligenceServiceImpl(
         "https://pkgseer.test",
         createMockTokenProvider(),
@@ -555,7 +573,7 @@ describe("package_summary parity", () => {
         packageIntelligenceService: service,
       });
       const mcp = await tool.handler({ target, format: "json" }, {});
-      const json = JSON.parse(mcp.content[0]?.text ?? "");
+      const json = parseOverview(mcp.content[0]?.text ?? "");
       expect(mcp.isError).toBe(true);
       for (const failure of [cli, json]) {
         expect(failure).toMatchObject(expected);

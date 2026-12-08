@@ -419,6 +419,7 @@ export function createDescriptorServices(): McpToolServices {
     },
     packageIntelligenceService: {
       packageSummary: fail,
+      packageSummaryBatch: fail,
       packageVulnerabilities: fail,
       packageDependencies: fail,
       packageUpgradeDependencyProbe: fail,

@@ -610,8 +610,9 @@ When a new tool lands with both MCP and CLI surfaces:
 
 - **Permissive MCP schema + in-handler validation.**
   Both surfaces use `parsePackageSpec` and `buildPackageSummaryParams`.
-  MCP requires string `target`; domain errors use the shared mapped envelope,
-  while missing or non-string targets fail SDK schema validation.
+  MCP accepts a string `target` or a nonempty `targets` array of those strings.
+  An empty array is equivalent to omission. Domain errors use the shared
+  mapped envelope. The SDK rejects non-string target values.
 - **Version selection.** Both surfaces accept an exact release or numeric
   prefix in the existing target and preserve typed version suggestions.
   `requestedVersion` carries the explicit selector. `version` and
@@ -623,6 +624,28 @@ When a new tool lands with both MCP and CLI surfaces:
   `vulnerabilities.total` is selected-release affectedness and
   `advisoryHistory.total` is package-wide non-withdrawn, deduplicated history.
   History remains renderable when the nullable selected-release count is unavailable.
+- **Unified JSON.** CLI and MCP return an ordered `results[]` for both one
+  target and a batch. Every position contains the submitted `target` and its
+  `info` or mapped lookup error, including version suggestions when available.
+  Consumers of the previous flat JSON should read `results[0].info`. Optional
+  evidence errors can accompany `info` as `fieldErrors`. CLI prints results on
+  stdout and exits 1 for any failed target or throttled evidence. MCP reports
+  `isError` when all targets fail. Authentication, access, client compatibility
+  and unscoped failures retain the request-wide error envelope.
+- **Ordered batches.** CLI repeatable `--package` and MCP `targets` inspect 1–30
+  targets in one `packageInfoBatch` operation. The concrete client uses the same
+  operation for a single JSON target. Every submitted position is preserved,
+  including repeated targets. Detailed mode selects recent changes on
+  `PackageInfoDefaultItem` and exact notes on `PackageInfoExplicitItem`. Batch
+  text uses one numbered release heading per result and shows the observed
+  registry latest. The core service owns release normalization and error paths.
+  Existing MCP providers with only `packageSummary` can serve standalone text
+  and one-entry JSON. Exact changelog calls keep their own operation.
+- **Advisory coverage.** Package info reads the backend's failed or incomplete
+  checks, their explanations, next steps, and any scheduled retry time. JSON
+  keeps this evidence in `info.vulnerabilities.coverageGaps` when present. Text
+  also offers a `pkg vulns --scope unknown` or `pkg_vulns advisory_scope="unknown"`
+  call pinned to the resolved release when its assessment has unresolved advisories.
 - **Package registry.** Both text surfaces add the same `Package registry` row
   after `Repository` when selected-release acquisition evidence matches the
   displayed version.
@@ -680,18 +703,18 @@ When a new tool lands with both MCP and CLI surfaces:
   one notice naming each affected field and using the largest reported retry
   delay. MCP returns the overview without `isError`. CLI prints the result and
   sets exit status 1.
-  Global, authentication, malformed and selected-identity failures remain whole-tool
-  errors. A failed default or explicit acquisition is a typed root error.
-  An unavailable exact changelog source omits its notes.
-- **Evidence-only vulnerability field.** Both compact text surfaces use the same
-  `Latest:` (or `Selected:` for an explicit or differing selection) and `Native history:` labels and do
-  not append an inline action. CLI help
-  routes full-history inspection to
-  `githits pkg vulns <registry>:<name> --scope all`; the MCP descriptor routes it
-  to `pkg_vulns` with `advisory_scope: "all"`. Package-summary text otherwise
-  differs only through ANSI and width inputs: color-enabled CLI output uses
-  non-bold cyan for repository/homepage URL substrings, while no-color CLI and
-  MCP retain identical content and hierarchy.
+  Global, authentication and malformed responses remain whole-tool errors.
+  Package lookup failures in JSON carry a typed error at their position.
+  An unavailable exact changelog can leave the selected release usable.
+- **Vulnerability field.** Both compact text surfaces use the same `Latest:`
+  or `Selected:` label for release affectedness and `Native history:` for the
+  package-wide advisory count. When unresolved advisory findings exist, their
+  coverage explanation includes the exact-release follow-up described above.
+  CLI help routes full-history inspection to
+  `githits pkg vulns <registry>:<name> --scope all`. The MCP descriptor routes it
+  to `pkg_vulns` with `advisory_scope: "all"`. Both share the same overview
+  layout and use their own follow-up syntax. Color-enabled CLI output uses
+  non-bold cyan for repository and homepage URLs.
 - **Compact versus detailed fetching.** Default text requests
   `includeVerboseFields: false`; verbose text and JSON request `true` on both
   surfaces. Native advisory count is selected in every mode. Detailed modes

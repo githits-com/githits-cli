@@ -158,12 +158,19 @@ async function runAudit(
   const command = buildCommand(fixture, tool);
   const result = await run(command);
   const payload = parsePayload(result.stdout || result.stderr);
-  const code = typeof payload?.code === "string" ? payload.code : undefined;
-  const error = typeof payload?.error === "string" ? payload.error : undefined;
+  const item =
+    tool === "pkg_info" &&
+    Array.isArray(payload?.results) &&
+    payload.results.length === 1 &&
+    isRecord(payload.results[0])
+      ? payload.results[0]
+      : undefined;
+  const failure = item ?? payload;
+  const code = typeof failure?.code === "string" ? failure.code : undefined;
+  const error = typeof failure?.error === "string" ? failure.error : undefined;
   const validPayload =
-    payload !== undefined &&
     error === undefined &&
-    hasExpectedShape(payload, fixture, tool);
+    hasExpectedShape(tool === "pkg_info" ? item?.info : payload, fixture, tool);
   const ok = expectedUnsupported
     ? result.exitCode !== 0 && code === "INVALID_ARGUMENT"
     : result.exitCode === 0 && validPayload;

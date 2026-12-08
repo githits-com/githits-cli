@@ -1,7 +1,11 @@
 /** Dev-only provenance smoke through the locally built Node CLI and stdio MCP. */
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { type McpSmokeToolResult, resultText } from "@githits/mcp/smoke-test";
+import {
+  assertSinglePackageOverview,
+  type McpSmokeToolResult,
+  resultText,
+} from "@githits/mcp/smoke-test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -96,8 +100,16 @@ try {
     { target: "maven:org.jetbrains.kotlin:kotlin-stdlib", repository: central },
     { target: "npm:express", repository: undefined },
   ]) {
-    const cliJson = json(await cli(["pkg", "info", test.target, "--json"]));
-    const mcpJson = json(await mcp("pkg_info", test.target, "json"));
+    const cliJson = assertSinglePackageOverview(
+      json(await cli(["pkg", "info", test.target, "--json"])),
+      test.target,
+      "CLI registry provenance",
+    );
+    const mcpJson = assertSinglePackageOverview(
+      json(await mcp("pkg_info", test.target, "json")),
+      test.target,
+      "MCP registry provenance",
+    );
     for (const value of [cliJson, mcpJson]) {
       assert.equal(typeof value.version, "string");
       assert.deepEqual(value.registryRepository, test.repository);

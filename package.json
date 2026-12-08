@@ -48,6 +48,7 @@
     "smoke:cli:built": "bun run scripts/cli-smoke.ts --mode unauthenticated --cli-entry dist/cli.js",
     "smoke:mcp": "bun run scripts/mcp-smoke.ts",
     "smoke:mcp:built": "bun run scripts/mcp-smoke.ts --mode registration --cli-entry dist/cli.js",
+    "smoke:pkg-info-batch": "bun run scripts/package-info-batch-smoke.ts",
     "smoke:proxy-node": "bun run scripts/run-proxy-node-smoke.ts",
     "validate:packages": "bun run scripts/validate-public-packages.ts",
     "validate:packages:mcp-publish": "bun run scripts/validate-public-packages.ts --mcp-publish-dry-run",

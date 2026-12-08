@@ -1022,7 +1022,9 @@ describe("effective overview assessment facts", () => {
     expect(text).toContain(
       "Related findings are not established as affecting this package",
     );
-    expect(text).not.toMatch(/Coverage|pkg_vulns|githits pkg vulns|Review/);
+    expect(text).toContain(
+      "githits pkg vulns 'npm:express@4.18.2' --scope unknown",
+    );
   });
   it("renders a resolved zero as the result without caveats or manual remedies", () => {
     const fixture = happyFixture();
@@ -1085,3 +1087,30 @@ it.each([
     expect(buildPackageSummarySuccessPayload(fixture)).toEqual(before);
   },
 );
+
+it("reports a scheduled coverage check even without unresolved advisory rows", () => {
+  const fixture = happyFixture();
+  const gap = {
+    check: "repository_ancestry",
+    reason: "provider_retry_scheduled",
+    message: "The repository check has a scheduled retry.",
+    nextStep:
+      "GitHits will retry automatically at or after the indicated time.",
+    retryAt: "2026-12-08T15:00:00Z",
+  };
+  fixture.security = {
+    vulnerabilityCount: 0,
+    assessmentComplete: false,
+    assessmentReasons: ["SOURCE_INCOMPLETE"],
+    coverageGaps: [gap],
+    unknownVulnerabilityCount: 0,
+  };
+  const text = formatPackageSummaryTerminal(fixture).replace(/\s+/g, " ");
+  expect(text).toContain(gap.message);
+  expect(text).toContain(`Scheduled retry: ${gap.retryAt}.`);
+  expect(text).not.toContain("Some advisory results could not be determined");
+  expect(text).not.toContain("--scope unknown");
+  expect(
+    buildPackageSummarySuccessPayload(fixture).vulnerabilities?.coverageGaps,
+  ).toEqual([gap]);
+});

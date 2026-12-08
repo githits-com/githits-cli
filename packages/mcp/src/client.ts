@@ -80,6 +80,10 @@ export type {
   PackageLifecycleKind,
   PackageLifecycleRetainedWarning,
   PackageLifecycleScope,
+  PackageSummaryBatchFieldError,
+  PackageSummaryBatchItem,
+  PackageSummaryBatchParams,
+  PackageSummaryTarget,
   RawCodeDiff,
   RawCodeDiffContentCoverage,
   RawCodeDiffContentFailure,
@@ -110,6 +114,7 @@ export type {
   ServiceDiagnostics,
   ServiceRequestOptions,
   TokenProvider,
+  VulnerabilityCoverageGap,
   VulnerabilityEvidence,
 } from "@githits/core-internal";
 export {

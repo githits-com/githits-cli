@@ -54,6 +54,7 @@ export * from "./shared/package-dependencies-request.js";
 export * from "./shared/package-dependencies-response.js";
 export * from "./shared/package-intelligence-error-map.js";
 export * from "./shared/package-spec.js";
+export * from "./shared/package-summary-batch.js";
 export * from "./shared/package-summary-request.js";
 export * from "./shared/package-summary-response.js";
 export * from "./shared/package-upgrade-review-request.js";

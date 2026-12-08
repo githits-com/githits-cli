@@ -442,12 +442,15 @@ published version or a numeric prefix to one release. The shared parser and
 request builder normalize the target before the request. An absent version
 uses registry read policy. Typed `VERSION_NOT_FOUND` preserves the requested
 version, observed registry latest and available registry releases when supplied.
-Missing or non-string MCP targets fail SDK validation.
+The SDK rejects non-string MCP targets. The handler requires a `target` or a
+nonempty `targets` array.
 
-One strict GraphQL `packageInfo` request provides package and release facts.
+Standalone text uses one strict GraphQL `packageInfo` request. JSON uses one
+`packageInfoBatch` operation for 1–30 targets. Its `results` array contains a
+`target` and `info` or a typed lookup error at each submitted position.
 A successful response contains a concrete `selectedVersion` for both an
 omitted selector and an explicit one. JSON `requestedVersion` appears for an
-explicit selector. `version` and `publishedAt` describe the resolved release.
+explicit selector. Within a successful `info`, `version` and `publishedAt` describe the resolved release.
 `latestVersion` and `latestVersionPublishedAt` describe the observed registry
 pointer, and `registryLatestDifference` explains a native default when available.
 Downloads and GitHub
@@ -481,19 +484,20 @@ selected bound. A pinned request uses the same exact changelog field as
 absence of notes. Verbosity also expands publisher lifecycle evidence in either
 text or JSON.
 
-Nullable field throttles can accompany the surviving overview. The CLI
-prints that result and sets exit status 1 for an optional throttle. MCP returns
-the result without `isError`. Release-acquisition errors at `packageInfo` use the
-standard classified failure envelope for both default and explicit selection.
-A confirmed version miss reports `VERSION_NOT_FOUND` with available suggestions.
-CLI uses stderr and exit status 1, and MCP sets `isError`. For errors that null
-the strict root, including failures of non-null license and lifecycle fields,
-the client retains the typed error classification.
+Nullable field throttles can accompany the surviving overview. The CLI prints
+that result and exits 1 for a throttle or lookup failure. MCP sets `isError`
+when all positions fail. `VERSION_NOT_FOUND` retains suggested versions when
+available. Request-wide failures such as authentication or invalid arguments
+use the shared error envelope.
 
-`pkg_info` shares its request builder, success payload, terminal formatter and
-error classifier with `githits pkg info`. Qualify the required `packageInfo`
-history and changelog fields in the target environment before release or hosted
-adoption.
+**Ordered lookups.** `pkg_info` accepts `targets` with 1–30 package specs and
+`target` for a standalone lookup. JSON always uses `results`, even for one
+entry. Each position keeps its submitted target. Read `info` for a resolved
+release, with any optional evidence errors beside it in `fieldErrors`. Batch
+text shows a numbered heading and the observed registry latest. Incomplete
+security checks include the backend's explanation, next step and retry time
+when available. For unresolved advisories, follow the suggested `pkg_vulns`
+call for the exact selected release and `advisory_scope: "unknown"`.
 
 ### `pkg_vulns` response shape
 

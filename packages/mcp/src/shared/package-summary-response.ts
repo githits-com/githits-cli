@@ -27,6 +27,7 @@ import type {
   PackageSummaryMetadataError,
   RegistryLatestDifference,
   RegistryRepository,
+  VulnerabilityCoverageGap,
   VulnerabilityOverview,
 } from "@githits/core-internal";
 import { toPkgseerRegistryLowercase } from "@githits/core-internal";
@@ -34,6 +35,7 @@ import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
 import { formatCompactNumber } from "./format-number.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
+import { shellQuoteExact } from "./shell-quote.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
 import { terminalWidth } from "./terminal-width.js";
 import { formatVulnerabilityAssessmentReason } from "./vulnerability-assessment.js";
@@ -77,6 +79,7 @@ export interface LeanVulnerabilities {
   assessmentStatus?: string;
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
+  coverageGaps?: VulnerabilityCoverageGap[];
   unknownVulnerabilityCount?: number;
   /** @deprecated Native history alias; use advisoryHistory.recent. */
   recent?: LeanVulnerability[];
@@ -406,6 +409,9 @@ function buildVulnerabilities(
     ...(security.assessmentReasons !== undefined
       ? { assessmentReasons: security.assessmentReasons }
       : {}),
+    ...(security.coverageGaps?.length
+      ? { coverageGaps: security.coverageGaps }
+      : {}),
     ...(security.unknownVulnerabilityCount !== undefined
       ? { unknownVulnerabilityCount: security.unknownVulnerabilityCount }
       : {}),
@@ -499,6 +505,9 @@ function stripMarkdownHeading(line: string): string {
 // --------------------------------------------------------------------
 
 export interface FormatTerminalOptions {
+  /** One-based position in a batch result, omitted for standalone text. */
+  position?: number;
+  surface?: "cli" | "mcp";
   verbose?: boolean;
   useColors?: boolean;
   /** Column width for wrapping the description line. Defaults to 80. */
@@ -524,10 +533,13 @@ export function formatPackageSummaryTerminal(
 
   const sections: string[] = [];
 
-  // Header — `name @ version | license`
+  const name =
+    options.position === undefined
+      ? lean.name
+      : `[${options.position}] ${lean.registry}:${lean.name}`;
   const identity = lean.version
-    ? `${colorize(lean.name, "bold", useColors)} @ ${lean.version}`
-    : `${colorize(lean.name, "bold", useColors)} (no selected version)`;
+    ? `${colorize(name, "bold", useColors)} @ ${lean.version}`
+    : `${colorize(name, "bold", useColors)} (no selected version)`;
   sections.push(lean.license ? `${identity} | ${lean.license}` : identity);
 
   const difference = formatRegistryLatestDifference(lean);
@@ -546,31 +558,17 @@ export function formatPackageSummaryTerminal(
     now,
     options.verbose ?? false,
     width,
+    options.position !== undefined,
   );
   if (fields.length > 0) {
     sections.push(fields.join("\n"));
   }
-  if (lean.vulnerabilities?.assessmentComplete === false) {
-    const reasons = (lean.vulnerabilities.assessmentReasons ?? []).filter(
-      (reason) =>
-        lean.vulnerabilities?.assessmentStatus !== "UNSUPPORTED" ||
-        reason !== "UNSUPPORTED_NATIVE_CORPUS",
-    );
-    if (reasons.length)
-      sections.push(
-        wrapText(
-          `${reasons.map(formatVulnerabilityAssessmentReason).join("; ")}.`,
-          width,
-        ),
-      );
-    else if (
-      !lean.vulnerabilities.unknownVulnerabilityCount &&
-      lean.vulnerabilities.assessmentStatus !== "UNSUPPORTED"
-    )
-      sections.push(
-        wrapText("Some advisory results could not be determined.", width),
-      );
-  }
+  const coverage = formatAdvisoryCoverage(
+    lean,
+    options.surface ?? "cli",
+    width,
+  );
+  if (coverage) sections.push(coverage);
 
   const lifecycle = options.verbose
     ? formatLifecycle(summary.lifecycle, width, summary.package.version)
@@ -629,6 +627,57 @@ export function formatPackageSummaryTerminal(
   }
 
   return `${sections.join("\n\n")}\n`;
+}
+
+/** Explain the failed checks and route unresolved advisories to their report. */
+function formatAdvisoryCoverage(
+  lean: LeanPackageSummary,
+  surface: "cli" | "mcp",
+  width: number,
+): string {
+  const assessment = lean.vulnerabilities;
+  if (!assessment) return "";
+  const lines: string[] = [];
+  if (assessment.coverageGaps?.length) {
+    const explanations = new Set(
+      assessment.coverageGaps.map(({ message, nextStep, retryAt }) =>
+        retryAt
+          ? `${message} ${nextStep} Scheduled retry: ${retryAt}.`
+          : `${message} ${nextStep}`,
+      ),
+    );
+    for (const explanation of explanations)
+      lines.push(wrapText(explanation, width));
+  } else if (assessment.assessmentComplete === false) {
+    const reasons = (assessment.assessmentReasons ?? []).filter(
+      (reason) =>
+        assessment.assessmentStatus !== "UNSUPPORTED" ||
+        reason !== "UNSUPPORTED_NATIVE_CORPUS",
+    );
+    if (reasons.length)
+      lines.push(
+        wrapText(
+          `${reasons.map(formatVulnerabilityAssessmentReason).join("; ")}.`,
+          width,
+        ),
+      );
+    else if (
+      !assessment.unknownVulnerabilityCount &&
+      assessment.assessmentStatus !== "UNSUPPORTED"
+    )
+      lines.push(
+        wrapText("Some advisory results could not be determined.", width),
+      );
+  }
+  if (assessment.unknownVulnerabilityCount && lean.version) {
+    const target = `${lean.registry}:${lean.name}@${lean.version}`;
+    const call =
+      surface === "cli"
+        ? `githits pkg vulns ${shellQuoteExact(target)} --scope unknown`
+        : `pkg_vulns target=${JSON.stringify(target)} advisory_scope="unknown"`;
+    lines.push(`Inspect unresolved advisories: ${call}`);
+  }
+  return lines.join("\n");
 }
 
 /** Default text shows concise warnings; verbose expands publisher/source evidence. */
@@ -853,26 +902,28 @@ function buildFieldList(
   now: Date,
   verbose: boolean,
   width: number,
+  batch: boolean,
 ): string[] {
   const fields: LabelledField[] = [];
-
-  if (lean.requestedVersion !== undefined) {
-    if (lean.requestedVersion !== lean.version)
-      fields.push({ label: "Requested", value: lean.requestedVersion });
-    if (lean.latestVersion !== undefined)
-      fields.push({
-        label: "Registry latest",
-        value:
-          summary.package.isLatest === true
-            ? "This release"
-            : lean.latestVersion,
-      });
-    if (!lean.license && lean.licenseInfo?.displayValue)
-      fields.push({
-        label: "License context",
-        value: lean.licenseInfo.displayValue,
-      });
-  }
+  const explicit = lean.requestedVersion !== undefined;
+  if (
+    lean.requestedVersion !== undefined &&
+    lean.requestedVersion !== lean.version
+  )
+    fields.push({ label: "Requested", value: lean.requestedVersion });
+  if ((batch || explicit) && lean.latestVersion !== undefined)
+    fields.push({
+      label: "Registry latest",
+      value:
+        !batch && summary.package.isLatest === true
+          ? "This release"
+          : lean.latestVersion,
+    });
+  if (explicit && !lean.license && lean.licenseInfo?.displayValue)
+    fields.push({
+      label: "License context",
+      value: lean.licenseInfo.displayValue,
+    });
 
   if (lean.repository) {
     const repositoryParts = [colorize(lean.repository, "cyan", useColors)];

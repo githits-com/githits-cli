@@ -11,11 +11,15 @@ when using this reference.
 
 `githits pkg info <registry:name[@version]>` accepts the default release, an
 exact release such as `npm:express@4.21.2`, or a numeric prefix such as
-`npm:express@4`. JSON distinguishes the explicit `requestedVersion`, the
-selected `version` and `publishedAt`, and the observed registry latest
+`npm:express@4`. On CLI versions with batch support, repeat `--package` for up
+to 30 targets. In those versions, JSON returns `results` even for one target.
+Each successful `results[i].info` distinguishes the explicit `requestedVersion`,
+the selected `version` and `publishedAt`, and the observed registry latest
 (`latestVersion`, `latestVersionPublishedAt`, `registryLatestDifference`).
-A successful overview requires a concrete release. If a selector is missing
-from the registry, preserve the `VERSION_NOT_FOUND` error and any suggestions.
+Batch text shows the observed registry latest for each resolved entry when
+available. A successful overview requires a concrete release. If a selector
+is missing from the registry, preserve `VERSION_NOT_FOUND` and its suggestions
+from the result entry.
 
 The overview combines selected-release evidence with package description,
 current repository popularity and downloads. Use `--verbose` for GitHub
@@ -31,7 +35,8 @@ Use `advisoryHistory.recent` for native advisory history in JSON. The deprecated
 is available. If the selected-release assessment is unavailable, the overview
 can still show package metadata and native history. Recoverable security rate
 limits appear as `securityError` in JSON. Preserve that uncertainty and use
-`pkg vulns` when you need advisory-level evidence.
+`pkg vulns` when you need advisory-level evidence. For unresolved findings,
+follow the suggested exact-release `pkg vulns --scope unknown` call.
 
 Default output includes lifecycle warnings for the selected release and applicable
 package-wide findings. Use `--verbose` for the full publisher explanation and
