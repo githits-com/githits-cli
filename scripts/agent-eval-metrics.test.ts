@@ -642,7 +642,7 @@ describe("agent eval usage metrics", () => {
     const claude = adaptAgentUsage("", "claude", "haiku");
     expect(claude.normalizedTokens.outputTokens).toBeNull();
     expect(claude.cost.kind).toBe("unknown");
-    expect(claude.warnings).toEqual(["adapter_not_implemented"]);
+    expect(claude.warnings).toEqual(["claude_terminal_result_missing"]);
 
     const opencode = adaptAgentUsage("", "opencode", "some-model");
     expect(opencode.warnings).toEqual(["adapter_not_implemented"]);
@@ -962,7 +962,7 @@ describe("agent eval usage metrics", () => {
       agent: "claude",
       requestedModel: null,
       warnings: [
-        "adapter_not_implemented",
+        "claude_terminal_result_missing",
         "tool_logical_count_not_implemented",
       ],
     });

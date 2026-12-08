@@ -397,7 +397,7 @@ result schemas are preflight errors. Failed or partial cells are retained when
 their child evidence is complete; tool-bearing legacy cells upgraded with null
 timing are rejected because accurate structural spans cannot be created.
 
-The exact-pinned `braintrust` SDK is `3.29.0`. The earlier design assumption
+The repository pins the `braintrust` SDK in `package.json`. The earlier design assumption
 that `Experiment.log()` could accept a scoreless eval row was disproved by the
 installed SDK: its runtime requires non-empty `scores`. This phase has no
 quality scorer and does not fabricate scores. Instead, the production adapter
@@ -410,6 +410,49 @@ not traced or instrumented by this boundary.
 The exporter metadata contract is schema/version 3; both values are retained
 in experiment metadata for regression attribution. The safe CLI result uses its
 separate result-file schema version 2.
+
+### Local Claude CLI skills runs
+
+The harness records first-party Anthropic provider identity, requested model,
+model reported by Claude Code's session initialization when available, CLI
+version, timeout and concurrency, target and measurement Git identities, and
+reporting-contract and result-schema digests. The same harness checkout owns
+both workloads and the reporting contract. Each `--target-root` supplies the
+CLI and installed skills from its target commit.
+
+`--run <run-directory>` loads the contained run, metrics, and report evidence
+for one local Claude skills run from clean harness and target commits. One workload is one
+eval root. CLI skills rows have a null MCP scenario. Their stable input contains
+the workload ID, measurement-relative path when available, exact persisted
+prompt, and prompt SHA-256. Missing or escaping prompt evidence, mismatched
+workload/metrics identity, duplicate workloads, dry runs, and unsupported
+providers are rejected during preflight. Preflight derives the report inside
+the run directory and omits machine paths and runtime configuration from the
+export. It preserves failed cells when the required normalized evidence exists.
+
+Claude-specific exporter metadata uses version 4. Rows retain the provider,
+requested and observed model, surface, target and measurement commits, and
+ordered normalized tool observations. Tokens are mapped from Claude Code's
+terminal aggregate when supplied. Input totals include uncached, cache-read,
+and cache-creation tokens. Reported USD is stored as an estimate with its
+Claude provenance. Reasoning tokens, logical CLI counts, and per-command
+durations or exit statuses remain unknown. CLI shell observations may group
+commands or pipe output. The exporter keeps their observed starts as metadata,
+with no structural children from which Braintrust could infer call counts.
+Use the ordered `toolObservations` and `raw_tool_events` to inspect activity.
+
+`--as-baseline` marks a local Claude experiment as a comparison baseline.
+`--base-experiment <name>` resolves an explicit baseline within the project.
+The comparison hash covers provider, Claude CLI version, requested model,
+per-workload observed model (including absence), harness commit, invocation settings, report
+and schema identity, and the complete stable prompt set. The actual stored
+baseline eval inputs must also match before a candidate can initialize. The
+candidate links the experiment ID, records its name and target SHA, and verifies
+Braintrust's linked base after export. Local Claude results use result schema 2
+with their run ID and the usual safe base readback. A baseline's own SDK
+readback may include Braintrust's inferred ancestor. Candidate resolution
+considers only the chosen experiment's explicit Claude baseline role and
+compatibility.
 
 ### Experiment identity and baseline linkage
 
@@ -1153,9 +1196,9 @@ timeout, and relative artifact paths. The intent hash is the SHA-256 of the
 exact `Use GitHits for this task.` fragment for `githits`, and `null` for
 `neutral`; no separate fragment version or host field is part of the identity.
 
-The resolved-model field remains nullable for future provider adapters. The
-current Codex CLI does not expose a provider-resolved model, so Phase 1 writes
-`resolvedModel: null` and the cost adapter uses the requested model.
+The resolved-model field is nullable. Codex retains `resolvedModel: null` and
+the cost adapter uses the requested model. Claude records the model observed
+in the session init event and retains null for absent or ambiguous evidence.
 
 `usage` contains:
 
@@ -1164,8 +1207,9 @@ current Codex CLI does not expose a provider-resolved model, so Phase 1 writes
   `output_tokens`, and `reasoning_output_tokens`;
 - non-overlapping `normalizedTokens`: uncached input, cached input,
   cache-write input, output, and reasoning output; and
-- `cost`, which is either an explicit unknown or a `base_rate_estimate` with
-  USD, uncertainty, and the embedded Luna rate snapshot.
+- `cost` records explicit unknown, a `base_rate_estimate` with the embedded Luna
+  rate snapshot, or the `claude_reported` estimate. The Claude amount comes
+  from its terminal result and carries explicit billing uncertainty.
 
 `tools` contains raw event count, the current logical-call count, completed and
 failed counts, sorted unique normalized tool names, and ordered sequence
@@ -1228,9 +1272,9 @@ and normalized tool name. The first observation determines sequence order and
 the latest observation supplies status, so a started-only call counts once and
 separate IDs for the same tool remain separate calls. The derived sequence
 does not persist the provider ID or tool arguments. Observations without an ID
-are not paired heuristically. Claude and OpenCode remain runnable but report
-unknown usage/cost and logical tool count with `adapter_not_implemented` and
-`tool_logical_count_not_implemented`.
+are not paired heuristically. Claude keeps its GitHits tool observations in
+order with unknown logical-call totals. OpenCode reports unknown usage, cost,
+and logical tool counts.
 
 ## Report and console fields
 

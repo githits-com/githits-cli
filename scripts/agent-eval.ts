@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   cpSync,
@@ -2423,9 +2423,14 @@ export function buildAgentEvalMetricsArtifact(
 ): AgentEvalMetrics {
   const records: AgentEvalRecordInput[] = input.records.map(
     ({ stdout, dryRun, ...record }) => {
-      const model = record.resolvedModel ?? record.requestedModel ?? undefined;
+      const resolvedModel =
+        record.agent === "claude" && !dryRun
+          ? observedClaudeModel(stdout ?? "")
+          : record.resolvedModel;
+      const model = resolvedModel ?? record.requestedModel ?? undefined;
       return {
         ...record,
+        resolvedModel,
         usage: dryRun
           ? unknownAgentUsage(record.agent, model, "dry_run_no_telemetry")
           : adaptAgentUsage(stdout ?? "", record.agent, model),
@@ -2438,6 +2443,27 @@ export function buildAgentEvalMetricsArtifact(
     completedAt: input.completedAt,
     records,
   });
+}
+
+/** Claude's init event identifies the model selected for the session. */
+function observedClaudeModel(stdout: string): string | null {
+  const models = new Set<string>();
+  for (const line of stdout.split("\n")) {
+    try {
+      const event = JSON.parse(line) as Record<string, unknown> | null;
+      if (
+        event?.type === "system" &&
+        event.subtype === "init" &&
+        typeof event.model === "string" &&
+        /^[\w.:/-]+$/.test(event.model)
+      ) {
+        models.add(event.model);
+      }
+    } catch {
+      // Ignore non-JSON lines emitted by the CLI.
+    }
+  }
+  return models.size === 1 ? ([...models][0] ?? null) : null;
 }
 
 const WORKLOAD_ARTIFACTS = [
@@ -2552,7 +2578,10 @@ async function runWorkload(
     );
     const codexFinalPath = join(workloadDir, "codex-final.txt");
     const workspaceOpenCodeConfigPath = join(workspaceDir, "opencode.json");
-    writeFileSync(join(workloadDir, "prompt.md"), prompt);
+    writeFileSync(
+      join(workloadDir, "prompt.md"),
+      redactText(prompt, secretValues),
+    );
     const guidanceInstallation =
       options.guidanceProfile === "full"
         ? prepareFullGuidanceWorkspace(
@@ -2929,6 +2958,24 @@ export async function runAgentEval(
     collectGitMetadata(effectiveTargetRoot(options)),
     versionsPromise,
   ]);
+  const claudeSkills =
+    options.agent === "claude" &&
+    options.surface === "skills" &&
+    options.server === "local"
+      ? {
+          provider:
+            env.CLAUDE_CODE_USE_BEDROCK || env.CLAUDE_CODE_USE_VERTEX
+              ? "other"
+              : "anthropic",
+          measurementGit: await collectGitMetadata(options.repoRoot),
+          reportingContractSha256: createHash("sha256")
+            .update(readFileSync(options.reportingPath))
+            .digest("hex"),
+          resultSchemaSha256: createHash("sha256")
+            .update(readFileSync(options.schemaPath))
+            .digest("hex"),
+        }
+      : undefined;
 
   const workloadExecutions = await runWorkloadsWithConcurrency(
     options.workloads,
@@ -2974,6 +3021,7 @@ export async function runAgentEval(
       options.intentProfile === "githits" ? GITHITS_INTENT_FRAGMENT_HASH : null,
     reasoningEffort: options.reasoningEffort,
     experimentalTools: options.experimentalTools,
+    ...(claudeSkills ? { claudeSkills } : {}),
     publishedPackage: options.publishedPackage,
     dryRun: options.dryRun,
     timeoutSeconds: options.timeoutSeconds,
