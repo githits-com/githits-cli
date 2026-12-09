@@ -1,7 +1,7 @@
 mod error;
 mod output;
 
-use crate::{Format, ToolError};
+use crate::{Format, Target, ToolError, repository_target::parse_repository_target};
 use githits_api::{MAX_READ_WAIT_TIMEOUT_MS, ReadApi, ReadRequest, ReadResponse};
 use serde::Deserialize;
 
@@ -38,6 +38,8 @@ pub struct ReadInput {
 
 pub struct ReadQuery {
     request: ReadRequest,
+    target: String,
+    selector: Option<String>,
     format: Format,
     exact_file: bool,
     start: Option<u32>,
@@ -106,13 +108,10 @@ impl ReadInput {
                 "`wait_timeout_ms` must be an integer between 0 and {MAX_READ_WAIT_TIMEOUT_MS}. Got {wait}."
             )));
         }
-        if self.selector.is_some() {
-            return Err(ToolError::new(
-                "UNRESOLVABLE",
-                "The public API does not support explicit read selectors. Read an exact path and line range, or use a documentation URL with its returned heading fragment.",
-                false,
-            ));
-        }
+        let target = match self.selector.as_deref() {
+            Some(selector) => symbol_target(&self.target, selector)?,
+            None => self.target.clone(),
+        };
         let (start_line, end_line, capped) = if syntax == ReadSyntax::Mcp && exact_file {
             let start_line = start.unwrap_or(1);
             let ceiling = (start_line + span(end) - 1).min(MAX_READ_LINE);
@@ -126,12 +125,14 @@ impl ReadInput {
         };
         Ok(ReadQuery {
             request: ReadRequest {
-                target: self.target,
+                target,
                 path,
                 start_line,
                 end_line,
                 wait_timeout_ms: wait as u32,
             },
+            target: self.target,
+            selector: self.selector,
             format: self.format,
             exact_file,
             start,
@@ -141,6 +142,37 @@ impl ReadInput {
     }
 }
 
+fn symbol_target(target: &str, selector: &str) -> Result<String, ToolError> {
+    // The resolver decodes the target fragment after the HTTP query is decoded.
+    let selector = selector.replace('%', "%25").replace('#', "%23");
+    if Target::parse(target).is_ok() {
+        return Ok(format!("{target}#{selector}"));
+    }
+    if let Some(Ok(repo)) = parse_repository_target(target.trim()) {
+        if !target.contains("://") {
+            return Ok(format!("{target}#{selector}"));
+        }
+        // A scheme and fragment makes the public resolver treat a repository as
+        // documentation. The bare GitHub locator also preserves slash-bearing refs.
+        if let Some(path) = repo.url.strip_prefix("https://github.com/") {
+            let reference = repo
+                .git_ref
+                .map_or_else(String::new, |reference| format!("@{reference}"));
+            return Ok(format!("github.com/{path}{reference}#{selector}"));
+        }
+        return Err(ToolError::new(
+            "UNRESOLVABLE",
+            "Use a compact repository target if supported by this provider, or read an exact file path and line range.",
+            false,
+        ));
+    }
+    Err(ToolError::new(
+        "UNRESOLVABLE",
+        "The public API does not support explicit documentation heading selectors. Use a documentation URL with its returned heading fragment.",
+        false,
+    ))
+}
+
 impl ReadQuery {
     pub async fn run(
         self,
@@ -148,7 +180,6 @@ impl ReadQuery {
         options: ReadTextOptions,
     ) -> Result<String, ToolError> {
         let path = self.request.path.clone();
-        let target = self.request.target.clone();
         let response = api
             .read(self.request)
             .await
@@ -157,7 +188,7 @@ impl ReadQuery {
             ReadResponse::Code(result) => Ok(output::code(
                 *result,
                 output::CodeOptions {
-                    target: &target,
+                    target: &self.target,
                     path: path.as_deref(),
                     exact_file: self.exact_file,
                     capped: self.capped,
@@ -171,6 +202,13 @@ impl ReadQuery {
                 output::documentation(*result, self.end, self.format, options)
             }
             ReadResponse::Documentation(_) => Err(error::malformed()),
+            ReadResponse::SymbolResolution(result) => Ok(output::symbol_resolution(
+                result,
+                &self.target,
+                self.selector.as_deref(),
+                self.format,
+                options.syntax,
+            )),
         }
     }
 }

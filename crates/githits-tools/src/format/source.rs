@@ -10,6 +10,7 @@ struct Identity<'a> {
     repo_url: Option<&'a str>,
     git_ref: Option<&'a str>,
     commit_sha: Option<&'a str>,
+    committed_at: Option<&'a str>,
 }
 
 impl<'a> From<&'a ReadCodeIdentity> for Identity<'a> {
@@ -22,6 +23,7 @@ impl<'a> From<&'a ReadCodeIdentity> for Identity<'a> {
             repo_url: identity.repo_url.as_deref(),
             git_ref: identity.git_ref.as_deref(),
             commit_sha: identity.commit_sha.as_deref(),
+            committed_at: identity.committed_at.as_deref(),
         }
     }
 }
@@ -36,11 +38,12 @@ impl<'a> From<&'a ListIdentity> for Identity<'a> {
             repo_url: identity.repo_url.as_deref(),
             git_ref: identity.git_ref.as_deref(),
             commit_sha: identity.commit_sha.as_deref(),
+            committed_at: None,
         }
     }
 }
 
-impl Identity<'_> {
+impl<'a> Identity<'a> {
     fn label(self) -> Option<String> {
         let short_commit = self
             .commit_sha
@@ -62,6 +65,11 @@ impl Identity<'_> {
             return Some(format!("{}:{name}{version}", registry.to_lowercase()));
         }
         revision.or(self.version).map(str::to_owned)
+    }
+
+    fn commit_date(self) -> Option<&'a str> {
+        self.commit_sha?;
+        self.committed_at?.get(..10)
     }
 
     fn same_commit(self, other: Self) -> bool {
@@ -109,6 +117,9 @@ impl SourceResolution<'_> {
         let served = self.served?;
         let source = served.label()?;
         let mut details = Vec::new();
+        if let Some(date) = served.commit_date() {
+            details.push(format!("committed {date}"));
+        }
         if served.commit_sha.is_some()
             && let Some(reference) = served.git_ref.filter(|value| !sha_like(value))
         {
@@ -134,9 +145,10 @@ impl SourceResolution<'_> {
         }
         let mut details = Vec::new();
         if let Some(requested) = self.resolved.or(self.requested)
-            && !self
-                .served
-                .is_some_and(|served| requested.same_commit(served))
+            && !self.served.is_some_and(|served| {
+                requested.same_commit(served)
+                    && (requested.commit_date().is_none() || served.commit_date().is_some())
+            })
             && let Some(label) = requested.label()
         {
             let observed = requested.commit_sha.is_some()
@@ -144,10 +156,19 @@ impl SourceResolution<'_> {
                     self.requested.and_then(|identity| identity.kind),
                     Some("repo_head" | "repo_default_branch")
                 );
-            details.push(format!(
-                "Requested: {label}{}",
-                if observed { " (observed HEAD)" } else { "" }
-            ));
+            let mut identity_details = Vec::new();
+            if let Some(date) = requested.commit_date() {
+                identity_details.push(format!("committed {date}"));
+            }
+            if observed {
+                identity_details.push("observed HEAD".into());
+            }
+            let suffix = if identity_details.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", identity_details.join(", "))
+            };
+            details.push(format!("Requested: {label}{suffix}"));
         }
         if state == Some("unavailable") {
             details.push("Target unavailable.".into());

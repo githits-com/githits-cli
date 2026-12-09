@@ -1363,7 +1363,7 @@ it("selects the grep smoke subset and reports gaps without hiding mismatches", (
   });
 });
 
-it("compares read output and reports only absent source evidence as known", () => {
+it("requires the read commit date and reports undeployed evidence as known", () => {
   expect(parseCliSmokeArgs(["--case", "read"]).caseName).toBe("read");
   expect(parseMcpSmokeArgs(["--case", "read"]).caseName).toBe("read");
   const expected = {
@@ -1382,8 +1382,8 @@ it("compares read output and reports only absent source evidence as known", () =
       expected,
     ),
   ).toEqual({
-    known: ["indexingEstimates", "targetResolution.served.committedAt"],
-    unexpected: ["content"],
+    known: ["indexingEstimates"],
+    unexpected: ["content", "targetResolution.served.committedAt"],
   });
   expect(compareReadJson(expected, expected)).toEqual({
     known: [],
@@ -1391,8 +1391,8 @@ it("compares read output and reports only absent source evidence as known", () =
   });
   const header = "read | README.md\nSources:\n  - github:example/read@abc";
   expect(compareReadText(header, header + " (committed 2026-03-19)")).toEqual({
-    known: ["Sources date (committedAt)"],
-    unexpected: [],
+    known: [],
+    unexpected: ["read text"],
   });
   expect(
     compareReadText(
@@ -1403,6 +1403,27 @@ it("compares read output and reports only absent source evidence as known", () =
     known: [],
     unexpected: ["read text"],
   });
+});
+
+it("reports absent read suggestions without overlooking candidate differences", () => {
+  const expected = {
+    status: "NOT_FOUND",
+    candidates: [],
+    suggestions: [],
+    message: "No declaration was found.",
+  };
+  expect(
+    compareReadJson({ status: "NOT_FOUND", candidates: [] }, expected),
+  ).toEqual({ known: ["suggestions", "message"], unexpected: [] });
+  expect(
+    compareReadJson(
+      { status: "NOT_FOUND", candidates: [] },
+      {
+        ...expected,
+        candidates: [{ name: "candidate" }],
+      },
+    ),
+  ).toEqual({ known: ["suggestions", "message"], unexpected: ["candidates"] });
 });
 
 it("reports only absent list evidence as a known gap", () => {

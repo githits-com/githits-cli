@@ -66,8 +66,8 @@ async fn caps_code_before_requesting_it_and_keeps_source_gaps_visible() {
             "is_binary":false, "code_index_state":"current", "indexing_ref":null,
             "target_resolution":{
                 "requested":{"kind":"package_exact_version","registry":"npm","name":"@scope/demo","version":"1.2.3"},
-                "resolved_requested":{"commit_sha":"0123456789"},
-                "served":{"commit_sha":"0123456789"}, "freshness":"current"
+                "resolved_requested":{"commit_sha":"0123456789","committed_at":"2021-02-20T15:26:06Z"},
+                "served":{"commit_sha":"0123456789","committed_at":"2021-02-20T15:26:06Z"}, "freshness":"current"
             },
             "metadata":{"language":"typescript","total_lines":500},
             "content":{"body":vec!["line";150].join("\n"),"start_line":4,"end_line":153}
@@ -87,6 +87,19 @@ async fn caps_code_before_requesting_it_and_keeps_source_gaps_visible() {
         result["targetResolution"]["served"]["commitSha"],
         "0123456789"
     );
+    assert_eq!(
+        result["targetResolution"]["served"]["committedAt"],
+        "2021-02-20T15:26:06Z"
+    );
+    assert_eq!(
+        result["targetResolution"]["resolvedRequested"]["committedAt"],
+        "2021-02-20T15:26:06Z"
+    );
+    assert!(
+        result["targetResolution"]["requested"]
+            .get("committedAt")
+            .is_none()
+    );
     assert!(
         !result
             .as_object()
@@ -99,6 +112,284 @@ async fn caps_code_before_requesting_it_and_keeps_source_gaps_visible() {
             .unwrap()
             .contains("retry with start_line=154.")
     );
+}
+
+#[tokio::test]
+async fn code_text_keeps_served_and_requested_commit_dates_separate() {
+    let api = Source {
+        expected_target: "github:example/repo",
+        expected_path: Some("src/main.rs"),
+        expected_range: (Some(1), Some(1)),
+        expected_wait: 0,
+        result: json!({
+            "kind":"code","path":"src/main.rs","repository_file_path":"src/main.rs",
+            "is_binary":false,"code_index_state":"stale","target_resolution":{
+                "requested":{"kind":"repo_head","repo_url":"https://github.com/example/repo"},
+                "resolved_requested":{"repo_url":"https://github.com/example/repo",
+                    "commit_sha":"9999999999","committed_at":"2026-03-19T00:00:00Z"},
+                "served":{"repo_url":"https://github.com/example/repo",
+                    "commit_sha":"0123456789","committed_at":"2026-03-11T00:00:00Z"},
+                "freshness":"fallback_recent"
+            },
+            "metadata":{"language":"rust","total_lines":10},
+            "content":{"body":"body","start_line":1,"end_line":1},
+        }),
+    };
+    for syntax in [ReadSyntax::Cli, ReadSyntax::Mcp] {
+        let input: ReadInput = serde_json::from_value(json!({
+            "target":"github:example/repo","path":"src/main.rs",
+            "start_line":1,"end_line":1,"wait_timeout_ms":0,
+        }))
+        .unwrap();
+        let text = input
+            .prepare(syntax)
+            .unwrap()
+            .run(&api, options(syntax))
+            .await
+            .unwrap();
+        assert!(
+            text.contains("github:example/repo@01234567 (committed 2026-03-11, older snapshot)")
+        );
+        assert!(text.contains(
+            "Requested: github:example/repo@99999999 (committed 2026-03-19, observed HEAD)"
+        ));
+    }
+}
+
+#[tokio::test]
+async fn renders_symbol_candidates_for_fragment_and_explicit_selector() {
+    let api = Source {
+        expected_target: "github:lodash/lodash@c6e281b#map",
+        expected_path: None,
+        expected_range: (None, None),
+        expected_wait: 30_000,
+        result: json!({
+            "kind":"symbol_resolution","status":"AMBIGUOUS","has_more":true,
+            "repo_url":"https://github.com/lodash/lodash","git_ref":"c6e281b",
+            "code_index_state":"current","candidates":[
+                {"name":"map","qualified_path":"runInContext.map","kind":"function",
+                    "arity":2,"file_path":"lodash.js","start_line":9620,"end_line":9623},
+                {"name":null,"qualified_path":null,"kind":null,"arity":null,
+                    "file_path":null,"start_line":null,"end_line":null}
+            ],
+        }),
+    };
+    for (syntax, target, selector, instruction) in [
+        (
+            ReadSyntax::Cli,
+            "github:lodash/lodash@c6e281b#map",
+            None,
+            "More matches exist; narrow with an exact path.",
+        ),
+        (
+            ReadSyntax::Mcp,
+            "github:lodash/lodash@c6e281b",
+            Some("map"),
+            "More matches exist; narrow with an exact path or qualified selector.",
+        ),
+    ] {
+        for format in ["text", "json"] {
+            let input: ReadInput = serde_json::from_value(json!({
+                "target":target,"selector":selector,"format":format,
+            }))
+            .unwrap();
+            let output = input
+                .prepare(syntax)
+                .unwrap()
+                .run(&api, options(syntax))
+                .await
+                .unwrap();
+            if format == "json" {
+                let result: Value = serde_json::from_str(&output).unwrap();
+                assert_eq!(result["hasMore"], true);
+                assert_eq!(result["target"], target);
+                assert_eq!(result["selector"], "map");
+                assert_eq!(result["repoUrl"], "https://github.com/lodash/lodash");
+                assert_eq!(result["gitRef"], "c6e281b");
+                assert_eq!(result["codeIndexState"], "CURRENT");
+                assert_eq!(result["candidates"][0]["qualifiedPath"], "runInContext.map");
+                assert_eq!(result["candidates"][0]["filePath"], "lodash.js");
+                assert_eq!(result["candidates"][1]["startLine"], Value::Null);
+                assert!(result.get("suggestions").is_none());
+            } else {
+                assert!(output.starts_with(
+                    "AMBIGUOUS: map\nPaths are relative to github:lodash/lodash@c6e281b.\n"
+                ));
+                assert!(output.contains("Candidate: runInContext.map | lodash.js:9620-9623\n"));
+                assert!(output.contains("Candidate: map | ?:?-?\n"));
+                assert!(output.ends_with(&format!("{instruction}\n")));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn full_github_url_symbol_read_preserves_the_slash_ref_and_caller_locator() {
+    let target = "https://github.com/lodash/lodash@refs/tags/4.17.21";
+    let api = Source {
+        expected_target: "github.com/lodash/lodash@refs/tags/4.17.21#missing",
+        expected_path: None,
+        expected_range: (None, None),
+        expected_wait: 0,
+        result: json!({
+            "kind":"symbol_resolution","status":"NOT_FOUND","has_more":false,
+            "repo_url":"https://github.com/lodash/lodash","git_ref":"c6e281b",
+            "code_index_state":"current","candidates":[],
+        }),
+    };
+    for syntax in [ReadSyntax::Cli, ReadSyntax::Mcp] {
+        let input: ReadInput = serde_json::from_value(json!({
+            "target":target,"selector":"missing","format":"json","wait_timeout_ms":0,
+        }))
+        .unwrap();
+        let output = input
+            .prepare(syntax)
+            .unwrap()
+            .run(&api, options(syntax))
+            .await
+            .unwrap();
+        let result: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(result["target"], target);
+        assert!(result["action"].as_str().unwrap().contains(target));
+    }
+}
+
+#[test]
+fn unsupported_full_repo_and_documentation_selectors_have_distinct_guidance() {
+    for (target, guidance) in [
+        (
+            "https://codeberg.org/owner/repo",
+            "Use a compact repository target",
+        ),
+        (
+            "https://docs.example.test/guide",
+            "documentation URL with its returned heading fragment",
+        ),
+    ] {
+        let input: ReadInput =
+            serde_json::from_value(json!({"target":target,"selector":"title"})).unwrap();
+        let Err(error) = input.prepare(ReadSyntax::Mcp) else {
+            panic!("expected an unsupported selector");
+        };
+        assert_eq!(error.code, "UNRESOLVABLE");
+        assert!(error.message.contains(guidance));
+    }
+}
+
+#[tokio::test]
+async fn encodes_literal_selector_fragment_bytes_without_changing_the_output() {
+    for (selector, expected_target) in [
+        ("a#b", "npm:demo@1.2.3#a%23b"),
+        ("a%20b", "npm:demo@1.2.3#a%2520b"),
+    ] {
+        let api = Source {
+            expected_target,
+            expected_path: None,
+            expected_range: (None, None),
+            expected_wait: 0,
+            result: json!({
+                "kind":"symbol_resolution","status":"NOT_FOUND","has_more":false,
+                "repo_url":"https://github.com/example/demo","git_ref":"0123456789",
+                "code_index_state":"current","candidates":[],
+            }),
+        };
+        let input: ReadInput = serde_json::from_value(json!({
+            "target":"npm:demo@1.2.3","selector":selector,"format":"json","wait_timeout_ms":0,
+        }))
+        .unwrap();
+        let output = input
+            .prepare(ReadSyntax::Mcp)
+            .unwrap()
+            .run(&api, options(ReadSyntax::Mcp))
+            .await
+            .unwrap();
+        let result: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(result["selector"], selector);
+        assert!(result["action"].as_str().unwrap().contains(selector));
+    }
+}
+
+#[tokio::test]
+async fn unsupported_symbol_snapshot_suggests_search_then_an_exact_read() {
+    let api = Source {
+        expected_target: "npm:demo@1.2.3#map",
+        expected_path: None,
+        expected_range: (None, None),
+        expected_wait: 0,
+        result: json!({
+            "kind":"symbol_resolution","status":"SNAPSHOT_UNSUPPORTED","has_more":false,
+            "repo_url":"https://github.com/example/demo","git_ref":"0123456789",
+            "code_index_state":"provisional","candidates":[],
+        }),
+    };
+    for (syntax, action) in [
+        (
+            ReadSyntax::Cli,
+            "Use githits search --in 'npm:demo@1.2.3' --source symbol -- 'map', then githits read <target> <path> --start N --end M with the returned file and range.",
+        ),
+        (
+            ReadSyntax::Mcp,
+            r#"Use search({"query":"map","target":"npm:demo@1.2.3","source":"symbol"}), then read the returned exact path with start_line and end_line."#,
+        ),
+    ] {
+        let input: ReadInput = serde_json::from_value(json!({
+            "target":"npm:demo@1.2.3#map","format":"json","wait_timeout_ms":0,
+        }))
+        .unwrap();
+        let output = input
+            .prepare(syntax)
+            .unwrap()
+            .run(&api, options(syntax))
+            .await
+            .unwrap();
+        let result: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(result["status"], "SNAPSHOT_UNSUPPORTED");
+        assert_eq!(result["codeIndexState"], "PROVISIONAL");
+        assert_eq!(result["action"], action);
+    }
+}
+
+#[tokio::test]
+async fn missing_symbol_search_replays_the_base_target_and_selector() {
+    let api = Source {
+        expected_target: "npm:demo@1.2.3#non'existent",
+        expected_path: None,
+        expected_range: (None, None),
+        expected_wait: 30_000,
+        result: json!({
+            "kind":"symbol_resolution","status":"NOT_FOUND","has_more":false,
+            "repo_url":"https://github.com/example/demo","git_ref":"0123456789",
+            "code_index_state":"current","candidates":[],
+        }),
+    };
+    for (syntax, command) in [
+        (
+            ReadSyntax::Cli,
+            r#"githits search --in 'npm:demo@1.2.3' --source symbol -- 'non'"'"'existent'"#,
+        ),
+        (
+            ReadSyntax::Mcp,
+            r#"search({"query":"non'existent","target":"npm:demo@1.2.3","source":"symbol"})"#,
+        ),
+    ] {
+        let input: ReadInput = serde_json::from_value(json!({
+            "target":"npm:demo@1.2.3","selector":"non'existent","format":"json",
+        }))
+        .unwrap();
+        let output = input
+            .prepare(syntax)
+            .unwrap()
+            .run(&api, options(syntax))
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(parsed["status"], "NOT_FOUND");
+        assert_eq!(parsed["candidates"], json!([]));
+        assert_eq!(
+            parsed["action"],
+            format!("Search related names with {command} or inspect the indexed files.")
+        );
+    }
 }
 
 #[tokio::test]

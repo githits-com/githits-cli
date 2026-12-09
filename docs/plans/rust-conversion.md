@@ -232,8 +232,10 @@ TypeScript's `latestVersion` detail and missing-version recovery message.
 Production deployment is pending. Select it in Rust after deployment and
 include a mixed-result batch with an unavailable version in the comparison.
 The [read field contract](https://github.com/githits-com/githits-cli/pull/608)
-tracks selectors, structured symbol outcomes, continuation actions, provenance and
-typed recovery. The [list field contract](https://github.com/githits-com/githits-cli/pull/611)
+tracks documentation heading selectors, symbol suggestions and messages,
+explicit symbol selectors on full non-GitHub URLs, continuation actions,
+release correspondence and typed recovery.
+The [list field contract](https://github.com/githits-com/githits-cli/pull/611)
 tracks guidance, aggregate estimates, source provenance and structured preparation
 and error recovery details.
 The [search field contract](https://github.com/githits-com/githits-cli/pull/613#public-api-field-contract)
