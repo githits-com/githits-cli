@@ -3,7 +3,11 @@ import type { FileIntent } from "@githits/core-internal";
 /** Core owns the preparation default for adapters and direct service calls. */
 export { DEFAULT_WAIT_TIMEOUT_MS } from "@githits/core-internal/browser";
 
-/** Maximum accepted preparation wait on the TypeScript GraphQL paths. */
+/**
+ * Maximum accepted preparation wait on the TypeScript GraphQL paths.
+ * Before raising it, check the producer limit, client deadline and ingress
+ * timeouts on the routes that carry the request.
+ */
 export const MAX_WAIT_TIMEOUT_MS = 210_000;
 
 /** Cap suggested retries for read and legacy navigation. */

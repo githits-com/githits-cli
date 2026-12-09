@@ -883,8 +883,14 @@ there is no compatibility fallback. Backend #2458 must also be deployed for
 extended waits. Caller cancellation propagates from MCP through both discovery
 query paths, including the target-resolution query fallback.
 
-Both default OSS GraphQL hosts route directly to the producer on a DNS-only
-path. The producer allows up to 300000 ms for read, discovery, and the legacy
+The default GraphQL hosts, `oss.githits.dev` and `oss-dev.githits.dev`, route
+to Azure ingress on DNS-only records. The 125-second Cloudflare proxy timeout
+applied before the API host cutover. Envoy route and stream deadlines are
+disabled on the direct routes. Check the ingress budget when routing changes
+or when configuring a custom GraphQL endpoint. [API host cutover](https://github.com/githits-com/pkgseer-backend/blob/2ef5a45cb2c206701469e00ac7e2a12ce70e5727/docs/analysis/PRODUCTION_GREP_502_20261024.md#october-26-route-and-client-timeout-correction).
+[Ingress timeout configuration](https://github.com/githits-com/pkgseer-backend/blob/2ef5a45cb2c206701469e00ac7e2a12ce70e5727/docs/implementation/AKS_PRODUCTION_CUTOVER.md).
+
+The producer allows up to 300000 ms for read, discovery, and the legacy
 navigation operations. The GraphQL client uses its own abort signal for
 headers and response-body reads and preserves caller cancellation.
 
