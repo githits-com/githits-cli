@@ -40,10 +40,10 @@ Users see no change until cutover. No Rust artifact is released before then.
 | Existing TypeScript OAuth logins work through the public API in production and development. Personal tokens remain unverified. | Authenticated comparisons in [#599](https://github.com/githits-com/githits-cli/pull/599) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
 | Public `research` is one blocking request (210-second deadline) without progress. The TypeScript CLI shows live progress by sending progress-correlation headers to the backend `/ask` endpoint | Public API reference; `packages/core-internal/src/services/agentic-ask-service.ts`, `progress-request.ts` |
 | The [public API parity work](#public-api-parity) owns the remaining `pkg info` gaps and the approved batch operation. | Field contract and comparisons in [#597](https://github.com/githits-com/githits-cli/pull/597) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
-| TypeScript `grep` and `list` cap `wait_timeout_ms` at 210000 to match the public API. | CLI and MCP validation and public API reference |
+| TypeScript and Rust grep enforce the same 210000 ms wait cap, and TypeScript list uses that cap. | [TypeScript wait cap](https://github.com/githits-com/githits-cli/pull/601) and [Rust grep adapter](https://github.com/githits-com/githits-cli/pull/603) |
 | `npx githits@latest` is the documented run path in `init`, skills and the MCP registry entry | `src/commands/init/init.ts` (`AGENT_SAFE_CLI`), `server.json` `runtimeHint: "npx"` |
-| The `ci / Rust` job runs on every PR and passed on `main`. Adding it to the required checks ruleset is pending user action. | `.github/workflows/ci.yml` and the [main Rust job](https://github.com/githits-com/githits-cli/actions/runs/48059610582/job/147453954480) |
-| Smoke suites support a `pkg_info` subset against a compiled CLI or a native binary. The CLI smoke can also compare text, JSON and MCP between those launch targets. | [Rust workspace checks](../implementation/rust-workspace.md#local-checks) |
+| The `ci / Rust` job runs on every PR and is required on `main`. | `.github/workflows/ci.yml` and the `main` branch rules |
+| Smoke suites support `pkg_info` and `grep` subsets against a compiled CLI or a native binary. The CLI smoke can compare text, JSON and MCP between those launch targets. | [Rust workspace checks](../implementation/rust-workspace.md#local-checks) |
 | TypeScript and Rust report response status, duration and bytes for successful requests under `GITHITS_DEBUG`. | [#599](https://github.com/githits-com/githits-cli/pull/599) |
 | Credentials live in the OS keychain via `@napi-rs/keyring` (chunked on Windows) or in files under `~/.config/githits`, keyed by MCP URL | `docs/implementation/auth.md`, `src/services/auth-storage.ts` |
 
@@ -154,9 +154,9 @@ CI:
 | The public API accepts personal tokens | Existing TypeScript OAuth logins work in production and development. Personal tokens remain unverified. | One authenticated public API call with a personal token | Host features |
 | Rust reads the Keychain entries the TypeScript CLI wrote | Verified with the native macOS Keychain adapter and existing production and development logins. Windows chunking and Linux secret service remain in the host-features phase. | Authenticated release-binary package-info calls | Host features |
 | Config field validation matches TypeScript for incorrectly typed `auth` and `auth.storage` | Decide whether to fix TypeScript accepting a non-table `auth` value, such as a TOML date, before matching its behavior. | Port config parsing and validation. | Host features (phase 5) |
-| The public API path is efficient enough for each tool | Single-target and batch `pkg info` measured. Other tools remain unverified. | [Single-target timings](https://github.com/githits-com/githits-cli/pull/599) and [batch timings](https://github.com/githits-com/githits-cli/pull/600). Measure each tool as it is ported. | Each tool port |
+| The public API path is efficient enough for each tool | Package info and grep measured. Other tools remain unverified. | [Package-info timing](https://github.com/githits-com/githits-cli/pull/599), [batch timing](https://github.com/githits-com/githits-cli/pull/600) and the [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Measure each tool as it is ported. | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info` and `grep`; others unknown | Field contract table per tool | Each tool port |
-| Porting rate and total effort | Unknown | Spike part 2 report | Spike part 2 |
+| Porting rate and total effort | The spike measured the rate for package info and grep. The later tool mix still determines total effort. | [Spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116) and each tool port | Each tool port |
 | An external host can embed `githits-tools` without depending on the binary | Verified by the spike part 1 embedding test. | `crates/githits-tools/tests/embedding.rs` | Spike part 1 |
 | The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
 
@@ -168,7 +168,7 @@ CI:
   never read credentials themselves; hosts supply them.
 - **Performance.** Each ported tool records end-to-end latency, request
   duration and response bytes against the TypeScript baseline using the
-  [spike measurement method](#phase-2-spike-part-2-grep-and-gono-go). Public API data-group selection replaces the TypeScript `@include`
+  [spike measurement method](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Public API data-group selection replaces the TypeScript `@include`
   field controls, and tests assert which groups each output mode requests.
 - **Compatibility.** Same commands, flags, environment variables
   (`GITHITS_ENV`, URL overrides, `GITHITS_API_TOKEN`, `GITHITS_DEBUG`), config
@@ -200,7 +200,7 @@ CI:
 | --- | --- | --- | --- |
 | 1 | Spike part 1: workspace, library boundary, `pkg info` | `pkg info` works through the public API from the Rust CLI, its MCP server and an embedding test host; efficiency measured; Rust CI live | none |
 | 2 | Spike part 2: `grep` and go/no-go | Rust `grep` with preparation works; measured porting rate, efficiency and public API gap list; go/no-go | 1 |
-| 3 | Shared tool definitions | Tool descriptions and guidance text have one source both implementations read; the side-by-side comparison covers every ported tool | 2 (go) |
+| 3 | Shared tool definitions | Tool names, descriptions, input schemas, annotations, and the stable guide have one authored source. Comparison covers the descriptors and output of every ported tool. | 2 (go) |
 | 4 | Tool port | All tools ported in vertical slices, each matching TypeScript output; public API gaps closed; research progress decided | 3; public API additions |
 | 5 | Host features | Login, refresh, logout, status, settings, doctor, update check, init and setup work in Rust | 3 |
 | 6 | Distribution | npm package launches per-platform native binaries (macOS, Linux, Windows); release pipeline rehearsed without publishing | 4, 5 |
@@ -219,11 +219,13 @@ expose license provenance, skipped-release reasons, registry repository, advisor
 history, recent changes and security coverage gaps behind selectors. The approved
 `POST /v1/packages/batch` operation returns per-facet partial results. The
 approved grep additions expose target resolutions, path warnings and indexing
-estimates behind selectors. These fields remain gaps until deployment.
+estimates behind selectors. These fields remain gaps until deployment. A grep
+missing-ref problem still lacks the typed recovery evidence documented in the
+[client field contract](https://github.com/githits-com/githits-cli/pull/602).
 
 Each tool's field contract table feeds the public API work, so gaps can close
 while later tools are ported. Phases 4 and 5 can run as parallel lanes.
-Phases 3–8 get tactical detail at reorientation.
+Phases 4–8 get tactical detail at reorientation.
 
 ## Phase 1: Spike part 1, workspace, library boundary and `pkg info`
 
@@ -236,81 +238,152 @@ and performance evidence is recorded in [the workspace PR](https://github.com/gi
 [Rust workspace](../implementation/rust-workspace.md) for the embedding contract,
 credential lookup and checks.
 
-## Phase 2: Spike part 2, `grep` and go/no-go
+## Phase 2: Spike part 2, grep and go/no-go
 
-**Outcome.**
+Rust grep works through the public API from the CLI, stdio MCP and the
+embedding library. It handles bounded first-page preparation, wait expiry,
+recovery guidance and continuations. See the [workspace guide](../implementation/rust-workspace.md),
+[adapter PR](https://github.com/githits-com/githits-cli/pull/603) and
+[spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116)
+for comparison, measurement and public API gaps.
 
-- Rust `grep` (CLI and MCP) works through the public API, including the
-  preparation flow: bounded first-page wait, preparation-required response
-  with recovery guidance, wait expiry, and continuation cursors.
-- Output equals TypeScript's except listed gaps.
-- The spike ends with a go/no-go report.
+The user decided **GO** on 2026-12-09:
 
-**Why grep.** It is a frequent, latency-sensitive agent tool. Its preparation
-flow covers the indexing-wait behaviour other discovery tools share, so it
-tests efficiency and the hardest output behaviour early.
+> This is not even about performance, this is about capabilities we get by being able to integrate our tool/CLI ecosystem.
 
-**Known gaps before coding.** Wait parity covers 0–210000 ms after the TypeScript
-cap change. The Rust CLI and MCP must reject larger waits with a validation
-error. Target resolutions, path warnings and indexing estimates remain
-[public API gaps](#public-api-parity) until their approved selectors ship.
+## Phase 3: Shared tool definitions
 
-**Steps.**
+**Outcome.** The stable MCP catalogue and quick-start guide have one authored
+source. Editing the existing TypeScript definition or guide and regenerating
+through the repository's existing asset command updates the Rust projection.
+TypeScript public exports, validation, descriptor bytes, and guidance bytes
+stay unchanged. The native stdio server advertises exactly its implemented
+tools with TypeScript-identical descriptor data and serves the same static
+guide through `quick_start`.
 
-1. **Field contract table.** Map each field consumed by CLI and MCP text and
-   JSON to its public API source or a gap. Include package targets that expand
-   into repository and documentation-site evidence. Put the table on the PR.
-2. **Increment 2a: client and models.**
-   - The grep operation in `githits-api`.
-   - Response models for repository and site hits, preparation and
-     continuation.
-   - Mock HTTP wire tests for: preparation required; recovery guidance;
-     wait expiry; continuation without renewed preparation.
-3. **Increment 2b: tool and output.**
-   - The `grep` definition, validation, execution, and text and JSON formatters
-     in `githits-tools`, ported from `packages/mcp/src/shared/grep-*.ts` and
-     `packages/mcp/src/tools/grep.ts`, dropping the parts the public API now
-     owns.
-   - The CLI command and MCP tool.
-4. **Comparison and smoke.**
-   - Run pinned grep cases back to back through both implementations and the
-     smoke subset. Compare CLI text, JSON and MCP with fixed width and color.
-     Compare explicitly listed refreshing values for presence and type, and
-     report public API gaps as known differences.
-   - Grep smoke assertions that replay hits through `read` are separated from
-     the grep subset and run once `read` is ported.
-5. **Measure** an already-prepared package-scoped and repository-scoped pattern,
-   each compact and `--json`. Use the release-built Rust binary and built
-   TypeScript CLI under Node. Take 20 warm production runs per case and report
-   end-to-end p50/p95, request count, duration and response bytes, plus Rust
-   binary size. Time one cold target as evidence, since preparation may finish
-   within the wait.
+**Assumptions and dependencies.** TypeScript remains the behavioral authority.
+The Phase 2 client and library are on main. The stable TypeScript catalogue
+has 15 tools and the local experimental catalogue is empty. Source inspection
+and an in-memory MCP probe matched the current stdio `tools/list` and
+`quick_start` response bytes for the full TypeScript catalogue. The SDK
+serializes the Zod input dialect, annotations, and composed description.
+`cargo package -p githits-tools --list` currently sees crate-local files.
+Public crate publishing and its workspace dependency versions remain Phase 6
+decisions. Open product decisions for this phase are none.
 
-Estimate 2a and 2b before starting. Ship them as one PR if they fit within
-~2k implementation lines together, otherwise as two.
+**Ownership and paths.**
 
-**Report.** The [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116)
-contains the comparison, measurements and go/no-go recommendation. The user
-decides whether to proceed.
+- `packages/mcp/src/tools/` owns tool names, descriptions, Zod schemas, and
+  annotations. `packages/mcp/src/mcp/server.ts` owns session composition,
+  including the prerequisite suffix, and `instructions.ts` owns the stable
+  guide and posture option. These are the authored sources. The public
+  `@githits/mcp` API reads them through its existing paths. It gains no
+  import of a generated file or runtime filesystem dependency.
+- A dev script, `scripts/generate-mcp-contract.ts`, projects the stable
+  `tools/list` entries and default `quick_start` text into
+  `crates/githits-tools/data/mcp-contract.json`. This checked-in JSON is a
+  generated asset. Produce it through the real in-memory MCP adapter with
+  descriptor services, as the package tests do. Preserve published schema
+  property order, defaults, required lists and annotations. Build the public
+  skill's body from the same guide and keep its existing frontmatter. Run the
+  contract projection before plugin asset generation in `plugins:generate`
+  and compare it byte-for-byte in the existing `plugins:check` CI step.
+  Generating the crate-local asset from the real server avoids maintaining
+  JSON Schema beside the exported Zod validators and lets Cargo build from the
+  packaged crate without Bun or repository-relative includes.
+- `githits-tools` embeds and parses the packaged JSON with the existing
+  `serde_json` dependency. It exposes neutral descriptor lookup for Rust
+  consumers and the stable guide. Preserve the existing `definitions()`
+  callable subset for embedding hosts and expose `quick_start` separately.
+  The native MCP host registers `quick_start` and the implemented
+  `pkg_info` and `grep` tools. Data for later tools is available without
+  advertising them. Remove the hard-coded Rust copies.
+- Zod validation and refinements, dynamic TypeScript text composition, tool
+  handlers, local experimental appendices and the option to omit the posture
+  remain with their current owners. Rust's typed CLI inputs and request
+  validation stay in Rust. Existing Rust constraints and the ordered schema
+  error contract must still match TypeScript for the ported tools. Preserve
+  the default absence of MCP initialize instructions and the legacy
+  `buildMcpInstructions()` export. The source change leaves the published
+  TypeScript runtime and skill bytes intact, so it needs no release fragment.
 
-- Porting rate: Rust lines and lane-days per TypeScript line, from both parts.
-- Efficiency for both tools.
-- Public API gap list, each marked addition or v2, with its status.
-- A recommendation to go, go with changes, or stop.
+**Order.**
+
+1. Generate the complete contract and the existing public skill body. Check
+   that the source and Node-packed versions of TypeScript emit the same
+   catalogue and guide bytes as the main baseline. Include all 15 stable
+   definitions and preserve schema field order for validation diagnostics.
+2. Load the contract in the crate, use the descriptors at existing Rust call
+   sites, and serve the default guide from native stdio. Keep the ported-tool
+   catalogue explicit so later tools become discoverable alongside their
+   handlers. Existing Rust copies have drift, including `pkg_info` field
+   text and the TypeScript session suffix. Rust advertises the corresponding
+   TypeScript data once this lands.
+3. Extend the existing `scripts/cli-smoke.ts` paired mode to compare a
+   native `tools/list` result with the matching subset of the full
+   TypeScript catalogue and to compare the default guide exactly. Compare the
+   descriptor objects by name and preserve schema property order. Keep the
+   existing `pkg_info` and `grep` response cases, run both against built
+   TypeScript under Node and release Rust, and report only the existing
+   allowlisted public API gaps. Add a credential-free registration check and
+   exercise the authenticated paired cases in production and development.
+4. Update the [Rust workspace guide](../implementation/rust-workspace.md) and
+   [plugin packaging](../implementation/plugin-packaging.md) with the source,
+   regeneration command and Rust callable subset. Update the transition
+   guidance for editing the authored stable guide and regenerating its exact
+   skill body. Keep frontmatter and copy checks in place.
+
+**Overlap and delivery.** Ship one PR under the implementation budget. The
+estimate is 100–150 lines for projection, asset wiring and skill-body sync,
+80–120 for Rust loading and host registration, 80–150 for comparison, and
+100–180 Rust lines removed. The generated catalogue is about 950 lines.
+Tests and docs are separate. Prefer landing this move ahead of the grep
+symbol metadata change [#543](https://github.com/githits-com/githits-cli/pull/543)
+and selected-release license change [#592](https://github.com/githits-com/githits-cli/pull/592).
+Both change descriptor fields or prose as well as behavior. They can then
+regenerate the projection from their own changes. If one lands first,
+rebaseline against main and report any new Rust behavior gap before adopting
+its descriptor. The init/setup branches share smoke files but have no
+observed stable descriptor or guide overlap. Rebase and keep their smoke
+cases when they land.
 
 **Acceptance.**
 
-- Mock wire tests cover the four preparation cases above.
-- The grep comparison and smoke subset pass, except listed gaps.
-- The report exists and answers each item above.
-- The user decides go/no-go.
+- A change to a TypeScript description reaches Rust through existing
+  regeneration without a second authoring location. Stale artifacts fail
+  `plugins:check`. Cargo lists the generated contract in the crate package
+  and a clean Rust build works without Node or Bun.
+- Existing TypeScript selection-sentence, first-80-character, exact
+  skill-body, catalogue, public-package boundary, and plugin checks pass.
+  Compare full TypeScript descriptor and guide bytes with main, including
+  the public packed Node entry. The default skill and all plugin artifacts
+  remain byte-identical.
+- The native catalogue has exactly the implemented subset and its matching
+  TypeScript descriptors, including all annotation values and schema text.
+  The native `quick_start` response and TypeScript guide match without
+  credentials. The paired `pkg_info` and `grep` CLI and MCP output checks
+  pass except the named public API gaps. Existing built and live CLI/MCP
+  smoke suites pass.
+
+## Phase 4: Tool port
+
+**First slice outcome.** Rust `read` follows the exact package, repository,
+and hosted-documentation locators returned by grep, using the public API and
+the shared descriptor. TypeScript-compatible CLI and MCP text/JSON preserve
+source identity and ranges. The native grep smoke can replay returned read
+actions through the native host.
+
+**Dependencies and unknowns.** Phase 3 provides the shared catalogue. The
+public API has a read operation. Verify TypeScript field and selector
+coverage, exact locator replay, and any needed API additions before detailing
+this slice. No first-slice product decision is open. Later ordering and
+research progress stay at outcome level until reorientation.
 
 ## Phase-boundary reorientation
 
 After each merged increment, run `/next-steps` against `origin/main`. It
 reconciles this plan with what shipped, re-checks assumptions and decisions,
-and adds detail only for the next one or two phases. Phase 3 is detailed only
-after the spike's go decision.
+and adds detail only for the next one or two phases.
 
 ## Not handling (in the spike)
 
