@@ -1,0 +1,213 @@
+use crate::{ToolError, Url};
+use githits_api::SearchTarget;
+use regex::Regex;
+use std::sync::LazyLock;
+
+pub(super) fn parse(raw: &str) -> Result<SearchTarget, ToolError> {
+    let (scheme, address) = raw.split_once("://").ok_or_else(invalid)?;
+    let (authority, path) = address.split_once('/').ok_or_else(invalid)?;
+    if authority.contains('@') {
+        return Err(ToolError::argument(
+            "Repository URL targets must not include credentials.",
+        ));
+    }
+    if authority
+        .chars()
+        .any(|ch| ch.is_whitespace() || matches!(ch, '\\' | '?' | '#'))
+    {
+        return Err(invalid());
+    }
+    let url = Url::parse(&format!("{scheme}://{authority}")).map_err(|_| invalid())?;
+    let host = url.host_str().ok_or_else(invalid)?;
+    let host = match host {
+        "code.launchpad.net" => "git.launchpad.net",
+        host => host,
+    };
+    let google = host
+        .strip_suffix(".googlesource.com")
+        .is_some_and(|subdomain| {
+            host.len() <= 253
+                && authority.eq_ignore_ascii_case(host)
+                && subdomain.split('.').all(|label| valid_dns_label(label, 63))
+        });
+    let supported = matches!(
+        host,
+        "github.com" | "codeberg.org" | "gitlab.com" | "git.launchpad.net"
+    ) || google;
+    if !supported || (url.port().is_some() && !(url.scheme() == "git" && url.port() == Some(9418)))
+    {
+        return Err(invalid());
+    }
+    if (url.scheme() == "http" && host != "github.com")
+        || (host == "git.launchpad.net" && authority.ends_with(':'))
+    {
+        return Err(invalid());
+    }
+    if path.contains('?') {
+        return Err(ToolError::argument(
+            "Repository URL targets must not include query parameters.",
+        ));
+    }
+    if path.contains('#') {
+        return Err(ToolError::argument(
+            "Repository targets do not accept # fragments or legacy #ref suffixes. Use @gitRef for repository revisions; documentation locators with fragments must be passed unchanged to a documentation read.",
+        ));
+    }
+    let (path, reference) = path
+        .split_once('@')
+        .map_or((path, None), |(path, reference)| (path, Some(reference)));
+    let path = path.strip_suffix('/').unwrap_or(path);
+    if reference == Some("") {
+        return Err(ToolError::argument("Repository refs must be nonempty."));
+    }
+    let path = if google {
+        path.strip_suffix(".git").unwrap_or(path)
+    } else {
+        path
+    };
+    let decoded;
+    let parts: Vec<_> = if host == "git.launchpad.net" {
+        decoded = path
+            .split('/')
+            .map(decode_component)
+            .collect::<Result<Vec<_>, _>>()?;
+        decoded.iter().map(String::as_str).collect()
+    } else {
+        path.split('/').collect()
+    };
+    let valid = match host {
+        "github.com" => {
+            parts.len() == 2 && valid_dns_label(parts[0], 39) && valid_component(parts[1])
+        }
+        "codeberg.org" => {
+            parts.len() == 2
+                && parts
+                    .iter()
+                    .all(|part| starts_alphanumeric(part) && valid_component(part))
+        }
+        "gitlab.com" => valid_gitlab_path(&parts),
+        "git.launchpad.net" => valid_launchpad_path(&parts, url.scheme() == "https"),
+        _ => {
+            parts.iter().all(|part| valid_component(part))
+                && !parts.last().is_some_and(|part| part.ends_with(".git"))
+        }
+    };
+    if !valid {
+        return Err(ToolError::argument(format!(
+            "Repository URL targets must point to a repository on {host}; web subpaths are not repository targets. Pass refs with @gitRef."
+        )));
+    }
+    Ok(SearchTarget::Repository {
+        repo_url: format!("https://{host}/{}", parts.join("/")),
+        git_ref: reference.map(str::to_owned),
+    })
+}
+
+fn invalid() -> ToolError {
+    ToolError::argument(
+        "Repository target must name a supported public repository, with optional @gitRef suffix.",
+    )
+}
+
+fn valid_dns_label(value: &str, max_len: usize) -> bool {
+    value.len() <= max_len
+        && starts_alphanumeric(value)
+        && value
+            .as_bytes()
+            .last()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+}
+
+fn starts_alphanumeric(value: &str) -> bool {
+    value
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+}
+
+fn valid_component(value: &str) -> bool {
+    !matches!(value, "" | "." | "..")
+        && value
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || b"._-".contains(&ch))
+}
+
+fn valid_gitlab_path(parts: &[&str]) -> bool {
+    static TOP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:-|\.well-known|404\.html|422\.html|500\.html|502\.html|503\.html|admin|api|apple-touch-icon\.png|assets|dashboard|deploy\.html|explore|favicon\.ico|favicon\.png|files|groups|health_check|help|import|jwt|login|oauth|profile|projects|public|robots\.txt|s|search|sitemap|sitemap\.xml|sitemap\.xml\.gz|slash-command-logo\.png|snippets|unsubscribes|uploads|users|v2)$").expect("valid GitLab top-level routes")
+    });
+    static PROJECT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:-|badges|blame|blob|builds|commits|create|create_dir|edit|files|find_file|new|preview|raw|refs|tree|update|wikis)$").expect("valid GitLab project routes")
+    });
+    static NESTED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:^|/)(?:environments/folders|gitlab-lfs/objects|info/lfs/objects)(?:/|$)",
+        )
+        .expect("valid nested GitLab routes")
+    });
+    parts.len() >= 2
+        && parts.iter().all(|part| {
+            (starts_alphanumeric(part) || part.starts_with('_')) && valid_component(part)
+        })
+        && !TOP.is_match(parts[0])
+        && parts[1..].iter().all(|part| !PROJECT.is_match(part))
+        && !NESTED.is_match(&parts[1..].join("/"))
+}
+
+fn valid_launchpad_path(parts: &[&str], allow_default: bool) -> bool {
+    fn valid(value: &str, extra: &[u8]) -> bool {
+        starts_alphanumeric(value)
+            && value
+                .bytes()
+                .all(|ch| ch.is_ascii_alphanumeric() || extra.contains(&ch))
+    }
+    fn namespace(value: &str) -> bool {
+        valid(value, b"+._-")
+    }
+    fn repository(value: &str) -> bool {
+        valid(value, b"+._@-") && !value.ends_with(".git")
+    }
+    fn owner(value: &str) -> bool {
+        value.strip_prefix('~').is_some_and(namespace)
+    }
+    match parts {
+        [who, "+git", repo] => owner(who) && repository(repo),
+        [who, project, "+git", repo] => owner(who) && namespace(project) && repository(repo),
+        [who, distro, "+source", source, "+git", repo] => {
+            owner(who) && namespace(distro) && namespace(source) && repository(repo)
+        }
+        [project] if allow_default => namespace(project),
+        [who, project] if allow_default => owner(who) && namespace(project),
+        [distro, "+source", source] if allow_default => namespace(distro) && namespace(source),
+        [who, distro, "+source", source] if allow_default => {
+            owner(who) && namespace(distro) && namespace(source)
+        }
+        _ => false,
+    }
+}
+
+fn decode_component(value: &str) -> Result<String, ToolError> {
+    let error =
+        || ToolError::argument("Repository paths must use valid percent-encoded components.");
+    let mut bytes = value.bytes();
+    let mut decoded = Vec::with_capacity(value.len());
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let high = bytes
+                .next()
+                .and_then(|ch| char::from(ch).to_digit(16))
+                .ok_or_else(error)?;
+            let low = bytes
+                .next()
+                .and_then(|ch| char::from(ch).to_digit(16))
+                .ok_or_else(error)?;
+            decoded.push((high * 16 + low) as u8);
+        } else {
+            decoded.push(byte);
+        }
+    }
+    String::from_utf8(decoded).map_err(|_| error())
+}

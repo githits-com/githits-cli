@@ -1,3 +1,5 @@
+mod repository;
+
 use super::{SearchQuery, SearchStatusQuery, SearchSyntax};
 use crate::{Target, ToolError, Url};
 use githits_api::{
@@ -165,22 +167,20 @@ fn parse_target(spec: &str) -> Result<SearchTarget, ToolError> {
         ("lp:", "git.launchpad.net"),
     ] {
         if lowercase.starts_with(prefix) {
-            return repository(&format!("https://{host}/{}", &spec[prefix.len()..]));
+            return repository::parse(&format!("https://{host}/{}", &spec[prefix.len()..]));
         }
     }
     if lowercase.starts_with("github.com/") {
-        return repository(&format!("https://{spec}"));
+        return repository::parse(&format!("https://{spec}"));
     }
-    if [
-        "http://",
-        "https://",
-        "git://git.launchpad.net/",
-        "git://git.launchpad.net:9418/",
-    ]
-    .iter()
-    .any(|prefix| lowercase.starts_with(prefix))
+    if lowercase.starts_with("http://")
+        || lowercase.starts_with("https://")
+        || lowercase
+            .strip_prefix("git://")
+            .and_then(|address| address.split_once('/'))
+            .is_some_and(|(authority, _)| authority.split(':').next() == Some("git.launchpad.net"))
     {
-        return repository(spec);
+        return repository::parse(spec);
     }
     let package = Target::parse(spec)?;
     if package.registry == "pub" {
@@ -232,61 +232,6 @@ fn invalid_site(raw: &str) -> ToolError {
         "Invalid site target {}. Expected site:<host[/path]> or site:https://<host[/path]>.",
         serde_json::json!(format!("site:{raw}"))
     ))
-}
-
-fn repository(raw: &str) -> Result<SearchTarget, ToolError> {
-    let invalid = || {
-        ToolError::argument(
-            "Repository target must name a supported public repository, with optional @gitRef suffix.",
-        )
-    };
-    let (scheme, address) = raw.split_once("://").ok_or_else(invalid)?;
-    let (authority, path) = address.split_once('/').ok_or_else(invalid)?;
-    if authority.contains('@') {
-        return Err(ToolError::argument(
-            "Repository URL targets must not include credentials.",
-        ));
-    }
-    if authority
-        .chars()
-        .any(|ch| ch.is_whitespace() || matches!(ch, '\\' | '?' | '#'))
-    {
-        return Err(invalid());
-    }
-    let url = Url::parse(&format!("{scheme}://{authority}")).map_err(|_| invalid())?;
-    let host = url.host_str().ok_or_else(invalid)?;
-    let host = match host {
-        "code.launchpad.net" => "git.launchpad.net",
-        host => host,
-    };
-    let supported = matches!(
-        host,
-        "github.com" | "codeberg.org" | "gitlab.com" | "git.launchpad.net"
-    ) || (host.ends_with(".googlesource.com")
-        && authority.eq_ignore_ascii_case(host));
-    if !supported || (url.port().is_some() && !(url.scheme() == "git" && url.port() == Some(9418)))
-    {
-        return Err(invalid());
-    }
-    if url.scheme() == "http" && host != "github.com" {
-        return Err(invalid());
-    }
-    let (path, reference) = path
-        .split_once('@')
-        .map_or((path, None), |(path, reference)| (path, Some(reference)));
-    let path = path.strip_suffix('/').unwrap_or(path);
-    if path.is_empty()
-        || raw.contains(['#', '?'])
-        || path.chars().any(|ch| ch.is_whitespace() || ch == '\\')
-        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
-        || reference == Some("")
-    {
-        return Err(invalid());
-    }
-    Ok(SearchTarget::Repository {
-        repo_url: format!("https://{host}/{path}"),
-        git_ref: reference.map(str::to_owned),
-    })
 }
 
 fn parse_source(source: &str) -> Result<SearchSource, ToolError> {
@@ -383,4 +328,66 @@ fn nonempty(value: Option<String>) -> Option<String> {
 
 fn lower(value: Option<String>) -> Option<String> {
     nonempty(value).map(|value| value.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonicalizes_repository_aliases_and_keeps_refs_opaque() {
+        let values = [
+            "https://go.googlesource.com/sync.git/",
+            "https://go.googlesource.com/sync",
+            "lp:%7EOwner/%50roject/%2Bgit/Repo%402@main",
+            "git://git.launchpad.net:9418/~Owner/Project/+git/Repo%402@main",
+            "gitlab:group/sub_group/project@refs/heads/example",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            targets(None, &values, SearchSyntax::Mcp).unwrap(),
+            [
+                ("https://go.googlesource.com/sync", None),
+                (
+                    "https://git.launchpad.net/~Owner/Project/+git/Repo@2",
+                    Some("main")
+                ),
+                (
+                    "https://gitlab.com/group/sub_group/project",
+                    Some("refs/heads/example")
+                ),
+            ]
+            .map(|(repo_url, git_ref)| SearchTarget::Repository {
+                repo_url: repo_url.into(),
+                git_ref: git_ref.map(str::to_owned),
+            }),
+        );
+    }
+
+    #[test]
+    fn rejects_web_paths_and_invalid_repository_components() {
+        for value in [
+            "github:owner/repo/tree/main",
+            "github:owner-/repo",
+            "codeberg:owner/-repo",
+            "gitlab:admin/project",
+            "gitlab:group/project/tree/main",
+            "gitlab:group/project/info/lfs/objects",
+            "https://go.googlesource.com:443/sync",
+            "https://go.googlesource.com/sync.git.git",
+            "lp:~owner/+git/repo%2Fchild",
+            "lp:~owner/+git/repo%2540child",
+            "lp:~owner/+git/repo%",
+            "git://git.launchpad.net/PROJECT",
+        ] {
+            assert!(parse_target(value).is_err(), "accepted {value}");
+        }
+        assert_eq!(
+            parse_target("lp:PROJECT@refs/heads/main").unwrap(),
+            SearchTarget::Repository {
+                repo_url: "https://git.launchpad.net/PROJECT".into(),
+                git_ref: Some("refs/heads/main".into()),
+            },
+        );
+    }
 }
