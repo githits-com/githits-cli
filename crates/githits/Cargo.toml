@@ -13,14 +13,19 @@ githits-tools.workspace = true
 rmcp = { version = "3.12.1", default-features = false, features = ["server", "transport-io"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11"
 terminal_size = "0.4"
 time.workspace = true
 tokio.workspace = true
 toml = "1"
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 keyring-core = "1"
+
+[target.'cfg(windows)'.dependencies]
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [lints]
 workspace = true

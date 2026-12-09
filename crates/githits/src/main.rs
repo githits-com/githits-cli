@@ -1,3 +1,4 @@
+mod attribution;
 mod auth;
 mod changelog;
 mod code_diff;
@@ -180,14 +181,13 @@ async fn main() -> ExitCode {
         }
         Command::Mcp {
             command: McpCommand::Start,
-        } => {
-            if mcp::serve_stdio().await.is_ok() {
-                ExitCode::SUCCESS
-            } else {
-                eprintln!("The MCP server could not complete its stdio session.");
+        } => match mcp::serve_stdio().await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{}", error.message);
                 ExitCode::FAILURE
             }
-        }
+        },
     }
 }
 
@@ -398,7 +398,7 @@ fn client(environment: Environment, credential: BearerToken) -> Result<ApiClient
             .map(str::trim)
             .any(|scope| matches!(scope, "http-request" | "*"))
     });
-    ApiClient::new(
+    let api = ApiClient::new(
         environment.api_url,
         move || Ok(credential.clone()),
         move |request| {
@@ -407,7 +407,8 @@ fn client(environment: Environment, credential: BearerToken) -> Result<ApiClient
             }
         },
     )
-    .map_err(|_| configuration("Invalid GITHITS_PUBLIC_API_URL."))
+    .map_err(|_| configuration("Invalid GITHITS_PUBLIC_API_URL."))?;
+    attribution::attach(api)
 }
 
 fn print_diagnostics(request: RequestDiagnostics<'_>) {

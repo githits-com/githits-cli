@@ -77,6 +77,22 @@ exports to register, execute and format `pkg_info` with a mock API.
 API problems use typed codes and recovery fields. Validation errors include
 the public problem reason when present and its code in `details.apiCode`.
 
+The binary supplies API client attribution when it opens a client. For MCP
+tools, it scopes the agent identity supplied by `rmcp` to the current tool
+future. Modern clients provide it per request and legacy clients provide it
+during initialization. Without an MCP client identity, the binary uses the
+same agent environment probes as the TypeScript CLI. Caller cancellation drops
+the corresponding tool future and releases its pending HTTP work. The API
+client keeps the `reqwest` request deadline active through body consumption.
+
+A valid `GITHITS_SESSION_ID` override reaches the public API unchanged.
+Otherwise the binary detects the local session once per process, starting
+with `CLAUDE_CODE_SESSION_ID`, then terminal and IDE markers, parent process
+ID, and a random UUID when the parent ID is unavailable. It sends the first
+16 lowercase hex characters of SHA-256 for automatically detected sessions.
+MCP startup validates only the explicit override, so local requests do not
+need a session or API client. Request diagnostics omit agent and session IDs.
+
 The `GrepApi` boundary sends a single `POST /v1/grep` per page. The caller
 supplies ordered targets, matching controls and an optional cursor. The public
 API owns target expansion, search and continuation. The server budget is

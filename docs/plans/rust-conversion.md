@@ -385,15 +385,10 @@ binary can serve the bytes without a runtime file lookup or a second authored
 copy. The binary owns SDK integration and request context. Embedding the
 tools library still requires no MCP SDK dependency.
 
-Match TypeScript's connection or request client identity in its respective
-protocol and its local session header resolution. An explicit valid
-`GITHITS_SESSION_ID` wins. Automatic detection prioritizes the Claude Code
-conversation, follows the existing fallback order and hashes the result
-before it crosses the API boundary. Diagnostics omit raw session identifiers.
-Keep the HTTP deadline active through body consumption, release request work
-when it finishes and propagate client cancellation to the associated tool
-request. `reqwest` already owns the transport deadline. Verify the behavior
-over the existing native client before adding any separate timer.
+The request attribution and cancellation increment uses `rmcp` request
+context for client identity and cancellation and `reqwest` for the deadline
+through body consumption. The binary resolves local session headers. See the
+[native request contract](../implementation/rust-workspace.md#embedding).
 
 Compare negotiated revisions, descriptors and guide on both paths. Compare
 the modern skill catalog URI, metadata, size, digest and full UTF-8 bytes with

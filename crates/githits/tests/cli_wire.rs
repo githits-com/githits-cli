@@ -270,6 +270,209 @@ fn auth_storage_errors_identify_the_source_and_invalid_setting() {
     }
 }
 
+#[test]
+fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
+    use serde_json::json;
+    use std::sync::mpsc;
+
+    for modern in [false, true] {
+        let session = if modern {
+            "39f4cddb0617cfd6"
+        } else {
+            "overridden-fixture"
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (body_started, body_ready) = mpsc::channel();
+        let (body_closed, closed) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut first, _) = listener.accept().unwrap();
+            let slow = read_request(&mut first);
+            first
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 42\r\n\r\n{")
+                .unwrap();
+            body_started.send(()).unwrap();
+
+            let (mut second, _) = listener.accept().unwrap();
+            let completed = read_request(&mut second);
+            respond(&mut second, "200 OK", EXPRESS);
+            assert_eq!(first.read(&mut [0]).unwrap(), 0, "cancel closes the body");
+            body_closed.send(()).unwrap();
+
+            let expected_agents = if modern {
+                ["modern-a/2", "modern-b/3"]
+            } else {
+                ["legacy-agent/1", "legacy-agent/1"]
+            };
+            for (request, (agent, route)) in [slow, completed]
+                .iter()
+                .zip(expected_agents.into_iter().zip(["stalled", "express"]))
+            {
+                assert!(request.starts_with(&format!("GET /v1/packages/npm/{route}?")));
+                let header = |key| {
+                    request
+                        .lines()
+                        .filter_map(|line| line.split_once(':'))
+                        .find(|(name, _)| *name == key)
+                        .map(|(_, value)| value.trim())
+                };
+                assert_eq!(header("x-githits-session-id"), Some(session));
+                assert_eq!(header("x-githits-agent"), Some(agent));
+                assert_eq!(header("x-githits-client-name"), Some("githits-cli/mcp"));
+                assert_eq!(
+                    header("x-githits-client-version"),
+                    Some(env!("CARGO_PKG_VERSION"))
+                );
+            }
+        });
+
+        let mut command = Command::new(CLI);
+        command
+            .args(["mcp", "start"])
+            .env_clear()
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-mcp-wire-fixture")
+            .env("GITHITS_DEBUG", "http-request")
+            .env("GITHITS_AGENT", "environment-agent")
+            .env("CLAUDE_CODE_SESSION_ID", " claude-fixture ")
+            .env("TERM_SESSION_ID", "terminal-fixture")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if !modern {
+            command.env("GITHITS_SESSION_ID", session);
+        }
+        let mut child = command.spawn().unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = child.stdout.take().unwrap();
+        let (reply, replies) = mpsc::channel::<Value>();
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(output).lines() {
+                let frame = serde_json::from_str(&line.unwrap()).unwrap();
+                reply.send(frame).unwrap();
+            }
+        });
+        let mut input = input;
+        let mut send =
+            |id: Option<u64>, method: &str, mut params: Value, name: &str, version: &str| {
+                if modern {
+                    params["_meta"] = json!({
+                        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                        "io.modelcontextprotocol/clientCapabilities": {},
+                        "io.modelcontextprotocol/clientInfo": {"name": name, "version": version},
+                    });
+                }
+                let mut frame = json!({"jsonrpc":"2.0","method":method,"params":params});
+                if let Some(id) = id {
+                    frame["id"] = id.into();
+                }
+                writeln!(input, "{frame}").unwrap();
+            };
+        let checked_reply = |id| {
+            let result = replies.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(result["id"], id);
+            assert!(result.get("error").is_none(), "{result}");
+            result
+        };
+
+        if modern {
+            send(Some(1), "server/discover", json!({}), "discovery", "1");
+            checked_reply(1);
+        } else {
+            send(
+                Some(1),
+                "initialize",
+                json!({
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "legacy-agent", "version": "1"},
+                }),
+                "",
+                "",
+            );
+            checked_reply(1);
+            send(None, "notifications/initialized", json!({}), "", "");
+        }
+        send(
+            Some(2),
+            "tools/call",
+            json!({
+                "name": "pkg_info", "arguments": {"target": "npm:stalled", "format": "json"}
+            }),
+            " modern-a ",
+            " 2 ",
+        );
+        body_ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        send(
+            Some(3),
+            "tools/call",
+            json!({
+                "name": "pkg_info", "arguments": {"target": "npm:express@4.21.2", "format": "json"}
+            }),
+            "modern-b",
+            "3",
+        );
+        assert!(
+            checked_reply(3)["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("4.21.2"),
+            "the other request completes while the first body is pending"
+        );
+
+        send(
+            None,
+            "notifications/cancelled",
+            json!({"requestId":2}),
+            "modern-a",
+            "2",
+        );
+        closed.recv_timeout(Duration::from_secs(5)).unwrap();
+        send(
+            Some(4),
+            "tools/call",
+            json!({"name":"quick_start","arguments":{}}),
+            "modern-b",
+            "3",
+        );
+        checked_reply(4);
+
+        drop(input);
+        let done = child.wait_with_output().unwrap();
+        assert!(done.status.success());
+        let diagnostics = String::from_utf8(done.stderr).unwrap();
+        assert!(diagnostics.contains("http-request"));
+        for raw in [
+            "claude-fixture",
+            "terminal-fixture",
+            session,
+            "modern-a",
+            "legacy-agent",
+        ] {
+            assert!(!diagnostics.contains(raw));
+        }
+        server.join().unwrap();
+        reader.join().unwrap();
+    }
+}
+
+#[test]
+fn invalid_session_configuration_is_redacted_at_stdio_startup() {
+    let output = Command::new(CLI)
+        .args(["mcp", "start"])
+        .env_clear()
+        .env("GITHITS_SESSION_ID", "invalid/session-fixture")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        "Invalid GITHITS_SESSION_ID: expected [A-Za-z0-9_-]{1,64}."
+    );
+}
+
 fn read_request(client: &mut TcpStream) -> String {
     client
         .set_read_timeout(Some(Duration::from_secs(5)))
