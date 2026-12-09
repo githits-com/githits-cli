@@ -2,10 +2,12 @@
 //! the base URL, and the destination for diagnostics.
 
 mod grep;
+mod list;
 mod package;
 mod read;
 
 pub use grep::*;
+pub use list::*;
 pub use package::*;
 pub use read::*;
 pub use reqwest::Url;
@@ -329,6 +331,10 @@ fn grep_timeout(wait_ms: Option<u32>, cursor: Option<&str>) -> Duration {
     } else {
         wait_ms.unwrap_or_default().min(MAX_GREP_WAIT_TIMEOUT_MS)
     };
+    indexing_deadline(wait_ms)
+}
+
+fn indexing_deadline(wait_ms: u32) -> Duration {
     // Leave time for the server to deliver its own deadline response and
     // retain the TypeScript client's minimum for ordinary requests.
     (REQUEST_ALLOWANCE + Duration::from_millis(u64::from(wait_ms)) + Duration::from_secs(5))

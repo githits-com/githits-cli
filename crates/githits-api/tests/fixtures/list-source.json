@@ -1,0 +1,91 @@
+{
+  "inventory_kind": "source",
+  "requested_target": "npm:@example/demo@1.2.3",
+  "canonical_target": "npm:@example/demo@1.2.3",
+  "entries": [
+    {
+      "kind": "file",
+      "path": "src/café + helper.ts",
+      "title": null,
+      "read": {
+        "target": "github:example/demo@0123456789abcdef0123456789abcdef01234567",
+        "path": "packages/demo/src/café + helper.ts"
+      },
+      "browse": null,
+      "language": "typescript",
+      "file_type": "source",
+      "intent": "PRODUCTION",
+      "byte_size": 30,
+      "line_count": 3,
+      "content_hash": "example-file-hash"
+    },
+    {
+      "kind": "directory",
+      "path": "src/folder",
+      "title": null,
+      "read": null,
+      "browse": {
+        "target": "npm:@example/demo@1.2.3",
+        "paths": ["src/folder/"]
+      },
+      "language": null,
+      "file_type": null,
+      "intent": null,
+      "byte_size": null,
+      "line_count": null,
+      "content_hash": null
+    }
+  ],
+  "has_more": true,
+  "next_cursor": "next fixture +/%",
+  "indexed_version": "1.2.3",
+  "resolution": {
+    "requested_version": "1.2.3",
+    "requested_ref": null,
+    "resolved_ref": "v1.2.3",
+    "commit_sha": "0123456789abcdef0123456789abcdef01234567"
+  },
+  "target_resolution": {
+    "requested": {
+      "kind": "package_exact_version",
+      "registry": "npm",
+      "package_name": "@example/demo",
+      "version": "1.2.3",
+      "repo_url": null,
+      "git_ref": null,
+      "commit_sha": null
+    },
+    "resolved_requested": null,
+    "served": {
+      "kind": null,
+      "registry": null,
+      "package_name": null,
+      "version": "1.2.3",
+      "repo_url": "https://github.com/example/demo",
+      "git_ref": "v1.2.3",
+      "commit_sha": "0123456789abcdef0123456789abcdef01234567"
+    },
+    "freshness": "fallback_recent",
+    "freshness_reason": "requested_ref_indexing",
+    "indexing_ref": "fixture-progress",
+    "available_versions": [],
+    "available_refs": [{ "ref": "v1.2.3", "version": "1.2.3" }],
+    "suggested_refs": [{ "ref": "main", "version": null }]
+  },
+  "code_index_state": "indexing",
+  "indexing_status": "indexing",
+  "indexing_ref": "fixture-progress",
+  "available_versions": [{ "ref": "v1.2.3", "version": "1.2.3" }],
+  "indexing_estimate": {
+    "lower_seconds": 10,
+    "upper_seconds": 40,
+    "elapsed_seconds": 2,
+    "sample_count": 20,
+    "source": "fixture"
+  },
+  "inventory_state": null,
+  "crawl_status": null,
+  "coverage_state": null,
+  "coverage_reason": null,
+  "preparation": null
+}

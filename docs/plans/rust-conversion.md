@@ -264,18 +264,16 @@ and [delivery PR](https://github.com/githits-com/githits-cli/pull/606).
 
 ## Phase 4: Tool port
 
-**First slice outcome.** Rust `read` follows the exact package, repository,
-and hosted-documentation locators returned by grep, using the public API and
-the shared descriptor. TypeScript-compatible CLI and MCP text/JSON preserve
-source identity and ranges. The native grep smoke can replay returned read
-actions through the native host.
+Rust `read` follows the exact package, repository, and hosted-documentation
+locators returned by grep. The CLI and MCP share the tool implementation and
+descriptor, and native smoke replays both kinds of grep read action. See the
+[client and field contract](https://github.com/githits-com/githits-cli/pull/608),
+[native tool and comparison](https://github.com/githits-com/githits-cli/pull/609),
+and [validation follow-up](https://github.com/githits-com/githits-cli/pull/610).
 
-The first slice ships the shared descriptor with the verified public API gaps.
-Exact grep locator replay works with the current API. Explicit selectors,
-structured symbol outcomes, continuation actions, provenance and typed
-recovery evidence are tracked in the
-[read field contract](https://github.com/githits-com/githits-cli/pull/608#field-contract).
-The cutover rule applies to any descriptor claims still affected by these gaps.
+The next slice adds native `list` for the inventories that lead to grep and
+read. It preserves path filters, pagination, preparation and exact actions,
+and matches TypeScript CLI and MCP output apart from recorded public API gaps.
 Later tool ordering and research progress stay at outcome level until
 reorientation.
 
