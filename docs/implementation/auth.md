@@ -227,7 +227,9 @@ account as the TypeScript CLI. It reads TypeScript's Windows chunked entries
 and uses the Secret Service entry attributes on Linux. On Linux, credential
 lookup uses the kernel keyring when Secret Service initialization fails, as
 the TypeScript keyring binding does. A failed keychain read does not switch
-the app to plaintext file storage.
+the app to plaintext file storage. The Linux binary links the system D-Bus
+library. Install the D-Bus development package (`libdbus-1-dev` on
+Ubuntu) when building it.
 
 In explicit file mode, Rust reconciles legacy token records and updates
 the non-secret session metadata under the same per-user `auth.lock` as

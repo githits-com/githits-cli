@@ -384,8 +384,9 @@ OAuth lifecycle. The public API client and embedding library still receive
 bearer credentials from the host. Native MCP protocol and Skills work proceeds
 independently through the existing tool entry points.
 
-1. Port the writable credential store first so both hosts can safely use it
-   before adding commands that change it. Preserve
+1. Keep the existing credential read path and port the writable file
+   migration it uses. Add the client entry operations and keychain writes
+   with the commands that first call them. Preserve
    `GITHITS_AUTH_STORAGE` precedence, the canonical and legacy configuration
    lookup, and the MCP URL namespace, including trailing-slash normalization.
    Read and update the TypeScript version-1 `auth.json` and `client.json`

@@ -54,7 +54,7 @@ fn entry(account: &str) -> keyring_core::Result<Entry> {
     let config = HashMap::new();
     // The installed TypeScript binding selects the kernel store only when
     // Secret Service construction fails. An error reading an item stays an error.
-    match zbus_secret_service_keyring_store::Store::new_with_configuration(&config) {
+    match dbus_secret_service_keyring_store::Store::new_with_configuration(&config) {
         Ok(store) => store.build(SERVICE, account, None),
         Err(_) => linux_keyutils_keyring_store::Store::new_with_configuration(&config)?
             .build(SERVICE, account, None),

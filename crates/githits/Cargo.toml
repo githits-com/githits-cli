@@ -30,8 +30,8 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 nix = { version = "0.31", features = ["signal"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 linux-keyutils-keyring-store = "1"
-zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1", default-features = false }
