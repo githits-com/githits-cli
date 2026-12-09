@@ -58,7 +58,8 @@ impl ListArgs {
                     ExitCode::FAILURE
                 }
             }
-            Err(error) => {
+            Err(mut error) => {
+                crate::auth::add_terms_action(&mut error);
                 if json {
                     eprintln!("{}", error.json());
                 } else if error.code == "INDEXING" {
