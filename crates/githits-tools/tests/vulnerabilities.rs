@@ -597,3 +597,74 @@ async fn text_keeps_reported_assessment_reasons_without_inferring_completeness()
     assert!(text.contains("[unknown]"));
     assert!(text.contains("Advisory range could not be evaluated"));
 }
+
+#[tokio::test]
+async fn compact_text_wraps_pypi_advisory_summaries_and_identifies_withdrawn_rows() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+
+    let description =
+        "Requests has Insecure Temp File Reuse in its extract_zipped_paths() utility function";
+    let mut withdrawn = row("GHSA-gc5v-m9x4-r6x2");
+    withdrawn["summary"] = json!(description);
+    withdrawn["withdrawn_at"] = json!("2026-03-26");
+    let mut active = row("GHSA-active");
+    active["summary"] = json!("Short summary");
+    let mut first = page(&[withdrawn, active], 2, None, false);
+    summary(&mut first, 2, &[]);
+    first["package"] = json!({"registry":"pypi","name":"requests","version":"2.31.0"});
+    first["filters"]
+        .as_object_mut()
+        .unwrap()
+        .remove("include_bundled_only_findings");
+    let api = Fixture::new([Ok(first)]);
+    let report = input("pypi:requests@2.31.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+
+    for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+        let options = VulnerabilityTextOptions {
+            syntax,
+            verbose: false,
+            color: false,
+            width: 80,
+        };
+        let text = report.text(options);
+        let lines: Vec<_> = text.lines().collect();
+        let header = lines
+            .iter()
+            .position(|line| line.contains("GHSA-gc5v"))
+            .unwrap();
+        assert!(lines[header].contains("[withdrawn]"));
+        let active = lines
+            .iter()
+            .find(|line| line.contains("GHSA-active"))
+            .unwrap();
+        assert!(!active.contains("[withdrawn]"));
+        assert!(active.ends_with("Short summary"));
+        assert_eq!(
+            lines[header + 1..header + 3]
+                .iter()
+                .map(|line| line.trim())
+                .collect::<Vec<_>>()
+                .join(" "),
+            description,
+        );
+        assert!(
+            lines[header..header + 3]
+                .iter()
+                .all(|line| line.len() <= 80)
+        );
+        let wide = report.text(VulnerabilityTextOptions {
+            color: true,
+            width: 180,
+            ..options
+        });
+        assert!(
+            wide.lines()
+                .any(|line| line.contains("GHSA-gc5v") && line.contains(description))
+        );
+    }
+}

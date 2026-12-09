@@ -1570,10 +1570,22 @@ function formatAdvisoryLines(
           advisory.affectsInspectedVersion,
         );
   if (assessment !== undefined) parts.push(`[${sanitizeIdentity(assessment)}]`);
+  if (advisory.withdrawnAt) parts.push("[withdrawn]");
   if (advisory.publishedAt) parts.push(sanitizeIdentity(advisory.publishedAt));
-  if (advisory.summary) parts.push(sanitizeProse(advisory.summary));
 
-  const lines: string[] = [`  ${parts.join("  ")}`];
+  const lines = [`  ${parts.join("  ")}`];
+  const summary = sanitizeProse(advisory.summary ?? "");
+  if (summary) {
+    const inline = `${lines[0]}  ${summary}`;
+    const width = normaliseTerminalWidth(terminalWidth);
+    if (verbose || measureTerminalWidth(inline) <= width) {
+      lines[0] = inline;
+    } else {
+      lines.push(
+        ...wrapFreeText(summary, width - 4, "").map((line) => `    ${line}`),
+      );
+    }
+  }
   if (
     advisory.assessmentComplete === false &&
     advisory.relationship !== "RELATED"

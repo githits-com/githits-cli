@@ -345,16 +345,29 @@ fn advisory_text(
         "unknown" => "unknown",
         status => status,
     };
-    let mut header = vec![
-        paint(&format!("{label:<label_width$}"), color, options.color),
-        sanitize(&row.osv_id),
-        format!("[{}]", sanitize(assessment)),
-    ];
-    header.extend(published.iter().cloned());
-    if let Some(summary) = advisory_summary(row) {
-        header.push(prose(summary));
+    let mut metadata = vec![sanitize(&row.osv_id), format!("[{}]", sanitize(assessment))];
+    if withdrawn.is_some() {
+        metadata.push("[withdrawn]".into());
     }
-    let mut lines = vec![format!("  {}", header.join("  "))];
+    metadata.extend(published.iter().cloned());
+    let metadata = metadata.join("  ");
+    let label = format!("{label:<label_width$}");
+    let header_width = 4 + label.width() + metadata.width();
+    let mut lines = vec![format!(
+        "  {}  {metadata}",
+        paint(&label, color, options.color)
+    )];
+    if let Some(summary) = advisory_summary(row)
+        .map(prose)
+        .filter(|text| !text.is_empty())
+    {
+        if options.verbose || header_width + 2 + summary.width() <= options.width {
+            lines[0].push_str("  ");
+            lines[0].push_str(&summary);
+        } else {
+            lines.push(wrap_words(&summary, options.width, "    ", "    "));
+        }
+    }
     let detail_width = if options.verbose { 12 } else { 8 };
     let mut detail = |name, value: String| lines.push(format!("    {name:<detail_width$} {value}"));
     let affecting = assessment == "affects this version";

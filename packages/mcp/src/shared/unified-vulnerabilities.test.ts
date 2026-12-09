@@ -103,6 +103,63 @@ describe("ordinary package and Related output", () => {
       expect(text).not.toMatch(/Coverage:|Assessment coverage is incomplete/);
     },
   );
+  it.each(["cli", "mcp"] as const)(
+    "wraps PyPI advisory summaries and identifies withdrawn rows in compact %s text",
+    (surface) => {
+      const summary =
+        "Requests has Insecure Temp File Reuse in its extract_zipped_paths() utility function";
+      const report: VulnerabilityReport = {
+        package: { registry: "PYPI", name: "requests", version: "2.31.0" },
+        security: {
+          affectedVulnerabilityCount: 2,
+          nonAffectingVulnerabilityCount: 0,
+          allVulnerabilityCount: 2,
+          currentVersionAffected: true,
+          vulnerabilities: [
+            {
+              osvId: "GHSA-gc5v-m9x4-r6x2",
+              summary,
+              withdrawnAt: "2026-03-26",
+              affectsInspectedVersion: true,
+            },
+            {
+              osvId: "GHSA-active",
+              summary: "Short summary",
+              affectsInspectedVersion: true,
+            },
+          ],
+        },
+      };
+      const plain = formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        terminalWidth: 80,
+      });
+      const lines = plain.split("\n");
+      const header = lines.findIndex((line) => line.includes("GHSA-gc5v"));
+      expect(lines[header]).toContain("[withdrawn]");
+      expect(lines.find((line) => line.includes("GHSA-active"))).toContain(
+        "[affects this version]  Short summary",
+      );
+      expect(
+        lines
+          .slice(header + 1, header + 3)
+          .map((line) => line.trim())
+          .join(" "),
+      ).toBe(summary);
+      expect(
+        lines.slice(header, header + 3).every((line) => line.length <= 80),
+      ).toBe(true);
+      const wide = formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        useColors: true,
+        terminalWidth: 180,
+      });
+      expect(
+        wide.split("\n").find((line) => line.includes("GHSA-gc5v")),
+      ).toContain(summary);
+    },
+  );
+
   it("keeps independent package and overlapping bundled counts separate", () => {
     const report = fixture();
     const security = report.security!;
