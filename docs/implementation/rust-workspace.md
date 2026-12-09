@@ -91,6 +91,13 @@ parameters only by starting a new search. Status diagnostics show the route
 without the reference. The client rejects waits above 210000 ms before sending
 a request and uses the same indexing deadline as list.
 
+The `DependencyApi` boundary reads one package release through
+`GET /v1/packages/{registry}/{name}/dependencies`. A request can select direct
+items, declaration groups, graph, importers, and issues independently. The
+lifecycle filter applies to declaration groups. Traversal depth applies to
+graph-derived evidence. Interpret graph indices against the returned node array
+and preserve unavailable evidence separately from empty evidence.
+
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an
 explicit version, it also requests the selected-release changelog body to

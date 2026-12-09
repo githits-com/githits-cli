@@ -178,7 +178,9 @@ impl ToolError {
                 ),
                 false,
             ),
-            ApiError::VersionNotFound { available_versions } => {
+            ApiError::VersionNotFound {
+                available_versions, ..
+            } => {
                 let package = format!("{}:{}", target.registry, target.name);
                 let version = target.version.as_deref().unwrap_or_default();
                 let mut message = format!(

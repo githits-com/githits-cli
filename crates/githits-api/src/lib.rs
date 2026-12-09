@@ -1,12 +1,14 @@
 //! Async client for the GitHits public API. The caller supplies credentials,
 //! the base URL, and the destination for diagnostics.
 
+mod dependencies;
 mod grep;
 mod list;
 mod package;
 mod read;
 mod search;
 
+pub use dependencies::*;
 pub use grep::*;
 pub use list::*;
 pub use package::*;
@@ -61,7 +63,10 @@ pub enum ApiError {
     #[error("Package not found.")]
     PackageNotFound,
     #[error("Version not found.")]
-    VersionNotFound { available_versions: Vec<String> },
+    VersionNotFound {
+        available_versions: Vec<String>,
+        detail: Option<String>,
+    },
     #[error("The package has no published releases.")]
     NoReleasedVersions,
     #[error("The package has no current release. Request an exact published version.")]
@@ -114,6 +119,7 @@ impl ApiError {
                     "PACKAGE_NOT_FOUND" => Self::PackageNotFound,
                     "VERSION_NOT_FOUND" => Self::VersionNotFound {
                         available_versions: problem.available_package_versions,
+                        detail: problem.detail,
                     },
                     "NO_RELEASED_VERSIONS" => Self::NoReleasedVersions,
                     "NO_CURRENT_RELEASE" => Self::NoCurrentRelease,
@@ -195,17 +201,7 @@ impl ApiClient {
     }
 
     async fn get_package(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
-        // The URL library drops dot segments rather than encoding them.
-        if [request.registry, request.name]
-            .iter()
-            .any(|value| matches!(*value, "" | "." | ".."))
-        {
-            return Err(ApiError::InvalidRequest {
-                code: None,
-                detail: None,
-            });
-        }
-        let url = self.url(["v1", "packages", request.registry, request.name])?;
+        let url = self.package_url(request.registry, request.name, None)?;
         let fields = request
             .groups
             .iter()
@@ -226,6 +222,29 @@ impl ApiClient {
         } else {
             Err(response.into_api_error())
         }
+    }
+
+    fn package_url(
+        &self,
+        registry: &str,
+        name: &str,
+        operation: Option<&str>,
+    ) -> Result<Url, ApiError> {
+        // The URL library drops dot segments rather than encoding them.
+        if [registry, name]
+            .into_iter()
+            .any(|value| matches!(value, "" | "." | ".."))
+        {
+            return Err(ApiError::InvalidRequest {
+                code: None,
+                detail: None,
+            });
+        }
+        self.url(
+            ["v1", "packages", registry, name]
+                .into_iter()
+                .chain(operation),
+        )
     }
 
     fn url<'a>(&self, segments: impl IntoIterator<Item = &'a str>) -> Result<Url, ApiError> {
