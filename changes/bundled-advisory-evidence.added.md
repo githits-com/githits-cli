@@ -3,4 +3,4 @@
 "@githits/mcp": minor
 ---
 
-- **Bundled advisory evidence** - Package vulnerability reports show the platform and shipped component for verified bundled findings, plus a verified same-platform fix version when available. Detailed and JSON output include the matching executable evidence. npm reports require a backend schema that serves bundled artifact evidence.
+- **Bundled advisory evidence** - npm vulnerability reports show potentially applicable advisories in unrated groups by shipped component, version, and platform, with regular package findings counted separately. Verbose and JSON reports include per-advisory executable evidence and verified fixes when available. npm reports require the grouped backend schema.

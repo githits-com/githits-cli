@@ -45,16 +45,13 @@ function jsonResponse(body: unknown, status = 200): Response {
       entries: [],
       pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
     };
+    security.bundledAdvisoryGroups ??= [];
     const rows =
       (security.advisories as { entries?: Array<Record<string, unknown>> })
         ?.entries ?? [];
     for (const row of rows) {
       row.relationship ??= "PACKAGE";
       row.assessmentComplete ??= true;
-      row.bundledEvidence ??= {
-        entries: [],
-        pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
-      };
     }
   }
   return new Response(JSON.stringify(body), {

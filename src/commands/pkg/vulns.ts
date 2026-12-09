@@ -86,6 +86,7 @@ export async function pkgVulnsAction(
       report.paginationComplete === false ||
       [
         ...(report.sourceDetails ?? []),
+        ...(report.bundled?.sourceDetails ?? []),
         ...(report.related?.sourceDetails ?? []),
       ].some((entry) => entry.error)
     )

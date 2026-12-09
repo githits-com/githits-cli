@@ -103,6 +103,32 @@ describe("ordinary package and Related output", () => {
       expect(text).not.toMatch(/Coverage:|Assessment coverage is incomplete/);
     },
   );
+  it("keeps independent package and overlapping bundled counts separate", () => {
+    const report = fixture();
+    const security = report.security!;
+    security.regularAffectedVulnerabilityCount = 1;
+    const group = {
+      component: "Go standard library",
+      componentVersion: "1.22.10",
+      platform: "linux-x64",
+      memberPaths: ["package/bin/example"],
+      advisoryCount: 1,
+      advisoryIds: ["GHSA-package"],
+    };
+    security.bundledAdvisoryGroups = [
+      group,
+      { ...group, componentVersion: "1.23.5" },
+    ];
+    report.related = undefined;
+
+    const text = formatPackageVulnerabilitiesTerminal(report);
+    expect(text).toContain("1 regular package advisory affects this version");
+    expect(text).toContain("GHSA-package");
+    expect(text).toContain("Go standard library 1.22.10 (Linux x64)");
+    expect(text).toContain("Go standard library 1.23.5 (Linux x64)");
+    expect(text.match(/1 potentially applicable advisory/g)).toHaveLength(2);
+    expect(text).not.toContain("2 vulnerabilities");
+  });
   it("shows verified vcpkg source guidance only for the Related row carrying proof", () => {
     const report = fixture();
     report.package = { registry: "VCPKG", name: "curl", version: "8.19.0#0" };

@@ -64,7 +64,6 @@ import {
   packageLifecycleSchema,
 } from "./package-lifecycle.js";
 import {
-  type BundledArtifactSummary,
   fetchPackageVulnerabilityReport,
   type VulnerabilityEvidence,
 } from "./package-vulnerability-report.js";
@@ -297,8 +296,6 @@ export interface VulnerabilityDetail {
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
   evidence?: VulnerabilityEvidence[];
-  /** Artifact scope and replacement version selected for compact presentation. */
-  bundledArtifacts?: BundledArtifactSummary[];
   /** Source-level proof for a Related vcpkg advisory. Commit SHAs require the provenance projection. */
   verifiedSourceFix?: {
     version: string;
@@ -325,16 +322,31 @@ export interface VulnerabilityDetail {
   duplicateIds?: string[];
 }
 
+/** Backend grouping for positive observations of one shipped component. */
+export interface BundledAdvisoryGroup {
+  component: string;
+  componentVersion: string;
+  platform: string;
+  memberPaths: string[];
+  advisoryCount: number;
+  artifactPath?: string;
+  artifactDigest?: string;
+  advisoryIds?: string[];
+}
+
 export interface VulnerabilitySecurityDetails {
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
   affectedVulnerabilityCount: number;
+  /** Count from the affected page excluding findings supported only by bundled evidence. */
+  regularAffectedVulnerabilityCount?: number;
   nonAffectingVulnerabilityCount: number;
   allVulnerabilityCount: number;
   currentVersionAffected?: boolean;
   vulnerabilities?: VulnerabilityDetail[];
+  bundledAdvisoryGroups?: BundledAdvisoryGroup[];
   upgradePaths?: string[];
 }
 
@@ -342,6 +354,10 @@ export interface VulnerabilityReport {
   paginationComplete?: false;
   related?: {
     totalCount: number;
+    vulnerabilities: VulnerabilityDetail[];
+    sourceDetails?: VulnerabilitySourceEntry[];
+  };
+  bundled?: {
     vulnerabilities: VulnerabilityDetail[];
     sourceDetails?: VulnerabilitySourceEntry[];
   };

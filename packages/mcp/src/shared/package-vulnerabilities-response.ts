@@ -30,6 +30,7 @@
 
 import type {
   AdvisoryPublication,
+  BundledAdvisoryGroup,
   RegistryRepository,
   TransitiveDependencyVulnerability,
   TransitiveVulnerabilityAuditCounts,
@@ -63,7 +64,7 @@ import {
 export type VulnSeverityLabel = "critical" | "high" | "medium" | "low";
 
 /**
- * Buckets that partition {@link LeanVulnerabilitySummary.total}. Malware
+ * Buckets for regular advisory severity. Malware
  * is disjoint from CVSS bands; `unrated` holds non-malicious advisories
  * with no CVSS score so the breakdown reconciles with the total.
  */
@@ -74,7 +75,6 @@ export interface LeanAdvisory {
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
   evidence?: VulnerabilityEvidence[];
-  bundledArtifacts?: VulnerabilityDetail["bundledArtifacts"];
   verifiedSourceFix?: VulnerabilityDetail["verifiedSourceFix"];
   id?: string;
   aliases?: string[];
@@ -153,6 +153,7 @@ export interface LeanVulnerabilitySummary {
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
   affectedVulnerabilityCount?: number;
+  regularAffectedVulnerabilityCount?: number;
   nonAffectingVulnerabilityCount?: number;
   allVulnerabilityCount?: number;
   affected?: boolean;
@@ -175,6 +176,9 @@ export interface LeanVulnerabilityReport {
   summary: LeanVulnerabilitySummary;
   filter?: PackageVulnerabilitiesFilterEcho;
   advisories?: LeanAdvisory[];
+  bundledAdvisoryGroups?: BundledAdvisoryGroup[];
+  bundledAdvisories?: LeanAdvisory[];
+  bundledSourceDetails?: VulnerabilitySourceEntry[];
   upgradePaths?: string[];
   transitive?: LeanTransitiveVulnerabilityAudit;
 }
@@ -211,6 +215,14 @@ export function buildPackageVulnerabilitiesSuccessPayload(
   };
   if (report.sourceDetails !== undefined)
     payload.sourceDetails = report.sourceDetails;
+  if (security?.bundledAdvisoryGroups?.length)
+    payload.bundledAdvisoryGroups = security.bundledAdvisoryGroups;
+  if (report.bundled) {
+    payload.bundledAdvisories =
+      report.bundled.vulnerabilities.map(buildAdvisory);
+    if (report.bundled.sourceDetails !== undefined)
+      payload.bundledSourceDetails = report.bundled.sourceDetails;
+  }
   if (report.paginationComplete === false) payload.paginationComplete = false;
   if (report.related)
     payload.related = {
@@ -303,6 +315,9 @@ function buildSummary(
   const summary: LeanVulnerabilitySummary = { total };
   if (security) {
     summary.affectedVulnerabilityCount = security.affectedVulnerabilityCount;
+    if (security.regularAffectedVulnerabilityCount !== undefined)
+      summary.regularAffectedVulnerabilityCount =
+        security.regularAffectedVulnerabilityCount;
     summary.nonAffectingVulnerabilityCount =
       security.nonAffectingVulnerabilityCount;
     summary.allVulnerabilityCount = security.allVulnerabilityCount;
@@ -606,8 +621,6 @@ function buildAdvisory(advisory: VulnerabilityDetail): LeanAdvisory {
   if (advisory.assessmentComplete !== undefined)
     lean.assessmentComplete = advisory.assessmentComplete;
   if (advisory.evidence) lean.evidence = advisory.evidence;
-  if (advisory.bundledArtifacts)
-    lean.bundledArtifacts = advisory.bundledArtifacts;
   if (advisory.relationship === "RELATED" && advisory.verifiedSourceFix)
     lean.verifiedSourceFix = advisory.verifiedSourceFix;
   if (advisory.osvId) lean.id = advisory.osvId;
@@ -806,6 +819,11 @@ export function formatPackageVulnerabilitiesTerminal(
         publicationLinks,
       )
     : undefined;
+  const scope = payload.filter?.advisoryScope;
+  const bundledBlock =
+    scope === "non_affecting" || scope === "unknown"
+      ? undefined
+      : formatBundledGroups(payload, verbose, surface, width, publicationLinks);
   const hasRelatedRows = Boolean(payload.related?.advisories.length);
   const fullReportScope = hasRelatedRows
     ? "selected package and Related advisories"
@@ -937,9 +955,9 @@ export function formatPackageVulnerabilitiesTerminal(
   const headerBlock: string[] = [headerLine];
   if (requestedLine) headerBlock.push(requestedLine);
   headerBlock.push(...filterLines);
-  headerBlock.push(formatSummaryLine(payload, useColors));
+  if (!bundledBlock || payload.summary.regularAffectedVulnerabilityCount !== 0)
+    headerBlock.push(formatSummaryLine(payload, useColors));
   const selectedAdvisoryCount = payload.advisories?.length ?? 0;
-  const scope = payload.filter?.advisoryScope;
   const selectedCountLine = formatSelectedAdvisoryCountLine(
     selectedAdvisoryCount,
     scope,
@@ -956,6 +974,7 @@ export function formatPackageVulnerabilitiesTerminal(
   blocks.push(headerBlock.join("\n"));
 
   if (directBlock) blocks.push(directBlock);
+  if (bundledBlock) blocks.push(bundledBlock);
 
   const upgradeFooter = formatUpgradeFooter(payload.upgradePaths);
   if (upgradeFooter) blocks.push(upgradeFooter);
@@ -967,6 +986,95 @@ export function formatPackageVulnerabilitiesTerminal(
   if (dependencySourceHint) blocks.push(dependencySourceHint);
 
   return `${blocks.join("\n\n")}\n`;
+}
+
+/** Use the backend's memberships and show only evidence for the group's artifact and component version. */
+function formatBundledGroups(
+  payload: LeanVulnerabilityReport,
+  verbose: boolean,
+  surface: VulnerabilitiesTextSurface,
+  width: number,
+  publications: AdvisoryPublicationLinks,
+): string | undefined {
+  const groups = payload.bundledAdvisoryGroups;
+  if (!groups?.length) return undefined;
+  const advisories = new Map(
+    payload.bundledAdvisories?.map((row) => [row.id, row]),
+  );
+  const lines = ["Bundled components"];
+  for (const group of groups) {
+    const platform =
+      group.platform === "linux-x64"
+        ? "Linux x64"
+        : sanitizeIdentity(group.platform);
+    const count = group.advisoryCount;
+    const executables = group.memberPaths.length;
+    lines.push(
+      `  unrated  ${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platform})`,
+      `    ${executables} matching ${executables === 1 ? "executable" : "executables"}, ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}`,
+    );
+    if (!verbose) continue;
+    if (group.artifactPath)
+      lines.push(`    Archive: ${sanitizeIdentity(group.artifactPath)}`);
+    for (const id of group.advisoryIds ?? []) {
+      const advisory = advisories.get(id);
+      if (!advisory) continue;
+      const reference = publications.references(
+        id,
+        advisory.advisoryPublications,
+      );
+      const summary = advisory.summary
+        ? `  ${sanitizeProse(advisory.summary)}`
+        : "";
+      lines.push(`    ${sanitizeIdentity(id)}${reference}${summary}`);
+      for (const evidence of advisory.evidence ?? []) {
+        const artifact = evidence.bundledArtifact;
+        if (
+          evidence.kind !== "BUNDLED_COMPONENT" ||
+          !artifact ||
+          artifact.platform !== group.platform ||
+          artifact.component !== group.component ||
+          artifact.path !== group.artifactPath ||
+          `sha512:${artifact.sha512}` !== group.artifactDigest
+        )
+          continue;
+        const members = artifact.members.filter(
+          (member) => member.version === group.componentVersion,
+        );
+        if (!members.length) continue;
+        for (const member of members) {
+          const symbols = member.symbols.length;
+          lines.push(
+            `      Executable: ${sanitizeIdentity(member.path)} (Go ${sanitizeIdentity(member.version)}, ${symbols} matching ${symbols === 1 ? "symbol" : "symbols"})`,
+          );
+        }
+        if (artifact.replacement)
+          lines.push(
+            `      Verified fix for this advisory on ${platform}: ${sanitizeIdentity(artifact.replacement.version)}.`,
+          );
+      }
+    }
+  }
+  if (!verbose)
+    lines.push(
+      surface === "mcp"
+        ? "Use verbose=true for bundled advisory evidence."
+        : "Use --verbose for bundled advisory evidence.",
+    );
+  const text = lines
+    .flatMap((line) => wrapTerminalProse(line, width))
+    .join("\n");
+  const sources = payload.bundledSourceDetails?.length
+    ? formatPackageSourceDetails(
+        payload.bundledSourceDetails.map((entry) => ({
+          ...entry,
+          unlinked: false,
+          assessmentLabel: "Potentially applicable bundled advisory",
+        })),
+        width,
+      )
+    : undefined;
+  return sources ? `${text}\n\n${sources}` : text;
 }
 
 /** Package presentation owns group order; raw source JSON remains in backend order. */
@@ -1058,8 +1166,18 @@ function formatSummaryLine(
   payload: LeanVulnerabilityReport,
   useColors: boolean,
 ): string {
-  const n = payload.summary.total;
-  const noun = n === 1 ? "vulnerability" : "vulnerabilities";
+  const regular = payload.summary.regularAffectedVulnerabilityCount;
+  if (regular === 0)
+    return "No regular package advisories affect this version.";
+  const n = regular ?? payload.summary.total;
+  const noun =
+    regular === undefined
+      ? n === 1
+        ? "vulnerability"
+        : "vulnerabilities"
+      : n === 1
+        ? "regular package advisory"
+        : "regular package advisories";
   const verb = n === 1 ? "affects" : "affect";
   const base = `${n} ${noun} ${verb} this version`;
   // Colour reflects caller risk: yellow/warn when the inspected version
@@ -1085,7 +1203,10 @@ function formatAssessmentLines(
       affectedCount: summary.total,
       nonAffectingCount: summary.nonAffectingVulnerabilityCount,
       unknownCount: summary.unknownVulnerabilityCount,
-      totalCount: summary.allVulnerabilityCount,
+      totalCount:
+        summary.regularAffectedVulnerabilityCount === undefined
+          ? summary.allVulnerabilityCount
+          : undefined,
       assessmentStatus: summary.assessmentStatus,
     },
     payload.filter?.advisoryScope ?? "affected",
@@ -1196,7 +1317,8 @@ function formatBreakdownLine(
   terminalWidth: number | undefined,
 ): string | undefined {
   // One-advisory case doesn't need a breakdown.
-  if (summary.total <= 1) return undefined;
+  if ((summary.regularAffectedVulnerabilityCount ?? summary.total) <= 1)
+    return undefined;
   const bucket = summary.bySeverity;
   if (!bucket) return undefined;
   const labels: Record<VulnBucket, string> = {
@@ -1484,30 +1606,6 @@ function formatAdvisoryLines(
   if (advisory.fixedIn && advisory.fixedIn.length > 0) {
     pushRow("fixed in", advisory.fixedIn.map(sanitizeIdentity).join(", "));
   }
-  const bundledArtifacts =
-    advisory.bundledArtifacts ??
-    advisory.evidence?.flatMap(({ kind, bundledArtifact }) =>
-      kind === "BUNDLED_COMPONENT" && bundledArtifact ? [bundledArtifact] : [],
-    );
-  for (const artifact of bundledArtifacts ?? []) {
-    const component = sanitizeProse(artifact.component);
-    const platform =
-      artifact.platform === "linux-x64"
-        ? "Linux x64"
-        : sanitizeIdentity(artifact.platform);
-    const summary = [`    Bundled: ${component} (${platform} executables)`];
-    if (artifact.replacement) {
-      const version = sanitizeIdentity(artifact.replacement.version);
-      summary.push(
-        `    Verified fix for this issue on ${platform}: ${version}.`,
-      );
-    }
-    lines.push(
-      ...summary.flatMap((line) =>
-        wrapTerminalProse(line, normaliseTerminalWidth(terminalWidth)),
-      ),
-    );
-  }
   const sourceFix = advisory.verifiedSourceFix;
   if (sourceFix) {
     lines.push(
@@ -1547,9 +1645,9 @@ function formatAdvisoryLines(
 
   if (verbose)
     lines.push(
-      ...(advisory.evidence ?? []).flatMap((evidence) =>
-        formatEvidenceLines(evidence, terminalWidth),
-      ),
+      ...(advisory.evidence ?? [])
+        .filter((evidence) => evidence.kind !== "BUNDLED_COMPONENT")
+        .flatMap((evidence) => formatEvidenceLines(evidence, terminalWidth)),
     );
   return lines;
 }
@@ -1566,20 +1664,6 @@ function formatEvidenceLines(
   const lines = [
     `    Evidence: ${human(evidence.kind)} | ${human(evidence.relationship)} | ${sanitizeIdentity(evidence.sourceId)} | ${human(evidence.assessmentStatus)}${evidence.complete ? "" : "; incomplete"}`,
   ];
-  const artifact = evidence.bundledArtifact;
-  if (evidence.kind === "BUNDLED_COMPONENT" && artifact) {
-    lines.push(`      Archive: ${sanitizeIdentity(artifact.path)}`);
-    for (const member of artifact.members) {
-      const count = member.symbols.length;
-      lines.push(
-        `      Executable: ${sanitizeIdentity(member.path)} (Go ${sanitizeIdentity(member.version)}, ${count} matching ${count === 1 ? "symbol" : "symbols"})`,
-      );
-    }
-    if (artifact.replacement)
-      lines.push(
-        `      Replacement archive: ${sanitizeIdentity(artifact.replacement.path)}`,
-      );
-  }
   if (evidence.reasons.length)
     lines.push(
       `      Reason: ${evidence.reasons.map(formatVulnerabilityAssessmentReason).map(sanitizeProse).join("; ")}`,

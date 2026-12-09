@@ -1409,29 +1409,49 @@ describe("unified findings parity and exit status", () => {
         sourceStale: null,
         withdrawnAt: null,
       };
+      const group = {
+        component: artifact.component,
+        componentVersion: "1.22.10",
+        platform: artifact.platform,
+        memberPaths: artifact.members.map((member) => member.path),
+        advisoryCount: 1,
+      };
+      const groupDetails = {
+        artifactPath: artifact.path,
+        artifactDigest: `sha512:${artifact.sha512}`,
+        advisoryIds: [evidence.sourceId],
+      };
+      const pageInfo = { hasNextPage: false, endCursor: null, totalCount: 1 };
+      const emptyPage = {
+        entries: [],
+        pageInfo: { ...pageInfo, totalCount: 0 },
+      };
       const fetchFn = mock(async (_input: unknown, init?: RequestInit) => {
         const { query, variables } = JSON.parse(String(init?.body));
         expect(variables).toMatchObject(packageIdentity);
-        const compact = query.includes("bundledEvidence: evidence");
-        expect(query.includes("members { path version symbols }")).toBe(
-          !compact,
-        );
-        expect(query.includes("replacement { version path sha512 }")).toBe(
-          !compact,
-        );
-        const routes = compact
-          ? [
-              {
-                kind: evidence.kind,
-                bundledArtifact: {
-                  platform: artifact.platform,
-                  component: artifact.component,
-                  replacement: replacement && { version: replacement.version },
-                },
-              },
-            ]
-          : [evidence];
-        const pageInfo = { hasNextPage: false, endCursor: null, totalCount: 1 };
+        const drilldown = query.includes("bundledAdvisories: advisories");
+        expect(query.includes("includeBundledOnly: false")).toBe(!drilldown);
+        if (drilldown) {
+          expect(query).toContain("members { path version symbols }");
+          expect(query).toContain("replacement { version path sha512 }");
+        }
+        const entries = [
+          {
+            osvId: evidence.sourceId,
+            summary: "Proxy handling in net/http",
+            relationship: "PACKAGE",
+            assessmentComplete: true,
+            affectsInspectedVersion: true,
+            assessmentStatus: "AFFECTED",
+            duplicateIds: [],
+            affectedVersionRanges: [],
+            affectedVersionRangesCount: 0,
+            affectedVersionRangesTruncated: false,
+            matchedAffectedVersionRanges: [],
+            fixedInVersions: [],
+            evidence: { entries: [evidence], pageInfo },
+          },
+        ];
         return Response.json({
           data: {
             packageVulnerabilities: {
@@ -1446,33 +1466,22 @@ describe("unified findings parity and exit status", () => {
                 allVulnerabilityCount: 1,
                 currentVersionAffected: true,
                 upgradePaths: [],
-                advisories: {
-                  entries: [
-                    {
-                      osvId: evidence.sourceId,
-                      summary: "Proxy handling in net/http",
-                      relationship: "PACKAGE",
-                      assessmentComplete: true,
-                      affectsInspectedVersion: true,
-                      assessmentStatus: "AFFECTED",
-                      duplicateIds: [],
-                      affectedVersionRanges: [],
-                      affectedVersionRangesCount: 0,
-                      affectedVersionRangesTruncated: false,
-                      matchedAffectedVersionRanges: [],
-                      fixedInVersions: [],
-                      [compact ? "bundledEvidence" : "evidence"]: {
-                        entries: routes,
-                        pageInfo,
-                      },
-                    },
-                  ],
-                  pageInfo,
-                },
-                related: {
-                  entries: [],
-                  pageInfo: { ...pageInfo, totalCount: 0 },
-                },
+                ...(drilldown
+                  ? {
+                      bundledAdvisories: { entries, pageInfo },
+                    }
+                  : {
+                      bundledAdvisoryGroups: [
+                        {
+                          ...group,
+                          ...(query.includes("advisoryIds")
+                            ? groupDetails
+                            : {}),
+                        },
+                      ],
+                      advisories: emptyPage,
+                      related: emptyPage,
+                    }),
               },
             },
           },
@@ -1504,14 +1513,19 @@ describe("unified findings parity and exit status", () => {
         expect(mcp.isError).toBeUndefined();
         for (const output of [writes.join(""), mcp.content[0]?.text ?? ""]) {
           const text = stripVTControlCharacters(output).replace(/\s+/g, " ");
-          expect(text).toContain("1 vulnerability affects this version");
-          expect(text).toContain("GO-2025-3503");
+          expect(text).not.toContain("affects this version");
+          expect(text.includes("GO-2025-3503")).toBe(verbose);
           expect(text).toContain(
-            "Bundled: Go standard library (Linux x64 executables)",
+            "unrated Go standard library 1.22.10 (Linux x64)",
+          );
+          expect(text).toContain(
+            "2 matching executables, 1 potentially applicable advisory",
           );
           expect(
-            text.includes("Verified fix for this issue on Linux x64: 1.53.0."),
-          ).toBe(hasReplacement);
+            text.includes(
+              "Verified fix for this advisory on Linux x64: 1.53.0.",
+            ),
+          ).toBe(hasReplacement && verbose);
           expect(
             text.includes("package/bin/buf (Go 1.22.10, 1 matching symbol)"),
           ).toBe(verbose);
@@ -1531,12 +1545,14 @@ describe("unified findings parity and exit status", () => {
       expect(mcp.isError).toBeUndefined();
       expect(cli).toEqual(JSON.parse(mcp.content[0]?.text ?? ""));
       expect(cli).toMatchObject({
-        summary: { total: 1 },
-        advisories: [{ id: evidence.sourceId, evidence: [evidence] }],
+        summary: { total: 1, regularAffectedVulnerabilityCount: 0 },
+        bundledAdvisoryGroups: [{ ...group, ...groupDetails }],
+        bundledAdvisories: [{ id: evidence.sourceId, evidence: [evidence] }],
       });
       expect(cli).not.toHaveProperty("upgradePaths");
-      expect(cli).not.toHaveProperty("advisories.0.fixedIn");
-      expect(cli).not.toHaveProperty("advisories.0.affectedRanges");
+      expect(cli).not.toHaveProperty("advisories");
+      expect(cli).not.toHaveProperty("bundledAdvisories.0.fixedIn");
+      expect(cli).not.toHaveProperty("bundledAdvisories.0.affectedRanges");
     },
   );
 
