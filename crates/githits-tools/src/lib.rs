@@ -1,6 +1,7 @@
 //! Transport-neutral GitHits tool definitions, execution and output.
 
 mod catalog;
+mod code_diff;
 mod dependencies;
 mod error;
 mod format;
@@ -8,11 +9,16 @@ mod grep;
 mod list;
 mod pkg_info;
 mod read;
+mod repository_target;
 mod search;
 
 pub use catalog::{
     ToolAnnotations, ToolDefinition, definitions, grep_definition, mcp_session_prerequisite,
     quick_start_guide, search_definition, tool_definition,
+};
+pub use code_diff::{
+    CodeDiffMcpInput, CodeDiffOptions, CodeDiffOutcome, CodeDiffQuery, CodeDiffRetry, CodeDiffView,
+    code_diff_retry,
 };
 pub use dependencies::{
     DependencyInput, DependencyLifecycleInput, DependencyOutcome, DependencyQuery,
@@ -27,6 +33,10 @@ pub use githits_api::{
     GrepPatternType, GrepRequest, GrepResponse, GrepSelectorKind, MAX_GREP_WAIT_TIMEOUT_MS,
     MAX_READ_WAIT_TIMEOUT_MS, PackageApi, PackageInfo, PackageRequest, ReadApi, ReadError,
     ReadRequest, ReadResponse, RequestDiagnostics, Url,
+};
+pub use githits_api::{
+    CodeDiffApi, CodeDiffError, CodeDiffFields, CodeDiffRequest, CodeDiffResponse, CodeDiffSide,
+    CodeDiffTarget,
 };
 pub use githits_api::{
     DependencyApi, DependencyGroup, DependencyLifecycle, DependencyReport, DependencyRequest,

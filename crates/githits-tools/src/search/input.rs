@@ -1,7 +1,7 @@
-mod repository;
-
 use super::{SearchQuery, SearchStatusQuery, SearchSyntax};
-use crate::{Target, ToolError, Url, pkg_info::REGISTRIES};
+use crate::{
+    Target, ToolError, Url, pkg_info::REGISTRIES, repository_target::parse_repository_target,
+};
 use githits_api::{
     MAX_SEARCH_WAIT_TIMEOUT_MS, SearchFilters, SearchRequest, SearchSource, SearchTarget,
 };
@@ -155,32 +155,18 @@ pub(super) fn parse_target(spec: &str) -> Result<SearchTarget, ToolError> {
     if spec.is_empty() {
         return Err(ToolError::argument("Target spec cannot be empty."));
     }
-    let lowercase = spec.to_ascii_lowercase();
-    if lowercase.starts_with("site:") {
+    if spec
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("site:"))
+    {
         return site(spec);
     }
-    for (prefix, host) in [
-        ("github:", "github.com"),
-        ("codeberg:", "codeberg.org"),
-        ("gitlab:", "gitlab.com"),
-        ("launchpad:", "git.launchpad.net"),
-        ("lp:", "git.launchpad.net"),
-    ] {
-        if lowercase.starts_with(prefix) {
-            return repository::parse(&format!("https://{host}/{}", &spec[prefix.len()..]), spec);
-        }
-    }
-    if lowercase.starts_with("github.com/") {
-        return repository::parse(&format!("https://{spec}"), spec);
-    }
-    if lowercase.starts_with("http://")
-        || lowercase.starts_with("https://")
-        || lowercase
-            .strip_prefix("git://")
-            .and_then(|address| address.split_once('/'))
-            .is_some_and(|(authority, _)| authority.split(':').next() == Some("git.launchpad.net"))
-    {
-        return repository::parse(spec, spec);
+    if let Some(repository) = parse_repository_target(spec) {
+        let repository = repository?;
+        return Ok(SearchTarget::Repository {
+            repo_url: repository.url,
+            git_ref: repository.git_ref,
+        });
     }
     let package = Target::parse(spec).map_err(|error| {
         let registries = REGISTRIES.iter().copied().filter(|registry| *registry != "pub").collect::<Vec<_>>().join(", ");

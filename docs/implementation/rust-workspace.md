@@ -117,6 +117,18 @@ inventory and report optional content failure separately. `CodeDiffProblem`
 preserves the comparison side, repository identity and ordered version or ref
 alternatives when the API supplies them.
 
+For embedded code diff, use `CodeDiffQuery::prepare_cli()` with a range or
+`CodeDiffMcpInput::prepare()` with separate endpoints, then run the prepared
+query with a `CodeDiffApi`. The tool library owns shared validation, repository
+normalization with search, and the JSON projection. Native code diff admits
+GitHub, GitLab, and Codeberg repository roots because these are the providers
+supported by the public code diff endpoint. Launchpad, public Googlesource,
+and the pub registry remain available through the wider TypeScript contract.
+`CodeDiffOutcome::json()`
+retains the selected view and coverage, and binds raw patch placeholders to the
+returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
+replacement so hosts can render their own command or tool action.
+
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an
 explicit version, it also requests the selected-release changelog body to

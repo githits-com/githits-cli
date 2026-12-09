@@ -1,21 +1,79 @@
 use crate::{ToolError, Url};
-use githits_api::SearchTarget;
 use regex::Regex;
 use std::sync::LazyLock;
 
-pub(super) fn parse(raw: &str, original: &str) -> Result<SearchTarget, ToolError> {
+pub(crate) struct RepositoryTarget {
+    pub url: String,
+    pub git_ref: Option<String>,
+}
+
+pub(crate) enum RepositoryTargetError {
+    Invalid(ToolError),
+    LegacyRef(ToolError),
+}
+
+impl From<ToolError> for RepositoryTargetError {
+    fn from(error: ToolError) -> Self {
+        Self::Invalid(error)
+    }
+}
+
+impl From<RepositoryTargetError> for ToolError {
+    fn from(error: RepositoryTargetError) -> Self {
+        match error {
+            RepositoryTargetError::Invalid(error) | RepositoryTargetError::LegacyRef(error) => {
+                error
+            }
+        }
+    }
+}
+
+pub(crate) fn parse_repository_target(
+    spec: &str,
+) -> Option<Result<RepositoryTarget, RepositoryTargetError>> {
+    let lowercase = spec.to_ascii_lowercase();
+    for (prefix, host) in [
+        ("github:", "github.com"),
+        ("codeberg:", "codeberg.org"),
+        ("gitlab:", "gitlab.com"),
+        ("launchpad:", "git.launchpad.net"),
+        ("lp:", "git.launchpad.net"),
+    ] {
+        if lowercase.starts_with(prefix) {
+            return Some(parse_url(
+                &format!("https://{host}/{}", &spec[prefix.len()..]),
+                spec,
+            ));
+        }
+    }
+    if lowercase.starts_with("github.com/") {
+        return Some(parse_url(&format!("https://{spec}"), spec));
+    }
+    if lowercase.starts_with("http://")
+        || lowercase.starts_with("https://")
+        || lowercase
+            .strip_prefix("git://")
+            .and_then(|address| address.split_once('/'))
+            .is_some_and(|(authority, _)| authority.split(':').next() == Some("git.launchpad.net"))
+    {
+        return Some(parse_url(spec, spec));
+    }
+    None
+}
+
+fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTargetError> {
     let (scheme, address) = raw.split_once("://").ok_or_else(invalid)?;
     let (authority, path) = address.split_once('/').ok_or_else(invalid)?;
     if authority.contains('@') {
-        return Err(ToolError::argument(
-            "Repository URL targets must not include credentials.",
-        ));
+        return Err(
+            ToolError::argument("Repository URL targets must not include credentials.").into(),
+        );
     }
     if authority
         .chars()
         .any(|ch| ch.is_whitespace() || matches!(ch, '\\' | '?' | '#'))
     {
-        return Err(invalid());
+        return Err(invalid().into());
     }
     let url = Url::parse(&format!("{scheme}://{authority}")).map_err(|_| invalid())?;
     let host = url.host_str().ok_or_else(invalid)?;
@@ -38,7 +96,7 @@ pub(super) fn parse(raw: &str, original: &str) -> Result<SearchTarget, ToolError
     {
         return Err(ToolError::argument(
             "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource URLs do not accept any explicit port.",
-        ));
+        ).into());
     }
     let (provider, prefix, form) = match host {
         "github.com" => ("GitHub", Some("github:"), "owner/repo"),
@@ -56,7 +114,9 @@ pub(super) fn parse(raw: &str, original: &str) -> Result<SearchTarget, ToolError
         }
         _ => format!("Use https://{host}/{form} with optional @gitRef."),
     };
-    let with_guidance = |message: &str| ToolError::argument(format!("{message} {guidance}"));
+    let with_guidance = |message: &str| {
+        RepositoryTargetError::Invalid(ToolError::argument(format!("{message} {guidance}")))
+    };
     if host == "git.launchpad.net" && authority.ends_with(':') {
         return Err(with_guidance("Repository ports must be nonempty."));
     }
@@ -87,10 +147,12 @@ pub(super) fn parse(raw: &str, original: &str) -> Result<SearchTarget, ToolError
             && normalized_path(host, url.scheme(), before)?.is_some()
         {
             let migrated = original.replacen('#', "@", 1);
-            return Err(ToolError::argument(format!(
-                "Repository target {} uses legacy #ref syntax. Use {}; # is reserved for semantic fragments.",
-                serde_json::json!(original),
-                serde_json::json!(migrated),
+            return Err(RepositoryTargetError::LegacyRef(ToolError::argument(
+                format!(
+                    "Repository target {} uses legacy #ref syntax. Use {}; # is reserved for semantic fragments.",
+                    serde_json::json!(original),
+                    serde_json::json!(migrated),
+                ),
             )));
         }
         return Err(with_guidance(
@@ -108,8 +170,8 @@ pub(super) fn parse(raw: &str, original: &str) -> Result<SearchTarget, ToolError
         "github.com" if path.strip_suffix('/').unwrap_or(path).split('/').count() == 2 => with_guidance("Repository URL targets must use a valid GitHub repository name."),
         _ => with_guidance(&format!("Repository URL targets must point to {host}/{form}; pass refs with @gitRef. {provider} web subpaths are not repository targets.")),
     })?;
-    Ok(SearchTarget::Repository {
-        repo_url: format!("https://{host}/{path}"),
+    Ok(RepositoryTarget {
+        url: format!("https://{host}/{path}"),
         git_ref: reference.map(str::to_owned),
     })
 }
