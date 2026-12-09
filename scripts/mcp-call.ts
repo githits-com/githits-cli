@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
   type CliLaunchTarget,
   parseCliLaunchTarget,
@@ -28,6 +29,24 @@ function resultText(result: ToolCallResult, context: string): string {
   assert(first?.type === "text", `${context}: expected text content`);
   assert(typeof first.text === "string", `${context}: expected text string`);
   return first.text;
+}
+
+export async function readMcpContract(
+  client: Client,
+): Promise<{ tools: Tool[]; guide: string }> {
+  const { tools, nextCursor } = await client.listTools();
+  assert(!nextCursor, "MCP contract requires a complete catalogue");
+  const result = await client.callTool({ name: "quick_start", arguments: {} });
+  assert(
+    !result.isError &&
+      Array.isArray(result.content) &&
+      result.content.length === 1,
+    "quick_start must return one successful text block",
+  );
+  return {
+    tools,
+    guide: resultText({ content: result.content }, "quick_start"),
+  };
 }
 
 export interface McpCallOptions {
@@ -60,17 +79,16 @@ export function parseMcpCallArgs(
   };
 }
 
-export async function main(argv = process.argv.slice(2)): Promise<void> {
-  const options = parseMcpCallArgs(argv);
-  const launch = toStdioLaunch(options.target, ["mcp", "start"]);
+export async function withMcpClient<T>(
+  target: CliLaunchTarget,
+  options: { env: Record<string, string>; cwd?: string },
+  run: (client: Client) => Promise<T>,
+): Promise<T> {
+  const launch = toStdioLaunch(target, ["mcp", "start"]);
   const transport = new StdioClientTransport({
     command: launch.command,
     args: launch.args,
-    env: Object.fromEntries(
-      Object.entries(process.env).filter(
-        (entry): entry is [string, string] => entry[1] !== undefined,
-      ),
-    ),
+    ...options,
   });
   const client = new Client({
     name: "githits-mcp-parity-smoke",
@@ -79,6 +97,20 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 
   try {
     await client.connect(transport);
+    return await run(client);
+  } finally {
+    await client.close();
+  }
+}
+
+export async function main(argv = process.argv.slice(2)): Promise<void> {
+  const options = parseMcpCallArgs(argv);
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
+  );
+  await withMcpClient(options.target, { env }, async (client) => {
     const result = (await client.callTool({
       name: options.toolName,
       arguments: options.args,
@@ -89,9 +121,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       return;
     }
     process.stdout.write(resultText(result, options.toolName));
-  } finally {
-    await client.close();
-  }
+  });
 }
 
 if (import.meta.main) {

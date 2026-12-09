@@ -7,6 +7,7 @@ import {
   assertSinglePackageOverview,
   isResolveDirectTargetUnwarned,
 } from "@githits/mcp/smoke-test";
+import { readMcpContract, withMcpClient } from "./mcp-call.ts";
 import {
   createIsolatedSmokeEnvironment,
   createScopedSmokeEnvironment,
@@ -423,12 +424,9 @@ export function parseCliSmokeArgs(
     index += 1;
   }
 
-  if (
-    compare &&
-    (!caseName || parsed.target.kind !== "native" || mode !== "live")
-  ) {
+  if (compare && (!caseName || parsed.target.kind !== "native")) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info or grep, --cli-bin and live mode",
+      "--compare-cli-entry requires --case pkg_info or grep and --cli-bin",
     );
   }
   return {
@@ -1042,6 +1040,37 @@ async function runMcpOutput(
     );
     return expectedExit === 0 ? stdout : stderr;
   });
+}
+
+async function assertMcpContractComparison(
+  native: CliLaunchTarget,
+  baseline: CliLaunchTarget,
+): Promise<void> {
+  const isolated = createIsolatedSmokeEnvironment("githits-mcp-contract-");
+  const env = {
+    ...isolated.env,
+    GITHITS_API_TOKEN: "dummy-probe",
+    GITHITS_PUBLIC_API_URL: "http://127.0.0.1:1",
+  };
+  try {
+    const launch = { env, cwd: isolated.root };
+    const expected = await withMcpClient(baseline, launch, readMcpContract);
+    const actual = await withMcpClient(native, launch, readMcpContract);
+    assertDeepEqual(
+      actual.tools.map(({ name }) => name).sort(),
+      ["grep", "pkg_info", "quick_start"],
+      "Native MCP tool names",
+    );
+    for (const tool of actual.tools) {
+      const match = expected.tools.find(({ name }) => name === tool.name);
+      assert(match, `Missing TypeScript MCP descriptor for ${tool.name}`);
+      assertDeepEqual(tool, match, `MCP descriptor ${tool.name}`);
+    }
+    assertDeepEqual(actual.guide, expected.guide, "MCP quick_start guide");
+    console.log("Matched MCP tool descriptors and quick_start guide");
+  } finally {
+    isolated.cleanup();
+  }
 }
 
 function assertDeepEqual(
@@ -3805,6 +3834,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   process.stderr.write(
     `[smoke] CLI launch target: ${formatCliLaunchTarget(options.target)}\n`,
   );
+  if (options.compare) {
+    await assertMcpContractComparison(options.target, options.compare);
+  }
   if (options.caseName === "grep") {
     await runGrepCliSubset(options);
     return;
