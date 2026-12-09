@@ -324,7 +324,7 @@ fn api_fixture_server(
     let body = body.into();
     let server = std::thread::spawn(move || {
         listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let mut client = loop {
             match listener.accept() {
                 Ok((client, _)) => break client,
@@ -347,11 +347,16 @@ fn api_fixture_server(
 #[test]
 fn example_explain_rejects_before_submitting_a_request() {
     let (url, server) = api_fixture_server("500 Internal Server Error", "");
-    let output = Command::new(CLI)
+    let mut command = Command::new(CLI);
+    command
         .args(["example", "fixed-probe", "--explain", "--json"])
         .env("GITHITS_ENV", "prod")
         .env("GITHITS_PUBLIC_API_URL", &url)
-        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+    let valid_config = command.output().unwrap();
+    let invalid_config = command
+        .env("GITHITS_ENV", "invalid")
+        .env_remove("GITHITS_API_TOKEN")
         .output()
         .unwrap();
     // Wake the fixture only after the CLI has exited. Its first connection
@@ -366,10 +371,12 @@ fn example_explain_rejects_before_submitting_a_request() {
         server.join().unwrap().starts_with("GET /fixture-finished "),
         "--explain submitted a generation request"
     );
-    assert_eq!(output.status.code(), Some(1));
-    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(error["code"], "UNSUPPORTED_OPTION");
-    assert!(error["error"].as_str().unwrap().contains("--explain"));
+    for output in [valid_config, invalid_config] {
+        assert_eq!(output.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "UNSUPPORTED_OPTION");
+        assert!(error["error"].as_str().unwrap().contains("--explain"));
+    }
 }
 
 #[test]
