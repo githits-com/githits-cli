@@ -1,0 +1,395 @@
+use super::files::{self, CLIENTS, DIAGNOSTICS, SESSIONS, TOKENS};
+use super::keychain::{self, Account, Keyring, SystemKeyring};
+use super::lock::AuthLock;
+use super::{ClientRegistration, StorageMode, StoredToken, timestamp};
+use crate::{Failure, configuration};
+use serde::Serialize;
+use serde_json::json;
+use std::env;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub(super) struct LocalAuth {
+    pub(super) scope: String,
+    namespace: String,
+    mode: StorageMode,
+    canonical: PathBuf,
+    config_path: PathBuf,
+    state_dir: PathBuf,
+    legacy: Vec<PathBuf>,
+    keyring: Box<dyn Keyring>,
+}
+
+impl LocalAuth {
+    pub(super) fn configured(scope: String) -> Result<Self, Failure> {
+        let (mode, config_path) = super::storage_mode()?;
+        let mut storage = Self::open(scope, mode)?;
+        storage.config_path = config_path;
+        Ok(storage)
+    }
+
+    pub(super) fn open(scope: String, mode: StorageMode) -> Result<Self, Failure> {
+        let home = env::home_dir()
+            .ok_or_else(|| configuration("Could not locate the GitHits auth directory."))?;
+        let canonical = super::config_dir()
+            .ok_or_else(|| configuration("Could not locate the GitHits config directory."))?
+            .join("auth");
+        let state_dir = home.join(".githits");
+        let legacy = std::iter::once(state_dir.clone())
+            .chain(super::mac_legacy_config_dir().map(|dir| dir.join("auth")))
+            .collect();
+        Ok(Self {
+            namespace: scope.trim_end_matches('/').to_owned(),
+            scope,
+            mode,
+            config_path: canonical.with_file_name("config.toml"),
+            canonical,
+            state_dir,
+            legacy,
+            keyring: Box::new(SystemKeyring),
+        })
+    }
+
+    pub(super) fn location(&self) -> String {
+        match self.mode {
+            StorageMode::File => self.canonical.display().to_string(),
+            StorageMode::Keychain => match env::consts::OS {
+                "macos" => "macOS Keychain (githits)",
+                "windows" => "Windows Credential Manager (githits)",
+                _ => "System keychain (githits)",
+            }
+            .into(),
+        }
+    }
+
+    pub(super) fn load_tokens(&self) -> Result<Option<StoredToken>, Failure> {
+        let _lock = match self.mode {
+            StorageMode::Keychain => None,
+            StorageMode::File => Some(AuthLock::acquire(&self.state_dir).map_err(file_error)?),
+        };
+        self.read_tokens()
+    }
+
+    fn read_tokens(&self) -> Result<Option<StoredToken>, Failure> {
+        let tokens = match self.mode {
+            StorageMode::Keychain => keychain::load_tokens(self.keyring.as_ref(), &self.namespace)
+                .map_err(|_| self.keychain_error())?,
+            StorageMode::File => TOKENS
+                .migrate(&self.namespace, &self.canonical, &self.legacy, "createdAt")
+                .map_err(file_error)?,
+        };
+        if let Some(tokens) = &tokens {
+            files::save_metadata(&self.canonical, &self.namespace, tokens);
+        }
+        Ok(tokens)
+    }
+
+    pub(super) fn acquire(self: Arc<Self>) -> Result<LockedAuth, Failure> {
+        let lock = AuthLock::acquire(&self.state_dir).map_err(file_error)?;
+        Ok(LockedAuth {
+            store: self,
+            _lock: lock,
+        })
+    }
+
+    fn keychain_error(&self) -> Failure {
+        Failure::new(
+            "UNKNOWN",
+            format!(
+                "System keychain is unavailable. OAuth credentials were not saved to plaintext file storage.\n\nOptions:\n  1. Unlock or fix your system keychain.\n  2. Use GITHITS_API_TOKEN for CI/automation.\n  3. If you accept storing OAuth credentials unencrypted on disk, set:\n\n     [auth]\n     storage = \"file\"\n\n     in {}, or run with GITHITS_AUTH_STORAGE=file.\n\nWarning: file storage is plaintext. Use it only on machines where local file access is trusted.",
+                self.config_path.display(),
+            ),
+            false,
+        )
+    }
+
+    fn file_dirs(&self) -> impl Iterator<Item = &PathBuf> {
+        std::iter::once(&self.canonical).chain(&self.legacy)
+    }
+
+    fn record_clear(&self, reason: ClearReason) {
+        let _ = DIAGNOSTICS.update(
+            &self.canonical,
+            &self.namespace,
+            Some(json!({ "reason": reason, "at": timestamp() })),
+        );
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ClearReason {
+    Logout,
+    TerminalInvalidClient,
+    TerminalInvalidRefreshToken,
+}
+
+pub(super) struct LockedAuth {
+    store: Arc<LocalAuth>,
+    _lock: AuthLock,
+}
+
+impl LockedAuth {
+    pub(super) fn tokens(&self) -> Result<Option<StoredToken>, Failure> {
+        self.store.read_tokens()
+    }
+
+    pub(super) fn client(&self) -> Result<Option<ClientRegistration>, Failure> {
+        let store = &self.store;
+        match store.mode {
+            StorageMode::Keychain => {
+                keychain::load_client(store.keyring.as_ref(), &store.namespace)
+                    .map_err(|_| store.keychain_error())
+            }
+            StorageMode::File => CLIENTS
+                .migrate(
+                    &store.namespace,
+                    &store.canonical,
+                    &store.legacy,
+                    "registeredAt",
+                )
+                .map_err(file_error),
+        }
+    }
+
+    pub(super) fn save_tokens(&self, tokens: &StoredToken) -> Result<(), Failure> {
+        let store = &self.store;
+        match store.mode {
+            StorageMode::Keychain => {
+                keychain::save_tokens(store.keyring.as_ref(), &store.namespace, tokens)
+                    .map_err(|_| store.keychain_error())?;
+            }
+            StorageMode::File => TOKENS
+                .update(&store.canonical, &store.namespace, Some(json!(tokens)))
+                .map_err(file_error)?,
+        }
+        files::save_metadata(&store.canonical, &store.namespace, tokens);
+        Ok(())
+    }
+
+    pub(super) fn clear_terminal(&self, invalid_client: bool) -> Result<(), Failure> {
+        let store = &self.store;
+        let mut result = Ok(());
+        match store.mode {
+            StorageMode::Keychain => {
+                let _ = keychain::clear(store.keyring.as_ref(), &store.namespace, Account::Tokens);
+                if invalid_client {
+                    let _ =
+                        keychain::clear(store.keyring.as_ref(), &store.namespace, Account::Client);
+                }
+            }
+            StorageMode::File => {
+                for directory in store.file_dirs() {
+                    let cleared = TOKENS.update(directory, &store.namespace, None);
+                    result = result.and(cleared);
+                    if invalid_client {
+                        let _ = CLIENTS.update(directory, &store.namespace, None);
+                    }
+                }
+            }
+        }
+        let clear_metadata = SESSIONS.update(&store.canonical, &store.namespace, None);
+        result.and(clear_metadata).map_err(file_error)?;
+        store.record_clear(if invalid_client {
+            ClearReason::TerminalInvalidClient
+        } else {
+            ClearReason::TerminalInvalidRefreshToken
+        });
+        Ok(())
+    }
+
+    pub(super) fn logout(&self) {
+        let store = &self.store;
+        let _ = keychain::clear(store.keyring.as_ref(), &store.namespace, Account::Tokens);
+        let _ = keychain::clear(store.keyring.as_ref(), &store.namespace, Account::Client);
+        for directory in store.file_dirs() {
+            let _ = TOKENS.update(directory, &store.namespace, None);
+            let _ = CLIENTS.update(directory, &store.namespace, None);
+        }
+        let _ = SESSIONS.update(&store.canonical, &store.namespace, None);
+        store.record_clear(ClearReason::Logout);
+    }
+}
+
+fn file_error(error: io::Error) -> Failure {
+    Failure::new(
+        "UNKNOWN",
+        format!("Could not access file auth: {error}"),
+        false,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    const SCOPE: &str = "https://mcp.example.test";
+    const OTHER: &str = "https://other.example.test";
+
+    #[derive(Clone, Default)]
+    struct FakeKeyring(Arc<Mutex<BTreeMap<String, String>>>);
+
+    impl Keyring for FakeKeyring {
+        fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+            Ok(self.0.lock().unwrap().get(account).cloned())
+        }
+
+        fn write(&self, account: &str, password: &str) -> keyring_core::Result<()> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(account.into(), password.into());
+            Ok(())
+        }
+
+        fn delete(&self, account: &str) -> keyring_core::Result<()> {
+            self.0.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    fn set_up() -> (tempfile::TempDir, LocalAuth, FakeKeyring) {
+        let home = tempfile::tempdir().unwrap();
+        let state_dir = home.path().join(".githits");
+        let canonical = home.path().join("config/auth");
+        let legacy = vec![state_dir.clone(), home.path().join("legacy/app/auth")];
+        let keyring = FakeKeyring::default();
+        for directory in std::iter::once(&canonical).chain(&legacy) {
+            for namespace in [SCOPE, OTHER] {
+                TOKENS
+                    .update(
+                        directory,
+                        namespace,
+                        Some(json!({
+                            "accessToken": "fake-access",
+                            "refreshToken": "fake-refresh",
+                            "expiresAt": null,
+                            "createdAt": "2025-01-01T00:00:00.000Z",
+                        })),
+                    )
+                    .unwrap();
+                CLIENTS
+                    .update(
+                        directory,
+                        namespace,
+                        Some(json!({
+                            "clientId": "fake-id",
+                            "clientSecret": "fake-secret",
+                            "redirectUri": "http://127.0.0.1:1",
+                            "registeredAt": "2025-01-01T00:00:00.000Z",
+                        })),
+                    )
+                    .unwrap();
+                SESSIONS
+                    .update(
+                        &canonical,
+                        namespace,
+                        Some(json!({
+                            "expiresAt": null,
+                            "createdAt": "2025-01-01T00:00:00.000Z",
+                        })),
+                    )
+                    .unwrap();
+                keyring
+                    .write(&format!("v1:tokens:{namespace}"), "fake-keyring-token")
+                    .unwrap();
+                keyring
+                    .write(&format!("v1:client:{namespace}"), "fake-keyring-client")
+                    .unwrap();
+            }
+        }
+        let store = LocalAuth {
+            scope: format!("{SCOPE}/"),
+            namespace: SCOPE.into(),
+            mode: StorageMode::File,
+            config_path: canonical.with_file_name("config.toml"),
+            canonical,
+            state_dir,
+            legacy,
+            keyring: Box::new(keyring.clone()),
+        };
+        (home, store, keyring)
+    }
+
+    fn read(path: PathBuf) -> Value {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn logout_clears_all_backends_only_for_the_selected_namespace() {
+        let (_home, store, keyring) = set_up();
+        let store = Arc::new(store);
+        store.clone().acquire().unwrap().logout();
+        for directory in store.file_dirs() {
+            for (file, field) in [("auth.json", "tokens"), ("client.json", "clients")] {
+                let value = read(directory.join(file));
+                assert!(value[field].get(SCOPE).is_none());
+                assert!(value[field].get(OTHER).is_some());
+            }
+        }
+        for kind in ["tokens", "client"] {
+            assert!(
+                keyring
+                    .read(&format!("v1:{kind}:{SCOPE}"))
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                keyring
+                    .read(&format!("v1:{kind}:{OTHER}"))
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        let metadata = read(store.canonical.join("metadata.json"));
+        assert!(metadata["sessions"].get(SCOPE).is_none());
+        assert!(metadata["sessions"].get(OTHER).is_some());
+        let diagnostics = read(store.canonical.join("diagnostics.json"));
+        assert_eq!(diagnostics["events"][SCOPE]["reason"], "logout");
+    }
+
+    #[test]
+    fn terminal_refresh_only_clears_the_active_store_and_related_file_candidates() {
+        let (_home, store, keyring) = set_up();
+        let store = Arc::new(store);
+        store
+            .clone()
+            .acquire()
+            .unwrap()
+            .clear_terminal(true)
+            .unwrap();
+        for directory in store.file_dirs() {
+            assert!(
+                read(directory.join("auth.json"))["tokens"]
+                    .get(SCOPE)
+                    .is_none()
+            );
+            assert!(
+                read(directory.join("client.json"))["clients"]
+                    .get(SCOPE)
+                    .is_none()
+            );
+        }
+        assert!(
+            keyring
+                .read(&format!("v1:tokens:{SCOPE}"))
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            keyring
+                .read(&format!("v1:client:{SCOPE}"))
+                .unwrap()
+                .is_some()
+        );
+        let diagnostics = read(store.canonical.join("diagnostics.json"));
+        assert_eq!(
+            diagnostics["events"][SCOPE]["reason"],
+            "terminal_invalid_client"
+        );
+    }
+}

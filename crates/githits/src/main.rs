@@ -16,13 +16,13 @@ mod update_check;
 mod upgrade_review;
 mod vulnerabilities;
 
-use auth::Environment;
+use auth::{Credential, Environment};
 use clap::error::{ContextKind, ErrorKind};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use githits_tools::{
-    ApiClient, BearerToken, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions,
-    ToolError, format_pkg_info_batch, format_pkg_info_json, format_text,
+    ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
+    format_pkg_info_batch, format_pkg_info_json, format_text,
 };
 use serde_json::json;
 use std::env;
@@ -39,6 +39,19 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Manage authentication with GitHits.
+    Auth {
+        #[command(subcommand)]
+        command: auth::AuthCommand,
+    },
+    /// Remove stored credentials.
+    #[command(long_about = "Remove stored credentials.
+
+Clears all locally stored authentication data including tokens and
+client registrations. OAuth tokens expire naturally; this
+removes local copies from the keychain, explicit file storage, and
+legacy auth file storage.")]
+    Logout,
     Example(example::ExampleArgs),
     /// Find regex or literal matches across source and documentation.
     Grep(Box<grep::GrepArgs>),
@@ -117,6 +130,8 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Err(exit) => return exit,
     };
     match cli.command {
+        Command::Auth { command } => command.run().await,
+        Command::Logout => auth::logout().await,
         Command::Code {
             command: CodeCommand::Diff(args),
         } => args.run().await,
@@ -397,23 +412,18 @@ async fn execute(
     })
 }
 
-fn client(environment: Environment, credential: BearerToken) -> Result<ApiClient, Failure> {
+fn client(environment: Environment, credential: Credential) -> Result<ApiClient, Failure> {
     let debug = env::var("GITHITS_DEBUG").is_ok_and(|value| {
         value
             .split(',')
             .map(str::trim)
             .any(|scope| matches!(scope, "http-request" | "*"))
     });
-    let api = ApiClient::new(
-        environment.api_url,
-        move || Ok(credential.clone()),
-        move |request| {
-            if debug {
-                print_diagnostics(request)
-            }
-        },
-    )
-    .map_err(|_| configuration("Invalid GITHITS_PUBLIC_API_URL."))?;
+    let api = credential.provide(environment.api_url, move |request| {
+        if debug {
+            print_diagnostics(request)
+        }
+    })?;
     attribution::attach(api)
 }
 
