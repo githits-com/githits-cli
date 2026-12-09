@@ -47,7 +47,7 @@ async fn preserves_ordered_filters_and_cursor_on_a_waiting_page() {
     )
     .unwrap();
     let result = client
-        .list(ListRequest {
+        .list(&ListRequest {
             paths: vec!["src/**".into(), "src/café + helper.ts".into()],
             recursive: Some(true),
             file_types: vec!["source".into()],
@@ -99,7 +99,7 @@ async fn keeps_site_paths_and_both_wait_results() {
     let (url, capture) = server(200, SITE).await;
     let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
     let result = client
-        .list(ListRequest {
+        .list(&ListRequest {
             paths: vec!["//getting-started/".into()],
             ..request("site:docs.example.test/en")
         })
@@ -143,7 +143,7 @@ async fn retains_preparation_and_opt_in_repository_recovery_evidence() {
     ] {
         let (url, capture) = server(409, body).await;
         let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
-        let failure = client.list(request("npm:@example/demo@1.2.3")).await;
+        let failure = client.list(&request("npm:@example/demo@1.2.3")).await;
         capture.await.unwrap();
         let ListError::Problem(problem) = failure.unwrap_err() else {
             panic!("expected list problem");
@@ -172,7 +172,7 @@ async fn retains_preparation_and_opt_in_repository_recovery_evidence() {
 async fn reports_malformed_success_without_inventing_a_page() {
     let (url, capture) = server(200, r#"{"inventory_kind":"source"}"#).await;
     let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
-    let failure = client.list(request("npm:@example/demo@1.2.3")).await;
+    let failure = client.list(&request("npm:@example/demo@1.2.3")).await;
     capture.await.unwrap();
     assert!(matches!(
         failure,

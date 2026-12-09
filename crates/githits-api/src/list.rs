@@ -7,7 +7,7 @@ use thiserror::Error;
 pub trait ListApi: Send + Sync {
     fn list(
         &self,
-        request: ListRequest,
+        request: &ListRequest,
     ) -> impl Future<Output = Result<ListResponse, ListError>> + Send;
 }
 
@@ -190,13 +190,13 @@ fn list_timeout(wait_timeout_ms: u32) -> Duration {
 }
 
 impl ListApi for ApiClient {
-    async fn list(&self, request: ListRequest) -> Result<ListResponse, ListError> {
+    async fn list(&self, request: &ListRequest) -> Result<ListResponse, ListError> {
         let url = self.url(["v1", "list"])?;
         let http_request = self
             .http
             .post(url.clone())
             .timeout(list_timeout(request.wait_timeout_ms))
-            .json(&request);
+            .json(request);
         let response = self.send(http_request, "POST", url.path()).await?;
         if response.status.is_success() {
             return serde_json::from_slice(&response.bytes)
