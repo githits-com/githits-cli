@@ -150,6 +150,14 @@ status action. The public API's exact locator fields are carried through, and
 the [search field contract](https://github.com/githits-com/githits-cli/pull/613#public-api-field-contract)
 tracks the unavailable evidence and follow-up actions.
 
+`SearchOutcome::text()` uses the same typed observation to render source
+attribution, per-target coverage, search readiness, retained-session recovery,
+and result headers. The host chooses CLI or MCP syntax, width and color. The
+formatter retains exact cursor and locator operands and derives recovery from
+known session state. Repository and documentation snippets require the public
+API to supply the producer's evidence, and read actions require its exact
+follow-up locator.
+
 ## CLI and authentication
 
 The release build produces `target/release/githits`. Use `pkg info` for text,

@@ -1,0 +1,139 @@
+use githits_tools::{
+    SearchApi, SearchError, SearchGroup, SearchInput, SearchObservation, SearchOutcome,
+    SearchRequest, SearchStatusInput, SearchSyntax, SearchTextOptions,
+};
+use serde_json::{Value, json};
+
+struct Api(Value);
+
+impl SearchApi for Api {
+    async fn search(
+        &self,
+        _request: &SearchRequest,
+        _groups: &[SearchGroup],
+    ) -> Result<SearchObservation, SearchError> {
+        Ok(serde_json::from_value(self.0.clone()).unwrap())
+    }
+
+    async fn search_status(
+        &self,
+        _search_ref: &str,
+        _wait_timeout_ms: u32,
+        _groups: &[SearchGroup],
+    ) -> Result<SearchObservation, SearchError> {
+        Ok(serde_json::from_value(self.0.clone()).unwrap())
+    }
+}
+
+async fn start(observation: Value, target: &str, lane: &str) -> SearchOutcome {
+    let input: SearchInput =
+        serde_json::from_value(json!({"query":"router","target":target,"source":lane})).unwrap();
+    input
+        .prepare(SearchSyntax::Mcp)
+        .unwrap()
+        .run(&Api(observation), SearchSyntax::Mcp)
+        .await
+        .unwrap()
+}
+
+async fn status(observation: Value) -> SearchOutcome {
+    let input = SearchStatusInput {
+        search_ref: "fixture/with space".into(),
+        wait_timeout_ms: None,
+    };
+    input
+        .prepare(SearchSyntax::Mcp)
+        .unwrap()
+        .run(&Api(observation), SearchSyntax::Mcp)
+        .await
+        .unwrap()
+}
+
+fn row(source: &str, target: &str, status: &str, count: u32) -> Value {
+    json!({
+        "source":source,"target_label":target,"requested_target_label":target,"code_index_state":status,
+        "result_count":count,"ignored_filters":[],"incompatible_filters":[],"ignored_query_features":[],"incompatible_query_features":[],
+        "applied_filters":[],"applied_query_features":[],"suggested_site_targets":[],"suggested_site_targets_truncated":false,"contributors":[]
+    })
+}
+
+#[tokio::test]
+async fn empty_search_tells_the_caller_what_was_searched_and_how_to_rewrite() {
+    let outcome = start(json!({
+        "completed":true,"selected_fields":["results","sources"],"query_warnings":[],
+        "result":{"query":"router","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},
+        "partial_results":false,"source_status":[row("code", "npm:example@1", "current", 0)]}
+    }), "npm:example@1", "code").await;
+    let plain = outcome.text(SearchTextOptions {
+        syntax: SearchSyntax::Cli,
+        ..SearchTextOptions::default()
+    });
+    assert_eq!(
+        plain,
+        "No results found.\n\n- npm:example@1\n  searched: code\n\nFollow-up:\n  Try: shorten or broaden query; use --source symbol; use githits grep."
+    );
+    let mcp = outcome.text(SearchTextOptions::default());
+    assert!(mcp.ends_with(r#"Try: shorten or broaden query; use source="symbol"; use grep."#));
+}
+
+#[tokio::test]
+async fn active_and_terminal_observations_produce_distinct_recovery() {
+    let mut observation = json!({
+        "completed":false,"status":"indexing","search_ref":"fixture/with space","selected_fields":["results","progress"],"query_warnings":[],
+        "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":20,"query":"router","sources":["code"],"requested_sources":["code"],
+        "requested_targets":[],"filters":{},"targets":[{
+            "requested":"npm:example@1","freshness":"pending","available_versions":[],"available_refs":[],"suggested_refs":[],
+            "target_resolution":{"freshness":"indexing","freshness_reason":"no_current_fallback"}
+        }]}
+    });
+    let active = status(observation.clone()).await;
+    let mcp = active.text(SearchTextOptions::default());
+    assert!(mcp.starts_with("No results available yet.\n  Requested target is being indexed; no current snapshot is available yet."));
+    assert!(
+        mcp.ends_with(r#"search_status search_ref="fixture/with space" wait_timeout_ms=30000"#)
+    );
+    assert!(
+        active
+            .text(SearchTextOptions {
+                syntax: SearchSyntax::Cli,
+                ..SearchTextOptions::default()
+            })
+            .ends_with("githits search-status --wait 30000 -- 'fixture/with space'")
+    );
+    assert!(!mcp.contains("estimated"));
+    observation["status"] = json!("timeout");
+    let terminal = status(observation).await.text(SearchTextOptions::default());
+    assert!(terminal.starts_with("No results available.\nSearch timed out."));
+    assert!(terminal.contains("Requested target was being indexed when observed;"));
+    assert!(
+        terminal
+            .contains("Repeat the search for targets still preparing, with wait_timeout_ms=30000.")
+    );
+    assert!(!terminal.contains("search_status"));
+}
+
+#[tokio::test]
+async fn provenance_and_pagination_use_only_available_evidence() {
+    let sha = "d591bfa00123456789abcdef0123456789abcdef0";
+    let repository = "https://github.com/example/project";
+    let mut source = row("code", "npm:example@1", "current", 1);
+    source["target_resolution"] = json!({"served":{"repo_url":repository,"commit_sha":sha,"git_ref":"main"},"freshness":"current"});
+    let outcome = start(json!({
+        "completed":true,"selected_fields":["results","sources"],"query_warnings":[],
+        "result":{"query":"router","query_warnings":[],"sources":["code"],"page":{"offset":2,"limit":10,"returned":1,"has_more":true},
+        "partial_results":false,"source_status":[],"results":[{
+            "id":"hit","result_type":"repository_code","target_label":"npm:example@1","title":"r\u{001b}[8mouter",
+            "summary":"A public summary is not the producer's matched source.",
+            "locator":{"repo_url":repository,"commit_sha":sha,"file_path":"lib/router.js","start_line":9,"end_line":11}
+        }]},
+        "sources":{"sources":["code"],"source_status":[source.clone(), source],"partial_results":false}
+    }), "npm:example@1", "code").await;
+    let mcp = outcome.text(SearchTextOptions::default());
+    assert!(mcp.starts_with("Found 1 code result.\n\nSources:\n  - github:example/project@d591bfa0 (indexed from ref main, requested:"));
+    assert_eq!(mcp.matches("github:example/project@d591bfa0").count(), 1);
+    assert!(mcp.contains("[1] npm:example@1 lib/router.js:9-11 [repo code] - router"));
+    assert!(mcp.ends_with("More results:\n  Continue with:\n  offset=3"));
+    assert!(!mcp.contains("\x1b"));
+    assert!(!mcp.contains("Read:"));
+    assert!(!mcp.contains("public summary"));
+}
