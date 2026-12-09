@@ -20,7 +20,7 @@ pub trait SearchApi: Send + Sync {
     ) -> impl Future<Output = Result<SearchObservation, SearchError>> + Send;
 }
 
-pub const MAX_SEARCH_WAIT_TIMEOUT_MS: u32 = 60_000;
+pub const MAX_SEARCH_WAIT_TIMEOUT_MS: u32 = 210_000;
 
 /// Public evidence selectors supported by both operations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

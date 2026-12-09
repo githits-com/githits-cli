@@ -602,16 +602,32 @@ mod tests {
 
     #[tokio::test]
     async fn search_mcp_enforces_the_advertised_limit_and_required_text() {
-        for (name, arguments, message) in [
+        for (name, mut arguments) in [
             (
                 "search",
-                json!({"query":"router","target":"npm:express","wait_timeout_ms":"60001"}),
-                "wait_timeout_ms: Too big: expected number to be <=60000",
+                json!({"query":"router","target":"npm:express","wait_timeout_ms":"210000"}),
             ),
             (
                 "search_status",
-                json!({"search_ref":"fixture","wait_timeout_ms":60001}),
-                "wait_timeout_ms: Too big: expected number to be <=60000",
+                json!({"search_ref":"fixture","wait_timeout_ms":210000}),
+            ),
+        ] {
+            let schema = search_definition(name).unwrap().input_schema;
+            let mut issues = Vec::new();
+            validate_schema(&schema, &mut arguments, "", &mut issues, true);
+            assert!(issues.is_empty());
+            assert_eq!(arguments["wait_timeout_ms"], 210000);
+        }
+        for (name, arguments, message) in [
+            (
+                "search",
+                json!({"query":"router","target":"npm:express","wait_timeout_ms":"210001"}),
+                "wait_timeout_ms: Too big: expected number to be <=210000",
+            ),
+            (
+                "search_status",
+                json!({"search_ref":"fixture","wait_timeout_ms":210001}),
+                "wait_timeout_ms: Too big: expected number to be <=210000",
             ),
             (
                 "search_status",
@@ -651,8 +667,8 @@ mod tests {
                 "`path` must be an exact file path, not a directory prefix. Use `list` with `paths: [\"lib/\"]` to list files, then pass an emitted `path` to `read`.",
             ),
             (
-                json!({"target":"npm:express","wait_timeout_ms":60001,"format":"json"}),
-                "`wait_timeout_ms` must be an integer between 0 and 60000. Got 60001.",
+                json!({"target":"npm:express","wait_timeout_ms":210001,"format":"json"}),
+                "`wait_timeout_ms` must be an integer between 0 and 210000. Got 210001.",
             ),
             (
                 json!({"target":"npm:express","start_line":3,"end_line":2,"format":"json"}),

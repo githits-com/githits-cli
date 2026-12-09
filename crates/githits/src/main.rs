@@ -370,6 +370,32 @@ fn configuration(message: &str) -> Failure {
     Failure::new("INVALID_ARGUMENT", message, false)
 }
 
+fn parse_cli_number(
+    raw: Option<&str>,
+    name: &str,
+    min: u32,
+    max: u32,
+) -> Result<Option<u32>, Failure> {
+    raw.map(|value| {
+        let trimmed = value.trim();
+        trimmed
+            .strip_prefix('-')
+            .unwrap_or(trimmed)
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| trimmed.parse::<i64>().ok())
+            .flatten()
+            .and_then(|number| u32::try_from(number).ok())
+            .filter(|number| (min..=max).contains(number))
+            .ok_or_else(|| {
+                configuration(&format!(
+                    "{name} expects an integer between {min} and {max}. Got '{value}'."
+                ))
+            })
+    })
+    .transpose()
+}
+
 fn auth_failure(code: &'static str, message: &str, source: &str) -> Failure {
     Failure {
         details: Some(json!({"authSource": source})),

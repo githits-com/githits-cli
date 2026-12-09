@@ -238,7 +238,8 @@ tracks guidance, aggregate estimates, source provenance and structured preparati
 and error recovery details.
 The [search field contract](https://github.com/githits-com/githits-cli/pull/613#public-api-field-contract)
 tracks hit evidence, exact follow-up actions, progress and typed ref recovery.
-The approved 120000 ms public wait limit applies to Rust after deployment.
+Public read, search and search status accept the same 210000 ms wait limit as
+the TypeScript and Rust commands.
 
 Each tool's field contract table feeds the public API work, so gaps can close
 while later tools are ported. Phases 4 and 5 can run as parallel lanes.

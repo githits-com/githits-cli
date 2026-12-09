@@ -1985,7 +1985,7 @@ async function runListCliSubset(options: CliSmokeOptions): Promise<void> {
   console.log("CLI list live smoke passed");
 }
 
-const SEARCH_WAIT_LIMIT = 60000;
+const SEARCH_WAIT_LIMIT = 210000;
 
 function compareSearchDescriptor(
   actual: unknown,
@@ -1998,21 +1998,6 @@ function compareSearchDescriptor(
   const properties = schema.properties;
   assertRecord(properties, "search input properties");
   const known: string[] = [];
-  const wait = properties.wait_timeout_ms;
-  assertRecord(wait, "search wait property");
-  const waitMaximum = wait.maximum;
-  if (typeof waitMaximum === "number" && waitMaximum > SEARCH_WAIT_LIMIT) {
-    assert(
-      typeof wait.description === "string",
-      "search wait guidance missing",
-    );
-    wait.description = wait.description.replace(
-      `${waitMaximum}`,
-      `${SEARCH_WAIT_LIMIT}`,
-    );
-    wait.maximum = SEARCH_WAIT_LIMIT;
-    known.push("wait_timeout_ms maximum and guidance");
-  }
   if (properties.offset) {
     assertRecord(properties.offset, "search offset property");
     if (
@@ -2305,6 +2290,19 @@ function indexedAlternatives(
   return labels.length > 0 ? `indexed: ${labels.join(", ")}` : undefined;
 }
 
+function searchHelpChoices(help: string, option: string): string {
+  const flag = new RegExp(
+    `^ *--${option} <[^>]+>[^\\r\\n]*(?:\\r?\\n {8,}[^\\r\\n]+)*`,
+    "m",
+  ).exec(help)?.[0];
+  const values = flag?.match(
+    /\[possible values: ([^\]]+)\]|\(choices: ([^)]+)\)/,
+  );
+  const choices = values?.[1] ?? values?.[2];
+  assert(choices, `search help should list --${option} choices`);
+  return choices.replace(/[\s"]/g, "");
+}
+
 async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {
   const executable = options.target;
   const isolated = createIsolatedSmokeEnvironment("githits-cli-search-");
@@ -2319,6 +2317,28 @@ async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {
     "3",
   ];
   try {
+    if (options.compare) {
+      const help = async (target: CliLaunchTarget): Promise<string> => {
+        const result = await runCliWithEnv(
+          ["search", "--help"],
+          isolated.env,
+          target,
+        );
+        assert(result.exitCode === 0, "search help should succeed");
+        return result.stdout;
+      };
+      const [observed, baseline] = await Promise.all([
+        help(executable),
+        help(options.compare),
+      ]);
+      for (const option of ["kind", "category", "intent"]) {
+        assert(
+          searchHelpChoices(observed, option) ===
+            searchHelpChoices(baseline, option),
+          `search --${option} choices differ from TypeScript`,
+        );
+      }
+    }
     for (const args of [
       valid,
       ["search-status", "00000000-0000-4000-8000-000000000001"],
@@ -2345,9 +2365,9 @@ async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {
         assertJsonErrorCode(invalid, `${args[0]} wait`, "INVALID_ARGUMENT");
         assert(
           invalid.stderr.includes(
-            `public API limit of ${SEARCH_WAIT_LIMIT} ms`,
+            `--wait expects an integer between 0 and ${SEARCH_WAIT_LIMIT}. Got '${SEARCH_WAIT_LIMIT + 1}'.`,
           ),
-          `${args[0]} should report the native wait limit`,
+          `${args[0]} should report the wait limit`,
         );
       }
     }

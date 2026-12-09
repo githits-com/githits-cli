@@ -88,8 +88,8 @@ public evidence selectors. Result, source and progress snapshots are separate
 optional groups. A terminal observation can retain its reference and latest
 result. Pass the reference as one opaque operand and change query or page
 parameters only by starting a new search. Status diagnostics show the route
-without the reference. The client rejects waits above the public limit of
-60000 ms before sending a request.
+without the reference. The client rejects waits above 210000 ms before sending
+a request and uses the same indexing deadline as list.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an
@@ -116,7 +116,8 @@ Register the shared `read` descriptor and deserialize calls as `ReadInput`.
 `prepare()` validates the request and applies the MCP file span cap before
 the host calls `ReadQuery::run()` with its `ReadApi` and text options. The API
 client sends one `GET /v1/read` with the exact target, optional path, inclusive
-range, and wait. Read accepts 0–60000 ms and sends a 30000 ms default.
+range, and wait. Read accepts 0–210000 ms and sends a 30000 ms default.
+The client uses the same indexing deadline as list.
 
 The CLI supports raw output, verbose metadata, and JSON. For paths emitted by
 grep, pass `--literal-path` before the operands to preserve any line-like
@@ -168,10 +169,10 @@ The release build produces `target/release/githits`. Use `pkg info` for text,
 matching, `list` for inventory, `read` to follow an indexed file or page locator,
 and `search` to discover code, symbols, and documentation across repeated
 `--in` targets. `search-status` observes an active search using its returned
-reference. Both native search commands accept waits from 0 to 60000 ms.
+reference. Both native search commands accept waits from 0 to 210000 ms.
 `mcp start` serves `quick_start`, `pkg_info`, `grep`, `read`, `list`, `search`,
-and `search_status` over stdio. The native search schemas use the shared
-descriptor with bounds that the public API currently accepts.
+and `search_status` over stdio. Native search uses the shared wait bounds and
+the public API's signed 32-bit offset maximum.
 Use a positional package spec or up to 30 repeated `--package` flags in
 the CLI, and `target` or `targets` in MCP. The native host sends at most four
 package requests concurrently for each batch. JSON has one `results` entry for

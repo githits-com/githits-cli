@@ -603,13 +603,13 @@ fn search_cli_preserves_order_and_polls_the_exact_reference() {
             ])
         );
         assert_eq!(body["query"], "(router) AND (lang:typescript)");
-        assert_eq!(body["wait_timeout_ms"], 60000);
+        assert_eq!(body["wait_timeout_ms"], 210000);
         assert_eq!(body["allow_partial_results"], false);
         respond(&mut client, "200 OK", &pending.to_string());
         let (mut client, _) = listener.accept().unwrap();
         let request = read_request(&mut client);
         assert!(request.starts_with("GET /v1/searches/fixture%2Fwith%20space?"));
-        assert!(request.contains("wait_timeout_ms=0"));
+        assert!(request.contains("wait_timeout_ms=210000"));
         respond(&mut client, "200 OK", &pending.to_string());
     });
     let run = |args: &[&str]| {
@@ -650,12 +650,12 @@ fn search_cli_preserves_order_and_polls_the_exact_reference() {
         "typescript",
         "--no-allow-partial",
         "--wait",
-        "60000",
+        "210000",
         "--json",
     ]);
     let reference = start["searchRef"].as_str().unwrap();
     assert_eq!(reference, "fixture/with space");
-    let status = run(&["search-status", reference, "--wait", "0", "--json"]);
+    let status = run(&["search-status", reference, "--wait", "210000", "--json"]);
     assert_eq!(start["progress"], status["progress"]);
     assert_eq!(status["searchRef"], reference);
     server.join().unwrap();

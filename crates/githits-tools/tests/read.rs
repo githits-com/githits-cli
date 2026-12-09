@@ -9,6 +9,7 @@ struct Source {
     expected_target: &'static str,
     expected_path: Option<&'static str>,
     expected_range: (Option<u32>, Option<u32>),
+    expected_wait: u32,
 }
 
 impl ReadApi for Source {
@@ -16,7 +17,7 @@ impl ReadApi for Source {
         assert_eq!(request.target, self.expected_target);
         assert_eq!(request.path.as_deref(), self.expected_path);
         assert_eq!((request.start_line, request.end_line), self.expected_range);
-        assert_eq!(request.wait_timeout_ms, 30_000);
+        assert_eq!(request.wait_timeout_ms, self.expected_wait);
         Ok(serde_json::from_value(self.result.clone()).unwrap())
     }
 }
@@ -51,6 +52,7 @@ async fn caps_code_before_requesting_it_and_keeps_source_gaps_visible() {
         "target":"npm:@scope/demo@1.2.3",
         "path": "src/café a+b.ts:7",
         "start_line": 4,
+        "wait_timeout_ms": 210000,
         "format": "json"
     }))
     .unwrap();
@@ -58,6 +60,7 @@ async fn caps_code_before_requesting_it_and_keeps_source_gaps_visible() {
         expected_target: "npm:@scope/demo@1.2.3",
         expected_path: Some("src/café a+b.ts:7"),
         expected_range: (Some(4), Some(153)),
+        expected_wait: 210_000,
         result: json!({
             "kind":"code", "path":"src/café a+b.ts:7", "repository_file_path":"packages/demo/src/café a+b.ts:7",
             "is_binary":false, "code_index_state":"current", "indexing_ref":null,
@@ -104,6 +107,7 @@ async fn limits_only_mcp_docs_text_and_keeps_the_exact_continuation_target() {
         expected_target: "https://docs.example.test/old-path#large",
         expected_path: None,
         expected_range: (None, None),
+        expected_wait: 30_000,
         result: json!({
             "kind":"documentation", "id":"docs:fixture",
             "docs_read_target":"https://docs.example.test/page",
@@ -240,6 +244,7 @@ fn code_source(target: &'static str, path: Option<&'static str>) -> Source {
         expected_target: target,
         expected_path: path,
         expected_range: (None, None),
+        expected_wait: 30_000,
         result: json!({
             "kind":"code", "path":path.unwrap_or("src/demo.ts"), "repository_file_path":path.unwrap_or("src/demo.ts"),
             "is_binary":false, "code_index_state":"current", "indexing_ref":null,
@@ -342,6 +347,7 @@ async fn empty_repo_docs_keep_the_locator_and_render_an_empty_range() {
         expected_target: "docs:opaque",
         expected_path: None,
         expected_range: (None, None),
+        expected_wait: 30_000,
         result: json!({
             "kind":"documentation",
             "id":"docs:opaque",

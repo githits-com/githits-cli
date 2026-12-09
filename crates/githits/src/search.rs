@@ -1,8 +1,8 @@
-use crate::{Environment, Failure, client, error_text};
+use crate::{Environment, Failure, client, error_text, parse_cli_number};
 use clap::Args;
 use githits_tools::{
-    ApiClient, Format, SearchInput, SearchOutcome, SearchStatusInput, SearchSyntax,
-    SearchTextOptions,
+    ApiClient, Format, MAX_SEARCH_WAIT_TIMEOUT_MS, SearchInput, SearchOutcome, SearchStatusInput,
+    SearchSyntax, SearchTextOptions,
 };
 use std::io::{IsTerminal, Write, stdout};
 use std::{env, process::ExitCode};
@@ -54,7 +54,7 @@ pub(crate) struct SearchArgs {
     /// Zero-based result offset. Use the response's next offset to paginate.
     #[arg(long, allow_negative_numbers = true)]
     offset: Option<String>,
-    /// Preparation wait (0-60000 ms, default 30000).
+    /// Preparation wait (0-210000 ms, default 30000).
     #[arg(long, allow_negative_numbers = true)]
     wait: Option<String>,
     /// Emit JSON.
@@ -69,7 +69,7 @@ pub(crate) struct SearchArgs {
 pub(crate) struct SearchStatusArgs {
     /// Search reference returned by an earlier search.
     search_ref: String,
-    /// Progress wait (0-60000 ms, default 30000).
+    /// Progress wait (0-210000 ms, default 30000).
     #[arg(long, allow_negative_numbers = true)]
     wait: Option<String>,
     /// Emit JSON.
@@ -83,7 +83,7 @@ impl SearchArgs {
         let options = cli_options();
         let result = async {
             let api = search_client()?;
-            self.input()
+            self.input()?
                 .prepare(SearchSyntax::Cli)?
                 .run(&api, SearchSyntax::Cli)
                 .await
@@ -92,24 +92,25 @@ impl SearchArgs {
         print_result(result, format, options, false)
     }
 
-    fn input(self) -> SearchInput {
-        SearchInput {
+    fn input(self) -> Result<SearchInput, Failure> {
+        Ok(SearchInput {
             query: self.query,
             target: None,
             targets: self.targets,
             source: self.source.filter(|source| !source.is_empty()),
             public_only: self.public.then_some(true),
-            allow_partial_results: self.no_allow_partial.then_some(false),
+            allow_partial_results: (self.allow_partial || self.no_allow_partial)
+                .then_some(!self.no_allow_partial),
             limit: number(self.limit),
             offset: number(self.offset),
-            wait_timeout_ms: number(self.wait),
+            wait_timeout_ms: wait_value(self.wait.as_deref())?,
             kind: self.kind,
             category: self.category,
             path_prefix: self.path_prefix,
             file_intent: self.intent,
             name: self.name,
             language: self.lang,
-        }
+        })
     }
 }
 
@@ -121,7 +122,7 @@ impl SearchStatusArgs {
             let api = search_client()?;
             let input = SearchStatusInput {
                 search_ref: self.search_ref,
-                wait_timeout_ms: number(self.wait),
+                wait_timeout_ms: wait_value(self.wait.as_deref())?,
             };
             input
                 .prepare(SearchSyntax::Cli)?
@@ -142,6 +143,10 @@ fn parse_search_source(value: &str) -> Result<String, String> {
             "Unsupported source '{value}'. Expected docs, code, or symbol."
         ))
     }
+}
+
+fn wait_value(raw: Option<&str>) -> Result<Option<i64>, Failure> {
+    Ok(parse_cli_number(raw, "--wait", 0, MAX_SEARCH_WAIT_TIMEOUT_MS)?.map(i64::from))
 }
 
 fn number(raw: Option<String>) -> Option<i64> {
@@ -245,6 +250,27 @@ mod tests {
         let crate::Command::Search(args) = cli.command else {
             panic!("expected search command");
         };
-        assert!(args.input().source.is_none());
+        assert!(args.input().unwrap().source.is_none());
+    }
+
+    #[test]
+    fn search_cli_preserves_the_last_partial_results_flag() {
+        for (flags, expected) in [
+            (vec![], None),
+            (vec!["--allow-partial"], Some(true)),
+            (vec!["--allow-partial", "--no-allow-partial"], Some(false)),
+            (vec!["--no-allow-partial", "--allow-partial"], Some(true)),
+        ] {
+            let cli = crate::Cli::try_parse_from(
+                ["githits", "search", "router", "--in", "npm:express"]
+                    .into_iter()
+                    .chain(flags),
+            )
+            .unwrap();
+            let crate::Command::Search(args) = cli.command else {
+                panic!("expected search command");
+            };
+            assert_eq!(args.input().unwrap().allow_partial_results, expected);
+        }
     }
 }

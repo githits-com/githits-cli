@@ -286,12 +286,6 @@ fn compile(query: &str, name: Option<&str>, language: Option<&str>) -> Result<St
 }
 
 fn wait(value: Option<i64>, syntax: SearchSyntax) -> Result<u32, ToolError> {
-    if value.is_some_and(|value| value > i64::from(MAX_SEARCH_WAIT_TIMEOUT_MS)) {
-        return Err(ToolError::argument(format!(
-            "{} exceeds the public API limit of {MAX_SEARCH_WAIT_TIMEOUT_MS} ms.",
-            field(syntax, "wait_timeout_ms")
-        )));
-    }
     integer(
         value,
         syntax,

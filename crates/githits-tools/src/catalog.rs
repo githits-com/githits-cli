@@ -1,7 +1,5 @@
-use crate::DEFAULT_READ_WAIT_MS;
-use githits_api::{MAX_READ_WAIT_TIMEOUT_MS, MAX_SEARCH_WAIT_TIMEOUT_MS};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::LazyLock;
 
 /// A tool catalog entry independent of any protocol SDK.
@@ -53,34 +51,11 @@ pub fn tool_definition(name: &str) -> Option<ToolDefinition> {
         .tools
         .iter()
         .find(|tool| tool.name == name)
-        .map(|tool| {
-            let mut input_schema = tool.input_schema.clone();
-            // The generated contract describes the TypeScript GraphQL client.
-            // Native tools use the public API, which owns their wait bounds.
-            match name {
-                "read" => {
-                    input_schema["properties"]["wait_timeout_ms"]["description"] = json!(format!(
-                        "Indexing wait in ms (0-{MAX_READ_WAIT_TIMEOUT_MS}, default {DEFAULT_READ_WAIT_MS}); the backend applies it when relevant."
-                    ));
-                }
-                "search" | "search_status" => {
-                    let wait = &mut input_schema["properties"]["wait_timeout_ms"];
-                    let description = wait["description"].as_str().expect("wait description");
-                    wait["description"] = json!(description.replacen(
-                        &format!("max {}", wait["maximum"]),
-                        &format!("max {MAX_SEARCH_WAIT_TIMEOUT_MS}"),
-                        1,
-                    ));
-                    wait["maximum"] = json!(MAX_SEARCH_WAIT_TIMEOUT_MS);
-                }
-                _ => {}
-            }
-            ToolDefinition {
-                name: &tool.name,
-                description: &tool.description,
-                input_schema,
-                annotations: tool.annotations,
-            }
+        .map(|tool| ToolDefinition {
+            name: &tool.name,
+            description: &tool.description,
+            input_schema: tool.input_schema.clone(),
+            annotations: tool.annotations,
         })
 }
 
@@ -102,19 +77,8 @@ pub fn search_definition(name: &str) -> Option<ToolDefinition> {
         return None;
     }
     let mut definition = tool_definition(name)?;
-    let properties = &mut definition.input_schema["properties"];
-    let wait = &mut properties["wait_timeout_ms"];
-    let maximum = wait["maximum"].as_u64().expect("search wait range");
-    let public_maximum = u64::from(githits_api::MAX_SEARCH_WAIT_TIMEOUT_MS).min(maximum);
-    if maximum != public_maximum {
-        let description = wait["description"].as_str().expect("search wait guidance");
-        wait["description"] = description
-            .replace(&maximum.to_string(), &public_maximum.to_string())
-            .into();
-        wait["maximum"] = public_maximum.into();
-    }
     if name == "search" {
-        properties["offset"]["maximum"] = i32::MAX.into();
+        definition.input_schema["properties"]["offset"]["maximum"] = i32::MAX.into();
     }
     Some(definition)
 }
@@ -160,6 +124,8 @@ pub(crate) fn assert_input_contract(name: &str, supported: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use githits_api::{MAX_READ_WAIT_TIMEOUT_MS, MAX_SEARCH_WAIT_TIMEOUT_MS};
+    use serde_json::json;
 
     #[test]
     fn wait_descriptors_follow_the_native_public_api_limits() {
@@ -208,18 +174,6 @@ mod tests {
                     .take(80)
                     .collect::<String>()
                     .starts_with(first_sentence)
-            );
-            assert_eq!(
-                definition.input_schema["properties"]["wait_timeout_ms"]["maximum"],
-                githits_api::MAX_SEARCH_WAIT_TIMEOUT_MS
-            );
-            let wait_description =
-                definition.input_schema["properties"]["wait_timeout_ms"]["description"]
-                    .as_str()
-                    .unwrap();
-            assert!(
-                wait_description
-                    .contains(&format!("max {}.", githits_api::MAX_SEARCH_WAIT_TIMEOUT_MS))
             );
         }
         assert_eq!(
