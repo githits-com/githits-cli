@@ -212,6 +212,8 @@ the public API deploys them. Both are Phase 4 dependencies for closing its gaps.
 
 Cutover requires output that backs every Rust tool descriptor claim. Close the public API gaps or revise the shared descriptors before shipping.
 
+Phase 7 must decide where tool definitions are authored when cutover removes the TypeScript factories.
+
 ### Public API parity
 
 The public API parity plan owns the open gaps. Approved package-info additions
@@ -253,143 +255,12 @@ The user decided **GO** on 2026-12-09:
 
 ## Phase 3: Shared tool definitions
 
-**Outcome.** The stable MCP catalogue and quick-start guide have one authored
-source. Editing the existing TypeScript definition or guide and regenerating
-through the repository's existing asset command updates the Rust projection.
-TypeScript public exports, validation, descriptor bytes, and guidance bytes
-stay unchanged. The native stdio server advertises exactly its implemented
-tools with TypeScript-identical descriptor data and serves the same static
-guide through `quick_start`.
-
-**Assumptions and dependencies.** TypeScript remains the behavioral authority.
-The Phase 2 client and library are on main. The stable TypeScript catalogue
-has 15 tools and the local experimental catalogue is empty. Source inspection
-and an in-memory MCP probe matched the current stdio `tools/list` and
-`quick_start` response bytes for the full TypeScript catalogue. The SDK
-serializes the Zod input dialect, annotations, and composed description.
-`cargo package -p githits-tools --list` currently sees crate-local files.
-Public crate publishing and its workspace dependency versions remain Phase 6
-decisions. Open product decisions for this phase are none.
-
-**Ownership and paths.**
-
-- `packages/mcp/src/tools/` owns tool names, descriptions, Zod schemas, and
-  annotations. `packages/mcp/src/mcp/server.ts` owns session composition,
-  including the prerequisite suffix, and `instructions.ts` owns the stable
-  guide and posture option. These are the authored sources. The public
-  `@githits/mcp` API reads them through its existing paths. It gains no
-  import of a generated file or runtime filesystem dependency.
-- A dev script, `scripts/generate-mcp-contract.ts`, writes the stable
-  catalogue and guide to `crates/githits-tools/data/mcp-contract.json`. The
-  real in-memory MCP adapter supplies the published input schemas and
-  annotations, preserving field order, defaults, and required lists. The
-  stable factories supply the callable descriptions, and the same projection
-  carries the authored session prerequisite separately. The projection checks
-  that composing those pieces reproduces the wire descriptions. The
-  `quick_start` handler supplies the default guide, which also regenerates
-  the public skill's body while retaining its frontmatter. Run the contract
-  projection before plugin asset generation in `plugins:generate` and
-  compare it byte-for-byte in the existing `plugins:check` CI step.
-  Generating the crate-local asset from the real server avoids maintaining
-  JSON Schema beside the exported Zod validators and lets Cargo build from the
-  packaged crate without Bun or repository-relative includes.
-- `githits-tools` embeds and parses the packaged JSON with the existing
-  `serde_json` dependency. It exposes neutral descriptor lookup for Rust
-  consumers and the stable guide. Preserve the existing `definitions()`
-  callable subset and callable descriptions for embedding hosts. The native
-  MCP host adds the session prerequisite only when publishing the
-  descriptions of operational tools and registers `quick_start` separately.
-  The native catalogue contains `quick_start`, `pkg_info` and `grep`. Data
-  for later tools is available without advertising them. Remove the
-  hard-coded Rust copies.
-- Zod validation and refinements, dynamic TypeScript text composition, tool
-  handlers, local experimental appendices and the option to omit the posture
-  remain with their current owners. Rust's typed CLI inputs and request
-  validation stay in Rust. Existing Rust constraints and the ordered schema
-  error contract must still match TypeScript for the ported tools. In the
-  existing `ci / Rust` suite, assert the generated schema's supported
-  structure, property names, required fields, enums and bounds against what
-  the two Rust inputs and their validation constants accept. This check is
-  needed because descriptor equality can hold while Rust ignores a new
-  TypeScript field or rejects a changed bound. Check capabilities stated in
-  descriptions against native validation, including package registries and
-  batch size and the native grep limits and defaults. Reject descriptor and
-  annotation fields the native catalog cannot carry.
-  Preserve
-  the default absence of MCP initialize instructions and the legacy
-  `buildMcpInstructions()` export. The source change leaves the published
-  TypeScript runtime and skill bytes intact, so it needs no release fragment.
-
-**Order.**
-
-1. Generate the complete contract and the existing public skill body. Check
-   that the source and Node-packed versions of TypeScript emit the same
-   catalogue and guide bytes as the main baseline. Include all 15 stable
-   definitions and preserve schema field order for validation diagnostics.
-   Exclude the exact generated JSON path in `biome.json` so Biome formatting
-   and the generator's byte check agree.
-2. Load the contract in the crate, use the descriptors at existing Rust call
-   sites, and serve the default guide from native stdio. Keep the ported-tool
-   catalogue explicit so later tools become discoverable alongside their
-   handlers. Existing Rust copies have drift, including `pkg_info` field
-   text and the TypeScript session suffix. Rust advertises the corresponding
-   TypeScript data once this lands.
-3. Extend the existing `scripts/cli-smoke.ts` paired mode to compare a
-   native `tools/list` result with the matching subset of the full
-   TypeScript catalogue and to compare the default guide exactly. Compare the
-   descriptor objects by name and preserve schema property order. Keep the
-   existing `pkg_info` and `grep` response cases, run both against built
-   TypeScript under Node and release Rust, and report only the existing
-   allowlisted public API gaps. Add a credential-free registration check and
-   exercise the authenticated paired cases in production and development.
-4. Update the [Rust workspace guide](../implementation/rust-workspace.md) and
-   [plugin packaging](../implementation/plugin-packaging.md) with the source,
-   regeneration command and Rust callable subset. Update AGENTS.md's Plugin
-   Asset Workflow and the repository's `githits-plugin-maintenance` skill.
-   Document editing the authored TypeScript contract and running
-   `bun run plugins:generate`, which also regenerates the exact skill body
-   after its frontmatter. Name that command in the stale-contract check.
-   Keep the exact skill-body and generated plugin checks in place.
-
-**Overlap and delivery.** Ship one PR under the implementation budget. The
-estimate is 100–150 lines for projection, asset wiring and skill-body sync,
-80–120 for Rust loading and host registration, 80–150 for comparison, and
-100–180 Rust lines removed. The generated catalogue is about 950 lines.
-Tests and docs are separate. Prefer landing this move ahead of the grep
-symbol metadata change [#543](https://github.com/githits-com/githits-cli/pull/543)
-and selected-release license change [#592](https://github.com/githits-com/githits-cli/pull/592).
-Both change descriptor fields or prose as well as behavior. They can then
-regenerate the projection from their own changes. A changed input shape must
-pass the Rust support assertions, with verified public API gaps recorded in
-the field contract and dispositioned before the assertions change. If one
-lands first, rebaseline against main and report any new Rust behavior gap
-before adopting its descriptor. The init/setup branches touch adjacent
-plugin guidance and share smoke files. Their changes leave the stable
-descriptions and guide body intact. Rebase and keep their smoke cases and
-setup guidance when they land.
-
-**Acceptance.**
-
-- A change to a TypeScript description reaches Rust through existing
-  regeneration without a second authoring location. Stale artifacts fail
-  `plugins:check`. Cargo lists the generated contract in the crate package
-  and a clean Rust build works without Node or Bun.
-- Existing TypeScript selection-sentence, first-80-character, exact
-  skill-body, catalogue, public-package boundary, and plugin checks pass.
-  Compare full TypeScript descriptor and guide bytes with main, including
-  the public packed Node entry. The default skill and all plugin artifacts
-  remain byte-identical.
-- The native catalogue has exactly the implemented subset and its matching
-  TypeScript descriptors, including all annotation values and schema text.
-  An embedding host gets callable descriptions without the MCP session
-  suffix. The native `quick_start` text and TypeScript guide match without
-  credentials. The paired `pkg_info` and `grep` CLI and MCP output checks
-  pass except the named public API gaps. Existing built and live CLI/MCP
-  smoke suites pass.
-- The Rust input support assertions fail on an added unhandled property, an
-  unsupported schema node, or a numeric validation bound that diverges from
-  the Rust implementation. The current two ported schemas have no known
-  input-shape gaps.
+The stable MCP tool names, descriptions, input schemas, annotations, and guide
+have one authored TypeScript source. The existing asset command regenerates the
+crate-local Rust projection. Native stdio advertises the implemented tools with
+the same descriptors and serves the same static guide. See the
+[shared MCP contract](../implementation/rust-workspace.md#shared-mcp-contract)
+and [delivery PR](https://github.com/githits-com/githits-cli/pull/606).
 
 ## Phase 4: Tool port
 
