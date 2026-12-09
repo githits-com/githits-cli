@@ -157,7 +157,8 @@ fn row_payload(
         }
         if reasons.is_empty()
             && unusual_state
-            && let Some(state) = &row.code_index_state
+            && let Some(state) = row.code_index_state.as_deref()
+            && !matches!(state, "current" | "indexed" | "stale")
         {
             reasons.push(if state == "provisional" {
                 "code index state provisional (still indexing)".into()
@@ -475,10 +476,16 @@ pub(super) fn diverges(fresh: Option<&str>, served: Option<&str>) -> bool {
 
 fn canonical(value: &str) -> String {
     if let Some((package, version)) = value.rsplit_once('@')
-        && let Some(version) = version.strip_prefix(['v', 'V'])
-        && version.starts_with(|ch: char| ch.is_ascii_digit())
+        && let Some((registry, name)) = package.split_once(':')
+        && !registry.is_empty()
+        && !name.is_empty()
+        && !version.is_empty()
     {
-        return format!("{package}@{version}");
+        let version = version
+            .strip_prefix(['v', 'V'])
+            .filter(|version| version.starts_with(|ch: char| ch.is_ascii_digit()))
+            .unwrap_or(version);
+        return format!("{}:{name}@{version}", registry.to_ascii_lowercase());
     }
     label(value, None)
 }
@@ -574,6 +581,35 @@ mod tests {
                 "requested github:example/project@main; served older snapshot github:example/project@old while github:example/project@new indexes."
             )
         );
+    }
+
+    #[test]
+    fn healthy_empty_source_rows_keep_status_without_a_warning() {
+        for state in ["indexed", "current"] {
+            let row = serde_json::from_value(json!({
+                "source":"code","target_label":"npm:example@1","result_count":0,"code_index_state":state,
+                "ignored_filters":[],"incompatible_filters":[],"ignored_query_features":[],"incompatible_query_features":[]
+            })).unwrap();
+            let result = row_payload(&row, None, true, true).unwrap();
+            assert_eq!(result.payload["codeIndexState"], state.to_ascii_uppercase());
+            assert!(result.warning.is_none());
+        }
+    }
+
+    #[test]
+    fn version_normalization_preserves_unqualified_repository_tags() {
+        assert!(!diverges(
+            Some("NPM:@example/router@v1.0"),
+            Some("npm:@example/router@1.0")
+        ));
+        assert!(diverges(
+            Some("example/router@v1.0"),
+            Some("example/router@1.0")
+        ));
+        assert!(diverges(
+            Some("npm:example@vnext"),
+            Some("npm:example@next")
+        ));
     }
 
     #[test]
