@@ -483,14 +483,12 @@ async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
     assert!(mcp.contains("6 vulnerabilities affect this version"));
     assert!(mcp.contains("(+1 more; use verbose=true or format=json)"));
     assert!(!mcp.contains("advisory-5"));
-    assert!(
-        report
-            .text(VulnerabilityTextOptions {
-                syntax: VulnerabilitySyntax::Cli,
-                ..options
-            })
-            .contains("advisory-5")
-    );
+    let cli = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        ..options
+    });
+    assert!(cli.contains("advisory-5"));
+    assert!(!cli.contains("githits vulns"));
     assert!(
         report
             .text(VulnerabilityTextOptions {

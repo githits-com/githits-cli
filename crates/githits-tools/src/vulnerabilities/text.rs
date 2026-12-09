@@ -4,7 +4,7 @@ use super::project::{
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
-use crate::format::{sanitize, shell_quote};
+use crate::format::sanitize;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -143,15 +143,6 @@ impl VulnerabilityOutcome {
             blocks.push(wrap_indented(
                 &format!("{}.", reasons.join("; ")),
                 options.width,
-            ));
-        }
-        if options.syntax == VulnerabilitySyntax::Cli
-            && let Some(row) = self.advisories.first()
-            && !row.osv_id.contains('\0')
-        {
-            blocks.push(format!(
-                "Full advisory report: githits vulns --verbose -- {}",
-                shell_quote(&row.osv_id)
             ));
         }
         format!("{}\n", blocks.join("\n\n"))

@@ -2742,7 +2742,8 @@ export function compareVulnerabilityText(
     known.push("advisory publications");
     expected = expected
       .replace(/\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/, "")
-      .replace(/^([^\n]+?\S) \[\d+(?:,\d+)*\](?= {2}\[)/gm, "$1");
+      .replace(/^([^\n]+?\S) \[\d+(?:,\d+)*\](?= {2}\[)/gm, "$1")
+      .replace(/^( {4}\S+) \[\d+(?:,\d+)*\](?= {2}\S|$)/gm, "$1");
   }
   if (
     !actual.includes("      Executable:") &&
@@ -2751,6 +2752,15 @@ export function compareVulnerabilityText(
     known.push("individual bundled file matches and verified fixes");
     expected = expected.replace(
       /\n {6}(?:Executable:|Verified fix for this advisory)[^\n]*(?:\n {6}[^\n]*)*/g,
+      "",
+    );
+  }
+  const directSource =
+    /^Full advisory report: githits vulns --verbose -- [^\n]+$/m;
+  if (!directSource.test(actual) && directSource.test(expected)) {
+    known.push("standalone advisory report action");
+    expected = expected.replace(
+      /\nFull advisory report: githits vulns --verbose -- [^\n]+/,
       "",
     );
   }

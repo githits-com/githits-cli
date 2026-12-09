@@ -74,6 +74,25 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     compareVulnerabilityText(nativeText.replace("high", "low"), tsText)
       .unexpected,
   ).toEqual(["terminal text"]);
+
+  const bundled =
+    "package\n\nPotentially applicable advisories for bundled components\n    GO-2025-0001  Summary";
+  const bundledWithSource =
+    "package\n\nPotentially applicable advisories for bundled components\n    GO-2025-0001 [1]  Summary\n\nAdvisory sources\n  [1] a source";
+  expect(compareVulnerabilityText(bundled, bundledWithSource)).toEqual({
+    known: ["advisory publications"],
+    unexpected: [],
+  });
+  const cliWithActions = [
+    nativeText,
+    "",
+    "Full advisory report: githits vulns --verbose -- 'GHSA-example'",
+    "Full reports: add --details for selected package advisories.",
+  ].join("\n");
+  expect(compareVulnerabilityText(nativeText, cliWithActions)).toEqual({
+    known: ["standalone advisory report action", "full source report guidance"],
+    unexpected: [],
+  });
 });
 
 it("reports only absent code diff correspondence and partial error identity as gaps", () => {
