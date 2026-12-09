@@ -1766,17 +1766,24 @@ async function runListCliSubset(options: CliSmokeOptions): Promise<void> {
       "list auth",
       "AUTH_REQUIRED",
     );
-    for (const [wait, code] of [
-      ["210000", "AUTH_REQUIRED"],
-      ["210001", "INVALID_ARGUMENT"],
-    ] as const) {
-      const args = ["list", SMOKE_PACKAGE_SPEC, "--wait", wait, "--json"];
-      assertJsonErrorCode(
-        await runCliWithEnv(args, isolated.env),
-        `list wait ${wait}`,
-        code,
-      );
-    }
+    const overCap = ["list", SMOKE_PACKAGE_SPEC, "--wait", "210001", "--json"];
+    assertJsonErrorCode(
+      await runCliWithEnv(overCap, isolated.env),
+      "list auth before wait validation",
+      "AUTH_REQUIRED",
+    );
+    const validationEnv = {
+      ...isolated.env,
+      GITHITS_API_TOKEN: "dummy-probe",
+      GITHITS_PUBLIC_API_URL: "http://127.0.0.1:1",
+    };
+    const invalid = await runCliWithEnv(overCap, validationEnv);
+    assertJsonErrorCode(invalid, "list wait 210001", "INVALID_ARGUMENT");
+    assert(
+      assertCleanErrorEnvelope(invalid.stderr, "list wait 210001").error ===
+        "--wait must be an integer from 0 to 210000.",
+      "list wait validation must include the supported range",
+    );
     console.log("CLI list unauthenticated smoke passed");
   } finally {
     isolated.cleanup();

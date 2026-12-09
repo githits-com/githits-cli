@@ -52,11 +52,7 @@ impl ListArgs {
         };
         let json = self.json;
         let target = self.target.clone();
-        let result = match self.input() {
-            Ok(input) => execute(input, options).await,
-            Err(error) => Err(error),
-        };
-        match result {
+        match self.execute(options).await {
             Ok(output) => {
                 if output.is_empty() || writeln!(stdout().lock(), "{output}").is_ok() {
                     ExitCode::SUCCESS
@@ -75,6 +71,13 @@ impl ListArgs {
                 ExitCode::FAILURE
             }
         }
+    }
+
+    async fn execute(self, options: ListTextOptions) -> Result<String, Failure> {
+        let environment = Environment::from_env()?;
+        let credential = environment.credential()?;
+        let list = self.input()?.prepare(ListSyntax::Cli)?;
+        list.run(&client(environment, credential)?, options).await
     }
 
     fn input(self) -> Result<ListInput, Failure> {
@@ -117,4 +120,25 @@ pub(crate) async fn execute(input: ListInput, options: ListTextOptions) -> Resul
     let environment = Environment::from_env()?;
     let credential = environment.credential()?;
     list.run(&client(environment, credential)?, options).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn cli_wait_range_preserves_the_upper_bound() {
+        let crate::Command::List(args) = crate::Cli::try_parse_from([
+            "githits", "list", "npm:demo", "--wait", "210000", "--json",
+        ])
+        .unwrap()
+        .command
+        else {
+            unreachable!()
+        };
+        let input = args.input().unwrap();
+        assert_eq!(input.wait_timeout_ms, Some(210000));
+        assert!(input.prepare(ListSyntax::Cli).is_ok());
+    }
 }

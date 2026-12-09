@@ -168,13 +168,6 @@ impl ListQuery {
             .list(&self.request)
             .await
             .map_err(|failure| error::map(failure, &self.request, self.format, options))?;
-        if response.has_more && response.next_cursor.as_ref().is_none_or(String::is_empty) {
-            return Err(ToolError::new(
-                "PROTOCOL_ERROR",
-                "Malformed response from the list service: a continuation cursor is missing.",
-                false,
-            ));
-        }
         Ok(match self.format {
             Format::Json => output::json(&response).to_string(),
             Format::Text => output::text(&response, self.request.after.is_some(), options),

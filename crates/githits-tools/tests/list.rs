@@ -207,3 +207,105 @@ async fn scope_retry_pins_public_repository_and_keeps_selection_without_the_curs
         })
     );
 }
+
+#[tokio::test]
+async fn annotated_source_inventory_renders_quoted_locators_and_preparation() {
+    let target = "npm:demo@2.0.0";
+    let cursor = "next 'marker'";
+    let mut response = json!({
+        "inventory_kind":"source", "requested_target":target, "code_index_state":"indexing",
+        "canonical_target":"github:example/demo@feature/maintainer's-fix",
+        "entries":[{"kind":"file","path":"src/name'with-space.js"}],
+        "has_more":true,"next_cursor":cursor,
+        "target_resolution":{
+            "requested":{"kind":"package_exact_version","registry":"npm","package_name":"demo","version":"2.0.0"},
+            "served":{"repo_url":"https://github.com/example/demo","commit_sha":"0123456789abcdef","git_ref":"v1"},
+            "freshness":"fallback_recent","freshness_reason":"requested_ref_indexing",
+            "available_versions":[{"version":"1.0.0","ref":"v1"}],"available_refs":[],"suggested_refs":[{"ref":"main"}]
+        }
+    });
+    let cli = Inventory {
+        expected: json!({"target":target,"after":"previous","wait_timeout_ms":30000}),
+        response: Ok(response.clone()),
+    };
+    let args = json!({"target":target,"after":"previous"});
+    let text = input(args)
+        .prepare(ListSyntax::Cli)
+        .unwrap()
+        .run(&cli, options(ListSyntax::Cli, false))
+        .await
+        .unwrap();
+    for line in [
+        "  - github:example/demo@01234567 (indexed from ref v1, older snapshot)",
+        r#"Read files: githits read --literal-path -- 'github:example/demo@feature/maintainer'"'"'s-fix' "$path""#,
+        "src/name'with-space.js",
+        "Preparing:",
+        "  - npm:demo@2.0.0 (indexing, no estimate available)",
+        "Requested: npm:demo@2.0.0",
+        "Requested ref is being indexed.",
+        "queryable now: versions=1.0.0@v1",
+        "suggested refs (may need indexing): main",
+        "More results:",
+        r#"  --after 'next '"'"'marker'"'"''"#,
+        "To check for newer results, retry list with --wait 30000. Omit --after.",
+    ] {
+        assert!(
+            text.lines().any(|actual| actual == line),
+            "missing {line:?} in:\n{text}"
+        );
+    }
+
+    response["entries"] = json!([]);
+    response["has_more"] = json!(false);
+    response["next_cursor"] = Value::Null;
+    response["target_resolution"]["served"] = Value::Null;
+    response["target_resolution"]["freshness"] = json!("indexing");
+    response["target_resolution"]["freshness_reason"] = json!("no_current_fallback");
+    let mcp = Inventory {
+        expected: json!({"target":target,"wait_timeout_ms":30000}),
+        response: Ok(response),
+    };
+    let text = input(json!({"target":target}))
+        .prepare(ListSyntax::Mcp)
+        .unwrap()
+        .run(&mcp, options(ListSyntax::Mcp, false))
+        .await
+        .unwrap();
+    assert!(text.starts_with("No files available yet.\n\nPreparing:"));
+    assert!(
+        text.contains("Requested target is being indexed; no current snapshot is available yet.")
+    );
+    assert!(text.ends_with("Retry this list with wait_timeout_ms=30000."));
+}
+
+#[tokio::test]
+async fn annotated_site_inventory_only_recommends_a_shared_page_target() {
+    for (second_target, has_guidance) in [
+        ("site:docs.example.test", true),
+        ("site:docs.example.test/en", false),
+    ] {
+        let api = Inventory {
+            expected: json!({"target":"site:docs.example.test","wait_timeout_ms":30000}),
+            response: Ok(json!({
+                "inventory_kind":"site","requested_target":"site:docs.example.test","has_more":false,
+                "entries":[
+                    {"kind":"page","path":"setup/","read":{"target":"site:docs.example.test","path":"setup"}},
+                    {"kind":"page","path":"upgrade/","read":{"target":second_target,"path":"upgrade"}},
+                    {"kind":"page","path":"about/","read":{"target":"https://docs.example.test/about/","path":null}}
+                ]
+            })),
+        };
+        let text = input(json!({"target":"site:docs.example.test"}))
+            .prepare(ListSyntax::Mcp)
+            .unwrap()
+            .run(&api, options(ListSyntax::Mcp, false))
+            .await
+            .unwrap();
+        assert_eq!(
+            text.contains(r#"Read pages: read target="site:docs.example.test" path=$path"#),
+            has_guidance
+        );
+        assert!(text.starts_with("Sources:\n  - site:docs.example.test (hosted documentation)"));
+        assert!(text.ends_with("setup\nupgrade\nhttps://docs.example.test/about/"));
+    }
+}

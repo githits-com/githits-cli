@@ -117,11 +117,10 @@ recovery evidence. [Read field contract](https://github.com/githits-com/githits-
 
 Register the shared `list` descriptor and deserialize calls as `ListInput`.
 `prepare()` validates the exact target and path operands, source filters, page
-size and the 0–210000 ms wait. `ListQuery::run()` calls the host's `ListApi`
-with one `POST /v1/list` per page. It sends a 30000 ms default wait on both
-initial and continuation calls. The service owns the default page size and
-cursor contents. Repeat the same inventory selection and pass `nextCursor`
-verbatim to continue.
+size and the 0–210000 ms wait. Run `ListQuery::run()` with the host's `ListApi`
+and text options. The tool sends a 30000 ms default wait on initial and
+continuation calls. Repeat the same selection and pass `nextCursor` verbatim
+to continue.
 
 Annotated text shows paths and read guidance. CLI `--silent` emits only
 paths. JSON preserves entry order, exact read and browse actions, source
