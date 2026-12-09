@@ -1,6 +1,7 @@
 //! Async client for the GitHits public API. The caller supplies credentials,
 //! the base URL, and the destination for diagnostics.
 
+mod code_diff;
 mod dependencies;
 mod grep;
 mod list;
@@ -8,6 +9,7 @@ mod package;
 mod read;
 mod search;
 
+pub use code_diff::*;
 pub use dependencies::*;
 pub use grep::*;
 pub use list::*;
