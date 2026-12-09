@@ -130,10 +130,10 @@ all matching statement pages, checking ordered positions, release identity
 and page progress. With no tier filter, counts reflect the collected labels,
 which may arrive between pages. Exact selections keep package-inspection
 metadata. A capped timeline supplies statements only when the release,
-normalized version, link and source match. The recent-release window corroborates
-the source, and GitHub Releases also require equal original note bodies. The tool reports
-unavailable exact statements when it cannot establish that match and never
-infers commit references or generation coverage.
+normalized version, link and source match. The recent-release window
+corroborates the link. GitHub Releases also require equal original note bodies.
+The tool reports unavailable exact statements when it cannot establish that
+match and never infers commit references or generation coverage.
 
 The `CodeDiffApi` boundary sends one `POST /v1/code/diff` with a 120-second
 deadline. Set a package registry and name with both versions, or a repository

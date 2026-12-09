@@ -320,9 +320,11 @@ bundled groups. The native CLI and MCP share the formatter and replay typed
 version alternatives. Development parity records the remaining gaps in
 registry coverage, assessment and publication provenance, per-artifact
 evidence, source details, and transitive and related advisory reports.
-See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/624)
-the [native hosts and comparison](https://github.com/githits-com/githits-cli/pull/625),
+See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/624),
+the [native hosts](https://github.com/githits-com/githits-cli/pull/625),
 and the [compact text follow-up](https://github.com/githits-com/githits-cli/pull/626).
+The bundled projection is available in both public API environments.
+See the [production comparison](https://github.com/githits-com/githits-cli/pull/625#issuecomment-7560064807).
 
 Rust `pkg changelog` uses the public changelog timeline for latest and range
 requests. Package inspection supplies exact release identity, notes and typed
