@@ -1,0 +1,225 @@
+use super::{McpServer, mcp_skill, quick_start_guide};
+use githits_tools::PkgInfoInput;
+use rmcp::ServiceExt;
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf},
+    task::JoinHandle,
+    time::timeout,
+};
+
+const MODERN: &str = "2026-07-28";
+const LEGACY: [&str; 5] = [
+    "2024-10-07",
+    "2024-11-05",
+    "2025-03-26",
+    "2025-06-18",
+    "2025-11-25",
+];
+const SKILL_URI: &str = "skill://githits-mcp/SKILL.md";
+const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Peer {
+    input: WriteHalf<DuplexStream>,
+    output: Lines<BufReader<ReadHalf<DuplexStream>>>,
+    task: JoinHandle<()>,
+    id: u64,
+    modern: bool,
+}
+
+impl Peer {
+    fn start() -> Self {
+        let (client, transport) = tokio::io::duplex(16_384);
+        let server =
+            McpServer(|_: PkgInfoInput| async { panic!("no API calls for MCP bootstrap") });
+        let task = tokio::spawn(async move {
+            server
+                .serve(transport)
+                .await
+                .unwrap()
+                .waiting()
+                .await
+                .unwrap();
+        });
+        let (output, input) = tokio::io::split(client);
+        Self {
+            input,
+            output: BufReader::new(output).lines(),
+            task,
+            id: 0,
+            modern: true,
+        }
+    }
+
+    async fn transmit(&mut self, frame: Value) {
+        timeout(
+            TEST_TIMEOUT,
+            self.input.write_all(format!("{frame}\n").as_bytes()),
+        )
+        .await
+        .expect("client writes request")
+        .unwrap();
+    }
+
+    async fn call(&mut self, method: &str, mut params: Value) -> Value {
+        self.id += 1;
+        if self.modern {
+            params["_meta"] = json!({
+                "io.modelcontextprotocol/protocolVersion": MODERN,
+                "io.modelcontextprotocol/clientCapabilities": {}
+            });
+        }
+        self.transmit(json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}))
+            .await;
+        let reply = timeout(TEST_TIMEOUT, self.output.next_line())
+            .await
+            .expect("server answers")
+            .unwrap()
+            .expect("server stays connected");
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["id"], self.id);
+        reply
+    }
+
+    async fn initialize(&mut self, revision: &str) {
+        self.modern = false;
+        let reply = self
+            .call(
+                "initialize",
+                json!({
+                    "protocolVersion": revision, "capabilities": {},
+                    "clientInfo": {"name": "wire", "version": "1"}
+                }),
+            )
+            .await;
+        assert_eq!(reply["result"]["protocolVersion"], revision, "{reply}");
+        assert_eq!(
+            reply["result"]["capabilities"],
+            json!({"tools": {"listChanged": true}})
+        );
+        self.transmit(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+            .await;
+    }
+
+    async fn tools_and_guide(&mut self) -> Value {
+        let catalog = self.call("tools/list", json!({})).await;
+        let guide = self
+            .call("tools/call", json!({"name":"quick_start","arguments":{}}))
+            .await;
+        assert_eq!(guide["result"]["content"][0]["text"], quick_start_guide());
+        let tools = &catalog["result"]["tools"];
+        assert!(tools.as_array().is_some_and(|tools| !tools.is_empty()));
+        tools.clone()
+    }
+
+    async fn finish(mut self) {
+        self.input.shutdown().await.unwrap();
+        timeout(TEST_TIMEOUT, self.task)
+            .await
+            .expect("server exits after EOF")
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn discovery_keeps_legacy_initialize_available_and_catalogs_agree() {
+    let mut modern = Peer::start();
+    let discovery = modern.call("server/discover", json!({})).await;
+    assert_eq!(discovery["result"]["supportedVersions"], json!([MODERN]));
+    assert_eq!(
+        discovery["result"]["capabilities"],
+        json!({
+            "tools": {"listChanged": true},
+            "resources": {"listChanged": true},
+            "extensions": {"io.modelcontextprotocol/skills": {"directoryRead": true}}
+        })
+    );
+    let modern_tools = modern.tools_and_guide().await;
+    modern.finish().await;
+
+    for revision in LEGACY {
+        let mut legacy = Peer::start();
+        if revision == LEGACY[0] {
+            let discovery = legacy.call("server/discover", json!({})).await;
+            assert_eq!(discovery["result"]["supportedVersions"], json!([MODERN]));
+        }
+        legacy.initialize(revision).await;
+        assert_eq!(legacy.tools_and_guide().await, modern_tools);
+        for (method, params) in [
+            ("skills/list", json!({})),
+            ("skills/get", json!({"uri":SKILL_URI})),
+            ("resources/read", json!({"uri":SKILL_URI})),
+            ("resources/list", json!({})),
+            ("resources/templates/list", json!({})),
+            (
+                "resources/directory/read",
+                json!({"uri":"skill://githits-mcp"}),
+            ),
+        ] {
+            let reply = legacy.call(method, params).await;
+            assert_eq!(reply["error"]["code"], -32601, "{method}: {reply}");
+        }
+        legacy.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn modern_skills_serve_the_canonical_catalog_and_resource() {
+    let mut peer = Peer::start();
+    let discovery = peer.call("server/discover", json!({})).await;
+    let listing = peer.call("skills/list", json!({})).await;
+    let expected = &mcp_skill().entry;
+    assert_eq!(listing["result"]["skills"], json!([expected]));
+    let entry = peer.call("skills/get", json!({"uri":SKILL_URI})).await;
+    assert_eq!(entry["result"]["skill"], *expected);
+    assert_eq!(entry["result"]["_meta"], discovery["result"]["_meta"]);
+
+    let data = peer.call("resources/read", json!({"uri":SKILL_URI})).await;
+    assert_eq!(
+        data["result"]["contents"],
+        json!([{
+            "uri": SKILL_URI, "mimeType": "text/markdown", "text": mcp_skill().markdown
+        }])
+    );
+    assert_eq!(expected["resources"][0]["size"], mcp_skill().markdown.len());
+    let resource_list = peer.call("resources/list", json!({})).await;
+    assert_eq!(
+        resource_list["result"]["resources"],
+        json!([{
+            "uri": SKILL_URI, "name": "githits-mcp", "description": expected["frontmatter"]["description"],
+            "mimeType": "text/markdown", "size": expected["resources"][0]["size"]
+        }])
+    );
+    let templates = peer.call("resources/templates/list", json!({})).await;
+    assert_eq!(
+        templates["result"]["resourceTemplates"],
+        json!([{
+            "name": "io.modelcontextprotocol/skills", "uriTemplate": "skill://{+path}"
+        }])
+    );
+    let directory = peer
+        .call(
+            "resources/directory/read",
+            json!({"uri":"skill://githits-mcp"}),
+        )
+        .await;
+    assert_eq!(
+        directory["result"]["resources"],
+        json!([{
+            "uri": SKILL_URI, "name": "SKILL.md", "mimeType": "text/markdown",
+            "size": expected["resources"][0]["size"]
+        }])
+    );
+
+    for (method, params) in [
+        ("skills/list", json!({"cursor":"invalid"})),
+        ("skills/get", json!({"uri":"skill://unknown/SKILL.md"})),
+        ("resources/read", json!({"uri":"skill://unknown/SKILL.md"})),
+        ("resources/directory/read", json!({"uri":SKILL_URI})),
+    ] {
+        let reply = peer.call(method, params).await;
+        assert_eq!(reply["error"]["code"], -32602, "{method}: {reply}");
+    }
+    peer.finish().await;
+}

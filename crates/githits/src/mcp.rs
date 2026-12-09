@@ -4,20 +4,73 @@ use githits_tools::{
     ListInput, ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions,
     ResolveTargetInput, SearchInput, SearchStatusInput, SearchTextOptions, TextOptions,
     code_diff_retry, definitions, format_code_diff_error, format_grep_error, format_list_error,
-    mcp_session_prerequisite, quick_start_guide, search_definition, tool_definition,
+    mcp_session_prerequisite, mcp_skill, quick_start_guide, search_definition, tool_definition,
 };
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
-    Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
-    Tool, ToolAnnotations,
+    self as model, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
+    ErrorData, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
+    ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ServerHandler, ServiceExt};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{borrow::Cow, future::Future};
+use std::{borrow::Cow, future::Future, sync::LazyLock};
+
+#[cfg(test)]
+mod protocol_tests;
 
 struct McpServer<F>(F);
+
+static SUPPORTED_REVISIONS: LazyLock<Vec<model::ProtocolVersion>> = LazyLock::new(|| {
+    // The local TypeScript host also echoes this draft legacy revision.
+    use model::ProtocolVersion as Version;
+    vec![
+        serde_json::from_value(json!("2024-10-07")).expect("protocol revision"),
+        Version::V_2024_11_05,
+        Version::V_2025_03_26,
+        Version::V_2025_06_18,
+        Version::V_2025_11_25,
+        Version::V_2026_07_28,
+    ]
+});
+
+const SKILL_MIME: &str = "text/markdown";
+
+fn server_info() -> Implementation {
+    Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+}
+
+fn server_metadata() -> model::MetaObject {
+    let mut meta = model::MetaObject::new();
+    meta.insert(
+        "io.modelcontextprotocol/serverInfo".into(),
+        json!(server_info()),
+    );
+    meta
+}
+
+fn require_modern<M: model::ConstString>(
+    context: &RequestContext<RoleServer>,
+) -> Result<(), ErrorData> {
+    if context.peer.peer_info().is_none()
+        && context.protocol_version() == Some(model::ProtocolVersion::V_2026_07_28)
+    {
+        Ok(())
+    } else {
+        Err(ErrorData::method_not_found::<M>())
+    }
+}
+
+fn skill_entry() -> model::Skill {
+    serde_json::from_value(mcp_skill().entry.clone()).expect("generated skill catalog entry")
+}
+
+fn skill_file(uri: String, name: String) -> model::Resource {
+    model::Resource::new(uri, name)
+        .with_mime_type(SKILL_MIME)
+        .with_size(mcp_skill().markdown.len() as u64)
+}
 
 impl<F, Output> ServerHandler for McpServer<F>
 where
@@ -25,9 +78,137 @@ where
     Output: Future<Output = Result<PackageOutput, Failure>> + Send + 'static,
 {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
-            Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tool_list_changed()
+                .enable_resources()
+                .enable_resources_list_changed()
+                .enable_skills_with_directory_read()
+                .build(),
         )
+        .with_server_info(server_info())
+    }
+
+    fn supported_protocol_versions(&self) -> Cow<'static, [model::ProtocolVersion]> {
+        Cow::Borrowed(&SUPPORTED_REVISIONS)
+    }
+
+    async fn initialize(
+        &self,
+        request: model::InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<model::InitializeResult, ErrorData> {
+        let mut result = self.negotiate_initialize(&request)?;
+        context.peer.set_peer_info(request);
+        result.capabilities.resources = None;
+        result.capabilities.extensions = None;
+        Ok(result)
+    }
+
+    async fn discover(
+        &self,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<model::DiscoverResult, ErrorData> {
+        Ok(model::DiscoverResult::from_server_info(
+            vec![model::ProtocolVersion::V_2026_07_28],
+            self.get_info(),
+        ))
+    }
+
+    async fn list_skills(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<model::ListSkillsResult, ErrorData> {
+        require_modern::<model::ListSkillsRequestMethod>(&context)?;
+        if request.is_some_and(|request| request.cursor.is_some()) {
+            return Err(ErrorData::invalid_params("Invalid cursor", None));
+        }
+        let mut result = model::ListSkillsResult::with_all_items(vec![skill_entry()]);
+        result.meta = Some(server_metadata());
+        Ok(result)
+    }
+
+    async fn get_skill(
+        &self,
+        request: model::GetSkillRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<model::GetSkillResult, ErrorData> {
+        require_modern::<model::GetSkillRequestMethod>(&context)?;
+        let entry = skill_entry();
+        if request.uri != entry.uri {
+            return Err(ErrorData::invalid_params(
+                format!("No skill is served at {}", request.uri),
+                None,
+            ));
+        }
+        Ok(model::GetSkillResult::new(entry).with_meta(server_metadata()))
+    }
+
+    async fn read_resource(
+        &self,
+        request: model::ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<model::ReadResourceResponse, ErrorData> {
+        require_modern::<model::ReadResourceRequestMethod>(&context)?;
+        if request.uri != skill_entry().uri {
+            return Err(ErrorData::resource_not_found("Resource not found", None));
+        }
+        let contents = model::ResourceContents::text(&mcp_skill().markdown, request.uri)
+            .with_mime_type(SKILL_MIME);
+        let mut result = model::ReadResourceResult::new(vec![contents]);
+        result.meta = Some(server_metadata());
+        Ok(result.into())
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<model::ListResourcesResult, ErrorData> {
+        require_modern::<model::ListResourcesRequestMethod>(&context)?;
+        let entry = skill_entry();
+        let resource = skill_file(entry.uri, entry.frontmatter.name)
+            .with_description(entry.frontmatter.description);
+        let mut result = model::ListResourcesResult::with_all_items(vec![resource]);
+        result.meta = Some(server_metadata());
+        Ok(result)
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<model::ListResourceTemplatesResult, ErrorData> {
+        require_modern::<model::ListResourceTemplatesRequestMethod>(&context)?;
+        let template = model::ResourceTemplate::new("skill://{+path}", model::SKILLS_EXTENSION_ID);
+        let mut result = model::ListResourceTemplatesResult::with_all_items(vec![template]);
+        result.meta = Some(server_metadata());
+        Ok(result)
+    }
+
+    async fn read_resource_directory(
+        &self,
+        request: model::ReadResourceDirectoryRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<model::ReadResourceDirectoryResult, ErrorData> {
+        require_modern::<model::ReadResourceDirectoryRequestMethod>(&context)?;
+        let entry = skill_entry();
+        let (directory, filename) = entry.uri.rsplit_once('/').expect("generated skill URI");
+        if request.uri != directory {
+            return Err(ErrorData::invalid_params(
+                format!("{} is not a directory resource", request.uri),
+                None,
+            ));
+        }
+        if request.cursor.is_some() {
+            return Err(ErrorData::invalid_params("Invalid cursor", None));
+        }
+        let resource = skill_file(entry.uri.clone(), filename.into());
+        let mut result = model::ReadResourceDirectoryResult::with_all_items(vec![resource]);
+        result.meta = Some(server_metadata());
+        Ok(result)
     }
 
     async fn list_tools(

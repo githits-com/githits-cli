@@ -2,6 +2,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import {
+  memorySkillFiles,
+  SkillsExtension,
+} from "@modelcontextprotocol/server/ext/skills";
+import {
   createDescriptorServices,
   createMcpServer,
   STABLE_MCP_TOOL_FACTORIES,
@@ -79,9 +83,21 @@ async function generate(check: boolean): Promise<void> {
     throw new Error("The public githits-mcp skill must have YAML frontmatter");
   }
   const frontmatter = skill.slice(0, frontmatterEnd + separator.length);
+  const markdown = `${frontmatter + contract.quickStart}\n`;
+  const catalog = await SkillsExtension.load(
+    memorySkillFiles({ "githits-mcp/SKILL.md": markdown }),
+    { strict: true },
+  );
+  const [entry] = catalog.entries;
+  if (!entry || catalog.entries.length !== 1) {
+    throw new Error("The shared MCP contract requires one githits-mcp skill");
+  }
   const outputs = [
-    [CONTRACT, `${JSON.stringify(contract, null, 2)}\n`],
-    [SKILL, `${frontmatter + contract.quickStart}\n`],
+    [
+      CONTRACT,
+      `${JSON.stringify({ ...contract, skill: { entry, markdown } }, null, 2)}\n`,
+    ],
+    [SKILL, markdown],
   ] as const;
   const stale: string[] = [];
   for (const [path, content] of outputs) {
