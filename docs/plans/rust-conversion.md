@@ -309,11 +309,21 @@ and field contract](https://github.com/githits-com/githits-cli/pull/618),
 [shared tool logic](https://github.com/githits-com/githits-cli/pull/619), and
 [native hosts, comparison and measurement](https://github.com/githits-com/githits-cli/pull/620).
 
-Port `code diff` through the public API with package and repository ranges,
-name, stat and patch views, and typed side-aware recovery. The npm vulnerability
-port waits for a public projection that distinguishes regular findings from
-potentially applicable bundled matches. The [live advisory comparison](https://github.com/githits-com/githits-cli/pull/618#bundled-advisories-after-607)
-records the difference.
+Rust `code diff` compares package and repository ranges with name, stat and
+patch views and typed side-aware recovery. See the [public client and field
+contract](https://github.com/githits-com/githits-cli/pull/621), [shared tool
+logic](https://github.com/githits-com/githits-cli/pull/622), and [native CLI and
+MCP](https://github.com/githits-com/githits-cli/pull/623).
+
+Port `pkg vulns` using the regular-only advisory page and explicit bundled
+group selector. The summary distinguishes affected counts for regular package
+evidence from findings that include bundled code. Each bundled group stays
+unrated. Order regular advisories and join bundled advisory metadata by the
+IDs in each group. Use the same resolved version and filters across advisory
+pages. The bundled selectors are available in development ahead of production
+deployment. The public API parity plan tracks remaining registry admission,
+assessment and publication provenance, per-artifact evidence, source details,
+and the transitive and related advisory reports.
 Later tool ordering and research progress stay at outcome level until
 reorientation.
 

@@ -1,0 +1,215 @@
+use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
+use crate::format::date;
+use serde_json::{Value, json};
+use std::cmp::Reverse;
+use std::collections::HashSet;
+
+impl VulnerabilityOutcome {
+    /// Project the directly backed evidence into the shared CLI and MCP report.
+    pub fn json(&self) -> Value {
+        let package = &self.package;
+        let counts = &self.summary;
+        let status = counts.assessment_status.to_ascii_uppercase();
+        let reasons: Vec<_> = counts
+            .assessment_reasons
+            .iter()
+            .map(|reason| reason.to_ascii_uppercase())
+            .collect();
+        let mut summary = json!({
+            "total":counts.affected_vulnerability_count,
+            "affectedVulnerabilityCount":counts.affected_vulnerability_count,
+            "nonAffectingVulnerabilityCount":counts.non_affecting_vulnerability_count,
+            "allVulnerabilityCount":counts.all_vulnerability_count,
+            "unknownVulnerabilityCount":counts.unknown_vulnerability_count,
+            "assessmentStatus":status,
+            "assessmentReasons":reasons,
+        });
+        if let Some(affected) = counts.current_version_affected {
+            summary["affected"] = json!(affected);
+        }
+        if !self.bundled.is_empty() {
+            summary["regularAffectedVulnerabilityCount"] =
+                json!(counts.regular_affected_vulnerability_count);
+        }
+        let mut severity_counts = [0; 6];
+        for row in &self.advisories {
+            let bucket = if row.is_malicious == Some(true) {
+                0
+            } else {
+                5 - severity_rank(row.severity_score)
+            };
+            severity_counts[bucket] += 1;
+        }
+        if !self.advisories.is_empty() {
+            summary["bySeverity"] = Value::Object(
+                ["malware", "critical", "high", "medium", "low", "unrated"]
+                    .into_iter()
+                    .zip(severity_counts)
+                    .filter(|(_, count)| *count != 0)
+                    .map(|(key, count)| (key.into(), json!(count)))
+                    .collect(),
+            );
+        }
+
+        let mut result = json!({"registry":package.registry,"name":package.name,"version":package.version,"summary":summary});
+        if let Some(requested) = &self.query.target.version
+            && package.version.as_ref() != Some(requested)
+        {
+            result["requestedVersion"] = json!(requested);
+        }
+        let filter = omit_nulls(json!({
+            "minSeverity":self.query.min_severity,
+            "includeWithdrawn":self.query.include_withdrawn.filter(|value| *value),
+            "advisoryScope":self.query.scope.filter(|scope| *scope != VulnerabilityScope::Affected),
+        }));
+        if !filter.as_object().unwrap().is_empty() {
+            result["filter"] = filter;
+        }
+        if !self.advisories.is_empty() {
+            result["advisories"] = Value::Array(self.advisories.iter().map(advisory).collect());
+        }
+        if !self.bundled.is_empty() {
+            result["bundledAdvisoryGroups"] = Value::Array(self.bundled.iter().map(|group| {
+                let grouped_advisories = group.advisory_ids.iter().map(|id| {
+                    let Some(row) = self.bundled_advisories.get(id) else { return json!({"id":id}); };
+                    let (published, modified, withdrawn) = advisory_dates(row);
+                    omit_nulls(json!({
+                        "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
+                        "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
+                    }))
+                }).collect();
+                json!({
+                    "component":group.component,"componentVersion":group.component_version,
+                    "platform":group.platform,"artifactPath":group.artifact_path,
+                    "memberPaths":group.member_paths,"advisoryCount":group.advisory_count,
+                    "advisories":Value::Array(grouped_advisories),
+                })
+            }).collect());
+        }
+        if !self.upgrade_paths.is_empty() {
+            let mut seen = HashSet::new();
+            let mut paths: Vec<_> = self
+                .upgrade_paths
+                .iter()
+                .filter(|path| seen.insert(path.as_str()))
+                .collect();
+            paths.sort_by_cached_key(|path| version_key(path));
+            result["upgradePaths"] = json!(paths);
+        }
+        result
+    }
+}
+
+fn advisory(row: &VulnerabilityAdvisory) -> Value {
+    let (published, modified, withdrawn) = advisory_dates(row);
+    let status = row.assessment_status.to_ascii_uppercase();
+    let assumed = if row.affects_inspected_version {
+        "AFFECTED"
+    } else {
+        "NON_AFFECTING"
+    };
+    let mut result = omit_nulls(json!({
+        "id":row.osv_id,
+        "aliases":some_items(&row.aliases),
+        "summary":advisory_summary(row),
+        "severity":row.severity_score.filter(|score| *score > 0.0),
+        "severityLabel":severity_band(row.severity_score),
+        "assessmentStatus":(status != assumed).then_some(status),
+        "assessmentReasons":(!row.assessment_reasons.is_empty()).then(|| row.assessment_reasons.iter().map(|reason| reason.to_ascii_uppercase()).collect::<Vec<_>>()),
+        "affectsInspectedVersion":row.affects_inspected_version,
+        "matchedAffectedVersionRanges":some_items(&row.matched_affected_version_ranges),
+        "duplicateIds":some_items(&row.duplicate_ids),
+        "fixedIn":some_items(&row.fixed_in_versions),
+        "publishedAt":published,
+        "modifiedAt":modified,
+        "withdrawnAt":withdrawn,
+        "isMalicious":row.is_malicious.filter(|value| *value),
+    }));
+    if let Some(display) = &row.affected_version_display {
+        if !display.ranges.is_empty() {
+            result["affectedRanges"] = json!(display.ranges);
+        }
+        result["affectedVersionRangesCount"] = json!(display.total_count);
+        if display.truncated {
+            result["affectedVersionRangesTruncated"] = json!(true);
+        }
+    }
+    result
+}
+
+fn omit_nulls(mut value: Value) -> Value {
+    value
+        .as_object_mut()
+        .unwrap()
+        .retain(|_, value| !value.is_null());
+    value
+}
+
+fn some_items(items: &[String]) -> Option<&[String]> {
+    (!items.is_empty()).then_some(items)
+}
+
+fn advisory_summary(row: &VulnerabilityAdvisory) -> Option<&str> {
+    row.summary.as_deref().filter(|text| {
+        !text.is_empty() && !text.trim().eq_ignore_ascii_case("no summary available")
+    })
+}
+
+fn advisory_dates(row: &VulnerabilityAdvisory) -> (Option<String>, Option<String>, Option<String>) {
+    let published = date(row.published_at.as_deref());
+    let modified =
+        date(row.modified_at.as_deref()).filter(|modified| published.as_ref() != Some(modified));
+    let withdrawn = date(row.withdrawn_at.as_deref());
+    (published, modified, withdrawn)
+}
+
+fn severity_rank(score: Option<f64>) -> usize {
+    match score {
+        Some(score) if score >= 9.0 => 4,
+        Some(score) if score >= 7.0 => 3,
+        Some(score) if score >= 4.0 => 2,
+        Some(score) if score > 0.0 => 1,
+        _ => 0,
+    }
+}
+
+fn severity_band(score: Option<f64>) -> Option<&'static str> {
+    [
+        None,
+        Some("low"),
+        Some("medium"),
+        Some("high"),
+        Some("critical"),
+    ][severity_rank(score)]
+}
+
+pub(super) fn sort_advisories(rows: &mut [VulnerabilityAdvisory]) {
+    rows.sort_by_cached_key(|row| {
+        (
+            date(row.withdrawn_at.as_deref()).is_some(),
+            Reverse(row.is_malicious == Some(true)),
+            Reverse(severity_rank(row.severity_score)),
+            Reverse(date(row.published_at.as_deref())),
+            row.osv_id.clone(),
+        )
+    });
+}
+
+fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {
+    let (base, pre) = version
+        .split_once('-')
+        .map_or((version, None), |(base, pre)| (base, Some(pre)));
+    let base = base.strip_prefix(['v', 'V']).unwrap_or(base);
+    let mut segments: Vec<_> = base
+        .split('.')
+        .map(|segment| {
+            let segment = segment.trim_start();
+            let length = segment.bytes().take_while(u8::is_ascii_digit).count();
+            segment[..length].parse().unwrap_or(0)
+        })
+        .collect();
+    while segments.last() == Some(&0) {
+        segments.pop();
+    }
+    (segments, pre.is_none(), pre.map(str::to_owned))
+}

@@ -1,0 +1,283 @@
+mod project;
+
+use crate::{ApiError, Format, Target, ToolError};
+use githits_api::{
+    VulnerabilityAdvisories, VulnerabilityAdvisory, VulnerabilityApi, VulnerabilityBundledGroup,
+    VulnerabilityFilters, VulnerabilityGroup, VulnerabilityPackage, VulnerabilityReport,
+    VulnerabilityRequest, VulnerabilityScope, VulnerabilitySeverity, VulnerabilitySummary,
+};
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+
+use VulnerabilityGroup::{Advisories, Bundled, Summary, UpgradePaths};
+use VulnerabilityScope::{Affected, All, NonAffecting, Unknown};
+use VulnerabilitySeverity::{Critical, High, Low, Medium};
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityInput {
+    pub target: String,
+    pub min_severity: Option<String>,
+    pub advisory_scope: Option<String>,
+    pub include_withdrawn: Option<bool>,
+    pub include_transitive: Option<bool>,
+    pub details: Option<bool>,
+    pub verbose: Option<bool>,
+    #[serde(default)]
+    pub format: Format,
+}
+
+pub struct VulnerabilityQuery {
+    target: Target,
+    scope: Option<VulnerabilityScope>,
+    min_severity: Option<VulnerabilitySeverity>,
+    include_withdrawn: Option<bool>,
+    include_bundled_details: bool,
+}
+
+pub struct VulnerabilityOutcome {
+    query: VulnerabilityQuery,
+    package: VulnerabilityPackage,
+    summary: VulnerabilitySummary,
+    advisories: Vec<VulnerabilityAdvisory>,
+    bundled: Vec<VulnerabilityBundledGroup>,
+    bundled_advisories: HashMap<String, VulnerabilityAdvisory>,
+    upgrade_paths: Vec<String>,
+}
+
+impl VulnerabilityInput {
+    pub fn prepare(self) -> Result<VulnerabilityQuery, ToolError> {
+        let target = Target::parse_report(&self.target)?;
+        if matches!(target.registry, "pub" | "vcpkg" | "zig") {
+            return Err(ToolError::argument(format!(
+                "The public vulnerability API does not support the {} registry.",
+                target.registry
+            )));
+        }
+        let min_severity = self
+            .min_severity
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+                "low" => Ok(Low),
+                "medium" => Ok(Medium),
+                "high" => Ok(High),
+                "critical" => Ok(Critical),
+                _ => Err(ToolError::argument(format!(
+                    "Unsupported severity '{raw}'. Expected one of: low, medium, high, critical."
+                ))),
+            })
+            .transpose()?;
+        let scope = self.advisory_scope.as_deref().filter(|value| !value.trim().is_empty())
+            .map(|raw| match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+                "affected" => Ok(Affected),
+                "non_affecting" => Ok(NonAffecting),
+                "unknown" => Ok(Unknown),
+                "all" => Ok(All),
+                _ => Err(ToolError::argument(format!("Unsupported advisory scope '{raw}'. Expected one of: affected, non_affecting, unknown, all."))),
+            }).transpose()?;
+        if self.include_transitive == Some(true) {
+            return Err(ToolError::argument(
+                "The public vulnerability API does not provide a transitive dependency assessment.",
+            ));
+        }
+        if self.details == Some(true) {
+            return Err(ToolError::argument(
+                "Full advisory source details are unavailable in the native vulnerability report.",
+            ));
+        }
+        Ok(VulnerabilityQuery {
+            target,
+            scope,
+            min_severity,
+            include_withdrawn: self.include_withdrawn,
+            include_bundled_details: self.format == Format::Json || self.verbose == Some(true),
+        })
+    }
+}
+
+impl VulnerabilityQuery {
+    pub async fn run(self, api: &impl VulnerabilityApi) -> Result<VulnerabilityOutcome, ToolError> {
+        let mut fields = vec![Summary, Advisories, UpgradePaths];
+        if self.target.registry == "npm" {
+            fields.push(Bundled);
+        }
+        let mut request = VulnerabilityRequest {
+            registry: self.target.registry,
+            name: &self.target.name,
+            version: self.target.version.as_deref(),
+            fields: &fields,
+            scope: self.scope,
+            min_severity: self.min_severity,
+            include_withdrawn: self.include_withdrawn,
+            include_bundled_only_findings: Some(false),
+            limit: None,
+            after: None,
+        };
+        let VulnerabilityReport {
+            package,
+            filters,
+            mut vulnerabilities,
+        } = self.fetch(api, &request).await?;
+        let summary = vulnerabilities.summary.take().ok_or_else(malformed)?;
+        let bundled = match vulnerabilities.bundled {
+            Some(bundled) => bundled.groups,
+            None if summary.bundled_group_count == 0 && self.target.registry != "npm" => Vec::new(),
+            None => return Err(malformed()),
+        };
+        let bundled_ids: HashSet<_> = bundled
+            .iter()
+            .flat_map(|group| group.advisory_ids.iter().map(String::as_str))
+            .collect();
+        if bundled.len() as u64 != summary.bundled_group_count
+            || bundled_ids.len() as u64 != summary.bundled_advisory_count
+            || bundled
+                .iter()
+                .any(|group| group.advisory_ids.len() as u64 != group.advisory_count)
+        {
+            return Err(malformed());
+        }
+        // A cursor belongs to the resolved release and to the exact row filters.
+        request.version = package.version.as_deref();
+        request.fields = &[Advisories];
+        let mut advisories = self
+            .collect_pages(
+                api,
+                &package,
+                &request,
+                vulnerabilities.advisories.ok_or_else(malformed)?,
+                None,
+            )
+            .await?;
+        project::sort_advisories(&mut advisories);
+
+        let bundled_advisories = if self.include_bundled_details
+            && matches!(filters.advisory_scope, Affected | All)
+            && !bundled.is_empty()
+        {
+            request.scope = Some(Affected);
+            request.include_bundled_only_findings = Some(true);
+            let first = self.fetch(api, &request).await?;
+            if first.package != package {
+                return Err(malformed());
+            }
+            self.collect_pages(
+                api,
+                &package,
+                &request,
+                first.vulnerabilities.advisories.ok_or_else(malformed)?,
+                Some(bundled_ids),
+            )
+            .await?
+            .into_iter()
+            .map(|row| (row.osv_id.clone(), row))
+            .collect()
+        } else {
+            HashMap::new()
+        };
+        Ok(VulnerabilityOutcome {
+            query: self,
+            package,
+            summary,
+            advisories,
+            bundled,
+            bundled_advisories,
+            upgrade_paths: vulnerabilities.upgrade_paths.unwrap_or_default(),
+        })
+    }
+
+    async fn fetch(
+        &self,
+        api: &impl VulnerabilityApi,
+        request: &VulnerabilityRequest<'_>,
+    ) -> Result<VulnerabilityReport, ToolError> {
+        let report = api
+            .package_vulnerabilities(VulnerabilityRequest { ..*request })
+            .await
+            .map_err(|error| ToolError::from_package_report(error, &self.target))?;
+        let expected = VulnerabilityFilters {
+            advisory_scope: request.scope.unwrap_or(Affected),
+            min_severity: request.min_severity,
+            include_withdrawn: request.include_withdrawn.unwrap_or(false),
+            include_bundled_only_findings: request.include_bundled_only_findings,
+        };
+        if report.filters != expected {
+            return Err(malformed());
+        }
+        Ok(report)
+    }
+
+    async fn collect_pages(
+        &self,
+        api: &impl VulnerabilityApi,
+        package: &VulnerabilityPackage,
+        request: &VulnerabilityRequest<'_>,
+        mut page: VulnerabilityAdvisories,
+        mut wanted: Option<HashSet<&str>>,
+    ) -> Result<Vec<VulnerabilityAdvisory>, ToolError> {
+        let total = page.page_info.total_count;
+        let mut cursors = HashSet::new();
+        let mut seen = HashSet::new();
+        let mut rows = Vec::new();
+        loop {
+            if page.page_info.total_count != total
+                || (page.page_info.has_next_page && page.entries.is_empty())
+            {
+                return Err(malformed());
+            }
+            for row in page.entries {
+                if !seen.insert(row.osv_id.clone()) {
+                    return Err(malformed());
+                }
+                if wanted
+                    .as_mut()
+                    .is_none_or(|ids| ids.remove(row.osv_id.as_str()))
+                {
+                    rows.push(row);
+                }
+            }
+            let count = seen.len() as u64;
+            if count > total || (count == total && page.page_info.has_next_page) {
+                return Err(malformed());
+            }
+            if wanted.as_ref().is_some_and(HashSet::is_empty) {
+                return Ok(rows);
+            }
+            if !page.page_info.has_next_page {
+                return if count == total && wanted.is_none() {
+                    Ok(rows)
+                } else {
+                    Err(malformed())
+                };
+            }
+            let after = page
+                .page_info
+                .end_cursor
+                .filter(|cursor| !cursor.trim().is_empty())
+                .ok_or_else(malformed)?;
+            if !cursors.insert(after.clone()) || package.version.is_none() {
+                return Err(malformed());
+            }
+            let next = self
+                .fetch(
+                    api,
+                    &VulnerabilityRequest {
+                        after: Some(&after),
+                        ..*request
+                    },
+                )
+                .await?;
+            if &next.package != package {
+                return Err(malformed());
+            }
+            page = next.vulnerabilities.advisories.ok_or_else(malformed)?;
+        }
+    }
+}
+
+fn malformed() -> ToolError {
+    ToolError::new(
+        "PROTOCOL_ERROR",
+        ApiError::MalformedResponse.to_string(),
+        false,
+    )
+}
