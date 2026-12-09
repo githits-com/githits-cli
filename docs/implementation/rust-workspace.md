@@ -195,10 +195,11 @@ suffix in the path. Pass documentation URLs and page IDs as targets. For
 package and compact repository reads, an explicit symbol selector becomes a
 target fragment on the public request, with literal percent and hash characters
 encoded for the fragment parser. Full GitHub repository URLs are sent
-without their scheme to select code rather than hosted documentation. Full
-URLs for other repository providers need the compact form for an explicit
-symbol lookup. Read presents the returned candidates and uses the original
-target and selector in recovery guidance. The public API returns
+without their scheme to select code rather than hosted documentation. For
+other repository providers, use their compact form for a symbol lookup where
+available. Use an exact file path and line range otherwise. Read presents the
+returned candidates and uses the original target and selector in recovery
+guidance. The public API returns
 commit dates for resolved and served identities when known. The native tool
 passes those dates through in JSON and shows them in source provenance.
 Separate documentation heading selectors, symbol suggestions and explanatory
