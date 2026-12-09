@@ -2838,6 +2838,45 @@ async function runDependencyCliSubset(options: CliSmokeOptions): Promise<void> {
         compareDependencyJson(observed, await execute(options.compare)),
       );
     }
+    const details = asComparisonRecord(observed.details);
+    const suggestions = details?.availablePackageVersions;
+    if (Array.isArray(suggestions) && suggestions.length > 0) {
+      const version = suggestions[0];
+      assert(
+        typeof version === "string" && typeof details?.package === "string",
+        `${context}: invalid typed version suggestion`,
+      );
+      const retryTarget = `${details.package}@${version}`;
+      const retryArgs = ["pkg", "deps", retryTarget, "--depth", "2", "--json"];
+      const expectedAction =
+        surface === "CLI"
+          ? `Try: githits ${retryArgs.join(" ")}`
+          : `Retry pkg_deps with target=${JSON.stringify(retryTarget)}.`;
+      assert(
+        details.action === expectedAction,
+        `${context}: wrong replay action`,
+      );
+      const retried =
+        surface === "CLI"
+          ? assertJsonOutput(
+              await runCliWithEnv(retryArgs, env, target),
+              context,
+            )
+          : JSON.parse(
+              await runMcpOutput(
+                "pkg_deps",
+                { target: retryTarget, format: "json", max_depth: 2 },
+                env,
+                target,
+              ),
+            );
+      assertRecord(retried, context);
+      assert(
+        retried.version === version,
+        `${context}: replay resolved the wrong release`,
+      );
+      console.log(`Replayed dependency version recovery ${surface}`);
+    }
   }
   console.log("CLI dependency live smoke passed");
 }
