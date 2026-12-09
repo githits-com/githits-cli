@@ -3,9 +3,11 @@
 
 mod grep;
 mod package;
+mod read;
 
 pub use grep::*;
 pub use package::*;
+pub use read::*;
 pub use reqwest::Url;
 
 use reqwest::{RequestBuilder, StatusCode, header};
