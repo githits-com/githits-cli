@@ -7,6 +7,15 @@ pub(crate) struct RepositoryTarget {
     pub git_ref: Option<String>,
 }
 
+impl RepositoryTarget {
+    /// Mutable Launchpad defaults identify a request, rather than a repository.
+    pub(crate) fn has_canonical_identity(&self) -> bool {
+        self.url
+            .strip_prefix("https://git.launchpad.net/")
+            .is_none_or(|path| valid_launchpad_path(&path.split('/').collect::<Vec<_>>(), false))
+    }
+}
+
 pub(crate) enum RepositoryTargetError {
     Invalid(ToolError),
     LegacyRef(ToolError),

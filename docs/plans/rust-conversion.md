@@ -343,10 +343,17 @@ Rust `pkg upgrade-review` and `pkg_upgrade_review` use one public aggregate
 request for single and batch reviews. The CLI and MCP share the available
 security, compatibility and dependency evidence and preserve per-review
 unknowns. See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/632)
-and the [native upgrade review contract](../implementation/rust-workspace.md#embedding).
+and [native hosts and comparisons](https://github.com/githits-com/githits-cli/pull/633).
 Latest version, per-advisory publications and assessment, statement evidence,
 ranking, migration guides and Pub admission remain public API gaps. Standalone
 changelog statements differ from upgrade review's range analysis.
+
+The next slice ports `resolve` and `resolve_target` through the public target
+resolution route. The client preserves canonical identities, ranked and related
+targets, ambiguity and malicious-content decisions. The CLI and MCP share
+validation and rendering, and offer direct continuation only for replayable
+targets that meet the TypeScript confidence and safety rules. Distinct producer
+replay locators and Pub filter admission remain public API gaps.
 
 Later tool ordering and research progress stay at outcome level until
 reorientation.

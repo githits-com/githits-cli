@@ -11,6 +11,7 @@ mod list;
 mod pkg_info;
 mod read;
 mod repository_target;
+mod resolve_target;
 mod search;
 mod upgrade_review;
 mod vulnerabilities;
@@ -59,6 +60,16 @@ pub use pkg_info::{Format, MAX_PKG_INFO_TARGETS, PackageResult, PkgInfoInput, Ta
 pub use read::{
     DEFAULT_READ_WAIT_MS, MAX_READ_LINE, ReadInput, ReadQuery, ReadSyntax, ReadTextOptions,
     is_exact_file,
+};
+
+pub use githits_api::{
+    ResolveTargetApi, ResolveTargetCandidate, ResolveTargetMaliciousAdvisory,
+    ResolveTargetMaliciousEvidence, ResolveTargetMatch, ResolveTargetPreference,
+    ResolveTargetRequest, ResolveTargetResponse,
+};
+pub use resolve_target::{
+    MAX_RESOLVE_TARGET_LIMIT, ResolveTargetInput, ResolveTargetOutcome, ResolveTargetQuery,
+    ResolveTargetSyntax,
 };
 
 pub use githits_api::{
