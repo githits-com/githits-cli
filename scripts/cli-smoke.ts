@@ -2248,10 +2248,11 @@ export function compareActiveSearchStatusText(
     .slice(1)
     .map((line) => line.trim())
     .join(" ");
+  const alternatives = indexedAlternatives(target);
   if (
-    readiness !== "indexing" &&
-    readiness !== "pending" &&
-    !knownIndexedAlternatives(readiness, target)
+    alternatives
+      ? readiness !== alternatives
+      : !["indexing", "pending"].includes(readiness)
   )
     return diff;
 
@@ -2274,11 +2275,9 @@ export function compareActiveSearchStatusText(
   };
 }
 
-function knownIndexedAlternatives(
-  readiness: string,
+function indexedAlternatives(
   target: Record<string, unknown>,
-): boolean {
-  if (!readiness.startsWith("indexed: ")) return false;
+): string | undefined {
   const groups = [
     ["versions", target.availableVersions],
     ["refs", target.availableRefs],
@@ -2303,7 +2302,7 @@ function knownIndexedAlternatives(
       alternatives.length > 3 ? ` (+${alternatives.length - 3} more)` : "";
     return [`${label} ${alternatives.slice(0, 3).join(", ")}${extra}`];
   });
-  return labels.length > 0 && readiness === `indexed: ${labels.join(", ")}`;
+  return labels.length > 0 ? `indexed: ${labels.join(", ")}` : undefined;
 }
 
 async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {

@@ -1316,6 +1316,7 @@ it("reports missing preparation estimates without losing poll action or target c
     ["open-search", "other-search"],
     ["npm:example@1", "npm:unrelated@999"],
     ["indexed: versions 2", "unavailable: code"],
+    ["indexed: versions 2", "pending"],
     ["versions 2", "versions 123"],
   ] as const) {
     expect(
