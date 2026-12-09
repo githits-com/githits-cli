@@ -191,6 +191,11 @@ nonambiguous exact or high best match with an allowed malicious-content decision
 and a target accepted by native search. Distinct replay locators and Pub filter
 admission remain public API gaps.
 
+The native CLI command is `resolve` and the stdio tool is `resolve_target`.
+They share candidate grouping, evidence and safety gates. The formatter uses
+the host's next-tool syntax, including docs mode for a selected site. The CLI
+returns status 1 when no best identity is found, with the result on stdout.
+
 The `CodeDiffApi` boundary sends one `POST /v1/code/diff` with a 120-second
 deadline. Set a package registry and name with both versions, or a repository
 URL with both Git refs. Select `files` for inventory, `files.stats` for line

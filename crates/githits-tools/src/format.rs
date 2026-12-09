@@ -2,7 +2,7 @@ pub(crate) mod source;
 mod text;
 
 pub use text::{TextOptions, format_text};
-pub(crate) use text::{sanitize, wrap};
+pub(crate) use text::{compact_number, sanitize, wrap};
 
 use crate::{Format, PackageResult, ToolError};
 use githits_api::{Changelog, LifecycleFinding, LifecycleWarning, Url};

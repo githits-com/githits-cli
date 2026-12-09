@@ -1,3 +1,5 @@
+mod text;
+
 use crate::{
     Format, Target, ToolError,
     pkg_info::{REGISTRIES, parse_registry},
@@ -11,6 +13,8 @@ use githits_api::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
+
+pub use text::ResolveTargetTextOptions;
 
 const DEFAULT_LIMIT: u8 = 8;
 pub const MAX_RESOLVE_TARGET_LIMIT: u8 = 20;
@@ -190,11 +194,10 @@ impl ResolveTargetOutcome {
             return None;
         }
         let target = self.best_candidate()?;
-        let confident = target
-            .r#match
-            .as_ref()
-            .is_some_and(|evidence| matches!(evidence.confidence.as_str(), "exact" | "high"));
-        if confident && status_actionable(target) && parse_search_target(&target.target).is_ok() {
+        if confident(target)
+            && status_actionable(target)
+            && parse_search_target(&target.target).is_ok()
+        {
             return Some(target);
         }
         None
@@ -218,6 +221,13 @@ impl ResolveTargetOutcome {
         omit_null_fields(&mut result);
         result
     }
+}
+
+fn confident(candidate: &ResolveTargetCandidate) -> bool {
+    candidate
+        .r#match
+        .as_ref()
+        .is_some_and(|evidence| matches!(evidence.confidence.as_str(), "exact" | "high"))
 }
 
 fn status_actionable(candidate: &ResolveTargetCandidate) -> bool {

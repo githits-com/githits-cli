@@ -415,7 +415,7 @@ fn format_lifecycle(lifecycle: &Lifecycle, verbose: bool, version: &str, width: 
     lines.join("\n")
 }
 
-fn compact_number(count: u64) -> String {
+pub(crate) fn compact_number(count: u64) -> String {
     for (unit, suffix) in [(1_000_000_000, "B"), (1_000_000, "M"), (1_000, "k")] {
         if count >= unit {
             let scaled = count / unit;

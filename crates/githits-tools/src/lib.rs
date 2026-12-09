@@ -69,7 +69,7 @@ pub use githits_api::{
 };
 pub use resolve_target::{
     MAX_RESOLVE_TARGET_LIMIT, ResolveTargetInput, ResolveTargetOutcome, ResolveTargetQuery,
-    ResolveTargetSyntax,
+    ResolveTargetSyntax, ResolveTargetTextOptions,
 };
 
 pub use githits_api::{

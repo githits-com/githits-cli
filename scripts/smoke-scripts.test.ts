@@ -26,6 +26,8 @@ import {
   comparePkgInfoText,
   compareReadJson,
   compareReadText,
+  compareResolveTargetJson,
+  compareResolveTargetText,
   compareSearchJson,
   compareSearchText,
   compareUpgradeReviewJson,
@@ -193,6 +195,67 @@ it("compares whole upgrade rows when only the reference can rank statements", ()
     compareUpgradeReviewText(
       native.replace("not deprecated", "deprecated"),
       expected,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
+});
+
+it("keeps resolver replay gaps and numeric transport precision explicit", () => {
+  expect(parseCliSmokeArgs(["--case", "resolve_target"]).caseName).toBe(
+    "resolve_target",
+  );
+  const replay = "https://go.googlesource.com/time";
+  const canonical = "googlesource:go.googlesource.com/time";
+  const expected = {
+    best: replay,
+    protectedMatches: [replay],
+    candidates: [
+      {
+        target: replay,
+        canonicalKey: canonical,
+        score: 0.9199999999999999,
+        repositoryUrl: replay,
+        stars: 9,
+      },
+    ],
+  };
+  const actual = {
+    best: canonical,
+    protectedMatches: [canonical],
+    candidates: [
+      { target: canonical, score: 0.92, repositoryUrl: replay, stars: 9 },
+    ],
+  };
+  const comparison = compareResolveTargetJson(actual, expected);
+  expect(comparison.locators.get(replay)).toBe(canonical);
+  expect(comparison.known).toHaveLength(4);
+  expect(comparison.unexpected).toEqual([]);
+  expect(compareResolveTargetJson(expected, expected).known).toEqual([]);
+  const edited = structuredClone(actual);
+  if (!edited.candidates[0]) throw new Error("missing resolver fixture");
+  edited.candidates[0].stars = 10;
+  edited.candidates[0].score = 0.91;
+  expect(compareResolveTargetJson(edited, expected).unexpected).toEqual([
+    "candidates.0.score",
+    "candidates.0.stars",
+  ]);
+  const referenceText = `Targets:\n  1. ${replay} [exact] · repository · repo ${replay}\n`;
+  const actualText = `Targets:\n  1. ${canonical} [exact] · repository · repo ${replay}\n`;
+  expect(
+    compareResolveTargetText(actualText, referenceText, comparison.locators)
+      .unexpected,
+  ).toEqual([]);
+  expect(
+    compareResolveTargetText(
+      actualText.trimEnd(),
+      referenceText,
+      comparison.locators,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
+  expect(
+    compareResolveTargetText(
+      actualText.replace(`repo ${replay}`, `repo ${canonical}`),
+      referenceText,
+      comparison.locators,
     ).unexpected,
   ).toEqual(["terminal text"]);
 });
