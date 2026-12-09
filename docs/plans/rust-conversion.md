@@ -212,7 +212,7 @@ the public API deploys them. Both are Phase 4 dependencies for closing its gaps.
 
 Cutover requires output that backs every Rust tool descriptor claim. Close the public API gaps or revise the shared descriptors before shipping.
 
-Phase 7 must decide where tool definitions are authored when cutover removes the TypeScript factories.
+During Phase 7, decide where tool definitions will be authored once the TypeScript factories are removed.
 
 ### Public API parity
 
