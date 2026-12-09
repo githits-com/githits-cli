@@ -106,17 +106,30 @@ fn typescript_cache_fields_keep_independent_freshness_and_notice_formats() {
 
 #[tokio::test]
 async fn registry_refresh_updates_the_shared_cache_and_keeps_stale_latest_on_failure() {
+    verify_registry_refresh(true).await;
+}
+
+#[tokio::test]
+async fn required_only_refresh_skips_latest_lookup_and_advisory_output() {
+    verify_registry_refresh(false).await;
+}
+
+async fn verify_registry_refresh(advisory: bool) {
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
 
     let fixture = TcpListener::bind("127.0.0.1:0").unwrap();
     let registry = Url::parse(&format!("http://{}", fixture.local_addr().unwrap())).unwrap();
+    let server_listener = fixture.try_clone().unwrap();
     let server = std::thread::spawn(move || {
         for (path, status, payload) in [
             ("/githits/0.2.0", "200 OK", r#"{"name":"githits"}"#),
             ("/-/package/githits/dist-tags", "503 Unavailable", "{}"),
-        ] {
-            let (mut socket, _) = fixture.accept().unwrap();
+        ]
+        .into_iter()
+        .take(if advisory { 2 } else { 1 })
+        {
+            let (mut socket, _) = server_listener.accept().unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
@@ -143,7 +156,7 @@ async fn registry_refresh_updates_the_shared_cache_and_keeps_stale_latest_on_fai
     }));
     cached.save(&path).unwrap();
     let (checked, _) = oneshot::channel();
-    let notice = refresh(cached, &path, &registry, "0.2.0", true, checked, || {
+    let notice = refresh(cached, &path, &registry, "0.2.0", advisory, checked, || {
         Client::builder()
             .no_proxy()
             .timeout(REQUEST_TIMEOUT)
@@ -153,10 +166,13 @@ async fn registry_refresh_updates_the_shared_cache_and_keeps_stale_latest_on_fai
     .await;
     assert_eq!(
         notice.as_deref(),
-        Some("Update available: githits 0.2.0 -> 0.3.0\nRun: npm i -g githits@latest")
+        advisory
+            .then_some("Update available: githits 0.2.0 -> 0.3.0\nRun: npm i -g githits@latest")
     );
     let written = Cache::load(&path);
     assert_eq!(written.latest_version.as_deref(), Some("0.3.0"));
     assert!(written.required_notice("0.2.0", NPM_UPDATE, true).is_none());
     server.join().unwrap();
+    fixture.set_nonblocking(true).unwrap();
+    assert!(matches!(fixture.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
 }

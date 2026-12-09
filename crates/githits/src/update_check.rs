@@ -88,12 +88,12 @@ impl Cache {
             .as_deref()
             .filter(|value| npm_version(value).is_some());
         if json {
-            let mut details = json!({
-                "currentVersion": current, "updateCommand": update_command, "reason": reason
-            });
+            let mut details = json!({"currentVersion": current});
             if let Some(latest) = latest {
                 details["latestKnownVersion"] = json!(latest);
             }
+            details["updateCommand"] = json!(update_command);
+            details["reason"] = json!(reason);
             return Some(
                 json!({
                     "error": format!("Update required: {reason}"),
