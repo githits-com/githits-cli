@@ -137,3 +137,75 @@ async fn provenance_and_pagination_use_only_available_evidence() {
     assert!(!mcp.contains("Read:"));
     assert!(!mcp.contains("public summary"));
 }
+
+#[tokio::test]
+async fn empty_fallback_reports_which_release_served_the_search() {
+    let mut source = row("code", "npm:example@2", "stale", 0);
+    source["fresh_target_label"] = json!("npm:example@2");
+    source["served_target_label"] = json!("npm:example@1");
+    let outcome = start(json!({
+        "completed":true,"selected_fields":["results","sources"],"query_warnings":[],
+        "result":{"query":"router","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},
+        "partial_results":false,"source_status":[source]}
+    }), "npm:example@2", "code").await;
+    assert!(
+        outcome
+            .text(SearchTextOptions::default())
+            .contains("- npm:example@2\n  using: 1 while 2 indexes; searched: code")
+    );
+}
+
+#[tokio::test]
+async fn terminal_search_suggests_only_available_package_versions_or_repository_refs() {
+    for (target, version, refs, expected) in [
+        (
+            "npm:example@2",
+            json!([{"version":"1","ref":"v1"},{"version":"3","ref":"v3"}]),
+            json!([]),
+            "Try: npm:example@1 (also indexed: 3)",
+        ),
+        (
+            "github:example/project@old",
+            json!([]),
+            json!([{"ref":"refs/heads/main"}]),
+            "Try: github:example/project@refs/heads/main",
+        ),
+    ] {
+        let source = row("code", target, "unresolvable", 0);
+        let outcome = status(json!({
+            "completed":false,"status":"failed","search_ref":"fixture/with space","selected_fields":["results","sources","progress"],"query_warnings":[],
+            "result":{"query":"router","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},
+            "partial_results":false,"source_status":[source]},
+            "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":1,"query":"router","sources":["code"],"requested_sources":["code"],
+                "requested_targets":[],"filters":{},"targets":[{
+                    "requested":target,"available_versions":version,"available_refs":[],"suggested_refs":refs
+                }]}
+        })).await;
+        let rendered = outcome.text(SearchTextOptions::default());
+        assert!(rendered.contains(expected), "{rendered}");
+        assert!(!rendered.contains("Fix:"));
+        assert!(!rendered.contains("search_status"));
+    }
+}
+
+#[tokio::test]
+async fn partial_hosted_coverage_stays_visible_beside_repository_provenance() {
+    let repo = "https://github.com/example/project";
+    let sha = "d591bfa00123456789abcdef0123456789abcdef0";
+    let mut source = row("docs", "npm:example@2", "current", 1);
+    source["contributors"] = json!([
+        {"kind":"repository_docs","state":"searched","result_count":1,"repository_url":repo,"commit_sha":sha},
+        {"kind":"docpack","state":"searched","result_count":0,"site_url":"https://docs.example.test","coverage":{"coverage_state":"partial","pages_crawled":10}}
+    ]);
+    let outcome = start(json!({
+        "completed":true,"selected_fields":["results","sources"],"query_warnings":[],
+        "result":{"query":"router","query_warnings":[],"sources":["docs"],"page":{"offset":0,"limit":10,"returned":1,"has_more":false},
+        "partial_results":false,"source_status":[],"results":[{
+            "id":"hit","result_type":"repository_doc","target_label":"npm:example@2","locator":{"repo_url":repo,"commit_sha":sha,"file_path":"README.md"}
+        }]},
+        "sources":{"sources":["docs"],"source_status":[source],"partial_results":false}
+    }), "npm:example@2", "docs").await;
+    let rendered = outcome.text(SearchTextOptions::default());
+    assert!(rendered.contains("Sources:\n  - github:example/project@d591bfa0"));
+    assert!(rendered.contains("searched: docs.example.test docs (10 pages; partial)"));
+}

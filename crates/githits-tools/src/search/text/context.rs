@@ -1,10 +1,13 @@
 use super::{Lifecycle, SearchTextOptions, color, prose};
 use crate::Target;
 use crate::format::{repository_name, sanitize, source::source_bullet};
-use crate::search::source::label;
+use crate::search::{
+    input::parse_target,
+    source::{self, label, qualified},
+};
 use githits_api::{
     SearchAlternative, SearchContributor, SearchCoverage, SearchEvidence, SearchIdentity,
-    SearchObservation, SearchResolution, SearchSourceStatus, SearchTargetDetails,
+    SearchObservation, SearchResolution, SearchSourceStatus, SearchTarget, SearchTargetDetails,
 };
 use std::collections::HashSet;
 
@@ -25,6 +28,9 @@ struct Provenance {
 struct Group<'a> {
     target: String,
     sources_shown: bool,
+    fresh: Option<String>,
+    served: Option<String>,
+    fallback: bool,
     lanes: Vec<Lane>,
     resolution: Option<&'a SearchResolution>,
     progress: Option<&'a SearchTargetDetails>,
@@ -47,6 +53,8 @@ struct Lane {
     state: State,
     terminal: Option<String>,
     limited: bool,
+    result_count: Option<u32>,
+    stale: bool,
 }
 
 impl<'a> Group<'a> {
@@ -54,12 +62,27 @@ impl<'a> Group<'a> {
         Self {
             target,
             sources_shown: false,
+            fresh: None,
+            served: None,
+            fallback: false,
             lanes: Vec::new(),
             resolution: None,
             progress: None,
             constraints: Vec::new(),
             site_suggestions: Vec::new(),
             more_sites: false,
+        }
+    }
+
+    fn freshness(&mut self, fresh: Option<String>, served: Option<String>, state: Option<&str>) {
+        if !self.fallback
+            && state.is_some_and(source::trust_relevant)
+            && served.is_some()
+            && fresh.as_deref().unwrap_or(&self.target) != served.as_deref().unwrap_or_default()
+        {
+            self.fresh = fresh;
+            self.served = served;
+            self.fallback = true;
         }
     }
 
@@ -170,6 +193,8 @@ pub(super) fn project<'a>(obs: &'a SearchObservation, lifecycle: Lifecycle<'a>) 
             );
             target.progress = Some(details);
             target.resolution = progress.target_resolution.as_ref();
+            let labels = source::progress_labels(details);
+            target.freshness(labels.fresh, labels.served, progress.freshness.as_deref());
         }
     }
     if let Some(snapshot) = snapshot {
@@ -191,6 +216,24 @@ pub(super) fn project<'a>(obs: &'a SearchObservation, lifecycle: Lifecycle<'a>) 
         } else {
             for row in &snapshot.source_status {
                 add_row(&mut groups, &mut records, row, snapshot, &[]);
+            }
+        }
+        for hit in &snapshot.results {
+            let repo = hit.locator.repo_url.as_deref();
+            let fresh = qualified(hit.fresh_target_label.as_deref(), repo);
+            let served = qualified(hit.served_target_label.as_deref(), repo);
+            if hit.freshness.as_deref().is_some_and(source::trust_relevant)
+                && source::diverges(fresh.as_deref(), served.as_deref())
+            {
+                let requested = hit
+                    .requested_target_label
+                    .as_deref()
+                    .unwrap_or(&hit.target_label);
+                group_for(&mut groups, label(requested, repo)).freshness(
+                    fresh,
+                    served,
+                    hit.freshness.as_deref(),
+                );
             }
         }
     }
@@ -235,6 +278,22 @@ fn add_row<'a, 'b>(
     let target = target_label(requested, resolution);
     let group = group_for(groups, target);
     group.resolution = resolution.or(group.resolution);
+    let requested_repo = resolution
+        .and_then(|scope| scope.requested.as_ref())
+        .and_then(|identity| identity.repo_url.as_deref());
+    let fresh_repo = resolution
+        .and_then(|scope| scope.resolved_requested.as_ref())
+        .and_then(|identity| identity.repo_url.as_deref())
+        .or(requested_repo);
+    let served_repo = resolution
+        .and_then(|scope| scope.served.as_ref())
+        .and_then(|identity| identity.repo_url.as_deref())
+        .or(requested_repo);
+    group.freshness(
+        qualified(row.fresh_target_label.as_deref(), fresh_repo),
+        qualified(row.served_target_label.as_deref(), served_repo),
+        row.code_index_state.as_deref(),
+    );
     let first = records.len();
     if contributors.is_empty() {
         let lane = source_lane(row, &group.target);
@@ -296,7 +355,7 @@ fn source_lane(row: &SearchSourceStatus, target: &str) -> Lane {
     let (kind, label) = match row.source.as_str() {
         "code" => (0, "code".into()),
         "symbol" => (1, "symbols".into()),
-        "docs" if target.starts_with("site:") => (3, format!("{target} docs")),
+        "docs" if target.starts_with("site:") => (3, format!("{} docs", &target["site:".len()..])),
         "docs" => (4, "docs".into()),
         source => (4, source.into()),
     };
@@ -311,6 +370,8 @@ fn source_lane(row: &SearchSourceStatus, target: &str) -> Lane {
         label: qualify(label, coverage, provisional),
         state,
         limited,
+        result_count: row.result_count,
+        stale: status == Some("stale"),
         terminal: status
             .filter(|status| matches!(*status, "not_found" | "unresolvable"))
             .map(str::to_owned),
@@ -328,7 +389,13 @@ fn contributor_lane(contributor: &SearchContributor, target: &str) -> Lane {
     let label = if repository {
         "repository docs".into()
     } else {
-        format!("{} docs", site_name(contributor, target))
+        let site = site_name(contributor, target);
+        let identity = if contributor.site_url.is_some() {
+            site.strip_prefix("site:").unwrap_or(&site)
+        } else {
+            contributor.site_key.as_deref().unwrap_or(&site)
+        };
+        format!("{identity} docs")
     };
     let coverage = coverage(contributor.coverage.as_ref());
     let provisional = contributor.freshness.as_deref() == Some("provisional");
@@ -341,6 +408,8 @@ fn contributor_lane(contributor: &SearchContributor, target: &str) -> Lane {
                 Some("stale" | "provisional")
             ),
         label: qualify(label, coverage, provisional),
+        result_count: Some(contributor.result_count),
+        stale: contributor.freshness.as_deref() == Some("stale"),
         terminal: None,
     }
 }
@@ -634,6 +703,22 @@ fn render_group(
     historical: bool,
 ) {
     let mut details = Vec::new();
+    if !group.sources_shown
+        && group.fallback
+        && let Some(served) = &group.served
+    {
+        let served = related_target(&group.target, served);
+        let detail = group.fresh.as_ref().map_or_else(
+            || format!("{served} (older snapshot)"),
+            |fresh| {
+                format!(
+                    "{served} while {} indexes",
+                    related_target(&group.target, fresh)
+                )
+            },
+        );
+        details.push(format!("using: {detail}"));
+    }
     let mut lanes = group.lanes.iter().collect::<Vec<_>>();
     lanes.sort_by_key(|lane| lane.kind);
     let by_state = |state| {
@@ -642,11 +727,22 @@ fn render_group(
             .filter(move |lane| lane.state == state)
             .map(|lane| lane.label.as_str())
     };
-    let searched = if group.sources_shown {
-        Vec::new()
-    } else {
-        unique(by_state(State::Searched))
-    };
+    let searched_labels = lanes
+        .iter()
+        .filter(|lane| {
+            lane.state == State::Searched
+                && (!group.sources_shown
+                    || (lane.kind == 3 && lane.result_count == Some(0) && lane.limited))
+        })
+        .map(|lane| {
+            if group.sources_shown && lane.stale {
+                with_stale_label(&lane.label)
+            } else {
+                lane.label.clone()
+            }
+        })
+        .collect::<Vec<_>>();
+    let searched = unique(searched_labels.iter().map(String::as_str));
     let waiting = unique(by_state(State::Waiting));
     if !searched.is_empty() {
         details.push(format!("searched: {}", searched.join(", ")));
@@ -725,22 +821,101 @@ fn render_group(
         ));
     }
     if recovery {
-        let action = if let Some(site) = group.site_suggestions.first() {
-            format!("Try: {site}")
-        } else {
-            match family(&group.target) {
-                "package" => "Fix: verify registry coordinate/version; use its public repository for repo-wide search.",
-                "repository" => "Fix: verify public repository/ref.",
-                "site" => "Fix: verify site host/path.",
-                _ => "Fix: verify or replace target.",
-            }.into()
-        };
+        let action = recovery_action(group).unwrap_or_else(|| match family(&group.target) {
+            "package" => "Fix: verify registry coordinate/version; use its public repository for repo-wide search.",
+            "repository" => "Fix: verify public repository/ref.",
+            "site" => "Fix: verify site host/path.",
+            _ => "Fix: verify or replace target.",
+        }.into());
         lines.extend(
             prose(&action, "  ", options.width)
                 .into_iter()
                 .map(|line| color(&line, "\x1b[33m", options.color)),
         );
     }
+}
+
+fn with_stale_label(label: &str) -> String {
+    if let Some(label) = label.strip_suffix(')') {
+        format!("{label}; older snapshot)")
+    } else {
+        format!("{label} (older snapshot)")
+    }
+}
+
+fn related_target<'a>(base: &str, value: &'a str) -> &'a str {
+    if let Some((name, reference)) = value.rsplit_once('@')
+        && (base == name
+            || base
+                .strip_prefix(name)
+                .is_some_and(|suffix| suffix.starts_with('@')))
+    {
+        reference
+    } else {
+        value
+    }
+}
+
+fn recovery_action(group: &Group<'_>) -> Option<String> {
+    let (targets, description, truncated) = if !group.site_suggestions.is_empty() {
+        (
+            group
+                .site_suggestions
+                .iter()
+                .map(|value| value.to_string())
+                .collect::<Vec<_>>(),
+            "also suggested",
+            group.more_sites,
+        )
+    } else {
+        let progress = group.progress?;
+        let candidates: Vec<_> = match parse_target(&group.target).ok()? {
+            SearchTarget::Package { registry, name, .. } => progress
+                .available_versions
+                .iter()
+                .filter_map(|alternative| {
+                    Some(format!(
+                        "{registry}:{name}@{}",
+                        alternative.version.as_deref()?
+                    ))
+                })
+                .collect(),
+            SearchTarget::Repository { repo_url, .. } => {
+                let target = repository_name(&repo_url);
+                if repo_url.starts_with("https://git.launchpad.net/")
+                    && !target.starts_with("launchpad:")
+                {
+                    return None;
+                }
+                progress
+                    .available_refs
+                    .iter()
+                    .chain(&progress.suggested_refs)
+                    .map(|alternative| format!("{target}@{}", alternative.r#ref))
+                    .collect()
+            }
+            SearchTarget::Site { .. } => return None,
+        };
+        (candidates, "also indexed", false)
+    };
+    let candidates = unique(targets.iter().map(String::as_str));
+    let first = candidates.first()?;
+    let mut additional = candidates
+        .iter()
+        .skip(1)
+        .take(2)
+        .map(|value| related_target(&group.target, value).to_owned())
+        .collect::<Vec<_>>();
+    if candidates.len() > 3 {
+        additional.push(format!("+{}", candidates.len() - 3));
+    } else if truncated {
+        additional.push("+more".into());
+    }
+    Some(if additional.is_empty() {
+        format!("Try: {first}")
+    } else {
+        format!("Try: {first} ({description}: {})", additional.join(", "))
+    })
 }
 
 fn family(target: &str) -> &'static str {
