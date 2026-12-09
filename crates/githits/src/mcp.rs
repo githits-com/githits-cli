@@ -865,6 +865,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn example_mcp_keeps_explicit_provider_reconnect_guidance() {
+        let action = "Sign in again in the GitHits app, then retry your request.";
+        let response = call_report(
+            "get_example",
+            json!({"query":"fixed-probe","format":"json"}),
+            async |_: ExampleInput| {
+                Err(Failure {
+                    details: Some(json!({"action":action})),
+                    ..Failure::new(
+                        "REAUTH_REQUIRED",
+                        "Please sign in again to continue.",
+                        false,
+                    )
+                })
+            },
+            |input| input.format,
+            |error| error,
+        )
+        .await;
+        assert_eq!(response.is_error, Some(true));
+        let payload: Value =
+            serde_json::from_str(&response.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(payload["details"]["action"], action);
+    }
+
+    #[tokio::test]
     async fn resolver_mcp_keeps_the_formatter_line_ending() {
         let response = call_report(
             "resolve_target",

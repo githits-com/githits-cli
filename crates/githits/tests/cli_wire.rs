@@ -62,6 +62,32 @@ fn malformed_package_info_commands_keep_the_json_error_contract() {
 }
 
 #[test]
+fn example_parser_failures_use_the_json_error_envelope() {
+    for (args, message) in [
+        (
+            vec!["example", "--json"],
+            "error: missing required argument 'query'",
+        ),
+        (
+            vec!["example", "fixed-probe", "--license", "bad-mode", "--json"],
+            "error: option '--license <mode>' argument 'bad-mode' is invalid. Allowed choices are strict, yolo, custom.",
+        ),
+    ] {
+        let output = Command::new(CLI)
+            .args(args)
+            .env("GITHITS_ENV", "invalid")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr).unwrap(),
+            serde_json::json!({"error":message,"code":"INVALID_ARGUMENT","retryable":false})
+        );
+    }
+}
+
+#[test]
 fn grep_cli_parser_failures_keep_the_json_error_contract() {
     for (args, message) in [
         (
@@ -303,6 +329,93 @@ fn api_fixture_server(
         request
     });
     (url, server)
+}
+
+#[test]
+fn example_explain_rejects_before_submitting_a_request() {
+    let (url, server) = api_fixture_server("500 Internal Server Error", "");
+    let output = Command::new(CLI)
+        .args(["example", "fixed-probe", "--explain", "--json"])
+        .env("GITHITS_ENV", "prod")
+        .env("GITHITS_PUBLIC_API_URL", &url)
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .output()
+        .unwrap();
+    // Wake the fixture only after the CLI has exited. Its first connection
+    // must come from this test rather than a generation attempted by the CLI.
+    let mut sentinel = TcpStream::connect(url.strip_prefix("http://").unwrap()).ok();
+    if let Some(connection) = &mut sentinel {
+        connection
+            .write_all(b"GET /fixture-finished HTTP/1.1\r\n\r\n")
+            .unwrap();
+    }
+    assert!(
+        server.join().unwrap().starts_with("GET /fixture-finished "),
+        "--explain submitted a generation request"
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "UNSUPPORTED_OPTION");
+    assert!(error["error"].as_str().unwrap().contains("--explain"));
+}
+
+#[test]
+fn example_cli_preserves_provider_reconnect_guidance() {
+    let (url, server) = api_fixture_server(
+        "401 Unauthorized",
+        r#"{"code":"REAUTH_REQUIRED","detail":"The caller must reconnect their source provider account."}"#,
+    );
+    let output = Command::new(CLI)
+        .args(["example", "fixed-probe"])
+        .env("GITHITS_ENV", "prod")
+        .env("GITHITS_PUBLIC_API_URL", url)
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .env_remove("GITHITS_DEBUG")
+        .output()
+        .unwrap();
+    assert!(
+        server
+            .join()
+            .unwrap()
+            .starts_with("POST /v1/examples/search ")
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n"),
+        "Please sign in again to continue.\n\nSign in again in the GitHits app, then retry your request.\n"
+    );
+}
+
+#[test]
+fn example_cli_preserves_uncertainty_after_a_server_failure() {
+    let (url, server) = api_fixture_server(
+        "503 Service Unavailable",
+        r#"{"code":"UPSTREAM_UNAVAILABLE","detail":"The example service is temporarily unavailable."}"#,
+    );
+    let output = Command::new(CLI)
+        .args(["example", "fixed-probe", "--json"])
+        .env("GITHITS_ENV", "prod")
+        .env("GITHITS_PUBLIC_API_URL", url)
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .env_remove("GITHITS_DEBUG")
+        .output()
+        .unwrap();
+    assert!(
+        server
+            .join()
+            .unwrap()
+            .starts_with("POST /v1/examples/search ")
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "BACKEND_ERROR");
+    assert_eq!(error["retryable"], false);
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("Check your saved examples")
+    );
 }
 
 #[test]

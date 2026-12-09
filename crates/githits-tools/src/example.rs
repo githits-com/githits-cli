@@ -149,6 +149,69 @@ mod tests {
     use super::*;
     use githits_api::ExampleSearchStatus;
 
+    fn public_problem(status: u16, code: &str, retry_after_seconds: Option<u64>) -> ExampleError {
+        let mut problem: PublicProblem = serde_json::from_value(json!({
+            "code":code,
+            "detail":"The example request failed.",
+        }))
+        .unwrap();
+        problem.status = status;
+        problem.retry_after_seconds = retry_after_seconds;
+        ExampleError::Problem(Box::new(problem))
+    }
+
+    #[test]
+    fn uncertain_generation_failures_do_not_recommend_resubmission() {
+        for (failure, code) in [
+            (ApiError::Network.into(), "NETWORK"),
+            (ApiError::Timeout.into(), "TIMEOUT"),
+            (ApiError::MalformedResponse.into(), "PROTOCOL_ERROR"),
+            (
+                ApiError::UpstreamFailure { retryable: true }.into(),
+                "BACKEND_ERROR",
+            ),
+            (
+                public_problem(503, "UPSTREAM_UNAVAILABLE", None),
+                "BACKEND_ERROR",
+            ),
+            (public_problem(504, "TIMEOUT", None), "TIMEOUT"),
+        ] {
+            let error = example_error(failure);
+            assert_eq!(error.code, code);
+            assert!(!error.retryable);
+            assert!(error.message.contains("Check your saved examples"));
+        }
+    }
+
+    #[test]
+    fn preserves_public_validation_quota_and_provider_recovery() {
+        for (problem, code, retryable, details) in [
+            (
+                public_problem(400, "VALIDATION_ERROR", None),
+                "INVALID_ARGUMENT",
+                false,
+                json!({"apiCode":"VALIDATION_ERROR"}),
+            ),
+            (
+                public_problem(429, "RATE_LIMITED", Some(12)),
+                "RATE_LIMITED",
+                true,
+                json!({"status":429,"retryAfterSeconds":12}),
+            ),
+            (
+                public_problem(401, "REAUTH_REQUIRED", None),
+                "REAUTH_REQUIRED",
+                false,
+                json!({"action":"Sign in again in the GitHits app, then retry your request."}),
+            ),
+        ] {
+            let error = example_error(problem);
+            assert_eq!(error.code, code);
+            assert_eq!(error.retryable, retryable);
+            assert_eq!(error.details, Some(details));
+        }
+    }
+
     #[test]
     fn descriptor_guards_the_generation_contract() {
         crate::catalog::assert_input_contract(
