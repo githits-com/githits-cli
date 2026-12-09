@@ -323,6 +323,8 @@ decisions. Open product decisions for this phase are none.
    that the source and Node-packed versions of TypeScript emit the same
    catalogue and guide bytes as the main baseline. Include all 15 stable
    definitions and preserve schema field order for validation diagnostics.
+   Exclude the exact generated JSON path in `biome.json` so Biome formatting
+   and the generator's byte check agree.
 2. Load the contract in the crate, use the descriptors at existing Rust call
    sites, and serve the default guide from native stdio. Keep the ported-tool
    catalogue explicit so later tools become discoverable alongside their
