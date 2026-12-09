@@ -500,3 +500,46 @@ async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
             .contains("advisory-5")
     );
 }
+
+#[tokio::test]
+async fn report_orders_active_malware_severity_dates_and_withdrawal() {
+    let mut withdrawn = row("withdrawn");
+    withdrawn["severity_score"] = json!(9.8);
+    withdrawn["withdrawn_at"] = json!("2025-03-03T00:00:00Z");
+    let mut unrated = row("unrated");
+    unrated["severity_score"] = Value::Null;
+    let mut newer = row("newer");
+    newer["published_at"] = json!("2025-03-02T00:00:00Z");
+    let mut malware = row("malware");
+    malware["is_malicious"] = json!(true);
+    malware["severity_score"] = json!(2.0);
+    let mut first = page(
+        &[withdrawn, unrated, row("older"), newer, malware],
+        5,
+        None,
+        false,
+    );
+    summary(&mut first, 5, &[]);
+    first["filters"]["include_withdrawn"] = json!(true);
+    first["vulnerabilities"]["upgrade_paths"] =
+        json!(["v2.1.0", "2.10.0", "2.1", "2.1.0-rc1", "v2.1.0"]);
+    let api = Fixture::new([Ok(first)]);
+    let mut input = input("npm:fixture@2.0.0", Format::Json);
+    input.include_withdrawn = Some(true);
+    let report = input.prepare().unwrap().run(&api).await.unwrap().json();
+    let ids: Vec<_> = report["advisories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["malware", "newer", "older", "unrated", "withdrawn"]);
+    assert_eq!(
+        report["summary"]["bySeverity"],
+        json!({"malware":1,"critical":1,"high":2,"unrated":1})
+    );
+    assert_eq!(
+        report["upgradePaths"],
+        json!(["2.1.0-rc1", "v2.1.0", "2.1", "2.10.0"])
+    );
+}
