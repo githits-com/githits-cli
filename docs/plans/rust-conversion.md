@@ -311,9 +311,10 @@ decisions. Open product decisions for this phase are none.
   structure, property names, required fields, enums and bounds against what
   the two Rust inputs and their validation constants accept. This check is
   needed because descriptor equality can hold while Rust ignores a new
-  TypeScript field or rejects a changed bound. Check the registry list and
-  batch limit advertised in package info prose against the native parser.
-  Reject descriptor and annotation fields the native catalog cannot carry.
+  TypeScript field or rejects a changed bound. Check capabilities stated in
+  descriptions against native validation, including package registries and
+  batch size and the native grep limits and defaults. Reject descriptor and
+  annotation fields the native catalog cannot carry.
   Preserve
   the default absence of MCP initialize instructions and the legacy
   `buildMcpInstructions()` export. The source change leaves the published

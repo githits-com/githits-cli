@@ -16,6 +16,7 @@ pub use text::{GrepSyntax, GrepTextOptions};
 
 const MAX_GREP_TARGETS: usize = 20;
 const MAX_GREP_MATCHES: i64 = 1000;
+const MAX_PATTERN_BYTES: usize = 200;
 const MAX_CONTEXT: u8 = 10;
 pub const MAX_GREP_CONTEXT_INPUT: i64 = 9_007_199_254_740_991;
 pub const DEFAULT_WAIT_MS: u32 = 30_000;
@@ -86,8 +87,10 @@ impl GrepInput {
         if self.pattern.contains('\0') {
             return Err(invalid("`pattern` cannot contain NUL."));
         }
-        if !(1..=200).contains(&self.pattern.len()) {
-            return Err(invalid("Pattern must be 1 to 200 UTF-8 bytes."));
+        if !(1..=MAX_PATTERN_BYTES).contains(&self.pattern.len()) {
+            return Err(invalid(format!(
+                "Pattern must be 1 to {MAX_PATTERN_BYTES} UTF-8 bytes."
+            )));
         }
         let labels = match syntax {
             GrepSyntax::Cli => ["--before-context", "--after-context", "--limit", "--wait"],
@@ -316,6 +319,25 @@ mod tests {
     use crate::catalog::assert_input_contract;
     use githits_api::GrepSelectorKind;
     use serde_json::json;
+
+    #[test]
+    fn grep_advertises_native_limits_and_defaults() {
+        let schema = crate::grep_definition().input_schema;
+        let properties = &schema["properties"];
+        let context = format!("(default 0; capped at {MAX_CONTEXT})");
+        for (field, claim) in [
+            ("pattern", format!("(1-{MAX_PATTERN_BYTES} UTF-8 bytes)")),
+            ("wait_timeout_ms", format!("default {DEFAULT_WAIT_MS})")),
+            ("context_lines_before", context.clone()),
+            ("context_lines_after", context),
+        ] {
+            let description = properties[field]["description"].as_str().unwrap();
+            assert!(
+                description.contains(&claim),
+                "{field} must advertise {claim}"
+            );
+        }
+    }
 
     #[test]
     fn grep_schema_matches_native_input() {
