@@ -54,16 +54,26 @@ export async function pkgUpgradeReviewAction(
       );
     }
 
-    const request = buildPackageUpgradeReviewRequest({
-      ...parseSingleSpec(spec, options),
-      packages: parsePackageOptions(options.package),
-      includeTransitiveSecurity: options.transitiveSecurity,
-      includeDependencyIssues: options.dependencyIssues,
-      minSeverity: options.minSeverity,
-      changes: options.changes,
-      format: options.json ? "json" : "text",
-      verbose: options.verbose === true,
-    });
+    const packageOperand = options.package?.length ? "--package" : "<spec>";
+    const request = buildPackageUpgradeReviewRequest(
+      {
+        ...parseSingleSpec(spec, options),
+        packages: parsePackageOptions(options.package),
+        includeTransitiveSecurity: options.transitiveSecurity,
+        includeDependencyIssues: options.dependencyIssues,
+        minSeverity: options.minSeverity,
+        changes: options.changes,
+        format: options.json ? "json" : "text",
+        verbose: options.verbose === true,
+      },
+      {
+        current: `current version in ${packageOperand}`,
+        target:
+          spec !== undefined && options.to !== undefined
+            ? "--to"
+            : `target version in ${packageOperand}`,
+      },
+    );
     const response = await buildPackageUpgradeReview(
       deps.packageIntelligenceService,
       request.packages,

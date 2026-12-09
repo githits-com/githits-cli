@@ -61,6 +61,15 @@ pub struct UpgradeReviewOutcome {
 
 impl UpgradeReviewInput {
     pub fn prepare(self) -> Result<UpgradeReviewQuery, ToolError> {
+        self.prepare_with_version_fields("current_version", "target_version")
+    }
+
+    /// Use the host's public argument names in version-validation messages.
+    pub fn prepare_with_version_fields(
+        self,
+        current_field: &str,
+        target_field: &str,
+    ) -> Result<UpgradeReviewQuery, ToolError> {
         let single = UpgradePairInput {
             registry: self.registry.unwrap_or_default(),
             package_name: self.package_name.unwrap_or_default(),
@@ -90,7 +99,7 @@ impl UpgradeReviewInput {
         }
         let packages = batch
             .into_iter()
-            .map(UpgradePairInput::prepare)
+            .map(|pair| pair.prepare(current_field, target_field))
             .collect::<Result<_, _>>()?;
         Ok(UpgradeReviewQuery {
             packages,
@@ -115,7 +124,7 @@ impl UpgradePairInput {
         .all(|value| value.trim().is_empty())
     }
 
-    fn prepare(self) -> Result<UpgradePair, ToolError> {
+    fn prepare(self, current_field: &str, target_field: &str) -> Result<UpgradePair, ToolError> {
         let registry = parse_registry(&self.registry)?;
         if registry == "pub" {
             return Err(ToolError::argument(
@@ -124,8 +133,8 @@ impl UpgradePairInput {
         }
         let name = self.package_name.trim();
         validate_package_name(name)?;
-        let current_version = prepare_version(registry, "current_version", &self.current_version)?;
-        let target_version = prepare_version(registry, "target_version", &self.target_version)?;
+        let current_version = prepare_version(registry, current_field, &self.current_version)?;
+        let target_version = prepare_version(registry, target_field, &self.target_version)?;
         Ok(UpgradePair {
             registry,
             name: name.into(),

@@ -3,7 +3,6 @@ import type {
   PackageUpgradeDependencyProbeParams,
 } from "@githits/core-internal";
 import {
-  PKGSEER_REGISTRY_LIST,
   type PkgseerRegistry,
   parsePkgseerRegistryArg,
   toPkgseerRegistry,
@@ -75,8 +74,17 @@ export interface PackageUpgradeReviewRequestBuildResult {
 const DEFAULT_CHANGELOG_LIMIT = 20;
 export const PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES = 30;
 
+interface UpgradeReviewVersionFields {
+  current: string;
+  target: string;
+}
+
 export function buildPackageUpgradeReviewRequest(
   input: PackageUpgradeReviewRequestInput,
+  versionFields: UpgradeReviewVersionFields = {
+    current: "current_version",
+    target: "target_version",
+  },
 ): PackageUpgradeReviewRequestBuildResult {
   const batch = input.packages?.filter((pkg) => !isBlankPackageInput(pkg));
   const hasBatch = Array.isArray(batch) && batch.length > 0;
@@ -98,14 +106,17 @@ export function buildPackageUpgradeReviewRequest(
   }
 
   const packages = hasBatch
-    ? parseBatch(batch)
+    ? parseBatch(batch, versionFields)
     : [
-        parsePackageInput({
-          registry: input.registry ?? "",
-          packageName: input.packageName ?? "",
-          currentVersion: input.currentVersion ?? "",
-          targetVersion: input.targetVersion ?? "",
-        }),
+        parsePackageInput(
+          {
+            registry: input.registry ?? "",
+            packageName: input.packageName ?? "",
+            currentVersion: input.currentVersion ?? "",
+            targetVersion: input.targetVersion ?? "",
+          },
+          versionFields,
+        ),
       ];
 
   const minSeverityLabel = resolveMinSeverityLabel(input.minSeverity);
@@ -182,6 +193,7 @@ function isBlankPackageInput(input: UpgradeReviewPackageInput): boolean {
 
 function parseBatch(
   packages: UpgradeReviewPackageInput[] | undefined,
+  versionFields: UpgradeReviewVersionFields,
 ): UpgradeReviewPackageRequest[] {
   if (!Array.isArray(packages) || packages.length === 0) {
     throw new InvalidPackageSpecError(
@@ -193,17 +205,16 @@ function parseBatch(
       `packages[] must contain at most ${PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES} upgrades.`,
     );
   }
-  return packages.map(parsePackageInput);
+  return packages.map((pair) => parsePackageInput(pair, versionFields));
 }
 
 function parsePackageInput(
   input: UpgradeReviewPackageInput,
+  versionFields: UpgradeReviewVersionFields,
 ): UpgradeReviewPackageRequest {
-  const registryArg = parsePkgseerRegistryArg(input.registry ?? "");
+  const registryArg = parsePkgseerRegistryArg(input.registry);
   if (!registryArg) {
-    throw new UnsupportedRegistryError(
-      `Unsupported registry '${input.registry}'. Supported: ${PKGSEER_REGISTRY_LIST}.`,
-    );
+    throw new UnsupportedRegistryError(input.registry.trim().toLowerCase());
   }
   const packageName = input.packageName?.trim() ?? "";
   if (packageName.length === 0) {
@@ -212,12 +223,12 @@ function parsePackageInput(
   const registry = toPkgseerRegistry(registryArg);
   const currentVersion = normaliseVersion(
     input.currentVersion,
-    "current_version",
+    versionFields.current,
     registry,
   );
   const targetVersion = normaliseVersion(
     input.targetVersion,
-    "target_version",
+    versionFields.target,
     registry,
   );
   return {
