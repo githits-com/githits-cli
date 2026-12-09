@@ -282,3 +282,61 @@ fn omit_null_fields(value: &mut Value) {
         .expect("constructed JSON object")
         .retain(|_, value| !value.is_null());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranking_is_selected_for_json_and_verbose_text_only() {
+        for (format, verbose, expected) in [
+            ("text", false, false),
+            ("text", true, true),
+            ("json", false, true),
+        ] {
+            let input: ResolveTargetInput = serde_json::from_value(
+                json!({"name":"example", "format":format, "verbose":verbose}),
+            )
+            .unwrap();
+            let query = input.prepare(ResolveTargetSyntax::Mcp).unwrap();
+            assert_eq!(query.request.include_ranking, expected);
+        }
+    }
+
+    #[test]
+    fn validates_fuzzy_inputs_before_the_request() {
+        use ResolveTargetSyntax::{Cli, Mcp};
+        for (value, syntax, expected) in [
+            (json!({"name":" "}), Mcp, "Target name is required."),
+            (
+                json!({"name":"example", "registries":["unlisted"]}),
+                Mcp,
+                "Unsupported registry 'unlisted'.",
+            ),
+            (
+                json!({"name":"example", "preferred_kind":"workspace"}),
+                Cli,
+                "`--prefer-kind` expects package",
+            ),
+            (
+                json!({"name":"example", "preferred_kind":"workspace"}),
+                Mcp,
+                "Preferred kind expects package",
+            ),
+            (
+                json!({"name":"example", "limit":0}),
+                Mcp,
+                "limit expects an integer between 1 and 20. Got 0.",
+            ),
+            (
+                json!({"name":"example", "limit":1.5}),
+                Mcp,
+                "limit expects an integer between 1 and 20. Got 1.5.",
+            ),
+        ] {
+            let input: ResolveTargetInput = serde_json::from_value(value).unwrap();
+            let error = input.prepare(syntax).err().unwrap();
+            assert!(error.message.starts_with(expected), "{}", error.message);
+        }
+    }
+}

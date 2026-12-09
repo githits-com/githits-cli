@@ -170,3 +170,33 @@ async fn preserves_empty_answers_and_unjoined_reference_coordinates() {
         assert_eq!(report.json()["candidates"], json!([]));
     }
 }
+
+#[tokio::test]
+async fn projects_all_optional_evidence_and_the_ambiguity_reason() {
+    let target = "npm:example";
+    let mut fixture = outcome_fixture(target, "unknown", "medium", true);
+    let row = fixture.0["targets"][0].as_object_mut().unwrap();
+    for (field, value) in json!({
+        "kind":"package","registry":"npm","package_name":"example","latest_version":"1.0.0",
+        "description":"Example description","license":"MIT","stars":123,"downloads_last_month":45,
+        "downloads_total":678,"documentation_url":"https://example.test/guide",
+        "repository_owner":"owner","repository_name":"project","docs_page_count":12,"group_key":"project:1"
+    }).as_object().unwrap() {
+        row.insert(field.clone(), value.clone());
+    }
+    let report = prepared().run(&fixture).await.unwrap();
+    assert_eq!(
+        report.json(),
+        json!({
+            "best":target,"ambiguous":true,"ambiguousReason":"close_candidates",
+            "protectedMatches":[target],"targetsTruncated":true,
+            "candidates":[{"target":target,"kind":"package","direct":true,"confidence":"medium","name":"Example",
+                "registry":"npm","packageName":"example","latestVersion":"1.0.0","description":"Example description","license":"MIT",
+                "stars":123,"downloadsLastMonth":45,"downloadsTotal":678,"documentationUrl":"https://example.test/guide",
+                "repositoryOwner":"owner","repositoryName":"project","docsPageCount":12,"groupKey":"project:1",
+                "latestVersionMaliciousStatus":"unknown","latestVersionMaliciousEvidence":{"advisories":[{"osvId":"MAL-FIXTURE-1","classificationReasons":["invalid_affected_range"]}],"totalCount":2,"truncated":true},
+                "repositoryUrl":"https://go.googlesource.com/time","docsAvailable":false,"codeAvailable":true,
+                "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1.0,"codeFileCount":0}]
+        })
+    );
+}
