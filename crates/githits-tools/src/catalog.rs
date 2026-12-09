@@ -128,8 +128,15 @@ mod tests {
 
     #[test]
     fn package_info_advertises_native_registries_and_batch_limit() {
-        let schema = tool_definition("pkg_info").unwrap().input_schema;
-        let properties = &schema["properties"];
+        let descriptor = tool_definition("pkg_info").unwrap();
+        let limit = crate::MAX_PKG_INFO_TARGETS;
+        assert!(
+            descriptor
+                .description
+                .contains(&format!("up to {limit} such strings")),
+            "pkg_info must advertise a batch limit of {limit}"
+        );
+        let properties = &descriptor.input_schema["properties"];
         let target = properties["target"]["description"].as_str().unwrap();
         let (_, registries) = target.split_once("Registries: ").unwrap();
         assert_eq!(

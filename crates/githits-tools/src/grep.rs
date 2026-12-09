@@ -322,8 +322,14 @@ mod tests {
 
     #[test]
     fn grep_advertises_native_limits_and_defaults() {
-        let schema = crate::grep_definition().input_schema;
-        let properties = &schema["properties"];
+        let descriptor = crate::grep_definition();
+        assert!(
+            descriptor
+                .description
+                .contains(&format!("capped at {MAX_CONTEXT} lines per side")),
+            "grep must advertise a context cap of {MAX_CONTEXT} lines per side"
+        );
+        let properties = &descriptor.input_schema["properties"];
         let context = format!("(default 0; capped at {MAX_CONTEXT})");
         for (field, claim) in [
             ("pattern", format!("(1-{MAX_PATTERN_BYTES} UTF-8 bytes)")),
