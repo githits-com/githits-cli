@@ -252,3 +252,27 @@ async fn rendered_actions_distinguish_public_identity_from_replayable_target() {
         assert!(!text.contains('\x1b'));
     }
 }
+
+#[tokio::test]
+async fn affected_direct_candidates_block_general_continuation_guidance() {
+    for (ambiguity, confidence) in [(true, "high"), (false, "medium"), (false, "low")] {
+        let mut fixture =
+            outcome_fixture("github:owner/repo", "not_applicable", confidence, ambiguity);
+        let mut affected =
+            outcome_fixture("npm:example", "affected", "high", false).0["targets"][0].take();
+        affected["kind"] = json!("package");
+        fixture.0["targets"].as_array_mut().unwrap().push(affected);
+        let report = prepared().run(&fixture).await.unwrap();
+        for syntax in [ResolveTargetSyntax::Cli, ResolveTargetSyntax::Mcp] {
+            let text = report.text(ResolveTargetTextOptions {
+                syntax,
+                color: false,
+                verbose: false,
+            });
+            assert!(text.contains(
+                "Warning: Some candidates are not actionable. Narrow the result before continuing."
+            ));
+            assert!(!text.contains("Next"));
+        }
+    }
+}
