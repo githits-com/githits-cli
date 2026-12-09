@@ -180,20 +180,7 @@ impl ToolError {
             ),
             ApiError::VersionNotFound {
                 available_versions, ..
-            } => {
-                let package = format!("{}:{}", target.registry, target.name);
-                let version = target.version.as_deref().unwrap_or_default();
-                let mut message = format!(
-                    "The package registry does not publish version {version} of {package}."
-                );
-                if !available_versions.is_empty() {
-                    message.push_str(&format!(" Did you mean {}?", available_versions.join(", ")));
-                }
-                Self {
-                    details: Some(with_version_details(&package, version, available_versions)),
-                    ..Self::new("VERSION_NOT_FOUND", message, false)
-                }
-            }
+            } => Self::version_not_found(target, available_versions, None),
             ApiError::NoReleasedVersions => Self::new("NOT_FOUND", message, false),
             ApiError::NoCurrentRelease => Self {
                 details: Some(json!({"graphqlCode":"NO_CURRENT_RELEASE"})),
@@ -224,6 +211,37 @@ impl ToolError {
                 ..Self::new("BACKEND_ERROR", message, retryable)
             },
             ApiError::MalformedResponse => Self::new("PROTOCOL_ERROR", message, false),
+        }
+    }
+
+    pub(crate) fn from_package_report(error: ApiError, target: &Target) -> Self {
+        match error {
+            ApiError::VersionNotFound {
+                detail,
+                available_versions,
+            } => Self::version_not_found(target, available_versions, detail),
+            error => Self::from_api(error, target),
+        }
+    }
+
+    fn version_not_found(
+        target: &Target,
+        available_versions: Vec<String>,
+        detail: Option<String>,
+    ) -> Self {
+        let package = format!("{}:{}", target.registry, target.name);
+        let version = target.version.as_deref().unwrap_or_default();
+        let message = detail.unwrap_or_else(|| {
+            let mut message =
+                format!("The package registry does not publish version {version} of {package}.");
+            if !available_versions.is_empty() {
+                message.push_str(&format!(" Did you mean {}?", available_versions.join(", ")));
+            }
+            message
+        });
+        Self {
+            details: Some(with_version_details(&package, version, available_versions)),
+            ..Self::new("VERSION_NOT_FOUND", message, false)
         }
     }
 }

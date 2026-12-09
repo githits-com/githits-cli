@@ -89,6 +89,24 @@ pub struct Target {
 }
 
 impl Target {
+    pub(crate) fn parse_report(spec: &str) -> Result<Self, ToolError> {
+        let mut target = Self::parse(spec)?;
+        if let Some(version) = &mut target.version {
+            if target.registry == "go" && version.starts_with(|ch: char| ch.is_ascii_digit()) {
+                version.insert(0, 'v');
+            } else if target.registry != "swift"
+                && let Some(numeric) = version.strip_prefix(['v', 'V'])
+                && numeric.starts_with(|ch: char| ch.is_ascii_digit())
+                && !(target.registry == "go" && version.starts_with('v'))
+            {
+                return Err(ToolError::argument(format!(
+                    "Invalid version '{version}': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '{numeric}')."
+                )));
+            }
+        }
+        Ok(target)
+    }
+
     /// Parse a registry-qualified package, preserving the leading @ of npm scopes.
     pub fn parse(spec: &str) -> Result<Self, ToolError> {
         let spec = spec.trim();
