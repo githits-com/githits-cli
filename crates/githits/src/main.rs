@@ -2,6 +2,7 @@ mod auth;
 mod changelog;
 mod code_diff;
 mod dependencies;
+mod example;
 mod grep;
 mod list;
 mod mcp;
@@ -35,6 +36,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    Example(example::ExampleArgs),
     /// Find regex or literal matches across source and documentation.
     Grep(Box<grep::GrepArgs>),
     /// List files and documentation in a target.
@@ -110,6 +112,7 @@ async fn main() -> ExitCode {
         Command::Code {
             command: CodeCommand::Diff(args),
         } => args.run().await,
+        Command::Example(args) => args.run().await,
         Command::Grep(args) => args.run().await,
         Command::List(args) => args.run().await,
         Command::Read(args) => args.run().await,
@@ -210,6 +213,7 @@ fn parse_cli() -> Result<Cli, ExitCode> {
             ExitCode::FAILURE
         });
     }
+    let example = argv.get(1).is_some_and(|arg| arg == "example");
     let grep = argv.get(1).is_some_and(|arg| arg == "grep");
     let read = argv.get(1).is_some_and(|arg| arg == "read");
     let list = argv.get(1).is_some_and(|arg| arg == "list");
@@ -221,10 +225,12 @@ fn parse_cli() -> Result<Cli, ExitCode> {
         .iter()
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "--json");
-    if (grep || package_info || read || list || search || search_status) && json {
+    if (example || grep || package_info || read || list || search || search_status) && json {
         let message = match error.kind() {
             ErrorKind::MissingRequiredArgument => {
-                let name = if package_info {
+                let name = if example {
+                    "query"
+                } else if package_info {
                     "spec"
                 } else if list {
                     "target"
@@ -252,6 +258,20 @@ fn parse_cli() -> Result<Cli, ExitCode> {
                 } else {
                     format!("error: missing required argument '{name}'")
                 }
+            }
+            ErrorKind::ValueValidation
+                if example
+                    && error
+                        .get(ContextKind::InvalidArg)
+                        .is_some_and(|arg| arg.to_string().starts_with("--license ")) =>
+            {
+                let value = error
+                    .get(ContextKind::InvalidValue)
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+                format!(
+                    "error: option '--license <mode>' argument '{value}' is invalid. Allowed choices are strict, yolo, custom."
+                )
             }
             ErrorKind::UnknownArgument => error.get(ContextKind::InvalidArg).map_or_else(
                 || "error: unknown option".into(),
@@ -480,6 +500,15 @@ fn error_text(error: &Failure, width: usize) -> String {
             );
         }
         "AUTH_REQUIRED" => "githits login",
+        "REAUTH_REQUIRED"
+            if error
+                .details
+                .as_ref()
+                .and_then(|details| details["action"].as_str())
+                .is_some() =>
+        {
+            return error.text(width, None);
+        }
         "REAUTH_REQUIRED" => "npx githits@latest login",
         _ => return error.text(width, None),
     };

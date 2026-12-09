@@ -388,3 +388,32 @@ The search subset compares pinned package code, repository symbols and mixed
 package and hosted documentation in CLI and MCP text and JSON. It also checks
 pagination, an empty result, and status polling when indexing returns a retained
 reference.
+
+## Generated examples
+
+`githits example` and the stateful MCP tool `get_example` submit one public
+example request. `githits-api` owns the request deadline and preserves the
+saved solution ID and search completeness. `githits-tools` projects the stable
+JSON envelope, the MCP Markdown trailer and the CLI Markdown with terminal
+controls removed. It keeps generated line breaks, indentation and citation URLs.
+Hosts own credentials and output framing. Embedders can inject `ExampleApi`
+and use `ExampleInput::run` without an MCP dependency.
+
+Example generation can consume credits and save a result, even when delivery
+fails. The client never automatically resubmits; after an uncertain outcome,
+check saved examples before trying again. `--explain` exits before sending a
+request while the public API lacks that option. Public results carry source
+URLs rather than native read actions. Live stage updates and language
+suggestions are also unavailable from the public route. Provider reauthentication
+keeps the recovery status and uses GitHits app guidance because the public
+route omits the provider URL. Public success requires a canonical saved footer
+and a valid evidence status. The native tool uses the returned `solution_id`
+without scanning earlier Markdown links for an ID.
+
+The native smoke subset defaults to a loopback fixture. Run
+`bun run smoke:cli -- --case get_example --cli-bin target/release/githits --compare-cli-entry dist/cli.js`
+for exact CLI and MCP text/JSON comparison with zero live generations. Adding
+`--mode live` is an explicit opt-in to stateful calls. It submits one generation
+per host and surface, up to four per environment with a TypeScript baseline.
+Separate generations can produce different Markdown and saved IDs, so live
+smoke checks the output envelope, citation links and saved identity coherence.

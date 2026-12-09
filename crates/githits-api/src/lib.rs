@@ -4,6 +4,7 @@
 mod changelog;
 mod code_diff;
 mod dependencies;
+mod example;
 mod grep;
 mod list;
 mod package;
@@ -16,6 +17,7 @@ mod vulnerabilities;
 pub use changelog::*;
 pub use code_diff::*;
 pub use dependencies::*;
+pub use example::*;
 pub use grep::*;
 pub use list::*;
 pub use package::*;

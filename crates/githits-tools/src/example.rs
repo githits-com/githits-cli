@@ -1,0 +1,273 @@
+use crate::{Format, ToolError, error, format::sanitize};
+use githits_api::{
+    ApiError, ExampleApi, ExampleError, ExampleLicenseMode, ExampleRequest, ExampleResponse,
+    PublicProblem,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+#[derive(Debug, Deserialize)]
+pub struct ExampleInput {
+    pub query: String,
+    pub language: Option<String>,
+    pub license_mode: Option<ExampleLicenseMode>,
+    #[serde(default)]
+    pub format: Format,
+}
+
+/// The saved result, including the public API's evidence completeness status.
+pub struct ExampleOutcome(pub ExampleResponse);
+
+impl ExampleInput {
+    /// A generation can save a result and charge credits. Submit once.
+    pub async fn run(self, api: &impl ExampleApi) -> Result<ExampleOutcome, ToolError> {
+        api.generate_example(&ExampleRequest {
+            query: self.query,
+            language: self.language,
+            license_mode: self.license_mode,
+        })
+        .await
+        .map(ExampleOutcome)
+        .map_err(example_error)
+    }
+}
+
+impl ExampleOutcome {
+    pub fn json(&self) -> String {
+        #[derive(Serialize)]
+        struct Payload<'a> {
+            result: &'a str,
+            solution_id: &'a str,
+        }
+        serde_json::to_string(&Payload {
+            result: &self.0.result,
+            solution_id: &self.0.solution_id,
+        })
+        .expect("serializable example result")
+    }
+
+    /// Keep code, indentation and citation URLs intact while removing terminal controls.
+    pub fn cli_text(&self) -> String {
+        self.0
+            .result
+            .replace("\r\n", "\n")
+            .split(['\r', '\n'])
+            .map(|line| {
+                line.split('\t')
+                    .map(sanitize)
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Preserve generated Markdown and append the saved-solution ID for tool users.
+    pub fn mcp_text(&self) -> String {
+        let result = self.0.result.trim_end_matches(|ch: char| {
+            ch == '\u{feff}' || (ch.is_whitespace() && ch != '\u{0085}')
+        });
+        format!("{result}\n\nsolution_id: {}", self.0.solution_id)
+    }
+}
+
+fn example_error(failure: ExampleError) -> ToolError {
+    match failure {
+        ExampleError::Problem(problem) => example_problem(&problem),
+        ExampleError::Api(ApiError::RateLimited {
+            retry_after_seconds,
+        }) => rate_limit(retry_after_seconds),
+        ExampleError::Api(ApiError::Timeout) => uncertainty("TIMEOUT", "The request timed out."),
+        ExampleError::Api(ApiError::Network) => {
+            uncertainty("NETWORK", "The connection could not be completed.")
+        }
+        ExampleError::Api(ApiError::MalformedResponse) => uncertainty(
+            "PROTOCOL_ERROR",
+            "GitHits returned an invalid example response.",
+        ),
+        ExampleError::Api(
+            failure @ (ApiError::UpstreamFailure { .. } | ApiError::TargetUpstreamFailure { .. }),
+        ) => uncertainty("BACKEND_ERROR", &failure.to_string()),
+        ExampleError::Api(failure) => {
+            error::source_transport(failure, "GitHits returned an invalid example response.")
+        }
+    }
+}
+
+fn example_problem(problem: &PublicProblem) -> ToolError {
+    match (problem.status, problem.code.as_str()) {
+        (401, "REAUTH_REQUIRED") => ToolError {
+            details: Some(
+                json!({"action":"Sign in again in the GitHits app, then retry your request."}),
+            ),
+            ..ToolError::new(
+                "REAUTH_REQUIRED",
+                "Please sign in again to continue.",
+                false,
+            )
+        },
+        (401, _) => error::source_auth(
+            "GitHits could not accept the authentication token.",
+            "server",
+        ),
+        (403, "TERMS_ACCEPTANCE_REQUIRED") => error::source_terms(problem, false),
+        (403, _) => ToolError::new("ACCESS_DENIED", "Access denied.", false),
+        (429, _) => rate_limit(problem.retry_after_seconds),
+        (504, _) => uncertainty("TIMEOUT", "The request timed out."),
+        (500..=599, _) => uncertainty("BACKEND_ERROR", &problem.detail),
+        (400, _) => ToolError {
+            details: Some(json!({"apiCode":problem.code})),
+            ..ToolError::argument(&problem.detail)
+        },
+        _ => ToolError::new("BACKEND_ERROR", &problem.detail, false),
+    }
+}
+
+fn rate_limit(retry_after_seconds: Option<u64>) -> ToolError {
+    let mut details = json!({"status":429});
+    if let Some(seconds) = retry_after_seconds {
+        details["retryAfterSeconds"] = json!(seconds);
+    }
+    ToolError {
+        details: Some(details),
+        ..ToolError::new("RATE_LIMITED", "Request rate limited.", true)
+    }
+}
+
+fn uncertainty(code: &'static str, message: &str) -> ToolError {
+    ToolError::new(
+        code,
+        format!(
+            "Failed to get example: {message} A result may already have been saved. Check your saved examples before submitting again."
+        ),
+        false,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use githits_api::ExampleSearchStatus;
+
+    fn public_problem(status: u16, code: &str, retry_after_seconds: Option<u64>) -> ExampleError {
+        let mut problem: PublicProblem = serde_json::from_value(json!({
+            "code":code,
+            "detail":"The example request failed.",
+        }))
+        .unwrap();
+        problem.status = status;
+        problem.retry_after_seconds = retry_after_seconds;
+        ExampleError::Problem(Box::new(problem))
+    }
+
+    #[test]
+    fn uncertain_generation_failures_do_not_recommend_resubmission() {
+        for (failure, code) in [
+            (ApiError::Network.into(), "NETWORK"),
+            (ApiError::Timeout.into(), "TIMEOUT"),
+            (ApiError::MalformedResponse.into(), "PROTOCOL_ERROR"),
+            (
+                ApiError::UpstreamFailure { retryable: true }.into(),
+                "BACKEND_ERROR",
+            ),
+            (
+                public_problem(503, "UPSTREAM_UNAVAILABLE", None),
+                "BACKEND_ERROR",
+            ),
+            (public_problem(504, "TIMEOUT", None), "TIMEOUT"),
+        ] {
+            let error = example_error(failure);
+            assert_eq!(error.code, code);
+            assert!(!error.retryable);
+            assert!(error.message.contains("Check your saved examples"));
+        }
+    }
+
+    #[test]
+    fn preserves_public_validation_quota_and_provider_recovery() {
+        for (problem, code, retryable, details) in [
+            (
+                public_problem(400, "VALIDATION_ERROR", None),
+                "INVALID_ARGUMENT",
+                false,
+                json!({"apiCode":"VALIDATION_ERROR"}),
+            ),
+            (
+                public_problem(429, "RATE_LIMITED", Some(12)),
+                "RATE_LIMITED",
+                true,
+                json!({"status":429,"retryAfterSeconds":12}),
+            ),
+            (
+                public_problem(401, "REAUTH_REQUIRED", None),
+                "REAUTH_REQUIRED",
+                false,
+                json!({"action":"Sign in again in the GitHits app, then retry your request."}),
+            ),
+        ] {
+            let error = example_error(problem);
+            assert_eq!(error.code, code);
+            assert_eq!(error.retryable, retryable);
+            assert_eq!(error.details, Some(details));
+        }
+    }
+
+    #[test]
+    fn descriptor_guards_the_generation_contract() {
+        crate::catalog::assert_input_contract(
+            "get_example",
+            json!({
+                "type":"object",
+                "properties":{
+                    "query":{"type":"string","minLength":1},
+                    "language":{"type":"string","minLength":1},
+                    "license_mode":{"type":"string","enum":["strict","yolo","custom"]},
+                    "format":{"type":"string","enum":["text","json"],"default":"text"},
+                },
+                "required":["query"],
+            }),
+        );
+        let descriptor = crate::tool_definition("get_example").unwrap();
+        let sentence = "Find code examples from projects across open source.";
+        assert_eq!(
+            descriptor.description.split_once(". ").unwrap().0,
+            &sentence[..sentence.len() - 1]
+        );
+        assert!(
+            descriptor
+                .description
+                .chars()
+                .take(80)
+                .collect::<String>()
+                .starts_with(sentence)
+        );
+        assert!(!descriptor.annotations.read_only);
+        assert!(!descriptor.annotations.idempotent);
+    }
+
+    #[test]
+    fn rendered_markdown_keeps_source_layout_and_uses_the_authoritative_identity() {
+        let markdown = "  [Earlier link](https://example.test/solutions/incorrect)\r\n\tvalue\u{1b}[31m!\r\u{feff}";
+        let id = "01900000-0000-7000-8000-000000000012";
+        let output = ExampleOutcome(ExampleResponse {
+            result: markdown.into(),
+            solution_id: id.into(),
+            search_status: ExampleSearchStatus::Degraded,
+        });
+        assert_eq!(
+            output.cli_text(),
+            "  [Earlier link](https://example.test/solutions/incorrect)\n\tvalue!\n\u{feff}"
+        );
+        assert_eq!(
+            output.mcp_text(),
+            format!(
+                "{}\n\nsolution_id: {id}",
+                markdown.trim_end_matches(['\r', '\u{feff}'])
+            )
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&output.json()).unwrap(),
+            json!({"result":markdown,"solution_id":id})
+        );
+    }
+}

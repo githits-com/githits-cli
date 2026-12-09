@@ -7,6 +7,7 @@ import {
   assertSinglePackageOverview,
   isResolveDirectTargetUnwarned,
 } from "@githits/mcp/smoke-test";
+import exampleDisplayContract from "../packages/core-internal/src/services/fixtures/example-display-contract.json";
 import { readMcpContract, withMcpClient } from "./mcp-call.ts";
 import {
   createIsolatedSmokeEnvironment,
@@ -52,6 +53,7 @@ export interface CliSmokeOptions {
     | "pkg_changelog"
     | "pkg_upgrade_review"
     | "resolve_target"
+    | "get_example"
     | "grep"
     | "read"
     | "list"
@@ -415,6 +417,7 @@ export function parseCliSmokeArgs(
           requested !== "pkg_changelog" &&
           requested !== "pkg_upgrade_review" &&
           requested !== "resolve_target" &&
+          requested !== "get_example" &&
           requested !== "code_diff" &&
           requested !== "grep" &&
           requested !== "read" &&
@@ -422,7 +425,7 @@ export function parseCliSmokeArgs(
           requested !== "search")
       ) {
         throw new Error(
-          "--case must specify pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, resolve_target, code_diff, grep, read, list, or search once",
+          "--case must specify pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, resolve_target, get_example, code_diff, grep, read, list, or search once",
         );
       }
       caseName = requested;
@@ -452,11 +455,12 @@ export function parseCliSmokeArgs(
 
   if (compare && (!caseName || parsed.target.kind !== "native")) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, resolve_target, code_diff, grep, read, list, or search and --cli-bin",
+      "--compare-cli-entry requires --case pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, resolve_target, get_example, code_diff, grep, read, list, or search and --cli-bin",
     );
   }
   return {
-    mode,
+    mode:
+      caseName === "get_example" && !modeSpecified ? "unauthenticated" : mode,
     target: parsed.target,
     ...(caseName && { caseName }),
     ...(compare && { compare }),
@@ -1086,6 +1090,7 @@ async function assertMcpContractComparison(
       actual.tools.map(({ name }) => name).sort(),
       [
         "code_diff",
+        "get_example",
         "grep",
         "list",
         "pkg_changelog",
@@ -3232,6 +3237,415 @@ export function compareResolveTargetText(
   return {
     known,
     unexpected: actual === reference ? [] : ["terminal text"],
+  };
+}
+
+const EXAMPLE_QUERY = "Read a JSON file in Rust with serde_json";
+const EXAMPLE_TOOL = "get_example";
+
+async function runExampleCliSubset(options: CliSmokeOptions): Promise<void> {
+  const isolated = createIsolatedSmokeEnvironment("githits-cli-example-");
+  try {
+    assertJsonErrorCode(
+      await runCliWithEnv(
+        ["example", EXAMPLE_QUERY, "--json"],
+        isolated.env,
+        options.target,
+      ),
+      "example CLI auth",
+      "AUTH_REQUIRED",
+    );
+    const auth = await runMcpOutput(
+      EXAMPLE_TOOL,
+      { query: EXAMPLE_QUERY, format: "json" },
+      isolated.env,
+      options.target,
+      1,
+    );
+    assert(
+      assertCleanErrorEnvelope(auth, "example MCP auth").code ===
+        "AUTH_REQUIRED",
+      "example MCP requires login",
+    );
+    if (options.target.kind === "native") {
+      await assertExampleFixture(options.target, options.compare, isolated.env);
+    }
+  } finally {
+    isolated.cleanup();
+  }
+  if (options.mode === "live") await runLiveExampleComparison(options);
+}
+
+async function assertExampleFixture(
+  native: CliLaunchTarget,
+  baseline: CliLaunchTarget | undefined,
+  isolatedEnv: Record<string, string>,
+): Promise<void> {
+  const solutionId = "01900000-0000-7000-8000-000000000012";
+  const markdown = exampleDisplayContract.url.replace(
+    'print("example")',
+    '\tprint("\u001b[31mexample\u001b[0m")\r\n\t# comment',
+  );
+  const clean = exampleDisplayContract.url.replace(
+    'print("example")',
+    '\tprint("example")\n\t# comment',
+  );
+  const requestCounts = { public: 0, legacy: 0 };
+  let failure: { status: number; code: string } | undefined;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request): Promise<Response> {
+      const path = new URL(request.url).pathname;
+      if (
+        request.method !== "POST" ||
+        (path !== "/search" && path !== "/v1/examples/search")
+      ) {
+        return new Response(null, { status: 404 });
+      }
+      const isPublic = path === "/v1/examples/search";
+      requestCounts[isPublic ? "public" : "legacy"]++;
+      const body: unknown = await request.json();
+      assertRecord(body, "example request body");
+      assert(
+        body.query === EXAMPLE_QUERY && body.language === "rust",
+        "example request changed the query or language",
+      );
+      assert(
+        body.license_mode === "custom",
+        "example request changed the license mode",
+      );
+      if (isPublic) {
+        assertDeepEqual(
+          Object.keys(body).sort(),
+          ["language", "license_mode", "query"],
+          "public example request keys",
+        );
+      } else {
+        assert(
+          body.source_format === "cli" || body.source_format === "mcp",
+          "TypeScript example requests native source syntax",
+        );
+        assert(
+          body.include_explanation === false,
+          "fixture comparison requests the default explanation mode",
+        );
+      }
+      if (failure) {
+        return Response.json(
+          {
+            code: failure.code,
+            detail: "Fixture example request was rejected.",
+          },
+          {
+            status: failure.status,
+            headers: failure.status === 429 ? { "Retry-After": "12" } : {},
+          },
+        );
+      }
+      return isPublic
+        ? Response.json({
+            result: markdown,
+            solution_id: solutionId,
+            search_status: "complete",
+          })
+        : new Response(markdown, {
+            headers: { "Content-Type": "text/markdown" },
+          });
+    },
+  });
+  try {
+    const env = {
+      ...isolatedEnv,
+      GITHITS_API_TOKEN: "local-example-smoke-token",
+      GITHITS_API_URL: server.url.origin,
+      GITHITS_PUBLIC_API_URL: server.url.origin,
+    };
+    const cli = [
+      "example",
+      EXAMPLE_QUERY,
+      "--lang",
+      "rust",
+      "--license",
+      "custom",
+    ];
+    const mcp = {
+      query: EXAMPLE_QUERY,
+      language: "rust",
+      license_mode: "custom",
+    };
+    const explain = await runCliWithEnv(
+      [...cli, "--explain", "--json"],
+      env,
+      native,
+    );
+    assertJsonErrorCode(explain, "example CLI --explain", "UNSUPPORTED_OPTION");
+    assert(
+      explain.stderr.includes("--explain"),
+      "unsupported example option must name --explain",
+    );
+    assert(
+      requestCounts.public === 0,
+      "--explain submitted a generation request",
+    );
+    const invalidExampleCalls = [
+      {
+        args: ["example", "--json"],
+        error: "error: missing required argument 'query'",
+      },
+      {
+        args: ["example", EXAMPLE_QUERY, "--license", "bad-mode", "--json"],
+        error:
+          "error: option '--license <mode>' argument 'bad-mode' is invalid. Allowed choices are strict, yolo, custom.",
+      },
+    ];
+    const expectedJson = JSON.stringify({
+      result: markdown,
+      solution_id: solutionId,
+    });
+    for (const target of baseline ? [native, baseline] : [native]) {
+      for (const { args, error } of invalidExampleCalls) {
+        const invalid = await runCliWithEnv(args, env, target);
+        assertJsonErrorCode(
+          invalid,
+          "example CLI parse error",
+          "INVALID_ARGUMENT",
+        );
+        assertDeepEqual(
+          assertCleanErrorEnvelope(invalid.stderr, "example CLI parse error"),
+          { error, code: "INVALID_ARGUMENT", retryable: false },
+          "example CLI parse error",
+        );
+      }
+      const text = await runCliWithEnv(cli, env, target);
+      assert(
+        text.exitCode === 0 && text.stdout === `${clean}\n`,
+        "example CLI changed sanitized Markdown or its final newline",
+      );
+      const json = await runCliWithEnv([...cli, "--json"], env, target);
+      assert(
+        json.exitCode === 0 && json.stdout === `${expectedJson}\n`,
+        "example CLI JSON changed generated Markdown or the solution ID",
+      );
+      const mcpText = await runMcpOutput(EXAMPLE_TOOL, mcp, env, target);
+      assert(
+        mcpText === `${markdown.trimEnd()}\n\nsolution_id: ${solutionId}`,
+        "example MCP text changed Markdown or its solution ID trailer",
+      );
+      const mcpJson = await runMcpOutput(
+        EXAMPLE_TOOL,
+        { ...mcp, format: "json" },
+        env,
+        target,
+      );
+      assert(
+        mcpJson === expectedJson,
+        "example MCP JSON changed generated Markdown or the solution ID",
+      );
+
+      failure = { status: 429, code: "RATE_LIMITED" };
+      const quota = await runCliWithEnv([...cli, "--json"], env, target);
+      assertJsonErrorCode(quota, "example CLI quota", "RATE_LIMITED");
+      const parsed = assertCleanErrorEnvelope(
+        quota.stderr,
+        "example CLI quota",
+      );
+      assert(
+        parsed.retryable &&
+          parsed.details?.retryAfterSeconds === 12 &&
+          parsed.details?.status === 429,
+        "example quota recovery lost Retry-After or status",
+      );
+      failure = { status: 401, code: "REAUTH_REQUIRED" };
+      const reauth = await runMcpOutput(
+        EXAMPLE_TOOL,
+        { ...mcp, format: "json" },
+        env,
+        target,
+        1,
+      );
+      assertDeepEqual(
+        assertCleanErrorEnvelope(reauth, "example MCP provider reauth"),
+        {
+          error: "Please sign in again to continue.",
+          code: "REAUTH_REQUIRED",
+          retryable: false,
+          details: {
+            action:
+              "Sign in again in the GitHits app, then retry your request.",
+          },
+        },
+        "example MCP provider reauth",
+      );
+      failure = { status: 403, code: "TERMS_ACCEPTANCE_REQUIRED" };
+      const terms = await runCliWithEnv([...cli, "--json"], env, target);
+      assertJsonErrorCode(
+        terms,
+        "example CLI terms",
+        "TERMS_ACCEPTANCE_REQUIRED",
+      );
+      const termsError = assertCleanErrorEnvelope(
+        terms.stderr,
+        "example CLI terms",
+      );
+      assert(
+        !termsError.retryable &&
+          termsError.details?.action === "githits settings terms accept",
+        "example terms recovery lost the acceptance action",
+      );
+      failure = undefined;
+    }
+    failure = { status: 400, code: "VALIDATION_ERROR" };
+    const validation = await runCliWithEnv([...cli, "--json"], env, native);
+    assertJsonErrorCode(
+      validation,
+      "example CLI rejected language",
+      "INVALID_ARGUMENT",
+    );
+    const validationError = assertCleanErrorEnvelope(
+      validation.stderr,
+      "example CLI rejected language",
+    );
+    assert(
+      !validationError.retryable &&
+        validationError.details?.apiCode === "VALIDATION_ERROR",
+      "example validation lost the public error code",
+    );
+    failure = { status: 504, code: "TIMEOUT" };
+    const timeout = await runCliWithEnv([...cli, "--json"], env, native);
+    assertJsonErrorCode(timeout, "example CLI uncertain timeout", "TIMEOUT");
+    const parsed = assertCleanErrorEnvelope(
+      timeout.stderr,
+      "example CLI uncertain timeout",
+    );
+    assert(
+      !parsed.retryable && parsed.error.includes("may already have been saved"),
+      "example timeout must not recommend immediate resubmission",
+    );
+    failure = { status: 503, code: "UPSTREAM_UNAVAILABLE" };
+    const unavailable = await runCliWithEnv([...cli, "--json"], env, native);
+    assertJsonErrorCode(
+      unavailable,
+      "example CLI uncertain server error",
+      "BACKEND_ERROR",
+    );
+    const serverError = assertCleanErrorEnvelope(
+      unavailable.stderr,
+      "example CLI uncertain server error",
+    );
+    assert(
+      !serverError.retryable &&
+        serverError.error.includes("may already have been saved"),
+      "an example server error must not recommend immediate resubmission",
+    );
+    assertDeepEqual(
+      requestCounts,
+      { public: 10, legacy: baseline ? 7 : 0 },
+      "one fixture submission per example call",
+    );
+    console.log(
+      "Example fixture passed: CLI/MCP Markdown and JSON, unsupported option, quota, authorization recovery, validation, uncertain timeout, single submission",
+    );
+  } finally {
+    server.stop(true);
+  }
+}
+
+async function runLiveExampleComparison(
+  options: CliSmokeOptions,
+): Promise<void> {
+  const env = {
+    ...inheritedEnv(),
+    GITHITS_DISABLE_UPDATE_CHECK: "1",
+    GITHITS_DISABLE_SKILL_UPDATE: "1",
+    NO_COLOR: "1",
+  };
+  const cli = ["example", EXAMPLE_QUERY, "--lang", "rust", "--json"];
+  const mcp = { query: EXAMPLE_QUERY, language: "rust", format: "json" };
+  let submissions = 0;
+  for (const [label, target] of [
+    ["target", options.target],
+    ["TypeScript baseline", options.compare],
+  ] as const) {
+    if (!target) continue;
+    submissions++;
+    console.log(`Submitting generation ${submissions} (${label} CLI)`);
+    const cliResult = await runCliWithEnv(cli, env, target);
+    const cliMetadata = exampleLiveMetadata(
+      assertJsonOutput(cliResult, "live example CLI"),
+      "live example CLI",
+    );
+    console.log(`Completed ${label} CLI: ${JSON.stringify(cliMetadata)}`);
+    submissions++;
+    console.log(`Submitting generation ${submissions} (${label} MCP)`);
+    const mcpMetadata = await trackSmokeStep("mcp example generation", () =>
+      withMcpClient(target, { env }, async (client) => {
+        const result = await client.callTool(
+          { name: EXAMPLE_TOOL, arguments: mcp },
+          undefined,
+          { timeout: 260_000 },
+        );
+        assert(
+          !result.isError &&
+            Array.isArray(result.content) &&
+            result.content.length === 1,
+          "live example MCP must return one successful text block",
+        );
+        const content: unknown = result.content[0];
+        assertRecord(content, "live example MCP content");
+        assert(
+          content.type === "text" && typeof content.text === "string",
+          "live example MCP expected JSON text",
+        );
+        return exampleLiveMetadata(
+          parseJson(content.text, "live example MCP"),
+          "live example MCP",
+        );
+      }),
+    );
+    console.log(`Completed ${label} MCP: ${JSON.stringify(mcpMetadata)}`);
+  }
+  console.log(
+    `Checked ${submissions} separate generations. Generated prose, source evidence, citation syntax and saved IDs may differ. The exact output comparison uses the loopback fixture.`,
+  );
+}
+
+function exampleLiveMetadata(
+  value: unknown,
+  context: string,
+): { markdownBytes: number; sourceLinks: number; nativeReadCalls: number } {
+  assertRecord(value, context);
+  assertDeepEqual(
+    Object.keys(value).sort(),
+    ["result", "solution_id"],
+    `${context} envelope`,
+  );
+  const { result, solution_id } = value;
+  assert(
+    typeof result === "string" && typeof solution_id === "string",
+    `${context} missing Markdown or solution ID`,
+  );
+  assert(
+    /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(solution_id),
+    `${context} invalid solution ID`,
+  );
+  assert(
+    result.trimEnd().endsWith(`/solutions/${solution_id})`),
+    `${context} saved link and solution ID disagree`,
+  );
+  const sourceLinks = [
+    ...result.matchAll(/^\s*- \[Source \d+\]\(https?:\/\//gm),
+  ].length;
+  assert(
+    sourceLinks > 0,
+    `${context} expected at least one source link for the pinned query`,
+  );
+  return {
+    markdownBytes: Buffer.byteLength(result),
+    sourceLinks,
+    nativeReadCalls: [
+      ...result.matchAll(/^\s+(?:npx githits@latest read |read\(\{)/gm),
+    ].length,
   };
 }
 
@@ -7172,6 +7586,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   }
   if (options.caseName === "pkg_upgrade_review") {
     await runUpgradeReviewCliSubset(options);
+    return;
+  }
+  if (options.caseName === "get_example") {
+    await runExampleCliSubset(options);
     return;
   }
   if (options.caseName === "resolve_target") {

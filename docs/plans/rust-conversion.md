@@ -348,12 +348,21 @@ Latest version, per-advisory publications and assessment, statement evidence,
 ranking, migration guides and Pub admission remain public API gaps. Standalone
 changelog statements differ from upgrade review's range analysis.
 
-The next slice ports `resolve` and `resolve_target` through the public target
-resolution route. The client preserves canonical identities, ranked and related
-targets, ambiguity and malicious-content decisions. The CLI and MCP share
-validation and rendering, and offer direct continuation only for replayable
-targets that meet the TypeScript confidence and safety rules. Distinct producer
-replay locators and Pub filter admission remain public API gaps.
+Rust `resolve` and `resolve_target` rank packages, repositories and documentation
+sites through the public target resolution route. Both hosts keep rank and
+ambiguity evidence, avoid unsafe continuations, and share the TypeScript
+descriptor. See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/635)
+and [native hosts](https://github.com/githits-com/githits-cli/pull/636).
+Distinct producer replay locators and Pub filter admission remain public API
+gaps. Production host comparison and measurement remain open pending working
+[credential retrieval](https://github.com/githits-com/githits-cli/pull/636#issuecomment-7567340646).
+
+Rust `example` and `get_example` generate and save examples through the public
+example route. The CLI, MCP and embedding library preserve Markdown, reference
+attribution and saved identity. The public API still lacks native read
+locators, the explanation flag, language suggestions and live progress. An
+explicit `--explain` is rejected before generation. See the
+[generated examples contract](../implementation/rust-workspace.md#generated-examples).
 
 Later tool ordering and research progress stay at outcome level until
 reorientation.

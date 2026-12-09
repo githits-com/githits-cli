@@ -60,7 +60,7 @@ pub fn tool_definition(name: &str) -> Option<ToolDefinition> {
 }
 
 /// Callable tools implemented by this library.
-pub fn definitions() -> [ToolDefinition; 12] {
+pub fn definitions() -> [ToolDefinition; 13] {
     [
         tool_definition("pkg_info").expect("package info descriptor"),
         grep_definition(),
@@ -74,6 +74,7 @@ pub fn definitions() -> [ToolDefinition; 12] {
         tool_definition("pkg_changelog").expect("package changelog descriptor"),
         tool_definition("pkg_upgrade_review").expect("package upgrade review descriptor"),
         tool_definition("resolve_target").expect("resolve target descriptor"),
+        tool_definition("get_example").expect("example descriptor"),
     ]
 }
 

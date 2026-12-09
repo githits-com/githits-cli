@@ -1108,6 +1108,16 @@ describe("CLI transitive vulnerability smoke contract", () => {
 });
 
 describe("smoke script options", () => {
+  it("example subset defaults to the zero-credit fixture", () => {
+    expect(parseCliSmokeArgs(["--case", "get_example"])).toMatchObject({
+      caseName: "get_example",
+      mode: "unauthenticated",
+    });
+    expect(
+      parseCliSmokeArgs(["--case", "get_example", "--mode", "live"]).mode,
+    ).toBe("live");
+  });
+
   const tempDirs: string[] = [];
 
   afterEach(() => {
