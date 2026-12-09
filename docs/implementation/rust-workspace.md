@@ -20,11 +20,10 @@ in-memory TypeScript MCP server. It writes the packaged asset at
 
 Cargo embeds the generated contract from inside the crate. Rust callers can
 inspect the whole stable catalogue by name through `tool_definition()`.
-`definitions()` returns the implemented `pkg_info`, `grep`, and `read` descriptors
+`definitions()` returns the implemented `pkg_info`, `grep`, `read`, and `list` descriptors
 with callable descriptions. Hosts that also expose `quick_start` can return
 `quick_start_guide()` and append `mcp_session_prerequisite()` to their
-operational tool descriptions. The native stdio server offers those four
-tools. The Rust suite checks that the advertised schemas match native
+operational tool descriptions. The native stdio server offers all five tools. The Rust suite checks that the advertised schemas match native
 input support before a new TypeScript input can drift into the Rust contract.
 
 ## Embedding
@@ -77,7 +76,8 @@ must provide a nonblank cursor. The public API owns the page-size default and
 the cursor format. The client allows at least 120 seconds, or five seconds
 beyond the server budget of 30 seconds plus the requested wait when that
 deadline is longer. This also applies to continuations. `ListProblem` preserves
-structured preparation and repository fallback evidence supplied by the API.
+an indexing reference and the repository URL and commit SHA when the public
+API supplies them.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an
@@ -114,12 +114,28 @@ structured symbol-resolution results need public API support. The field
 contract also tracks missing continuation, provenance, estimates and typed
 recovery evidence. [Read field contract](https://github.com/githits-com/githits-cli/pull/608#field-contract)
 
+### List
+
+Register the shared `list` descriptor and deserialize calls as `ListInput`.
+`prepare()` validates the exact target and path operands, source filters, page
+size and the 0–210000 ms wait. Run `ListQuery::run()` with the host's `ListApi`
+and text options. The tool sends a 30000 ms default wait on initial and
+continuation calls. Repeat the same selection and pass `nextCursor` verbatim
+to continue.
+
+Annotated text shows paths and read guidance. CLI `--silent` emits only
+paths. JSON preserves entry order, exact read and browse actions, source
+resolution and public preparation status. A retry to use a pinned repository
+instead of a package keeps the selection and drops the package's cursor.
+The [list field contract](https://github.com/githits-com/githits-cli/pull/611#public-api-field-contract)
+tracks missing guidance, aggregate estimates, provenance and typed recovery.
+
 ## CLI and authentication
 
 The release build produces `target/release/githits`. Use `pkg info` for text,
 `pkg info --json` for structured package output, `grep` for mixed-source
-matching, and `read` to follow an indexed file or page locator.
-`mcp start` serves `quick_start`, `pkg_info`, `grep`, and `read` over stdio.
+matching, `list` for inventory, and `read` to follow an indexed file or page locator.
+`mcp start` serves `quick_start`, `pkg_info`, `grep`, `read`, and `list` over stdio.
 Use a positional package spec or up to 30 repeated `--package` flags in
 the CLI, and `target` or `targets` in MCP. The native host sends at most four
 package requests concurrently for each batch. JSON has one `results` entry for
@@ -171,6 +187,7 @@ bun run smoke:cli -- --case grep --cli-bin target/release/githits --compare-cli-
 bun run smoke:mcp -- --case grep --cli-bin target/release/githits
 bun run smoke:cli -- --case read --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 bun run smoke:mcp -- --case read --cli-bin target/release/githits
+bun run smoke:cli -- --case list --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 ```
 
 The subset checks unauthenticated handling using an isolated config and uses
@@ -181,3 +198,6 @@ normalizes counts and refresh dates that can change between requests.
 The grep subset tests repository and hosted-documentation matching and
 continuation. The native read subsets replay the emitted repository and hosted
 page locators and check that the returned ranges are preserved.
+The list subset compares package, repository and hosted-documentation inventory,
+replays a continuation cursor, and opens returned file and page actions through
+both native read surfaces.

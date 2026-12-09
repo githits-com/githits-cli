@@ -4,6 +4,7 @@ mod catalog;
 mod error;
 mod format;
 mod grep;
+mod list;
 mod pkg_info;
 mod read;
 
@@ -31,3 +32,8 @@ pub use read::{
     DEFAULT_READ_WAIT_MS, MAX_READ_LINE, ReadInput, ReadQuery, ReadSyntax, ReadTextOptions,
     is_exact_file,
 };
+
+pub use githits_api::{
+    ListApi, ListError, ListIntent, ListRequest, ListResponse, MAX_LIST_WAIT_TIMEOUT_MS,
+};
+pub use list::{ListInput, ListQuery, ListSyntax, ListTextOptions, format_list_error};

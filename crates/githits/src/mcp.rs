@@ -1,8 +1,9 @@
 use crate::{Failure, PackageOutput, Surface, execute};
 use githits_tools::{
-    Format, GrepInput, GrepSyntax, GrepTextOptions, PkgInfoInput, ReadInput, ReadSyntax,
-    ReadTextOptions, TextOptions, definitions, format_grep_error, mcp_session_prerequisite,
-    quick_start_guide, tool_definition,
+    Format, GrepInput, GrepSyntax, GrepTextOptions, ListInput, ListSyntax, ListTextOptions,
+    PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions, TextOptions, definitions,
+    format_grep_error, format_list_error, mcp_session_prerequisite, quick_start_guide,
+    tool_definition,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -84,6 +85,13 @@ where
         if request.name == "read" {
             return Ok(
                 call_read(Value::Object(request.arguments.unwrap_or_default()))
+                    .await
+                    .into(),
+            );
+        }
+        if request.name == "list" {
+            return Ok(
+                call_list(Value::Object(request.arguments.unwrap_or_default()))
                     .await
                     .into(),
             );
@@ -191,6 +199,38 @@ async fn call_read(mut arguments: Value) -> CallToolResult {
             let output = match format {
                 Format::Json => error.json(),
                 Format::Text => error.text(80, None),
+            };
+            CallToolResult::error(vec![ContentBlock::text(output)])
+        }
+    }
+}
+
+async fn call_list(mut arguments: Value) -> CallToolResult {
+    let descriptor = tool_definition("list").expect("list descriptor");
+    let mut issues = Vec::new();
+    schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
+    if !issues.is_empty() {
+        return invalid_tool_input("list", &issues.join(", "));
+    }
+    let input = match ListInput::deserialize(&arguments) {
+        Ok(input) => input,
+        Err(error) => return invalid_tool_input("list", &error.to_string()),
+    };
+    let format = input.format;
+    let target = input.target.clone();
+    let options = ListTextOptions {
+        syntax: ListSyntax::Mcp,
+        silent: false,
+        width: 0,
+        color: false,
+    };
+    match crate::list::execute(input, options).await {
+        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
+        Err(mut error) => {
+            add_auth_action(&mut error);
+            let output = match format {
+                Format::Json => error.json(),
+                Format::Text => format_list_error(&error, &target, 80),
             };
             CallToolResult::error(vec![ContentBlock::text(output)])
         }
@@ -383,6 +423,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_mcp_rejects_an_over_cap_wait_before_authentication() {
+        let response = call_list(json!({
+            "target":"npm:express",
+            "wait_timeout_ms":210001,
+            "format":"json",
+        }))
+        .await;
+        assert_eq!(response.is_error, Some(true));
+        assert_eq!(
+            response.content[0].as_text().unwrap().text,
+            "Input validation error: Invalid arguments for tool list: wait_timeout_ms: Too big: expected number to be <=210000"
+        );
+    }
+
+    #[tokio::test]
     async fn read_mcp_reports_public_validation_errors() {
         for (arguments, expected) in [
             (
@@ -521,8 +576,8 @@ mod tests {
                 }
                 2 => {
                     let tools = result["tools"].as_array().unwrap();
-                    let [quick_start, package, grep, read] = tools.as_slice() else {
-                        panic!("expected four registered tools");
+                    let [quick_start, package, grep, read, list] = tools.as_slice() else {
+                        panic!("expected five registered tools");
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
@@ -531,6 +586,10 @@ mod tests {
                     assert_eq!(read["name"], "read");
                     assert_eq!(read["inputSchema"], descriptor.input_schema);
                     assert_eq!(read["annotations"]["readOnlyHint"], true);
+                    let descriptor = tool_definition("list").unwrap();
+                    assert_eq!(list["name"], "list");
+                    assert_eq!(list["inputSchema"], descriptor.input_schema);
+                    assert_eq!(list["annotations"]["readOnlyHint"], true);
                     assert_eq!(
                         grep["inputSchema"]["properties"]["wait_timeout_ms"]["maximum"],
                         210000

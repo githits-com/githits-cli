@@ -1,5 +1,6 @@
 mod auth;
 mod grep;
+mod list;
 mod mcp;
 mod read;
 
@@ -27,6 +28,8 @@ struct Cli {
 enum Command {
     /// Find regex or literal matches across source and documentation.
     Grep(Box<grep::GrepArgs>),
+    /// List files and documentation in a target.
+    List(Box<list::ListArgs>),
     /// Read an indexed file, code symbol, or docs section.
     Read(Box<read::ReadArgs>),
     /// Inspect packages and their releases.
@@ -74,6 +77,7 @@ async fn main() -> ExitCode {
     };
     match cli.command {
         Command::Grep(args) => args.run().await,
+        Command::List(args) => args.run().await,
         Command::Read(args) => args.run().await,
         Command::Pkg {
             command:
@@ -159,17 +163,20 @@ fn parse_cli() -> Result<Cli, ExitCode> {
     }
     let grep = argv.get(1).is_some_and(|arg| arg == "grep");
     let read = argv.get(1).is_some_and(|arg| arg == "read");
+    let list = argv.get(1).is_some_and(|arg| arg == "list");
     let package_info =
         argv.get(1).is_some_and(|arg| arg == "pkg") && argv.get(2).is_some_and(|arg| arg == "info");
     let json = argv
         .iter()
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "--json");
-    if (grep || package_info || read) && json {
+    if (grep || package_info || read || list) && json {
         let message = match error.kind() {
             ErrorKind::MissingRequiredArgument => {
                 let name = if package_info {
                     "spec"
+                } else if list {
+                    "target"
                 } else if error
                     .get(ContextKind::InvalidArg)
                     .is_some_and(|args| args.to_string().contains("<PATTERN>"))

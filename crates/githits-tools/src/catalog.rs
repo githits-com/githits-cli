@@ -60,11 +60,12 @@ pub fn tool_definition(name: &str) -> Option<ToolDefinition> {
 }
 
 /// Callable tools implemented by this library.
-pub fn definitions() -> [ToolDefinition; 3] {
+pub fn definitions() -> [ToolDefinition; 4] {
     [
         tool_definition("pkg_info").expect("package info descriptor"),
         grep_definition(),
         tool_definition("read").expect("read descriptor"),
+        tool_definition("list").expect("list descriptor"),
     ]
 }
 

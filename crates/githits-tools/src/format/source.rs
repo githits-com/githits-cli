@@ -1,0 +1,212 @@
+use super::{repository_name, wrap};
+use githits_api::{ListIdentity, ListTargetResolution, ReadCodeIdentity, ReadCodeResolution};
+
+#[derive(Clone, Copy)]
+struct Identity<'a> {
+    kind: Option<&'a str>,
+    registry: Option<&'a str>,
+    name: Option<&'a str>,
+    version: Option<&'a str>,
+    repo_url: Option<&'a str>,
+    git_ref: Option<&'a str>,
+    commit_sha: Option<&'a str>,
+}
+
+impl<'a> From<&'a ReadCodeIdentity> for Identity<'a> {
+    fn from(identity: &'a ReadCodeIdentity) -> Self {
+        Self {
+            kind: identity.kind.as_deref(),
+            registry: identity.registry.as_deref(),
+            name: identity.name.as_deref(),
+            version: identity.version.as_deref(),
+            repo_url: identity.repo_url.as_deref(),
+            git_ref: identity.git_ref.as_deref(),
+            commit_sha: identity.commit_sha.as_deref(),
+        }
+    }
+}
+
+impl<'a> From<&'a ListIdentity> for Identity<'a> {
+    fn from(identity: &'a ListIdentity) -> Self {
+        Self {
+            kind: identity.kind.as_deref(),
+            registry: identity.registry.as_deref(),
+            name: identity.package_name.as_deref(),
+            version: identity.version.as_deref(),
+            repo_url: identity.repo_url.as_deref(),
+            git_ref: identity.git_ref.as_deref(),
+            commit_sha: identity.commit_sha.as_deref(),
+        }
+    }
+}
+
+impl Identity<'_> {
+    fn label(self) -> Option<String> {
+        let short_commit = self
+            .commit_sha
+            .map(|sha| sha.chars().take(8).collect::<String>());
+        let revision = short_commit.as_deref().or(self.git_ref);
+        if let Some(repo) = self.repo_url {
+            let name = repository_name(repo);
+            return Some(
+                revision
+                    .map(|reference| format!("{name}@{reference}"))
+                    .unwrap_or(name),
+            );
+        }
+        if let (Some(registry), Some(name)) = (self.registry, self.name) {
+            let version = self
+                .version
+                .map(|value| format!("@{value}"))
+                .unwrap_or_default();
+            return Some(format!("{}:{name}{version}", registry.to_lowercase()));
+        }
+        revision.or(self.version).map(str::to_owned)
+    }
+
+    fn same_commit(self, other: Self) -> bool {
+        self.repo_url.is_some()
+            && self.commit_sha.is_some()
+            && self.repo_url == other.repo_url
+            && self.commit_sha == other.commit_sha
+    }
+}
+
+pub(crate) struct SourceResolution<'a> {
+    requested: Option<Identity<'a>>,
+    resolved: Option<Identity<'a>>,
+    served: Option<Identity<'a>>,
+    pub(crate) freshness: Option<&'a str>,
+    reason: Option<&'a str>,
+}
+
+impl<'a> From<&'a ReadCodeResolution> for SourceResolution<'a> {
+    fn from(value: &'a ReadCodeResolution) -> Self {
+        Self {
+            requested: Some((&value.requested).into()),
+            resolved: Some((&value.resolved_requested).into()),
+            served: Some((&value.served).into()),
+            freshness: value.freshness.as_deref(),
+            reason: value.freshness_reason.as_deref(),
+        }
+    }
+}
+
+impl<'a> From<&'a ListTargetResolution> for SourceResolution<'a> {
+    fn from(value: &'a ListTargetResolution) -> Self {
+        Self {
+            requested: value.requested.as_ref().map(Into::into),
+            resolved: value.resolved_requested.as_ref().map(Into::into),
+            served: value.served.as_ref().map(Into::into),
+            freshness: value.freshness.as_deref(),
+            reason: value.freshness_reason.as_deref(),
+        }
+    }
+}
+
+impl SourceResolution<'_> {
+    pub(crate) fn served_row(&self) -> Option<String> {
+        let served = self.served?;
+        let source = served.label()?;
+        let mut details = Vec::new();
+        if served.commit_sha.is_some()
+            && let Some(reference) = served.git_ref.filter(|value| !sha_like(value))
+        {
+            details.push(format!("indexed from ref {reference}"));
+        }
+        let freshness = match self.freshness {
+            Some("fallback_recent") => Some("older snapshot"),
+            Some("provisional") => Some("provisional"),
+            _ => None,
+        };
+        details.extend(freshness.map(str::to_owned));
+        Some(if details.is_empty() {
+            source
+        } else {
+            format!("{source} ({})", details.join(", "))
+        })
+    }
+
+    pub(crate) fn freshness_details(&self) -> Vec<String> {
+        let state = self.freshness;
+        if state == Some("current") {
+            return Vec::new();
+        }
+        let mut details = Vec::new();
+        if let Some(requested) = self.resolved.or(self.requested)
+            && !self
+                .served
+                .is_some_and(|served| requested.same_commit(served))
+            && let Some(label) = requested.label()
+        {
+            let observed = requested.commit_sha.is_some()
+                && matches!(
+                    self.requested.and_then(|identity| identity.kind),
+                    Some("repo_head" | "repo_default_branch")
+                );
+            details.push(format!(
+                "Requested: {label}{}",
+                if observed { " (observed HEAD)" } else { "" }
+            ));
+        }
+        if state == Some("unavailable") {
+            details.push("Target unavailable.".into());
+        }
+        match self.reason {
+            Some("ref_resolution_deferred") => {
+                details.push("Branch resolution is deferred.".into())
+            }
+            Some("no_current_fallback") if self.served.is_none() => {
+                details.push(
+                    "Requested target is being indexed; no current snapshot is available yet."
+                        .into(),
+                );
+            }
+            Some("requested_ref_indexing" | "no_current_fallback") => {
+                details.push("Requested ref is being indexed.".into())
+            }
+            _ if state == Some("indexing") => {
+                details.push("Requested target is being indexed.".into())
+            }
+            _ => {}
+        }
+        if !matches!(
+            state,
+            Some("fallback_recent" | "indexing" | "provisional" | "unavailable")
+        ) {
+            let reason = self
+                .reason
+                .map(|reason| format!("; reason: {reason}"))
+                .unwrap_or_default();
+            details.push(format!(
+                "Resolution state: {}{reason}",
+                state.unwrap_or("unknown")
+            ));
+        } else if let Some(reason) = self.reason
+            && !matches!(
+                reason,
+                "exact_current"
+                    | "exact_provisional"
+                    | "no_current_fallback"
+                    | "ref_resolution_deferred"
+                    | "requested_ref_indexing"
+            )
+        {
+            details.push(format!("Resolution reason: {reason}"));
+        }
+        details
+    }
+}
+
+fn sha_like(reference: &str) -> bool {
+    (7..=40).contains(&reference.len()) && reference.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub(crate) fn effective_width(width: usize) -> usize {
+    if width == 0 { 80 } else { width.max(5) }
+}
+
+pub(crate) fn source_bullet(text: &str, width: usize) -> String {
+    let prose = wrap(text, effective_width(width) - 4, false);
+    format!("  - {}", prose.replace('\n', "\n    "))
+}

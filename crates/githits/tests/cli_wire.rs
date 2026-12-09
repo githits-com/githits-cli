@@ -530,3 +530,32 @@ fn help_and_version_are_available_with_invalid_network_configuration() {
         assert!(output.stderr.is_empty());
     }
 }
+
+#[test]
+fn list_cli_reports_invalid_operands_before_malformed_numeric_flags() {
+    for (args, message) in [
+        (vec!["", "--wait", "1ms"], "<target> is required."),
+        (
+            vec!["site:docs.example.test", "/", "/guide", "--limit", "bad"],
+            "`/` cannot be combined with other site [paths...].",
+        ),
+        (
+            vec!["npm:demo", "--wait", "1ms"],
+            "--wait must be an integer from 0 to 210000.",
+        ),
+    ] {
+        let output = Command::new(CLI)
+            .args(["list", "--json"])
+            .args(args)
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "INVALID_ARGUMENT");
+        assert_eq!(error["error"], message);
+    }
+}

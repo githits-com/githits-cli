@@ -14,6 +14,7 @@ import {
   assertTransitiveVulnerabilityText,
   buildMcpParityCommand,
   compareGrepJson,
+  compareListJson,
   comparePkgInfoJson,
   comparePkgInfoText,
   compareReadJson,
@@ -1202,5 +1203,37 @@ it("compares read output and reports only absent source evidence as known", () =
   ).toEqual({
     known: [],
     unexpected: ["read text"],
+  });
+});
+
+it("reports only absent list evidence as a known gap", () => {
+  expect(parseCliSmokeArgs(["--case", "list"]).caseName).toBe("list");
+  const expected = {
+    nextCursor: "opaque",
+    hint: "source-authored guidance",
+    indexingEstimates: [{ kind: "source" }],
+    targetResolution: {
+      served: { commitSha: "abc", committedAt: "2026-03-19T00:00:00Z" },
+    },
+  };
+  expect(
+    compareListJson(
+      {
+        nextCursor: "wrong",
+        targetResolution: { served: { commitSha: "abc" } },
+      },
+      expected,
+    ),
+  ).toEqual({
+    known: ["hint", "indexingEstimates", "targetResolution.served.committedAt"],
+    unexpected: ["nextCursor"],
+  });
+  expect(compareListJson({ ...expected, hint: "other" }, expected)).toEqual({
+    known: [],
+    unexpected: ["hint"],
+  });
+  expect(compareListJson(expected, expected)).toEqual({
+    known: [],
+    unexpected: [],
   });
 });
