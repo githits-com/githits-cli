@@ -1,9 +1,13 @@
 use super::{ReadSyntax, ReadTextOptions, span};
 use crate::{
     Format, ToolError,
-    format::{date, repository_name, sanitize, wrap},
+    format::{
+        date, sanitize,
+        source::{SourceResolution, effective_width, source_bullet},
+        wrap,
+    },
 };
-use githits_api::{ReadCode, ReadCodeIdentity, ReadCodeResolution, ReadDocumentation};
+use githits_api::{ReadCode, ReadCodeIdentity, ReadDocumentation};
 use serde_json::{Value, json};
 
 pub(super) struct CodeOptions<'a> {
@@ -229,36 +233,10 @@ fn code_text(result: &ReadCode, hint: Option<&str>, options: ReadTextOptions) ->
     }
     let header = headers.join(if cli { " · " } else { " | " });
     let mut lines = vec![styled(&header, "1", options.color)];
-    let resolution = &result.target_resolution;
-    if let Some(source) = identity_label(&resolution.served) {
+    let resolution = SourceResolution::from(&result.target_resolution);
+    if let Some(source) = resolution.served_row() {
         lines.push("Sources:".into());
-        let mut details = Vec::new();
-        if resolution.served.commit_sha.is_some()
-            && let Some(reference) = resolution
-                .served
-                .git_ref
-                .as_deref()
-                .filter(|reference| !sha_like(reference))
-        {
-            details.push(format!("indexed from ref {reference}"));
-        }
-        let freshness = match resolution.freshness.as_deref() {
-            Some("fallback_recent") => Some("older snapshot"),
-            Some("provisional") => Some("provisional"),
-            _ => None,
-        };
-        details.extend(freshness.map(str::to_owned));
-        let suffix = if details.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", details.join(", "))
-        };
-        let prose = wrap(
-            &format!("{source}{suffix}"),
-            effective_width(options.width) - 4,
-            false,
-        );
-        lines.push(format!("  - {}", prose.replace('\n', "\n    ")));
+        lines.push(source_bullet(&source, options.width));
     }
     lines.push(String::new());
     if let Some(sentinel) = sentinel {
@@ -282,7 +260,7 @@ fn code_text(result: &ReadCode, hint: Option<&str>, options: ReadTextOptions) ->
             format!("hint: {hint}")
         });
     }
-    let freshness = freshness_details(resolution);
+    let freshness = resolution.freshness_details();
     if !freshness.is_empty() {
         lines.push(String::new());
         lines.extend(freshness.iter().map(|line| {
@@ -297,101 +275,6 @@ fn code_text(result: &ReadCode, hint: Option<&str>, options: ReadTextOptions) ->
         lines.push(String::new());
     }
     lines.join("\n")
-}
-
-fn effective_width(width: usize) -> usize {
-    if width == 0 { 80 } else { width.max(5) }
-}
-
-fn sha_like(reference: &str) -> bool {
-    (7..=40).contains(&reference.len()) && reference.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn identity_label(identity: &ReadCodeIdentity) -> Option<String> {
-    let short_commit = identity
-        .commit_sha
-        .as_ref()
-        .map(|sha| sha.chars().take(8).collect::<String>());
-    let revision = short_commit.as_deref().or(identity.git_ref.as_deref());
-    if let Some(repo) = &identity.repo_url {
-        let name = repository_name(repo);
-        return Some(
-            revision
-                .map(|ref_name| format!("{name}@{ref_name}"))
-                .unwrap_or(name),
-        );
-    }
-    if let (Some(registry), Some(name)) = (&identity.registry, &identity.name) {
-        let version = identity
-            .version
-            .as_ref()
-            .map(|value| format!("@{value}"))
-            .unwrap_or_default();
-        return Some(format!("{}:{name}{version}", registry.to_lowercase()));
-    }
-    revision.or(identity.version.as_deref()).map(str::to_owned)
-}
-
-fn freshness_details(resolution: &ReadCodeResolution) -> Vec<String> {
-    let state = resolution.freshness.as_deref();
-    if state == Some("current") {
-        return Vec::new();
-    }
-    let mut details = Vec::new();
-    let requested = &resolution.resolved_requested;
-    let served = &resolution.served;
-    if !(requested.repo_url.is_some()
-        && requested.commit_sha.is_some()
-        && requested.repo_url == served.repo_url
-        && requested.commit_sha == served.commit_sha)
-        && let Some(label) = identity_label(requested)
-    {
-        let observed = requested.commit_sha.is_some()
-            && matches!(
-                resolution.requested.kind.as_deref(),
-                Some("repo_head" | "repo_default_branch")
-            );
-        details.push(format!(
-            "Requested: {label}{}",
-            if observed { " (observed HEAD)" } else { "" }
-        ));
-    }
-    if state == Some("unavailable") {
-        details.push("Target unavailable.".into());
-    }
-    let reason = resolution.freshness_reason.as_deref();
-    match reason {
-        Some("ref_resolution_deferred") => details.push("Branch resolution is deferred.".into()),
-        Some("requested_ref_indexing" | "no_current_fallback") => {
-            details.push("Requested ref is being indexed.".into())
-        }
-        _ if state == Some("indexing") => details.push("Requested target is being indexed.".into()),
-        _ => {}
-    }
-    if !matches!(
-        state,
-        Some("fallback_recent" | "indexing" | "provisional" | "unavailable")
-    ) {
-        let reason = reason
-            .map(|reason| format!("; reason: {reason}"))
-            .unwrap_or_default();
-        details.push(format!(
-            "Resolution state: {}{reason}",
-            state.unwrap_or("unknown")
-        ));
-    } else if let Some(reason) = reason
-        && !matches!(
-            reason,
-            "exact_current"
-                | "exact_provisional"
-                | "no_current_fallback"
-                | "ref_resolution_deferred"
-                | "requested_ref_indexing"
-        )
-    {
-        details.push(format!("Resolution reason: {reason}"));
-    }
-    details
 }
 
 pub(super) fn documentation(

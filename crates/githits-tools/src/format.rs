@@ -1,3 +1,4 @@
+pub(crate) mod source;
 mod text;
 
 pub use text::{TextOptions, format_text};

@@ -45,7 +45,7 @@ interface ErrorEnvelope {
 export interface CliSmokeOptions {
   mode: "live" | "unauthenticated";
   target: CliLaunchTarget;
-  caseName?: "pkg_info" | "grep" | "read";
+  caseName?: "pkg_info" | "grep" | "read" | "list";
   compare?: CliLaunchTarget;
 }
 
@@ -400,9 +400,12 @@ export function parseCliSmokeArgs(
         caseName ||
         (requested !== "pkg_info" &&
           requested !== "grep" &&
-          requested !== "read")
+          requested !== "read" &&
+          requested !== "list")
       ) {
-        throw new Error("--case must specify pkg_info, grep, or read once");
+        throw new Error(
+          "--case must specify pkg_info, grep, read, or list once",
+        );
       }
       caseName = requested;
       index += 1;
@@ -431,7 +434,7 @@ export function parseCliSmokeArgs(
 
   if (compare && (!caseName || parsed.target.kind !== "native")) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info, grep, or read and --cli-bin",
+      "--compare-cli-entry requires --case pkg_info, grep, read, or list and --cli-bin",
     );
   }
   return {
@@ -1063,7 +1066,7 @@ async function assertMcpContractComparison(
     const actual = await withMcpClient(native, launch, readMcpContract);
     assertDeepEqual(
       actual.tools.map(({ name }) => name).sort(),
-      ["grep", "pkg_info", "quick_start", "read"],
+      ["grep", "list", "pkg_info", "quick_start", "read"],
       "Native MCP tool names",
     );
     for (const tool of actual.tools) {
@@ -1704,11 +1707,19 @@ export function compareReadText(
   actual: string,
   expected: string,
 ): PackageComparison {
+  return compareSourceDateText(actual, expected, "read text");
+}
+
+function compareSourceDateText(
+  actual: string,
+  expected: string,
+  label: string,
+): PackageComparison {
   if (actual === expected) return { known: [], unexpected: [] };
   const expectedLines = expected.split("\n");
   const sourceIndex = expectedLines.indexOf("Sources:");
   const sourceLine = expectedLines[sourceIndex + 1];
-  if (sourceIndex > 0 && sourceLine?.startsWith("  - ")) {
+  if (sourceIndex >= 0 && sourceLine?.startsWith("  - ")) {
     expectedLines[sourceIndex + 1] = sourceLine.replace(
       / \(committed \d{4}-\d{2}-\d{2}\)$|committed \d{4}-\d{2}-\d{2}, /,
       "",
@@ -1717,7 +1728,259 @@ export function compareReadText(
       return { known: ["Sources date (committedAt)"], unexpected: [] };
     }
   }
-  return { known: [], unexpected: ["read text"] };
+  return { known: [], unexpected: [label] };
+}
+
+const PUBLIC_API_LIST_GAPS = new Set([
+  "hint",
+  "indexingEstimates",
+  ...["requested", "resolvedRequested", "served"].flatMap((identity) =>
+    ["committedAt", "releaseCorrespondence"].map(
+      (field) => `targetResolution.${identity}.${field}`,
+    ),
+  ),
+]);
+
+export function compareListJson(
+  actual: unknown,
+  expected: unknown,
+): PackageComparison {
+  return compareJsonFields(actual, expected, (path) =>
+    PUBLIC_API_LIST_GAPS.has(path),
+  );
+}
+
+async function runListCliSubset(options: CliSmokeOptions): Promise<void> {
+  const packageList = [
+    "list",
+    SMOKE_PACKAGE_SPEC,
+    "--limit",
+    "1",
+    "--wait",
+    "0",
+  ];
+  const isolated = createIsolatedSmokeEnvironment("githits-cli-list-");
+  try {
+    assertJsonErrorCode(
+      await runCliWithEnv([...packageList, "--json"], isolated.env),
+      "list auth",
+      "AUTH_REQUIRED",
+    );
+    for (const [wait, code] of [
+      ["210000", "AUTH_REQUIRED"],
+      ["210001", "INVALID_ARGUMENT"],
+    ] as const) {
+      const args = ["list", SMOKE_PACKAGE_SPEC, "--wait", wait, "--json"];
+      assertJsonErrorCode(
+        await runCliWithEnv(args, isolated.env),
+        `list wait ${wait}`,
+        code,
+      );
+    }
+    console.log("CLI list unauthenticated smoke passed");
+  } finally {
+    isolated.cleanup();
+  }
+  if (options.mode === "unauthenticated") return;
+
+  const env = {
+    ...inheritedEnv(),
+    GITHITS_DISABLE_UPDATE_CHECK: "1",
+    GITHITS_DISABLE_SKILL_UPDATE: "1",
+    NO_COLOR: "1",
+  };
+  const probe = await runCliWithEnv([...packageList, "--json"], env);
+  if (
+    probe.exitCode !== 0 &&
+    assertCleanErrorEnvelope(probe.stderr, "list auth probe").code ===
+      "AUTH_REQUIRED"
+  ) {
+    assert(!options.compare, "Authenticated list comparison requires a login");
+    console.log("AUTH_REQUIRED: live list smoke skipped");
+    return;
+  }
+  const first = assertJsonOutput(probe, "first list page");
+  assertRecord(first, "first list page");
+  assert(
+    first.hasMore === true &&
+      typeof first.nextCursor === "string" &&
+      first.nextCursor.length > 0,
+    "first list page must offer a continuation cursor",
+  );
+  const cursor = first.nextCursor;
+  const cases = [
+    {
+      label: "package",
+      cli: packageList,
+      mcp: { target: SMOKE_PACKAGE_SPEC, limit: 1 },
+    },
+    {
+      label: "continuation",
+      cli: [...packageList, "--after", cursor],
+      mcp: { target: SMOKE_PACKAGE_SPEC, limit: 1, after: cursor },
+    },
+    {
+      label: "repository",
+      cli: [
+        "list",
+        "--wait",
+        "0",
+        "--recursive",
+        "--file-type",
+        "source",
+        "--limit",
+        "2",
+        "--",
+        GREP_PINNED_REPOSITORY,
+        "lib/**",
+      ],
+      mcp: {
+        target: GREP_PINNED_REPOSITORY,
+        paths: ["lib/**"],
+        recursive: true,
+        file_types: ["source"],
+        limit: 2,
+      },
+    },
+    {
+      label: "hosted docs",
+      cli: [
+        "list",
+        "--wait",
+        "0",
+        "--limit",
+        "2",
+        "--",
+        "site:expressjs.com",
+        "/en/resources/",
+      ],
+      mcp: {
+        target: "site:expressjs.com",
+        paths: ["/en/resources/"],
+        limit: 2,
+      },
+    },
+    {
+      label: "no match",
+      cli: [
+        "list",
+        "--wait",
+        "0",
+        "--",
+        GREP_PINNED_REPOSITORY,
+        "no-such-githits-smoke-path",
+      ],
+      mcp: {
+        target: GREP_PINNED_REPOSITORY,
+        paths: ["no-such-githits-smoke-path"],
+      },
+    },
+  ];
+  const pages = new Map<string, Record<string, unknown>[]>();
+  for (const { label, cli, mcp } of cases) {
+    for (const [surface, format] of [
+      ["CLI", "text"],
+      ["CLI", "silent"],
+      ["CLI", "json"],
+      ["MCP", "text"],
+      ["MCP", "json"],
+    ] as const) {
+      const context = `list ${label} ${surface} ${format}`;
+      const run = async (target: CliLaunchTarget): Promise<unknown> => {
+        if (surface === "CLI") {
+          const flags = format === "text" ? [] : [`--${format}`];
+          const result = await runCliWithEnv(
+            ["list", ...flags, ...cli.slice(1)],
+            env,
+            target,
+          );
+          if (format === "json") return assertJsonOutput(result, context);
+          assert(result.exitCode === 0, `${context} failed: ${result.stderr}`);
+          return result.stdout;
+        }
+        const result = await runMcpOutput(
+          "list",
+          { ...mcp, wait_timeout_ms: 0, format },
+          env,
+          target,
+        );
+        return format === "json" ? parseJson(result, context) : result;
+      };
+      const actual = await run(options.target);
+      if (format === "json") {
+        assertRecord(actual, context);
+        assert(
+          Array.isArray(actual.entries),
+          `${context}: inventory is missing entries`,
+        );
+        assert(
+          (actual.entries.length === 0) === (label === "no match"),
+          `${context}: unexpected empty/nonempty inventory`,
+        );
+        if (surface === "CLI") pages.set(label, actual.entries);
+      }
+      if (!options.compare) continue;
+      const expected = await run(options.compare);
+      const diff =
+        format === "json"
+          ? compareListJson(actual, expected)
+          : compareSourceDateText(
+              String(actual),
+              String(expected),
+              "list text",
+            );
+      reportListComparison(context, diff);
+    }
+  }
+  assert(
+    pages.get("package")?.[0]?.path === firstEntryPath(first),
+    "first list page changed",
+  );
+  assert(
+    pages.get("continuation")?.[0]?.path !== firstEntryPath(first),
+    "list continuation repeated the first entry",
+  );
+  if (options.target.kind === "native") {
+    for (const [label, kind] of [
+      ["repository", "FILE"],
+      ["hosted docs", "PAGE"],
+    ] as const) {
+      const entry = pages.get(label)?.find((item) => item.kind === kind);
+      assert(entry, `list read replay: no ${label} ${kind} entry`);
+      assertRecord(entry.read, "list read action");
+      await assertNativeReadReplay(
+        entry.read,
+        1,
+        1,
+        kind === "FILE",
+        `list ${label} read replay`,
+        env,
+        options.target,
+      );
+    }
+  }
+  console.log("CLI list live smoke passed");
+}
+
+function firstEntryPath(result: Record<string, unknown>): unknown {
+  assert(
+    Array.isArray(result.entries) && result.entries.length === 1,
+    "expected one list entry",
+  );
+  assertRecord(result.entries[0], "first list entry");
+  return result.entries[0].path;
+}
+
+function reportListComparison(context: string, diff: PackageComparison): void {
+  assert(
+    diff.unexpected.length === 0,
+    `${context}: unexpected differences: ${diff.unexpected.join(", ")}`,
+  );
+  console.log(
+    diff.known.length
+      ? `Known public API differences for ${context}: ${diff.known.join(", ")}`
+      : `Matched ${context}`,
+  );
 }
 
 async function runReadCliSubset(options: CliSmokeOptions): Promise<void> {
@@ -1881,62 +2144,84 @@ async function assertNativeGrepReadReplay(
     const hit = result.hits.find((hit) => hit.__typename === kind);
     assert(hit, `grep read replay: no ${kind} hit`);
     assertRecord(hit.read, "grep read action");
-    const { target, path, startLine, endLine } = hit.read;
+    const { startLine, endLine } = hit.read;
     assert(
-      typeof target === "string" &&
-        (path === null || path === undefined || typeof path === "string") &&
-        typeof startLine === "number" &&
-        typeof endLine === "number",
-      `grep read replay: invalid ${kind} locator`,
+      typeof startLine === "number" && typeof endLine === "number",
+      `grep read replay: invalid ${kind} range`,
     );
-    const context = `grep read replay ${kind}`;
-    const cli = assertJsonOutput(
-      await runCliWithEnv(
-        [
-          "read",
-          "--json",
-          "--literal-path",
-          "--lines",
-          `${startLine}-${endLine}`,
-          "--wait",
-          "0",
-          "--",
-          target,
-          ...(typeof path === "string" ? [path] : []),
-        ],
-        env,
-        native,
-      ),
-      context,
+    await assertNativeReadReplay(
+      hit.read,
+      startLine,
+      endLine,
+      kind === "GrepRepositoryHit",
+      `grep read replay ${kind}`,
+      env,
+      native,
     );
-    const mcp = parseJson(
-      await runMcpOutput(
-        "read",
-        {
-          target,
-          ...(typeof path === "string" ? { path } : {}),
-          start_line: startLine,
-          end_line: endLine,
-          wait_timeout_ms: 0,
-          format: "json",
-        },
-        env,
-        native,
-      ),
-      context,
-    );
-    assertRecord(cli, context);
-    assert(
-      cli.startLine === startLine &&
-        cli.endLine === endLine &&
-        typeof cli.content === "string",
-      `${context}: CLI changed the requested span`,
-    );
-    if (kind === "GrepRepositoryHit")
-      assert(cli.path === path, `${context}: CLI changed the requested path`);
-    assertDeepEqual(mcp, cli, context);
-    console.log(`Replayed ${kind} through native CLI and MCP read`);
   }
+}
+
+async function assertNativeReadReplay(
+  action: Record<string, unknown>,
+  startLine: number,
+  endLine: number,
+  sourceFile: boolean,
+  context: string,
+  env: Record<string, string>,
+  native: CliLaunchTarget,
+): Promise<void> {
+  const { target, path } = action;
+  assert(
+    typeof target === "string" &&
+      (path === null || path === undefined || typeof path === "string"),
+    `${context}: invalid read locator`,
+  );
+  const cli = assertJsonOutput(
+    await runCliWithEnv(
+      [
+        "read",
+        "--json",
+        "--literal-path",
+        "--lines",
+        `${startLine}-${endLine}`,
+        "--wait",
+        "0",
+        "--",
+        target,
+        ...(typeof path === "string" ? [path] : []),
+      ],
+      env,
+      native,
+    ),
+    context,
+  );
+  const mcp = parseJson(
+    await runMcpOutput(
+      "read",
+      {
+        target,
+        ...(typeof path === "string" ? { path } : {}),
+        start_line: startLine,
+        end_line: endLine,
+        wait_timeout_ms: 0,
+        format: "json",
+      },
+      env,
+      native,
+    ),
+    context,
+  );
+  assertRecord(cli, context);
+  assert(
+    cli.startLine === startLine &&
+      cli.endLine === endLine &&
+      typeof cli.content === "string",
+    `${context}: CLI changed the requested span`,
+  );
+  if (sourceFile)
+    assert(cli.path === path, `${context}: CLI changed the requested path`);
+  assertDeepEqual(mcp, cli, context);
+  console.log(`Replayed ${context} through native CLI and MCP read`);
 }
 
 async function assertUnauthenticatedBehavior(): Promise<void> {
@@ -4101,6 +4386,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   );
   if (options.compare) {
     await assertMcpContractComparison(options.target, options.compare);
+  }
+  if (options.caseName === "list") {
+    await runListCliSubset(options);
+    return;
   }
   if (options.caseName === "read") {
     await runReadCliSubset(options);
