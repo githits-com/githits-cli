@@ -1,9 +1,10 @@
 use crate::{Failure, PackageOutput, Surface, execute};
 use githits_tools::{
-    Format, GrepInput, GrepSyntax, GrepTextOptions, ListInput, ListSyntax, ListTextOptions,
-    PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions, SearchInput, SearchStatusInput,
-    SearchTextOptions, TextOptions, definitions, format_grep_error, format_list_error,
-    mcp_session_prerequisite, quick_start_guide, search_definition, tool_definition,
+    DependencyInput, DependencySyntax, DependencyTextOptions, Format, GrepInput, GrepSyntax,
+    GrepTextOptions, ListInput, ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax,
+    ReadTextOptions, SearchInput, SearchStatusInput, SearchTextOptions, TextOptions, definitions,
+    format_grep_error, format_list_error, mcp_session_prerequisite, quick_start_guide,
+    search_definition, tool_definition,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -103,6 +104,13 @@ where
             )
             .await
             .into());
+        }
+        if request.name == "pkg_deps" {
+            return Ok(
+                call_dependencies(Value::Object(request.arguments.unwrap_or_default()))
+                    .await
+                    .into(),
+            );
         }
         if request.name != "pkg_info" {
             return Err(ErrorData::invalid_params(
@@ -245,6 +253,40 @@ async fn call_list(mut arguments: Value) -> CallToolResult {
     }
 }
 
+async fn call_dependencies(mut arguments: Value) -> CallToolResult {
+    let descriptor = tool_definition("pkg_deps").expect("dependency descriptor");
+    let mut issues = Vec::new();
+    schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
+    if !issues.is_empty() {
+        return invalid_tool_input("pkg_deps", &issues.join(", "));
+    }
+    let input = match DependencyInput::deserialize(&arguments) {
+        Ok(input) => input,
+        Err(error) => return invalid_tool_input("pkg_deps", &error.to_string()),
+    };
+    let format = input.format;
+    let options = DependencyTextOptions {
+        syntax: DependencySyntax::Mcp,
+        verbose: false,
+        width: 0,
+        color: false,
+    };
+    match crate::dependencies::execute(input, options).await {
+        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
+        Err(error) => {
+            let mut error = error.with_version_retry(|target| {
+                format!("Retry pkg_deps with target={}.", json!(target))
+            });
+            add_auth_action(&mut error);
+            let text = match format {
+                Format::Json => error.json(),
+                Format::Text => error.text(80, None),
+            };
+            CallToolResult::error(vec![ContentBlock::text(text)])
+        }
+    }
+}
+
 async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
     let schema = search_definition(name)
         .expect("search descriptor")
@@ -358,6 +400,25 @@ fn validate_schema(
     issues: &mut Vec<String>,
     coerce_numbers: bool,
 ) {
+    if let Some(alternatives) = schema["anyOf"].as_array() {
+        for alternative in alternatives {
+            let mut candidate = value.clone();
+            let mut branch_issues = Vec::new();
+            validate_schema(
+                alternative,
+                &mut candidate,
+                path,
+                &mut branch_issues,
+                coerce_numbers,
+            );
+            if branch_issues.is_empty() {
+                *value = candidate;
+                return;
+            }
+        }
+        issues.push(format!("{path}: Invalid input"));
+        return;
+    }
     let kind = schema["type"].as_str().expect("tool schema type");
     let mut issue = |message: String| issues.push(format!("{path}: {message}"));
     if let Some(options) = schema["enum"].as_array()
@@ -660,6 +721,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dependency_mcp_validates_both_lifecycle_input_shapes() {
+        let schema = tool_definition("pkg_deps").unwrap().input_schema;
+        for lifecycle in [json!("development"), json!(["peer", "optional"])] {
+            let mut input = json!({"target":"npm:express","lifecycle":lifecycle});
+            let mut issues = Vec::new();
+            schema_issues(&schema, &mut input, "", &mut issues);
+            assert!(issues.is_empty());
+        }
+        let response = call_dependencies(json!({"target":"npm:express","lifecycle":[true]})).await;
+        assert_eq!(response.is_error, Some(true));
+        assert_eq!(
+            response.content[0].as_text().unwrap().text,
+            "Input validation error: Invalid arguments for tool pkg_deps: lifecycle: Invalid input"
+        );
+    }
+
+    #[tokio::test]
     async fn read_mcp_reports_public_validation_errors() {
         for (arguments, expected) in [
             (
@@ -806,9 +884,10 @@ mod tests {
                         list,
                         search,
                         search_status,
+                        deps,
                     ] = tools.as_slice()
                     else {
-                        panic!("expected five registered tools");
+                        panic!("expected eight registered tools");
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
@@ -821,6 +900,10 @@ mod tests {
                     assert_eq!(list["name"], "list");
                     assert_eq!(list["inputSchema"], descriptor.input_schema);
                     assert_eq!(list["annotations"]["readOnlyHint"], true);
+                    let descriptor = tool_definition("pkg_deps").unwrap();
+                    assert_eq!(deps["name"], "pkg_deps");
+                    assert_eq!(deps["inputSchema"], descriptor.input_schema);
+                    assert_eq!(deps["annotations"]["readOnlyHint"], true);
                     for (tool, name) in [(search, "search"), (search_status, "search_status")] {
                         let descriptor = search_definition(name).unwrap();
                         assert_eq!(tool["name"], name);

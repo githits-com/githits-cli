@@ -45,7 +45,7 @@ interface ErrorEnvelope {
 export interface CliSmokeOptions {
   mode: "live" | "unauthenticated";
   target: CliLaunchTarget;
-  caseName?: "pkg_info" | "grep" | "read" | "list" | "search";
+  caseName?: "pkg_info" | "pkg_deps" | "grep" | "read" | "list" | "search";
   compare?: CliLaunchTarget;
 }
 
@@ -399,13 +399,14 @@ export function parseCliSmokeArgs(
       if (
         caseName ||
         (requested !== "pkg_info" &&
+          requested !== "pkg_deps" &&
           requested !== "grep" &&
           requested !== "read" &&
           requested !== "list" &&
           requested !== "search")
       ) {
         throw new Error(
-          "--case must specify pkg_info, grep, read, list, or search once",
+          "--case must specify pkg_info, pkg_deps, grep, read, list, or search once",
         );
       }
       caseName = requested;
@@ -435,7 +436,7 @@ export function parseCliSmokeArgs(
 
   if (compare && (!caseName || parsed.target.kind !== "native")) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info, grep, read, list, or search and --cli-bin",
+      "--compare-cli-entry requires --case pkg_info, pkg_deps, grep, read, list, or search and --cli-bin",
     );
   }
   return {
@@ -1070,6 +1071,7 @@ async function assertMcpContractComparison(
       [
         "grep",
         "list",
+        "pkg_deps",
         "pkg_info",
         "quick_start",
         "read",
@@ -2665,6 +2667,179 @@ function reportToolComparison(context: string, diff: PackageComparison): void {
       ? `Known public API differences for ${context}: ${diff.known.join(", ")}`
       : `Matched ${context}`,
   );
+}
+
+export function compareDependencyJson(
+  actual: unknown,
+  expected: unknown,
+): PackageComparison {
+  const record = asComparisonRecord(actual);
+  const details = asComparisonRecord(record?.details);
+  return compareJsonFields(actual, expected, (path) => {
+    if (
+      path === "registryRepository" &&
+      record?.registryRepository === undefined
+    )
+      return true;
+    if (
+      record?.code === "VERSION_NOT_FOUND" &&
+      details?.availablePackageVersions === undefined
+    ) {
+      return (
+        path === "details.availablePackageVersions" || path === "details.action"
+      );
+    }
+    return false;
+  });
+}
+
+async function runDependencyCliSubset(options: CliSmokeOptions): Promise<void> {
+  const target = options.target;
+  const isolated = createIsolatedSmokeEnvironment("githits-cli-dependency-");
+  const direct = ["pkg", "deps", SMOKE_PACKAGE_SPEC];
+  try {
+    assertJsonErrorCode(
+      await runCliWithEnv([...direct, "--json"], isolated.env, target),
+      "dependency auth",
+      "AUTH_REQUIRED",
+    );
+    console.log("CLI dependency unauthenticated smoke passed");
+  } finally {
+    isolated.cleanup();
+  }
+  if (options.mode === "unauthenticated") return;
+
+  const env = {
+    ...inheritedEnv(),
+    GITHITS_DISABLE_UPDATE_CHECK: "1",
+    GITHITS_DISABLE_SKILL_UPDATE: "1",
+    NO_COLOR: "1",
+  };
+  const probe = await runCliWithEnv([...direct, "--json"], env, target);
+  if (
+    probe.exitCode !== 0 &&
+    assertCleanErrorEnvelope(probe.stderr, "dependency probe").code ===
+      "AUTH_REQUIRED"
+  ) {
+    assert(
+      !options.compare,
+      "Authenticated dependency comparison requires a login",
+    );
+    console.log("AUTH_REQUIRED: live dependency smoke skipped");
+    return;
+  }
+  assertJsonOutput(probe, "dependency probe");
+
+  const cases = [
+    { label: "runtime", spec: SMOKE_PACKAGE_SPEC, cli: [], mcp: {} },
+    { label: "hidden groups", spec: "npm:react-dom@19.2.0", cli: [], mcp: {} },
+    {
+      label: "concrete lifecycle filter",
+      spec: "npm:express@5.1.0",
+      cli: ["--lifecycle", "runtime,development"],
+      mcp: { lifecycle: ["runtime", "development"] },
+    },
+    {
+      label: "groups, graph and issues",
+      spec: "npm:react-dom@19.2.0",
+      cli: ["--lifecycle", "all", "--depth", "2", "--verbose", "--issues"],
+      mcp: {
+        lifecycle: ["all"],
+        max_depth: 2,
+        include_importers: true,
+        include_issues: true,
+      },
+    },
+  ];
+  for (const { label, spec, cli, mcp } of cases) {
+    for (const format of ["text", "json"] as const) {
+      for (const surface of ["CLI", "MCP"] as const) {
+        const context = `dependency ${label} ${surface} ${format}`;
+        const execute = async (launch: CliLaunchTarget): Promise<unknown> => {
+          if (surface === "MCP") {
+            const output = await runMcpOutput(
+              "pkg_deps",
+              { target: spec, ...mcp, format },
+              env,
+              launch,
+            );
+            return format === "json" ? JSON.parse(output) : output;
+          }
+          const args = [
+            "pkg",
+            "deps",
+            spec,
+            ...cli,
+            ...(format === "json" ? ["--json"] : []),
+          ];
+          const result = await runCliWithEnv(args, env, launch);
+          return format === "json"
+            ? assertJsonOutput(result, context)
+            : assertTerminalOutput(result, context);
+        };
+        const observed = await execute(target);
+        if (format === "json") {
+          assertRecord(observed, context);
+          assertRecord(observed.runtime, context);
+          assert(
+            typeof observed.runtime.count === "number",
+            `${context}: missing direct count`,
+          );
+        } else {
+          assert(
+            String(observed).includes("direct runtime"),
+            `${context}: missing runtime summary`,
+          );
+        }
+        if (!options.compare) continue;
+        const expected = await execute(options.compare);
+        const diff =
+          format === "json"
+            ? compareDependencyJson(observed, expected)
+            : {
+                known: [],
+                unexpected: observed === expected ? [] : ["dependency text"],
+              };
+        reportToolComparison(context, diff);
+      }
+    }
+  }
+  const missing = "npm:express@9999.0.0";
+  for (const surface of ["CLI", "MCP"] as const) {
+    const context = `dependency version recovery ${surface}`;
+    const execute = async (launch: CliLaunchTarget): Promise<unknown> => {
+      if (surface === "MCP") {
+        const output = await runMcpOutput(
+          "pkg_deps",
+          { target: missing, format: "json", max_depth: 2 },
+          env,
+          launch,
+          1,
+        );
+        return assertCleanErrorEnvelope(output, context);
+      }
+      const result = await runCliWithEnv(
+        ["pkg", "deps", missing, "--depth", "2", "--json"],
+        env,
+        launch,
+      );
+      assert(result.exitCode !== 0, `${context}: expected command failure`);
+      return assertCleanErrorEnvelope(result.stderr, context);
+    };
+    const observed = await execute(target);
+    assertRecord(observed, context);
+    assert(
+      observed.code === "VERSION_NOT_FOUND",
+      `${context}: expected missing-version error`,
+    );
+    if (options.compare) {
+      reportToolComparison(
+        context,
+        compareDependencyJson(observed, await execute(options.compare)),
+      );
+    }
+  }
+  console.log("CLI dependency live smoke passed");
 }
 
 async function runReadCliSubset(options: CliSmokeOptions): Promise<void> {
@@ -5070,6 +5245,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   );
   if (options.compare) {
     await assertMcpContractComparison(options.target, options.compare);
+  }
+  if (options.caseName === "pkg_deps") {
+    await runDependencyCliSubset(options);
+    return;
   }
   if (options.caseName === "search") {
     await runSearchCliSubset(options);

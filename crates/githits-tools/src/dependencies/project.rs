@@ -1,3 +1,5 @@
+mod text;
+
 use super::{DependencyOutcome, LIFECYCLES};
 use githits_api::{
     DependencyDeclarationGroup, DependencyEdge, DependencyGraph, DependencyIdentity,
@@ -5,6 +7,7 @@ use githits_api::{
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
+pub use text::DependencyTextOptions;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,6 +111,8 @@ struct Transitive<'a> {
     conflicts: Vec<Conflict<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     circular_dependencies: Vec<Cycle<'a>>,
+    #[serde(skip)]
+    cycles_available: bool,
 }
 
 #[derive(Serialize)]
@@ -248,7 +253,7 @@ struct IssueConflict<'a> {
 }
 
 impl DependencyOutcome {
-    pub(super) fn project(&self) -> Payload<'_> {
+    pub(super) fn project(&self, include_hidden_groups: bool) -> Payload<'_> {
         let package = &self.report.package;
         let evidence = &self.report.dependencies;
         let query = &self.query;
@@ -277,9 +282,10 @@ impl DependencyOutcome {
             groups: evidence
                 .groups
                 .as_ref()
-                .filter(|_| query.show_groups())
+                .filter(|_| query.show_groups() || include_hidden_groups)
                 .map(|groups| {
-                    let show_all = query.lifecycles.contains(&DependencyLifecycle::All);
+                    let show_all = include_hidden_groups
+                        || query.lifecycles.contains(&DependencyLifecycle::All);
                     let mut items: Vec<_> = groups
                         .items
                         .iter()
@@ -421,6 +427,7 @@ fn project_transitive<'a>(
                 cycle: &cycle.circular_path,
             })
             .collect(),
+        cycles_available: transitive.cycles.is_some(),
     }
 }
 

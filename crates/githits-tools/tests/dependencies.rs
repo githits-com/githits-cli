@@ -1,6 +1,6 @@
 use githits_tools::{
     ApiError, DependencyApi, DependencyGroup, DependencyInput, DependencyLifecycle,
-    DependencyReport, DependencyRequest, DependencySyntax, tool_definition,
+    DependencyReport, DependencyRequest, DependencySyntax, DependencyTextOptions, tool_definition,
 };
 use serde_json::{Value, json};
 
@@ -146,6 +146,40 @@ async fn echoes_runtime_without_exposing_it_in_a_concrete_group_filter() {
     );
     assert_eq!(report["groups"]["items"].as_array().unwrap().len(), 1);
     assert_eq!(report["groups"]["items"][0]["lifecycle"], "development");
+}
+
+#[tokio::test]
+async fn renders_the_same_runtime_evidence_with_surface_specific_group_hints() {
+    let mut result = minimal();
+    result["dependencies"]["groups"] = json!({
+        "items":[{"name":"peer","lifecycle":"peer","condition_type":"always","selection_mode":"required","dependencies":[]}]
+    });
+    let api = Source {
+        groups: vec![DependencyGroup::Direct, DependencyGroup::Groups],
+        lifecycles: vec![DependencyLifecycle::All],
+        depth: None,
+        result,
+    };
+    for (syntax, hint) in [
+        (DependencySyntax::Cli, "use --lifecycle all."),
+        (DependencySyntax::Mcp, "pass lifecycle=\"all\"."),
+    ] {
+        let output = input(json!({"format":"text"}))
+            .prepare(syntax)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap()
+            .text(DependencyTextOptions {
+                syntax,
+                verbose: false,
+                width: 80,
+                color: false,
+            });
+        assert!(output.contains("1 direct runtime dependency\n"));
+        assert!(output.contains(&format!("Hidden groups: peer - {hint}")));
+        assert!(output.contains("\n\nRuntime dependencies:\n\n  fixture-child@2.0.0"));
+    }
 }
 
 #[tokio::test]
