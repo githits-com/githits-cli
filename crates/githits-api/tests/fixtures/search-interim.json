@@ -1,0 +1,121 @@
+{
+  "completed": false,
+  "selected_fields": ["results", "results.highlights", "sources", "progress"],
+  "status": "indexing",
+  "search_ref": "fixture/ref%2Fwith space?#",
+  "expires_at": "2026-03-19T13:00:00Z",
+  "query_warnings": ["Fixture parser warning."],
+  "targets": null,
+  "result": {
+    "query": "name:guide",
+    "query_warnings": ["Fixture parser warning."],
+    "sources": ["docs"],
+    "results": [
+      {
+        "id": "fixture-documentation-page",
+        "result_type": "documentation_page",
+        "target_label": "site:docs.example.test/en",
+        "requested_target_label": "site:docs.example.test/en",
+        "fresh_target_label": null,
+        "served_target_label": "site:docs.example.test/en",
+        "freshness": "current",
+        "title": "Guide",
+        "summary": "Example summary",
+        "score": 1.0,
+        "coverage": null,
+        "highlights": { "title": [[0, 5]], "summary": null },
+        "locator": {
+          "page_id": "fixture-page",
+          "docs_read_target": "https://docs.example.test/en/guide/",
+          "source_kind": "crawled",
+          "source_url": "https://docs.example.test/en/guide/",
+          "start_line": 3,
+          "end_line": 7
+        }
+      }
+    ],
+    "page": { "offset": 4, "limit": 2, "returned": 1, "has_more": true },
+    "partial_results": true,
+    "source_status": [],
+    "evidence_notice": "More targets are preparing."
+  },
+  "sources": {
+    "sources": ["docs"],
+    "partial_results": true,
+    "evidence_notice": "More targets are preparing.",
+    "source_status": [
+      {
+        "source": "docs",
+        "target_label": "site:docs.example.test/en",
+        "requested_target_label": "site:docs.example.test/en",
+        "fresh_target_label": null,
+        "served_target_label": "site:docs.example.test/en",
+        "code_index_state": null,
+        "coverage": null,
+        "result_count": 1,
+        "ignored_filters": [],
+        "incompatible_filters": [],
+        "ignored_query_features": [],
+        "incompatible_query_features": [],
+        "note": null,
+        "target_resolution": null,
+        "applied_filters": [],
+        "applied_query_features": ["name"],
+        "suggested_site_targets": [],
+        "suggested_site_targets_truncated": false,
+        "contributors": [
+          {
+            "kind": "docpack",
+            "state": "searched",
+            "freshness": "current",
+            "result_count": 1,
+            "repository_url": null,
+            "commit_sha": null,
+            "site_key": "docs.example.test/en",
+            "site_url": "https://docs.example.test/en",
+            "coverage": {
+              "coverage_state": "partial",
+              "coverage_reason": "fixture",
+              "pages_crawled": 7,
+              "frontier_remaining": null,
+              "artifact_overflow_page_count": 1,
+              "estimated_total_pages": null,
+              "note": null
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "progress": {
+    "targets_total": 2,
+    "targets_ready": 1,
+    "elapsed_ms": 52,
+    "query": "name:guide",
+    "sources": ["docs"],
+    "requested_sources": ["auto"],
+    "target_mode": "mixed",
+    "requested_targets": [
+      { "site": "docs.example.test/en" },
+      { "repo_url": "https://github.com/example/project", "git_ref": "main" }
+    ],
+    "filters": {},
+    "limit": 2,
+    "offset": 4,
+    "targets": [
+      {
+        "requested": "github:example/project@main",
+        "resolved_requested": "github:example/project@0123456789abcdef",
+        "served": null,
+        "freshness": "indexing",
+        "indexing_ref": "fixture-progress",
+        "target_resolution": null,
+        "coverage": null,
+        "requested_ref_kind": "branch",
+        "available_versions": [],
+        "available_refs": [{ "version": null, "ref": "v1" }],
+        "suggested_refs": [{ "version": null, "ref": "release" }]
+      }
+    ]
+  }
+}

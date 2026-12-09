@@ -276,11 +276,14 @@ descriptor, and native smoke replays both kinds of grep read action. See the
 [native tool and comparison](https://github.com/githits-com/githits-cli/pull/609),
 and [validation follow-up](https://github.com/githits-com/githits-cli/pull/610).
 
-The next slice adds native `list` for the inventories that lead to grep and
-read. It preserves path filters, pagination, preparation and exact actions,
-and matches TypeScript CLI and MCP output apart from recorded public API gaps.
-Later tool ordering and research progress stay at outcome level until
-reorientation.
+Rust `list` inventories paths and hosted pages with filters, pagination and
+preparation guidance. The native CLI and MCP preserve the exact file and page
+actions that lead to `read`. See the [client and public API field contract](https://github.com/githits-com/githits-cli/pull/611)
+and the [native tool and comparison](https://github.com/githits-com/githits-cli/pull/612).
+
+The next slice adds native `search` and `search_status` for multi-target
+discovery, per-source status and retained search sessions. Later tool ordering
+and research progress stay at outcome level until reorientation.
 
 ## Phase-boundary reorientation
 
