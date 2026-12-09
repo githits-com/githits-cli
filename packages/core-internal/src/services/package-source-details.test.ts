@@ -37,6 +37,10 @@ function row(id = "OSV-example", sourceDetails: unknown = source(id)) {
     affectedVersionRangesTruncated: false,
     fixedInVersions: ["2"],
     duplicateIds: [],
+    bundledEvidence: {
+      entries: [],
+      pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
+    },
     sourceDetails,
   };
 }
@@ -122,7 +126,7 @@ describe("package current OSV source details", () => {
         ...params,
         includeSourceDetails,
       });
-      expect(requests[0]!.query).toContain("first: 100");
+      expect(requests[0]!.query).toContain("advisories(first: 25");
       expect(requests[0]!.query).not.toMatch(
         /sourceDetails|schemaVersion|credits|\bdetails\b/,
       );

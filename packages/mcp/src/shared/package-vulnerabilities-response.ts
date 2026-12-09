@@ -74,6 +74,7 @@ export interface LeanAdvisory {
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
   evidence?: VulnerabilityEvidence[];
+  bundledArtifacts?: VulnerabilityDetail["bundledArtifacts"];
   verifiedSourceFix?: VulnerabilityDetail["verifiedSourceFix"];
   id?: string;
   aliases?: string[];
@@ -605,6 +606,8 @@ function buildAdvisory(advisory: VulnerabilityDetail): LeanAdvisory {
   if (advisory.assessmentComplete !== undefined)
     lean.assessmentComplete = advisory.assessmentComplete;
   if (advisory.evidence) lean.evidence = advisory.evidence;
+  if (advisory.bundledArtifacts)
+    lean.bundledArtifacts = advisory.bundledArtifacts;
   if (advisory.relationship === "RELATED" && advisory.verifiedSourceFix)
     lean.verifiedSourceFix = advisory.verifiedSourceFix;
   if (advisory.osvId) lean.id = advisory.osvId;
@@ -1481,6 +1484,30 @@ function formatAdvisoryLines(
   if (advisory.fixedIn && advisory.fixedIn.length > 0) {
     pushRow("fixed in", advisory.fixedIn.map(sanitizeIdentity).join(", "));
   }
+  const bundledArtifacts =
+    advisory.bundledArtifacts ??
+    advisory.evidence?.flatMap(({ kind, bundledArtifact }) =>
+      kind === "BUNDLED_COMPONENT" && bundledArtifact ? [bundledArtifact] : [],
+    );
+  for (const artifact of bundledArtifacts ?? []) {
+    const component = sanitizeProse(artifact.component);
+    const platform =
+      artifact.platform === "linux-x64"
+        ? "Linux x64"
+        : sanitizeIdentity(artifact.platform);
+    const summary = [`    ${component} ships in the ${platform} executables.`];
+    if (artifact.replacement) {
+      const version = sanitizeIdentity(artifact.replacement.version);
+      summary.push(
+        `    Verified fix for this issue on ${platform}: ${version}.`,
+      );
+    }
+    lines.push(
+      ...summary.flatMap((line) =>
+        wrapTerminalProse(line, normaliseTerminalWidth(terminalWidth)),
+      ),
+    );
+  }
   const sourceFix = advisory.verifiedSourceFix;
   if (sourceFix) {
     lines.push(
@@ -1539,6 +1566,20 @@ function formatEvidenceLines(
   const lines = [
     `    Evidence: ${human(evidence.kind)} | ${human(evidence.relationship)} | ${sanitizeIdentity(evidence.sourceId)} | ${human(evidence.assessmentStatus)}${evidence.complete ? "" : "; incomplete"}`,
   ];
+  const artifact = evidence.bundledArtifact;
+  if (evidence.kind === "BUNDLED_COMPONENT" && artifact) {
+    lines.push(`      Archive: ${sanitizeIdentity(artifact.path)}`);
+    for (const member of artifact.members) {
+      const symbols = member.symbols.map(sanitizeIdentity).join(", ");
+      lines.push(
+        `      Executable: ${sanitizeIdentity(member.path)} (Go ${sanitizeIdentity(member.version)})${symbols ? ` - ${symbols}` : ""}`,
+      );
+    }
+    if (artifact.replacement)
+      lines.push(
+        `      Replacement archive: ${sanitizeIdentity(artifact.replacement.path)}`,
+      );
+  }
   if (evidence.reasons.length)
     lines.push(
       `      Reason: ${evidence.reasons.map(formatVulnerabilityAssessmentReason).map(sanitizeProse).join("; ")}`,

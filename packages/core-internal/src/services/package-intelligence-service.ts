@@ -64,6 +64,7 @@ import {
   packageLifecycleSchema,
 } from "./package-lifecycle.js";
 import {
+  type BundledArtifactSummary,
   fetchPackageVulnerabilityReport,
   type VulnerabilityEvidence,
 } from "./package-vulnerability-report.js";
@@ -296,6 +297,8 @@ export interface VulnerabilityDetail {
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
   evidence?: VulnerabilityEvidence[];
+  /** Artifact scope and replacement version selected for compact presentation. */
+  bundledArtifacts?: BundledArtifactSummary[];
   /** Source-level proof for a Related vcpkg advisory. Commit SHAs require the provenance projection. */
   verifiedSourceFix?: {
     version: string;

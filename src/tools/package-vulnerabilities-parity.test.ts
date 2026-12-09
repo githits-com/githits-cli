@@ -25,6 +25,7 @@ import type {
 } from "@githits/core-internal";
 import {
   PackageIntelligenceBackendError,
+  PackageIntelligenceServiceImpl,
   PackageIntelligenceTargetNotFoundError,
   PackageIntelligenceVersionNotFoundError,
 } from "@githits/core-internal";
@@ -34,6 +35,7 @@ import {
 } from "../commands/pkg/vulns.js";
 import {
   createMockPackageIntelligenceService,
+  createMockTokenProvider,
   defaultVulnerabilityReport,
 } from "../services/test-helpers.js";
 import {
@@ -1352,6 +1354,184 @@ it.each([undefined, true])(
 );
 
 describe("unified findings parity and exit status", () => {
+  it.each([true, false])(
+    "shows the same bundled finding on CLI and MCP with replacement=%s",
+    async (hasReplacement) => {
+      const target = "npm:@bufbuild/buf-linux-x64@1.49.0";
+      const packageIdentity = {
+        registry: "NPM",
+        name: "@bufbuild/buf-linux-x64",
+        version: "1.49.0",
+      };
+      const replacement = hasReplacement
+        ? {
+            version: "1.53.0",
+            path: "/buf-linux-x64-1.53.0.tgz",
+            sha512: "fixture-fixed",
+          }
+        : null;
+      const artifact = {
+        platform: "linux-x64",
+        component: "Go standard library",
+        path: "/buf-linux-x64-1.49.0.tgz",
+        sha512: "fixture-affected",
+        members: [
+          {
+            path: "package/bin/buf",
+            version: "1.22.10",
+            symbols: ["net/http.ProxyFromEnvironment"],
+          },
+        ],
+        replacement,
+      };
+      const evidence = {
+        kind: "BUNDLED_COMPONENT",
+        bundledArtifact: artifact,
+        relationship: "PACKAGE",
+        sourceId: "GO-2025-3503",
+        assessmentStatus: "AFFECTED",
+        complete: true,
+        reasons: [],
+        affectedEntryIndices: null,
+        repositoryUrl: null,
+        commitSha: null,
+        proofKind: null,
+        sourceModifiedNs: "1790000000123456789",
+        contentDigest: null,
+        assessedContentDigest: null,
+        evaluatedAt: null,
+        checkedAt: null,
+        sourceStale: null,
+        withdrawnAt: null,
+      };
+      const fetchFn = mock(async (_input: unknown, init?: RequestInit) => {
+        const { query, variables } = JSON.parse(String(init?.body));
+        expect(variables).toMatchObject(packageIdentity);
+        const compact = query.includes("bundledEvidence: evidence");
+        expect(query.includes("members { path version symbols }")).toBe(
+          !compact,
+        );
+        expect(query.includes("replacement { version path sha512 }")).toBe(
+          !compact,
+        );
+        const routes = compact
+          ? [
+              {
+                kind: evidence.kind,
+                bundledArtifact: {
+                  platform: artifact.platform,
+                  component: artifact.component,
+                  replacement: replacement && { version: replacement.version },
+                },
+              },
+            ]
+          : [evidence];
+        const pageInfo = { hasNextPage: false, endCursor: null, totalCount: 1 };
+        return Response.json({
+          data: {
+            packageVulnerabilities: {
+              package: packageIdentity,
+              security: {
+                assessmentStatus: "AFFECTED",
+                assessmentReasons: [],
+                assessmentComplete: true,
+                unknownVulnerabilityCount: 0,
+                affectedVulnerabilityCount: 1,
+                nonAffectingVulnerabilityCount: 0,
+                allVulnerabilityCount: 1,
+                currentVersionAffected: true,
+                upgradePaths: [],
+                advisories: {
+                  entries: [
+                    {
+                      osvId: evidence.sourceId,
+                      summary: "Proxy handling in net/http",
+                      relationship: "PACKAGE",
+                      assessmentComplete: true,
+                      affectsInspectedVersion: true,
+                      assessmentStatus: "AFFECTED",
+                      duplicateIds: [],
+                      affectedVersionRanges: [],
+                      affectedVersionRangesCount: 0,
+                      affectedVersionRangesTruncated: false,
+                      matchedAffectedVersionRanges: [],
+                      fixedInVersions: [],
+                      [compact ? "bundledEvidence" : "evidence"]: {
+                        entries: routes,
+                        pageInfo,
+                      },
+                    },
+                  ],
+                  pageInfo,
+                },
+                related: {
+                  entries: [],
+                  pageInfo: { ...pageInfo, totalCount: 0 },
+                },
+              },
+            },
+          },
+        });
+      });
+      const service = new PackageIntelligenceServiceImpl(
+        "https://example.test/graphql",
+        createMockTokenProvider(),
+        fetchFn as unknown as typeof fetch,
+      );
+      const deps = cliDeps({ packageIntelligenceService: service });
+      const tool = createParityMcpTool("pkg_vulns", {
+        packageIntelligenceService: service,
+      });
+      for (const verbose of [false, true]) {
+        const writes: string[] = [];
+        const spy = spyOn(process.stdout, "write").mockImplementation(
+          (chunk) => {
+            writes.push(String(chunk));
+            return true;
+          },
+        );
+        try {
+          await pkgVulnsAction(target, { verbose }, deps);
+        } finally {
+          spy.mockRestore();
+        }
+        const mcp = await tool.handler({ target, verbose }, {});
+        expect(mcp.isError).toBeUndefined();
+        for (const output of [writes.join(""), mcp.content[0]?.text ?? ""]) {
+          const text = stripVTControlCharacters(output).replace(/\s+/g, " ");
+          expect(text).toContain("1 vulnerability affects this version");
+          expect(text).toContain("GO-2025-3503");
+          expect(text).toContain(
+            "Go standard library ships in the Linux x64 executables.",
+          );
+          expect(
+            text.includes("Verified fix for this issue on Linux x64: 1.53.0."),
+          ).toBe(hasReplacement);
+          expect(
+            text.includes(
+              "package/bin/buf (Go 1.22.10) - net/http.ProxyFromEnvironment",
+            ),
+          ).toBe(verbose);
+          expect(text).not.toMatch(
+            /Candidate fix version|fixed in|fixture-affected|warning/i,
+          );
+        }
+      }
+
+      const cli = await cliJson(target, {}, deps);
+      const mcp = await tool.handler({ target, format: "json" }, {});
+      expect(mcp.isError).toBeUndefined();
+      expect(cli).toEqual(JSON.parse(mcp.content[0]?.text ?? ""));
+      expect(cli).toMatchObject({
+        summary: { total: 1 },
+        advisories: [{ id: evidence.sourceId, evidence: [evidence] }],
+      });
+      expect(cli).not.toHaveProperty("upgradePaths");
+      expect(cli).not.toHaveProperty("advisories.0.fixedIn");
+      expect(cli).not.toHaveProperty("advisories.0.affectedRanges");
+    },
+  );
+
   it.each(["coverage", "pagination", "related-source-error"])(
     "preserves %s through CLI/MCP without treating assessment incompleteness as failure",
     async (kind) => {
