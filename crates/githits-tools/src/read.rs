@@ -38,6 +38,7 @@ pub struct ReadInput {
 
 pub struct ReadQuery {
     request: ReadRequest,
+    target: String,
     selector: Option<String>,
     format: Format,
     exact_file: bool,
@@ -108,21 +109,8 @@ impl ReadInput {
             )));
         }
         let target = match self.selector.as_deref() {
-            Some(selector)
-                if Target::parse(&self.target).is_ok()
-                    || parse_repository_target(self.target.trim())
-                        .is_some_and(|repo| repo.is_ok()) =>
-            {
-                format!("{}#{selector}", self.target)
-            }
-            Some(_) => {
-                return Err(ToolError::new(
-                    "UNRESOLVABLE",
-                    "The public API does not support explicit documentation heading selectors. Use a documentation URL with its returned heading fragment.",
-                    false,
-                ));
-            }
-            None => self.target,
+            Some(selector) => symbol_target(&self.target, selector)?,
+            None => self.target.clone(),
         };
         let (start_line, end_line, capped) = if syntax == ReadSyntax::Mcp && exact_file {
             let start_line = start.unwrap_or(1);
@@ -143,6 +131,7 @@ impl ReadInput {
                 end_line,
                 wait_timeout_ms: wait as u32,
             },
+            target: self.target,
             selector: self.selector,
             format: self.format,
             exact_file,
@@ -153,6 +142,35 @@ impl ReadInput {
     }
 }
 
+fn symbol_target(target: &str, selector: &str) -> Result<String, ToolError> {
+    if Target::parse(target).is_ok() {
+        return Ok(format!("{target}#{selector}"));
+    }
+    if let Some(Ok(repo)) = parse_repository_target(target.trim()) {
+        if !target.contains("://") {
+            return Ok(format!("{target}#{selector}"));
+        }
+        // A scheme and fragment makes the public resolver treat a repository as
+        // documentation. The bare GitHub locator also preserves slash-bearing refs.
+        if let Some(path) = repo.url.strip_prefix("https://github.com/") {
+            let reference = repo
+                .git_ref
+                .map_or_else(String::new, |reference| format!("@{reference}"));
+            return Ok(format!("github.com/{path}{reference}#{selector}"));
+        }
+        return Err(ToolError::new(
+            "UNRESOLVABLE",
+            "Use a compact repository target with a symbol selector, or read an exact path and line range.",
+            false,
+        ));
+    }
+    Err(ToolError::new(
+        "UNRESOLVABLE",
+        "The public API does not support explicit documentation heading selectors. Use a documentation URL with its returned heading fragment.",
+        false,
+    ))
+}
+
 impl ReadQuery {
     pub async fn run(
         self,
@@ -160,7 +178,6 @@ impl ReadQuery {
         options: ReadTextOptions,
     ) -> Result<String, ToolError> {
         let path = self.request.path.clone();
-        let target = self.request.target.clone();
         let response = api
             .read(self.request)
             .await
@@ -169,7 +186,7 @@ impl ReadQuery {
             ReadResponse::Code(result) => Ok(output::code(
                 *result,
                 output::CodeOptions {
-                    target: &target,
+                    target: &self.target,
                     path: path.as_deref(),
                     exact_file: self.exact_file,
                     capped: self.capped,
@@ -185,7 +202,7 @@ impl ReadQuery {
             ReadResponse::Documentation(_) => Err(error::malformed()),
             ReadResponse::SymbolResolution(result) => Ok(output::symbol_resolution(
                 result,
-                &target,
+                &self.target,
                 self.selector.as_deref(),
                 self.format,
                 options.syntax,

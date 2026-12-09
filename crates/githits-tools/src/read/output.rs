@@ -140,7 +140,7 @@ pub(super) fn symbol_resolution(
             "repoUrl": result.repo_url,
             "gitRef": result.git_ref,
             "codeIndexState": result.code_index_state.to_ascii_uppercase(),
-            "target": if explicit_selector.is_some() { base } else { target },
+            "target": target,
             "selector": selector,
             "action": action,
         }))
@@ -170,10 +170,10 @@ pub(super) fn symbol_resolution(
         ));
     }
     if result.has_more {
-        lines.push(if explicit_selector.is_some() || !target.contains('#') {
-            "More matches exist; narrow with an exact path or qualified selector.".into()
-        } else {
+        lines.push(if target.contains('#') {
             "More matches exist; narrow with an exact path.".into()
+        } else {
+            "More matches exist; narrow with an exact path or qualified selector.".into()
         });
     }
     lines.extend(action);

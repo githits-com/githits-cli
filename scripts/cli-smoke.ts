@@ -3623,7 +3623,13 @@ async function assertReadSymbolOutcomes(
   const lodash =
     "github:lodash/lodash@c6e281b878b315c7a10d90f9c2af4cdb112d9625";
   const cases = [
-    { status: "AMBIGUOUS", target: lodash, selector: "map", count: 4 },
+    {
+      status: "AMBIGUOUS",
+      target:
+        "https://github.com/lodash/lodash@c6e281b878b315c7a10d90f9c2af4cdb112d9625",
+      selector: "map",
+      count: 4,
+    },
     {
       status: "NOT_FOUND",
       target: `${lodash}#__githits_read_missing_symbol__`,

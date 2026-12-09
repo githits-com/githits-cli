@@ -224,6 +224,59 @@ async fn renders_symbol_candidates_for_fragment_and_explicit_selector() {
 }
 
 #[tokio::test]
+async fn full_github_url_symbol_read_preserves_the_slash_ref_and_caller_locator() {
+    let target = "https://github.com/lodash/lodash@refs/tags/4.17.21";
+    let api = Source {
+        expected_target: "github.com/lodash/lodash@refs/tags/4.17.21#missing",
+        expected_path: None,
+        expected_range: (None, None),
+        expected_wait: 0,
+        result: json!({
+            "kind":"symbol_resolution","status":"NOT_FOUND","has_more":false,
+            "repo_url":"https://github.com/lodash/lodash","git_ref":"c6e281b",
+            "code_index_state":"current","candidates":[],
+        }),
+    };
+    for syntax in [ReadSyntax::Cli, ReadSyntax::Mcp] {
+        let input: ReadInput = serde_json::from_value(json!({
+            "target":target,"selector":"missing","format":"json","wait_timeout_ms":0,
+        }))
+        .unwrap();
+        let output = input
+            .prepare(syntax)
+            .unwrap()
+            .run(&api, options(syntax))
+            .await
+            .unwrap();
+        let result: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(result["target"], target);
+        assert!(result["action"].as_str().unwrap().contains(target));
+    }
+}
+
+#[test]
+fn unsupported_full_repo_and_documentation_selectors_have_distinct_guidance() {
+    for (target, guidance) in [
+        (
+            "https://codeberg.org/owner/repo",
+            "Use a compact repository target",
+        ),
+        (
+            "https://docs.example.test/guide",
+            "documentation URL with its returned heading fragment",
+        ),
+    ] {
+        let input: ReadInput =
+            serde_json::from_value(json!({"target":target,"selector":"title"})).unwrap();
+        let Err(error) = input.prepare(ReadSyntax::Mcp) else {
+            panic!("expected an unsupported selector");
+        };
+        assert_eq!(error.code, "UNRESOLVABLE");
+        assert!(error.message.contains(guidance));
+    }
+}
+
+#[tokio::test]
 async fn missing_symbol_search_replays_the_base_target_and_selector() {
     let api = Source {
         expected_target: "npm:demo@1.2.3#non'existent",

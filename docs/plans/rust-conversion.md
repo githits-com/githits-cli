@@ -233,7 +233,8 @@ Production deployment is pending. Select it in Rust after deployment and
 include a mixed-result batch with an unavailable version in the comparison.
 The [read field contract](https://github.com/githits-com/githits-cli/pull/608)
 tracks documentation heading selectors, symbol suggestions and messages,
-continuation actions, release correspondence and typed recovery.
+explicit symbol selectors on full non-GitHub URLs, continuation actions,
+release correspondence and typed recovery.
 The [list field contract](https://github.com/githits-com/githits-cli/pull/611)
 tracks guidance, aggregate estimates, source provenance and structured preparation
 and error recovery details.
