@@ -61,7 +61,7 @@ impl CodeDiffArgs {
     pub(crate) async fn run(self) -> ExitCode {
         let result = async {
             let environment = Environment::from_env()?;
-            let credential = environment.credential()?;
+            let credential = environment.credential().await?;
             let query = self.prepare()?;
             query.run(&client(environment, credential)?).await
         }
@@ -186,7 +186,7 @@ pub(crate) async fn execute(input: CodeDiffMcpInput) -> Result<String, Failure> 
     let format = input.format;
     let query = input.prepare()?;
     let environment = Environment::from_env()?;
-    let credential = environment.credential()?;
+    let credential = environment.credential().await?;
     let result = query.run(&client(environment, credential)?).await?;
     Ok(match format {
         Format::Json => result.json().to_string(),

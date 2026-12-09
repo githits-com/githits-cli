@@ -82,7 +82,7 @@ impl SearchArgs {
         let format = output_format(self.json);
         let options = cli_options();
         let result = async {
-            let api = search_client()?;
+            let api = search_client().await?;
             self.input()?
                 .prepare(SearchSyntax::Cli)?
                 .run(&api, SearchSyntax::Cli)
@@ -120,7 +120,7 @@ impl SearchStatusArgs {
         let format = output_format(self.json);
         let options = cli_options();
         let result = async {
-            let api = search_client()?;
+            let api = search_client().await?;
             let input = SearchStatusInput {
                 search_ref: self.search_ref,
                 wait_timeout_ms: wait_value(self.wait.as_deref())?,
@@ -162,9 +162,9 @@ fn cli_options() -> SearchTextOptions {
     }
 }
 
-fn search_client() -> Result<ApiClient, Failure> {
+async fn search_client() -> Result<ApiClient, Failure> {
     let environment = Environment::from_env()?;
-    let credential = environment.credential()?;
+    let credential = environment.credential().await?;
     client(environment, credential)
 }
 
@@ -201,12 +201,12 @@ fn print_result(
 
 pub(crate) async fn execute(input: SearchInput) -> Result<SearchOutcome, Failure> {
     let query = input.prepare(SearchSyntax::Mcp)?;
-    query.run(&search_client()?, SearchSyntax::Mcp).await
+    query.run(&search_client().await?, SearchSyntax::Mcp).await
 }
 
 pub(crate) async fn execute_status(input: SearchStatusInput) -> Result<SearchOutcome, Failure> {
     let query = input.prepare(SearchSyntax::Mcp)?;
-    query.run(&search_client()?, SearchSyntax::Mcp).await
+    query.run(&search_client().await?, SearchSyntax::Mcp).await
 }
 
 pub(crate) fn render(

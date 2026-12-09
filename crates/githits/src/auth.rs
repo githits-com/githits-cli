@@ -1,14 +1,17 @@
+mod files;
+mod keychain;
+mod lock;
+
 use crate::{Failure, auth_failure, configuration};
 use githits_tools::{ApiClient, BearerToken, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::cmp::Reverse;
-use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use time::macros::format_description;
 
 pub(crate) fn add_terms_action(error: &mut Failure) {
     const ACTION: &str = "githits settings terms accept";
@@ -45,19 +48,27 @@ impl Environment {
         ApiClient::validate_base_url(&api_url).map_err(|_| configuration(
                 "Invalid GITHITS_PUBLIC_API_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1].",
             ))?;
-        let mcp_namespace = env_value("GITHITS_MCP_URL").unwrap_or_else(|| mcp.into());
+        let mcp_namespace = env::var("GITHITS_MCP_URL").unwrap_or_else(|_| mcp.into());
         Ok(Self {
             api_url,
             mcp_namespace: mcp_namespace.trim_end_matches('/').into(),
         })
     }
 
-    pub fn credential(&self) -> Result<BearerToken, Failure> {
-        resolve_credential(
-            env_value("GITHITS_API_TOKEN").as_deref(),
-            || read_stored_token(&self.mcp_namespace),
-            OffsetDateTime::now_utc(),
-        )
+    pub async fn credential(&self) -> Result<BearerToken, Failure> {
+        if let Some(token) = env_value("GITHITS_API_TOKEN") {
+            return resolve_credential(Some(&token), || Ok(None), OffsetDateTime::now_utc());
+        }
+
+        let namespace = self.mcp_namespace.clone();
+        let credential = tokio::task::spawn_blocking(move || {
+            // Keychain prompts and file-lock contention must not block stdio
+            // protocol work or the async HTTP runtime.
+            read_stored_token(&namespace)
+        })
+        .await
+        .map_err(|_| Failure::new("UNKNOWN", "Could not read the GitHits credential.", false))??;
+        resolve_credential(None, || Ok(credential), OffsetDateTime::now_utc())
     }
 }
 
@@ -145,12 +156,6 @@ impl StorageMode {
     }
 }
 
-#[derive(Deserialize)]
-struct AuthFile {
-    version: u8,
-    tokens: BTreeMap<String, Value>,
-}
-
 fn config_dir() -> Option<PathBuf> {
     let root = if cfg!(windows) {
         env::var_os("APPDATA")
@@ -171,22 +176,37 @@ fn read_stored_token(namespace: &str) -> Result<Option<StoredToken>, Failure> {
         None => read_configured_storage_mode()?,
     };
     match mode {
-        StorageMode::Keychain => read_keychain(namespace),
-        StorageMode::File => Ok(read_file(namespace)),
+        StorageMode::Keychain => keychain::load_tokens(namespace).map_err(|_| {
+            Failure::new(
+                "UNKNOWN",
+                "System keychain is unavailable. Unlock it, use GITHITS_API_TOKEN, or explicitly configure file storage.",
+                false,
+            )
+        }),
+        StorageMode::File => {
+            let home = env::home_dir().ok_or_else(|| configuration("Could not locate the GitHits auth directory."))?;
+            let canonical = config_dir().ok_or_else(|| configuration("Could not locate the GitHits config directory."))?.join("auth");
+            let state_dir = home.join(".githits");
+            let legacy: Vec<_> = std::iter::once(state_dir.clone())
+                .chain(mac_legacy_config_dir().map(|dir| dir.join("auth")))
+                .collect();
+            files::load_tokens(namespace, &canonical, &legacy, &state_dir).map_err(|error| {
+                Failure::new("UNKNOWN", format!("Could not read file auth: {error}"), false)
+            })
+        }
     }
 }
 
-fn read_file(namespace: &str) -> Option<StoredToken> {
-    let canonical =
-        config_dir().and_then(|path| read_token_file(&path.join("auth/auth.json"), namespace));
-    let legacy_paths = mac_legacy_config_dir()
-        .map(|path| path.join("auth/auth.json"))
-        .into_iter()
-        .chain(env::home_dir().map(|home| home.join(".githits/auth.json")));
-    select_file_token(
-        canonical,
-        legacy_paths.filter_map(|path| read_token_file(&path, namespace)),
-    )
+fn timestamp() -> String {
+    format_timestamp(OffsetDateTime::now_utc()).expect("system clock has a representable UTC date")
+}
+
+fn format_timestamp(value: OffsetDateTime) -> Option<String> {
+    value
+        .format(format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+        ))
+        .ok()
 }
 
 fn mac_legacy_config_dir() -> Option<PathBuf> {
@@ -242,118 +262,9 @@ fn read_configured_storage_mode() -> Result<StorageMode, Failure> {
     Ok(StorageMode::Keychain)
 }
 
-fn read_token_file(path: &Path, namespace: &str) -> Option<StoredToken> {
-    let contents = fs::read(path).ok()?;
-    let mut store: AuthFile = serde_json::from_slice(&contents).ok()?;
-    if store.version != 1 {
-        return None;
-    }
-    serde_json::from_value(store.tokens.remove(namespace)?).ok()
-}
-
-fn select_file_token(
-    canonical: Option<StoredToken>,
-    legacy: impl Iterator<Item = StoredToken>,
-) -> Option<StoredToken> {
-    let mut candidates: Vec<_> = canonical
-        .into_iter()
-        .map(|token| (true, token))
-        .chain(legacy.map(|token| (false, token)))
-        .map(|(canonical, token)| {
-            let timestamp = token
-                .created_at
-                .as_deref()
-                .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok());
-            (canonical, token, timestamp)
-        })
-        .collect();
-    if candidates.len() < 2 {
-        return candidates.pop().map(|(_, token, _)| token);
-    }
-    candidates.sort_by_key(|(_, _, timestamp)| Reverse(*timestamp));
-    if candidates
-        .iter()
-        .all(|(_, _, timestamp)| timestamp.is_some())
-        && candidates[0].2 != candidates[1].2
-    {
-        return candidates.into_iter().next().map(|(_, token, _)| token);
-    }
-    // As in the TypeScript file store, ties or invalid timestamps are ambiguous.
-    candidates
-        .into_iter()
-        .find(|(canonical, _, _)| *canonical)
-        .map(|(_, token, _)| token)
-}
-
-#[cfg(target_os = "macos")]
-fn read_keychain(namespace: &str) -> Result<Option<StoredToken>, Failure> {
-    use apple_native_keyring_store::keychain::{Cred, MacKeychainDomain};
-    let credential = Cred::build(
-        MacKeychainDomain::User,
-        "githits",
-        &format!("v1:tokens:{namespace}"),
-    )
-    .and_then(|entry| entry.get_password());
-    match credential {
-        Ok(contents) => Ok(serde_json::from_str(&contents).ok()),
-        Err(keyring_core::Error::NoEntry) => Ok(None),
-        Err(_) => Err(Failure::new(
-            "UNKNOWN",
-            "Could not read the GitHits credential from the macOS Keychain. Grant Keychain access or set GITHITS_API_TOKEN.",
-            false,
-        )),
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn read_keychain(_namespace: &str) -> Result<Option<StoredToken>, Failure> {
-    // Platform keychain support beyond macOS belongs to the host-features phase.
-    Ok(None)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn file_mode_preserves_legacy_lookup_and_canonical_ambiguity_rules() {
-        let token = |access_token: &str, created_at: &str| StoredToken {
-            access_token: access_token.into(),
-            expires_at: None,
-            created_at: Some(created_at.into()),
-        };
-        let older = || token("older-file-fixture", "2025-01-01T00:00:00Z");
-        let newer = || token("newer-file-fixture", "2026-01-01T00:00:00Z");
-        let same_age = || token("legacy-file-fixture", "2025-01-01T00:00:00Z");
-        assert_eq!(
-            select_file_token(None, [newer()].into_iter())
-                .unwrap()
-                .access_token,
-            "newer-file-fixture",
-        );
-        assert_eq!(
-            select_file_token(Some(older()), [newer()].into_iter())
-                .unwrap()
-                .access_token,
-            "newer-file-fixture",
-        );
-        assert_eq!(
-            select_file_token(Some(older()), [same_age()].into_iter())
-                .unwrap()
-                .access_token,
-            "older-file-fixture",
-        );
-        assert_eq!(
-            select_file_token(
-                Some(older()),
-                [token("undated-file", "invalid")].into_iter()
-            )
-            .unwrap()
-            .access_token,
-            "older-file-fixture",
-        );
-        assert!(select_file_token(None, [older(), same_age()].into_iter()).is_none());
-    }
 
     #[test]
     fn credential_lookup_prefers_the_environment_and_detects_expiry() {

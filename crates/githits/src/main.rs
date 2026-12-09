@@ -329,7 +329,7 @@ async fn execute(
     surface: Surface,
 ) -> Result<PackageOutput, Failure> {
     let environment = Environment::from_env()?;
-    let credential = environment.credential()?;
+    let credential = environment.credential().await?;
     let batch = !input.targets.is_empty();
     if matches!(surface, Surface::Cli) && batch && input.target.is_some() {
         return Err(configuration(

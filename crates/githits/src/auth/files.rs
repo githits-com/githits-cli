@@ -1,0 +1,297 @@
+use super::StoredToken;
+use super::lock::{AuthLock, secure_dir};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+const TOKENS: Records = Records {
+    file: "auth.json",
+    field: "tokens",
+};
+const SESSIONS: Records = Records {
+    file: "metadata.json",
+    field: "sessions",
+};
+
+pub(super) fn load_tokens(
+    namespace: &str,
+    canonical: &Path,
+    legacy: &[PathBuf],
+    state_dir: &Path,
+) -> io::Result<Option<StoredToken>> {
+    let _guard = AuthLock::acquire(state_dir)?;
+    let tokens = migrate_tokens(namespace, canonical, legacy)?;
+    if let Some(tokens) = &tokens
+        && let Some(created_at) = &tokens.created_at
+    {
+        let _ = SESSIONS.update(
+            canonical,
+            namespace,
+            Some(json!({
+                "createdAt": created_at,
+                "expiresAt": tokens.expires_at,
+                "updatedAt": super::timestamp(),
+            })),
+        );
+    }
+    Ok(tokens)
+}
+
+fn migrate_tokens(
+    namespace: &str,
+    canonical: &Path,
+    legacy: &[PathBuf],
+) -> io::Result<Option<StoredToken>> {
+    let candidates: Vec<_> = std::iter::once(canonical)
+        .chain(legacy.iter().map(PathBuf::as_path))
+        .filter_map(|path| {
+            let entry = TOKENS.read(path)?.get(namespace)?.clone();
+            let tokens = StoredToken::deserialize(&entry).ok()?;
+            Some((path, entry, tokens))
+        })
+        .collect();
+    let (index, ambiguous) = choose_candidate(candidates.iter().map(|(path, _, token)| {
+        (
+            *path == canonical,
+            token
+                .created_at
+                .as_deref()
+                .and_then(|date| OffsetDateTime::parse(date, &Rfc3339).ok()),
+        )
+    }));
+    let Some(index) = index else {
+        if ambiguous {
+            eprintln!(
+                "Warning: multiple legacy plaintext auth entries exist with ambiguous timestamps; no canonical config-path entry was found, so the legacy entries were left intact."
+            );
+        }
+        return Ok(None);
+    };
+    let (source, entry, tokens) = candidates
+        .into_iter()
+        .nth(index)
+        .expect("candidate index was selected from this list");
+    if ambiguous || source != canonical {
+        TOKENS.update(canonical, namespace, Some(entry))?;
+        for path in legacy
+            .iter()
+            .filter(|path| path.as_path() != canonical && (ambiguous || path.as_path() == source))
+        {
+            let _ = TOKENS.update(path, namespace, None);
+        }
+    }
+    Ok(Some(tokens))
+}
+
+fn choose_candidate(
+    candidates: impl Iterator<Item = (bool, Option<OffsetDateTime>)>,
+) -> (Option<usize>, bool) {
+    let mut candidates: Vec<_> = candidates.enumerate().collect();
+    if candidates.len() < 2 {
+        return (candidates.first().map(|(index, _)| *index), false);
+    }
+    candidates.sort_by_key(|(_, (_, timestamp))| std::cmp::Reverse(*timestamp));
+    if candidates
+        .iter()
+        .all(|(_, (_, timestamp))| timestamp.is_some())
+        && candidates[0].1.1 != candidates[1].1.1
+    {
+        return (Some(candidates[0].0), false);
+    }
+
+    (
+        candidates
+            .iter()
+            .find_map(|(index, (canonical, _))| canonical.then_some(*index)),
+        true,
+    )
+}
+
+struct Records {
+    file: &'static str,
+    field: &'static str,
+}
+
+impl Records {
+    fn read_document(&self, dir: &Path) -> Option<Value> {
+        let bytes = fs::read(dir.join(self.file)).ok()?;
+        let document: Value = serde_json::from_slice(&bytes).ok()?;
+        (document["version"].as_u64() == Some(1) && document[self.field].is_object())
+            .then_some(document)
+    }
+
+    fn read(&self, dir: &Path) -> Option<Map<String, Value>> {
+        let mut document = self.read_document(dir)?;
+        match document[self.field].take() {
+            Value::Object(records) => Some(records),
+            _ => None,
+        }
+    }
+
+    fn update(&self, dir: &Path, namespace: &str, record: Option<Value>) -> io::Result<()> {
+        let path = dir.join(self.file);
+        let mut doc = self
+            .read_document(dir)
+            .unwrap_or_else(|| json!({"version": 1, self.field: {}}));
+        let entries = doc[self.field].as_object_mut().expect("map was validated");
+        if let Some(record) = record {
+            entries.insert(namespace.to_owned(), record);
+        } else {
+            if entries.remove(namespace).is_none() {
+                return Ok(());
+            }
+            if entries.is_empty() {
+                return fs::remove_file(path);
+            }
+        }
+        secure_dir(dir, true)?;
+        write_json(&path, dir, &doc)
+    }
+}
+
+fn write_json(path: &Path, dir: &Path, value: &Value) -> io::Result<()> {
+    let mut options = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Apply the cap before writing credential contents.
+        let mode = fs::metadata(path)
+            .map(|metadata| metadata.permissions().mode() & 0o600)
+            .unwrap_or(0o600);
+        options.permissions(fs::Permissions::from_mode(mode));
+    }
+    let mut temporary = options.prefix(".githits-auth-").tempfile_in(dir)?;
+    serde_json::to_writer_pretty(temporary.as_file_mut(), value).map_err(io::Error::other)?;
+    temporary.flush()?;
+    temporary.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAMESPACE: &str = "https://mcp.example.test";
+    const OTHER_NAMESPACE: &str = "https://other.example.test";
+
+    fn record(access: &str, created_at: &str) -> Value {
+        json!({
+            "accessToken": access,
+            "refreshToken": "fake-refresh",
+            "createdAt": created_at,
+            "expiresAt": null
+        })
+    }
+
+    #[test]
+    fn migrates_the_newest_file_per_namespace_and_preserves_surrounding_records() {
+        let home = tempfile::tempdir().unwrap();
+        let canonical = home.path().join("config/auth");
+        let legacy = home.path().join(".githits");
+        let old = record("old-fixture", "2025-01-01T00:00:00Z");
+        let current = record("new-fixture", "2026-01-01T00:00:00Z");
+        TOKENS
+            .update(&canonical, NAMESPACE, Some(old.clone()))
+            .unwrap();
+        TOKENS
+            .update(&canonical, OTHER_NAMESPACE, Some(old.clone()))
+            .unwrap();
+        TOKENS
+            .update(&legacy, NAMESPACE, Some(current.clone()))
+            .unwrap();
+        TOKENS
+            .update(&legacy, OTHER_NAMESPACE, Some(old.clone()))
+            .unwrap();
+
+        let tokens = load_tokens(
+            NAMESPACE,
+            &canonical,
+            std::slice::from_ref(&legacy),
+            &legacy,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(tokens.access_token, "new-fixture");
+        let canonical_tokens = TOKENS.read(&canonical).unwrap();
+        assert_eq!(canonical_tokens[NAMESPACE], current);
+        assert_eq!(canonical_tokens[OTHER_NAMESPACE], old);
+        assert_eq!(TOKENS.read(&legacy).unwrap().len(), 1);
+        assert_eq!(TOKENS.read(&legacy).unwrap()[OTHER_NAMESPACE], old);
+
+        let metadata = SESSIONS.read(&canonical).unwrap();
+        assert_eq!(metadata[NAMESPACE]["createdAt"], current["createdAt"]);
+        assert!(metadata[NAMESPACE]["expiresAt"].is_null());
+        assert!(
+            OffsetDateTime::parse(metadata[NAMESPACE]["updatedAt"].as_str().unwrap(), &Rfc3339)
+                .is_ok()
+        );
+        assert_eq!(metadata[NAMESPACE].as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn keeps_ambiguous_legacy_records_without_a_canonical_record() {
+        let home = tempfile::tempdir().unwrap();
+        let canonical = home.path().join("config/auth");
+        let legacy = [home.path().join(".githits"), home.path().join("legacy")];
+        let first = record("first-fixture", "2026-01-01T00:00:00Z");
+        let second = record("second-fixture", "2026-01-01T00:00:00Z");
+        TOKENS
+            .update(&legacy[0], NAMESPACE, Some(first.clone()))
+            .unwrap();
+        TOKENS
+            .update(&legacy[1], NAMESPACE, Some(second.clone()))
+            .unwrap();
+
+        assert!(
+            load_tokens(NAMESPACE, &canonical, &legacy, &legacy[0])
+                .unwrap()
+                .is_none()
+        );
+        assert!(!canonical.exists());
+        assert_eq!(TOKENS.read(&legacy[0]).unwrap()[NAMESPACE], first);
+        assert_eq!(TOKENS.read(&legacy[1]).unwrap()[NAMESPACE], second);
+
+        let canonical_record = record("canonical-fixture", "2026-01-01T00:00:00Z");
+        TOKENS
+            .update(&canonical, NAMESPACE, Some(canonical_record.clone()))
+            .unwrap();
+        let read = load_tokens(NAMESPACE, &canonical, &legacy, &legacy[0])
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.access_token, "canonical-fixture");
+        assert_eq!(
+            TOKENS.read(&canonical).unwrap()[NAMESPACE],
+            canonical_record
+        );
+        assert!(legacy.iter().all(|dir| TOKENS.read(dir).is_none()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_rewrites_cap_permissions_and_preserve_a_stricter_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let location = dir.path().join("auth.json");
+        let fixture = record("fake-key", "2026-01-01T00:00:00Z");
+        for (old_mode, expected_mode) in [(0o666, 0o600), (0o400, 0o400)] {
+            if !location.exists() {
+                TOKENS
+                    .update(dir.path(), NAMESPACE, Some(fixture.clone()))
+                    .unwrap();
+            }
+            fs::set_permissions(&location, fs::Permissions::from_mode(old_mode)).unwrap();
+            TOKENS
+                .update(dir.path(), NAMESPACE, Some(fixture.clone()))
+                .unwrap();
+            assert_eq!(
+                fs::metadata(&location).unwrap().permissions().mode() & 0o777,
+                expected_mode
+            );
+        }
+    }
+}

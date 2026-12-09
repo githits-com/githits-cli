@@ -195,7 +195,7 @@ pub(crate) async fn execute(input: UpgradeReviewInput) -> Result<String, Failure
     };
     let query = input.prepare()?;
     let environment = Environment::from_env()?;
-    let credential = environment.credential()?;
+    let credential = environment.credential().await?;
     let outcome = query.run(&client(environment, credential)?).await?;
     Ok(render(&outcome, format, options))
 }
