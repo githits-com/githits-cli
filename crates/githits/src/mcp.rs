@@ -346,7 +346,6 @@ async fn call_dependencies(mut arguments: Value) -> CallToolResult {
 
 async fn call_changelog(mut arguments: Value) -> CallToolResult {
     let descriptor = tool_definition("pkg_changelog").expect("package changelog descriptor");
-    retain_schema_properties(&descriptor.input_schema, &mut arguments);
     let mut issues = Vec::new();
     schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
     if !issues.is_empty() {
@@ -405,7 +404,11 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
     let schema = search_definition(name)
         .expect("search descriptor")
         .input_schema;
-    retain_schema_properties(&schema, &mut arguments);
+    let properties = schema["properties"]
+        .as_object()
+        .expect("tool schema object");
+    let arguments_object = arguments.as_object_mut().expect("tool arguments object");
+    arguments_object.retain(|key, _| properties.contains_key(key));
     let mut issues = Vec::new();
     validate_schema(&schema, &mut arguments, "", &mut issues, true);
     if !issues.is_empty() {
@@ -442,15 +445,6 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
             CallToolResult::error(vec![ContentBlock::text(output)])
         }
     }
-}
-
-// TypeScript's MCP argument objects discard properties absent from the schema.
-fn retain_schema_properties(schema: &Value, arguments: &mut Value) {
-    let properties = schema["properties"]
-        .as_object()
-        .expect("tool schema object");
-    let arguments = arguments.as_object_mut().expect("tool arguments object");
-    arguments.retain(|key, _| properties.contains_key(key));
 }
 
 // The TypeScript search schemas use JavaScript Number() coercion for integer inputs.

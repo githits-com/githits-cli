@@ -23,8 +23,8 @@ inspect the whole stable catalogue by name through `tool_definition()`.
 `definitions()` returns the descriptors for the implemented tools. Hosts that
 also expose `quick_start` can return `quick_start_guide()` and append
 `mcp_session_prerequisite()` to their operational tool descriptions. The Rust
-suite checks that advertised schemas match native input support before a new
-TypeScript input can drift into the Rust contract.
+suite checks the advertised `grep`, `pkg_info`, and `pkg_changelog` schemas
+against native input support.
 The Rust catalog uses the native public API limits for read, search, and search
 status wait descriptors. The generated JSON records the TypeScript GraphQL
 limits.

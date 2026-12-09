@@ -7,7 +7,10 @@ use std::io::{IsTerminal, Write, stdout};
 use std::{env, process::ExitCode};
 
 #[derive(Args)]
-#[command(about = "Find release notes and changelog history for a package")]
+#[command(
+    about = "Find release notes and changelog history for a package",
+    after_help = "Package spec: <registry>:<name>[@<version> | @<from>..<to>]. Ranges exclude the start and include the end. Use @from.. or @..to for an open bound. Supported registries: npm, pypi, hex, crates, nuget, maven, zig, vcpkg, packagist, rubygems, go, swift, pub."
+)]
 pub(crate) struct ChangelogArgs {
     /// Package spec, e.g. npm:express, npm:express@5.2.1, or npm:express@4.21.2..5.2.1.
     spec: String,
@@ -17,7 +20,7 @@ pub(crate) struct ChangelogArgs {
     /// Inclusive end of the range or latest-mode cap.
     #[arg(long)]
     to: Option<String>,
-    /// Latest-mode release count, from 1 to 50.
+    /// Release count for latest mode or @..to (1-50, default 10).
     #[arg(long, allow_hyphen_values = true)]
     limit: Option<String>,
     /// Only show the version, date, and URL timeline.
