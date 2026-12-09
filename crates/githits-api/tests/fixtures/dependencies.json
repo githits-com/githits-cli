@@ -1,0 +1,97 @@
+{
+  "package": {
+    "registry": "npm",
+    "name": "@fixture/example",
+    "version": "1.2.3"
+  },
+  "analysis": {
+    "lifecycle": ["runtime", "development"],
+    "max_depth": 2,
+    "traversal": "depth_limited"
+  },
+  "dependencies": {
+    "direct": {
+      "count": 1,
+      "items": [
+        { "name": "fixture-child", "version": "2.0.0", "constraint": "^2.0.0" }
+      ]
+    },
+    "groups": {
+      "primary_group": "runtime",
+      "environment_markers": [
+        { "raw": "platform == 'linux'", "kind": "platform", "value": "linux" }
+      ],
+      "items": [
+        {
+          "name": "runtime",
+          "lifecycle": "runtime",
+          "condition_type": "always",
+          "condition_value": null,
+          "selection_mode": "required",
+          "exclusive_group": null,
+          "fallback_priority": null,
+          "compatible_with": null,
+          "default_enabled": true,
+          "dependencies": [{ "name": "fixture-child", "constraint": "^2.0.0" }]
+        }
+      ]
+    },
+    "transitive": {
+      "total_edges": 1,
+      "unique_packages_count": 1,
+      "graph": {
+        "format_version": 4,
+        "nodes": [
+          { "registry": "npm", "name": "fixture-child", "version": "2.0.0" },
+          { "registry": "npm", "name": "@fixture/example", "version": "1.2.3" }
+        ],
+        "edges": [
+          {
+            "from_index": 1,
+            "to_index": 0,
+            "constraint": "^2.0.0",
+            "dependency_type": "runtime"
+          }
+        ]
+      },
+      "conflicts": [],
+      "cycles": null
+    },
+    "importers": [
+      {
+        "importer": {
+          "registry": "npm",
+          "name": "@fixture/example",
+          "version": "1.2.3"
+        },
+        "target": {
+          "registry": "npm",
+          "name": "fixture-child",
+          "version": "2.0.0"
+        },
+        "constraint": "^2.0.0",
+        "dependency_type": "runtime"
+      }
+    ],
+    "issues": {
+      "total_count": 1,
+      "deprecated_count": 0,
+      "outdated_count": 1,
+      "duplicate_count": 0,
+      "conflict_count": 0,
+      "deprecated": [],
+      "duplicates": [],
+      "conflicts": [],
+      "outdated": [
+        {
+          "registry": "npm",
+          "name": "fixture-child",
+          "latest_version": "3.0.0",
+          "severity": "major",
+          "versions": [{ "version": "2.0.0", "severity": "major" }],
+          "repository_url": null
+        }
+      ]
+    }
+  }
+}

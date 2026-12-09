@@ -113,7 +113,9 @@ async fn maps_public_problem_responses() {
         match result {
             ApiError::Unauthenticated => assert_eq!(status, 401),
             ApiError::PackageNotFound => assert!(body.contains("PACKAGE_NOT_FOUND")),
-            ApiError::VersionNotFound { available_versions } => {
+            ApiError::VersionNotFound {
+                available_versions, ..
+            } => {
                 assert_eq!(body, VERSION_NOT_FOUND);
                 assert_eq!(available_versions.first().unwrap(), "5.3.0");
             }

@@ -382,6 +382,7 @@ async fn renders_version_recovery_with_the_host_action() {
     impl PackageApi for Unpublished {
         async fn package_info(&self, _: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
             Err(ApiError::VersionNotFound {
+                detail: None,
                 available_versions: (1..=6)
                     .rev()
                     .map(|number| format!("{number}.0.0"))

@@ -292,12 +292,19 @@ preparation guidance. The native CLI and MCP preserve the exact file and page
 actions that lead to `read`. See the [client and public API field contract](https://github.com/githits-com/githits-cli/pull/611)
 and the [native tool and comparison](https://github.com/githits-com/githits-cli/pull/612).
 
-The next slice adds native `search` and `search_status` for multi-target
-discovery, per-source status and retained search sessions. The
-[public client and field contract](https://github.com/githits-com/githits-cli/pull/613)
-are in place. Keep `search_status` as a separate tool so callers can observe
-partial results. Later tool ordering and research progress stay at outcome
-level until reorientation.
+Rust `search` and `search_status` support multi-target discovery, per-source
+status, pagination and retained search sessions from the CLI and MCP. See the
+[public client and field contract](https://github.com/githits-com/githits-cli/pull/613),
+[shared request and response logic](https://github.com/githits-com/githits-cli/pull/614),
+[shared formatter](https://github.com/githits-com/githits-cli/pull/616) and
+[native hosts, comparison and measurements](https://github.com/githits-com/githits-cli/pull/617).
+
+Port package dependencies next, followed by package vulnerabilities. Both tools
+retain the TypeScript single-target contract. Dependency inventory uses the
+public direct, group, graph and issue selectors. Vulnerability output uses the
+public direct assessment and records any missing provenance and coverage.
+Later tool ordering and research progress stay at outcome level until
+reorientation.
 
 ## Phase 5: Native MCP host parity
 
