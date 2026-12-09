@@ -1,4 +1,4 @@
-use super::{SearchTextOptions, color, prose};
+use super::{SearchTextOptions, color};
 use crate::format::sanitize;
 use crate::search::source::label;
 use githits_api::SearchHit;
@@ -9,11 +9,14 @@ pub(super) fn render(lines: &mut Vec<String>, hits: &[SearchHit], options: Searc
         if index != 0 {
             lines.push(String::new());
         }
-        let title = hit
-            .title
-            .as_deref()
-            .map(sanitize)
-            .filter(|title| !title.is_empty());
+        let raw_title = hit.title.as_deref().filter(|title| !title.is_empty());
+        let title = raw_title.map(|title| {
+            title
+                .split('\n')
+                .map(sanitize)
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
         let (prefix, title) = if hit.result_type == "documentation_page" {
             (
                 documentation_header(hit, options.color),
@@ -25,11 +28,21 @@ pub(super) fn render(lines: &mut Vec<String>, hits: &[SearchHit], options: Searc
         let plain_width = sanitize(&prefix).width() + format!("[{}] ", index + 1).len();
         let rank = format!("[{}] {prefix}", index + 1);
         if let Some(title) = title {
-            if plain_width + 3 + title.width() <= options.width {
-                lines.push(format!("{rank} - {title}"));
+            let spans = hit
+                .highlights
+                .as_ref()
+                .and_then(|highlights| highlights.title.as_deref());
+            // Source offsets refer to the unchanged title. Strip controls before showing it.
+            let spans = if options.color && raw_title == Some(title.as_str()) {
+                spans.unwrap_or_default()
+            } else {
+                &[]
+            };
+            if !title.contains('\n') && plain_width + 3 + title.width() <= options.width {
+                lines.push(format!("{rank} - {}", title_style(&title, spans, 0)));
             } else {
                 lines.push(format!("{rank} -"));
-                lines.extend(prose(&title, "  ", options.width));
+                title_lines(lines, &title, spans, options.width - 2);
             }
         } else {
             lines.push(rank);
@@ -72,7 +85,7 @@ fn documentation_header(hit: &SearchHit, use_color: bool) -> String {
             }
         },
     );
-    let page = color(&sanitize(page), "\x1b[36m", use_color);
+    let page = color(&sanitize(page), "\x1b[1m\x1b[36m", use_color);
     let tag = color("[docs page]", "\x1b[2m", use_color);
     let target = color(&sanitize(&target), "\x1b[2m", use_color);
     if suffix.is_empty() {
@@ -119,7 +132,85 @@ fn repository_header(hit: &SearchHit, use_color: bool) -> String {
         "repository_symbol" => "repo symbol",
         other => other,
     };
-    let location = color(&location, "\x1b[36m", use_color);
+    let location = color(&location, "\x1b[1m\x1b[36m", use_color);
     let kind = color(&format!("[{}]", sanitize(kind)), "\x1b[2m", use_color);
     format!("{target} {location} {kind}")
+}
+
+fn title_style(text: &str, highlights: &[[u32; 2]], offset: usize) -> String {
+    if highlights.is_empty() {
+        return text.to_owned();
+    }
+    let mut styled = String::new();
+    let mut highlighted = false;
+    let mut position = offset;
+    for character in text.chars() {
+        let next = position + character.len_utf16();
+        let inside = highlights.iter().any(|[start, end]| {
+            let (start, end) = (*start as usize, *end as usize);
+            start < end && start < next && end > position
+        });
+        if inside != highlighted {
+            styled.push_str(if inside { "\x1b[1m\x1b[33m" } else { "\x1b[0m" });
+        }
+        styled.push(character);
+        highlighted = inside;
+        position = next;
+    }
+    if highlighted {
+        styled.push_str("\x1b[0m");
+    }
+    styled
+}
+
+fn title_lines(lines: &mut Vec<String>, title: &str, highlights: &[[u32; 2]], width: usize) {
+    let mut offset = 0;
+    for original in title.split('\n') {
+        let mut line = original;
+        while line.width() > width {
+            let split = line
+                .match_indices(' ')
+                .filter(|(index, _)| *index > 0)
+                .find(|(index, _)| line[..*index].width() > width)
+                .map_or_else(
+                    || line.rfind(' '),
+                    |(after, _)| {
+                        line[..after]
+                            .rfind(' ')
+                            .filter(|previous| *previous > 0)
+                            .or(Some(after))
+                    },
+                );
+            let Some(split) = split.filter(|index| *index != 0) else {
+                break;
+            };
+            let chunk = line[..split].trim_end();
+            lines.push(format!("  {}", title_style(chunk, highlights, offset)));
+            let rest = line[split..].trim_start_matches(' ');
+            offset += line[..line.len() - rest.len()].encode_utf16().count();
+            line = rest;
+        }
+        if line.is_empty() {
+            lines.push(String::new());
+        } else {
+            lines.push(format!("  {}", title_style(line, highlights, offset)));
+        }
+        offset += line.encode_utf16().count() + 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_highlights_follow_the_source_utf16_offsets_across_wraps() {
+        assert_eq!(
+            title_style("😀router", &[[2, 5], [5, 8]], 0),
+            "😀\x1b[1m\x1b[33mrouter\x1b[0m"
+        );
+        let mut lines = Vec::new();
+        title_lines(&mut lines, "😀 words router", &[[9, 15]], 8);
+        assert_eq!(lines, ["  😀 words", "  \x1b[1m\x1b[33mrouter\x1b[0m"]);
+    }
 }

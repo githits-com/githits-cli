@@ -85,13 +85,38 @@ pub fn tool_definition(name: &str) -> Option<ToolDefinition> {
 }
 
 /// Callable tools implemented by this library.
-pub fn definitions() -> [ToolDefinition; 4] {
+pub fn definitions() -> [ToolDefinition; 6] {
     [
         tool_definition("pkg_info").expect("package info descriptor"),
         grep_definition(),
         tool_definition("read").expect("read descriptor"),
         tool_definition("list").expect("list descriptor"),
+        search_definition("search").expect("search descriptor"),
+        search_definition("search_status").expect("search status descriptor"),
     ]
+}
+
+/// Shared search descriptor, constrained by the public transport's current bounds.
+pub fn search_definition(name: &str) -> Option<ToolDefinition> {
+    if !matches!(name, "search" | "search_status") {
+        return None;
+    }
+    let mut definition = tool_definition(name)?;
+    let properties = &mut definition.input_schema["properties"];
+    let wait = &mut properties["wait_timeout_ms"];
+    let maximum = wait["maximum"].as_u64().expect("search wait range");
+    let public_maximum = u64::from(githits_api::MAX_SEARCH_WAIT_TIMEOUT_MS).min(maximum);
+    if maximum != public_maximum {
+        let description = wait["description"].as_str().expect("search wait guidance");
+        wait["description"] = description
+            .replace(&maximum.to_string(), &public_maximum.to_string())
+            .into();
+        wait["maximum"] = public_maximum.into();
+    }
+    if name == "search" {
+        properties["offset"]["maximum"] = i32::MAX.into();
+    }
+    Some(definition)
 }
 
 /// The grep descriptor for hosts registering the search tool explicitly.
@@ -157,6 +182,42 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn search_descriptors_preserve_the_selection_sentence_and_native_bounds() {
+        for (name, first_sentence) in [
+            (
+                "search",
+                "Discover relevant docs, code, and symbols in a known public target.",
+            ),
+            (
+                "search_status",
+                "Continue an explicit search reference for progress and results.",
+            ),
+        ] {
+            let canonical = tool_definition(name).unwrap();
+            let definition = search_definition(name).unwrap();
+            assert_eq!(definition.description, canonical.description);
+            let (sentence, _) = definition.description.split_once(". ").unwrap();
+            assert_eq!(format!("{sentence}."), first_sentence);
+            assert!(
+                definition
+                    .description
+                    .chars()
+                    .take(80)
+                    .collect::<String>()
+                    .starts_with(first_sentence)
+            );
+            assert_eq!(
+                definition.input_schema["properties"]["wait_timeout_ms"]["maximum"],
+                githits_api::MAX_SEARCH_WAIT_TIMEOUT_MS
+            );
+        }
+        assert_eq!(
+            search_definition("search").unwrap().input_schema["properties"]["offset"]["maximum"],
+            i32::MAX
+        );
     }
 
     #[test]

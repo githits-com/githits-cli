@@ -1,9 +1,9 @@
 use crate::{Failure, PackageOutput, Surface, execute};
 use githits_tools::{
     Format, GrepInput, GrepSyntax, GrepTextOptions, ListInput, ListSyntax, ListTextOptions,
-    PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions, TextOptions, definitions,
-    format_grep_error, format_list_error, mcp_session_prerequisite, quick_start_guide,
-    tool_definition,
+    PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions, SearchInput, SearchStatusInput,
+    SearchTextOptions, TextOptions, definitions, format_grep_error, format_list_error,
+    mcp_session_prerequisite, quick_start_guide, search_definition, tool_definition,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -95,6 +95,14 @@ where
                     .await
                     .into(),
             );
+        }
+        if matches!(request.name.as_ref(), "search" | "search_status") {
+            return Ok(call_search(
+                &request.name,
+                Value::Object(request.arguments.unwrap_or_default()),
+            )
+            .await
+            .into());
         }
         if request.name != "pkg_info" {
             return Err(ErrorData::invalid_params(
@@ -237,6 +245,73 @@ async fn call_list(mut arguments: Value) -> CallToolResult {
     }
 }
 
+async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
+    let schema = search_definition(name)
+        .expect("search descriptor")
+        .input_schema;
+    let properties = schema["properties"]
+        .as_object()
+        .expect("tool schema object");
+    let arguments_object = arguments.as_object_mut().expect("tool arguments object");
+    arguments_object.retain(|key, _| properties.contains_key(key));
+    for (key, value) in arguments_object {
+        if properties[key]["type"] == "integer" {
+            let number = match value {
+                Value::Null => Some(0.0),
+                Value::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
+                Value::String(value) => {
+                    let value = value.trim();
+                    if value.is_empty() {
+                        Some(0.0)
+                    } else {
+                        value.parse::<f64>().ok().filter(|value| value.is_finite())
+                    }
+                }
+                _ => None,
+            };
+            if let Some(number) = number {
+                *value = json!(number);
+            }
+        }
+    }
+    let mut issues = Vec::new();
+    schema_issues(&schema, &mut arguments, "", &mut issues);
+    if !issues.is_empty() {
+        return invalid_tool_input(name, &issues.join(", "));
+    }
+    let format = if arguments["format"] == "json" {
+        Format::Json
+    } else {
+        Format::Text
+    };
+    let result = if name == "search_status" {
+        match SearchStatusInput::deserialize(&arguments) {
+            Ok(input) => crate::search::execute_status(input).await,
+            Err(error) => return invalid_tool_input(name, &error.to_string()),
+        }
+    } else {
+        match SearchInput::deserialize(&arguments) {
+            Ok(input) => crate::search::execute(input).await,
+            Err(error) => return invalid_tool_input(name, &error.to_string()),
+        }
+    };
+    match result {
+        Ok(result) => CallToolResult::success(vec![ContentBlock::text(crate::search::render(
+            &result,
+            format,
+            SearchTextOptions::default(),
+        ))]),
+        Err(mut error) => {
+            add_auth_action(&mut error);
+            let output = match format {
+                Format::Json => error.json(),
+                Format::Text => error.text(80, None),
+            };
+            CallToolResult::error(vec![ContentBlock::text(output)])
+        }
+    }
+}
+
 /// Collect every schema issue in schema property order, as the TypeScript
 /// MCP server's validator reports them, and normalize integral numbers.
 fn schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec<String>) {
@@ -298,6 +373,20 @@ fn schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec
             }
             for (index, item) in values.iter_mut().enumerate() {
                 schema_issues(&schema["items"], item, &format!("{path}.{index}"), issues);
+            }
+        }
+        "string" => {
+            if let Some(minimum) = schema["minLength"].as_u64()
+                && (value
+                    .as_str()
+                    .expect("validated string")
+                    .encode_utf16()
+                    .count() as u64)
+                    < minimum
+            {
+                issue(format!(
+                    "Too small: expected string to have >={minimum} characters"
+                ));
             }
         }
         "integer" => {
@@ -420,6 +509,34 @@ mod tests {
             response.content[0].as_text().unwrap().text,
             "Input validation error: Invalid arguments for tool grep: wait_timeout_ms: Too big: expected number to be <=210000"
         );
+    }
+
+    #[tokio::test]
+    async fn search_mcp_enforces_the_advertised_limit_and_required_text() {
+        for (name, arguments, message) in [
+            (
+                "search",
+                json!({"query":"router","target":"npm:express","wait_timeout_ms":"60001"}),
+                "wait_timeout_ms: Too big: expected number to be <=60000",
+            ),
+            (
+                "search_status",
+                json!({"search_ref":"fixture","wait_timeout_ms":60001}),
+                "wait_timeout_ms: Too big: expected number to be <=60000",
+            ),
+            (
+                "search_status",
+                json!({"search_ref":""}),
+                "search_ref: Too small: expected string to have >=1 characters",
+            ),
+        ] {
+            let response = call_search(name, arguments).await;
+            assert_eq!(response.is_error, Some(true));
+            assert_eq!(
+                response.content[0].as_text().unwrap().text,
+                format!("Input validation error: Invalid arguments for tool {name}: {message}")
+            );
+        }
     }
 
     #[tokio::test]
@@ -576,7 +693,16 @@ mod tests {
                 }
                 2 => {
                     let tools = result["tools"].as_array().unwrap();
-                    let [quick_start, package, grep, read, list] = tools.as_slice() else {
+                    let [
+                        quick_start,
+                        package,
+                        grep,
+                        read,
+                        list,
+                        search,
+                        search_status,
+                    ] = tools.as_slice()
+                    else {
                         panic!("expected five registered tools");
                     };
                     assert_eq!(quick_start["name"], "quick_start");
@@ -590,6 +716,13 @@ mod tests {
                     assert_eq!(list["name"], "list");
                     assert_eq!(list["inputSchema"], descriptor.input_schema);
                     assert_eq!(list["annotations"]["readOnlyHint"], true);
+                    for (tool, name) in [(search, "search"), (search_status, "search_status")] {
+                        let descriptor = search_definition(name).unwrap();
+                        assert_eq!(tool["name"], name);
+                        assert_eq!(tool["inputSchema"], descriptor.input_schema);
+                        assert_eq!(tool["annotations"]["readOnlyHint"], true);
+                        assert_eq!(tool["annotations"]["openWorldHint"], true);
+                    }
                     assert_eq!(
                         grep["inputSchema"]["properties"]["wait_timeout_ms"]["maximum"],
                         210000

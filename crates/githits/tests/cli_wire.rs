@@ -247,11 +247,34 @@ fn read_request(client: &mut TcpStream) -> String {
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
     let mut request = Vec::new();
-    while !request.ends_with(b"\r\n\r\n") {
+    while request
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .is_none()
+    {
         let mut chunk = [0; 1024];
         let count = client.read(&mut chunk).unwrap();
         assert_ne!(count, 0);
         request.extend_from_slice(&chunk[..count]);
+    }
+    let body_start = request
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .unwrap()
+        + 4;
+    let body_length = std::str::from_utf8(&request[..body_start])
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find_map(|(name, value)| {
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().unwrap())
+        })
+        .unwrap_or(0);
+    let original_length = request.len();
+    if body_start + body_length > original_length {
+        request.resize(body_start + body_length, 0);
+        client.read_exact(&mut request[original_length..]).unwrap();
     }
     String::from_utf8(request).unwrap()
 }
@@ -558,4 +581,82 @@ fn list_cli_reports_invalid_operands_before_malformed_numeric_flags() {
         assert_eq!(error["code"], "INVALID_ARGUMENT");
         assert_eq!(error["error"], message);
     }
+}
+
+#[test]
+fn search_cli_preserves_order_and_polls_the_exact_reference() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let pending = serde_json::json!({"completed":false,"status":"searching","search_ref":"fixture/with space","selected_fields":["results","sources","progress"],"query_warnings":[],"progress":{
+            "targets_ready":1,"targets_total":2,"elapsed_ms":1,"query":"(router) AND (lang:typescript)","sources":["code"],"requested_sources":["code"],"filters":{},"requested_targets":[],"targets":[]
+        }});
+        let (mut client, _) = listener.accept().unwrap();
+        let request = read_request(&mut client);
+        assert!(request.starts_with("POST /v1/searches?fields="));
+        let (_, body) = request.split_once("\r\n\r\n").unwrap();
+        let body: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(
+            body["targets"],
+            serde_json::json!([
+                {"registry":"npm","name":"express"},{"repo_url":"https://github.com/example/project","git_ref":"main"}
+            ])
+        );
+        assert_eq!(body["query"], "(router) AND (lang:typescript)");
+        assert_eq!(body["wait_timeout_ms"], 60000);
+        assert_eq!(body["allow_partial_results"], false);
+        respond(&mut client, "200 OK", &pending.to_string());
+        let (mut client, _) = listener.accept().unwrap();
+        let request = read_request(&mut client);
+        assert!(request.starts_with("GET /v1/searches/fixture%2Fwith%20space?"));
+        assert!(request.contains("wait_timeout_ms=0"));
+        respond(&mut client, "200 OK", &pending.to_string());
+    });
+    let run = |args: &[&str]| {
+        let output = Command::new(CLI)
+            .args(args)
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", &url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .env("GITHITS_DEBUG", "http-request")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        let diagnostic: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert!(
+            diagnostic["path"]
+                .as_str()
+                .unwrap()
+                .starts_with("/v1/searches")
+        );
+        assert!(
+            !diagnostic["path"]
+                .as_str()
+                .unwrap()
+                .contains("with%20space")
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let start = run(&[
+        "search",
+        "router",
+        "--in",
+        "npm:express",
+        "--in",
+        "github:example/project@main",
+        "--source",
+        "code",
+        "--lang",
+        "typescript",
+        "--no-allow-partial",
+        "--wait",
+        "60000",
+        "--json",
+    ]);
+    let reference = start["searchRef"].as_str().unwrap();
+    assert_eq!(reference, "fixture/with space");
+    let status = run(&["search-status", reference, "--wait", "0", "--json"]);
+    assert_eq!(start["progress"], status["progress"]);
+    assert_eq!(status["searchRef"], reference);
+    server.join().unwrap();
 }

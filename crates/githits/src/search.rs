@@ -1,0 +1,216 @@
+use crate::{Environment, Failure, client, error_text};
+use clap::Args;
+use githits_tools::{
+    ApiClient, Format, SearchInput, SearchOutcome, SearchStatusInput, SearchSyntax,
+    SearchTextOptions,
+};
+use std::io::{IsTerminal, Write, stdout};
+use std::{env, process::ExitCode};
+
+#[derive(Args)]
+#[command(
+    after_help = "Repeat --in to search multiple targets. Use @ref for repository revisions and site:<host[/path]> for hosted docs. Check retained searches with search-status."
+)]
+pub(crate) struct SearchArgs {
+    /// Focused query, with optional boolean operators and search qualifiers.
+    #[arg(allow_negative_numbers = true)]
+    query: String,
+    /// Package, repository, or documentation site (repeatable).
+    #[arg(long = "in", required = true, value_name = "TARGET")]
+    targets: Vec<String>,
+    /// Restrict results to docs, code, or symbol. Omit for automatic selection.
+    #[arg(long, value_parser = ["docs", "code", "symbol"], ignore_case = true)]
+    source: Option<String>,
+    /// Precise symbol kind.
+    #[arg(long, value_parser = ["function", "method", "constructor", "getter", "setter", "operator", "class", "interface", "trait", "struct", "enum", "record", "protocol", "extension", "delegate", "mixin", "actor", "annotation", "type", "module", "namespace", "package", "object", "field", "property", "event", "constant", "doc_section"])]
+    kind: Option<String>,
+    /// Broad symbol category.
+    #[arg(long, value_parser = ["callable", "type", "module", "data", "documentation"])]
+    category: Option<String>,
+    /// Code-only path prefix.
+    #[arg(long)]
+    path_prefix: Option<String>,
+    /// Restrict results to a file intent.
+    #[arg(long, value_parser = ["production", "test", "benchmark", "example", "generated", "fixture", "build", "vendor"])]
+    intent: Option<String>,
+    /// Filter code and symbol results to public APIs.
+    #[arg(long)]
+    public: bool,
+    /// AND-combine a name qualifier with the query.
+    #[arg(long)]
+    name: Option<String>,
+    /// AND-combine a language qualifier with the query.
+    #[arg(long)]
+    lang: Option<String>,
+    /// Return ready results while work continues (default).
+    #[arg(long, overrides_with = "no_allow_partial")]
+    allow_partial: bool,
+    /// Wait for all runnable target/source pairs before returning results.
+    #[arg(long, overrides_with = "allow_partial")]
+    no_allow_partial: bool,
+    /// Maximum results on a page (1-100, default 10).
+    #[arg(long, allow_negative_numbers = true)]
+    limit: Option<String>,
+    /// Zero-based result offset. Use the response's next offset to paginate.
+    #[arg(long, allow_negative_numbers = true)]
+    offset: Option<String>,
+    /// Preparation wait (0-60000 ms, default 30000).
+    #[arg(long, allow_negative_numbers = true)]
+    wait: Option<String>,
+    /// Emit JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Use the exact reference from an active search continuation. Completed, deferred, timed-out, and failed sessions do not offer a status action."
+)]
+pub(crate) struct SearchStatusArgs {
+    /// Search reference returned by an earlier search.
+    search_ref: String,
+    /// Progress wait (0-60000 ms, default 30000).
+    #[arg(long, allow_negative_numbers = true)]
+    wait: Option<String>,
+    /// Emit JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+impl SearchArgs {
+    pub(crate) async fn run(self) -> ExitCode {
+        let format = output_format(self.json);
+        let options = cli_options();
+        let result = async {
+            let api = search_client()?;
+            self.input()
+                .prepare(SearchSyntax::Cli)?
+                .run(&api, SearchSyntax::Cli)
+                .await
+        }
+        .await;
+        print_result(result, format, options, false)
+    }
+
+    fn input(self) -> SearchInput {
+        SearchInput {
+            query: self.query,
+            target: None,
+            targets: self.targets,
+            source: self.source.map(|source| source.to_ascii_lowercase()),
+            public_only: self.public.then_some(true),
+            allow_partial_results: self.no_allow_partial.then_some(false),
+            limit: number(self.limit),
+            offset: number(self.offset),
+            wait_timeout_ms: number(self.wait),
+            kind: self.kind,
+            category: self.category,
+            path_prefix: self.path_prefix,
+            file_intent: self.intent,
+            name: self.name,
+            language: self.lang,
+        }
+    }
+}
+
+impl SearchStatusArgs {
+    pub(crate) async fn run(self) -> ExitCode {
+        let format = output_format(self.json);
+        let options = cli_options();
+        let result = async {
+            let api = search_client()?;
+            let input = SearchStatusInput {
+                search_ref: self.search_ref,
+                wait_timeout_ms: number(self.wait),
+            };
+            input
+                .prepare(SearchSyntax::Cli)?
+                .run(&api, SearchSyntax::Cli)
+                .await
+        }
+        .await;
+        print_result(result, format, options, true)
+    }
+}
+
+fn number(raw: Option<String>) -> Option<i64> {
+    raw.map(|raw| {
+        let value = raw.trim();
+        if value.bytes().all(|byte| byte.is_ascii_digit())
+            && let Ok(parsed) = value.parse::<i64>()
+        {
+            return parsed;
+        }
+        i64::MIN
+    })
+}
+
+fn output_format(json: bool) -> Format {
+    if json { Format::Json } else { Format::Text }
+}
+
+fn cli_options() -> SearchTextOptions {
+    SearchTextOptions {
+        syntax: SearchSyntax::Cli,
+        width: terminal_size::terminal_size_of(stdout())
+            .map_or(80, |(terminal_size::Width(width), _)| width.into()),
+        color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+    }
+}
+
+fn search_client() -> Result<ApiClient, Failure> {
+    let environment = Environment::from_env()?;
+    let credential = environment.credential()?;
+    client(environment, credential)
+}
+
+fn print_result(
+    result: Result<SearchOutcome, Failure>,
+    format: Format,
+    options: SearchTextOptions,
+    status: bool,
+) -> ExitCode {
+    match result {
+        Ok(result) => {
+            if writeln!(stdout().lock(), "{}", render(&result, format, options)).is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(error) => {
+            if format == Format::Json {
+                eprintln!("{}", error.json());
+            } else {
+                eprintln!("{}", error_text(&error, options.width));
+                if status && error.code == "NOT_FOUND" {
+                    eprintln!(
+                        "  Search sessions expire; run `githits search ...` to start a new one."
+                    );
+                }
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) async fn execute(input: SearchInput) -> Result<SearchOutcome, Failure> {
+    let query = input.prepare(SearchSyntax::Mcp)?;
+    query.run(&search_client()?, SearchSyntax::Mcp).await
+}
+
+pub(crate) async fn execute_status(input: SearchStatusInput) -> Result<SearchOutcome, Failure> {
+    let query = input.prepare(SearchSyntax::Mcp)?;
+    query.run(&search_client()?, SearchSyntax::Mcp).await
+}
+
+pub(crate) fn render(
+    outcome: &SearchOutcome,
+    format: Format,
+    options: SearchTextOptions,
+) -> String {
+    match format {
+        Format::Json => outcome.json().to_string(),
+        Format::Text => outcome.text(options),
+    }
+}

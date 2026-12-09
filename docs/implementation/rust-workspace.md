@@ -165,8 +165,13 @@ follow-up locator.
 
 The release build produces `target/release/githits`. Use `pkg info` for text,
 `pkg info --json` for structured package output, `grep` for mixed-source
-matching, `list` for inventory, and `read` to follow an indexed file or page locator.
-`mcp start` serves `quick_start`, `pkg_info`, `grep`, `read`, and `list` over stdio.
+matching, `list` for inventory, `read` to follow an indexed file or page locator,
+and `search` to discover code, symbols, and documentation across repeated
+`--in` targets. `search-status` observes an active search using its returned
+reference. Both native search commands accept waits from 0 to 60000 ms.
+`mcp start` serves `quick_start`, `pkg_info`, `grep`, `read`, `list`, `search`,
+and `search_status` over stdio. The native search schemas use the shared
+descriptor with bounds that the public API currently accepts.
 Use a positional package spec or up to 30 repeated `--package` flags in
 the CLI, and `target` or `targets` in MCP. The native host sends at most four
 package requests concurrently for each batch. JSON has one `results` entry for
@@ -219,6 +224,7 @@ bun run smoke:mcp -- --case grep --cli-bin target/release/githits
 bun run smoke:cli -- --case read --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 bun run smoke:mcp -- --case read --cli-bin target/release/githits
 bun run smoke:cli -- --case list --cli-bin target/release/githits --compare-cli-entry dist/cli.js
+bun run smoke:cli -- --case search --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 ```
 
 The subset checks unauthenticated handling using an isolated config and uses
@@ -232,3 +238,7 @@ page locators and check that the returned ranges are preserved.
 The list subset compares package, repository and hosted-documentation inventory,
 replays a continuation cursor, and opens returned file and page actions through
 both native read surfaces.
+The search subset compares pinned package code, repository symbols and mixed
+package and hosted documentation in CLI and MCP text and JSON. It also checks
+pagination, an empty result, and status polling when indexing returns a retained
+reference.

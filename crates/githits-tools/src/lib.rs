@@ -11,7 +11,7 @@ mod search;
 
 pub use catalog::{
     ToolAnnotations, ToolDefinition, definitions, grep_definition, mcp_session_prerequisite,
-    quick_start_guide, tool_definition,
+    quick_start_guide, search_definition, tool_definition,
 };
 pub use error::ToolError;
 pub use format::{
@@ -34,7 +34,10 @@ pub use read::{
     is_exact_file,
 };
 
-pub use githits_api::{SearchApi, SearchError, SearchGroup, SearchObservation, SearchRequest};
+pub use githits_api::{
+    MAX_SEARCH_WAIT_TIMEOUT_MS, SearchApi, SearchError, SearchGroup, SearchObservation,
+    SearchRequest,
+};
 pub use search::{
     SearchInput, SearchOutcome, SearchQuery, SearchStatusInput, SearchStatusQuery, SearchSyntax,
     SearchTextOptions,
