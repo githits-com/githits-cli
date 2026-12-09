@@ -3,7 +3,7 @@ use githits_api::SearchTarget;
 use regex::Regex;
 use std::sync::LazyLock;
 
-pub(super) fn parse(raw: &str) -> Result<SearchTarget, ToolError> {
+pub(super) fn parse(raw: &str, original: &str) -> Result<SearchTarget, ToolError> {
     let (scheme, address) = raw.split_once("://").ok_or_else(invalid)?;
     let (authority, path) = address.split_once('/').ok_or_else(invalid)?;
     if authority.contains('@') {
@@ -36,30 +36,87 @@ pub(super) fn parse(raw: &str) -> Result<SearchTarget, ToolError> {
     ) || google;
     if !supported || (url.port().is_some() && !(url.scheme() == "git" && url.port() == Some(9418)))
     {
-        return Err(invalid());
+        return Err(ToolError::argument(
+            "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource URLs do not accept any explicit port.",
+        ));
     }
-    if (url.scheme() == "http" && host != "github.com")
-        || (host == "git.launchpad.net" && authority.ends_with(':'))
-    {
-        return Err(invalid());
+    let (provider, prefix, form) = match host {
+        "github.com" => ("GitHub", Some("github:"), "owner/repo"),
+        "codeberg.org" => ("Codeberg", Some("codeberg:"), "owner/repo"),
+        "gitlab.com" => ("GitLab", Some("gitlab:"), "group[/subgroup...]/project"),
+        "git.launchpad.net" => ("Launchpad", None, ""),
+        _ => ("Googlesource", None, "project[/subproject...]"),
+    };
+    let guidance = match (provider, prefix) {
+        ("Launchpad", _) => {
+            "Use lp:PROJECT or lp:~owner/project/+git/repo, with optional @ref.".into()
+        }
+        (_, Some(prefix)) => {
+            format!("Use {prefix}{form} with optional @gitRef, or https://{host}/{form}.")
+        }
+        _ => format!("Use https://{host}/{form} with optional @gitRef."),
+    };
+    let with_guidance = |message: &str| ToolError::argument(format!("{message} {guidance}"));
+    if host == "git.launchpad.net" && authority.ends_with(':') {
+        return Err(with_guidance("Repository ports must be nonempty."));
+    }
+    if url.scheme() == "http" && host != "github.com" {
+        return Err(with_guidance(&format!(
+            "{provider} repository URLs require HTTPS."
+        )));
     }
     if path.contains('?') {
-        return Err(ToolError::argument(
+        return Err(with_guidance(
             "Repository URL targets must not include query parameters.",
         ));
     }
-    if path.contains('#') {
-        return Err(ToolError::argument(
+    if host == "github.com"
+        && !path
+            .split('/')
+            .next()
+            .is_some_and(|owner| valid_dns_label(owner, 39))
+    {
+        return Err(with_guidance(
+            "Repository URL targets must use a valid GitHub owner name.",
+        ));
+    }
+    if let Some((before, fragment)) = path.split_once('#') {
+        if !fragment.is_empty()
+            && !fragment.contains('#')
+            && !before.contains('@')
+            && normalized_path(host, url.scheme(), before)?.is_some()
+        {
+            let migrated = original.replacen('#', "@", 1);
+            return Err(ToolError::argument(format!(
+                "Repository target {} uses legacy #ref syntax. Use {}; # is reserved for semantic fragments.",
+                serde_json::json!(original),
+                serde_json::json!(migrated),
+            )));
+        }
+        return Err(with_guidance(
             "Repository targets do not accept # fragments or legacy #ref suffixes. Use @gitRef for repository revisions; documentation locators with fragments must be passed unchanged to a documentation read.",
         ));
     }
     let (path, reference) = path
         .split_once('@')
         .map_or((path, None), |(path, reference)| (path, Some(reference)));
-    let path = path.strip_suffix('/').unwrap_or(path);
     if reference == Some("") {
-        return Err(ToolError::argument("Repository refs must be nonempty."));
+        return Err(with_guidance("Repository refs must be nonempty."));
     }
+    let path = normalized_path(host, url.scheme(), path)?.ok_or_else(|| match host {
+        "git.launchpad.net" => with_guidance("Invalid Launchpad Git target."),
+        "github.com" if path.trim_end_matches('/').split('/').count() == 2 => with_guidance("Repository URL targets must use a valid GitHub repository name."),
+        _ => with_guidance(&format!("Repository URL targets must point to {host}/{form}; pass refs with @gitRef. {provider} web subpaths are not repository targets.")),
+    })?;
+    Ok(SearchTarget::Repository {
+        repo_url: format!("https://{host}/{path}"),
+        git_ref: reference.map(str::to_owned),
+    })
+}
+
+fn normalized_path(host: &str, scheme: &str, path: &str) -> Result<Option<String>, ToolError> {
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let google = host.ends_with(".googlesource.com");
     let path = if google {
         path.strip_suffix(".git").unwrap_or(path)
     } else {
@@ -86,26 +143,18 @@ pub(super) fn parse(raw: &str) -> Result<SearchTarget, ToolError> {
                     .all(|part| starts_alphanumeric(part) && valid_component(part))
         }
         "gitlab.com" => valid_gitlab_path(&parts),
-        "git.launchpad.net" => valid_launchpad_path(&parts, url.scheme() == "https"),
+        "git.launchpad.net" => valid_launchpad_path(&parts, scheme == "https"),
         _ => {
             parts.iter().all(|part| valid_component(part))
                 && !parts.last().is_some_and(|part| part.ends_with(".git"))
         }
     };
-    if !valid {
-        return Err(ToolError::argument(format!(
-            "Repository URL targets must point to a repository on {host}; web subpaths are not repository targets. Pass refs with @gitRef."
-        )));
-    }
-    Ok(SearchTarget::Repository {
-        repo_url: format!("https://{host}/{}", parts.join("/")),
-        git_ref: reference.map(str::to_owned),
-    })
+    Ok(valid.then(|| parts.join("/")))
 }
 
 fn invalid() -> ToolError {
     ToolError::argument(
-        "Repository target must name a supported public repository, with optional @gitRef suffix.",
+        "Repository target must be github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, launchpad:~owner/+git/repo, or an approved full HTTPS URL, with optional @gitRef suffix.",
     )
 }
 

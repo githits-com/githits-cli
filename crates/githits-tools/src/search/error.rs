@@ -61,3 +61,85 @@ pub(super) fn map(error: SearchError, status_request: bool, syntax: SearchSyntax
         ..ToolError::new(code, problem.detail, retryable)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use githits_api::PublicProblem;
+
+    fn problem(status: u16, body: serde_json::Value) -> SearchError {
+        let mut problem: PublicProblem = serde_json::from_value(body).unwrap();
+        problem.status = status;
+        problem.retry_after_seconds = (status == 429).then_some(15);
+        Box::new(problem).into()
+    }
+
+    #[test]
+    fn distinguishes_poll_not_found_from_other_lookup_failures() {
+        for (source_code, status_request, expected_code, expected_message) in [
+            ("NOT_FOUND", true, "NOT_FOUND", "Search session not found."),
+            ("NOT_FOUND", false, "NOT_FOUND", "Lookup failed."),
+            ("REPOSITORY_NOT_FOUND", false, "NOT_FOUND", "Lookup failed."),
+            ("REF_NOT_FOUND", false, "REF_NOT_FOUND", "Lookup failed."),
+            ("AMBIGUOUS_REF", false, "REF_NOT_FOUND", "Lookup failed."),
+        ] {
+            let error = map(
+                problem(404, json!({"code":source_code,"detail":"Lookup failed."})),
+                status_request,
+                SearchSyntax::Mcp,
+            );
+            assert_eq!(
+                (error.code, error.message.as_str(), error.retryable),
+                (expected_code, expected_message, false)
+            );
+            assert!(error.details.is_none());
+        }
+    }
+
+    #[test]
+    fn maps_public_rate_limits_auth_and_terms_without_inventing_recovery() {
+        let error = map(
+            problem(
+                429,
+                json!({"code":"RATE_LIMITED","detail":"Try later.","pool":"search","limit":500,"resets_at":"2026-01-02T03:04:05Z"}),
+            ),
+            false,
+            SearchSyntax::Mcp,
+        );
+        assert_eq!((error.code, error.retryable), ("RATE_LIMITED", true));
+        assert_eq!(
+            error.details,
+            Some(
+                json!({"retryAfterSeconds":15,"pool":"search","limit":500,"resetsAt":"2026-01-02T03:04:05Z"})
+            )
+        );
+        let error = map(
+            problem(
+                401,
+                json!({"code":"UNAUTHENTICATED","detail":"Authentication failed."}),
+            ),
+            false,
+            SearchSyntax::Mcp,
+        );
+        assert_eq!((error.code, error.retryable), ("AUTH_REQUIRED", false));
+        assert_eq!(error.details, Some(json!({"authSource":"server"})));
+        for syntax in [SearchSyntax::Cli, SearchSyntax::Mcp] {
+            let error = map(
+                problem(
+                    403,
+                    json!({"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Terms required.","terms_url":"https://example.test/terms","acceptance_url":"https://example.test/account"}),
+                ),
+                false,
+                syntax,
+            );
+            assert_eq!(
+                (error.code, error.retryable),
+                ("TERMS_ACCEPTANCE_REQUIRED", false)
+            );
+            let details = error.details.unwrap();
+            assert_eq!(details["termsUrl"], "https://example.test/terms");
+            assert_eq!(details["acceptanceUrl"], "https://example.test/account");
+            assert_eq!(details.get("action").is_some(), syntax == SearchSyntax::Cli);
+        }
+    }
+}

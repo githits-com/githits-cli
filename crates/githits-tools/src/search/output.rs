@@ -166,17 +166,19 @@ fn hits_warning(hit: &SearchHit) -> Option<String> {
 
 fn progress(obs: &SearchObservation) -> Option<Value> {
     let progress = obs.progress.as_ref()?;
-    let status = obs.status.as_deref()?;
-    let next = if active(status) {
-        format!(
-            "search_status search_ref={} wait_timeout_ms={DEFAULT_WAIT_MS}",
-            json!(obs.search_ref.as_ref()?)
-        )
-    } else {
-        "rerun search".into()
-    };
+    let status = obs.status.as_deref();
+    let next = status.map(|status| {
+        if active(status) {
+            format!(
+                "search_status search_ref={} wait_timeout_ms={DEFAULT_WAIT_MS}",
+                json!(obs.search_ref),
+            )
+        } else {
+            "rerun search".into()
+        }
+    });
     Some(compact(json!({
-        "status": status.to_ascii_uppercase(),
+        "status": upper(status),
         "targetsReady": progress.targets_ready, "targetsTotal": progress.targets_total,
         "elapsedMs": progress.elapsed_ms, "query": progress.query,
         "requestedSources": nonempty(&progress.requested_sources),

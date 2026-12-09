@@ -1,7 +1,7 @@
 mod repository;
 
 use super::{SearchQuery, SearchStatusQuery, SearchSyntax};
-use crate::{Target, ToolError, Url};
+use crate::{Target, ToolError, Url, pkg_info::REGISTRIES};
 use githits_api::{
     MAX_SEARCH_WAIT_TIMEOUT_MS, SearchFilters, SearchRequest, SearchSource, SearchTarget,
 };
@@ -157,7 +157,7 @@ fn parse_target(spec: &str) -> Result<SearchTarget, ToolError> {
     }
     let lowercase = spec.to_ascii_lowercase();
     if lowercase.starts_with("site:") {
-        return site(&spec["site:".len()..]);
+        return site(spec);
     }
     for (prefix, host) in [
         ("github:", "github.com"),
@@ -167,11 +167,11 @@ fn parse_target(spec: &str) -> Result<SearchTarget, ToolError> {
         ("lp:", "git.launchpad.net"),
     ] {
         if lowercase.starts_with(prefix) {
-            return repository::parse(&format!("https://{host}/{}", &spec[prefix.len()..]));
+            return repository::parse(&format!("https://{host}/{}", &spec[prefix.len()..]), spec);
         }
     }
     if lowercase.starts_with("github.com/") {
-        return repository::parse(&format!("https://{spec}"));
+        return repository::parse(&format!("https://{spec}"), spec);
     }
     if lowercase.starts_with("http://")
         || lowercase.starts_with("https://")
@@ -180,9 +180,15 @@ fn parse_target(spec: &str) -> Result<SearchTarget, ToolError> {
             .and_then(|address| address.split_once('/'))
             .is_some_and(|(authority, _)| authority.split(':').next() == Some("git.launchpad.net"))
     {
-        return repository::parse(spec);
+        return repository::parse(spec, spec);
     }
-    let package = Target::parse(spec)?;
+    let package = Target::parse(spec).map_err(|error| {
+        let registries = REGISTRIES.iter().copied().filter(|registry| *registry != "pub").collect::<Vec<_>>().join(", ");
+        ToolError::argument(format!(
+            "{} Expected package target <registry>:<name>[@<version>] (public search registries: {registries}) or repository target github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, or launchpad:~owner/+git/repo with optional @ref (approved full HTTPS URLs also accepted; GitHub additionally supports github.com/owner/repo and HTTP).",
+            error.message,
+        ))
+    })?;
     if package.registry == "pub" {
         return Err(ToolError::argument(
             "The public search API does not support the pub registry.",
@@ -195,8 +201,8 @@ fn parse_target(spec: &str) -> Result<SearchTarget, ToolError> {
     })
 }
 
-fn site(raw: &str) -> Result<SearchTarget, ToolError> {
-    let raw = raw.trim();
+fn site(spec: &str) -> Result<SearchTarget, ToolError> {
+    let raw = spec["site:".len()..].trim();
     if raw.is_empty() {
         return Err(ToolError::argument(
             "Site target cannot be empty. Expected site:<host[/path]> for an exact documentation site.",
@@ -204,8 +210,8 @@ fn site(raw: &str) -> Result<SearchTarget, ToolError> {
     }
     let lowercase = raw.to_ascii_lowercase();
     let site = if lowercase.starts_with("https://") || lowercase.starts_with("http://") {
-        let url = Url::parse(raw).map_err(|_| invalid_site(raw))?;
-        let host = url.host_str().ok_or_else(|| invalid_site(raw))?;
+        let url = Url::parse(raw).map_err(|_| invalid_site(spec))?;
+        let host = url.host_str().ok_or_else(|| invalid_site(spec))?;
         let port = url
             .port()
             .map_or_else(String::new, |port| format!(":{port}"));
@@ -220,17 +226,20 @@ fn site(raw: &str) -> Result<SearchTarget, ToolError> {
     };
     let site = site.trim_end_matches('/');
     if site.is_empty() || site.chars().any(char::is_whitespace) {
-        return Err(invalid_site(raw));
+        return Err(ToolError::argument(format!(
+            "Invalid site target {}. Expected site:<host[/path]> for an exact documentation site.",
+            serde_json::json!(spec),
+        )));
     }
     Ok(SearchTarget::Site {
         site: format!("site:{site}"),
     })
 }
 
-fn invalid_site(raw: &str) -> ToolError {
+fn invalid_site(spec: &str) -> ToolError {
     ToolError::argument(format!(
         "Invalid site target {}. Expected site:<host[/path]> or site:https://<host[/path]>.",
-        serde_json::json!(format!("site:{raw}"))
+        serde_json::json!(spec)
     ))
 }
 
@@ -362,6 +371,41 @@ mod tests {
                 git_ref: git_ref.map(str::to_owned),
             }),
         );
+    }
+
+    #[test]
+    fn invalid_targets_offer_a_copyable_recovery() {
+        for (target, guidance) in [
+            ("facebook/react", "or repository target github:owner/repo"),
+            (
+                "github:facebook/react#main",
+                r#"Use "github:facebook/react@main""#,
+            ),
+            (
+                "https://unsupported.example/owner/repo",
+                "unsupported/self-hosted hosts and nondefault ports are not accepted",
+            ),
+            (
+                "github:owner-/repo",
+                "must use a valid GitHub owner name. Use github:owner/repo",
+            ),
+            (
+                "github:owner/repo/tree/main",
+                "GitHub web subpaths are not repository targets. Use github:owner/repo",
+            ),
+            (
+                "site:docs example.test",
+                "site:<host[/path]> for an exact documentation site",
+            ),
+        ] {
+            let error = parse_target(target).unwrap_err();
+            assert_eq!(error.code, "INVALID_ARGUMENT");
+            assert!(
+                error.message.contains(guidance),
+                "{target}: {}",
+                error.message
+            );
+        }
     }
 
     #[test]
