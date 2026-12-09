@@ -20,7 +20,7 @@ pub use catalog::{
 };
 pub use changelog::{
     ChangelogInput, ChangelogMode, ChangelogOutcome, ChangelogQuery, ChangelogStatements,
-    ChangelogVersionCoverage, ChangelogView,
+    ChangelogSyntax, ChangelogTextOptions, ChangelogVersionCoverage, ChangelogView,
 };
 pub use code_diff::{
     CodeDiffMcpInput, CodeDiffOptions, CodeDiffOutcome, CodeDiffQuery, CodeDiffRetry,

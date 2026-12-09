@@ -1,11 +1,11 @@
 use crate::{Failure, PackageOutput, Surface, execute};
 use githits_tools::{
-    CodeDiffMcpInput, CodeDiffSide, DependencyInput, DependencySyntax, DependencyTextOptions,
-    Format, GrepInput, GrepSyntax, GrepTextOptions, ListInput, ListSyntax, ListTextOptions,
-    PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions, SearchInput, SearchStatusInput,
-    SearchTextOptions, TextOptions, VulnerabilityInput, code_diff_retry, definitions,
-    format_code_diff_error, format_grep_error, format_list_error, mcp_session_prerequisite,
-    quick_start_guide, search_definition, tool_definition,
+    ChangelogInput, CodeDiffMcpInput, CodeDiffSide, DependencyInput, DependencySyntax,
+    DependencyTextOptions, Format, GrepInput, GrepSyntax, GrepTextOptions, ListInput, ListSyntax,
+    ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions, SearchInput,
+    SearchStatusInput, SearchTextOptions, TextOptions, VulnerabilityInput, code_diff_retry,
+    definitions, format_code_diff_error, format_grep_error, format_list_error,
+    mcp_session_prerequisite, quick_start_guide, search_definition, tool_definition,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -109,6 +109,13 @@ where
         if request.name == "code_diff" {
             return Ok(
                 call_code_diff(Value::Object(request.arguments.unwrap_or_default()))
+                    .await
+                    .into(),
+            );
+        }
+        if request.name == "pkg_changelog" {
+            return Ok(
+                call_changelog(Value::Object(request.arguments.unwrap_or_default()))
                     .await
                     .into(),
             );
@@ -326,6 +333,34 @@ async fn call_dependencies(mut arguments: Value) -> CallToolResult {
         Err(error) => {
             let mut error = error.with_version_retry(|target| {
                 format!("Retry pkg_deps with target={}.", json!(target))
+            });
+            add_access_recovery(&mut error);
+            let text = match format {
+                Format::Json => error.json(),
+                Format::Text => error.text(80, None),
+            };
+            CallToolResult::error(vec![ContentBlock::text(text)])
+        }
+    }
+}
+
+async fn call_changelog(mut arguments: Value) -> CallToolResult {
+    let descriptor = tool_definition("pkg_changelog").expect("package changelog descriptor");
+    let mut issues = Vec::new();
+    schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
+    if !issues.is_empty() {
+        return invalid_tool_input("pkg_changelog", &issues.join(", "));
+    }
+    let input: ChangelogInput = match serde_json::from_value(arguments) {
+        Ok(input) => input,
+        Err(error) => return invalid_tool_input("pkg_changelog", &error.to_string()),
+    };
+    let format = input.format;
+    match crate::changelog::execute(input).await {
+        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
+        Err(error) => {
+            let mut error = error.with_version_retry(|target| {
+                format!("Retry pkg_changelog with target={}.", json!(target))
             });
             add_access_recovery(&mut error);
             let text = match format {
@@ -982,9 +1017,10 @@ mod tests {
                         deps,
                         diff,
                         vulns,
+                        changelog,
                     ] = tools.as_slice()
                     else {
-                        panic!("expected ten registered tools");
+                        panic!("expected eleven registered tools");
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
@@ -1021,6 +1057,13 @@ mod tests {
                     assert_eq!(vulns["inputSchema"], descriptor.input_schema);
                     assert_eq!(
                         vulns["annotations"],
+                        json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true})
+                    );
+                    let descriptor = tool_definition("pkg_changelog").unwrap();
+                    assert_eq!(changelog["name"], "pkg_changelog");
+                    assert_eq!(changelog["inputSchema"], descriptor.input_schema);
+                    assert_eq!(
+                        changelog["annotations"],
                         json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true})
                     );
                     for (tool, name) in [(search, "search"), (search_status, "search_status")] {

@@ -1,7 +1,9 @@
 mod project;
 mod statements;
+mod text;
 
 pub use statements::{ChangelogStatements, ChangelogVersionCoverage};
+pub use text::{ChangelogSyntax, ChangelogTextOptions};
 
 use crate::{ApiError, Format, PackageApi, PackageRequest, Target, ToolError};
 use githits_api::{

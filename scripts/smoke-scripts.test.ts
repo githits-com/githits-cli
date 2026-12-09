@@ -16,6 +16,8 @@ import {
   assertTransitiveVulnerabilityText,
   buildMcpParityCommand,
   compareActiveSearchStatusText,
+  compareChangelogJson,
+  compareChangelogText,
   compareCodeDiffJson,
   compareDependencyJson,
   compareGrepJson,
@@ -39,6 +41,82 @@ import {
 import { parseMcpCallArgs } from "./mcp-call.ts";
 import { parseMcpSmokeArgs, STABLE_MCP_SMOKE_CONFIG } from "./mcp-smoke.ts";
 import { toStdioLaunch } from "./smoke-launch-target.ts";
+
+it("keeps unavailable changelog generation separate from release evidence", () => {
+  expect(parseCliSmokeArgs(["--case", "pkg_changelog"]).caseName).toBe(
+    "pkg_changelog",
+  );
+  const native = {
+    mode: "exact",
+    entries: { count: 1, items: [{ version: "1.0.0", hasChangelog: false }] },
+  };
+  const expected = {
+    ...native,
+    analysis: [{ version: "1.0.0", kind: "commit_analysis_unavailable" }],
+    statements: {
+      count: 0,
+      totalCount: 0,
+      matchingCount: 0,
+      items: [],
+      coverage: [{ version: "1.0.0", status: "without_notes" }],
+    },
+  };
+  expect(compareChangelogJson(native, expected)).toEqual({
+    known: ["analysis", "statements"],
+    unexpected: [],
+  });
+  expect(
+    compareChangelogJson(native, {
+      ...expected,
+      statements: {
+        ...expected.statements,
+        count: 1,
+        items: [{ text: "Evidence" }],
+      },
+    }),
+  ).toEqual({ known: [], unexpected: ["analysis", "statements"] });
+  expect(
+    compareChangelogJson(
+      { ...native, entries: { count: 0, items: [] } },
+      expected,
+    ),
+  ).toEqual({
+    known: ["analysis", "statements"],
+    unexpected: ["entries.count", "entries.items"],
+  });
+});
+
+it("reports the exact changelog generation text gap without ignoring a release title", () => {
+  const notes = "  Upstream release notes aren't available to this request.";
+  const native = `npm:fixture | exact 1.0.0 | 1 release\n\n1.0.0\n${notes}`;
+  const expected = [
+    "npm:fixture | exact 1.0.0 | 1 release",
+    "",
+    "Changelog statements",
+    "  0 statements of 0 parsed | versions: 0 classified | 0 not assessed | 1 without",
+    "  notes in this response | 0 without parsed statements",
+    "  Missing or unparseable notes are not evidence of no risk.",
+    "",
+    "1.0.0",
+    "  Commit-based changelog analysis was unavailable (version_not_found).",
+    notes,
+  ].join("\n");
+  const known = [
+    "empty statement coverage",
+    "commit-based changelog generation",
+  ];
+  expect(compareChangelogText(native, expected)).toEqual({
+    known,
+    unexpected: [],
+  });
+  expect(
+    compareChangelogText(native.replace("1.0.0", "2.0.0"), expected),
+  ).toEqual({ known, unexpected: ["terminal text"] });
+  expect(compareChangelogText(expected, expected)).toEqual({
+    known: [],
+    unexpected: [],
+  });
+});
 
 it("keeps vulnerability comparison gaps separate from changed package evidence", () => {
   expect(parseCliSmokeArgs(["--case", "pkg_vulns"]).caseName).toBe("pkg_vulns");

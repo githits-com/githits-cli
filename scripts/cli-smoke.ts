@@ -49,6 +49,7 @@ export interface CliSmokeOptions {
     | "pkg_info"
     | "pkg_deps"
     | "pkg_vulns"
+    | "pkg_changelog"
     | "grep"
     | "read"
     | "list"
@@ -409,6 +410,7 @@ export function parseCliSmokeArgs(
         (requested !== "pkg_info" &&
           requested !== "pkg_deps" &&
           requested !== "pkg_vulns" &&
+          requested !== "pkg_changelog" &&
           requested !== "code_diff" &&
           requested !== "grep" &&
           requested !== "read" &&
@@ -416,7 +418,7 @@ export function parseCliSmokeArgs(
           requested !== "search")
       ) {
         throw new Error(
-          "--case must specify pkg_info, pkg_deps, pkg_vulns, code_diff, grep, read, list, or search once",
+          "--case must specify pkg_info, pkg_deps, pkg_vulns, pkg_changelog, code_diff, grep, read, list, or search once",
         );
       }
       caseName = requested;
@@ -446,7 +448,7 @@ export function parseCliSmokeArgs(
 
   if (compare && (!caseName || parsed.target.kind !== "native")) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info, pkg_deps, pkg_vulns, code_diff, grep, read, list, or search and --cli-bin",
+      "--compare-cli-entry requires --case pkg_info, pkg_deps, pkg_vulns, pkg_changelog, code_diff, grep, read, list, or search and --cli-bin",
     );
   }
   return {
@@ -1082,6 +1084,7 @@ async function assertMcpContractComparison(
         "code_diff",
         "grep",
         "list",
+        "pkg_changelog",
         "pkg_deps",
         "pkg_info",
         "pkg_vulns",
@@ -2795,6 +2798,371 @@ export function compareVulnerabilityText(
     unexpected:
       actual.trimEnd() === expected.trimEnd() ? [] : ["terminal text"],
   };
+}
+
+export function compareChangelogJson(
+  actual: unknown,
+  expected: unknown,
+): PackageComparison {
+  const report = asComparisonRecord(expected);
+  const entries = asComparisonRecord(report?.entries)?.items;
+  const entry =
+    Array.isArray(entries) && entries.length === 1
+      ? asComparisonRecord(entries[0])
+      : undefined;
+  const statements = asComparisonRecord(report?.statements);
+  const coverage = statements?.coverage;
+  const release =
+    Array.isArray(coverage) && coverage.length === 1
+      ? asComparisonRecord(coverage[0])
+      : undefined;
+  const emptyGeneration =
+    report?.mode === "exact" &&
+    entry?.hasChangelog === false &&
+    release?.version === entry.version &&
+    release?.status === "without_notes" &&
+    statements?.count === 0 &&
+    statements.totalCount === 0 &&
+    statements.matchingCount === 0 &&
+    Array.isArray(statements.items) &&
+    statements.items.length === 0;
+  const analysis = report?.analysis;
+  const onlyCommitAnalysis =
+    Array.isArray(analysis) &&
+    analysis.every((item) => {
+      const notice = asComparisonRecord(item);
+      return (
+        notice?.version === entry?.version &&
+        (notice?.kind === "commit_analysis_incomplete" ||
+          notice?.kind === "commit_analysis_unavailable")
+      );
+    });
+  return compareJsonFields(
+    actual,
+    expected,
+    (path) =>
+      /^(?:statements\.items\.\d+\.(?:commits|commitsOmitted)|statements\.coverage\.\d+\.generation)$/.test(
+        path,
+      ) ||
+      (emptyGeneration &&
+        (path === "statements" || (path === "analysis" && onlyCommitAnalysis))),
+  );
+}
+
+export function compareChangelogText(
+  actual: string,
+  expected: string,
+): PackageComparison {
+  const known: string[] = [];
+  const noNotes = "Upstream release notes aren't available to this request.";
+  if (actual.includes(noNotes) && expected.includes(noNotes)) {
+    const summary =
+      /\n\nChangelog statements\n {2}0 statements of 0 parsed \| versions: 0 classified \| 0 not assessed \| 1 without\n {2}notes in this response \| 0 without parsed statements\n {2}Missing or unparseable notes are not evidence of no risk\./;
+    if (!actual.includes("Changelog statements\n") && summary.test(expected)) {
+      expected = expected.replace(summary, "");
+      known.push("empty statement coverage");
+    }
+    const notice =
+      /\n {2}Commit-based changelog analysis was unavailable \([a-z_]+\)\./;
+    if (!notice.test(actual) && notice.test(expected)) {
+      expected = expected.replace(notice, "");
+      known.push("commit-based changelog generation");
+    }
+  }
+  return {
+    known,
+    unexpected:
+      actual.trimEnd() === expected.trimEnd() ? [] : ["terminal text"],
+  };
+}
+
+async function runChangelogCliSubset(options: CliSmokeOptions): Promise<void> {
+  const latest = ["pkg", "changelog", "npm:express", "--limit", "2", "--json"];
+  const isolated = createIsolatedSmokeEnvironment("githits-cli-changelog-");
+  try {
+    assertJsonErrorCode(
+      await runCliWithEnv(latest, isolated.env, options.target),
+      "changelog auth",
+      "AUTH_REQUIRED",
+    );
+    const mcpError = await runMcpOutput(
+      "pkg_changelog",
+      { target: "npm:express", limit: 2, format: "json" },
+      isolated.env,
+      options.target,
+      1,
+    );
+    assert(
+      assertCleanErrorEnvelope(mcpError, "changelog MCP auth").code ===
+        "AUTH_REQUIRED",
+      "changelog MCP auth requires an authenticated login",
+    );
+    console.log("CLI changelog unauthenticated smoke passed");
+  } finally {
+    isolated.cleanup();
+  }
+  if (options.mode === "unauthenticated") return;
+  const env = {
+    ...inheritedEnv(),
+    GITHITS_DISABLE_UPDATE_CHECK: "1",
+    GITHITS_DISABLE_SKILL_UPDATE: "1",
+    NO_COLOR: "1",
+  };
+  const probe = await runCliWithEnv(latest, env, options.target);
+  if (
+    probe.exitCode !== 0 &&
+    assertCleanErrorEnvelope(probe.stderr, "changelog probe").code ===
+      "AUTH_REQUIRED"
+  ) {
+    assert(
+      !options.compare,
+      "Authenticated changelog comparison requires a login",
+    );
+    console.log("AUTH_REQUIRED: live changelog smoke skipped");
+    return;
+  }
+  assertJsonOutput(probe, "changelog probe");
+
+  const express = "npm:express@4.20.0";
+  const range = "npm:express@4.19.2..4.20.0";
+  const cases = [
+    {
+      label: "latest",
+      target: "npm:express",
+      mode: "latest",
+      view: "statements",
+      cli: ["--limit", "2"],
+      mcp: { limit: 2 },
+    },
+    {
+      label: "capped",
+      target: "npm:express@..4.20.0",
+      mode: "latest",
+      view: "statements",
+      cli: ["--limit", "2"],
+      mcp: { limit: 2 },
+    },
+    {
+      label: "exact",
+      target: express,
+      mode: "exact",
+      view: "statements",
+      cli: [],
+      mcp: {},
+    },
+    {
+      label: "exact GitHub release",
+      target: "crates:serde@1.0.200",
+      mode: "exact",
+      view: "statements",
+      cli: [],
+      mcp: {},
+    },
+    {
+      label: "verbatim",
+      target: express,
+      mode: "exact",
+      view: "body",
+      cli: ["--verbatim"],
+      mcp: { verbatim: true },
+    },
+    {
+      label: "important range",
+      target: range,
+      mode: "range",
+      view: "statements",
+      cli: ["--changes", "important"],
+      mcp: { changes: "important" },
+    },
+    {
+      label: "timeline range",
+      target: range,
+      mode: "range",
+      view: "timeline",
+      cli: ["--no-body"],
+      mcp: { omit_bodies: true },
+    },
+    {
+      label: "without notes",
+      target: "npm:@types/node@22.0.0",
+      mode: "exact",
+      view: "no notes",
+      cli: [],
+      mcp: {},
+    },
+    {
+      label: "body preview",
+      target: express,
+      mode: "exact",
+      view: "statements",
+      cli: null,
+      mcp: { body_lines: 2 },
+    },
+  ];
+  for (const { label, target, mode, view, cli, mcp } of cases) {
+    for (const [surface, format] of [
+      ["CLI", "text"],
+      ["CLI", "json"],
+      ["MCP", "text"],
+      ["MCP", "json"],
+    ] as const) {
+      if (surface === "CLI" && cli === null) continue;
+      const context = `changelog ${label} ${surface} ${format}`;
+      const run = async (launch: CliLaunchTarget): Promise<unknown> => {
+        if (surface === "MCP") {
+          const output = await runMcpOutput(
+            "pkg_changelog",
+            { target, ...mcp, format },
+            env,
+            launch,
+          );
+          return format === "json" ? parseJson(output, context) : output;
+        }
+        const output = await runCliWithEnv(
+          [
+            "pkg",
+            "changelog",
+            target,
+            ...(cli ?? []),
+            ...(format === "json" ? ["--json"] : []),
+          ],
+          env,
+          launch,
+        );
+        return format === "json"
+          ? assertJsonOutput(output, context)
+          : assertCompleteTerminalOutput(output, context);
+      };
+      const actual = await run(options.target);
+      if (format === "json") {
+        assertRecord(actual, context);
+        assertRecord(actual.entries, context);
+        const { items } = actual.entries;
+        assert(
+          actual.mode === mode && Array.isArray(items) && items.length > 0,
+          `${context}: missing release evidence`,
+        );
+        if (view === "statements") {
+          assertRecord(actual.statements, context);
+          assert(
+            Array.isArray(actual.statements.items) &&
+              actual.statements.items.length > 0,
+            `${context}: missing statements`,
+          );
+        } else if (view !== "no notes") {
+          assert(
+            actual.statements === undefined,
+            `${context}: unexpected statement selection`,
+          );
+        }
+        assert(
+          view === "body"
+            ? typeof items[0].body === "string"
+            : items.every((entry) => entry.body === undefined),
+          `${context}: invalid body selection`,
+        );
+        if (view === "no notes") {
+          assert(
+            items[0].hasChangelog === false,
+            `${context}: missing upstream note status`,
+          );
+        }
+      } else {
+        assert(
+          typeof actual === "string" && actual.includes(`| ${mode}`),
+          `${context}: missing selection context`,
+        );
+      }
+      if (!options.compare) continue;
+      const expected = await run(options.compare);
+      reportToolComparison(
+        context,
+        format === "json"
+          ? compareChangelogJson(actual, expected)
+          : compareChangelogText(String(actual), String(expected)),
+      );
+    }
+  }
+  await assertChangelogVersionRecovery(options, env);
+  console.log("CLI changelog live smoke passed");
+}
+
+async function assertChangelogVersionRecovery(
+  options: CliSmokeOptions,
+  env: Record<string, string>,
+): Promise<void> {
+  const missing = "npm:express@9999.0.0";
+  for (const surface of ["CLI", "MCP"] as const) {
+    const context = `changelog ${surface} version recovery`;
+    const run = async (launch: CliLaunchTarget): Promise<ErrorEnvelope> => {
+      if (surface === "MCP") {
+        const output = await runMcpOutput(
+          "pkg_changelog",
+          { target: missing, omit_bodies: true, format: "json" },
+          env,
+          launch,
+          1,
+        );
+        return assertCleanErrorEnvelope(output, context);
+      }
+      const output = await runCliWithEnv(
+        ["pkg", "changelog", missing, "--no-body", "--json"],
+        env,
+        launch,
+      );
+      assert(output.exitCode !== 0, `${context}: expected command failure`);
+      return assertCleanErrorEnvelope(output.stderr, context);
+    };
+    const actual = await run(options.target);
+    assert(
+      actual.code === "VERSION_NOT_FOUND",
+      `${context}: missing error code`,
+    );
+    const versions = actual.details?.availablePackageVersions;
+    assert(
+      Array.isArray(versions) && typeof versions[0] === "string",
+      `${context}: no available version`,
+    );
+    const target = `npm:express@${versions[0]}`;
+    const args = ["pkg", "changelog", target, "--no-body", "--json"];
+    const action =
+      surface === "CLI"
+        ? `Try: githits ${args.join(" ")}`
+        : `Retry pkg_changelog with target=${JSON.stringify(target)}.`;
+    assert(
+      actual.details?.action === action,
+      `${context}: wrong replay action`,
+    );
+    if (options.compare) {
+      reportToolComparison(
+        context,
+        compareChangelogJson(actual, await run(options.compare)),
+      );
+    }
+    const replay =
+      surface === "CLI"
+        ? assertJsonOutput(
+            await runCliWithEnv(args, env, options.target),
+            context,
+          )
+        : parseJson(
+            await runMcpOutput(
+              "pkg_changelog",
+              { target, omit_bodies: true, format: "json" },
+              env,
+              options.target,
+            ),
+            context,
+          );
+    assertRecord(replay, context);
+    assertRecord(replay.entries, context);
+    assert(
+      Array.isArray(replay.entries.items) &&
+        replay.entries.items[0]?.version === versions[0],
+      `${context}: wrong recovered version`,
+    );
+    console.log(`Replayed ${context}`);
+  }
 }
 
 async function runVulnerabilityCliSubset(
@@ -5994,6 +6362,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   }
   if (options.caseName === "pkg_vulns") {
     await runVulnerabilityCliSubset(options);
+    return;
+  }
+  if (options.caseName === "pkg_changelog") {
+    await runChangelogCliSubset(options);
     return;
   }
   if (options.caseName === "search") {
