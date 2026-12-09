@@ -1,10 +1,10 @@
 use crate::{Failure, PackageOutput, Surface, execute};
 use githits_tools::{
     CodeDiffMcpInput, CodeDiffSide, Format, GrepInput, GrepSyntax, GrepTextOptions, ListInput,
-    ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions, SearchInput,
-    SearchStatusInput, SearchTextOptions, TextOptions, code_diff_retry, definitions,
-    format_code_diff_error, format_grep_error, format_list_error, mcp_session_prerequisite,
-    quick_start_guide, search_definition, tool_definition,
+    ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions,
+    ResolveTargetInput, SearchInput, SearchStatusInput, SearchTextOptions, TextOptions,
+    code_diff_retry, definitions, format_code_diff_error, format_grep_error, format_list_error,
+    mcp_session_prerequisite, quick_start_guide, search_definition, tool_definition,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -129,6 +129,17 @@ where
                     Value::Object(request.arguments.unwrap_or_default()),
                     crate::vulnerabilities::execute,
                     |input| input.format,
+                )
+                .await
+                .into());
+            }
+            "resolve_target" => {
+                return Ok(call_report(
+                    &request.name,
+                    Value::Object(request.arguments.unwrap_or_default()),
+                    crate::resolve::execute,
+                    |input: &ResolveTargetInput| input.format,
+                    |error| error,
                 )
                 .await
                 .into());
@@ -333,11 +344,24 @@ async fn call_code_diff(mut arguments: Value) -> CallToolResult {
 
 async fn call_package_report<T: DeserializeOwned>(
     name: &str,
-    mut arguments: Value,
+    arguments: Value,
     run: impl AsyncFnOnce(T) -> Result<String, Failure>,
     output_format: impl FnOnce(&T) -> Format,
 ) -> CallToolResult {
-    let descriptor = tool_definition(name).expect("package report descriptor");
+    call_report(name, arguments, run, output_format, |error| {
+        error.with_version_retry(|target| format!("Retry {name} with target={}.", json!(target)))
+    })
+    .await
+}
+
+async fn call_report<T: DeserializeOwned>(
+    name: &str,
+    mut arguments: Value,
+    run: impl AsyncFnOnce(T) -> Result<String, Failure>,
+    output_format: impl FnOnce(&T) -> Format,
+    recover: impl FnOnce(Failure) -> Failure,
+) -> CallToolResult {
+    let descriptor = tool_definition(name).expect("report descriptor");
     let mut issues = Vec::new();
     schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
     if !issues.is_empty() {
@@ -351,9 +375,7 @@ async fn call_package_report<T: DeserializeOwned>(
     match run(input).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
         Err(error) => {
-            let mut error = error.with_version_retry(|target| {
-                format!("Retry {name} with target={}.", json!(target))
-            });
+            let mut error = recover(error);
             add_access_recovery(&mut error);
             let text = match format {
                 Format::Json => error.json(),
@@ -1027,13 +1049,21 @@ mod tests {
                         vulns,
                         changelog,
                         upgrade,
+                        resolve,
                     ] = tools.as_slice()
                     else {
-                        panic!("expected twelve registered tools");
+                        panic!("expected thirteen registered tools");
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
                     assert_eq!(grep["name"], "grep");
+                    let descriptor = tool_definition("resolve_target").unwrap();
+                    assert_eq!(resolve["name"], "resolve_target");
+                    assert_eq!(resolve["inputSchema"], descriptor.input_schema);
+                    assert_eq!(
+                        resolve["annotations"],
+                        json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true})
+                    );
                     let descriptor = tool_definition("read").unwrap();
                     assert_eq!(read["name"], "read");
                     assert_eq!(read["inputSchema"], descriptor.input_schema);

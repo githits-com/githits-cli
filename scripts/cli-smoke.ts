@@ -51,6 +51,7 @@ export interface CliSmokeOptions {
     | "pkg_vulns"
     | "pkg_changelog"
     | "pkg_upgrade_review"
+    | "resolve_target"
     | "grep"
     | "read"
     | "list"
@@ -413,6 +414,7 @@ export function parseCliSmokeArgs(
           requested !== "pkg_vulns" &&
           requested !== "pkg_changelog" &&
           requested !== "pkg_upgrade_review" &&
+          requested !== "resolve_target" &&
           requested !== "code_diff" &&
           requested !== "grep" &&
           requested !== "read" &&
@@ -420,7 +422,7 @@ export function parseCliSmokeArgs(
           requested !== "search")
       ) {
         throw new Error(
-          "--case must specify pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, code_diff, grep, read, list, or search once",
+          "--case must specify pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, resolve_target, code_diff, grep, read, list, or search once",
         );
       }
       caseName = requested;
@@ -450,7 +452,7 @@ export function parseCliSmokeArgs(
 
   if (compare && (!caseName || parsed.target.kind !== "native")) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, code_diff, grep, read, list, or search and --cli-bin",
+      "--compare-cli-entry requires --case pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, resolve_target, code_diff, grep, read, list, or search and --cli-bin",
     );
   }
   return {
@@ -1093,6 +1095,7 @@ async function assertMcpContractComparison(
         "pkg_vulns",
         "quick_start",
         "read",
+        "resolve_target",
         "search",
         "search_status",
       ],
@@ -3123,6 +3126,373 @@ async function runUpgradeReviewCliSubset(
     }
   }
   console.log("CLI upgrade review live smoke passed");
+}
+
+interface ResolveTargetComparison extends PackageComparison {
+  locators: Map<string, string>;
+}
+
+export function compareResolveTargetJson(
+  actual: unknown,
+  expected: unknown,
+): ResolveTargetComparison {
+  const reference = structuredClone(expected);
+  const known: string[] = [];
+  const locators = new Map<string, string>();
+  const record = asComparisonRecord(reference);
+  const actualRecord = asComparisonRecord(actual);
+  const left = actualRecord?.candidates;
+  const right = record?.candidates;
+  if (record && actualRecord && Array.isArray(left) && Array.isArray(right)) {
+    for (const [index, item] of right.entries()) {
+      const provided = asComparisonRecord(left[index]);
+      const requested = asComparisonRecord(item);
+      if (!provided || !requested) continue;
+      const canonical = requested.canonicalKey;
+      const replay = requested.target;
+      if (
+        typeof canonical === "string" &&
+        typeof replay === "string" &&
+        canonical !== replay &&
+        provided.target === canonical &&
+        provided.canonicalKey === undefined
+      ) {
+        locators.set(replay, canonical);
+        requested.target = canonical;
+        delete requested.canonicalKey;
+        known.push(
+          `candidates.${index}.target (distinct public replay locator unavailable)`,
+        );
+      }
+      for (const field of ["score", "nameSimilarity"] as const) {
+        const a = provided[field];
+        const b = requested[field];
+        if (
+          typeof a === "number" &&
+          typeof b === "number" &&
+          a !== b &&
+          Math.abs(a - b) <=
+            Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b))
+        ) {
+          requested[field] = a;
+          known.push(`candidates.${index}.${field} (wire rounding)`);
+        }
+      }
+    }
+    const replay =
+      typeof record.best === "string" ? locators.get(record.best) : undefined;
+    if (replay && replay === actualRecord.best) {
+      record.best = replay;
+      known.push("best (distinct public replay locator unavailable)");
+    }
+    if (
+      Array.isArray(record.protectedMatches) &&
+      Array.isArray(actualRecord.protectedMatches)
+    ) {
+      record.protectedMatches = record.protectedMatches.map((target, index) => {
+        const canonical =
+          typeof target === "string" ? locators.get(target) : undefined;
+        if (
+          canonical &&
+          canonical === (actualRecord.protectedMatches as unknown[])[index]
+        ) {
+          known.push(
+            `protectedMatches.${index} (distinct public replay locator unavailable)`,
+          );
+          return canonical;
+        }
+        return target;
+      });
+    }
+  }
+  return {
+    ...compareJsonFields(actual, reference, () => false),
+    known,
+    locators,
+  };
+}
+
+export function compareResolveTargetText(
+  actual: string,
+  expected: string,
+  locators: ReadonlyMap<string, string>,
+): PackageComparison {
+  const known: string[] = [];
+  const reference = expected
+    .trimEnd()
+    .replace(
+      /^( {2}\d+\. | {7})(\S+)(?= (?:\[|·))/gm,
+      (line: string, indent: string, locator: string): string => {
+        const canonical = locators.get(locator);
+        if (!canonical) return line;
+        known.push(
+          `target ${locator} (distinct public replay locator unavailable)`,
+        );
+        return `${indent}${canonical}`;
+      },
+    );
+  return {
+    known,
+    unexpected: actual.trimEnd() === reference ? [] : ["terminal text"],
+  };
+}
+
+async function runResolveTargetCliSubset(
+  options: CliSmokeOptions,
+): Promise<void> {
+  const tool = "resolve_target";
+  const isolated = createIsolatedSmokeEnvironment("githits-cli-resolve-");
+  try {
+    assertJsonErrorCode(
+      await runCliWithEnv(
+        ["resolve", "express", "--json"],
+        isolated.env,
+        options.target,
+      ),
+      "resolve CLI auth",
+      "AUTH_REQUIRED",
+    );
+    const mcpError = await runMcpOutput(
+      tool,
+      { name: "express", format: "json" },
+      isolated.env,
+      options.target,
+      1,
+    );
+    assert(
+      assertCleanErrorEnvelope(mcpError, "resolve MCP auth").code ===
+        "AUTH_REQUIRED",
+      "resolve MCP requires an authenticated login",
+    );
+    console.log("CLI resolve unauthenticated smoke passed");
+  } finally {
+    isolated.cleanup();
+  }
+  if (options.mode === "unauthenticated") return;
+  const env = {
+    ...inheritedEnv(),
+    GITHITS_DISABLE_UPDATE_CHECK: "1",
+    GITHITS_DISABLE_SKILL_UPDATE: "1",
+    NO_COLOR: "1",
+  };
+  const probe = await runCliWithEnv(
+    ["resolve", "express", "--json"],
+    env,
+    options.target,
+  );
+  if (
+    probe.exitCode !== 0 &&
+    assertCleanErrorEnvelope(probe.stderr, "resolve probe").code ===
+      "AUTH_REQUIRED"
+  ) {
+    assert(
+      !options.compare,
+      "Authenticated resolve comparison requires a login",
+    );
+    console.log("AUTH_REQUIRED: live resolve smoke skipped");
+    return;
+  }
+  assertJsonOutput(probe, "resolve probe");
+  const cases: {
+    label: string;
+    args: string[];
+    input: Record<string, unknown>;
+    empty?: boolean;
+  }[] = [
+    {
+      label: "exact",
+      args: [
+        "express",
+        "--registry",
+        "npm",
+        "--prefer-kind",
+        "package",
+        "--limit",
+        "3",
+      ],
+      input: {
+        name: "express",
+        registries: ["npm"],
+        preferred_kind: "package",
+        limit: 3,
+      },
+    },
+    {
+      label: "ambiguous",
+      args: ["phoenix", "--limit", "1"],
+      input: { name: "phoenix", limit: 1 },
+    },
+    {
+      label: "sparse",
+      args: ["lodahs", "--registry", "npm", "--limit", "1", "--verbose"],
+      input: { name: "lodahs", registries: ["npm"], limit: 1, verbose: true },
+    },
+    {
+      label: "unknown",
+      args: ["ghphasefourresolvemissingzzqx32596", "--limit", "3"],
+      input: { name: "ghphasefourresolvemissingzzqx32596", limit: 3 },
+      empty: true,
+    },
+    {
+      label: "replay locator",
+      args: ["golang.org/x/time", "--registry", "go", "--limit", "3"],
+      input: { name: "golang.org/x/time", registries: ["go"], limit: 3 },
+    },
+    {
+      label: "docs preference",
+      args: ["pydantic docs", "--prefer-kind", "site", "--limit", "3"],
+      input: { name: "pydantic docs", preferred_kind: "site", limit: 3 },
+    },
+  ];
+  for (const fixture of cases) {
+    for (const surface of ["CLI", "MCP"] as const) {
+      let locators = new Map<string, string>();
+      for (const format of ["json", "text"] as const) {
+        const context = `resolve ${fixture.label} ${surface} ${format}`;
+        const run = async (target: CliLaunchTarget): Promise<string> => {
+          if (surface === "MCP") {
+            return (
+              await runMcpOutput(
+                tool,
+                { ...fixture.input, format },
+                env,
+                target,
+              )
+            ).trim();
+          }
+          const result = await runCliWithEnv(
+            [
+              "resolve",
+              ...fixture.args,
+              ...(format === "json" ? ["--json"] : []),
+            ],
+            env,
+            target,
+          );
+          assert(
+            result.exitCode === (fixture.empty ? 1 : 0),
+            `${context}: exit ${result.exitCode}\n${result.stderr}`,
+          );
+          assert(
+            result.stdout.trim().length > 0,
+            `${context}: expected stdout`,
+          );
+          return result.stdout.trim();
+        };
+        const actual = await run(options.target);
+        if (format === "json") {
+          const value = parseJson(actual, context);
+          assertRecord(value, context);
+          assert(
+            Array.isArray(value.candidates) &&
+              Array.isArray(value.protectedMatches),
+            `${context}: expected resolver lists`,
+          );
+          if (fixture.empty) {
+            assert(
+              value.candidates.length === 0 && value.best === undefined,
+              `${context}: expected empty result`,
+            );
+          } else if (fixture.label === "ambiguous") {
+            assert(
+              value.ambiguous === true &&
+                value.ambiguousReason === "duplicate_exact_name",
+              `${context}: expected exact-name ambiguity`,
+            );
+          } else {
+            assert(
+              typeof value.best === "string" && value.candidates.length > 0,
+              `${context}: expected identity evidence`,
+            );
+          }
+          if (options.compare) {
+            const comparison = compareResolveTargetJson(
+              value,
+              parseJson(await run(options.compare), context),
+            );
+            locators = comparison.locators;
+            reportToolComparison(context, comparison);
+          }
+        } else {
+          assertNotJson(actual, context);
+          if (fixture.empty) {
+            assert(
+              actual.startsWith("No targets found for "),
+              `${context}: expected no-target guidance`,
+            );
+          } else {
+            assert(
+              actual.includes("Targets:"),
+              `${context}: expected candidate groups`,
+            );
+          }
+          if (options.compare) {
+            reportToolComparison(
+              context,
+              compareResolveTargetText(
+                actual,
+                await run(options.compare),
+                locators,
+              ),
+            );
+          }
+        }
+      }
+    }
+  }
+
+  if (options.target.kind === "native") {
+    const cli = [
+      "resolve",
+      "http",
+      "--registry",
+      "pub",
+      "--prefer-kind",
+      "package",
+      "--limit",
+      "1",
+      "--json",
+    ];
+    const mcp = {
+      name: "http",
+      registries: ["pub"],
+      preferred_kind: "package",
+      limit: 1,
+      format: "json",
+    };
+    const failure = await runCliWithEnv(cli, env, options.target);
+    assertJsonErrorCode(failure, "resolve Pub CLI", "INVALID_ARGUMENT");
+    for (const failureJson of [
+      failure.stderr,
+      await runMcpOutput(tool, mcp, env, options.target, 1),
+    ]) {
+      const issue = assertCleanErrorEnvelope(failureJson, "resolve Pub filter");
+      assert(
+        issue.code === "INVALID_ARGUMENT" &&
+          issue.details?.apiCode === "VALIDATION_ERROR",
+        "expected the typed public Pub filter rejection",
+      );
+    }
+    if (options.compare) {
+      const reference = assertJsonOutput(
+        await runCliWithEnv(cli, env, options.compare),
+        "TypeScript resolve Pub",
+      );
+      const referenceMcp = parseJson(
+        await runMcpOutput(tool, mcp, env, options.compare),
+        "TypeScript MCP resolve Pub",
+      );
+      assert(
+        asComparisonRecord(reference)?.best === "pub:http" &&
+          asComparisonRecord(referenceMcp)?.best === "pub:http",
+        "expected the reference hosts to accept the Pub filter",
+      );
+      console.log(
+        "Known public API differences for resolve registry admission: pub",
+      );
+    }
+  }
+  console.log("CLI resolve live smoke passed");
 }
 
 export function compareDependencyJson(
@@ -6802,6 +7172,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   }
   if (options.caseName === "pkg_upgrade_review") {
     await runUpgradeReviewCliSubset(options);
+    return;
+  }
+  if (options.caseName === "resolve_target") {
+    await runResolveTargetCliSubset(options);
     return;
   }
   if (options.caseName === "pkg_changelog") {

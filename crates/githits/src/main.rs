@@ -7,6 +7,7 @@ mod list;
 mod mcp;
 mod package_report;
 mod read;
+mod resolve;
 mod search;
 mod terminal;
 mod upgrade_review;
@@ -40,6 +41,7 @@ enum Command {
     List(Box<list::ListArgs>),
     /// Read an indexed file, code symbol, or docs section.
     Read(Box<read::ReadArgs>),
+    Resolve(resolve::ResolveArgs),
     /// Explore code, documentation and symbols across known public targets.
     Search(Box<search::SearchArgs>),
     /// Observe the status and results of an earlier search.
@@ -111,6 +113,7 @@ async fn main() -> ExitCode {
         Command::Grep(args) => args.run().await,
         Command::List(args) => args.run().await,
         Command::Read(args) => args.run().await,
+        Command::Resolve(args) => args.run().await,
         Command::Search(args) => args.run().await,
         Command::SearchStatus(args) => args.run().await,
         Command::Pkg {

@@ -1,6 +1,6 @@
 use githits_tools::{
     ApiError, ResolveTargetApi, ResolveTargetInput, ResolveTargetPreference, ResolveTargetRequest,
-    ResolveTargetResponse, ResolveTargetSyntax,
+    ResolveTargetResponse, ResolveTargetSyntax, ResolveTargetTextOptions,
 };
 use serde_json::{Value, json};
 
@@ -199,4 +199,56 @@ async fn projects_all_optional_evidence_and_the_ambiguity_reason() {
                 "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1.0,"codeFileCount":0}]
         })
     );
+}
+
+#[tokio::test]
+async fn rendered_actions_distinguish_public_identity_from_replayable_target() {
+    let target = "googlesource:go.googlesource.com/time";
+    let unsupported = prepared()
+        .run(&outcome_fixture(target, "clear", "exact", false))
+        .await
+        .unwrap();
+    let unknown = prepared()
+        .run(&outcome_fixture(
+            "github:owner/repo",
+            "unknown",
+            "exact",
+            false,
+        ))
+        .await
+        .unwrap();
+    let mut fixture = outcome_fixture("site:example.test/guide", "not_applicable", "high", false);
+    fixture.0["targets"][0]["kind"] = json!("site");
+    let documentation = prepared().run(&fixture).await.unwrap();
+    for (syntax, docs_action) in [
+        (
+            ResolveTargetSyntax::Cli,
+            "Next: githits search 'lookup' --in 'site:example.test/guide' --source docs",
+        ),
+        (
+            ResolveTargetSyntax::Mcp,
+            "Next: call search with target \"site:example.test/guide\" and source \"docs\", then call read for relevant results.",
+        ),
+    ] {
+        let options = ResolveTargetTextOptions {
+            syntax,
+            color: false,
+            verbose: true,
+        };
+        let text = unsupported.text(options);
+        assert!(text.contains(target));
+        assert!(text.contains("without a native replay locator"));
+        assert!(!text.contains("Next:"));
+        let text = unknown.text(options);
+        assert!(text.contains("Malicious-content status is uncertain"));
+        assert!(text.contains(
+            "MAL-FIXTURE-1 (affected range invalid): https://osv.dev/vulnerability/MAL-FIXTURE-1"
+        ));
+        assert!(text.contains("+1 more"));
+        assert!(!text.contains("Next:"));
+        let text = documentation.text(options);
+        assert!(text.contains(docs_action));
+        assert!(text.contains("40% name similarity"));
+        assert!(!text.contains('\x1b'));
+    }
 }
