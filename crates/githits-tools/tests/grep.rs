@@ -32,7 +32,7 @@ impl GrepApi for MockApi<'_> {
             Ok(fixture) => Ok(serde_json::from_str(fixture).unwrap()),
             Err((status, fixture)) => {
                 let mut problem: githits_api::GrepProblem = serde_json::from_str(fixture).unwrap();
-                problem.status = status;
+                problem.common.status = status;
                 Err(Box::new(problem).into())
             }
         }

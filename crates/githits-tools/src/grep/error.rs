@@ -50,6 +50,10 @@ fn auth(message: &str, source: &str) -> ToolError {
 }
 
 fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
+    let GrepProblem {
+        common: problem,
+        target_issues,
+    } = problem;
     if problem.status == 401 {
         return auth(
             "GitHits could not accept the authentication token.",
@@ -76,13 +80,12 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
     }
 
     let code = match (public_code, problem.status) {
-        ("GREP_TARGET_PREPARATION_REQUIRED", _) => problem
-            .target_issues
+        ("GREP_TARGET_PREPARATION_REQUIRED", _) => target_issues
             .iter()
             .map(issue_code)
             .find(|code| *code != "INDEXING")
             .unwrap_or(
-                if problem.target_issues.is_empty() || problem.retryable == Some(false) {
+                if target_issues.is_empty() || problem.retryable == Some(false) {
                     "UNRESOLVABLE"
                 } else {
                     "INDEXING"
@@ -121,17 +124,15 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
         details["hint"] =
             json!("Restart explicitly without the cursor, using the same targets and controls.");
     }
-    if !problem.target_issues.is_empty() {
+    if !target_issues.is_empty() {
         details["targetIssues"] = json!(
-            problem
-                .target_issues
+            target_issues
                 .iter()
                 .take(MAX_GREP_TARGETS)
                 .map(issue_json)
                 .collect::<Vec<_>>()
         );
-        let hints = problem
-            .target_issues
+        let hints = target_issues
             .iter()
             .take(MAX_GREP_TARGETS)
             .enumerate()
