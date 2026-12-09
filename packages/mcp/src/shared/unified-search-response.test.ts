@@ -2858,6 +2858,28 @@ describe("buildSourceStatusWarnings — sourceStatus → warnings promotion", ()
     ).toEqual([]);
   });
 
+  it.each(["example/router", "github:example/router"])(
+    "warns for distinct tags on %s",
+    (repo) => {
+      const fresh = `${repo}@v1.0`;
+      const served = `${repo}@1.0`;
+      expect(
+        buildSourceStatusWarnings([
+          {
+            source: "code",
+            targetLabel: fresh,
+            requestedTarget: fresh,
+            freshTarget: fresh,
+            servedTarget: served,
+            codeIndexState: "STALE",
+          },
+        ]),
+      ).toEqual([
+        `requested ${fresh}; served older snapshot ${served} while ${fresh} indexes.`,
+      ]);
+    },
+  );
+
   it("warns for stale source status when labels diverge", () => {
     expect(
       buildSourceStatusWarnings([
@@ -2938,6 +2960,33 @@ describe("buildUnifiedSearchSuccessPayload — sourceStatus warnings on complete
       defaultUnifiedSearchOutcome,
     );
     expect(payload.warnings).toBeUndefined();
+  });
+
+  it("retains both repository tags alongside a freshness warning with hits", () => {
+    const fresh = "github:example/router@v1.0";
+    const served = "github:example/router@1.0";
+    const payload = buildUnifiedSearchSuccessPayload(
+      params,
+      "router",
+      "router",
+      buildOutcomeWithStatus({
+        targetLabel: fresh,
+        requestedTargetLabel: fresh,
+        freshTargetLabel: fresh,
+        servedTargetLabel: served,
+        codeIndexState: "STALE",
+      }),
+    );
+    expect(payload.results?.length).toBeGreaterThan(0);
+    expect(payload.sourceStatus?.[0]).toMatchObject({
+      requestedTarget: fresh,
+      freshTarget: fresh,
+      servedTarget: served,
+      codeIndexState: "STALE",
+    });
+    expect(payload.warnings).toEqual([
+      `requested ${fresh}; served older snapshot ${served} while ${fresh} indexes.`,
+    ]);
   });
 
   it("retains source and target context on completed empty results", () => {

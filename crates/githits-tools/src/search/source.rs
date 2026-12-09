@@ -1,5 +1,5 @@
 use super::output::{compact, nonempty, upper};
-use crate::{Url, format::repository_name};
+use crate::{Url, format::repository_name, pkg_info::parse_registry};
 use githits_api::{
     SearchAlternative, SearchContributor, SearchCoverage, SearchIdentity, SearchObservation,
     SearchResolution, SearchSourceDetails, SearchSourceStatus, SearchTargetDetails,
@@ -477,7 +477,7 @@ pub(super) fn diverges(fresh: Option<&str>, served: Option<&str>) -> bool {
 fn canonical(value: &str) -> String {
     if let Some((package, version)) = value.rsplit_once('@')
         && let Some((registry, name)) = package.split_once(':')
-        && !registry.is_empty()
+        && parse_registry(registry).is_ok()
         && !name.is_empty()
         && !version.is_empty()
     {
@@ -597,7 +597,7 @@ mod tests {
     }
 
     #[test]
-    fn version_normalization_preserves_unqualified_repository_tags() {
+    fn version_normalization_preserves_repository_tags() {
         assert!(!diverges(
             Some("NPM:@example/router@v1.0"),
             Some("npm:@example/router@1.0")
@@ -607,9 +607,35 @@ mod tests {
             Some("example/router@1.0")
         ));
         assert!(diverges(
+            Some("github:example/router@v1.0"),
+            Some("github:example/router@1.0")
+        ));
+        assert!(diverges(
             Some("npm:example@vnext"),
             Some("npm:example@next")
         ));
+    }
+
+    #[test]
+    fn stale_source_row_retains_the_fresh_and_served_repository_tags() {
+        let fresh = "github:example/router@v1.0";
+        let served = "github:example/router@1.0";
+        let row = serde_json::from_value(json!({
+            "source": "code", "target_label": fresh, "requested_target_label": fresh,
+            "fresh_target_label": fresh, "served_target_label": served, "code_index_state": "stale",
+            "ignored_filters": [], "incompatible_filters": [],
+            "ignored_query_features": [], "incompatible_query_features": []
+        }))
+        .unwrap();
+        let result = row_payload(&row, None, true, false).unwrap();
+        assert_eq!(result.payload["codeIndexState"], "STALE");
+        assert_eq!(result.payload["requestedTarget"], fresh);
+        assert_eq!(result.payload["freshTarget"], fresh);
+        assert_eq!(result.payload["servedTarget"], served);
+        assert_eq!(
+            result.warning.unwrap(),
+            format!("requested {fresh}; served older snapshot {served} while {fresh} indexes.")
+        );
     }
 
     #[test]
