@@ -25,8 +25,8 @@ export interface McpSmokeOptions {
   mode?: "read-only" | "dev";
   includeLiveTools?: boolean;
   /**
-   * Check a partial catalog and run the live pkg_info cohort when present.
-   * That cohort permits an absent combined assessment completeness field.
+   * Check a partial catalog and run the live pkg_info or grep cohort when present.
+   * Partial cohorts tolerate documented public API evidence gaps.
    */
   expectedTools?: readonly string[];
   logger?: Pick<Console, "log" | "error">;
@@ -286,11 +286,13 @@ function listTextContinuation(text: string, context: string): string {
 function assertGrepResult(
   value: unknown,
   context: string,
+  allowPublicApiGaps = false,
 ): Record<string, unknown> {
   assertRecord(value, context);
   assert(
-    Array.isArray(value.pathWarnings) &&
-      value.pathWarnings.every((warning) => typeof warning === "string"),
+    (allowPublicApiGaps && value.pathWarnings === undefined) ||
+      (Array.isArray(value.pathWarnings) &&
+        value.pathWarnings.every((warning) => typeof warning === "string")),
     `${context}: pathWarnings must contain compact warning strings`,
   );
   assert(Array.isArray(value.hits), `${context}: hits must be an array`);
@@ -2132,127 +2134,9 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "NOT_FOUND",
   );
 
-  const grepArgs = {
-    targets: [{ target: SMOKE_PACKAGE_TARGET }],
-    pattern: "router",
-    max_matches: 2,
-    wait_timeout_ms: 60_000,
-  };
-  const grepText = assertDefaultText(
-    await callTool(caller, "grep", grepArgs),
-    "grep default",
-  );
-  const grepJson = assertGrepResult(
-    assertJsonResult(
-      await callTool(caller, "grep", { ...grepArgs, format: "json" }),
-      "grep json",
-    ),
-    "grep json",
-  );
   assert(
-    grepJson.traversal === "RESUMABLE_LIMIT" &&
-      typeof grepJson.nextCursor === "string",
-    "grep first page must expose resumable coverage and a cursor",
-  );
-  const grepHits = grepJson.hits as Array<Record<string, unknown>>;
-  const repositoryHit = grepHits.find(
-    (hit) => hit.__typename === "GrepRepositoryHit",
-  );
-  const hostedDocsHit = grepHits.find(
-    (hit) => hit.__typename === "GrepSiteHit",
-  );
-  assert(repositoryHit, "grep json missing repository source evidence");
-  assert(hostedDocsHit, "grep json missing hosted documentation evidence");
-  const grepScopes = grepJson.targets as Array<Record<string, unknown>>;
-  for (const kind of ["REPOSITORY", "SITE"]) {
-    const scope = grepScopes.find((target) => target.kind === kind);
-    assert(scope, `grep json missing ${kind.toLowerCase()} scope status`);
-    assert(
-      (scope.requestedInputIndices as unknown[]).includes(0) &&
-        typeof scope.readiness === "string" &&
-        typeof scope.traversal === "string",
-      `grep json ${kind.toLowerCase()} scope is missing input or readiness status`,
-    );
-  }
-  assert(
-    grepText.includes("Sources:") &&
-      grepText.includes("Files: read target=$target path=$path") &&
-      grepText.includes("Pages: read target=$url") &&
-      grepText.includes("More results:") &&
-      grepText.includes(`cursor=${JSON.stringify(grepJson.nextCursor)}`),
-    "grep default missing mixed-source, exact-read, or continuation guidance",
-  );
-
-  const grepCursor = grepJson.nextCursor as string;
-  const grepSecondPage = assertGrepResult(
-    assertJsonResult(
-      await callTool(caller, "grep", {
-        ...grepArgs,
-        cursor: grepCursor,
-        format: "json",
-      }),
-      "grep continuation json",
-    ),
-    "grep continuation json",
-  );
-  assert(
-    (grepSecondPage.hits as unknown[]).length > 0 &&
-      (grepSecondPage.targets as unknown[]).length > 0,
-    "grep continuation must return page evidence and target readiness",
-  );
-  assert(
-    (grepSecondPage.targets as Array<Record<string, unknown>>).every(
-      (target) =>
-        (target.requestedInputIndices as number[]).includes(0) &&
-        typeof target.readiness === "string",
-    ),
-    "grep continuation lost input attribution or target readiness",
-  );
-
-  const repositoryReadArgs = grepReadArgs(repositoryHit, "json");
-  const repositoryReadJson = assertJsonResult(
-    await callTool(caller, "read", repositoryReadArgs),
-    "read grep repository action json",
-  );
-  assertRecord(repositoryReadJson, "read grep repository action json");
-  const repositoryAction = repositoryHit.read as Record<string, unknown>;
-  assert(
-    repositoryReadJson.path === repositoryAction.path &&
-      repositoryReadJson.startLine === repositoryAction.startLine &&
-      repositoryReadJson.endLine === repositoryAction.endLine,
-    "read grep repository action changed its path or line range",
-  );
-  const repositoryReadText = assertDefaultText(
-    await callTool(caller, "read", grepReadArgs(repositoryHit)),
-    "read grep repository action text",
-  );
-  assert(
-    repositoryReadText.includes(`${repositoryAction.startLine} `),
-    "read grep repository action text omitted the returned line",
-  );
-
-  const hostedReadArgs = grepReadArgs(hostedDocsHit, "json");
-  const hostedReadJson = assertJsonResult(
-    await callTool(caller, "read", hostedReadArgs),
-    "read grep hosted documentation action json",
-  );
-  assertRecord(hostedReadJson, "read grep hosted documentation action json");
-  const hostedAction = hostedDocsHit.read as Record<string, unknown>;
-  assert(
-    hostedReadJson.docsReadTarget === hostedAction.target &&
-      hostedReadJson.startLine === hostedAction.startLine &&
-      hostedReadJson.endLine === hostedAction.endLine,
-    "read grep hosted documentation action changed its page or line range",
-  );
-  const hostedReadText = assertDefaultText(
-    await callTool(caller, "read", grepReadArgs(hostedDocsHit)),
-    "read grep hosted documentation action text",
-  );
-  assert(
-    typeof hostedReadJson.content === "string" &&
-      hostedReadJson.content.length > 0 &&
-      hostedReadText.includes(hostedReadJson.content),
-    "read grep hosted documentation action text omitted the returned content",
+    await runGrepSmoke(caller, true, false),
+    "grep unexpectedly required auth",
   );
 
   const inlineSearchJson = assertJsonResult(
@@ -2517,6 +2401,142 @@ async function runResolveSmoke(caller: McpSmokeCaller): Promise<void> {
   );
 }
 
+async function runGrepSmoke(
+  caller: McpSmokeCaller,
+  replayRead: boolean,
+  allowPublicApiGaps: boolean,
+): Promise<boolean> {
+  const grepArgs = {
+    targets: [{ target: SMOKE_PACKAGE_TARGET }],
+    pattern: "router",
+    max_matches: 2,
+    wait_timeout_ms: 60_000,
+  };
+  const first = await callTool(caller, "grep", { ...grepArgs, format: "json" });
+  if (first.isError === true) {
+    assertErrorCode(first, "grep auth probe", "AUTH_REQUIRED");
+    return false;
+  }
+  const grepJson = assertGrepResult(
+    assertJsonResult(first, "grep json"),
+    "grep json",
+    allowPublicApiGaps,
+  );
+  const grepText = assertDefaultText(
+    await callTool(caller, "grep", grepArgs),
+    "grep default",
+  );
+  assert(
+    grepJson.traversal === "RESUMABLE_LIMIT" &&
+      typeof grepJson.nextCursor === "string",
+    "grep first page must expose resumable coverage and a cursor",
+  );
+  const grepHits = grepJson.hits as Array<Record<string, unknown>>;
+  const repositoryHit = grepHits.find(
+    (hit) => hit.__typename === "GrepRepositoryHit",
+  );
+  const hostedDocsHit = grepHits.find(
+    (hit) => hit.__typename === "GrepSiteHit",
+  );
+  assert(repositoryHit, "grep json missing repository source evidence");
+  assert(hostedDocsHit, "grep json missing hosted documentation evidence");
+  const grepScopes = grepJson.targets as Array<Record<string, unknown>>;
+  for (const kind of ["REPOSITORY", "SITE"]) {
+    const scope = grepScopes.find((target) => target.kind === kind);
+    assert(scope, `grep json missing ${kind.toLowerCase()} scope status`);
+    assert(
+      (scope.requestedInputIndices as unknown[]).includes(0) &&
+        typeof scope.readiness === "string" &&
+        typeof scope.traversal === "string",
+      `grep json ${kind.toLowerCase()} scope is missing input or readiness status`,
+    );
+  }
+  assert(
+    grepText.includes("Sources:") &&
+      grepText.includes("Files: read target=$target path=$path") &&
+      grepText.includes("Pages: read target=$url") &&
+      grepText.includes("More results:") &&
+      grepText.includes(`cursor=${JSON.stringify(grepJson.nextCursor)}`),
+    "grep default missing mixed-source, exact-read, or continuation guidance",
+  );
+
+  const grepCursor = grepJson.nextCursor as string;
+  const grepSecondPage = assertGrepResult(
+    assertJsonResult(
+      await callTool(caller, "grep", {
+        ...grepArgs,
+        cursor: grepCursor,
+        format: "json",
+      }),
+      "grep continuation json",
+    ),
+    "grep continuation json",
+    allowPublicApiGaps,
+  );
+  assert(
+    (grepSecondPage.hits as unknown[]).length > 0 &&
+      (grepSecondPage.targets as unknown[]).length > 0,
+    "grep continuation must return page evidence and target readiness",
+  );
+  assert(
+    (grepSecondPage.targets as Array<Record<string, unknown>>).every(
+      (target) =>
+        (target.requestedInputIndices as number[]).includes(0) &&
+        typeof target.readiness === "string",
+    ),
+    "grep continuation lost input attribution or target readiness",
+  );
+
+  if (!replayRead) return true;
+
+  const repositoryReadArgs = grepReadArgs(repositoryHit, "json");
+  const repositoryReadJson = assertJsonResult(
+    await callTool(caller, "read", repositoryReadArgs),
+    "read grep repository action json",
+  );
+  assertRecord(repositoryReadJson, "read grep repository action json");
+  const repositoryAction = repositoryHit.read as Record<string, unknown>;
+  assert(
+    repositoryReadJson.path === repositoryAction.path &&
+      repositoryReadJson.startLine === repositoryAction.startLine &&
+      repositoryReadJson.endLine === repositoryAction.endLine,
+    "read grep repository action changed its path or line range",
+  );
+  const repositoryReadText = assertDefaultText(
+    await callTool(caller, "read", grepReadArgs(repositoryHit)),
+    "read grep repository action text",
+  );
+  assert(
+    repositoryReadText.includes(`${repositoryAction.startLine} `),
+    "read grep repository action text omitted the returned line",
+  );
+
+  const hostedReadArgs = grepReadArgs(hostedDocsHit, "json");
+  const hostedReadJson = assertJsonResult(
+    await callTool(caller, "read", hostedReadArgs),
+    "read grep hosted documentation action json",
+  );
+  assertRecord(hostedReadJson, "read grep hosted documentation action json");
+  const hostedAction = hostedDocsHit.read as Record<string, unknown>;
+  assert(
+    hostedReadJson.docsReadTarget === hostedAction.target &&
+      hostedReadJson.startLine === hostedAction.startLine &&
+      hostedReadJson.endLine === hostedAction.endLine,
+    "read grep hosted documentation action changed its page or line range",
+  );
+  const hostedReadText = assertDefaultText(
+    await callTool(caller, "read", grepReadArgs(hostedDocsHit)),
+    "read grep hosted documentation action text",
+  );
+  assert(
+    typeof hostedReadJson.content === "string" &&
+      hostedReadJson.content.length > 0 &&
+      hostedReadText.includes(hostedReadJson.content),
+    "read grep hosted documentation action text omitted the returned content",
+  );
+  return true;
+}
+
 export async function runMcpSmoke(
   caller: McpSmokeCaller,
   options: McpSmokeOptions = {},
@@ -2589,7 +2609,20 @@ export async function runMcpSmoke(
     );
   }
 
-  if (!includeLiveTools || !expectedTools.includes("pkg_info")) return;
+  if (!includeLiveTools) return;
+  if (options.expectedTools?.includes("grep")) {
+    const authenticated = await runGrepSmoke(
+      caller,
+      expectedTools.includes("read"),
+      true,
+    );
+    logger.log(
+      authenticated
+        ? "MCP grep smoke passed"
+        : "AUTH_REQUIRED: live MCP grep smoke skipped",
+    );
+  }
+  if (!expectedTools.includes("pkg_info")) return;
   if (await assertLiveOrAuthRequired(caller, logger)) {
     if (options.expectedTools) await runPkgInfoSmoke(caller, true);
     else await runLiveSmoke(caller);

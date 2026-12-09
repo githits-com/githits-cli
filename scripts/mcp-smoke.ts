@@ -36,7 +36,7 @@ import {
 export interface McpSmokeScriptOptions {
   mode: "live" | "registration";
   target: CliLaunchTarget;
-  caseName?: "pkg_info";
+  caseName?: "pkg_info" | "grep";
 }
 
 export const STABLE_MCP_SMOKE_CONFIG = "[experimental]\ntools = false\n";
@@ -59,10 +59,11 @@ export function parseMcpSmokeArgs(
   for (let index = 0; index < parsed.remainingArgs.length; index += 1) {
     const value = parsed.remainingArgs[index];
     if (value === "--case") {
-      if (caseName || parsed.remainingArgs[index + 1] !== "pkg_info") {
-        throw new Error("--case must specify pkg_info once");
+      const requested = parsed.remainingArgs[index + 1];
+      if (caseName || (requested !== "pkg_info" && requested !== "grep")) {
+        throw new Error("--case must specify pkg_info or grep once");
       }
-      caseName = "pkg_info";
+      caseName = requested;
       index += 1;
       continue;
     }
@@ -546,10 +547,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   process.stderr.write(
     `[smoke] CLI launch target: ${formatCliLaunchTarget(options.target)}\n`,
   );
-  if (options.caseName === "pkg_info") {
+  if (options.caseName) {
+    const expectedTools = [options.caseName];
     const smoke = (client: Client): Promise<void> =>
-      runMcpSmoke(createSmokeCaller(client), { expectedTools: ["pkg_info"] });
-    const isolated = createIsolatedSmokeEnvironment("githits-mcp-pkg-info-");
+      runMcpSmoke(createSmokeCaller(client), { expectedTools });
+    const isolated = createIsolatedSmokeEnvironment(
+      `githits-mcp-${options.caseName}-`,
+    );
     try {
       await withMcpClient(options.target, isolated.env, [], smoke);
     } finally {

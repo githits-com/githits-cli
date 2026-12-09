@@ -1,5 +1,8 @@
 use crate::{Failure, PackageOutput, Surface, execute};
-use githits_tools::{Format, PkgInfoInput, TextOptions, definitions};
+use githits_tools::{
+    Format, GrepInput, GrepSyntax, GrepTextOptions, PkgInfoInput, TextOptions, definitions,
+    format_grep_error,
+};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
@@ -55,18 +58,29 @@ where
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        if request.name == "grep" {
+            return Ok(
+                call_grep(Value::Object(request.arguments.unwrap_or_default()))
+                    .await
+                    .into(),
+            );
+        }
         if request.name != "pkg_info" {
             return Err(ErrorData::invalid_params(
                 format!("Tool {} not found", request.name),
                 None,
             ));
         }
-        let arguments = Value::Object(request.arguments.unwrap_or_default());
+        let mut arguments = Value::Object(request.arguments.unwrap_or_default());
         let Ok(input) = PkgInfoInput::deserialize(&arguments) else {
-            return Ok(
-                CallToolResult::error(vec![ContentBlock::text(invalid_arguments(&arguments))])
-                    .into(),
-            );
+            let schema = definitions()
+                .into_iter()
+                .find(|tool| tool.name == "pkg_info")
+                .expect("package info is registered")
+                .input_schema;
+            let mut issues = Vec::new();
+            schema_issues(&schema, &mut arguments, "", &mut issues);
+            return Ok(invalid_tool_input("pkg_info", &issues.join(", ")).into());
         };
         let format = input.format;
         let output = match input.specs() {
@@ -83,28 +97,7 @@ where
                 }
             }
             Err(mut error) => {
-                if let Some(Value::Object(details)) = &mut error.details {
-                    let action = match error.code {
-                        "AUTH_REQUIRED"
-                            if details.get("authSource").and_then(Value::as_str)
-                                == Some("server") =>
-                        {
-                            Some(
-                                "Re-authenticate with `githits login` or update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.",
-                            )
-                        }
-                        "AUTH_REQUIRED" => Some(
-                            "Run `githits login`, or set GITHITS_API_TOKEN, then retry this tool call.",
-                        ),
-                        "REAUTH_REQUIRED" => {
-                            Some("Run `npx githits@latest login`, then retry this tool call.")
-                        }
-                        _ => None,
-                    };
-                    if let Some(action) = action {
-                        details.insert("action".into(), json!(action));
-                    }
-                }
+                add_auth_action(&mut error);
                 let output = match format {
                     Format::Text => error.text(80, None),
                     Format::Json => error.json(),
@@ -116,55 +109,163 @@ where
     }
 }
 
-fn invalid_arguments(arguments: &Value) -> String {
-    let json_type = |value: Option<&Value>| match value {
-        None => "undefined",
-        Some(Value::Null) => "null",
-        Some(Value::Bool(_)) => "boolean",
-        Some(Value::Number(_)) => "number",
-        Some(Value::String(_)) => "string",
-        Some(Value::Array(_)) => "array",
-        Some(Value::Object(_)) => "object",
-    };
+async fn call_grep(mut arguments: Value) -> CallToolResult {
     let mut issues = Vec::new();
-    let target = json_type(arguments.get("target"));
-    if !matches!(target, "undefined" | "string") {
-        issues.push(format!(
-            "target: Invalid input: expected string, received {target}"
+    schema_issues(
+        &githits_tools::grep_definition().input_schema,
+        &mut arguments,
+        "",
+        &mut issues,
+    );
+    if !issues.is_empty() {
+        return invalid_tool_input("grep", &issues.join(", "));
+    }
+    let input = match GrepInput::deserialize(&arguments) {
+        Ok(input) => input,
+        Err(error) => return invalid_tool_input("grep", &error.to_string()),
+    };
+    let format = input.format;
+    let target = (input.targets.len() == 1).then(|| input.targets[0].target.clone());
+    let options = GrepTextOptions {
+        syntax: GrepSyntax::Mcp,
+        width: 80,
+        color: false,
+    };
+    let output = crate::grep::execute_mcp(input, options).await;
+    match output {
+        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
+        Err(mut error) => {
+            add_auth_action(&mut error);
+            let output = match format {
+                Format::Json => error.json(),
+                Format::Text => format_grep_error(&error, target.as_deref(), options),
+            };
+            CallToolResult::error(vec![ContentBlock::text(output)])
+        }
+    }
+}
+
+/// Collect every schema issue in schema property order, as the TypeScript
+/// MCP server's validator reports them, and normalize integral numbers.
+fn schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec<String>) {
+    let kind = schema["type"].as_str().expect("tool schema type");
+    let mut issue = |message: String| issues.push(format!("{path}: {message}"));
+    if let Some(options) = schema["enum"].as_array()
+        && !options.contains(value)
+    {
+        let options = options
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("|");
+        return issue(format!("Invalid option: expected one of {options}"));
+    }
+    let actual = json_type(value);
+    let expected = if kind == "integer" { "number" } else { kind };
+    if actual != expected {
+        return issue(format!(
+            "Invalid input: expected {expected}, received {actual}"
         ));
     }
-    if let Some(targets) = arguments.get("targets") {
-        if let Some(targets) = targets.as_array() {
-            for (index, target) in targets.iter().enumerate() {
-                if !target.is_string() {
+    match kind {
+        "object" => {
+            let properties = schema["properties"]
+                .as_object()
+                .expect("tool schema object");
+            for (key, property) in properties {
+                let key_path = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                if let Some(field) = value.get_mut(key) {
+                    schema_issues(property, field, &key_path, issues);
+                } else if schema["required"]
+                    .as_array()
+                    .is_some_and(|fields| fields.iter().any(|field| field == key))
+                {
                     issues.push(format!(
-                        "targets.{index}: Invalid input: expected string, received {}",
-                        json_type(Some(target))
+                        "{key_path}: Invalid input: expected {}, received undefined",
+                        property["type"].as_str().unwrap()
                     ));
                 }
             }
-        } else {
-            issues.push(format!(
-                "targets: Invalid input: expected array, received {}",
-                json_type(Some(targets))
-            ));
+        }
+        "array" => {
+            let values = value.as_array_mut().expect("validated array");
+            let size = values.len() as u64;
+            if let Some(min) = schema["minItems"].as_u64()
+                && size < min
+            {
+                issue(format!("Too small: expected array to have >={min} items"));
+            }
+            if let Some(max) = schema["maxItems"].as_u64()
+                && size > max
+            {
+                issue(format!("Too big: expected array to have <={max} items"));
+            }
+            for (index, item) in values.iter_mut().enumerate() {
+                schema_issues(&schema["items"], item, &format!("{path}.{index}"), issues);
+            }
+        }
+        "integer" => {
+            let number = value.as_f64().expect("validated number");
+            if number.fract() != 0.0 {
+                return issue("Invalid input: expected int, received number".into());
+            }
+            if let Some(min) = schema["minimum"].as_i64()
+                && number < min as f64
+            {
+                return issue(format!("Too small: expected number to be >={min}"));
+            }
+            if let Some(max) = schema["maximum"].as_i64()
+                && number > max as f64
+            {
+                return issue(format!("Too big: expected number to be <={max}"));
+            }
+            *value = json!(number as i64);
+        }
+        _ => {}
+    }
+}
+
+fn add_auth_action(error: &mut Failure) {
+    if let Some(Value::Object(details)) = &mut error.details {
+        let action = match error.code {
+            "AUTH_REQUIRED"
+                if details.get("authSource").and_then(Value::as_str) == Some("server") =>
+            {
+                Some(
+                    "Re-authenticate with `githits login` or update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.",
+                )
+            }
+            "AUTH_REQUIRED" => {
+                Some("Run `githits login`, or set GITHITS_API_TOKEN, then retry this tool call.")
+            }
+            "REAUTH_REQUIRED" => Some("Run `npx githits@latest login`, then retry this tool call."),
+            _ => None,
+        };
+        if let Some(action) = action {
+            details.insert("action".into(), json!(action));
         }
     }
-    let verbose = json_type(arguments.get("verbose"));
-    if !matches!(verbose, "undefined" | "boolean") {
-        issues.push(format!(
-            "verbose: Invalid input: expected boolean, received {verbose}"
-        ));
+}
+
+fn json_type(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
-    if let Some(format) = arguments.get("format")
-        && !matches!(format.as_str(), Some("text" | "json"))
-    {
-        issues.push("format: Invalid option: expected one of \"text\"|\"json\"".into());
-    }
-    format!(
-        "Input validation error: Invalid arguments for tool pkg_info: {}",
-        issues.join(", ")
-    )
+}
+
+fn invalid_tool_input(name: &str, message: &str) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(format!(
+        "Input validation error: Invalid arguments for tool {name}: {message}"
+    ))])
 }
 
 pub async fn serve_stdio() -> Result<(), ()> {
@@ -194,6 +295,40 @@ pub async fn serve_stdio() -> Result<(), ()> {
 mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    #[test]
+    fn grep_schema_reports_every_issue_in_schema_order() {
+        let schema = githits_tools::grep_definition().input_schema;
+        for (mut arguments, expected) in [
+            (
+                json!({}),
+                "targets: Invalid input: expected array, received undefined, pattern: Invalid input: expected string, received undefined",
+            ),
+            (
+                json!({"targets": [5, {"target": 3}], "pattern": "a"}),
+                "targets.0: Invalid input: expected object, received number, targets.1.target: Invalid input: expected string, received number",
+            ),
+        ] {
+            let mut issues = Vec::new();
+            schema_issues(&schema, &mut arguments, "", &mut issues);
+            assert_eq!(issues.join(", "), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn grep_mcp_rejects_an_over_cap_wait_before_authentication() {
+        let response = call_grep(json!({
+            "targets":[{"target":"npm:express"}],
+            "pattern":"router",
+            "wait_timeout_ms":210001,
+            "format":"json",
+        }))
+        .await;
+        assert_eq!(response.is_error, Some(true));
+        assert_eq!(
+            response.content[0].as_text().unwrap().text,
+            "Input validation error: Invalid arguments for tool grep: wait_timeout_ms: Too big: expected number to be <=210000"
+        );
+    }
 
     #[tokio::test]
     async fn advertises_and_calls_pkg_info_over_json_rpc() {
@@ -273,6 +408,18 @@ mod tests {
             json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{
                 "name":"pkg_info","arguments":{"targets":[false],"format":"json"}
             }}),
+            json!({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{
+                "name":"grep","arguments":{"targets":[{"target":"npm:express"}],"pattern":"router","max_matches":1001,"format":"json"}
+            }}),
+            json!({"jsonrpc":"2.0","id":13,"method":"tools/call","params":{
+                "name":"grep","arguments":{"targets":[],"pattern":"router","format":"json"}
+            }}),
+            json!({"jsonrpc":"2.0","id":14,"method":"tools/call","params":{
+                "name":"grep","arguments":{"targets":[{"target":"npm:express","corpus":"SOURCE"}],"pattern":"router","format":"json"}
+            }}),
+            json!({"jsonrpc":"2.0","id":15,"method":"tools/call","params":{
+                "name":"grep","arguments":{"targets":[{"target":"npm:express","path_selectors":[{"kind":"fuzzy","value":"x"}]}],"pattern":"router","format":"json"}
+            }}),
         ];
         for request in requests {
             write
@@ -293,7 +440,12 @@ mod tests {
                     assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
                 }
                 2 => {
-                    assert_eq!(result["tools"].as_array().unwrap().len(), 1);
+                    assert_eq!(result["tools"].as_array().unwrap().len(), 2);
+                    assert_eq!(result["tools"][1]["name"], "grep");
+                    assert_eq!(
+                        result["tools"][1]["inputSchema"]["properties"]["wait_timeout_ms"]["maximum"],
+                        210000
+                    );
                     assert_eq!(result["tools"][0]["name"], "pkg_info");
                     assert_eq!(result["tools"][0]["annotations"]["readOnlyHint"], true);
                     assert_eq!(
@@ -365,6 +517,25 @@ mod tests {
                     assert_eq!(
                         result["content"][0]["text"],
                         "Input validation error: Invalid arguments for tool pkg_info: targets.0: Invalid input: expected string, received boolean"
+                    );
+                }
+                id @ 12..=15 => {
+                    let expected = match id {
+                        12 => "max_matches: Too big: expected number to be <=1000",
+                        13 => "targets: Too small: expected array to have >=1 items",
+                        14 => {
+                            r#"targets.0.corpus: Invalid option: expected one of "source"|"documentation"|"all""#
+                        }
+                        _ => {
+                            r#"targets.0.path_selectors.0.kind: Invalid option: expected one of "exact"|"prefix"|"glob""#
+                        }
+                    };
+                    assert_eq!(result["isError"], true);
+                    assert_eq!(
+                        result["content"][0]["text"],
+                        format!(
+                            "Input validation error: Invalid arguments for tool grep: {expected}"
+                        )
                     );
                 }
                 _ => unreachable!(),

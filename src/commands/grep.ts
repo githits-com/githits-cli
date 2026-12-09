@@ -125,7 +125,12 @@ export async function grepAction(
         details: {
           ...mapped.details,
           ...(mapped.details?.hint
-            ? { hint: sanitizeTerminalText(mapped.details.hint) }
+            ? {
+                hint: mapped.details.hint
+                  .split("\n")
+                  .map(sanitizeTerminalText)
+                  .join("\n"),
+              }
             : {}),
         },
       };

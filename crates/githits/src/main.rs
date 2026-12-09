@@ -1,13 +1,14 @@
 mod auth;
+mod grep;
 mod mcp;
 
 use auth::Environment;
 use clap::error::{ContextKind, ErrorKind};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use githits_tools::{
-    ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
-    format_pkg_info_batch, format_pkg_info_json, format_text,
+    ApiClient, BearerToken, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions,
+    ToolError, format_pkg_info_batch, format_pkg_info_json, format_text,
 };
 use serde_json::json;
 use std::env;
@@ -23,6 +24,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Find regex or literal matches across source and documentation.
+    Grep(Box<grep::GrepArgs>),
     /// Inspect packages and their releases.
     Pkg {
         #[command(subcommand)]
@@ -67,6 +70,7 @@ async fn main() -> ExitCode {
         Err(exit) => return exit,
     };
     match cli.command {
+        Command::Grep(args) => args.run().await,
         Command::Pkg {
             command:
                 PackageCommand::Info {
@@ -129,8 +133,14 @@ async fn main() -> ExitCode {
 
 fn parse_cli() -> Result<Cli, ExitCode> {
     let argv: Vec<_> = env::args_os().collect();
-    let error = match Cli::try_parse_from(&argv) {
-        Ok(cli) => return Ok(cli),
+    let error = match Cli::command().try_get_matches_from(&argv) {
+        Ok(matches) => {
+            let mut cli = Cli::from_arg_matches(&matches).expect("parsed command");
+            if let Command::Grep(args) = &mut cli.command {
+                args.order_selectors(matches.subcommand_matches("grep").expect("grep arguments"));
+            }
+            return Ok(cli);
+        }
         Err(error) => error,
     };
     if matches!(
@@ -143,16 +153,28 @@ fn parse_cli() -> Result<Cli, ExitCode> {
             ExitCode::FAILURE
         });
     }
-    let package_json = argv.get(1).is_some_and(|arg| arg == "pkg")
-        && argv.get(2).is_some_and(|arg| arg == "info")
-        && argv
-            .iter()
-            .skip(3)
-            .take_while(|arg| *arg != "--")
-            .any(|arg| arg == "--json");
-    if package_json {
+    let grep = argv.get(1).is_some_and(|arg| arg == "grep");
+    let package_info =
+        argv.get(1).is_some_and(|arg| arg == "pkg") && argv.get(2).is_some_and(|arg| arg == "info");
+    let json = argv
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--json");
+    if (grep || package_info) && json {
         let message = match error.kind() {
-            ErrorKind::MissingRequiredArgument => "error: missing required argument 'spec'".into(),
+            ErrorKind::MissingRequiredArgument => {
+                let name = if package_info {
+                    "spec"
+                } else if error
+                    .get(ContextKind::InvalidArg)
+                    .is_some_and(|args| args.to_string().contains("<PATTERN>"))
+                {
+                    "pattern"
+                } else {
+                    "targets"
+                };
+                format!("error: missing required argument '{name}'")
+            }
             ErrorKind::UnknownArgument => error.get(ContextKind::InvalidArg).map_or_else(
                 || "error: unknown option".into(),
                 |arg| format!("error: unknown option '{arg}'"),
@@ -228,22 +250,7 @@ async fn execute(
         .iter()
         .map(|spec| Target::parse(spec))
         .collect::<Result<Vec<_>, _>>()?;
-    let debug = env::var("GITHITS_DEBUG").is_ok_and(|value| {
-        value
-            .split(',')
-            .map(str::trim)
-            .any(|scope| matches!(scope, "http-request" | "*"))
-    });
-    let api = ApiClient::new(
-        environment.api_url,
-        move || Ok(credential.clone()),
-        move |request| {
-            if debug {
-                print_diagnostics(request)
-            }
-        },
-    )
-    .map_err(|_| configuration("Invalid GITHITS_PUBLIC_API_URL."))?;
+    let api = client(environment, credential)?;
     let reports: Vec<_> = stream::iter(targets)
         .map(|target| {
             let api = &api;
@@ -286,6 +293,25 @@ async fn execute(
         failed,
         total: specs.len(),
     })
+}
+
+fn client(environment: Environment, credential: BearerToken) -> Result<ApiClient, Failure> {
+    let debug = env::var("GITHITS_DEBUG").is_ok_and(|value| {
+        value
+            .split(',')
+            .map(str::trim)
+            .any(|scope| matches!(scope, "http-request" | "*"))
+    });
+    ApiClient::new(
+        environment.api_url,
+        move || Ok(credential.clone()),
+        move |request| {
+            if debug {
+                print_diagnostics(request)
+            }
+        },
+    )
+    .map_err(|_| configuration("Invalid GITHITS_PUBLIC_API_URL."))
 }
 
 fn print_diagnostics(request: RequestDiagnostics<'_>) {

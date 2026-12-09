@@ -271,6 +271,67 @@ describe("runMcpSmoke", () => {
     expect(new Set(calls)).toEqual(new Set(["pkg_info"]));
   });
 
+  it.each([false, true])(
+    "runs the partial grep cohort and replays read only when requested (%s)",
+    async (replayRead) => {
+      const expectedTools = replayRead ? ["grep", "read"] : ["grep"];
+      const calls: string[] = [];
+      const caller = createCaller(async (name, args) => {
+        calls.push(name);
+        if (name === "grep" && args.format === "json") {
+          return jsonResult({
+            ...smokeGrepResult(args),
+            pathWarnings: undefined,
+          });
+        }
+        return smokeResponse(name, args);
+      });
+      const { tools } = await caller.listTools();
+      caller.listTools = async () => ({
+        tools: tools.filter((tool) => expectedTools.includes(tool.name)),
+      });
+
+      await runMcpSmoke(caller, { expectedTools });
+      expect(calls.filter((name) => name === "grep")).toHaveLength(3);
+      expect(calls.filter((name) => name === "read")).toHaveLength(
+        replayRead ? 4 : 0,
+      );
+    },
+  );
+
+  it("requires path warnings in the default full grep smoke", async () => {
+    const caller = createCaller(async (name, args) => {
+      if (name === "grep" && args.format === "json") {
+        return jsonResult({
+          ...smokeGrepResult(args),
+          pathWarnings: undefined,
+        });
+      }
+      return smokeResponse(name, args);
+    });
+
+    await expect(runMcpSmoke(caller)).rejects.toThrow(
+      "grep json: pathWarnings must contain compact warning strings",
+    );
+  });
+
+  it("logs an auth skip on the first partial grep smoke call", async () => {
+    const calls: string[] = [];
+    const logs: string[] = [];
+    const caller = createCaller(async (name) => {
+      calls.push(name);
+      return errorResult("AUTH_REQUIRED");
+    });
+
+    await runMcpSmoke(caller, {
+      expectedTools: ["grep"],
+      logger: { log: (message: string) => logs.push(message), error: () => {} },
+    });
+
+    expect(calls).toEqual(["grep"]);
+    expect(logs).toEqual(["AUTH_REQUIRED: live MCP grep smoke skipped"]);
+  });
+
   it("accepts complete changelog and upgrade evidence beyond the compact budget", async () => {
     const caller = createCaller(async (name, args) => {
       if (

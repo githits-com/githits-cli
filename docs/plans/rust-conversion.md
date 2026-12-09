@@ -289,7 +289,9 @@ error. Target resolutions, path warnings and indexing estimates remain
 Estimate 2a and 2b before starting. Ship them as one PR if they fit within
 ~2k implementation lines together, otherwise as two.
 
-**Report (PR comment, linked from this plan).**
+**Report.** The [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116)
+contains the comparison, measurements and go/no-go recommendation. The user
+decides whether to proceed.
 
 - Porting rate: Rust lines and lane-days per TypeScript line, from both parts.
 - Efficiency for both tools.
