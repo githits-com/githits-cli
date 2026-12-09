@@ -50,6 +50,7 @@ function page(
       packageVulnerabilities: {
         package: { registry: "NPM", name: "example", version: "1" },
         security: {
+          bundledAdvisoryGroups: [],
           assessmentStatus: "AFFECTED",
           assessmentReasons: [],
           assessmentComplete: true,
@@ -122,7 +123,7 @@ describe("package current OSV source details", () => {
         ...params,
         includeSourceDetails,
       });
-      expect(requests[0]!.query).toContain("first: 100");
+      expect(requests[0]!.query).toContain("advisories(first: 100");
       expect(requests[0]!.query).not.toMatch(
         /sourceDetails|schemaVersion|credits|\bdetails\b/,
       );
@@ -142,6 +143,8 @@ describe("package current OSV source details", () => {
       includeSourceDetails: true,
     });
     expect(requests).toHaveLength(3);
+    expect(requests[0]?.query).toContain("advisoryCount advisoryIds");
+    expect(requests[0]?.query).not.toContain("artifactDigest");
     for (const request of requests) {
       expect(request.query).toContain("first: 3");
       expect(request.query).toContain("sourceDetails {");

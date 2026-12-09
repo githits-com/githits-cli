@@ -322,16 +322,31 @@ export interface VulnerabilityDetail {
   duplicateIds?: string[];
 }
 
+/** Backend grouping for positive observations of one shipped component. */
+export interface BundledAdvisoryGroup {
+  component: string;
+  componentVersion: string;
+  platform: string;
+  memberPaths: string[];
+  advisoryCount: number;
+  artifactPath?: string;
+  artifactDigest?: string;
+  advisoryIds?: string[];
+}
+
 export interface VulnerabilitySecurityDetails {
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
   affectedVulnerabilityCount: number;
+  /** Count from the affected page excluding findings supported only by bundled evidence. */
+  regularAffectedVulnerabilityCount?: number;
   nonAffectingVulnerabilityCount: number;
   allVulnerabilityCount: number;
   currentVersionAffected?: boolean;
   vulnerabilities?: VulnerabilityDetail[];
+  bundledAdvisoryGroups?: BundledAdvisoryGroup[];
   upgradePaths?: string[];
 }
 
@@ -339,6 +354,10 @@ export interface VulnerabilityReport {
   paginationComplete?: false;
   related?: {
     totalCount: number;
+    vulnerabilities: VulnerabilityDetail[];
+    sourceDetails?: VulnerabilitySourceEntry[];
+  };
+  bundled?: {
     vulnerabilities: VulnerabilityDetail[];
     sourceDetails?: VulnerabilitySourceEntry[];
   };
