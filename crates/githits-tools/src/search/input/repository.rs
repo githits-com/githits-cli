@@ -105,7 +105,7 @@ pub(super) fn parse(raw: &str, original: &str) -> Result<SearchTarget, ToolError
     }
     let path = normalized_path(host, url.scheme(), path)?.ok_or_else(|| match host {
         "git.launchpad.net" => with_guidance("Invalid Launchpad Git target."),
-        "github.com" if path.trim_end_matches('/').split('/').count() == 2 => with_guidance("Repository URL targets must use a valid GitHub repository name."),
+        "github.com" if path.strip_suffix('/').unwrap_or(path).split('/').count() == 2 => with_guidance("Repository URL targets must use a valid GitHub repository name."),
         _ => with_guidance(&format!("Repository URL targets must point to {host}/{form}; pass refs with @gitRef. {provider} web subpaths are not repository targets.")),
     })?;
     Ok(SearchTarget::Repository {

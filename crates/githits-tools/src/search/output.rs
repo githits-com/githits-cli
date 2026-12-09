@@ -4,8 +4,8 @@ use super::{
     source,
 };
 use githits_api::{
-    SearchEvidence, SearchFilters, SearchHit, SearchIdentity, SearchObservation,
-    SearchRequestedTarget, SearchSource, SearchTargetDetails,
+    SearchEvidence, SearchFilters, SearchHit, SearchObservation, SearchRequestedTarget,
+    SearchSource, SearchTargetDetails,
 };
 use serde_json::{Value, json};
 
@@ -201,10 +201,9 @@ fn requested_target(target: &SearchRequestedTarget) -> Value {
 fn progress_target(target: &SearchTargetDetails) -> Value {
     let progress = &target.progress;
     let resolution = progress.target_resolution.as_ref();
+    let labels = source::progress_labels(target);
     compact(json!({
-        "requested": source::label(&progress.requested, identity_repo(resolution.and_then(|value| value.requested.as_ref()))),
-        "resolvedRequested": source::qualified(progress.resolved_requested.as_deref(), identity_repo(resolution.and_then(|value| value.resolved_requested.as_ref()))),
-        "served": source::qualified(progress.served.as_deref(), identity_repo(resolution.and_then(|value| value.served.as_ref()))),
+        "requested": labels.requested, "resolvedRequested": labels.fresh, "served": labels.served,
         "freshness": upper(progress.freshness.as_deref()), "indexingRef": progress.indexing_ref,
         "requestedRefKind": upper(target.requested_ref_kind.as_deref()),
         "targetResolution": resolution.map(|resolution| source::resolution(resolution, Some(target))),
@@ -213,10 +212,6 @@ fn progress_target(target: &SearchTargetDetails) -> Value {
         "suggestedRefs": nonempty(&target.suggested_refs).map(source::alternatives),
         "coverage": source::lean_coverage(progress.coverage.as_ref()),
     }))
-}
-
-fn identity_repo(identity: Option<&SearchIdentity>) -> Option<&str> {
-    identity.and_then(|identity| identity.repo_url.as_deref())
 }
 
 pub(super) fn compact(mut value: Value) -> Value {

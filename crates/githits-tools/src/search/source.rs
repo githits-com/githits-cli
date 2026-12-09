@@ -261,7 +261,7 @@ pub(super) fn alternatives(values: &[SearchAlternative]) -> Vec<Value> {
 
 fn resolution_notes(scope: &SearchResolution, target: Option<&SearchTargetDetails>) -> Vec<String> {
     let freshness = scope.freshness.as_deref();
-    let reason = match scope.freshness_reason.as_deref() {
+    let mut reason = match scope.freshness_reason.as_deref() {
         None | Some("exact_current" | "exact_provisional") => None,
         Some("no_current_fallback") if freshness == Some("fallback_recent") => {
             Some("Serving an older indexed snapshot; current target is still being indexed".into())
@@ -278,11 +278,12 @@ fn resolution_notes(scope: &SearchResolution, target: Option<&SearchTargetDetail
     let request = identity_label(scope.requested.as_ref());
     let fresh = identity_label(scope.resolved_requested.as_ref());
     let served = identity_label(scope.served.as_ref());
+    let differs = |value: &str| Some(value) != served.as_deref();
     let mut parts = Vec::new();
     match freshness {
         Some("current") => return Vec::new(),
         Some("fallback_recent" | "indexing" | "unavailable") => {
-            parts.push(reason.unwrap_or_else(|| {
+            parts.push(reason.take().unwrap_or_else(|| {
                 match freshness {
                     Some("fallback_recent") => "Using recent indexed snapshot",
                     Some("indexing") => "Fresh target is being indexed",
@@ -293,14 +294,16 @@ fn resolution_notes(scope: &SearchResolution, target: Option<&SearchTargetDetail
         }
         Some("provisional") => {
             parts.push("provisional (still indexing)".into());
-            parts.extend(reason);
+            parts.extend(reason.take());
         }
-        _ if freshness.is_some() || request != served || fresh != served => {
+        _ if freshness.is_some()
+            || request.as_deref().is_some_and(differs)
+            || fresh.as_deref().is_some_and(differs) =>
+        {
             parts.push(format!(
                 "target resolution: {}",
                 freshness.unwrap_or("unknown")
             ));
-            parts.extend(reason);
         }
         _ => {}
     }
@@ -320,9 +323,12 @@ fn resolution_notes(scope: &SearchResolution, target: Option<&SearchTargetDetail
             ),
             (
                 "fresh",
-                fresh.as_deref().filter(|fresh| {
-                    !matches!(freshness, Some("unavailable" | "provisional"))
-                        && Some(*fresh) != served.as_deref()
+                fresh.as_deref().filter(|fresh| match freshness {
+                    Some("unavailable" | "provisional") => false,
+                    Some("fallback_recent" | "indexing") => {
+                        Some(strip_short_commit(fresh)) != served.as_deref().map(strip_short_commit)
+                    }
+                    _ => differs(fresh),
                 }),
             ),
             (
@@ -340,6 +346,7 @@ fn resolution_notes(scope: &SearchResolution, target: Option<&SearchTargetDetail
     }
     let mut notes = Vec::new();
     if !parts.is_empty() {
+        parts.extend(reason);
         notes.push(parts.join(" | "));
     }
     if let Some(target) = target {
@@ -389,13 +396,50 @@ pub(super) fn progress_resolution_warning(target: &SearchTargetDetails) -> Optio
     (!notes.is_empty()).then(|| notes.join(" "))
 }
 
+pub(super) struct ProgressLabels {
+    pub requested: String,
+    pub fresh: Option<String>,
+    pub served: Option<String>,
+}
+
+pub(super) fn progress_labels(target: &SearchTargetDetails) -> ProgressLabels {
+    let progress = &target.progress;
+    let resolution = progress.target_resolution.as_ref();
+    fn repo(identity: Option<&SearchIdentity>) -> Option<&str> {
+        identity.and_then(|identity| identity.repo_url.as_deref())
+    }
+    ProgressLabels {
+        requested: label(
+            &progress.requested,
+            repo(resolution.and_then(|value| value.requested.as_ref())),
+        ),
+        fresh: qualified(
+            progress.resolved_requested.as_deref(),
+            repo(resolution.and_then(|value| value.resolved_requested.as_ref())),
+        ),
+        served: qualified(
+            progress.served.as_deref(),
+            repo(resolution.and_then(|value| value.served.as_ref())),
+        ),
+    }
+}
+
 pub(super) fn progress_freshness_warning(target: &SearchTargetDetails) -> Option<String> {
+    let labels = progress_labels(target);
     freshness_warning(
         target.progress.freshness.as_deref(),
-        Some(&target.progress.requested),
-        target.progress.resolved_requested.as_deref(),
-        target.progress.served.as_deref(),
+        Some(labels.requested.as_str()),
+        labels.fresh.as_deref(),
+        labels.served.as_deref(),
     )
+}
+
+fn strip_short_commit(value: &str) -> &str {
+    let suffix = value.rsplit_once(" (commit ").and_then(|(label, suffix)| {
+        let sha = suffix.strip_suffix(')')?;
+        (sha.len() == 7 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(label)
+    });
+    suffix.unwrap_or(value)
 }
 
 pub(super) fn trust_relevant(freshness: &str) -> bool {
@@ -506,4 +550,53 @@ fn identity_label(identity: Option<&SearchIdentity>) -> Option<String> {
         || target.clone(),
         |sha| format!("{target} (commit {})", short(sha)),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_warnings_share_copyable_repository_labels_with_the_payload() {
+        let repo = "https://github.com/example/project";
+        let target = serde_json::from_value(json!({
+            "requested":"example/project@main","resolved_requested":"example/project@new","served":"example/project@old","freshness":"indexing",
+            "target_resolution":{"requested":{"repo_url":repo},"resolved_requested":{"repo_url":repo},"served":{"repo_url":repo}},
+            "available_versions":[],"available_refs":[],"suggested_refs":[]
+        })).unwrap();
+        let labels = progress_labels(&target);
+        assert_eq!(labels.requested, "github:example/project@main");
+        assert_eq!(labels.fresh.as_deref(), Some("github:example/project@new"));
+        assert_eq!(labels.served.as_deref(), Some("github:example/project@old"));
+        assert_eq!(
+            progress_freshness_warning(&target).as_deref(),
+            Some(
+                "requested github:example/project@main; served older snapshot github:example/project@old while github:example/project@new indexes."
+            )
+        );
+    }
+
+    #[test]
+    fn resolution_notes_distinguish_missing_and_differing_identities() {
+        let repo = "https://github.com/example/project";
+        let served = json!({"repo_url":repo,"git_ref":"main","commit_sha":"abadcaf0123456789"});
+        let fresh = json!({"repo_url":repo,"git_ref":"main"});
+        let observed = serde_json::from_value(json!({"served":served})).unwrap();
+        assert!(resolution_notes(&observed, None).is_empty());
+        let known = serde_json::from_value(
+            json!({"freshness":"fallback_recent","served":served,"resolved_requested":fresh}),
+        )
+        .unwrap();
+        assert_eq!(
+            resolution_notes(&known, None),
+            ["Using recent indexed snapshot | served=github:example/project@main (commit abadcaf)"]
+        );
+        let unknown = serde_json::from_value(json!({"freshness":"unknown","freshness_reason":"new_reason","served":served,"resolved_requested":fresh})).unwrap();
+        assert_eq!(
+            resolution_notes(&unknown, None),
+            [
+                "target resolution: unknown | served=github:example/project@main (commit abadcaf) | fresh=github:example/project@main | freshnessReason=new_reason"
+            ]
+        );
+    }
 }
