@@ -5,7 +5,7 @@ use githits_tools::{
     GrepSyntax, GrepTextOptions, MAX_GREP_CONTEXT_INPUT, MAX_GREP_WAIT_TIMEOUT_MS,
     format_grep_error, is_site_grep_target,
 };
-use std::io::{IsTerminal, Write, stdout};
+use std::io::{Write, stdout};
 use std::process::ExitCode;
 
 #[derive(Args)]
@@ -136,11 +136,10 @@ impl GrepArgs {
     }
 
     pub(crate) async fn run(self) -> ExitCode {
-        let width = terminal_size::terminal_size_of(stdout())
-            .map_or(80, |(terminal_size::Width(width), _)| width.into());
+        let width = crate::terminal::stdout_width(80);
         let options = GrepTextOptions {
             width,
-            color: stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
+            color: crate::terminal::stdout_color(),
             syntax: GrepSyntax::Cli,
         };
         let json = self.json;

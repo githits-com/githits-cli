@@ -1,8 +1,8 @@
 use crate::{Environment, Failure, client, error_text};
 use clap::Args;
 use githits_tools::{Format, ListInput, ListSyntax, ListTextOptions, format_list_error};
-use std::io::{IsTerminal, Write, stdout};
-use std::{env, process::ExitCode};
+use std::io::{Write, stdout};
+use std::process::ExitCode;
 
 #[derive(Args)]
 pub(crate) struct ListArgs {
@@ -44,9 +44,8 @@ impl ListArgs {
         let options = ListTextOptions {
             syntax: ListSyntax::Cli,
             silent: self.silent,
-            width: terminal_size::terminal_size_of(stdout())
-                .map_or(0, |(terminal_size::Width(width), _)| width.into()),
-            color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+            width: crate::terminal::stdout_width(0),
+            color: crate::terminal::stdout_color(),
         };
         let json = self.json;
         let target = self.target.clone();

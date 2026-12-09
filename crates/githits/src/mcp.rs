@@ -1,11 +1,10 @@
 use crate::{Failure, PackageOutput, Surface, execute};
 use githits_tools::{
-    ChangelogInput, CodeDiffMcpInput, CodeDiffSide, DependencyInput, DependencySyntax,
-    DependencyTextOptions, Format, GrepInput, GrepSyntax, GrepTextOptions, ListInput, ListSyntax,
-    ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions, SearchInput,
-    SearchStatusInput, SearchTextOptions, TextOptions, VulnerabilityInput, code_diff_retry,
-    definitions, format_code_diff_error, format_grep_error, format_list_error,
-    mcp_session_prerequisite, quick_start_guide, search_definition, tool_definition,
+    CodeDiffMcpInput, CodeDiffSide, Format, GrepInput, GrepSyntax, GrepTextOptions, ListInput,
+    ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions, SearchInput,
+    SearchStatusInput, SearchTextOptions, TextOptions, code_diff_retry, definitions,
+    format_code_diff_error, format_grep_error, format_list_error, mcp_session_prerequisite,
+    quick_start_guide, search_definition, tool_definition,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -14,7 +13,7 @@ use rmcp::model::{
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ServerHandler, ServiceExt};
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{borrow::Cow, future::Future};
 
@@ -113,26 +112,35 @@ where
                     .into(),
             );
         }
-        if request.name == "pkg_changelog" {
-            return Ok(
-                call_changelog(Value::Object(request.arguments.unwrap_or_default()))
-                    .await
-                    .into(),
-            );
-        }
-        if request.name == "pkg_vulns" {
-            return Ok(
-                call_vulnerabilities(Value::Object(request.arguments.unwrap_or_default()))
-                    .await
-                    .into(),
-            );
-        }
-        if request.name == "pkg_deps" {
-            return Ok(
-                call_dependencies(Value::Object(request.arguments.unwrap_or_default()))
-                    .await
-                    .into(),
-            );
+        match request.name.as_ref() {
+            "pkg_changelog" => {
+                return Ok(call_package_report(
+                    &request.name,
+                    Value::Object(request.arguments.unwrap_or_default()),
+                    crate::changelog::execute,
+                )
+                .await
+                .into());
+            }
+            "pkg_vulns" => {
+                return Ok(call_package_report(
+                    &request.name,
+                    Value::Object(request.arguments.unwrap_or_default()),
+                    crate::vulnerabilities::execute,
+                )
+                .await
+                .into());
+            }
+            "pkg_deps" => {
+                return Ok(call_package_report(
+                    &request.name,
+                    Value::Object(request.arguments.unwrap_or_default()),
+                    crate::dependencies::execute,
+                )
+                .await
+                .into());
+            }
+            _ => {}
         }
         if request.name != "pkg_info" {
             return Err(ErrorData::invalid_params(
@@ -310,85 +318,31 @@ async fn call_code_diff(mut arguments: Value) -> CallToolResult {
     }
 }
 
-async fn call_dependencies(mut arguments: Value) -> CallToolResult {
-    let descriptor = tool_definition("pkg_deps").expect("dependency descriptor");
+async fn call_package_report<T: DeserializeOwned>(
+    name: &str,
+    mut arguments: Value,
+    run: impl AsyncFnOnce(T) -> Result<String, Failure>,
+) -> CallToolResult {
+    let descriptor = tool_definition(name).expect("package report descriptor");
     let mut issues = Vec::new();
     schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
     if !issues.is_empty() {
-        return invalid_tool_input("pkg_deps", &issues.join(", "));
+        return invalid_tool_input(name, &issues.join(", "));
     }
-    let input = match DependencyInput::deserialize(&arguments) {
+    let format = if arguments["format"] == "json" {
+        Format::Json
+    } else {
+        Format::Text
+    };
+    let input = match T::deserialize(&arguments) {
         Ok(input) => input,
-        Err(error) => return invalid_tool_input("pkg_deps", &error.to_string()),
+        Err(error) => return invalid_tool_input(name, &error.to_string()),
     };
-    let format = input.format;
-    let options = DependencyTextOptions {
-        syntax: DependencySyntax::Mcp,
-        verbose: false,
-        width: 0,
-        color: false,
-    };
-    match crate::dependencies::execute(input, options).await {
+    match run(input).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
         Err(error) => {
             let mut error = error.with_version_retry(|target| {
-                format!("Retry pkg_deps with target={}.", json!(target))
-            });
-            add_access_recovery(&mut error);
-            let text = match format {
-                Format::Json => error.json(),
-                Format::Text => error.text(80, None),
-            };
-            CallToolResult::error(vec![ContentBlock::text(text)])
-        }
-    }
-}
-
-async fn call_changelog(mut arguments: Value) -> CallToolResult {
-    let descriptor = tool_definition("pkg_changelog").expect("package changelog descriptor");
-    let mut issues = Vec::new();
-    schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
-    if !issues.is_empty() {
-        return invalid_tool_input("pkg_changelog", &issues.join(", "));
-    }
-    let input: ChangelogInput = match serde_json::from_value(arguments) {
-        Ok(input) => input,
-        Err(error) => return invalid_tool_input("pkg_changelog", &error.to_string()),
-    };
-    let format = input.format;
-    match crate::changelog::execute(input).await {
-        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
-        Err(error) => {
-            let mut error = error.with_version_retry(|target| {
-                format!("Retry pkg_changelog with target={}.", json!(target))
-            });
-            add_access_recovery(&mut error);
-            let text = match format {
-                Format::Json => error.json(),
-                Format::Text => error.text(80, None),
-            };
-            CallToolResult::error(vec![ContentBlock::text(text)])
-        }
-    }
-}
-
-async fn call_vulnerabilities(mut arguments: Value) -> CallToolResult {
-    let descriptor = tool_definition("pkg_vulns").expect("package vulnerability descriptor");
-    let mut issues = Vec::new();
-    schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
-    if !issues.is_empty() {
-        return invalid_tool_input("pkg_vulns", &issues.join(", "));
-    }
-    let input: VulnerabilityInput = match serde_json::from_value(arguments) {
-        Ok(input) => input,
-        Err(error) => return invalid_tool_input("pkg_vulns", &error.to_string()),
-    };
-    let format = input.format;
-    match crate::vulnerabilities::execute(input).await {
-        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
-        Err(error) => {
-            let mut error = error.with_version_retry(|target| {
-                format!("Retry pkg_vulns with target={}.", json!(target))
+                format!("Retry {name} with target={}.", json!(target))
             });
             add_access_recovery(&mut error);
             let text = match format {
@@ -836,10 +790,14 @@ mod tests {
 
     #[tokio::test]
     async fn changelog_mcp_ignores_cli_only_range_fields() {
-        let actual = call_changelog(json!({
-            "target":"npm:express@4.20.0","limit":1,"format":"json",
-            "from_version":"4.19.2","to_version":"4.20.0"
-        }))
+        let actual = call_package_report(
+            "pkg_changelog",
+            json!({
+                "target":"npm:express@4.20.0","limit":1,"format":"json",
+                "from_version":"4.19.2","to_version":"4.20.0"
+            }),
+            crate::changelog::execute,
+        )
         .await;
         assert_eq!(actual.is_error, Some(true));
         let payload: Value =
@@ -860,7 +818,12 @@ mod tests {
             schema_issues(&schema, &mut input, "", &mut issues);
             assert!(issues.is_empty());
         }
-        let response = call_dependencies(json!({"target":"npm:express","lifecycle":[true]})).await;
+        let response = call_package_report(
+            "pkg_deps",
+            json!({"target":"npm:express","lifecycle":[true]}),
+            crate::dependencies::execute,
+        )
+        .await;
         assert_eq!(response.is_error, Some(true));
         assert_eq!(
             response.content[0].as_text().unwrap().text,

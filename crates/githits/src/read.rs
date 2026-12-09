@@ -5,8 +5,7 @@ use githits_tools::{
     is_exact_file,
 };
 use std::{
-    env,
-    io::{IsTerminal, Write, stdout},
+    io::{Write, stdout},
     process::ExitCode,
 };
 
@@ -53,9 +52,8 @@ impl ReadArgs {
         let options = ReadTextOptions {
             syntax: ReadSyntax::Cli,
             verbose: self.verbose,
-            width: terminal_size::terminal_size_of(stdout())
-                .map_or(0, |(terminal_size::Width(width), _)| width.into()),
-            color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+            width: crate::terminal::stdout_width(0),
+            color: crate::terminal::stdout_color(),
         };
         let json = self.json;
         let result = match self.input() {

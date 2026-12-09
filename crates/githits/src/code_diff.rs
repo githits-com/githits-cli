@@ -7,7 +7,7 @@ use githits_tools::{
 use serde_json::json;
 use std::{
     env,
-    io::{IsTerminal, Write, stderr, stdout},
+    io::{Write, stderr, stdout},
     process::ExitCode,
 };
 
@@ -76,7 +76,7 @@ impl CodeDiffArgs {
             }
             Ok(result) => {
                 let output = result.terminal(CodeDiffTerminalOptions {
-                    color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+                    color: crate::terminal::stdout_color(),
                     verbose: self.verbose,
                 });
                 let wrote_stdout = stdout().lock().write_all(output.stdout.as_bytes()).is_ok();
@@ -108,12 +108,7 @@ impl CodeDiffArgs {
                 } else {
                     eprintln!(
                         "{}",
-                        format_code_diff_error(
-                            &error,
-                            true,
-                            terminal_size::terminal_size_of(stderr())
-                                .map_or(80, |(terminal_size::Width(width), _)| width.into())
-                        )
+                        format_code_diff_error(&error, true, crate::terminal::stderr_width(80))
                     );
                 }
                 ExitCode::FAILURE

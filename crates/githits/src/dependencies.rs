@@ -1,11 +1,10 @@
-use crate::{Environment, Failure, client, configuration, error_text, retry_package_command};
+use crate::{Environment, Failure, client, configuration, package_report};
 use clap::Args;
 use githits_tools::{
     DependencyInput, DependencyLifecycleInput, DependencySyntax, DependencyTextOptions, Format,
     Target,
 };
-use std::io::{IsTerminal, Write, stdout};
-use std::{env, process::ExitCode};
+use std::process::ExitCode;
 
 #[derive(Args)]
 #[command(
@@ -36,50 +35,27 @@ impl DependencyArgs {
         let options = DependencyTextOptions {
             syntax: DependencySyntax::Cli,
             verbose: self.verbose,
-            width: terminal_size::terminal_size_of(stdout())
-                .map_or(80, |(terminal_size::Width(width), _)| width.into()),
-            color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+            width: crate::terminal::stdout_width(80),
+            color: crate::terminal::stdout_color(),
         };
-        let json = self.json;
-        let result = async {
-            let environment = Environment::from_env()?;
-            let credential = environment.credential()?;
-            let input = self.input()?;
-            let format = input.format;
-            let prepared = input.prepare(DependencySyntax::Cli)?;
-            let api = client(environment, credential)?;
-            let result = prepared.run(&api).await?;
-            Ok::<_, Failure>(render(result, format, options))
-        }
-        .await;
-        match result {
-            Ok(output) => {
-                let mut out = stdout().lock();
-                let result = if json {
-                    writeln!(out, "{output}")
-                } else {
-                    out.write_all(output.as_bytes())
-                };
-                if result.is_ok() {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::FAILURE
-                }
-            }
-            Err(error) => {
-                let mut error = error.with_version_retry(|target| {
-                    let args: Vec<_> = env::args().skip(1).collect();
-                    retry_package_command(&args, &self.spec, target)
-                });
-                crate::auth::add_terms_action(&mut error);
-                if json {
-                    eprintln!("{}", error.json());
-                } else {
-                    eprintln!("{}", error_text(&error, options.width));
-                }
-                ExitCode::FAILURE
-            }
-        }
+        let format = if self.json {
+            Format::Json
+        } else {
+            Format::Text
+        };
+        package_report::run_cli(
+            &self.spec,
+            format,
+            options.width,
+            async |environment, credential| {
+                let input = self.input()?;
+                let prepared = input.prepare(DependencySyntax::Cli)?;
+                let api = client(environment, credential)?;
+                let result = prepared.run(&api).await?;
+                Ok(render(result, format, options))
+            },
+        )
+        .await
     }
 
     fn input(&self) -> Result<DependencyInput, Failure> {
@@ -119,10 +95,13 @@ fn parse_depth(value: &str) -> Result<f64, Failure> {
     )))
 }
 
-pub(crate) async fn execute(
-    input: DependencyInput,
-    options: DependencyTextOptions,
-) -> Result<String, Failure> {
+pub(crate) async fn execute(input: DependencyInput) -> Result<String, Failure> {
+    let options = DependencyTextOptions {
+        syntax: DependencySyntax::Mcp,
+        verbose: false,
+        width: 0,
+        color: false,
+    };
     let format = input.format;
     let prepared = input.prepare(options.syntax)?;
     let environment = Environment::from_env()?;
@@ -146,6 +125,7 @@ fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::retry_package_command;
 
     #[test]
     fn replay_changes_only_the_package_operand() {

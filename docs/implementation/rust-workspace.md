@@ -9,6 +9,20 @@ published CLI and MCP package remain TypeScript.
 | `githits-tools` | Tool definitions, package target parsing, API group selection and shared text and JSON output. |
 | `githits` | Command parsing, stdio MCP adaptation, service configuration and local credential lookup. |
 
+## Native host adapters
+
+The binary shares the package report lifecycle for changelog, dependencies and
+vulnerabilities. The CLI adapter checks credentials before running the command,
+writes text or JSON, and builds the shell retry from the original arguments. The
+stdio adapter validates the shared schema, calls the tool, and builds the MCP
+response and retry action. Credential and validation precedence stays specific
+to each transport. Each tool supplies its own request and formatting options.
+
+The binary's terminal module detects the width of the selected output stream
+and applies `NO_COLOR` to stdout. Commands retain their existing defaults for
+redirected output. The tool library accepts width and color as formatter inputs,
+so embedding hosts can supply their own terminal policy.
+
 ## Shared MCP contract
 
 The TypeScript tool factories own stable names, descriptions, Zod inputs and

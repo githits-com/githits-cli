@@ -4,8 +4,8 @@ use githits_tools::{
     ApiClient, Format, MAX_SEARCH_WAIT_TIMEOUT_MS, SearchInput, SearchOutcome, SearchStatusInput,
     SearchSyntax, SearchTextOptions,
 };
-use std::io::{IsTerminal, Write, stdout};
-use std::{env, process::ExitCode};
+use std::io::{Write, stdout};
+use std::process::ExitCode;
 
 #[derive(Args)]
 #[command(
@@ -157,9 +157,8 @@ fn output_format(json: bool) -> Format {
 fn cli_options() -> SearchTextOptions {
     SearchTextOptions {
         syntax: SearchSyntax::Cli,
-        width: terminal_size::terminal_size_of(stdout())
-            .map_or(80, |(terminal_size::Width(width), _)| width.into()),
-        color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+        width: crate::terminal::stdout_width(80),
+        color: crate::terminal::stdout_color(),
     }
 }
 
