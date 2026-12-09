@@ -2755,6 +2755,15 @@ export function compareVulnerabilityText(
       "",
     );
   }
+  const relatedHeading =
+    "Related vulnerabilities (package applicability unproved)\n";
+  if (!actual.includes(relatedHeading) && expected.includes(relatedHeading)) {
+    known.push("related advisory rows");
+    expected = expected.replace(
+      /\n\nRelated vulnerabilities \(package applicability unproved\)(?:\n(?:\n(?= {2}))? {2}[^\n]+)+/,
+      "",
+    );
+  }
   const directSource =
     /^Full advisory report: githits vulns --verbose -- [^\n]+$/m;
   if (!directSource.test(actual) && directSource.test(expected)) {
@@ -2766,6 +2775,7 @@ export function compareVulnerabilityText(
   }
   const sourceGuidance = [
     "Full reports: add --details for selected package advisories.",
+    "Full reports: add --details for selected package and Related advisories.",
     "Full advisory report: use details=true for selected package advisories.",
     "Full advisory report: use details=true for selected package and Related\nadvisories.",
   ];
@@ -2821,54 +2831,54 @@ async function runVulnerabilityCliSubset(
 
   const bundled = "npm:@bufbuild/buf-linux-x64@1.49.0";
   const cases = [
-    { label: "bundled", spec: bundled, cli: [], mcp: {}, text: true },
+    { label: "bundled", spec: bundled, cli: [], mcp: {} },
     {
       label: "bundled expanded",
       spec: bundled,
       cli: ["--verbose"],
       mcp: { verbose: true },
-      text: true,
     },
     {
       label: "regular",
       spec: "npm:lodash@4.17.20",
       cli: [],
       mcp: {},
-      text: true,
     },
     {
       label: "scoped",
       spec: "npm:express@4.17.1",
       cli: ["--scope", "all", "--severity", "medium"],
       mcp: { advisory_scope: "all", min_severity: "medium" },
-      text: false,
     },
     {
       label: "non-npm",
       spec: "pypi:requests@2.31.0",
       cli: [],
       mcp: {},
-      text: false,
+    },
+    {
+      label: "unknown scope",
+      spec: "npm:lodash@4.17.20",
+      cli: ["--scope", "unknown"],
+      mcp: { advisory_scope: "unknown" },
     },
     {
       label: "empty",
       spec: "npm:is-number@7.0.0",
       cli: [],
       mcp: {},
-      text: true,
     },
     {
       label: "missing version",
       spec: "npm:express@9999.0.0",
       cli: ["--severity", "medium"],
       mcp: { min_severity: "medium" },
-      text: false,
       error: "VERSION_NOT_FOUND",
     },
   ];
   for (const sample of cases) {
     for (const format of ["text", "json"] as const) {
-      if (format === "text" && !sample.text) continue;
+      if (format === "text" && sample.error) continue;
       for (const surface of ["CLI", "MCP"] as const) {
         const context = `vulnerabilities ${sample.label} ${surface} ${format}`;
         const expectedStatus = sample.error ? 1 : 0;

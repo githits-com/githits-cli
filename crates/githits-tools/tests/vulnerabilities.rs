@@ -541,3 +541,59 @@ async fn report_orders_active_malware_severity_dates_and_withdrawal() {
         json!(["2.1.0-rc1", "v2.1.0", "2.1", "2.10.0"])
     );
 }
+
+#[tokio::test]
+async fn text_keeps_reported_assessment_reasons_without_inferring_completeness() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+
+    let options = VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 80,
+    };
+    let mut clear = page(&[], 0, None, false);
+    summary(&mut clear, 0, &[]);
+    let status = &mut clear["vulnerabilities"]["summary"];
+    status["assessment_status"] = json!("non_affecting");
+    status["current_version_affected"] = json!(false);
+    status["assessment_reasons"] = json!(["RELATED_APPLICABILITY_UNPROVED"]);
+
+    let mut advisory = row("unknown-advisory");
+    advisory["assessment_status"] = json!("unknown");
+    advisory["affects_inspected_version"] = json!(false);
+    advisory["assessment_reasons"] = json!(["INVALID_RANGE"]);
+    let mut unknown = page(&[advisory], 1, None, false);
+    summary(&mut unknown, 0, &[]);
+    unknown["filters"]["advisory_scope"] = json!("unknown");
+    let status = &mut unknown["vulnerabilities"]["summary"];
+    status["assessment_status"] = json!("unknown");
+    status["current_version_affected"] = Value::Null;
+    status["unknown_vulnerability_count"] = json!(1);
+    status["all_vulnerability_count"] = json!(1);
+
+    let api = Fixture::new([Ok(clear), Ok(unknown)]);
+    let text = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .text(options);
+    assert!(text.contains("No active vulnerabilities affect this version."));
+    assert!(text.contains("Related findings are not established as affecting this package."));
+
+    let mut query = input("npm:fixture@2.0.0", Format::Text);
+    query.advisory_scope = Some("unknown".into());
+    let text = query
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .text(options);
+    assert!(text.contains("No confirmed vulnerabilities affect this version."));
+    assert!(text.contains("1 unknown"));
+    assert!(text.contains("[unknown]"));
+    assert!(text.contains("Advisory range could not be evaluated"));
+}

@@ -143,6 +143,27 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     known: ["standalone advisory report action", "full source report guidance"],
     unexpected: [],
   });
+  const withRelated = [
+    nativeText,
+    "",
+    "Related vulnerabilities (package applicability unproved)",
+    "  high  GHSA-related",
+    "    reason   Related findings are not established as affecting this package",
+    "",
+    "  high  CVE-related",
+    "",
+    "Related findings are not established as affecting this package.",
+    "",
+    "Full reports: add --details for selected package and Related advisories.",
+  ].join("\n");
+  const regularWithReason = `${nativeText}\n\nRelated findings are not established as affecting this package.`;
+  expect(compareVulnerabilityText(regularWithReason, withRelated)).toEqual({
+    known: ["related advisory rows", "full source report guidance"],
+    unexpected: [],
+  });
+  expect(compareVulnerabilityText(nativeText, withRelated).unexpected).toEqual([
+    "terminal text",
+  ]);
 });
 
 it("reports only absent code diff correspondence and partial error identity as gaps", () => {

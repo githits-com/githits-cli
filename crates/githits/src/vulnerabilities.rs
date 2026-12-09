@@ -22,10 +22,10 @@ pub(crate) struct VulnerabilityArgs {
     /// Include withdrawn advisories.
     #[arg(long)]
     include_withdrawn: bool,
-    /// Request a transitive assessment through a host with graph coverage.
+    /// Request a transitive assessment (unavailable in this native build).
     #[arg(long)]
     transitive: bool,
-    /// Request full source reports through a host with source coverage.
+    /// Request full source reports (unavailable in this native build).
     #[arg(long)]
     details: bool,
     /// Expand advisory fields and show bundled advisory IDs.

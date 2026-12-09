@@ -150,7 +150,6 @@ impl VulnerabilityOutcome {
 
     fn no_affected(&self, scope: VulnerabilityScope, filtered: bool) -> String {
         if self.summary.unknown_vulnerability_count > 0
-            || !self.summary.assessment_reasons.is_empty()
             || self.summary.assessment_status != "non_affecting"
         {
             return "No confirmed vulnerabilities affect this version.".into();
