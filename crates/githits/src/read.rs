@@ -1,0 +1,297 @@
+use crate::{Environment, Failure, client, configuration, error_text};
+use clap::Args;
+use githits_tools::{
+    Format, MAX_READ_LINE, MAX_READ_WAIT_TIMEOUT_MS, ReadInput, ReadSyntax, ReadTextOptions,
+    is_exact_file,
+};
+use std::{
+    env,
+    io::{IsTerminal, Write, stdout},
+    process::ExitCode,
+};
+
+#[derive(Args)]
+pub(crate) struct ReadArgs {
+    /// Docs locator, compact package/repository target, or path with --repo-url.
+    target_or_path: Option<String>,
+    /// Exact target-relative path.
+    path: Option<String>,
+    /// Repository URL addressing.
+    #[arg(long)]
+    repo_url: Option<String>,
+    /// Git ref for --repo-url (code only).
+    #[arg(long)]
+    git_ref: Option<String>,
+    /// Code symbol or logical documentation heading ID.
+    #[arg(long)]
+    selector: Option<String>,
+    /// Treat the entire path as literal, including a :line suffix.
+    #[arg(long)]
+    literal_path: bool,
+    /// N, N-M, N-, or -M (1-based, inclusive).
+    #[arg(long, allow_negative_numbers = true)]
+    lines: Option<String>,
+    /// Starting line (alternative to --lines).
+    #[arg(long, allow_negative_numbers = true)]
+    start: Option<String>,
+    /// Ending line (alternative to --lines).
+    #[arg(long, allow_negative_numbers = true)]
+    end: Option<String>,
+    /// Indexing wait (0-60000 ms, default 30000).
+    #[arg(long, allow_negative_numbers = true)]
+    wait: Option<String>,
+    /// Show metadata and line numbers.
+    #[arg(short, long)]
+    verbose: bool,
+    /// Emit the JSON envelope.
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+impl ReadArgs {
+    pub(crate) async fn run(self) -> ExitCode {
+        let options = ReadTextOptions {
+            syntax: ReadSyntax::Cli,
+            verbose: self.verbose,
+            width: terminal_size::terminal_size_of(stdout())
+                .map_or(0, |(terminal_size::Width(width), _)| width.into()),
+            color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+        };
+        let json = self.json;
+        let result = match self.input() {
+            Ok(input) => execute(input, options).await,
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(output) => {
+                let mut out = stdout().lock();
+                let result = if json {
+                    writeln!(out, "{output}")
+                } else {
+                    out.write_all(output.as_bytes())
+                };
+                if result.is_ok() {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            }
+            Err(error) => {
+                if json {
+                    eprintln!("{}", error.json());
+                } else {
+                    eprintln!("{}", error_text(&error, options.width));
+                }
+                ExitCode::FAILURE
+            }
+        }
+    }
+
+    fn input(self) -> Result<ReadInput, Failure> {
+        let (target, mut path) = match self.repo_url {
+            Some(url) => {
+                if self.path.is_some() {
+                    let message = if self.selector.is_some() {
+                        "In --repo-url mode, pass at most one <path> positional."
+                    } else {
+                        "In --repo-url mode, pass only the <path> positional — the package spec is replaced by --repo-url."
+                    };
+                    return Err(configuration(message));
+                }
+                if self.selector.is_none()
+                    && self
+                        .target_or_path
+                        .as_ref()
+                        .is_none_or(|path| path.trim().is_empty())
+                {
+                    return Err(configuration(
+                        "A <path> argument is required — pass the path to the file within the package or repo.",
+                    ));
+                }
+                let target = match self.git_ref {
+                    Some(reference) if !reference.is_empty() => format!("{url}@{reference}"),
+                    _ => url,
+                };
+                (target, self.target_or_path)
+            }
+            None => {
+                if self.git_ref.is_some() {
+                    return Err(configuration(
+                        "Provide either a compact target or --repo-url with optional --git-ref, not both.",
+                    ));
+                }
+                (self.target_or_path.unwrap_or_default(), self.path)
+            }
+        };
+        let exact_file = is_exact_file(&target, path.as_deref(), self.selector.as_deref());
+        let path_range = if exact_file && !self.literal_path {
+            split_path_range(&mut path)?
+        } else {
+            None
+        };
+        let has_bounds = self.start.is_some() || self.end.is_some();
+        if (self.lines.is_some() || path_range.is_some()) && has_bounds {
+            return Err(configuration(if exact_file {
+                "Use one line-range form only — path:start-end, --lines, or --start / --end. Pick one."
+            } else {
+                "Use --lines or --start / --end, not both."
+            }));
+        }
+        if self.lines.is_some() && path_range.is_some() {
+            return Err(configuration(
+                "Use one line-range form only — path:start-end or --lines. Pick one.",
+            ));
+        }
+        let (start, end) = if let Some((start, end)) = path_range {
+            (Some(start), Some(end))
+        } else if let Some(value) = self.lines.as_deref() {
+            let (start, end) = parse_lines(value)?;
+            (
+                start.or_else(|| (exact_file && end.is_some()).then_some(1)),
+                end,
+            )
+        } else {
+            (
+                parse_cli_number(self.start.as_deref(), "--start", 1, MAX_READ_LINE)?,
+                parse_cli_number(self.end.as_deref(), "--end", 1, MAX_READ_LINE)?,
+            )
+        };
+        Ok(ReadInput {
+            target,
+            path,
+            selector: self.selector,
+            start_line: start.map(f64::from),
+            end_line: end.map(f64::from),
+            wait_timeout_ms: parse_cli_number(
+                self.wait.as_deref(),
+                "--wait",
+                0,
+                MAX_READ_WAIT_TIMEOUT_MS,
+            )?
+            .map(f64::from),
+            format: if self.json {
+                Format::Json
+            } else {
+                Format::Text
+            },
+        })
+    }
+}
+
+fn split_path_range(path: &mut Option<String>) -> Result<Option<(u32, u32)>, Failure> {
+    let Some(path_with_range) = path.as_deref() else {
+        return Ok(None);
+    };
+    let Some((file, range)) = path_with_range.rsplit_once(':') else {
+        return Ok(None);
+    };
+    let (start, end) = range.split_once('-').unwrap_or((range, ""));
+    if start.is_empty()
+        || !start
+            .bytes()
+            .chain(end.bytes())
+            .all(|byte| byte.is_ascii_digit())
+    {
+        return Ok(None);
+    }
+    if file.trim().is_empty() {
+        return Err(configuration(&format!(
+            "Invalid path with range: '{path_with_range}'. Use <path>:<start>-<end>."
+        )));
+    }
+    let start = positive_line(start, "path range start")?;
+    let end = if end.is_empty() {
+        start
+    } else {
+        positive_line(end, "path range end")?
+    };
+    if start > end {
+        return Err(configuration(&format!(
+            "Path range is reversed: {start} > {end}."
+        )));
+    }
+    *path = Some(file.to_owned());
+    Ok(Some((start, end)))
+}
+
+fn parse_lines(raw: &str) -> Result<(Option<u32>, Option<u32>), Failure> {
+    let bad_syntax = || configuration("--lines: use N, N-M, N-, or -M (positive integers).");
+    let range = raw.trim();
+    if range.is_empty() {
+        return Err(bad_syntax());
+    }
+    let Some((start, end)) = range.split_once('-') else {
+        let line = positive_line(range, "--lines line")?;
+        return Ok((Some(line), Some(line)));
+    };
+    let (start, end) = (start.trim(), end.trim());
+    if start.is_empty() && end.is_empty() {
+        return Err(bad_syntax());
+    }
+    let start = (!start.is_empty())
+        .then(|| positive_line(start, "--lines start"))
+        .transpose()?;
+    let end = (!end.is_empty())
+        .then(|| positive_line(end, "--lines end"))
+        .transpose()?;
+    if let (Some(start), Some(end)) = (start, end)
+        && start > end
+    {
+        return Err(configuration(&format!(
+            "--lines range is reversed: {start} > {end}."
+        )));
+    }
+    Ok((start, end))
+}
+
+fn positive_line(raw: &str, name: &str) -> Result<u32, Failure> {
+    if !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(configuration(&format!(
+            "{name}: positive integer required. Got '{raw}'."
+        )));
+    }
+    let Ok(value) = raw.parse::<u32>() else {
+        return Err(configuration(&format!(
+            "{name}: maximum {MAX_READ_LINE}. Got '{raw}'."
+        )));
+    };
+    if value == 0 {
+        return Err(configuration(&format!("{name}: minimum 1. Got '{raw}'.")));
+    }
+    if value > MAX_READ_LINE {
+        return Err(configuration(&format!(
+            "{name}: maximum {MAX_READ_LINE}. Got '{raw}'."
+        )));
+    }
+    Ok(value)
+}
+
+fn parse_cli_number(
+    raw: Option<&str>,
+    name: &str,
+    min: u32,
+    max: u32,
+) -> Result<Option<u32>, Failure> {
+    raw.map(|value| {
+        let trimmed = value.trim();
+        trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| trimmed.parse::<u32>().ok())
+            .flatten()
+            .filter(|number| (min..=max).contains(number))
+            .ok_or_else(|| {
+                configuration(&format!(
+                    "{name} expects an integer between {min} and {max}. Got '{value}'."
+                ))
+            })
+    })
+    .transpose()
+}
+
+pub(crate) async fn execute(input: ReadInput, options: ReadTextOptions) -> Result<String, Failure> {
+    let read = input.prepare(options.syntax)?;
+    let environment = Environment::from_env()?;
+    let credential = environment.credential()?;
+    read.run(&client(environment, credential)?, options).await
+}

@@ -1,52 +1,18 @@
 use super::{DEFAULT_WAIT_MS, GrepSyntax, GrepTextOptions, MAX_GREP_TARGETS, json_output, text};
-use crate::{ToolError, format::sanitize};
-use githits_api::{ApiError, GrepError, GrepPreparationIssue, GrepProblem};
+use crate::{
+    ToolError,
+    error::{source_auth, source_terms, source_transport},
+    format::sanitize,
+};
+use githits_api::{GrepError, GrepPreparationIssue, GrepProblem};
 use serde_json::{Value, json};
 
 pub(super) fn map(error: GrepError, syntax: GrepSyntax) -> ToolError {
     let problem = match error {
         GrepError::Problem(problem) => problem,
-        GrepError::Transport(error) => return transport(error),
+        GrepError::Transport(error) => return source_transport(error, "Malformed grep response."),
     };
     public_problem(*problem, syntax)
-}
-
-fn transport(error: ApiError) -> ToolError {
-    let message = error.to_string();
-    match error {
-        ApiError::MissingCredential | ApiError::InvalidCredential => auth(&message, "local"),
-        ApiError::Unauthenticated => auth(
-            "GitHits could not accept the authentication token.",
-            "server",
-        ),
-        ApiError::Forbidden => ToolError::new("ACCESS_DENIED", message, false),
-        ApiError::Timeout => ToolError::new("TIMEOUT", message, true),
-        ApiError::Network => ToolError::new("NETWORK", message, true),
-        ApiError::MalformedResponse => {
-            ToolError::new("PROTOCOL_ERROR", "Malformed grep response.", false)
-        }
-        ApiError::InvalidRequest { code, detail } => ToolError {
-            details: code.map(|code| json!({"apiCode": code})),
-            ..ToolError::argument(detail.unwrap_or(message))
-        },
-        ApiError::RateLimited {
-            retry_after_seconds,
-        } => ToolError {
-            details: retry_after_seconds.map(|seconds| json!({"retryAfterSeconds": seconds})),
-            ..ToolError::new("RATE_LIMITED", message, true)
-        },
-        ApiError::UpstreamFailure { retryable } | ApiError::TargetUpstreamFailure { retryable } => {
-            ToolError::new("BACKEND_ERROR", message, retryable)
-        }
-        _ => ToolError::new("BACKEND_ERROR", message, false),
-    }
-}
-
-fn auth(message: &str, source: &str) -> ToolError {
-    ToolError {
-        details: Some(json!({"authSource":source})),
-        ..ToolError::new("AUTH_REQUIRED", message, false)
-    }
 }
 
 fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
@@ -55,28 +21,14 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
         target_issues,
     } = problem;
     if problem.status == 401 {
-        return auth(
+        return source_auth(
             "GitHits could not accept the authentication token.",
             "server",
         );
     }
     let public_code = problem.code.as_str();
     if public_code == "TERMS_ACCEPTANCE_REQUIRED" {
-        let mut details = json!({
-            "termsUrl": problem.terms_url.as_deref().unwrap_or("https://githits.com/legal/terms-of-service/"),
-            "acceptanceUrl": problem.acceptance_url.as_deref().unwrap_or("https://app.githits.com/settings/privacy"),
-        });
-        if syntax == GrepSyntax::Cli {
-            details["action"] = json!("githits settings terms accept");
-        }
-        return ToolError {
-            details: Some(details),
-            ..ToolError::new(
-                "TERMS_ACCEPTANCE_REQUIRED",
-                "Terms acceptance required.",
-                false,
-            )
-        };
+        return source_terms(&problem, syntax == GrepSyntax::Cli);
     }
 
     let code = match (public_code, problem.status) {

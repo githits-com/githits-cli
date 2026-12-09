@@ -1,7 +1,8 @@
 use crate::{Failure, PackageOutput, Surface, execute};
 use githits_tools::{
-    Format, GrepInput, GrepSyntax, GrepTextOptions, PkgInfoInput, TextOptions, definitions,
-    format_grep_error, mcp_session_prerequisite, quick_start_guide, tool_definition,
+    Format, GrepInput, GrepSyntax, GrepTextOptions, PkgInfoInput, ReadInput, ReadSyntax,
+    ReadTextOptions, TextOptions, definitions, format_grep_error, mcp_session_prerequisite,
+    quick_start_guide, tool_definition,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -80,6 +81,13 @@ where
                     .into(),
             );
         }
+        if request.name == "read" {
+            return Ok(
+                call_read(Value::Object(request.arguments.unwrap_or_default()))
+                    .await
+                    .into(),
+            );
+        }
         if request.name != "pkg_info" {
             return Err(ErrorData::invalid_params(
                 format!("Tool {} not found", request.name),
@@ -152,6 +160,37 @@ async fn call_grep(mut arguments: Value) -> CallToolResult {
             let output = match format {
                 Format::Json => error.json(),
                 Format::Text => format_grep_error(&error, target.as_deref(), options),
+            };
+            CallToolResult::error(vec![ContentBlock::text(output)])
+        }
+    }
+}
+
+async fn call_read(mut arguments: Value) -> CallToolResult {
+    let descriptor = tool_definition("read").expect("read descriptor");
+    let mut issues = Vec::new();
+    schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
+    if !issues.is_empty() {
+        return invalid_tool_input("read", &issues.join(", "));
+    }
+    let input = match ReadInput::deserialize(&arguments) {
+        Ok(input) => input,
+        Err(error) => return invalid_tool_input("read", &error.to_string()),
+    };
+    let format = input.format;
+    let options = ReadTextOptions {
+        syntax: ReadSyntax::Mcp,
+        verbose: false,
+        width: 0,
+        color: false,
+    };
+    match crate::read::execute(input, options).await {
+        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
+        Err(mut error) => {
+            add_auth_action(&mut error);
+            let output = match format {
+                Format::Json => error.json(),
+                Format::Text => error.text(80, None),
             };
             CallToolResult::error(vec![ContentBlock::text(output)])
         }
@@ -344,6 +383,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn read_mcp_reports_invalid_wait_and_reversed_ranges() {
+        for (arguments, expected) in [
+            (
+                json!({"target":"npm:express","wait_timeout_ms":60001,"format":"json"}),
+                "`wait_timeout_ms` must be an integer between 0 and 60000. Got 60001.",
+            ),
+            (
+                json!({"target":"npm:express","start_line":3,"end_line":2,"format":"json"}),
+                "Line range is reversed: start_line (3) must be ≤ end_line (2).",
+            ),
+        ] {
+            let response = call_read(arguments).await;
+            assert_eq!(response.is_error, Some(true));
+            let payload: Value =
+                serde_json::from_str(&response.content[0].as_text().unwrap().text).unwrap();
+            assert_eq!(payload["code"], "INVALID_ARGUMENT");
+            assert_eq!(payload["error"], expected);
+        }
+    }
+
+    #[tokio::test]
     async fn advertises_and_calls_pkg_info_over_json_rpc() {
         let (client_io, server_io) = tokio::io::duplex(16_384);
         let server = McpServer(|input: PkgInfoInput| async move {
@@ -457,12 +517,16 @@ mod tests {
                 }
                 2 => {
                     let tools = result["tools"].as_array().unwrap();
-                    let [quick_start, package, grep] = tools.as_slice() else {
-                        panic!("expected exactly the three implemented tools");
+                    let [quick_start, package, grep, read] = tools.as_slice() else {
+                        panic!("expected four registered tools");
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
                     assert_eq!(grep["name"], "grep");
+                    let descriptor = tool_definition("read").unwrap();
+                    assert_eq!(read["name"], "read");
+                    assert_eq!(read["inputSchema"], descriptor.input_schema);
+                    assert_eq!(read["annotations"]["readOnlyHint"], true);
                     assert_eq!(
                         grep["inputSchema"]["properties"]["wait_timeout_ms"]["maximum"],
                         210000
