@@ -1,4 +1,5 @@
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -300,7 +301,7 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
             body_closed.send(()).unwrap();
 
             let expected_agents = if modern {
-                ["modern-a/2", "modern-b/3"]
+                ["modern-a/2", "environment-agent"]
             } else {
                 ["legacy-agent/1", "legacy-agent/1"]
             };
@@ -309,13 +310,7 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
                 .zip(expected_agents.into_iter().zip(["stalled", "express"]))
             {
                 assert!(request.starts_with(&format!("GET /v1/packages/npm/{route}?")));
-                let header = |key| {
-                    request
-                        .lines()
-                        .filter_map(|line| line.split_once(':'))
-                        .find(|(name, _)| *name == key)
-                        .map(|(_, value)| value.trim())
-                };
+                let header = |key| request_header(request, key);
                 assert_eq!(header("x-githits-session-id"), Some(session));
                 assert_eq!(header("x-githits-agent"), Some(agent));
                 assert_eq!(header("x-githits-client-name"), Some("githits-cli/mcp"));
@@ -410,7 +405,7 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
             json!({
                 "name": "pkg_info", "arguments": {"target": "npm:express@4.21.2", "format": "json"}
             }),
-            "modern-b",
+            "  ",
             "3",
         );
         assert!(
@@ -449,11 +444,16 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
             session,
             "modern-a",
             "legacy-agent",
+            "environment-agent",
         ] {
             assert!(!diagnostics.contains(raw));
         }
         server.join().unwrap();
         reader.join().unwrap();
+        assert!(
+            replies.try_recv().is_err(),
+            "cancelled request has no late reply"
+        );
     }
 }
 
@@ -471,6 +471,14 @@ fn invalid_session_configuration_is_redacted_at_stdio_startup() {
         String::from_utf8(output.stderr).unwrap().trim(),
         "Invalid GITHITS_SESSION_ID: expected [A-Za-z0-9_-]{1,64}."
     );
+}
+
+fn request_header<'a>(request: &'a str, key: &str) -> Option<&'a str> {
+    request
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.trim())
 }
 
 fn read_request(client: &mut TcpStream) -> String {
@@ -992,10 +1000,12 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     let (url, server) = api_fixture_server("200 OK", EXPRESS);
     let output = Command::new(CLI)
         .args(["pkg", "info", "npm:express@4.21.2", "--json"])
+        .env_clear()
         .env("GITHITS_ENV", "dev")
         .env("GITHITS_PUBLIC_API_URL", url)
         .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
         .env("GITHITS_DEBUG", "http-request")
+        .env("GITHITS_AGENT", "cli-fixture/1")
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -1008,15 +1018,35 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     assert_eq!(diagnostics["path"], "/v1/packages/npm/express");
     assert_eq!(diagnostics["status"], 200);
     assert_eq!(diagnostics["responseBytes"], EXPRESS.len());
-    assert!(
-        !String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("local-cli-wire-fixture")
+    let parent_digest = Sha256::digest(std::process::id().to_string().as_bytes());
+    let session = format!(
+        "{:016x}",
+        u64::from_be_bytes(*parent_digest.first_chunk().unwrap())
     );
+    let diagnostic_text = String::from_utf8(output.stderr).unwrap();
+    for private in ["local-cli-wire-fixture", "cli-fixture/1", &session] {
+        assert!(!diagnostic_text.contains(private));
+    }
     let request = server.join().unwrap();
     assert!(request.starts_with("GET /v1/packages/npm/express?"));
     assert!(request.contains("version=4.21.2"));
     assert!(request.contains("selected_version.changelog.body"));
+    assert_eq!(
+        request_header(&request, "x-githits-client-name"),
+        Some("githits-cli")
+    );
+    assert_eq!(
+        request_header(&request, "x-githits-client-version"),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(
+        request_header(&request, "x-githits-session-id"),
+        Some(session.as_str())
+    );
+    assert_eq!(
+        request_header(&request, "x-githits-agent"),
+        Some("cli-fixture/1")
+    );
 }
 
 #[test]

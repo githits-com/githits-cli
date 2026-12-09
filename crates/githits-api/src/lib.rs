@@ -61,6 +61,7 @@ pub struct RequestDiagnostics<'a> {
 }
 
 /// Local client identity supplied by the host for public API requests.
+/// The host normalizes these values before passing them to the API client.
 pub struct ClientAttribution<'a> {
     pub client_name: &'a str,
     pub client_version: &'a str,
@@ -237,6 +238,7 @@ impl ApiClient {
     }
 
     /// Attach host-supplied identity without exposing it through diagnostics.
+    /// Returns [`ApiError::InvalidConfiguration`] if a value cannot be sent as an HTTP header.
     pub fn with_attribution(
         mut self,
         attribution: ClientAttribution<'_>,

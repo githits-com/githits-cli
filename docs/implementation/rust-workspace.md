@@ -87,9 +87,10 @@ client keeps the `reqwest` request deadline active through body consumption.
 
 A valid `GITHITS_SESSION_ID` override reaches the public API unchanged.
 Otherwise the binary detects the local session once per process, starting
-with `CLAUDE_CODE_SESSION_ID`, then terminal and IDE markers, parent process
-ID, and a random UUID when the parent ID is unavailable. It sends the first
-16 lowercase hex characters of SHA-256 for automatically detected sessions.
+with `CLAUDE_CODE_SESSION_ID`, then terminal, IDE, shell and network markers,
+parent process ID, and a random UUID when the parent ID is unavailable.
+It sends the first 16 lowercase hex characters of SHA-256 for automatically
+detected sessions.
 MCP startup validates only the explicit override, so local requests do not
 need a session or API client. Request diagnostics omit agent and session IDs.
 

@@ -1,4 +1,4 @@
-use crate::{Failure, PackageOutput, Surface, attribution, configuration, execute};
+use crate::{Failure, PackageOutput, Surface, attribution, execute};
 use githits_tools::{
     CodeDiffMcpInput, CodeDiffSide, ExampleInput, Format, GrepInput, GrepSyntax, GrepTextOptions,
     ListInput, ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions,
@@ -734,7 +734,13 @@ pub async fn serve_stdio() -> Result<(), Failure> {
         };
         execute(&input, options, Surface::Mcp).await
     });
-    let failure = || configuration("The MCP server could not complete its stdio session.");
+    let failure = || {
+        Failure::new(
+            "INTERNAL_ERROR",
+            "The MCP server could not complete its stdio session.",
+            false,
+        )
+    };
     server
         .serve(rmcp::transport::stdio())
         .await

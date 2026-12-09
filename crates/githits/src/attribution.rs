@@ -37,7 +37,7 @@ tokio::task_local! {
     pub(crate) static MCP_AGENT: Option<String>;
 }
 
-pub(crate) fn session_id() -> Result<&'static str, Failure> {
+fn session_id() -> Result<&'static str, Failure> {
     LOCAL_SESSION
         .as_ref()
         .map(String::as_str)

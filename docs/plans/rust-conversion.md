@@ -192,10 +192,10 @@ CI:
   crate ownership, the embedding contract and build/test commands from spike
   part 1 on. `AGENTS.md` gains the Rust commands. Each phase updates the docs
   it makes durable.
-- **Release fragments.** The Rust crates ship nothing before cutover and need
-  no `changes/` fragments. Changes to published TypeScript surfaces still need
-  them, per `changes/README.md`: for example spike part 1's success diagnostics
-  line (CLI) and the smoke-test option on the `@githits/mcp/smoke-test` export.
+- **Release fragments.** The Rust crates ship nothing before cutover. Notable
+  Rust-only changes use `none` impacts for both public TypeScript artifacts,
+  per `changes/README.md`. Changes to published TypeScript surfaces record
+  their actual release impacts.
 
 ## Phase map
 
@@ -212,6 +212,13 @@ CI:
 
 Rust `pkg info` moves to the approved batch operation and selected evidence when
 the public API deploys them. Both are Phase 4 dependencies for closing its gaps.
+
+Phase 6 preserves parent-process session grouping across the npm launcher.
+Verify that two `githits` invocations from the same shell without explicit or
+automatic session environment markers send the same session ID. An npm wrapper
+that becomes the native child's direct parent can otherwise produce a different
+ID on each invocation. The release rehearsal also verifies that the npm and
+native versions agree, including the version in the native API client header.
 
 Cutover requires output that backs every Rust tool descriptor claim. Close the public API gaps or revise the shared descriptors before shipping.
 
