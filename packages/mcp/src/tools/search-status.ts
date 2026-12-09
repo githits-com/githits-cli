@@ -2,7 +2,7 @@ import type { CodeNavigationService } from "@githits/core-internal";
 import { z } from "zod";
 import {
   DEFAULT_WAIT_TIMEOUT_MS,
-  MAX_DISCOVERY_WAIT_TIMEOUT_MS,
+  MAX_WAIT_TIMEOUT_MS,
 } from "../shared/code-navigation-defaults.js";
 import type { MappedError } from "../shared/mapped-error.js";
 import { withIndexingRetryAction } from "../shared/mapped-error-text.js";
@@ -37,10 +37,10 @@ const schema: ZodRawShape = {
     .number()
     .int()
     .min(0)
-    .max(MAX_DISCOVERY_WAIT_TIMEOUT_MS)
+    .max(MAX_WAIT_TIMEOUT_MS)
     .optional()
     .describe(
-      `Time to wait for results in ms. Default ${DEFAULT_WAIT_TIMEOUT_MS}, max ${MAX_DISCOVERY_WAIT_TIMEOUT_MS}.`,
+      `Time to wait for results in ms. Default ${DEFAULT_WAIT_TIMEOUT_MS}, max ${MAX_WAIT_TIMEOUT_MS}.`,
     ),
   format: z
     .enum(["text", "json"])

@@ -16,15 +16,13 @@ describe("indexing request wait and HTTP budgets", () => {
     "readFile",
     "grepRepo",
   ] as const) {
-    const maximum =
-      surface === "search" || surface === "searchStatus"
-        ? 120_000
-        : surface === "list" || surface === "grep"
-          ? 210_000
-          : 60_000;
-    it.each([undefined, 0, maximum])(
+    it.each([
+      [undefined, 30_000, 120_000],
+      [0, 0, 120_000],
+      [210_000, 210_000, 240_000],
+    ] as const)(
       `${surface} sends the effective wait for %s`,
-      async (waitTimeoutMs) => {
+      async (waitTimeoutMs, effectiveWait, requestBudget) => {
         let variables: Record<string, unknown> | undefined;
         const fetchFn = (async (_input: unknown, init?: RequestInit) => {
           variables = JSON.parse(String(init?.body)).variables;
@@ -75,11 +73,10 @@ describe("indexing request wait and HTTP budgets", () => {
         const timeout = spyOn(globalThis, "setTimeout");
         try {
           await expect(calls[surface]()).rejects.toThrow("Could not reach");
-          const effectiveWait = waitTimeoutMs ?? 30_000;
           expect(variables?.waitTimeoutMs).toBe(effectiveWait);
           expect(timeout).toHaveBeenCalledWith(
             expect.any(Function),
-            Math.max(120_000, effectiveWait + 30_000),
+            requestBudget,
           );
         } finally {
           timeout.mockRestore();

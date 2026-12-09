@@ -1,5 +1,7 @@
+use crate::DEFAULT_READ_WAIT_MS;
+use githits_api::{MAX_READ_WAIT_TIMEOUT_MS, MAX_SEARCH_WAIT_TIMEOUT_MS};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 /// A tool catalog entry independent of any protocol SDK.
@@ -51,11 +53,31 @@ pub fn tool_definition(name: &str) -> Option<ToolDefinition> {
         .tools
         .iter()
         .find(|tool| tool.name == name)
-        .map(|tool| ToolDefinition {
-            name: &tool.name,
-            description: &tool.description,
-            input_schema: tool.input_schema.clone(),
-            annotations: tool.annotations,
+        .map(|tool| {
+            let mut input_schema = tool.input_schema.clone();
+            // The generated contract describes the TypeScript GraphQL client.
+            // Native tools use the public API, which owns their wait bounds.
+            match name {
+                "read" => {
+                    input_schema["properties"]["wait_timeout_ms"]["description"] = json!(format!(
+                        "Indexing wait in ms (0-{MAX_READ_WAIT_TIMEOUT_MS}, default {DEFAULT_READ_WAIT_MS}); the backend applies it when relevant."
+                    ));
+                }
+                "search" | "search_status" => {
+                    let wait = &mut input_schema["properties"]["wait_timeout_ms"];
+                    wait["maximum"] = json!(MAX_SEARCH_WAIT_TIMEOUT_MS);
+                    wait["description"] = json!(format!(
+                        "Time to wait for results in ms (max {MAX_SEARCH_WAIT_TIMEOUT_MS})."
+                    ));
+                }
+                _ => {}
+            }
+            ToolDefinition {
+                name: &tool.name,
+                description: &tool.description,
+                input_schema,
+                annotations: tool.annotations,
+            }
         })
 }
 
@@ -110,7 +132,29 @@ pub(crate) fn assert_input_contract(name: &str, supported: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    #[test]
+    fn wait_descriptors_follow_the_native_public_api_limits() {
+        let read = tool_definition("read").unwrap();
+        let wait = &read.input_schema["properties"]["wait_timeout_ms"];
+        assert!(
+            wait["description"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("0-{MAX_READ_WAIT_TIMEOUT_MS}"))
+        );
+        for name in ["search", "search_status"] {
+            let descriptor = tool_definition(name).unwrap();
+            let wait = &descriptor.input_schema["properties"]["wait_timeout_ms"];
+            assert_eq!(wait["maximum"], MAX_SEARCH_WAIT_TIMEOUT_MS);
+            assert!(
+                wait["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("max {MAX_SEARCH_WAIT_TIMEOUT_MS}"))
+            );
+        }
+    }
 
     #[test]
     fn package_info_schema_matches_native_input() {

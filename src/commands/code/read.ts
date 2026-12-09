@@ -366,7 +366,7 @@ export function registerCodeReadCommand(pkgCommand: Command): Command {
     .option("--end <n>", "Ending line (inclusive). Alternative to --lines.")
     .option(
       "--wait <ms>",
-      `Indexing wait timeout (0-${MAX_WAIT_TIMEOUT_MS}, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
+      `Indexing wait in ms (0-${MAX_WAIT_TIMEOUT_MS}, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
     )
     .option(
       "-v, --verbose",

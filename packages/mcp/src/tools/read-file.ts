@@ -1,7 +1,7 @@
 import type { CodeNavigationService } from "@githits/core-internal";
 import { toPkgseerRegistryLowercase } from "@githits/core-internal";
 import {
-  MAX_WAIT_TIMEOUT_MS,
+  MAX_READ_RETRY_WAIT_MS,
   MCP_READ_DEFAULT_SPAN,
   MCP_READ_MAX_SPAN,
 } from "../shared/code-navigation-defaults.js";
@@ -148,7 +148,7 @@ export async function readSourceFile(
     );
     return mcpMappedErrorResult(
       withIndexingRetryAction(mapped, "read", "mcp", {
-        maxWaitMs: MAX_WAIT_TIMEOUT_MS,
+        maxWaitMs: MAX_READ_RETRY_WAIT_MS,
       }),
       context,
       args.format,

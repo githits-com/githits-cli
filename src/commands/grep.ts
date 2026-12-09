@@ -9,7 +9,7 @@ import {
   InvalidGrepRequestError,
   InvalidPackageSpecError,
   isGrepSiteTarget,
-  MAX_GREP_LIST_WAIT_TIMEOUT_MS,
+  MAX_WAIT_TIMEOUT_MS,
   mapGrepError,
   normalizeGrepContextValue,
   projectGrepResult,
@@ -233,7 +233,7 @@ export function registerGrepCommand(
     )
     .option(
       "--wait <ms>",
-      `Wait for target preparation (0-${MAX_GREP_LIST_WAIT_TIMEOUT_MS} ms, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
+      `Wait for target preparation (0-${MAX_WAIT_TIMEOUT_MS} ms, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
     )
     .option("--json", "Emit the detailed JSON page")
     .action(

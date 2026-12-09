@@ -120,10 +120,10 @@
             "maximum": 9007199254740991
           },
           "wait_timeout_ms": {
-            "description": "Time to wait for results in ms. Default 30000, max 120000.",
+            "description": "Time to wait for results in ms. Default 30000, max 210000.",
             "type": "integer",
             "minimum": 0,
-            "maximum": 120000
+            "maximum": 210000
           },
           "format": {
             "default": "text",
@@ -159,10 +159,10 @@
             "description": "searchRef from the prior search response, unchanged."
           },
           "wait_timeout_ms": {
-            "description": "Time to wait for results in ms. Default 30000, max 120000.",
+            "description": "Time to wait for results in ms. Default 30000, max 210000.",
             "type": "integer",
             "minimum": 0,
-            "maximum": 120000
+            "maximum": 210000
           },
           "format": {
             "default": "text",
@@ -307,7 +307,7 @@
             "type": "number"
           },
           "wait_timeout_ms": {
-            "description": "Indexing wait in ms (0-60000, default 30000); the backend applies it when relevant.",
+            "description": "Indexing wait in ms (0-210000, default 30000); the backend applies it when relevant.",
             "type": "number"
           },
           "format": {

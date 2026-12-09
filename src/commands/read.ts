@@ -12,6 +12,7 @@ import {
   InvalidPackageSpecError,
   isSiteReadTarget,
   MAX_READ_LINE,
+  MAX_READ_RETRY_WAIT_MS,
   MAX_WAIT_TIMEOUT_MS,
   mapCodeNavigationError,
   mapPackageIntelligenceError,
@@ -246,7 +247,7 @@ export async function readAction(
               withCliReadFileRecovery(mapped, requestedFilePath),
               "read",
               "cli",
-              { maxWaitMs: MAX_WAIT_TIMEOUT_MS },
+              { maxWaitMs: MAX_READ_RETRY_WAIT_MS },
             ),
         );
       }
@@ -257,7 +258,7 @@ export async function readAction(
           : mapCodeNavigationError(error),
         "read",
         "cli",
-        { maxWaitMs: MAX_WAIT_TIMEOUT_MS },
+        { maxWaitMs: MAX_READ_RETRY_WAIT_MS },
       );
       recordCliErrorClassification(
         docsError.code !== "UNKNOWN" ? "pkg-intel" : "code-nav",
@@ -315,7 +316,7 @@ Use \`--lines N\` for one line or \`N-M\` for a range. Cover the needed declarat
     .option("--end <n>", "Ending line (alternative to --lines)")
     .option(
       "--wait <ms>",
-      `Indexing wait (0-${MAX_WAIT_TIMEOUT_MS}, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
+      `Indexing wait in ms (0-${MAX_WAIT_TIMEOUT_MS}, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
     )
     .option("-v, --verbose", "Show metadata and line numbers")
     .option("--json", "Emit the JSON envelope")

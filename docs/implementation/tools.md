@@ -808,10 +808,12 @@ legacy code navigation apply it at the CLI/MCP and concrete service boundaries.
 Explicit zero remains zero; unified grep continuation never waits. Every CLI
 `--wait` value and MCP `wait_timeout_ms` value uses milliseconds. Indexing HTTP
 budgets share `max(120000, waitTimeoutMs + 30000)`; these are per-request client
-budgets, separate from backend readiness and production proxy limits. Unified
-list and grep accept up to 210000 ms, matching the public API limit. The full
-wait duration remains unverified through the production edge. Generated
-recommendations retain their 120000 ms cap.
+budgets. The TypeScript CLI and MCP accept explicit waits up to 210000 ms for
+read, search, search status, list, and grep. Legacy CLI code read, files, and
+grep use the same ceiling. Each path gets a 240000 ms HTTP deadline at the
+maximum wait, with 30000 ms for transport and response handling. Generated retry
+actions remain capped at 60000 ms for read and legacy navigation and 120000 ms
+for discovery, grep, and list.
 GraphQL and REST example body reads run within the original HTTP deadline,
 so expiry maps to `TIMEOUT` rather than malformed JSON or `UNKNOWN`. Research,
 example generation, auth, settings, and local probes keep their independent
@@ -838,9 +840,8 @@ controls for them.
 values as seconds. They now use milliseconds like the other commands: replace
 `--wait 30` or `--wait 30s` with `--wait 30000` for a 30-second wait. The old `s`
 suffix is rejected by integer validation. At release preparation, update
-`skills/githits-code/SKILL.md` and `references/code-and-docs.md` for this unit
-migration and unified grep's new default; those behavior-dependent public skills
-remain on released guidance until the release lifecycle permits updating them.
+`skills/githits-code/SKILL.md` and `references/code-and-docs.md` for the
+millisecond units, the 210000 ms limit, and unified grep's default.
 
 **Uniform indexing estimates and continuation**: See [the shared contract](indexing-estimates.md) for all waiting consumers, null-singular read handoffs and the production schema prerequisite. Human annotated output also displays total duration and active elapsed evidence.
 
@@ -863,7 +864,7 @@ For an active reference, shared JSON/text continuation chooses the largest numer
 `upperSeconds`, adds 10 seconds, and rounds upward to a ten-second boundary. It
 never sums jobs or target labels. If any entry has no range, the unchanged
 30-second default is an additional floor; if no ranges exist, the default stays
-30 seconds. The final suggestion is capped at the supported 120-second maximum.
+30 seconds. The final suggestion is capped at 120 seconds.
 Thus upper 40 suggests 50 seconds, upper 44 suggests 60, upper 80 suggests 90, and unsupported-only work
 suggests 30. CLI and MCP render milliseconds. Request defaults stay
 unchanged, and the client does not automatically poll.
@@ -879,27 +880,20 @@ The core service owns shared GraphQL selection/validation; the MCP shared
 serving node before releasing/adopting this client query. Dev deployment and live
 checks do not prove production support. An older schema rejects the selection;
 there is no compatibility fallback. Backend #2458 must also be deployed for
-extended waits. Discovery search/status accept CLI `--wait 0..120000` milliseconds or
-MCP `wait_timeout_ms: 0..120000`; other navigation limits and 30-second defaults
-are unchanged. Discovery HTTP budgets are `max(120000, waitTimeoutMs + 30000)` ms,
-giving a 150-second client deadline at the maximum readiness wait. Caller
-cancellation propagates from MCP through both discovery query paths, including
-existing target-resolution query fallback.
+extended waits. Caller cancellation propagates from MCP through both discovery
+query paths, including the target-resolution query fallback.
 
-The service AbortSignal bounds the request and preserves caller cancellation during
-both headers and response-body reads. Standard socket timeouts are unchanged.
-Cloudflare's standard [origin proxy read timeout](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)
-is 125 seconds; only Enterprise zones can increase it. The client cap is therefore
-120 seconds despite the backend's 300-second capability. A full 120-second
-readiness wait leaves at most five seconds for other origin work, so cold target
-resolution and response overhead can still exceed the edge budget. The 150-second
-client deadline does not extend Cloudflare's limit; verify production route timing
-before adoption.
+Both default OSS GraphQL hosts route directly to the producer on a DNS-only
+path. The producer allows up to 300000 ms for read, discovery, and the legacy
+navigation operations. The GraphQL client uses its own abort signal for
+headers and response-body reads and preserves caller cancellation.
 
-Hosted MCP adoption requires publishing `@githits/mcp`, updating the hosted server's
-dependency, and deploying it. External MCP callers must allow the requested wait
-plus response headroom; the SDK's default 60-second caller timeout is insufficient
-for the longest calls. Dev direct-Fly checks do not establish production routing.
+The stdio MCP server applies no additional tool deadline. External MCP callers
+need a request timeout covering the 210-second wait plus response headroom.
+The MCP SDK defaults outgoing requests to 60 seconds. The hosted MCP transport
+has a 240-second Front Door response boundary and a 255-second server socket
+idle timeout, with SSE keepalives while calls run. Hosted adoption requires
+publishing `@githits/mcp`, updating the hosted server dependency, and deploying it.
 
 **Exact-path authority errors**: compact `read` distinguishes a missing path (`FILE_NOT_FOUND`) from a path deliberately omitted from the index (`FILE_PATH_EXCLUDED`) and an index whose source-file inventory cannot authoritatively answer the path query (`SOURCE_FILE_INVENTORY_UNKNOWN`). These preserve `filePath`, optional `exclusionReason`, retryability, and target-resolution metadata, and add surface-native `details.action` guidance for inspecting indexed paths. MCP recovery uses `list` with a directory path selector; compact CLI recovery uses `githits list <target> <directory>/`. Legacy `githits code grep` keeps its repository-file path behavior. Unified `grep` carries backend file issues in each scope status and uses its own error map for request/service failures. `read` still supports generic `NOT_FOUND` from older/backend paths, and its structured recovery is likewise rendered without classifying unrelated target misses as file errors.
 

@@ -924,7 +924,7 @@ describe("searchAction", () => {
     errorSpy.mockRestore();
   });
 
-  it("uses the shared search default limit and preserves explicit limits", async () => {
+  it("uses the shared search defaults and forwards explicit limit and wait", async () => {
     const search = mock((_: UnifiedSearchParams) =>
       Promise.resolve(defaultUnifiedSearchOutcome),
     );
@@ -934,15 +934,21 @@ describe("searchAction", () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
 
     await searchAction("router middleware", { in: ["npm:express"] }, deps);
-    expect(search.mock.calls[0]?.[0]?.limit).toBe(10);
+    expect(search.mock.calls[0]?.[0]).toMatchObject({
+      limit: 10,
+      waitTimeoutMs: 30_000,
+    });
 
     search.mockClear();
     await searchAction(
       "router middleware",
-      { in: ["npm:express"], limit: "25" },
+      { in: ["npm:express"], limit: "25", wait: "210000" },
       deps,
     );
-    expect(search.mock.calls[0]?.[0]?.limit).toBe(25);
+    expect(search.mock.calls[0]?.[0]).toMatchObject({
+      limit: 25,
+      waitTimeoutMs: 210_000,
+    });
 
     consoleSpy.mockRestore();
   });
@@ -954,7 +960,8 @@ describe("searchAction", () => {
     [{ wait: "1szzz" }, "--wait"],
     [{ wait: "30s" }, "--wait"],
     [{ wait: "30S" }, "--wait"],
-  ] as const)("rejects partial numeric option %p", async (partial, flag) => {
+    [{ wait: "210001" }, "--wait"],
+  ] as const)("rejects invalid numeric option %p", async (partial, flag) => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
     const exitSpy = spyOn(process, "exit").mockImplementation(() => {
       throw new Error("process.exit");
@@ -2268,7 +2275,7 @@ describe("searchStatusAction", () => {
     searchStatus.mockClear();
     await searchStatusAction("search-ref-wait", { wait: "45" }, deps);
     expect(searchStatus.mock.calls[0]).toEqual(["search-ref-wait", 45]);
-    for (const wait of ["0", "30000", "120000"]) {
+    for (const wait of ["0", "30000", "210000"]) {
       searchStatus.mockClear();
       await searchStatusAction("search-ref-wait", { wait }, deps);
       expect(searchStatus.mock.calls[0]).toEqual([
@@ -2288,10 +2295,10 @@ describe("searchStatusAction", () => {
 
     try {
       await expect(
-        searchStatusAction("search-ref-wait", { wait: "120001" }, createDeps()),
+        searchStatusAction("search-ref-wait", { wait: "210001" }, createDeps()),
       ).rejects.toThrow("process.exit");
       expect(String(errorSpy.mock.calls[0]?.[0])).toContain(
-        "--wait expects an integer between 0 and 120000. Got '120001'.",
+        "--wait expects an integer between 0 and 210000. Got '210001'.",
       );
     } finally {
       errorSpy.mockRestore();

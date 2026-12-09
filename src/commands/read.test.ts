@@ -946,14 +946,14 @@ describe("top-level read", () => {
     }
   });
 
-  it("reads code with no MCP cap, preserving explicit zero wait", async () => {
+  it.each([0, 210_000])("forwards the read wait boundary %d", async (wait) => {
     const services = deps();
     const log = spyOn(console, "log").mockImplementation(() => {});
     try {
       await readAction(
         "npm:example",
         "src/index.ts",
-        { json: true, wait: "0" },
+        { json: true, wait: String(wait) },
         services,
       );
       expect(services.readService.read).toHaveBeenCalledWith({
@@ -961,7 +961,7 @@ describe("top-level read", () => {
         path: "src/index.ts",
         startLine: undefined,
         endLine: undefined,
-        waitTimeoutMs: 0,
+        waitTimeoutMs: wait,
       });
       expect(services.readService.read).toHaveBeenCalledTimes(1);
       expect(services.codeNavigationService!.readFile).not.toHaveBeenCalled();
@@ -1086,7 +1086,7 @@ describe("top-level read", () => {
   it.each([
     { gitRef: "main" },
     { wait: "-1" },
-    { wait: "60001" },
+    { wait: "210001" },
     { lines: "" },
     { lines: "2147483648" },
     { start: "2147483648" },
