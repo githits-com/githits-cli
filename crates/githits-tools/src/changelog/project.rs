@@ -50,7 +50,6 @@ impl ChangelogOutcome {
         if filter.as_object().is_some_and(|fields| !fields.is_empty()) {
             result["filter"] = filter;
         }
-        let mut analysis = Vec::new();
         if let Some(statements) = &self.statements {
             result["statements"] = json!({
                 "count": statements.items.len(),
@@ -59,8 +58,23 @@ impl ChangelogOutcome {
                 "items": statements.items.iter().map(project_statement).collect::<Vec<_>>(),
                 "coverage": statements.coverage,
             });
-            for coverage in &statements.coverage {
-                if coverage.status == "not_assessed" || coverage.statements_not_assessed > 0 {
+        }
+        let analysis = self.notices();
+        if !analysis.is_empty() {
+            result["analysis"] = json!(analysis);
+        }
+        result
+    }
+
+    pub(super) fn notices(&self) -> Vec<Notice<'_>> {
+        if let Some(statements) = &self.statements {
+            statements
+                .coverage
+                .iter()
+                .filter(|coverage| {
+                    coverage.status == "not_assessed" || coverage.statements_not_assessed > 0
+                })
+                .map(|coverage| {
                     let target = format!(
                         "{}:{}@{}",
                         self.query.target.registry, self.query.target.name, coverage.version
@@ -73,32 +87,58 @@ impl ChangelogOutcome {
                     } else {
                         crate::format::shell_quote(&target)
                     };
-                    analysis.push(json!({
-                        "version": coverage.version,
-                        "kind": "classification_incomplete",
-                        "message": INCOMPLETE_CHANGELOG_ANALYSIS,
-                        "retry": {
-                            "cli": format!("githits pkg changelog {operand}"),
-                            "mcp": {"tool": "pkg_changelog", "arguments": {"target": target}},
-                        },
-                    }));
-                }
-            }
-        } else if mode == "exact"
+                    Notice {
+                        version: &coverage.version,
+                        kind: "classification_incomplete",
+                        message: INCOMPLETE_CHANGELOG_ANALYSIS,
+                        retry: Some(Retry {
+                            cli: format!("githits pkg changelog {operand}"),
+                            mcp: McpRetry {
+                                tool: "pkg_changelog",
+                                arguments: json!({"target": target}),
+                            },
+                        }),
+                    }
+                })
+                .collect()
+        } else if self.query.mode() == ChangelogMode::Exact
             && self.query.view == ChangelogView::Statements
             && self.has_changelog != Some(false)
         {
-            analysis.push(json!({
-                "version": self.entries[0].version,
-                "kind": "exact_statements_unavailable",
-                "message": EXACT_STATEMENTS_UNAVAILABLE,
-            }));
+            vec![Notice {
+                version: self.entries[0]
+                    .version
+                    .as_deref()
+                    .expect("exact resolved version"),
+                kind: "exact_statements_unavailable",
+                message: EXACT_STATEMENTS_UNAVAILABLE,
+                retry: None,
+            }]
+        } else {
+            Vec::new()
         }
-        if !analysis.is_empty() {
-            result["analysis"] = json!(analysis);
-        }
-        result
     }
+}
+
+#[derive(Serialize)]
+pub(super) struct Notice<'a> {
+    pub(super) version: &'a str,
+    kind: &'static str,
+    pub(super) message: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) retry: Option<Retry>,
+}
+
+#[derive(Serialize)]
+pub(super) struct Retry {
+    pub(super) cli: String,
+    pub(super) mcp: McpRetry,
+}
+
+#[derive(Serialize)]
+pub(super) struct McpRetry {
+    pub(super) tool: &'static str,
+    pub(super) arguments: Value,
 }
 
 fn project_entry(

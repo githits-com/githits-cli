@@ -2,7 +2,7 @@ use githits_api::{
     ApiError, ChangelogApi, ChangelogGroup, ChangelogRequest, ChangelogTier, ChangelogTimeline,
     DataGroup, PackageApi, PackageInfo, PackageRequest,
 };
-use githits_tools::{ChangelogInput, Format};
+use githits_tools::{ChangelogInput, ChangelogSyntax, ChangelogTextOptions, Format};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -124,6 +124,61 @@ fn timeline(items: Vec<Value>, total: u32, remaining: u32, next: Option<u32>) ->
             "coverage":[{"version":"2.0.0","status":"classified","statements_total":total}],
         },
     })
+}
+
+#[tokio::test]
+async fn renders_statement_context_and_host_specific_recovery() {
+    let mut classified = statement(0);
+    classified["heading"] = json!("Breaking changes");
+    classified["source"] = json!("CHANGELOG_FILE");
+    classified["url"] = json!(NOTES);
+    classified["classification"]["tier"] = json!("must_act");
+    classified["classification"]["kind"] = json!("CHANGES_BEHAVIOR_OR_DEFAULT");
+    classified["classification"]["ambiguous"] = json!(true);
+    classified["text"] = json!(
+        "- Change the default.\n  - Keep the existing override.\n\n    ```text\n    cfg = old\n    ```"
+    );
+    classified["text_truncated"] = json!(true);
+    classified["context"] = json!({
+        "heading":"Configuration",
+        "text":"Check the current setting first.",
+        "text_truncated":true,
+    });
+    let mut unclassified = statement(1);
+    unclassified["classification"] = Value::Null;
+    let api = Fixture::new([Ok(timeline(vec![classified, unclassified], 2, 0, None))]);
+    let report = input("npm:@fixture/example", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    for (syntax, hint, recovery) in [
+        (
+            ChangelogSyntax::Cli,
+            "use --json for full text",
+            "githits pkg changelog npm:@fixture/example@2.0.0",
+        ),
+        (
+            ChangelogSyntax::Mcp,
+            "pass format=\"json\" for full text",
+            r#"pkg_changelog {"target":"npm:@fixture/example@2.0.0"}"#,
+        ),
+    ] {
+        let text = report.text(ChangelogTextOptions {
+            syntax,
+            width: 120,
+            color: false,
+        });
+        assert!(text.contains(&format!("  Changelog: {NOTES}\n")));
+        assert!(text.contains("Context for next statement - Configuration\n"));
+        assert!(text.contains("    * [!behavior] (uncertain) Change the default.\n"));
+        assert!(text.contains(" - Keep the existing override.\n"));
+        assert!(text.contains("          ```text\n          cfg = old\n          ```\n"));
+        assert!(text.contains(&format!("Context truncated; {hint}.")));
+        assert!(text.contains(&format!("Statement truncated; {hint}.")));
+        assert!(text.contains(&format!("Please retry later with {recovery}")));
+    }
 }
 
 #[tokio::test]

@@ -23,8 +23,8 @@ inspect the whole stable catalogue by name through `tool_definition()`.
 `definitions()` returns the descriptors for the implemented tools. Hosts that
 also expose `quick_start` can return `quick_start_guide()` and append
 `mcp_session_prerequisite()` to their operational tool descriptions. The Rust
-suite checks that advertised schemas match native input support before a new
-TypeScript input can drift into the Rust contract.
+suite checks the advertised `grep`, `pkg_info`, and `pkg_changelog` schemas
+against native input support.
 The Rust catalog uses the native public API limits for read, search, and search
 status wait descriptors. The generated JSON records the TypeScript GraphQL
 limits.
@@ -123,6 +123,12 @@ Both offer a typed retry when the API supplies published version alternatives.
 The native report currently covers direct evidence and bundled groups. Full
 advisory source details and transitive assessments are unavailable through the
 native adapters. Native vulnerability reports reject Pub and vcpkg targets.
+
+Use the `pkg_changelog` definition and deserialize tool arguments as
+`ChangelogInput`. Call `prepare()` and run the resulting query with the host's
+`ChangelogApi` and `PackageApi`. The native CLI and MCP share
+`ChangelogOutcome::text()` and `ChangelogOutcome::json()`. The text options
+carry the caller's width, color setting, and retry syntax.
 
 The `ChangelogApi` boundary reads publisher notes and parsed statements through
 `GET /v1/changelog`. The shared tool requests only the active view and collects
@@ -247,7 +253,7 @@ follow-up locator.
 The release build produces `target/release/githits`. Use `pkg info` for text,
 `pkg info --json` for structured package output, `pkg deps` for a release's
 dependency inventory, `pkg vulns` for direct and bundled advisory evidence,
-`grep` for mixed-source
+`pkg changelog` for release history and publisher notes, `grep` for mixed-source
 matching, `list` for inventory, `read` to follow an indexed file or page locator,
 and `search` to discover code, symbols, and documentation across repeated
 `--in` targets. `search-status` observes an active search using its returned
@@ -257,8 +263,9 @@ patch view emits the primary diff on stdout and diagnostics on stderr. It
 suppresses unsafe patch output while `--json` retains the returned evidence.
 The MCP `code_diff` tool defaults to name-status inventory and bounds patch
 previews in text. Both surfaces preserve the failed side in recovery actions.
-`mcp start` serves `quick_start`, `pkg_info`, `pkg_deps`, `pkg_vulns`, `grep`,
-`read`, `list`, `search`, `search_status` and `code_diff` over stdio. Native search uses the shared wait bounds and
+`mcp start` serves `quick_start`, `pkg_info`, `pkg_deps`, `pkg_vulns`,
+`pkg_changelog`, `grep`, `read`, `list`, `search`, `search_status` and
+`code_diff` over stdio. Native search uses the shared wait bounds and
 the public API's signed 32-bit offset maximum.
 Use a positional package spec or up to 30 repeated `--package` flags in
 the CLI, and `target` or `targets` in MCP. The native host sends at most four
@@ -314,6 +321,7 @@ bun run smoke:mcp -- --case read --cli-bin target/release/githits
 bun run smoke:cli -- --case list --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 bun run smoke:cli -- --case search --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 bun run smoke:cli -- --case pkg_vulns --cli-bin target/release/githits --compare-cli-entry dist/cli.js
+bun run smoke:cli -- --case pkg_changelog --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 ```
 
 The subset checks unauthenticated handling using an isolated config and uses

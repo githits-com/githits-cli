@@ -1,4 +1,5 @@
 mod auth;
+mod changelog;
 mod code_diff;
 mod dependencies;
 mod grep;
@@ -63,6 +64,7 @@ enum PackageCommand {
     Deps(dependencies::DependencyArgs),
     /// List known vulnerabilities for a package release.
     Vulns(vulnerabilities::VulnerabilityArgs),
+    Changelog(changelog::ChangelogArgs),
     /// Show a package overview.
     Info {
         /// Package spec, e.g. npm:express or npm:express@4.21.2.
@@ -112,6 +114,9 @@ async fn main() -> ExitCode {
         } => args.run().await,
         Command::Pkg {
             command: PackageCommand::Vulns(args),
+        } => args.run().await,
+        Command::Pkg {
+            command: PackageCommand::Changelog(args),
         } => args.run().await,
         Command::Pkg {
             command:

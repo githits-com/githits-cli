@@ -1,7 +1,9 @@
 mod project;
 mod statements;
+mod text;
 
 pub use statements::{ChangelogStatements, ChangelogVersionCoverage};
+pub use text::{ChangelogSyntax, ChangelogTextOptions};
 
 use crate::{ApiError, Format, PackageApi, PackageRequest, Target, ToolError};
 use githits_api::{
@@ -16,7 +18,9 @@ const EXACT_STATEMENTS_UNAVAILABLE: &str =
 #[derive(Debug, Deserialize)]
 pub struct ChangelogInput {
     pub target: String,
+    #[serde(skip_deserializing)]
     pub from_version: Option<String>,
+    #[serde(skip_deserializing)]
     pub to_version: Option<String>,
     pub limit: Option<f64>,
     pub omit_bodies: Option<bool>,

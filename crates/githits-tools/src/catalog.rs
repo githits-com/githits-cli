@@ -60,7 +60,7 @@ pub fn tool_definition(name: &str) -> Option<ToolDefinition> {
 }
 
 /// Callable tools implemented by this library.
-pub fn definitions() -> [ToolDefinition; 9] {
+pub fn definitions() -> [ToolDefinition; 10] {
     [
         tool_definition("pkg_info").expect("package info descriptor"),
         grep_definition(),
@@ -71,6 +71,7 @@ pub fn definitions() -> [ToolDefinition; 9] {
         tool_definition("pkg_deps").expect("package dependency descriptor"),
         tool_definition("code_diff").expect("code diff descriptor"),
         tool_definition("pkg_vulns").expect("package vulnerability descriptor"),
+        tool_definition("pkg_changelog").expect("package changelog descriptor"),
     ]
 }
 
@@ -199,6 +200,51 @@ mod tests {
                 }
             }),
         );
+    }
+
+    #[test]
+    fn package_changelog_schema_matches_native_input() {
+        assert_input_contract(
+            "pkg_changelog",
+            json!({
+                "type": "object",
+                "required": ["target"],
+                "properties": {
+                    "target": {"type": "string"},
+                    "limit": {"type": "number"},
+                    "changes": {"type": "string"},
+                    "omit_bodies": {"type": "boolean"},
+                    "verbatim": {"type": "boolean"},
+                    "verbose": {"type": "boolean"},
+                    "body_lines": {"type": "number"},
+                    "format": {"type": "string", "enum": ["text", "json"], "default": "text"}
+                }
+            }),
+        );
+
+        let input: crate::ChangelogInput = serde_json::from_value(json!({
+            "target": "npm:express@4.21.2",
+            "from_version": "4.20.0",
+            "to_version": "5.2.1",
+            "limit": 4,
+            "changes": "all",
+            "omit_bodies": false,
+            "verbatim": false,
+            "verbose": false,
+            "body_lines": 12,
+            "format": "json"
+        }))
+        .unwrap();
+        assert_eq!(input.target, "npm:express@4.21.2");
+        assert_eq!(input.limit, Some(4.0));
+        assert_eq!(input.changes.as_deref(), Some("all"));
+        assert_eq!(input.omit_bodies, Some(false));
+        assert_eq!(input.verbatim, Some(false));
+        assert_eq!(input.verbose, Some(false));
+        assert_eq!(input.body_lines, Some(12.0));
+        assert_eq!(input.format, crate::Format::Json);
+        assert_eq!(input.from_version, None);
+        assert_eq!(input.to_version, None);
     }
 
     #[test]
