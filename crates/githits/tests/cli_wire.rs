@@ -303,20 +303,28 @@ fn package_server(
 }
 
 #[test]
-fn code_diff_and_read_cli_report_terms_acceptance_in_text_and_json() {
+fn cli_reports_terms_acceptance_in_text_and_json() {
     let message = "Terms acceptance required. Run `githits settings terms accept`, then retry.";
-    let cases: [(&[&str], &str); 2] = [
+    let cases: [(&[&str], &str); 4] = [
         (
             &["code", "diff", "npm:express", "4.18.1..4.18.2"],
             "POST /v1/code/diff?",
         ),
         (&["read", "npm:express", "README.md"], "GET /v1/read?"),
+        (
+            &["pkg", "info", "npm:express"],
+            "GET /v1/packages/npm/express?",
+        ),
+        (
+            &["pkg", "deps", "npm:express@4.21.2"],
+            "GET /v1/packages/npm/express/dependencies?",
+        ),
     ];
     for (args, request) in cases {
         for json in [false, true] {
             let (url, server) = package_server(
                 "403 Forbidden",
-                r#"{"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Terms acceptance required.","acceptance_url":"https://example.test/terms"}"#,
+                r#"{"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Terms acceptance required.","terms_url":"https://example.test/terms","acceptance_url":"https://example.test/accept"}"#,
             );
             let mut command = Command::new(CLI);
             command
@@ -336,9 +344,10 @@ fn code_diff_and_read_cli_report_terms_acceptance_in_text_and_json() {
                 assert_eq!(error["code"], "TERMS_ACCEPTANCE_REQUIRED");
                 assert_eq!(error["error"], message);
                 assert_eq!(error["details"]["action"], "githits settings terms accept");
+                assert_eq!(error["details"]["termsUrl"], "https://example.test/terms");
                 assert_eq!(
                     error["details"]["acceptanceUrl"],
-                    "https://example.test/terms"
+                    "https://example.test/accept"
                 );
             } else {
                 assert_eq!(
@@ -423,9 +432,19 @@ fn pkg_info_batch_bounds_parallel_requests_and_preserves_every_position() {
 
 #[test]
 fn pkg_info_batch_reports_auth_and_access_failures_for_the_whole_call() {
-    for (status, code) in [
-        ("401 Unauthorized", "AUTH_REQUIRED"),
-        ("403 Forbidden", "ACCESS_DENIED"),
+    for (status, body, code) in [
+        ("401 Unauthorized", "{}", "AUTH_REQUIRED"),
+        ("403 Forbidden", "{}", "ACCESS_DENIED"),
+        (
+            "403 Forbidden",
+            r#"{"code":"FORBIDDEN","detail":"Access is forbidden."}"#,
+            "ACCESS_DENIED",
+        ),
+        (
+            "403 Forbidden",
+            r#"{"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Terms acceptance required."}"#,
+            "TERMS_ACCEPTANCE_REQUIRED",
+        ),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -437,7 +456,7 @@ fn pkg_info_batch_reports_auth_and_access_failures_for_the_whole_call() {
                     respond(&mut client, "200 OK", EXPRESS);
                 } else {
                     assert!(request.starts_with("GET /v1/packages/npm/blocked-fixture?"));
-                    respond(&mut client, status, "{}");
+                    respond(&mut client, status, body);
                 }
             }
         });
@@ -462,6 +481,9 @@ fn pkg_info_batch_reports_auth_and_access_failures_for_the_whole_call() {
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["code"], code);
         assert!(error.get("results").is_none());
+        if code == "TERMS_ACCEPTANCE_REQUIRED" {
+            assert_eq!(error["details"]["action"], "githits settings terms accept");
+        }
         server.join().unwrap();
     }
 }

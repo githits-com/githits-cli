@@ -67,10 +67,11 @@ impl DependencyArgs {
                 }
             }
             Err(error) => {
-                let error = error.with_version_retry(|target| {
+                let mut error = error.with_version_retry(|target| {
                     let args: Vec<_> = env::args().skip(1).collect();
                     retry_command(&args, &self.spec, target)
                 });
+                crate::auth::add_terms_action(&mut error);
                 if json {
                     eprintln!("{}", error.json());
                 } else {

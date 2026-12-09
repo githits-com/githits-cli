@@ -172,6 +172,7 @@ impl ToolError {
                 )
             },
             ApiError::Forbidden => Self::new("ACCESS_DENIED", message, false),
+            ApiError::TermsAcceptanceRequired(problem) => source_terms(&problem, false),
             ApiError::PackageNotFound => Self::new(
                 "NOT_FOUND",
                 format!(
@@ -273,6 +274,7 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
             "server",
         ),
         ApiError::Forbidden => ToolError::new("ACCESS_DENIED", message, false),
+        ApiError::TermsAcceptanceRequired(problem) => source_terms(&problem, false),
         ApiError::Timeout => ToolError::new("TIMEOUT", message, true),
         ApiError::Network => ToolError::new("NETWORK", message, true),
         ApiError::MalformedResponse => ToolError::new("PROTOCOL_ERROR", malformed, false),

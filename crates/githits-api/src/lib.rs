@@ -62,6 +62,8 @@ pub enum ApiError {
     Unauthenticated,
     #[error("Access denied.")]
     Forbidden,
+    #[error("Terms acceptance required.")]
+    TermsAcceptanceRequired(Box<PublicProblem>),
     #[error("Package not found.")]
     PackageNotFound,
     #[error("Version not found.")]
@@ -94,6 +96,16 @@ pub enum ApiError {
 
 impl ApiError {
     fn from_response(status: StatusCode, bytes: &[u8], retry_after_seconds: Option<u64>) -> Self {
+        if status == StatusCode::FORBIDDEN {
+            return match serde_json::from_slice::<PublicProblem>(bytes) {
+                Ok(mut problem) if problem.code == "TERMS_ACCEPTANCE_REQUIRED" => {
+                    problem.status = status.as_u16();
+                    problem.retry_after_seconds = retry_after_seconds;
+                    Self::TermsAcceptanceRequired(Box::new(problem))
+                }
+                _ => Self::Forbidden,
+            };
+        }
         #[derive(Deserialize)]
         struct Problem {
             code: String,
@@ -115,7 +127,6 @@ impl ApiError {
                 Self::InvalidRequest { code, detail }
             }
             401 => Self::Unauthenticated,
-            403 => Self::Forbidden,
             404 => match problem {
                 Some(problem) => match problem.code.as_str() {
                     "PACKAGE_NOT_FOUND" => Self::PackageNotFound,

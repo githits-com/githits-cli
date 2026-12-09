@@ -144,7 +144,8 @@ async fn main() -> ExitCode {
                         ExitCode::FAILURE
                     }
                 }
-                Err(failure) => {
+                Err(mut failure) => {
+                    auth::add_terms_action(&mut failure);
                     if json {
                         eprintln!("{}", failure.json());
                     } else {
@@ -307,7 +308,12 @@ async fn execute(
             async move {
                 let result = target.run(api, input.format, input.verbose).await;
                 Ok(match result {
-                    Err(error) if matches!(error.code, "AUTH_REQUIRED" | "ACCESS_DENIED") => {
+                    Err(error)
+                        if matches!(
+                            error.code,
+                            "AUTH_REQUIRED" | "ACCESS_DENIED" | "TERMS_ACCEPTANCE_REQUIRED"
+                        ) =>
+                    {
                         return Err(error);
                     }
                     Err(error) => {
