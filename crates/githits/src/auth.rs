@@ -1,14 +1,21 @@
+mod commands;
 mod files;
 mod keychain;
 mod lock;
+mod oauth;
+mod session;
+mod storage;
 
 use crate::{Failure, auth_failure, configuration};
+pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, BearerToken, Url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
+use storage::LocalAuth;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
@@ -30,15 +37,10 @@ pub struct Environment {
 
 impl Environment {
     pub fn from_env() -> Result<Self, Failure> {
-        let (api, mcp) = match env::var("GITHITS_ENV").ok().as_deref() {
-            None | Some("prod") => ("https://api.githits.dev", "https://mcp.githits.com"),
-            Some("dev") => ("https://api-dev.githits.dev", "https://mcp-dev.githits.com"),
-            Some(value) if value.trim().is_empty() => {
-                ("https://api.githits.dev", "https://mcp.githits.com")
-            }
-            _ => {
-                return Err(configuration("Invalid GITHITS_ENV: use prod or dev."));
-            }
+        let api = if is_development()? {
+            "https://api-dev.githits.dev"
+        } else {
+            "https://api.githits.dev"
         };
         let api_url = env::var_os("GITHITS_PUBLIC_API_URL").unwrap_or_else(|| api.into());
         let api_url = api_url
@@ -48,27 +50,100 @@ impl Environment {
         ApiClient::validate_base_url(&api_url).map_err(|_| configuration(
                 "Invalid GITHITS_PUBLIC_API_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1].",
             ))?;
-        let mcp_namespace = env::var("GITHITS_MCP_URL").unwrap_or_else(|_| mcp.into());
+        let mcp_namespace = auth_scope();
         Ok(Self {
             api_url,
-            mcp_namespace: mcp_namespace.trim_end_matches('/').into(),
+            mcp_namespace,
         })
     }
 
-    pub async fn credential(&self) -> Result<BearerToken, Failure> {
+    pub async fn credential(&self) -> Result<Credential, Failure> {
         if let Some(token) = env_value("GITHITS_API_TOKEN") {
-            return resolve_credential(Some(&token), || Ok(None), OffsetDateTime::now_utc());
+            let bearer = BearerToken::new(&token)
+                .map_err(|_| oauth_failure("The supplied authentication credential is invalid."))?;
+            return Ok(Credential {
+                bearer,
+                store: None,
+            });
         }
-
         let namespace = self.mcp_namespace.clone();
-        let credential = tokio::task::spawn_blocking(move || {
-            // Keychain prompts and file-lock contention must not block stdio
-            // protocol work or the async HTTP runtime.
-            read_stored_token(&namespace)
+        let store =
+            session::blocking(move || LocalAuth::configured(namespace).map(Arc::new)).await?;
+        let tokens = session::resolve(store.clone()).await?;
+        let bearer = BearerToken::new(&tokens.access_token).map_err(|_| missing_credential())?;
+        Ok(Credential {
+            bearer,
+            store: Some(store),
         })
-        .await
-        .map_err(|_| Failure::new("UNKNOWN", "Could not read the GitHits credential.", false))??;
-        resolve_credential(None, || Ok(credential), OffsetDateTime::now_utc())
+    }
+}
+
+pub(crate) struct Credential {
+    bearer: BearerToken,
+    store: Option<Arc<LocalAuth>>,
+}
+
+impl Credential {
+    pub(crate) fn provide(
+        self,
+        api_url: Url,
+        diagnostics: impl Fn(githits_tools::RequestDiagnostics<'_>) + Send + Sync + 'static,
+    ) -> Result<ApiClient, Failure> {
+        let Self { bearer, store } = self;
+        let configuration_error = |_| configuration("Invalid GITHITS_PUBLIC_API_URL.");
+        let Some(store) = store else {
+            return ApiClient::new(api_url, move || Ok(bearer.clone()), diagnostics)
+                .map_err(configuration_error);
+        };
+        let bearer = Arc::new(std::sync::Mutex::new(bearer));
+        let current = bearer.clone();
+        let api = ApiClient::new(
+            api_url,
+            move || {
+                Ok(current
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone())
+            },
+            diagnostics,
+        )
+        .map_err(configuration_error)?;
+        Ok(api.with_authentication_refresh(move |rejected| {
+            let store = store.clone();
+            let bearer = bearer.clone();
+            async move {
+                let fresh = session::refresh(store, session::RefreshWhen::Rejected(rejected))
+                    .await
+                    .ok()??;
+                if fresh.is_expired(OffsetDateTime::now_utc()) {
+                    return None;
+                }
+                let fresh = BearerToken::new(&fresh.access_token).ok()?;
+                *bearer
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh.clone();
+                Some(fresh)
+            }
+        }))
+    }
+}
+
+fn auth_scope() -> String {
+    env::var("GITHITS_MCP_URL").unwrap_or_else(|_| {
+        if env::var("GITHITS_ENV").as_deref() == Ok("dev") {
+            "https://mcp-dev.githits.com".into()
+        } else {
+            "https://mcp.githits.com".into()
+        }
+    })
+}
+
+fn is_development() -> Result<bool, Failure> {
+    match env::var("GITHITS_ENV").ok().as_deref() {
+        Some("dev") => Ok(true),
+        None | Some("prod") => Ok(false),
+        Some(value) if value.trim().is_empty() => Ok(false),
+        _ => Err(configuration("Invalid GITHITS_ENV: use prod or dev.")),
     }
 }
 
@@ -79,37 +154,58 @@ fn env_value(key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StoredToken {
     access_token: String,
+    refresh_token: Option<String>,
     expires_at: Option<String>,
     created_at: Option<String>,
 }
 
-fn resolve_credential(
-    env_token: Option<&str>,
-    store: impl FnOnce() -> Result<Option<StoredToken>, Failure>,
-    now: OffsetDateTime,
-) -> Result<BearerToken, Failure> {
-    if let Some(token) = env_token {
-        return BearerToken::new(token).map_err(|_| {
-            auth_failure(
-                "AUTH_REQUIRED",
-                "The supplied authentication credential is invalid.",
-                "local",
-            )
-        });
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientRegistration {
+    client_id: String,
+    client_secret: String,
+    redirect_uri: String,
+    registered_at: String,
+}
+
+impl ClientRegistration {
+    fn is_complete(&self) -> bool {
+        [
+            &self.client_id,
+            &self.client_secret,
+            &self.redirect_uri,
+            &self.registered_at,
+        ]
+        .iter()
+        .all(|value| !value.is_empty())
     }
-    let token = store()?.ok_or_else(missing_credential)?;
-    if let Some(expires_at) = token.expires_at {
-        let expires_at =
-            OffsetDateTime::parse(&expires_at, &Rfc3339).map_err(|_| expired_credential())?;
-        if expires_at <= now {
-            return Err(expired_credential());
-        }
+}
+
+impl StoredToken {
+    fn expiry(&self) -> Option<OffsetDateTime> {
+        self.expires_at
+            .as_deref()
+            .and_then(|date| OffsetDateTime::parse(date, &Rfc3339).ok())
     }
-    BearerToken::new(&token.access_token).map_err(|_| missing_credential())
+
+    fn created(&self) -> Option<OffsetDateTime> {
+        self.created_at
+            .as_deref()
+            .and_then(|date| OffsetDateTime::parse(date, &Rfc3339).ok())
+    }
+
+    fn is_expired(&self, now: OffsetDateTime) -> bool {
+        self.expiry()
+            .map_or(self.expires_at.is_some(), |expires| expires <= now)
+    }
+}
+
+fn oauth_failure(message: &str) -> Failure {
+    auth_failure("AUTH_REQUIRED", message, "local")
 }
 
 fn missing_credential() -> Failure {
@@ -138,6 +234,7 @@ struct AuthConfig {
     storage: Option<String>,
 }
 
+#[derive(Clone, Copy)]
 enum StorageMode {
     Keychain,
     File,
@@ -169,55 +266,15 @@ fn config_dir() -> Option<PathBuf> {
     Some(root?.join("githits"))
 }
 
-fn read_stored_token(namespace: &str) -> Result<Option<StoredToken>, Failure> {
+fn storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
     let mode = env::var("GITHITS_AUTH_STORAGE").ok();
-    let mode = match mode.filter(|mode| !mode.trim().is_empty()) {
-        Some(mode) => StorageMode::parse(&mode, || "Invalid GITHITS_AUTH_STORAGE".into())?,
-        None => read_configured_storage_mode()?,
-    };
-    let home = env::home_dir()
-        .ok_or_else(|| configuration("Could not locate the GitHits auth directory."))?;
-    let state_dir = home.join(".githits");
-    match mode {
-        StorageMode::Keychain => {
-            locked_keychain_read(&state_dir, || keychain::load_tokens(namespace))
+    match mode.filter(|mode| !mode.trim().is_empty()) {
+        Some(mode) => {
+            let mode = StorageMode::parse(&mode, || "Invalid GITHITS_AUTH_STORAGE".into())?;
+            Ok((mode, default_config_path()?))
         }
-        StorageMode::File => {
-            let canonical = config_dir()
-                .ok_or_else(|| configuration("Could not locate the GitHits config directory."))?
-                .join("auth");
-            let legacy: Vec<_> = std::iter::once(state_dir.clone())
-                .chain(mac_legacy_config_dir().map(|dir| dir.join("auth")))
-                .collect();
-            files::load_tokens(namespace, &canonical, &legacy, &state_dir).map_err(|error| {
-                Failure::new(
-                    "UNKNOWN",
-                    format!("Could not read file auth: {error}"),
-                    false,
-                )
-            })
-        }
+        None => read_configured_storage_mode(),
     }
-}
-
-fn locked_keychain_read(
-    state_dir: &Path,
-    read: impl FnOnce() -> keyring_core::Result<Option<StoredToken>>,
-) -> Result<Option<StoredToken>, Failure> {
-    let _guard = lock::AuthLock::acquire_keychain_read(state_dir).map_err(|error| {
-        Failure::new(
-            "UNKNOWN",
-            format!("Could not acquire the auth storage lock: {error}"),
-            false,
-        )
-    })?;
-    read().map_err(|_| {
-        Failure::new(
-            "UNKNOWN",
-            "System keychain is unavailable. Unlock it, use GITHITS_API_TOKEN, or explicitly configure file storage.",
-            false,
-        )
-    })
 }
 
 fn timestamp() -> String {
@@ -239,7 +296,13 @@ fn mac_legacy_config_dir() -> Option<PathBuf> {
         .map(|home| home.join("Library/Application Support/githits"))
 }
 
-fn read_configured_storage_mode() -> Result<StorageMode, Failure> {
+fn default_config_path() -> Result<PathBuf, Failure> {
+    config_dir()
+        .map(|dir| dir.join("config.toml"))
+        .ok_or_else(|| configuration("Could not locate the GitHits config directory."))
+}
+
+fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
     for dir in config_dir().into_iter().chain(mac_legacy_config_dir()) {
         let path = dir.join("config.toml");
         match fs::read_to_string(&path) {
@@ -269,9 +332,10 @@ fn read_configured_storage_mode() -> Result<StorageMode, Failure> {
                     .auth
                     .and_then(|auth| auth.storage)
                     .unwrap_or_default();
-                return StorageMode::parse(&mode, || {
+                let mode = StorageMode::parse(&mode, || {
                     format!("Invalid GitHits config at {}", path.display())
-                });
+                })?;
+                return Ok((mode, path));
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
@@ -282,7 +346,7 @@ fn read_configured_storage_mode() -> Result<StorageMode, Failure> {
             }
         }
     }
-    Ok(StorageMode::Keychain)
+    Ok((StorageMode::Keychain, default_config_path()?))
 }
 
 #[cfg(test)]
@@ -290,22 +354,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn credential_lookup_prefers_the_environment_and_detects_expiry() {
+    fn stored_credential_detects_expiry_and_the_proactive_threshold() {
         let now = OffsetDateTime::UNIX_EPOCH;
-        let result = resolve_credential(Some("fixture"), || panic!("store must not be read"), now);
-        assert!(result.is_ok());
-        let result = resolve_credential(None, || Ok(None), now).unwrap_err();
-        assert_eq!(result.code, "AUTH_REQUIRED");
-        let token = |date: &str| StoredToken {
+        let tokens = StoredToken {
             access_token: "fixture".into(),
-            expires_at: Some(date.into()),
-            created_at: None,
+            refresh_token: Some("fake-refresh".into()),
+            expires_at: Some("1970-01-01T01:00:00Z".into()),
+            created_at: Some("1970-01-01T00:00:00Z".into()),
         };
-        let result = resolve_credential(None, || Ok(Some(token("1971-01-01T00:00:00Z"))), now);
-        assert!(result.is_ok());
-        let result =
-            resolve_credential(None, || Ok(Some(token("1970-01-01T00:00:00Z"))), now).unwrap_err();
-        assert_eq!(result.code, "REAUTH_REQUIRED");
-        assert!(crate::error_text(&result, 80).contains("npx githits@latest login"));
+        assert!(!session::proactive_due(
+            &tokens,
+            now + time::Duration::minutes(53)
+        ));
+        assert!(session::proactive_due(
+            &tokens,
+            now + time::Duration::minutes(54)
+        ));
+        assert!(tokens.is_expired(now + time::Duration::hours(1)));
+        assert!(crate::error_text(&expired_credential(), 80).contains("npx githits@latest login"));
     }
 }

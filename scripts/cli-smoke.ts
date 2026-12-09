@@ -8,6 +8,7 @@ import {
   isResolveDirectTargetUnwarned,
 } from "@githits/mcp/smoke-test";
 import exampleDisplayContract from "../packages/core-internal/src/services/fixtures/example-display-contract.json";
+import { runAuthLifecycleSmoke } from "./cli-smoke-auth.ts";
 import { readMcpContract, withMcpClient } from "./mcp-call.ts";
 import {
   createIsolatedSmokeEnvironment,
@@ -58,7 +59,8 @@ export interface CliSmokeOptions {
     | "read"
     | "list"
     | "search"
-    | "code_diff";
+    | "code_diff"
+    | "auth";
   compare?: CliLaunchTarget;
 }
 
@@ -411,7 +413,8 @@ export function parseCliSmokeArgs(
       const requested = parsed.remainingArgs[index + 1];
       if (
         caseName ||
-        (requested !== "pkg_info" &&
+        (requested !== "auth" &&
+          requested !== "pkg_info" &&
           requested !== "pkg_deps" &&
           requested !== "pkg_vulns" &&
           requested !== "pkg_changelog" &&
@@ -425,7 +428,7 @@ export function parseCliSmokeArgs(
           requested !== "search")
       ) {
         throw new Error(
-          "--case must specify pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, resolve_target, get_example, code_diff, grep, read, list, or search once",
+          "--case must specify auth, pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, resolve_target, get_example, code_diff, grep, read, list, or search once",
         );
       }
       caseName = requested;
@@ -455,7 +458,7 @@ export function parseCliSmokeArgs(
 
   if (compare && (!caseName || parsed.target.kind !== "native")) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, resolve_target, get_example, code_diff, grep, read, list, or search and --cli-bin",
+      "--compare-cli-entry requires --case auth, pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, resolve_target, get_example, code_diff, grep, read, list, or search and --cli-bin",
     );
   }
   return {
@@ -7569,6 +7572,14 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   process.stderr.write(
     `[smoke] CLI launch target: ${formatCliLaunchTarget(options.target)}\n`,
   );
+  if (options.caseName === "auth") {
+    assert(
+      options.target.kind === "native" && options.compare,
+      "Auth smoke requires a release binary and a built TypeScript comparison",
+    );
+    await runAuthLifecycleSmoke(options.target, options.compare);
+    return;
+  }
   if (options.compare) {
     await assertMcpContractComparison(options.target, options.compare);
   }

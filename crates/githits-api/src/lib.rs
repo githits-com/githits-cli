@@ -35,7 +35,7 @@ use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc2822};
 
 /// A bearer credential whose debug output is redacted by its header value.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BearerToken(header::HeaderValue);
 
 impl BearerToken {
@@ -187,6 +187,9 @@ fn retry_after(value: &header::HeaderValue) -> Option<u64> {
 const REQUEST_ALLOWANCE: Duration = Duration::from_secs(30);
 
 type CredentialProvider = dyn Fn() -> Result<BearerToken, ApiError> + Send + Sync;
+type RefreshFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<BearerToken>> + Send>>;
+type AuthenticationRefresh = dyn Fn(BearerToken) -> RefreshFuture + Send + Sync;
 type DiagnosticsSink = dyn Fn(RequestDiagnostics<'_>) + Send + Sync;
 
 pub struct ApiClient {
@@ -195,6 +198,7 @@ pub struct ApiClient {
     credentials: Box<CredentialProvider>,
     diagnostics: Box<DiagnosticsSink>,
     client_headers: header::HeaderMap,
+    refresh_authentication: Option<Box<AuthenticationRefresh>>,
 }
 
 impl ApiClient {
@@ -234,7 +238,19 @@ impl ApiClient {
             credentials: Box::new(credentials),
             diagnostics: Box::new(diagnostics),
             client_headers: header::HeaderMap::new(),
+            refresh_authentication: None,
         })
+    }
+
+    /// Re-authorize once when the public API explicitly rejects the GitHits credential.
+    /// Hosts retain ownership of credential refresh and storage.
+    pub fn with_authentication_refresh<F, Fut>(mut self, refresh: F) -> Self
+    where
+        F: Fn(BearerToken) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Option<BearerToken>> + Send + 'static,
+    {
+        self.refresh_authentication = Some(Box::new(move |rejected| Box::pin(refresh(rejected))));
+        self
     }
 
     /// Attach host-supplied identity without exposing it through diagnostics.
@@ -332,6 +348,29 @@ impl ApiClient {
         path: &str,
     ) -> Result<ApiResponse, ApiError> {
         let token = (self.credentials)()?;
+        let retry = self
+            .refresh_authentication
+            .as_ref()
+            .and_then(|refresh| request.try_clone().map(|request| (refresh, request)));
+        let response = self
+            .send_attempt(request, method, path, token.clone())
+            .await?;
+        if let Some((refresh, request)) = retry
+            && response.rejected_bearer()
+            && let Some(token) = refresh(token).await
+        {
+            return self.send_attempt(request, method, path, token).await;
+        }
+        Ok(response)
+    }
+
+    async fn send_attempt(
+        &self,
+        request: RequestBuilder,
+        method: &'static str,
+        path: &str,
+        token: BearerToken,
+    ) -> Result<ApiResponse, ApiError> {
         let start = Instant::now();
         let response = request
             .headers(self.client_headers.clone())
@@ -382,6 +421,12 @@ struct ApiResponse {
 }
 
 impl ApiResponse {
+    fn rejected_bearer(&self) -> bool {
+        self.status == StatusCode::UNAUTHORIZED
+            && serde_json::from_slice::<serde_json::Value>(&self.bytes)
+                .is_ok_and(|problem| problem["code"] == "AUTHENTICATION_REQUIRED")
+    }
+
     fn into_api_error(self) -> ApiError {
         ApiError::from_response(self.status, &self.bytes, self.retry_after_seconds)
     }
@@ -459,6 +504,35 @@ impl PackageApi for ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_public_bearer_rejection_can_trigger_refresh() {
+        for (status, body, rejected) in [
+            (
+                StatusCode::UNAUTHORIZED,
+                br#"{"code":"AUTHENTICATION_REQUIRED"}"#.as_slice(),
+                true,
+            ),
+            (
+                StatusCode::UNAUTHORIZED,
+                br#"{"code":"REAUTH_REQUIRED"}"#.as_slice(),
+                false,
+            ),
+            (StatusCode::UNAUTHORIZED, br#"{}"#.as_slice(), false),
+            (
+                StatusCode::FORBIDDEN,
+                br#"{"code":"AUTHENTICATION_REQUIRED"}"#.as_slice(),
+                false,
+            ),
+        ] {
+            let response = ApiResponse {
+                status,
+                retry_after_seconds: None,
+                bytes: body.to_vec(),
+            };
+            assert_eq!(response.rejected_bearer(), rejected);
+        }
+    }
 
     #[tokio::test]
     async fn request_deadline_stays_active_after_receiving_headers() {

@@ -11,8 +11,11 @@ clap = { version = "4.6", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 githits-tools.workspace = true
 hex = "0.4"
+icu_datetime = "2.4"
+icu_locale = "2.4"
+jiff = "1"
 keyring-core = "1"
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "form"] }
 rmcp = { version = "3.12.1", default-features = false, features = ["server", "transport-io"] }
 semver = "1"
 serde.workspace = true
@@ -29,7 +32,6 @@ uuid = { version = "1", features = ["v4"] }
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target.'cfg(unix)'.dependencies]
-jiff = "1"
 nix = { version = "0.31", features = ["signal"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -37,6 +39,7 @@ dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] 
 linux-keyutils-keyring-store = "1"
 
 [target.'cfg(windows)'.dependencies]
+sys-locale = "0.3"
 windows-native-keyring-store = { version = "1", default-features = false }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 

@@ -1,6 +1,6 @@
 use super::StoredToken;
-use super::lock::{AuthLock, secure_dir};
-use serde::Deserialize;
+use super::lock::secure_dir;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::io::{self, Write};
@@ -9,28 +9,27 @@ use std::sync::Once;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-const TOKENS: Records = Records {
+pub(super) const TOKENS: Records = Records {
     file: "auth.json",
     field: "tokens",
 };
-const SESSIONS: Records = Records {
+pub(super) const CLIENTS: Records = Records {
+    file: "client.json",
+    field: "clients",
+};
+pub(super) const SESSIONS: Records = Records {
     file: "metadata.json",
     field: "sessions",
 };
+pub(super) const DIAGNOSTICS: Records = Records {
+    file: "diagnostics.json",
+    field: "events",
+};
 
-pub(super) fn load_tokens(
-    namespace: &str,
-    canonical: &Path,
-    legacy: &[PathBuf],
-    state_dir: &Path,
-) -> io::Result<Option<StoredToken>> {
-    let _guard = AuthLock::acquire(state_dir)?;
-    let tokens = migrate_tokens(namespace, canonical, legacy)?;
-    if let Some(tokens) = &tokens
-        && let Some(created_at) = &tokens.created_at
-    {
+pub(super) fn save_metadata(dir: &Path, namespace: &str, tokens: &StoredToken) {
+    if let Some(created_at) = &tokens.created_at {
         let _ = SESSIONS.update(
-            canonical,
+            dir,
             namespace,
             Some(json!({
                 "createdAt": created_at,
@@ -39,56 +38,6 @@ pub(super) fn load_tokens(
             })),
         );
     }
-    Ok(tokens)
-}
-
-fn migrate_tokens(
-    namespace: &str,
-    canonical: &Path,
-    legacy: &[PathBuf],
-) -> io::Result<Option<StoredToken>> {
-    let candidates: Vec<_> = std::iter::once(canonical)
-        .chain(legacy.iter().map(PathBuf::as_path))
-        .filter_map(|path| {
-            let entry = TOKENS.read(path)?.get(namespace)?.clone();
-            let tokens = StoredToken::deserialize(&entry).ok()?;
-            Some((path, entry, tokens))
-        })
-        .collect();
-    let (index, ambiguous) = choose_candidate(candidates.iter().map(|(path, _, token)| {
-        (
-            *path == canonical,
-            token
-                .created_at
-                .as_deref()
-                .and_then(|date| OffsetDateTime::parse(date, &Rfc3339).ok()),
-        )
-    }));
-    let Some(index) = index else {
-        if ambiguous {
-            static AMBIGUOUS_WARNING: Once = Once::new();
-            AMBIGUOUS_WARNING.call_once(|| {
-                eprintln!(
-                    "Warning: multiple legacy plaintext auth entries exist with ambiguous timestamps; no canonical config-path entry was found, so the legacy entries were left intact."
-                );
-            });
-        }
-        return Ok(None);
-    };
-    let (source, entry, tokens) = candidates
-        .into_iter()
-        .nth(index)
-        .expect("candidate index was selected from this list");
-    if ambiguous || source != canonical {
-        TOKENS.update(canonical, namespace, Some(entry))?;
-        for path in legacy
-            .iter()
-            .filter(|path| path.as_path() != canonical && (ambiguous || path.as_path() == source))
-        {
-            let _ = TOKENS.update(path, namespace, None);
-        }
-    }
-    Ok(Some(tokens))
 }
 
 fn choose_candidate(
@@ -115,7 +64,7 @@ fn choose_candidate(
     )
 }
 
-struct Records {
+pub(super) struct Records {
     file: &'static str,
     field: &'static str,
 }
@@ -136,7 +85,61 @@ impl Records {
         }
     }
 
-    fn update(&self, dir: &Path, namespace: &str, record: Option<Value>) -> io::Result<()> {
+    pub(super) fn migrate<T: DeserializeOwned>(
+        &self,
+        namespace: &str,
+        canonical: &Path,
+        legacy: &[PathBuf],
+        timestamp_field: &str,
+    ) -> io::Result<Option<T>> {
+        let candidates: Vec<_> = std::iter::once(canonical)
+            .chain(legacy.iter().map(PathBuf::as_path))
+            .filter_map(|path| {
+                let entry = self.read(path)?.remove(namespace)?;
+                let record = T::deserialize(&entry).ok()?;
+                let timestamp = entry[timestamp_field]
+                    .as_str()
+                    .and_then(|date| OffsetDateTime::parse(date, &Rfc3339).ok());
+                Some((path, entry, record, timestamp))
+            })
+            .collect();
+        let (index, ambiguous) = choose_candidate(
+            candidates
+                .iter()
+                .map(|(path, _, _, at)| (*path == canonical, *at)),
+        );
+        let Some(index) = index else {
+            if ambiguous {
+                static AMBIGUOUS_WARNING: Once = Once::new();
+                AMBIGUOUS_WARNING.call_once(|| {
+                    eprintln!(
+                        "Warning: multiple legacy plaintext auth entries exist with ambiguous timestamps; no canonical config-path entry was found, so the legacy entries were left intact."
+                    );
+                });
+            }
+            return Ok(None);
+        };
+        let (source, entry, record, _) = candidates
+            .into_iter()
+            .nth(index)
+            .expect("candidate index was selected from this list");
+        if ambiguous || source != canonical {
+            self.update(canonical, namespace, Some(entry))?;
+            for path in legacy.iter().filter(|path| {
+                path.as_path() != canonical && (ambiguous || path.as_path() == source)
+            }) {
+                let _ = self.update(path, namespace, None);
+            }
+        }
+        Ok(Some(record))
+    }
+
+    pub(super) fn update(
+        &self,
+        dir: &Path,
+        namespace: &str,
+        record: Option<Value>,
+    ) -> io::Result<()> {
         let path = dir.join(self.file);
         let mut doc = self
             .read_document(dir)
@@ -181,6 +184,20 @@ mod tests {
 
     const NAMESPACE: &str = "https://mcp.example.test";
     const OTHER_NAMESPACE: &str = "https://other.example.test";
+
+    fn load_tokens(
+        namespace: &str,
+        canonical: &Path,
+        legacy: &[PathBuf],
+        state_dir: &Path,
+    ) -> io::Result<Option<StoredToken>> {
+        let _guard = super::super::lock::AuthLock::acquire(state_dir)?;
+        let tokens = TOKENS.migrate(namespace, canonical, legacy, "createdAt")?;
+        if let Some(tokens) = &tokens {
+            save_metadata(canonical, namespace, tokens);
+        }
+        Ok(tokens)
+    }
 
     fn record(access: &str, created_at: &str) -> Value {
         json!({
