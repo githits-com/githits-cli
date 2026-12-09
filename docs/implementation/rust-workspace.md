@@ -109,6 +109,14 @@ suggestion array when the API supplies it and keeps API prose for display.
 MCP follow-up wording from its text options. Compact text reports hidden group
 names without expanding all group rows.
 
+The `CodeDiffApi` boundary sends one `POST /v1/code/diff` with a 120-second
+deadline. Set a package registry and name with both versions, or a repository
+URL with both Git refs. Select `files` for inventory, `files.stats` for line
+counts, or `files.patch` for patch content. Successful replies retain the
+inventory and report optional content failure separately. `CodeDiffProblem`
+preserves the comparison side, repository identity and ordered version or ref
+alternatives when the API supplies them.
+
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an
 explicit version, it also requests the selected-release changelog body to
