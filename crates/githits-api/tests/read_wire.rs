@@ -25,7 +25,8 @@ const CODE: &str = r#"{
     },
     "served": {
       "kind": null, "registry": "npm", "name": "@scope/example", "version": "1.2.3",
-      "repo_url": "https://github.com/example/example", "git_ref": "v1.2.3", "commit_sha": "abc"
+      "repo_url": "https://github.com/example/example", "git_ref": "v1.2.3", "commit_sha": "abc",
+      "committed_at": "2022-10-08T20:11:42Z"
     },
     "freshness": "future_freshness",
     "freshness_reason": null
@@ -131,9 +132,43 @@ async fn sends_an_exact_package_path_and_inclusive_range() {
         Some("abc")
     );
     assert_eq!(
+        result.target_resolution.served.committed_at.as_deref(),
+        Some("2022-10-08T20:11:42Z")
+    );
+    assert!(result.target_resolution.requested.committed_at.is_none());
+    assert_eq!(
         result.target_resolution.freshness.as_deref(),
         Some("future_freshness")
     );
+}
+
+#[tokio::test]
+async fn sends_symbol_fragment_as_target_and_decodes_the_resolution_outcome() {
+    let (url, wire) = server(
+        200,
+        r#"{
+          "kind":"symbol_resolution","status":"AMBIGUOUS","has_more":true,
+          "repo_url":"https://github.com/lodash/lodash",
+          "git_ref":"c6e281b878b315c7a10d90f9c2af4cdb112d9625","code_index_state":"current",
+          "candidates":[{"name":"map","qualified_path":"runInContext.map","kind":"function",
+            "arity":2,"file_path":"lodash.js","start_line":9620,"end_line":9623}]
+        }"#,
+    )
+    .await;
+    let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+    let target = "github:lodash/lodash@c6e281b878b315c7a10d90f9c2af4cdb112d9625#map";
+    let result = client.read(request(target)).await.unwrap();
+    let ReadResponse::SymbolResolution(result) = result else {
+        panic!("expected symbol resolution");
+    };
+    assert_eq!(query(&wire.await.unwrap())["target"], target);
+    assert_eq!(result.status, "AMBIGUOUS");
+    assert!(result.has_more);
+    assert_eq!(
+        result.candidates[0].qualified_path.as_deref(),
+        Some("runInContext.map")
+    );
+    assert_eq!(result.candidates[0].end_line, Some(9623));
 }
 
 #[tokio::test]

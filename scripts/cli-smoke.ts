@@ -1717,10 +1717,8 @@ const PUBLIC_API_READ_GAPS = new Set([
   "targetResolution.availableVersions",
   "targetResolution.availableRefs",
   "targetResolution.suggestedRefs",
-  ...["requested", "resolvedRequested", "served"].flatMap((side) =>
-    ["committedAt", "releaseCorrespondence"].map(
-      (field) => `targetResolution.${side}.${field}`,
-    ),
+  ...["requested", "resolvedRequested", "served"].map(
+    (side) => `targetResolution.${side}.releaseCorrespondence`,
   ),
 ]);
 
@@ -1728,8 +1726,15 @@ export function compareReadJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(actual, expected, (path) =>
-    PUBLIC_API_READ_GAPS.has(path),
+  const symbolResolution = Array.isArray(
+    asComparisonRecord(expected)?.candidates,
+  );
+  return compareJsonFields(
+    actual,
+    expected,
+    (path) =>
+      PUBLIC_API_READ_GAPS.has(path) ||
+      (symbolResolution && (path === "suggestions" || path === "message")),
   );
 }
 
@@ -1737,7 +1742,7 @@ export function compareReadText(
   actual: string,
   expected: string,
 ): PackageComparison {
-  return compareSourceDateText(actual, expected, "read text");
+  return { known: [], unexpected: actual === expected ? [] : ["read text"] };
 }
 
 function compareSourceDateText(
@@ -3605,9 +3610,93 @@ async function runReadCliSubset(options: CliSmokeOptions): Promise<void> {
       );
     }
   }
+  await assertReadSymbolOutcomes(options, env);
   if (options.target.kind === "native")
     await assertNativeGrepReadReplay(env, options.target);
   console.log("CLI read live smoke passed");
+}
+
+async function assertReadSymbolOutcomes(
+  options: CliSmokeOptions,
+  env: Record<string, string>,
+): Promise<void> {
+  const lodash =
+    "github:lodash/lodash@c6e281b878b315c7a10d90f9c2af4cdb112d9625";
+  const cases = [
+    { status: "AMBIGUOUS", target: lodash, selector: "map", count: 4 },
+    {
+      status: "NOT_FOUND",
+      target: `${lodash}#__githits_read_missing_symbol__`,
+      selector: undefined,
+      count: 0,
+    },
+  ];
+  for (const { status, target, selector, count } of cases) {
+    for (const surface of ["CLI", "MCP"] as const) {
+      for (const format of ["text", "json"] as const) {
+        const context = `read ${status} ${surface} ${format}`;
+        const run = async (launch: CliLaunchTarget): Promise<unknown> => {
+          if (surface === "MCP") {
+            const result = await runMcpOutput(
+              "read",
+              { target, selector, wait_timeout_ms: 0, format },
+              env,
+              launch,
+            );
+            return format === "json" ? parseJson(result, context) : result;
+          }
+          const result = await runCliWithEnv(
+            [
+              "read",
+              "--wait",
+              "0",
+              ...(selector ? ["--selector", selector] : []),
+              ...(format === "json" ? ["--json"] : []),
+              "--",
+              target,
+            ],
+            env,
+            launch,
+          );
+          return format === "json"
+            ? assertJsonOutput(result, context)
+            : assertTerminalOutput(result, context);
+        };
+        const actual = await run(options.target);
+        if (format === "json") {
+          assertRecord(actual, context);
+          assert(
+            actual.status === status &&
+              Array.isArray(actual.candidates) &&
+              actual.candidates.length === count,
+            `${context}: missing symbol resolution evidence`,
+          );
+        } else {
+          assert(
+            typeof actual === "string" && actual.startsWith(`${status}: `),
+            `${context}: missing symbol resolution status`,
+          );
+          if (status === "NOT_FOUND") {
+            assert(
+              actual.includes("Search related names with "),
+              `${context}: missing search guidance`,
+            );
+          }
+        }
+        if (!options.compare) continue;
+        const expected = await run(options.compare);
+        reportToolComparison(
+          context,
+          format === "json"
+            ? compareReadJson(actual, expected)
+            : compareReadText(
+                String(actual).trimEnd(),
+                String(expected).trimEnd(),
+              ),
+        );
+      }
+    }
+  }
 }
 
 async function assertNativeGrepReadReplay(

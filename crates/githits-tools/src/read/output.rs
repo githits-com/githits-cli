@@ -2,12 +2,12 @@ use super::{ReadSyntax, ReadTextOptions, span};
 use crate::{
     Format, ToolError,
     format::{
-        date, sanitize,
+        date, sanitize, shell_quote,
         source::{SourceResolution, effective_width, source_bullet},
         wrap,
     },
 };
-use githits_api::{ReadCode, ReadCodeIdentity, ReadDocumentation};
+use githits_api::{ReadCode, ReadCodeIdentity, ReadDocumentation, ReadSymbolResolution};
 use serde_json::{Value, json};
 
 pub(super) struct CodeOptions<'a> {
@@ -79,6 +79,108 @@ pub(super) fn code(mut result: ReadCode, options: CodeOptions<'_>) -> String {
     code_text(&result, hint.as_deref(), options.text)
 }
 
+pub(super) fn symbol_resolution(
+    result: ReadSymbolResolution,
+    target: &str,
+    explicit_selector: Option<&str>,
+    format: Format,
+    syntax: ReadSyntax,
+) -> String {
+    let (base, fragment) = target.split_once('#').unwrap_or((target, ""));
+    let selector = explicit_selector.unwrap_or(fragment);
+    let search = || match syntax {
+        ReadSyntax::Cli => format!(
+            "githits search --in {} --source symbol -- {}",
+            shell_quote(base),
+            shell_quote(selector),
+        ),
+        ReadSyntax::Mcp => format!(
+            r#"search({{"query":{},"target":{},"source":"symbol"}})"#,
+            json!(selector),
+            json!(base),
+        ),
+    };
+    let action = match result.status.as_str() {
+        "NOT_FOUND" => Some(format!(
+            "Search related names with {} or inspect the indexed files.",
+            search(),
+        )),
+        "SNAPSHOT_UNSUPPORTED" => Some(match syntax {
+            ReadSyntax::Cli => format!(
+                "Use {}, then githits read <target> <path> --start N --end M with the returned file and range.",
+                search(),
+            ),
+            ReadSyntax::Mcp => format!(
+                "Use {}, then read the returned exact path with start_line and end_line.",
+                search(),
+            ),
+        }),
+        _ => None,
+    };
+    if format == Format::Json {
+        let candidates: Vec<_> = result
+            .candidates
+            .iter()
+            .map(|symbol| {
+                json!({
+                    "name": symbol.name,
+                    "qualifiedPath": symbol.qualified_path,
+                    "kind": symbol.kind,
+                    "arity": symbol.arity,
+                    "filePath": symbol.file_path,
+                    "startLine": symbol.start_line,
+                    "endLine": symbol.end_line,
+                })
+            })
+            .collect();
+        return without_nulls(json!({
+            "status": result.status,
+            "candidates": candidates,
+            "hasMore": result.has_more,
+            "repoUrl": result.repo_url,
+            "gitRef": result.git_ref,
+            "codeIndexState": result.code_index_state.to_ascii_uppercase(),
+            "target": if explicit_selector.is_some() { base } else { target },
+            "selector": selector,
+            "action": action,
+        }))
+        .to_string();
+    }
+
+    let mut lines = vec![format!("{}: {selector}", result.status)];
+    if !result.candidates.is_empty() {
+        lines.push(format!("Paths are relative to {base}."));
+    }
+    lines.push(format!(
+        "Repository: {}@{}",
+        result.repo_url, result.git_ref
+    ));
+    let bound = |line: Option<u32>| line.map_or_else(|| "?".into(), |n| n.to_string());
+    for candidate in &result.candidates {
+        lines.push(format!(
+            "Candidate: {} | {}:{}-{}",
+            candidate
+                .qualified_path
+                .as_deref()
+                .or(candidate.name.as_deref())
+                .unwrap_or(selector),
+            candidate.file_path.as_deref().unwrap_or("?"),
+            bound(candidate.start_line),
+            bound(candidate.end_line),
+        ));
+    }
+    if result.has_more {
+        lines.push(if explicit_selector.is_some() || !target.contains('#') {
+            "More matches exist; narrow with an exact path or qualified selector.".into()
+        } else {
+            "More matches exist; narrow with an exact path.".into()
+        });
+    }
+    lines.extend(action);
+    lines.push(String::new());
+    lines.join("\n")
+}
+
 fn is_snapshot_page_id(target: &str, path: Option<&str>) -> bool {
     path.is_some_and(|path| target.ends_with(&format!("/{path}")))
         && target.match_indices('@').any(|(index, _)| {
@@ -104,7 +206,8 @@ fn resolution(result: &ReadCode) -> Value {
             "version": value.version,
             "repoUrl": value.repo_url,
             "gitRef": value.git_ref,
-            "commitSha": value.commit_sha
+            "commitSha": value.commit_sha,
+            "committedAt": value.committed_at,
         }))
     }
     let source = &result.target_resolution;

@@ -31,6 +31,7 @@ pub struct ReadRequest {
 pub enum ReadResponse {
     Code(Box<ReadCode>),
     Documentation(Box<ReadDocumentation>),
+    SymbolResolution(ReadSymbolResolution),
 }
 
 #[derive(Debug, Deserialize)]
@@ -63,6 +64,7 @@ pub struct ReadCodeIdentity {
     pub repo_url: Option<String>,
     pub git_ref: Option<String>,
     pub commit_sha: Option<String>,
+    pub committed_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,6 +77,28 @@ pub struct ReadCodeMetadata {
 pub struct ReadCodeContent {
     /// Null for a binary file. Empty text is a present empty string.
     pub body: Option<String>,
+    pub start_line: Option<u32>,
+    pub end_line: Option<u32>,
+}
+
+/// A symbol lookup that did not select one definition to read.
+#[derive(Debug, Deserialize)]
+pub struct ReadSymbolResolution {
+    pub status: String,
+    pub candidates: Vec<ReadSymbolCandidate>,
+    pub has_more: bool,
+    pub repo_url: String,
+    pub git_ref: String,
+    pub code_index_state: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReadSymbolCandidate {
+    pub name: Option<String>,
+    pub qualified_path: Option<String>,
+    pub kind: Option<String>,
+    pub arity: Option<u32>,
+    pub file_path: Option<String>,
     pub start_line: Option<u32>,
     pub end_line: Option<u32>,
 }

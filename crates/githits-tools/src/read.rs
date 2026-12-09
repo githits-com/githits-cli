@@ -1,7 +1,7 @@
 mod error;
 mod output;
 
-use crate::{Format, ToolError};
+use crate::{Format, Target, ToolError, repository_target::parse_repository_target};
 use githits_api::{MAX_READ_WAIT_TIMEOUT_MS, ReadApi, ReadRequest, ReadResponse};
 use serde::Deserialize;
 
@@ -38,6 +38,7 @@ pub struct ReadInput {
 
 pub struct ReadQuery {
     request: ReadRequest,
+    selector: Option<String>,
     format: Format,
     exact_file: bool,
     start: Option<u32>,
@@ -106,13 +107,23 @@ impl ReadInput {
                 "`wait_timeout_ms` must be an integer between 0 and {MAX_READ_WAIT_TIMEOUT_MS}. Got {wait}."
             )));
         }
-        if self.selector.is_some() {
-            return Err(ToolError::new(
-                "UNRESOLVABLE",
-                "The public API does not support explicit read selectors. Read an exact path and line range, or use a documentation URL with its returned heading fragment.",
-                false,
-            ));
-        }
+        let target = match self.selector.as_deref() {
+            Some(selector)
+                if Target::parse(&self.target).is_ok()
+                    || parse_repository_target(self.target.trim())
+                        .is_some_and(|repo| repo.is_ok()) =>
+            {
+                format!("{}#{selector}", self.target)
+            }
+            Some(_) => {
+                return Err(ToolError::new(
+                    "UNRESOLVABLE",
+                    "The public API does not support explicit documentation heading selectors. Use a documentation URL with its returned heading fragment.",
+                    false,
+                ));
+            }
+            None => self.target,
+        };
         let (start_line, end_line, capped) = if syntax == ReadSyntax::Mcp && exact_file {
             let start_line = start.unwrap_or(1);
             let ceiling = (start_line + span(end) - 1).min(MAX_READ_LINE);
@@ -126,12 +137,13 @@ impl ReadInput {
         };
         Ok(ReadQuery {
             request: ReadRequest {
-                target: self.target,
+                target,
                 path,
                 start_line,
                 end_line,
                 wait_timeout_ms: wait as u32,
             },
+            selector: self.selector,
             format: self.format,
             exact_file,
             start,
@@ -171,6 +183,13 @@ impl ReadQuery {
                 output::documentation(*result, self.end, self.format, options)
             }
             ReadResponse::Documentation(_) => Err(error::malformed()),
+            ReadResponse::SymbolResolution(result) => Ok(output::symbol_resolution(
+                result,
+                &target,
+                self.selector.as_deref(),
+                self.format,
+                options.syntax,
+            )),
         }
     }
 }
