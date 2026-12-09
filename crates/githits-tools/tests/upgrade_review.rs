@@ -208,14 +208,16 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
             .is_none()
     );
 
-    for (syntax, action) in [
+    for (syntax, advisory_action, changelog_action) in [
         (
             UpgradeReviewSyntax::Cli,
             "pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
+            "pkg changelog npm:@fixture/example@1.0.0..2.0.0",
         ),
         (
             UpgradeReviewSyntax::Mcp,
             r#"pkg_vulns target="npm:@fixture/example@1.0.0" advisory_scope="unknown""#,
+            r#"pkg_changelog target="npm:@fixture/example@1.0.0..2.0.0""#,
         ),
     ] {
         let text = outcome.text(UpgradeReviewTextOptions {
@@ -223,6 +225,7 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
             width: 54,
             color: false,
             verbose: true,
+            changelog_action: true,
         });
         let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(text.starts_with("Upgrade review - 3 packages\n"));
@@ -231,7 +234,20 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
             "Classification coverage and ranking are unavailable. Rows follow input order."
         ));
         assert!(words.contains("Statement evidence and classification coverage are unavailable."));
-        assert!(words.contains(action));
+        assert!(words.contains(advisory_action));
+        assert!(words.contains(&format!(
+            "See {changelog_action} for standalone changelog evidence."
+        )));
+        assert!(words.contains("Changes filter: important (statement evidence unavailable)."));
+        let compact = outcome.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 54,
+            color: false,
+            verbose: false,
+            changelog_action: false,
+        });
+        assert!(compact.contains("  Use verbose for full per-package evidence."));
+        assert!(!compact.contains(changelog_action));
         assert!(text.contains("    - npm:indirect@3.0.0 affected=1 high(7.5)\n"));
         assert!(text.contains("    - ... +2 more not returned by backend page"));
         assert_eq!(
@@ -271,8 +287,17 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
     .unwrap()
     .run(&api)
     .await
-    .unwrap()
-    .json();
+    .unwrap();
+    let text = projected.text(UpgradeReviewTextOptions {
+        syntax: UpgradeReviewSyntax::Mcp,
+        width: 54,
+        color: false,
+        verbose: false,
+        changelog_action: false,
+    });
+    assert!(text.contains("Statement evidence and classification coverage"));
+    assert!(!text.contains("pkg_changelog"));
+    let projected = projected.json();
     assert!(projected.get("filter").is_none());
     assert!(
         projected["reviews"][0]["security"]

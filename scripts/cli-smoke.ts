@@ -2737,7 +2737,12 @@ export function compareUpgradeReviewText(
     );
     if (removed !== expected) {
       expected = removed;
-      actual = actual.replace(missingStatements, "");
+      actual = actual
+        .replace(missingStatements, "")
+        .replace(
+          /^ {2}(?:Changes filter: (?:actionable|important|all)\s+\(statement evidence unavailable\)\.|See\s+(?:pkg\s+changelog\s+\S+|pkg_changelog\s+target="[^"]+")\s+for\s+standalone\s+changelog\s+evidence\.)\n/gm,
+          "",
+        );
     }
   }
 
@@ -2747,7 +2752,12 @@ export function compareUpgradeReviewText(
     unranked.test(actual) &&
     expected.includes("Batch triage - statement totals")
   ) {
-    actual = actual.replace(unranked, "");
+    actual = actual
+      .replace(unranked, "")
+      .replace(
+        /^ {2}Changes filter: (?:actionable|important|all)\s+\(statement evidence unavailable\)\.\n/gm,
+        "",
+      );
     foldBatchSummary = true;
     edit(
       /^Batch triage - statement totals$/gm,
@@ -2765,8 +2775,21 @@ export function compareUpgradeReviewText(
       "batch classification and ranking",
     );
     edit(
-      /^ {2}Counts separate backend-confident statements[^\n]*(?:\n {2}[^\n]+)*?Use verbose for full per-package quotes and\s+evidence\.\n?/gm,
-      "",
+      new RegExp(
+        "^ {2}" +
+          [
+            "Counts separate backend-confident statements from uncertain ones; ranking uses only confident action totals.",
+            "Totals cover the whole range independently of the detailed statement filter.",
+            "Counts reflect available agent classifications.",
+            "Missing or unparseable notes are not evidence of no risk.",
+            "Use verbose for full per-package quotes and evidence.",
+          ]
+            .join(" ")
+            .replaceAll(".", "\\.")
+            .replaceAll(" ", "\\s+"),
+        "gm",
+      ),
+      "\n  Use verbose for full per-package evidence.",
       "batch classification and ranking",
     );
   }

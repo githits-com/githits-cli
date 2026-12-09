@@ -89,6 +89,9 @@ it("retains dependency layout and advisory identity around known upgrade review 
       "Changelog statements",
       "  Statement evidence and classification coverage are",
       "  unavailable.",
+      "  Changes filter: important (statement evidence unavailable).",
+      "  See pkg changelog npm:example@1..2 for standalone",
+      "  changelog evidence.",
       "",
       dependencies,
     ].join("\n");
@@ -147,6 +150,8 @@ it("compares whole upgrade rows when only the reference can rank statements", ()
     a + rows,
     b + rows,
     "  Classification coverage and ranking are unavailable. Rows follow input order.",
+    "",
+    "  Use verbose for full per-package evidence.",
   ].join("\n");
   const counts =
     " | 1 act | 1 know | 0 too long to classify | versions: 1 classified | 0 labeled no impact";
@@ -156,11 +161,22 @@ it("compares whole upgrade rows when only the reference can rank statements", ()
     "Batch triage - statement totals",
     b + counts + rows,
     a + counts + rows,
+    "  Counts separate backend-confident statements from uncertain ones; ranking uses",
+    "  only confident action totals. Totals cover the whole range independently of the",
+    "  detailed statement filter.",
+    "  Counts reflect available agent classifications. Missing or unparseable notes are",
+    "  not evidence of no risk. Use verbose for full per-package quotes and evidence.",
   ].join("\n");
   expect(compareUpgradeReviewText(native, expected)).toEqual({
     known: ["batch classification and ranking"],
     unexpected: [],
   });
+  expect(
+    compareUpgradeReviewText(
+      native.replace("  Use verbose for full per-package evidence.", ""),
+      expected,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
   expect(
     compareUpgradeReviewText(
       native.replace("not deprecated", "deprecated"),

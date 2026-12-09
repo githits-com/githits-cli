@@ -18,6 +18,7 @@ pub struct UpgradeReviewTextOptions {
     pub width: usize,
     pub color: bool,
     pub verbose: bool,
+    pub changelog_action: bool,
 }
 
 impl UpgradeReviewOutcome {
@@ -42,7 +43,7 @@ impl UpgradeReviewOutcome {
         }
         if !batch || options.verbose {
             for review in reviews {
-                report.review(review);
+                report.review(review, self);
             }
         }
         format!("{}\n", report.lines.join("\n").trim_end())
@@ -151,6 +152,14 @@ impl Text {
             "  ",
             "",
         );
+        if !self.options.verbose {
+            self.changes_filter(outcome);
+        }
+        self.lines.push(String::new());
+        self.wrapped("  ", "Use verbose for full per-package evidence.", "  ", "");
+    }
+
+    fn changes_filter(&mut self, outcome: &UpgradeReviewOutcome) {
         if let Some(changes) = outcome.changes {
             self.wrapped(
                 "  ",
@@ -250,7 +259,7 @@ impl Text {
         }
     }
 
-    fn review(&mut self, review: &UpgradeReview) {
+    fn review(&mut self, review: &UpgradeReview, outcome: &UpgradeReviewOutcome) {
         self.section(&identity(review), "1;36");
         if let Some(security) = &review.security {
             self.security(review, security);
@@ -263,6 +272,23 @@ impl Text {
             "  ",
             "",
         );
+        self.changes_filter(outcome);
+        if self.options.changelog_action {
+            let target = format!(
+                "{}:{}@{}..{}",
+                review.registry, review.name, review.current_version, review.target_version
+            );
+            let action = match self.options.syntax {
+                UpgradeReviewSyntax::Cli => format!("pkg changelog {target}"),
+                UpgradeReviewSyntax::Mcp => format!("pkg_changelog target={target:?}"),
+            };
+            self.wrapped(
+                "  ",
+                &format!("See {action} for standalone changelog evidence."),
+                "  ",
+                "",
+            );
+        }
         if review
             .changelog
             .as_ref()

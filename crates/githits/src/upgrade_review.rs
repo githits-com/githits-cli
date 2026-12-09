@@ -9,7 +9,10 @@ use std::process::ExitCode;
 const RANGE_GRAMMAR: &str = "<registry>:<name>@<current>..<target>";
 
 #[derive(Args)]
-#[command(about = "Report dependency upgrade evidence")]
+#[command(
+    about = "Report dependency upgrade evidence",
+    after_help = "Package range: <registry>:<name>@<current>..<target>.\n\nExamples:\n  githits pkg upgrade-review npm:zod@4.3.6..4.4.3\n  githits pkg upgrade-review npm:zod@4.3.6 --to 4.4.3\n  githits pkg upgrade-review --package npm:zod@4.3.6..4.4.3 --package npm:lint-staged@16.2.7..16.4.0"
+)]
 pub(crate) struct UpgradeReviewArgs {
     /// Package spec with a current version and an inline range or --to.
     spec: Option<String>,
@@ -46,6 +49,7 @@ impl UpgradeReviewArgs {
             width: terminal::stdout_width(80),
             color: terminal::stdout_color(),
             verbose: self.verbose,
+            changelog_action: true,
         };
         let format = if self.json {
             Format::Json
@@ -187,6 +191,7 @@ pub(crate) async fn execute(input: UpgradeReviewInput) -> Result<String, Failure
         width: 80,
         color: false,
         verbose: input.verbose == Some(true),
+        changelog_action: true,
     };
     let query = input.prepare()?;
     let environment = Environment::from_env()?;
