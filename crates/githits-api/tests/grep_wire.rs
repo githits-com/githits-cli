@@ -137,11 +137,14 @@ async fn preserves_preparation_reasons_and_recovery_metadata() {
     };
 
     assert_eq!(body(&wire.await.unwrap())["wait_timeout_ms"], 0);
-    assert_eq!(problem.status, 409);
-    assert_eq!(problem.code, "GREP_TARGET_PREPARATION_REQUIRED");
-    assert_eq!(problem.instance.as_deref(), Some("urn:request:fixture"));
-    assert_eq!(problem.detail, "Some targets could not be searched.");
-    assert_eq!(problem.retryable, Some(true));
+    assert_eq!(problem.common.status, 409);
+    assert_eq!(problem.common.code, "GREP_TARGET_PREPARATION_REQUIRED");
+    assert_eq!(
+        problem.common.instance.as_deref(),
+        Some("urn:request:fixture")
+    );
+    assert_eq!(problem.common.detail, "Some targets could not be searched.");
+    assert_eq!(problem.common.retryable, Some(true));
 
     let issue = &problem.target_issues[0];
     assert_eq!(issue.input_index, Some(0));
@@ -176,9 +179,9 @@ async fn distinguishes_wait_expiry_from_a_preparation_problem() {
     };
 
     assert_eq!(body(&wire.await.unwrap())["wait_timeout_ms"], 30_000);
-    assert_eq!(problem.status, 504);
-    assert_eq!(problem.code, "GREP_TIMEOUT");
-    assert_eq!(problem.retryable, Some(true));
+    assert_eq!(problem.common.status, 504);
+    assert_eq!(problem.common.code, "GREP_TIMEOUT");
+    assert_eq!(problem.common.retryable, Some(true));
     assert!(problem.target_issues.is_empty());
 }
 
@@ -222,13 +225,16 @@ async fn retains_public_admission_failures_and_rate_limit_information() {
         let GrepError::Problem(problem) = client.grep(input).await.unwrap_err() else {
             panic!("expected typed public problem");
         };
-        assert_eq!(problem.status, status);
-        assert_eq!(problem.code, code);
-        assert_eq!(problem.retry_after_seconds, retry_after);
+        assert_eq!(problem.common.status, status);
+        assert_eq!(problem.common.code, code);
+        assert_eq!(problem.common.retry_after_seconds, retry_after);
         if status == 429 {
-            assert_eq!(problem.pool.as_deref(), Some("requests"));
-            assert_eq!(problem.limit, Some(200));
-            assert_eq!(problem.resets_at.as_deref(), Some("2030-01-01T00:00:00Z"));
+            assert_eq!(problem.common.pool.as_deref(), Some("requests"));
+            assert_eq!(problem.common.limit, Some(200));
+            assert_eq!(
+                problem.common.resets_at.as_deref(),
+                Some("2030-01-01T00:00:00Z")
+            );
         }
         assert_eq!(body(&wire.await.unwrap())["wait_timeout_ms"], 210001);
     }
@@ -247,14 +253,14 @@ async fn retains_public_terms_recovery_links() {
     let GrepError::Problem(problem) = client.grep(request(0)).await.unwrap_err() else {
         panic!("expected typed terms problem");
     };
-    assert_eq!(problem.status, 403);
-    assert_eq!(problem.code, "TERMS_ACCEPTANCE_REQUIRED");
+    assert_eq!(problem.common.status, 403);
+    assert_eq!(problem.common.code, "TERMS_ACCEPTANCE_REQUIRED");
     assert_eq!(
-        problem.terms_url.as_deref(),
+        problem.common.terms_url.as_deref(),
         Some("https://example.test/terms")
     );
     assert_eq!(
-        problem.acceptance_url.as_deref(),
+        problem.common.acceptance_url.as_deref(),
         Some("https://example.test/settings")
     );
     wire.await.unwrap();

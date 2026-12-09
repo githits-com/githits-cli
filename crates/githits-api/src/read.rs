@@ -1,4 +1,4 @@
-use crate::{ApiClient, ApiError};
+use crate::{ApiClient, ApiError, PublicProblem};
 use serde::{Deserialize, Serialize};
 use std::{future::Future, time::Duration};
 use thiserror::Error;
@@ -130,30 +130,18 @@ pub enum ReadError {
     #[error(transparent)]
     Transport(#[from] ApiError),
     #[error(transparent)]
-    Problem(#[from] Box<ReadProblem>),
-}
-
-/// A read failure with the public operation code and diagnostic evidence.
-#[derive(Debug, Deserialize, Error)]
-#[error("{detail}")]
-pub struct ReadProblem {
-    #[serde(skip)]
-    pub status: u16,
-    pub code: String,
-    pub detail: String,
-    pub instance: Option<String>,
-    pub retryable: Option<bool>,
-    pub terms_url: Option<String>,
-    pub acceptance_url: Option<String>,
-    pub pool: Option<String>,
-    pub limit: Option<u64>,
-    pub resets_at: Option<String>,
-    #[serde(skip)]
-    pub retry_after_seconds: Option<u64>,
+    Problem(#[from] Box<PublicProblem>),
 }
 
 impl ReadApi for ApiClient {
-    async fn read(&self, request: ReadRequest) -> Result<ReadResponse, ReadError> {
+    async fn read(&self, mut request: ReadRequest) -> Result<ReadResponse, ReadError> {
+        if request
+            .path
+            .as_ref()
+            .is_some_and(|path| path.trim().is_empty())
+        {
+            request.path = None;
+        }
         let url = self.url(["v1", "read"])?;
         // The public API returns metadata and content under its default selection.
         // Apply the TypeScript deadline for any supported read wait (0–60 seconds).
@@ -167,13 +155,7 @@ impl ReadApi for ApiClient {
             return serde_json::from_slice(&response.bytes)
                 .map_err(|_| ApiError::MalformedResponse.into());
         }
-        match serde_json::from_slice::<ReadProblem>(&response.bytes) {
-            Ok(mut problem) => {
-                problem.status = response.status.as_u16();
-                problem.retry_after_seconds = response.retry_after_seconds;
-                Err(Box::new(problem).into())
-            }
-            Err(_) => Err(response.into_api_error().into()),
-        }
+        let problem = response.public_problem(|problem| problem)?;
+        Err(Box::new(problem).into())
     }
 }

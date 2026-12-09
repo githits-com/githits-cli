@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 const CODE: &str = r#"{
   "kind": "code",
-  "path": "src/café.ts:7",
-  "repository_file_path": "packages/example/src/café.ts:7",
+  "path": "src/café a+b.ts:7",
+  "repository_file_path": "packages/example/src/café a+b.ts:7",
   "is_binary": false,
   "code_index_state": "ready",
   "indexing_ref": null,
@@ -97,7 +97,7 @@ async fn sends_an_exact_package_path_and_inclusive_range() {
     .unwrap();
     let result = client
         .read(ReadRequest {
-            path: Some("src/café.ts:7".into()),
+            path: Some("src/café a+b.ts:7".into()),
             start_line: Some(4),
             end_line: Some(5),
             wait_timeout_ms: MAX_READ_WAIT_TIMEOUT_MS,
@@ -109,7 +109,7 @@ async fn sends_an_exact_package_path_and_inclusive_range() {
         query(&wire.await.unwrap()),
         BTreeMap::from([
             ("target".into(), "npm:@scope/example@1.2.3".into()),
-            ("path".into(), "src/café.ts:7".into()),
+            ("path".into(), "src/café a+b.ts:7".into()),
             ("start_line".into(), "4".into()),
             ("end_line".into(), "5".into()),
             ("wait_timeout_ms".into(), "60000".into()),
@@ -118,10 +118,10 @@ async fn sends_an_exact_package_path_and_inclusive_range() {
     let ReadResponse::Code(result) = result else {
         panic!("expected code");
     };
-    assert_eq!(result.path, "src/café.ts:7");
+    assert_eq!(result.path, "src/café a+b.ts:7");
     assert_eq!(
         result.repository_file_path,
-        "packages/example/src/café.ts:7"
+        "packages/example/src/café a+b.ts:7"
     );
     assert_eq!(result.content.body.as_deref(), Some("alpha\nbeta\n"));
     assert_eq!(result.content.end_line, Some(5));
@@ -141,7 +141,13 @@ async fn preserves_a_docs_fragment_and_omits_unspecified_arguments() {
     let (url, wire) = server(200, DOCS).await;
     let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
     let target = "https://docs.example.test/guide?tag=a%2Bb#paths";
-    let result = client.read(request(target)).await.unwrap();
+    let result = client
+        .read(ReadRequest {
+            path: Some(" ".into()),
+            ..request(target)
+        })
+        .await
+        .unwrap();
     assert_eq!(
         query(&wire.await.unwrap()),
         BTreeMap::from([
@@ -184,6 +190,22 @@ fn distinguishes_binary_from_empty_text() {
     assert_eq!(empty.content.body.as_deref(), Some(""));
     assert_eq!(empty.content.start_line, Some(0));
     assert_eq!(empty.metadata.total_lines, Some(0));
+}
+
+#[test]
+fn decodes_an_empty_document_with_default_metadata() {
+    let mut fixture: serde_json::Value = serde_json::from_str(DOCS).unwrap();
+    fixture["content"] = serde_json::json!({
+        "body": "", "total_lines": 0, "start_line": null, "end_line": null, "anchor": null
+    });
+    let ReadResponse::Documentation(empty) = serde_json::from_value(fixture).unwrap() else {
+        panic!("expected empty documentation");
+    };
+    assert_eq!(empty.metadata.title, "Guide");
+    assert_eq!(empty.content.total_lines, 0);
+    assert!(empty.content.start_line.is_none());
+    assert!(empty.content.end_line.is_none());
+    assert!(empty.content.body.is_empty());
 }
 
 #[tokio::test]

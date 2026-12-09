@@ -11,7 +11,7 @@ pub use read::*;
 pub use reqwest::Url;
 
 use reqwest::{RequestBuilder, StatusCode, header};
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc2822};
@@ -289,6 +289,38 @@ impl ApiResponse {
     fn into_api_error(self) -> ApiError {
         ApiError::from_response(self.status, &self.bytes, self.retry_after_seconds)
     }
+
+    fn public_problem<P: DeserializeOwned>(
+        self,
+        common: impl FnOnce(&mut P) -> &mut PublicProblem,
+    ) -> Result<P, ApiError> {
+        let Ok(mut problem) = serde_json::from_slice(&self.bytes) else {
+            return Err(self.into_api_error());
+        };
+        let fields = common(&mut problem);
+        fields.status = self.status.as_u16();
+        fields.retry_after_seconds = self.retry_after_seconds;
+        Ok(problem)
+    }
+}
+
+/// Standard public problem facts, shared by operations with and without extensions.
+#[derive(Debug, Deserialize, Error)]
+#[error("{detail}")]
+pub struct PublicProblem {
+    #[serde(skip)]
+    pub status: u16,
+    pub code: String,
+    pub detail: String,
+    pub instance: Option<String>,
+    pub retryable: Option<bool>,
+    pub terms_url: Option<String>,
+    pub acceptance_url: Option<String>,
+    pub pool: Option<String>,
+    pub limit: Option<u64>,
+    pub resets_at: Option<String>,
+    #[serde(skip)]
+    pub retry_after_seconds: Option<u64>,
 }
 
 fn grep_timeout(wait_ms: Option<u32>, cursor: Option<&str>) -> Duration {
@@ -313,14 +345,8 @@ impl GrepApi for ApiClient {
             return serde_json::from_slice(&response.bytes)
                 .map_err(|_| ApiError::MalformedResponse.into());
         }
-        match serde_json::from_slice::<GrepProblem>(&response.bytes) {
-            Ok(mut problem) => {
-                problem.status = response.status.as_u16();
-                problem.retry_after_seconds = response.retry_after_seconds;
-                Err(Box::new(problem).into())
-            }
-            Err(_) => Err(response.into_api_error().into()),
-        }
+        let problem = response.public_problem(|problem: &mut GrepProblem| &mut problem.common)?;
+        Err(Box::new(problem).into())
     }
 }
 
