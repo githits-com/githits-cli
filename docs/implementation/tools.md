@@ -505,6 +505,10 @@ call for the exact selected release and `advisory_scope: "unknown"`.
 
 **Compact text vs verbose/JSON.** CLI default text renders every selected direct and transitive advisory row with no advisory-row cap. MCP compact text caps the selected advisory list at 5 rendered rows and appends its surface-native hint (`use verbose=true or format=json`). Hidden-advisory counts are derived from the rendered advisory array, not backend summary counts. `--verbose` / `verbose:true` adds aliases, dates where relevant, and complete range/fix evidence without changing CLI row completeness; MCP verbose text shows all rows and full detail rows. JSON is never capped and ignores `verbose`.
 
+Withdrawn package advisory headlines include `[withdrawn]` in plain and colored
+text. Compact summaries that exceed the available width wrap beneath the
+advisory metadata.
+
 Direct advisory headlines label the service's `affectsInspectedVersion: true`
 as `[affects this version]` and confirmed non-affecting rows as `[non-affecting]`,
 in compact and verbose CLI/MCP text. Explicit assessment status takes precedence
