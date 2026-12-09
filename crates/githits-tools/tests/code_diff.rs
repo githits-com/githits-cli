@@ -1,10 +1,47 @@
 use githits_tools::{
     CodeDiffApi, CodeDiffError, CodeDiffFields, CodeDiffMcpInput, CodeDiffOptions, CodeDiffQuery,
-    CodeDiffRequest, CodeDiffResponse, CodeDiffSide, CodeDiffView, code_diff_retry,
-    tool_definition,
+    CodeDiffRequest, CodeDiffResponse, CodeDiffSide, CodeDiffView, ToolError, code_diff_retry,
+    format_code_diff_error, tool_definition,
 };
 use serde_json::{Value, json};
 use std::sync::Mutex;
+
+#[test]
+fn code_diff_error_text_preserves_lookup_and_rate_limit_recovery() {
+    let lookup = ToolError {
+        details: Some(json!({
+            "side":"to",
+            "publishedVersions":["2.0.0","2.1.0"],
+            "action":"Retry code_diff with to=\"2.0.0\"."
+        })),
+        ..ToolError::new(
+            "VERSION_NOT_FOUND",
+            "The requested release is unavailable.",
+            false,
+        )
+    };
+    assert_eq!(
+        format_code_diff_error(&lookup, false, 80),
+        "The requested release is unavailable.\nPublished versions: 2.0.0, 2.1.0\nComparison side: to\n\nRetry code_diff with to=\"2.0.0\"."
+    );
+
+    let rate_limit = ToolError {
+        details: Some(json!({"retryAfterMs":1200,"side":"from","stage":"resolution"})),
+        ..ToolError::new(
+            "RATE_LIMITED",
+            "Rate limited; retry after the limit resets.",
+            true,
+        )
+    };
+    assert_eq!(
+        format_code_diff_error(&rate_limit, true, 80),
+        "Rate limited. Try again in 2 seconds.\n  side: from\n  stage: resolution"
+    );
+    assert_eq!(
+        format_code_diff_error(&rate_limit, false, 80),
+        "Rate limited. Try again in 2 seconds.\nComparison side: from"
+    );
+}
 
 struct Source {
     result: Value,
