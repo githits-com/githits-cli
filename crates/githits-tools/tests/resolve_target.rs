@@ -1,0 +1,202 @@
+use githits_tools::{
+    ApiError, ResolveTargetApi, ResolveTargetInput, ResolveTargetPreference, ResolveTargetRequest,
+    ResolveTargetResponse, ResolveTargetSyntax,
+};
+use serde_json::{Value, json};
+
+struct Fixture(Value);
+
+impl ResolveTargetApi for Fixture {
+    async fn resolve_target(
+        &self,
+        request: &ResolveTargetRequest,
+    ) -> Result<ResolveTargetResponse, ApiError> {
+        assert_eq!(request.name, "example");
+        assert_eq!(request.query.as_deref(), Some("lookup"));
+        assert_eq!(request.registries, ["crates", "go"]);
+        assert_eq!(
+            request.preferred_kind,
+            Some(ResolveTargetPreference::Package)
+        );
+        assert_eq!(request.intent_hints, ["Exact Match", "CLI"]);
+        assert_eq!(request.limit, 1);
+        assert!(request.include_ranking);
+        serde_json::from_value(self.0.clone()).map_err(|_| ApiError::MalformedResponse)
+    }
+}
+
+fn input(value: Value) -> ResolveTargetInput {
+    serde_json::from_value(value).unwrap()
+}
+
+fn prepared() -> githits_tools::ResolveTargetQuery {
+    input(
+        json!({"name":" example ","query":" lookup ","registries":[" CARGO ","crates","go", " "],
+        "preferred_kind":" Package ","intent_hints":[" Exact Match ","exact match"," ","CLI"],
+        "limit":1,"format":"json"}),
+    )
+    .prepare(ResolveTargetSyntax::Mcp)
+    .unwrap()
+}
+
+fn outcome_fixture(target: &str, status: &str, confidence: &str, ambiguous: bool) -> Fixture {
+    Fixture(json!({
+        "best":target,"protected_matches":[target,target],
+        "ambiguous":ambiguous,"ambiguous_reason":if ambiguous { "close_candidates" } else { "not_ambiguous" },
+        "related_targets_truncated":true,
+        "targets":[{
+            "target":target,"kind":"repository","repository_url":"https://go.googlesource.com/time",
+            "group_key":null,"code_available":true,"docs_available":false,"code_file_count":0,
+            "display_name":"Example","latest_version_malicious_status":status,
+            "match":{"confidence":confidence,"protected":true,"matched_aliases":[],"match_tier":0,"name_similarity":0.4,"score":1.0},
+            "latest_version_malicious_evidence":{"advisories":[{"osv_id":"MAL-FIXTURE-1","classification_reasons":["invalid_affected_range"]}],"total_count":2,"truncated":true}
+        }]
+    }))
+}
+
+#[test]
+fn canonical_validation_keeps_fuzzy_names_and_mutable_defaults() {
+    for name in [
+        "npm:@types/node",
+        "pub:http",
+        "github:owner/repo@main",
+        "site:example.test/guide",
+        "lp:~owner/+git/repo",
+    ] {
+        let error = input(json!({"name":name}))
+            .prepare(ResolveTargetSyntax::Mcp)
+            .err()
+            .unwrap();
+        assert!(error.message.starts_with("Canonical target"), "{name}");
+    }
+    for name in [
+        "@scope/package",
+        "react-native",
+        "lp:project",
+        "https://github.com/owner/repo/tree/main#readme",
+        "https://docs.rs/tokio",
+    ] {
+        assert!(
+            input(json!({"name":name}))
+                .prepare(ResolveTargetSyntax::Mcp)
+                .is_ok(),
+            "{name}"
+        );
+    }
+    let legacy = input(json!({"name":"github:owner/repo#main"}))
+        .prepare(ResolveTargetSyntax::Mcp)
+        .err()
+        .unwrap();
+    assert!(legacy.message.contains("Use \"github:owner/repo@main\""));
+}
+
+#[tokio::test]
+async fn projects_resolver_evidence_without_replacing_the_canonical_coordinate() {
+    let target = "googlesource:go.googlesource.com/time";
+    let report = prepared()
+        .run(&outcome_fixture(target, "unknown", "exact", false))
+        .await
+        .unwrap();
+    assert_eq!(report.name(), "example");
+    assert_eq!(report.best(), Some(target));
+    assert!(report.next_target().is_none());
+    assert_eq!(
+        report.json(),
+        json!({
+            "best":target,"ambiguous":false,"protectedMatches":[target],"targetsTruncated":true,
+            "candidates":[{"target":target,"kind":"repository","direct":true,"confidence":"exact","name":"Example",
+                "latestVersionMaliciousStatus":"unknown","latestVersionMaliciousEvidence":{"advisories":[{"osvId":"MAL-FIXTURE-1","classificationReasons":["invalid_affected_range"]}],"totalCount":2,"truncated":true},
+                "repositoryUrl":"https://go.googlesource.com/time","docsAvailable":false,"codeAvailable":true,
+                "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1.0,"codeFileCount":0}]
+        })
+    );
+}
+
+#[test]
+fn names_the_host_limit_argument_in_validation_errors() {
+    for (syntax, message) in [
+        (
+            ResolveTargetSyntax::Cli,
+            "--limit expects an integer between 1 and 20. Got '21'.",
+        ),
+        (
+            ResolveTargetSyntax::Mcp,
+            "limit expects an integer between 1 and 20. Got 21.",
+        ),
+    ] {
+        let error = input(json!({"name":"example","limit":21}))
+            .prepare(syntax)
+            .err()
+            .unwrap();
+        assert_eq!(error.message, message);
+    }
+}
+
+#[tokio::test]
+async fn continuation_uses_confidence_ambiguity_safety_and_the_native_target_parser() {
+    for (target, status, confidence, ambiguous, expected) in [
+        ("github:owner/repo", "not_applicable", "high", false, true),
+        ("github:owner/repo", "clear", "high", true, false),
+        ("github:owner/repo", "clear", "medium", false, false),
+        ("github:owner/repo", "future_decision", "high", false, false),
+        (
+            "googlesource:go.googlesource.com/time",
+            "clear",
+            "high",
+            false,
+            false,
+        ),
+    ] {
+        let report = prepared()
+            .run(&outcome_fixture(target, status, confidence, ambiguous))
+            .await
+            .unwrap();
+        assert_eq!(
+            report.next_target().is_some(),
+            expected,
+            "{target} / {status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn preserves_empty_answers_and_unjoined_reference_coordinates() {
+    for best in [None, Some("npm:example")] {
+        let report = prepared().run(&Fixture(json!({"best":best,"protected_matches":[], "targets":[],
+            "ambiguous":false,"ambiguous_reason":"not_ambiguous","related_targets_truncated":false}))).await.unwrap();
+        assert_eq!(report.best(), best);
+        assert_eq!(report.json().get("best").and_then(Value::as_str), best);
+        assert!(report.next_target().is_none());
+        assert_eq!(report.json()["candidates"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn projects_all_optional_evidence_and_the_ambiguity_reason() {
+    let target = "npm:example";
+    let mut fixture = outcome_fixture(target, "unknown", "medium", true);
+    let row = fixture.0["targets"][0].as_object_mut().unwrap();
+    for (field, value) in json!({
+        "kind":"package","registry":"npm","package_name":"example","latest_version":"1.0.0",
+        "description":"Example description","license":"MIT","stars":123,"downloads_last_month":45,
+        "downloads_total":678,"documentation_url":"https://example.test/guide",
+        "repository_owner":"owner","repository_name":"project","docs_page_count":12,"group_key":"project:1"
+    }).as_object().unwrap() {
+        row.insert(field.clone(), value.clone());
+    }
+    let report = prepared().run(&fixture).await.unwrap();
+    assert_eq!(
+        report.json(),
+        json!({
+            "best":target,"ambiguous":true,"ambiguousReason":"close_candidates",
+            "protectedMatches":[target],"targetsTruncated":true,
+            "candidates":[{"target":target,"kind":"package","direct":true,"confidence":"medium","name":"Example",
+                "registry":"npm","packageName":"example","latestVersion":"1.0.0","description":"Example description","license":"MIT",
+                "stars":123,"downloadsLastMonth":45,"downloadsTotal":678,"documentationUrl":"https://example.test/guide",
+                "repositoryOwner":"owner","repositoryName":"project","docsPageCount":12,"groupKey":"project:1",
+                "latestVersionMaliciousStatus":"unknown","latestVersionMaliciousEvidence":{"advisories":[{"osvId":"MAL-FIXTURE-1","classificationReasons":["invalid_affected_range"]}],"totalCount":2,"truncated":true},
+                "repositoryUrl":"https://go.googlesource.com/time","docsAvailable":false,"codeAvailable":true,
+                "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1.0,"codeFileCount":0}]
+        })
+    );
+}

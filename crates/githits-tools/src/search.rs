@@ -8,6 +8,7 @@ use crate::ToolError;
 use githits_api::{SearchApi, SearchGroup, SearchObservation, SearchRequest};
 use serde_json::Value;
 
+pub(crate) use input::parse_target as parse_search_target;
 pub use input::{SearchInput, SearchStatusInput};
 pub use text::SearchTextOptions;
 

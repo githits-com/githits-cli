@@ -181,6 +181,16 @@ public release entries with their known bodies. Keyword matches do not
 stand in for statements or the sampled release set. Pub is unavailable for
 upgrade review.
 
+The `ResolveTargetApi` boundary uses `POST /v1/experimental/targets/resolve`.
+Embedders validate inputs with `ResolveTargetInput`, run the prepared query, and
+use its shared JSON projection. Text requests select details and availability;
+verbose text and JSON also select ranking. The result preserves public canonical
+identities and source-owned ambiguity, confidence, and malicious-content
+decisions. Use `next_target()` for direct continuation, which requires a
+nonambiguous exact or high best match with an allowed malicious-content decision
+and a target accepted by native search. Distinct replay locators and Pub filter
+admission remain public API gaps.
+
 The `CodeDiffApi` boundary sends one `POST /v1/code/diff` with a 120-second
 deadline. Set a package registry and name with both versions, or a repository
 URL with both Git refs. Select `files` for inventory, `files.stats` for line
