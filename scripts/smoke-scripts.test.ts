@@ -14,6 +14,7 @@ import {
   assertTransitiveVulnerabilityText,
   buildMcpParityCommand,
   compareActiveSearchStatusText,
+  compareDependencyJson,
   compareGrepJson,
   compareListJson,
   comparePkgInfoJson,
@@ -33,6 +34,39 @@ import {
 import { parseMcpCallArgs } from "./mcp-call.ts";
 import { parseMcpSmokeArgs, STABLE_MCP_SMOKE_CONFIG } from "./mcp-smoke.ts";
 import { toStdioLaunch } from "./smoke-launch-target.ts";
+
+it("keeps dependency replay gaps visible until the typed array appears", () => {
+  expect(parseCliSmokeArgs(["--case", "pkg_deps"]).caseName).toBe("pkg_deps");
+  const expected = {
+    code: "VERSION_NOT_FOUND",
+    details: {
+      requestedVersion: "99.0.0",
+      availablePackageVersions: ["5.0.0"],
+      action: "Try: githits pkg deps npm:express@5.0.0",
+    },
+  };
+  const withoutTypedRecovery = {
+    ...expected,
+    details: { requestedVersion: "99.0.0" },
+  };
+  expect(compareDependencyJson(withoutTypedRecovery, expected)).toEqual({
+    known: ["details.availablePackageVersions", "details.action"],
+    unexpected: [],
+  });
+  expect(compareDependencyJson(expected, expected)).toEqual({
+    known: [],
+    unexpected: [],
+  });
+  expect(
+    compareDependencyJson(
+      {
+        ...expected,
+        details: { ...expected.details, action: "Use a different version." },
+      },
+      expected,
+    ).unexpected,
+  ).toEqual(["details.action"]);
+});
 
 it("normalizes refreshing package info fields while preserving gaps and source dates", () => {
   expect(

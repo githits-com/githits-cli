@@ -15,7 +15,8 @@ pub use catalog::{
     quick_start_guide, search_definition, tool_definition,
 };
 pub use dependencies::{
-    DependencyInput, DependencyLifecycleInput, DependencyOutcome, DependencyQuery, DependencySyntax,
+    DependencyInput, DependencyLifecycleInput, DependencyOutcome, DependencyQuery,
+    DependencySyntax, DependencyTextOptions,
 };
 pub use error::ToolError;
 pub use format::{

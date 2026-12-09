@@ -105,6 +105,9 @@ the shared tool envelope. Compact requests select direct dependencies only.
 Report versions and requested depth retain their separate meanings. Provenance
 requires an unambiguous graph identity. Version recovery uses the typed
 suggestion array when the API supplies it and keeps API prose for display.
+`DependencyOutcome::text()` uses the same projection and selects the CLI or
+MCP follow-up wording from its text options. Compact text reports hidden group
+names without expanding all group rows.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an
@@ -180,12 +183,13 @@ follow-up locator.
 ## CLI and authentication
 
 The release build produces `target/release/githits`. Use `pkg info` for text,
-`pkg info --json` for structured package output, `grep` for mixed-source
+`pkg info --json` for structured package output, `pkg deps` for a release's
+dependency inventory, `grep` for mixed-source
 matching, `list` for inventory, `read` to follow an indexed file or page locator,
 and `search` to discover code, symbols, and documentation across repeated
 `--in` targets. `search-status` observes an active search using its returned
 reference. Both native search commands accept waits from 0 to 210000 ms.
-`mcp start` serves `quick_start`, `pkg_info`, `grep`, `read`, `list`, `search`,
+`mcp start` serves `quick_start`, `pkg_info`, `pkg_deps`, `grep`, `read`, `list`, `search`,
 and `search_status` over stdio. Native search uses the shared wait bounds and
 the public API's signed 32-bit offset maximum.
 Use a positional package spec or up to 30 repeated `--package` flags in

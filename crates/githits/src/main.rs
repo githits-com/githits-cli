@@ -1,4 +1,5 @@
 mod auth;
+mod dependencies;
 mod grep;
 mod list;
 mod mcp;
@@ -51,6 +52,8 @@ enum Command {
 
 #[derive(Subcommand)]
 enum PackageCommand {
+    /// Analyze dependencies for a package.
+    Deps(dependencies::DependencyArgs),
     /// Show a package overview.
     Info {
         /// Package spec, e.g. npm:express or npm:express@4.21.2.
@@ -86,6 +89,9 @@ async fn main() -> ExitCode {
         Command::Read(args) => args.run().await,
         Command::Search(args) => args.run().await,
         Command::SearchStatus(args) => args.run().await,
+        Command::Pkg {
+            command: PackageCommand::Deps(args),
+        } => args.run().await,
         Command::Pkg {
             command:
                 PackageCommand::Info {
@@ -248,14 +254,7 @@ impl Surface {
         match self {
             Self::Mcp => format!("Retry pkg_info with target={}.", json!(target)),
             Self::Cli => {
-                let operand = if target
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"_:@%+=,./-".contains(&byte))
-                {
-                    target.to_owned()
-                } else {
-                    format!("'{}'", target.replace('\'', "'\"'\"'"))
-                };
+                let operand = quote_cli_arg(target);
                 let verbose = if input.verbose { " --verbose" } else { "" };
                 let json = if input.format == Format::Json {
                     " --json"
@@ -365,6 +364,18 @@ fn print_diagnostics(request: RequestDiagnostics<'_>) {
 }
 
 type Failure = ToolError;
+
+fn quote_cli_arg(argument: &str) -> String {
+    if !argument.is_empty()
+        && argument
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_:@%+=,./-".contains(&byte))
+    {
+        argument.to_owned()
+    } else {
+        format!("'{}'", argument.replace('\'', "'\"'\"'"))
+    }
+}
 
 fn configuration(message: &str) -> Failure {
     Failure::new("INVALID_ARGUMENT", message, false)

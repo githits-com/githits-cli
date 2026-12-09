@@ -1,4 +1,5 @@
 mod project;
+pub use project::DependencyTextOptions;
 
 use crate::{ApiError, Format, Target, ToolError};
 use githits_api::{
@@ -184,6 +185,6 @@ impl DependencyQuery {
 
 impl DependencyOutcome {
     pub fn json(&self) -> serde_json::Value {
-        serde_json::to_value(self.project()).expect("serializable dependency evidence")
+        serde_json::to_value(self.project(false)).expect("serializable dependency evidence")
     }
 }

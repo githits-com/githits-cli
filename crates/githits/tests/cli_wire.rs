@@ -673,3 +673,48 @@ fn search_cli_explains_the_missing_scope_in_json() {
     assert_eq!(error["code"], "INVALID_ARGUMENT");
     assert_eq!(error["error"], "Provide at least one --in target.");
 }
+
+#[test]
+fn dependency_cli_uses_typed_suggestions_and_replays_the_flags() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        let request = read_request(&mut client);
+        assert!(request.starts_with(concat!(
+            "GET /v1/packages/npm/fixture/dependencies?version=9999.0.0",
+            "&fields=dependencies.direct%2Cdependencies.transitive%2Cdependencies.issues&max_depth=2 HTTP/1.1"
+        )));
+        respond(
+            &mut client,
+            "404 Not Found",
+            r#"{"code":"VERSION_NOT_FOUND","detail":"The requested release is unavailable.","available_package_versions":["1.2.3"]}"#,
+        );
+    });
+    let output = Command::new(CLI)
+        .args([
+            "pkg",
+            "deps",
+            "--depth",
+            "2",
+            "npm:fixture@9999.0.0",
+            "--issues",
+            "--json",
+        ])
+        .env("GITHITS_ENV", "prod")
+        .env("GITHITS_PUBLIC_API_URL", url)
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .env_remove("GITHITS_DEBUG")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "VERSION_NOT_FOUND");
+    assert_eq!(error["error"], "The requested release is unavailable.");
+    assert_eq!(
+        error["details"]["action"],
+        "Try: githits pkg deps --depth 2 npm:fixture@1.2.3 --issues --json"
+    );
+    server.join().unwrap();
+}
