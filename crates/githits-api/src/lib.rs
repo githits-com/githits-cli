@@ -5,12 +5,14 @@ mod grep;
 mod list;
 mod package;
 mod read;
+mod search;
 
 pub use grep::*;
 pub use list::*;
 pub use package::*;
 pub use read::*;
 pub use reqwest::Url;
+pub use search::*;
 
 use reqwest::{RequestBuilder, StatusCode, header};
 use serde::{Deserialize, de::DeserializeOwned};

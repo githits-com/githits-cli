@@ -79,6 +79,15 @@ deadline is longer. This also applies to continuations. `ListProblem` preserves
 an indexing reference and the repository URL and commit SHA when the public
 API supplies them.
 
+The `SearchApi` boundary starts discovery with `POST /v1/searches` and reads
+existing sessions with `GET /v1/searches/{search_ref}`. Both calls share the
+public evidence selectors. Result, source and progress snapshots are separate
+optional groups. A terminal observation can retain its reference and latest
+result. Pass the reference as one opaque operand and change query or page
+parameters only by starting a new search. Status diagnostics show the route
+without the reference. The client rejects waits above the public limit of
+60000 ms before sending a request.
+
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an
 explicit version, it also requests the selected-release changelog body to
