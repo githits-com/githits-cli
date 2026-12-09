@@ -1,14 +1,16 @@
 use serde_json::Value;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CLI: &str = env!("CARGO_BIN_EXE_githits");
 const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
+const CODE_DIFF_PATCH: &str = include_str!("../../githits-api/tests/fixtures/code-diff.json");
+const CODE_DIFF_MISSING_VERSION: &str = r#"{"code":"VERSION_NOT_FOUND","detail":"The requested release is unavailable.","side":"to","published_versions":["2.0.0"],"available_versions":[{"ref":"refs/tags/2.0.0","version":"2.0.0"}]}"#;
 
 #[test]
 fn requires_https_for_non_loopback_overrides_before_loading_credentials() {
@@ -287,19 +289,210 @@ fn respond(client: &mut TcpStream, status: &str, body: &str) {
     ).unwrap();
 }
 
-fn package_server(
+fn api_fixture_server(
     status: &'static str,
-    body: &'static str,
+    body: impl Into<String>,
 ) -> (String, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    let body = body.into();
     let server = std::thread::spawn(move || {
         let (mut client, _) = listener.accept().unwrap();
         let request = read_request(&mut client);
-        respond(&mut client, status, body);
+        respond(&mut client, status, &body);
         request
     });
     (url, server)
+}
+
+#[test]
+fn code_diff_cli_suppresses_patch_with_implicit_inventory_limit() {
+    let mut patch: Value = serde_json::from_str(CODE_DIFF_PATCH).unwrap();
+    patch["scope"]["path_glob"] = Value::Null;
+    patch["content_coverage"] = Value::from("complete");
+    patch["content_failure"] = Value::Null;
+    patch["files"].as_array_mut().unwrap().truncate(1);
+    for explicit_max_files in [false, true] {
+        let (url, server) = api_fixture_server("200 OK", patch.to_string());
+        let mut command = Command::new(CLI);
+        command
+            .args(["code", "diff", "npm:@fixture/example", "1.0..2.0.0"])
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+        if explicit_max_files {
+            command.args(["--max-files", "1"]);
+        }
+        let output = command.output().unwrap();
+        let diagnostics = String::from_utf8(output.stderr).unwrap();
+        assert!(diagnostics.contains("More matching files exist"));
+        if explicit_max_files {
+            assert!(output.status.success());
+            assert!(String::from_utf8(output.stdout).unwrap().contains("+new\n"));
+        } else {
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+            assert!(diagnostics.contains("Patch output was suppressed"));
+        }
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/code/diff?fields=files.patch"));
+        let (_, body) = request.split_once("\r\n\r\n").unwrap();
+        let body: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body["max_files"].as_u64(), explicit_max_files.then_some(1));
+    }
+}
+
+#[test]
+fn code_diff_cli_replays_the_typed_missing_version_action() {
+    let run = |status, body, args: &[&str]| {
+        let (url, server) = api_fixture_server(status, body);
+        let output = Command::new(CLI)
+            .args(args)
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .output()
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/code/diff?fields=files "));
+        let (_, body) = request.split_once("\r\n\r\n").unwrap();
+        (output, serde_json::from_str::<Value>(body).unwrap())
+    };
+    let (missing, body) = run(
+        "404 Not Found",
+        CODE_DIFF_MISSING_VERSION,
+        &[
+            "code",
+            "diff",
+            "npm:@fixture/example",
+            "1.0..9.0.0",
+            "--name-only",
+            "--max-files",
+            "1",
+            "--json",
+            "--",
+            "lib",
+        ],
+    );
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    assert_eq!(body["to_version"], "9.0.0");
+    let error: Value = serde_json::from_slice(&missing.stderr).unwrap();
+    assert_eq!(error["code"], "VERSION_NOT_FOUND");
+    assert_eq!(error["details"]["side"], "to");
+    let action = error["details"]["action"].as_str().unwrap();
+    assert_eq!(
+        action,
+        "Try: githits code diff npm:@fixture/example 1.0..2.0.0 --name-only --max-files 1 --json -- lib"
+    );
+
+    let args: Vec<_> = action
+        .strip_prefix("Try: githits ")
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    let (success, replayed) = run("200 OK", CODE_DIFF_PATCH, &args);
+    assert!(success.status.success());
+    let mut expected = body;
+    expected["to_version"] = Value::from("2.0.0");
+    assert_eq!(replayed, expected);
+}
+
+#[test]
+fn code_diff_mcp_renders_a_typed_missing_version_action() {
+    let (url, server) = api_fixture_server("404 Not Found", CODE_DIFF_MISSING_VERSION);
+    let mut child = Command::new(CLI)
+        .args(["mcp", "start"])
+        .env("GITHITS_ENV", "prod")
+        .env("GITHITS_PUBLIC_API_URL", url)
+        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+    writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"wire","version":"1"}}})).unwrap();
+    let response: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
+    assert_eq!(response["id"], 1);
+    writeln!(
+        input,
+        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+    )
+    .unwrap();
+    writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"code_diff","arguments":{"target":"npm:@fixture/example","from":"1.0","to":"9.0.0"}}})).unwrap();
+    let response: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    assert!(
+        server
+            .join()
+            .unwrap()
+            .starts_with("POST /v1/code/diff?fields=files ")
+    );
+    assert_eq!(response["id"], 2);
+    assert_eq!(response["result"]["isError"], true);
+    assert_eq!(
+        response["result"]["content"][0]["text"],
+        "The requested release is unavailable.\nComparison side: to\n\nRetry code_diff with to=\"2.0.0\"."
+    );
+}
+
+#[test]
+fn cli_reports_terms_acceptance_in_text_and_json() {
+    let message = "Terms acceptance required. Run `githits settings terms accept`, then retry.";
+    let cases: [(&[&str], &str); 4] = [
+        (
+            &["code", "diff", "npm:express", "4.18.1..4.18.2"],
+            "POST /v1/code/diff?",
+        ),
+        (&["read", "npm:express", "README.md"], "GET /v1/read?"),
+        (
+            &["pkg", "info", "npm:express"],
+            "GET /v1/packages/npm/express?",
+        ),
+        (
+            &["pkg", "deps", "npm:express@4.21.2"],
+            "GET /v1/packages/npm/express/dependencies?",
+        ),
+    ];
+    for (args, request) in cases {
+        for json in [false, true] {
+            let (url, server) = api_fixture_server(
+                "403 Forbidden",
+                r#"{"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Terms acceptance required.","terms_url":"https://example.test/terms","acceptance_url":"https://example.test/accept"}"#,
+            );
+            let mut command = Command::new(CLI);
+            command
+                .args(args)
+                .env("GITHITS_ENV", "prod")
+                .env("GITHITS_PUBLIC_API_URL", url)
+                .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+            if json {
+                command.arg("--json");
+            }
+            let output = command.output().unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+            assert!(server.join().unwrap().starts_with(request));
+            if json {
+                let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+                assert_eq!(error["code"], "TERMS_ACCEPTANCE_REQUIRED");
+                assert_eq!(error["error"], message);
+                assert_eq!(error["details"]["action"], "githits settings terms accept");
+                assert_eq!(error["details"]["termsUrl"], "https://example.test/terms");
+                assert_eq!(
+                    error["details"]["acceptanceUrl"],
+                    "https://example.test/accept"
+                );
+            } else {
+                assert_eq!(
+                    String::from_utf8(output.stderr).unwrap(),
+                    format!("{message}\n")
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -375,9 +568,19 @@ fn pkg_info_batch_bounds_parallel_requests_and_preserves_every_position() {
 
 #[test]
 fn pkg_info_batch_reports_auth_and_access_failures_for_the_whole_call() {
-    for (status, code) in [
-        ("401 Unauthorized", "AUTH_REQUIRED"),
-        ("403 Forbidden", "ACCESS_DENIED"),
+    for (status, body, code) in [
+        ("401 Unauthorized", "{}", "AUTH_REQUIRED"),
+        ("403 Forbidden", "{}", "ACCESS_DENIED"),
+        (
+            "403 Forbidden",
+            r#"{"code":"FORBIDDEN","detail":"Access is forbidden."}"#,
+            "ACCESS_DENIED",
+        ),
+        (
+            "403 Forbidden",
+            r#"{"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Terms acceptance required."}"#,
+            "TERMS_ACCEPTANCE_REQUIRED",
+        ),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -389,7 +592,7 @@ fn pkg_info_batch_reports_auth_and_access_failures_for_the_whole_call() {
                     respond(&mut client, "200 OK", EXPRESS);
                 } else {
                     assert!(request.starts_with("GET /v1/packages/npm/blocked-fixture?"));
-                    respond(&mut client, status, "{}");
+                    respond(&mut client, status, body);
                 }
             }
         });
@@ -414,6 +617,9 @@ fn pkg_info_batch_reports_auth_and_access_failures_for_the_whole_call() {
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["code"], code);
         assert!(error.get("results").is_none());
+        if code == "TERMS_ACCEPTANCE_REQUIRED" {
+            assert_eq!(error["details"]["action"], "githits settings terms accept");
+        }
         server.join().unwrap();
     }
 }
@@ -447,7 +653,7 @@ fn pkg_info_batch_rejects_mixed_inputs_and_over_limit_batches_before_requests() 
 
 #[test]
 fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
-    let (url, server) = package_server("200 OK", EXPRESS);
+    let (url, server) = api_fixture_server("200 OK", EXPRESS);
     let output = Command::new(CLI)
         .args(["pkg", "info", "npm:express@4.21.2", "--json"])
         .env("GITHITS_ENV", "dev")
@@ -500,7 +706,7 @@ fn pkg_info_json_reports_a_lookup_failure_in_stdout_with_exit_status_one() {
         ),
         ("502 Bad Gateway", "", "BACKEND_ERROR", false),
     ] {
-        let (url, server) = package_server(status, body);
+        let (url, server) = api_fixture_server(status, body);
         let output = Command::new(CLI)
             .args(["pkg", "info", "npm:missing-fixture", "--json"])
             .env("GITHITS_ENV", "prod")

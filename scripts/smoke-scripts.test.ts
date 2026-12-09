@@ -14,6 +14,7 @@ import {
   assertTransitiveVulnerabilityText,
   buildMcpParityCommand,
   compareActiveSearchStatusText,
+  compareCodeDiffJson,
   compareDependencyJson,
   compareGrepJson,
   compareListJson,
@@ -34,6 +35,37 @@ import {
 import { parseMcpCallArgs } from "./mcp-call.ts";
 import { parseMcpSmokeArgs, STABLE_MCP_SMOKE_CONFIG } from "./mcp-smoke.ts";
 import { toStdioLaunch } from "./smoke-launch-target.ts";
+
+it("reports only absent code diff correspondence and partial error identity as gaps", () => {
+  expect(parseCliSmokeArgs(["--case", "code_diff"]).caseName).toBe("code_diff");
+  const expected = {
+    from: { releaseCorrespondence: null },
+    to: { releaseCorrespondence: "unverified" },
+  };
+  expect(compareCodeDiffJson({ from: {}, to: {} }, expected)).toEqual({
+    known: ["from.releaseCorrespondence", "to.releaseCorrespondence"],
+    unexpected: [],
+  });
+  expect(compareCodeDiffJson(expected, expected)).toEqual({
+    known: [],
+    unexpected: [],
+  });
+  expect(
+    compareCodeDiffJson(
+      { from: { releaseCorrespondence: "unverified" }, to: expected.to },
+      expected,
+    ).unexpected,
+  ).toEqual(["from.releaseCorrespondence"]);
+  expect(
+    compareCodeDiffJson(
+      { details: { side: "to" } },
+      { details: { side: "from", codeDiffResolution: { from: "a", to: "b" } } },
+    ),
+  ).toEqual({
+    known: ["details.codeDiffResolution"],
+    unexpected: ["details.side"],
+  });
+});
 
 it("keeps dependency replay gaps visible until the typed array appears", () => {
   expect(parseCliSmokeArgs(["--case", "pkg_deps"]).caseName).toBe("pkg_deps");

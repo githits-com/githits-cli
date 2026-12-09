@@ -1,4 +1,5 @@
 mod auth;
+mod code_diff;
 mod dependencies;
 mod grep;
 mod list;
@@ -43,6 +44,11 @@ enum Command {
         #[command(subcommand)]
         command: PackageCommand,
     },
+    /// Compare exact source changes.
+    Code {
+        #[command(subcommand)]
+        command: CodeCommand,
+    },
     /// Run GitHits as an MCP server.
     Mcp {
         #[command(subcommand)]
@@ -72,6 +78,12 @@ enum PackageCommand {
 }
 
 #[derive(Subcommand)]
+enum CodeCommand {
+    /// Compare resolved repository trees.
+    Diff(Box<code_diff::CodeDiffArgs>),
+}
+
+#[derive(Subcommand)]
 enum McpCommand {
     /// Start the stdio MCP server.
     Start,
@@ -84,6 +96,9 @@ async fn main() -> ExitCode {
         Err(exit) => return exit,
     };
     match cli.command {
+        Command::Code {
+            command: CodeCommand::Diff(args),
+        } => args.run().await,
         Command::Grep(args) => args.run().await,
         Command::List(args) => args.run().await,
         Command::Read(args) => args.run().await,
@@ -129,7 +144,8 @@ async fn main() -> ExitCode {
                         ExitCode::FAILURE
                     }
                 }
-                Err(failure) => {
+                Err(mut failure) => {
+                    auth::add_terms_action(&mut failure);
                     if json {
                         eprintln!("{}", failure.json());
                     } else {
@@ -292,7 +308,12 @@ async fn execute(
             async move {
                 let result = target.run(api, input.format, input.verbose).await;
                 Ok(match result {
-                    Err(error) if matches!(error.code, "AUTH_REQUIRED" | "ACCESS_DENIED") => {
+                    Err(error)
+                        if matches!(
+                            error.code,
+                            "AUTH_REQUIRED" | "ACCESS_DENIED" | "TERMS_ACCEPTANCE_REQUIRED"
+                        ) =>
+                    {
                         return Err(error);
                     }
                     Err(error) => {

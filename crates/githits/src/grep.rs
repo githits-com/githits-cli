@@ -148,7 +148,8 @@ impl GrepArgs {
         match self.execute(options).await {
             Ok(text) if writeln!(stdout().lock(), "{text}").is_ok() => ExitCode::SUCCESS,
             Ok(_) => ExitCode::FAILURE,
-            Err(error) => {
+            Err(mut error) => {
+                crate::auth::add_terms_action(&mut error);
                 if json {
                     eprintln!("{}", error.json());
                 } else if matches!(error.code, "AUTH_REQUIRED" | "REAUTH_REQUIRED") {

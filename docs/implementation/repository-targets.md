@@ -69,8 +69,10 @@ rejected. Authority checks retain raw spelling so URL normalization cannot
 silently admit an encoded host or erase a port. These rules match backend
 provider canonicalization from PR 3815 at `ab4e8e9`.
 
-Search, navigation, resolve canonical-input recognition and code-diff target
-identity all share this grammar. Canonical full URLs do not need fuzzy resolve. Resolver output uses the
+TypeScript search, navigation, resolve canonical-input recognition and code-diff
+target identity all share this grammar. Native code diff follows the public API's
+[supported repository providers](rust-workspace.md#embedding).
+Canonical full URLs do not need fuzzy resolve. Resolver output uses the
 backend searchTarget HTTPS address while preserving its distinct canonicalKey
 as identity; see [target resolution](resolve-target.md#identity-and-replay-addresses).
 The backend owns native source access and raw-diff availability; the client adds

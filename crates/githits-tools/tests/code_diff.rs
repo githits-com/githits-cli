@@ -1,10 +1,47 @@
 use githits_tools::{
     CodeDiffApi, CodeDiffError, CodeDiffFields, CodeDiffMcpInput, CodeDiffOptions, CodeDiffQuery,
-    CodeDiffRequest, CodeDiffResponse, CodeDiffSide, CodeDiffView, code_diff_retry,
-    tool_definition,
+    CodeDiffRequest, CodeDiffResponse, CodeDiffSide, CodeDiffView, ToolError, code_diff_retry,
+    format_code_diff_error, tool_definition,
 };
 use serde_json::{Value, json};
 use std::sync::Mutex;
+
+#[test]
+fn code_diff_error_text_preserves_lookup_and_rate_limit_recovery() {
+    let lookup = ToolError {
+        details: Some(json!({
+            "side":"to",
+            "publishedVersions":["2.0.0","2.1.0"],
+            "action":"Retry code_diff with to=\"2.0.0\"."
+        })),
+        ..ToolError::new(
+            "VERSION_NOT_FOUND",
+            "The requested release is unavailable.",
+            false,
+        )
+    };
+    assert_eq!(
+        format_code_diff_error(&lookup, false, 80),
+        "The requested release is unavailable.\nPublished versions: 2.0.0, 2.1.0\nComparison side: to\n\nRetry code_diff with to=\"2.0.0\"."
+    );
+
+    let rate_limit = ToolError {
+        details: Some(json!({"retryAfterMs":1200,"side":"from","stage":"resolution"})),
+        ..ToolError::new(
+            "RATE_LIMITED",
+            "Rate limited; retry after the limit resets.",
+            true,
+        )
+    };
+    assert_eq!(
+        format_code_diff_error(&rate_limit, true, 80),
+        "Rate limited. Try again in 2 seconds.\n  side: from\n  stage: resolution"
+    );
+    assert_eq!(
+        format_code_diff_error(&rate_limit, false, 80),
+        "Rate limited. Try again in 2 seconds.\nComparison side: from"
+    );
+}
 
 struct Source {
     result: Value,
@@ -403,5 +440,125 @@ fn uses_the_shared_diff_descriptor() {
     assert_eq!(
         descriptor.input_schema["required"],
         json!(["target", "from", "to"])
+    );
+}
+
+#[tokio::test]
+async fn only_explicit_bounds_authorize_bounded_patch_output() {
+    use githits_tools::CodeDiffTerminalOptions;
+    let mut result = evidence();
+    result["files"][1]["path_encoding"] = json!("utf8");
+    result["files"][1]["content_safety"] = json!({"filtered":false,"modifications":[]});
+    let source = Source::new(result.clone());
+    let render = |files, bytes| {
+        CodeDiffQuery::prepare_cli(
+            Some("npm:@fixture/example"),
+            None,
+            "1..2",
+            CodeDiffOptions {
+                max_files: files,
+                max_patch_bytes: bytes,
+                ..CodeDiffOptions::default()
+            },
+        )
+        .unwrap()
+    };
+    for (files, bytes) in [(None, None), (Some(2), None), (None, Some(1024))] {
+        let output = render(files, bytes)
+            .run(&source)
+            .await
+            .unwrap()
+            .terminal(CodeDiffTerminalOptions::default());
+        assert!(output.patch_suppressed);
+        assert!(output.stdout.is_empty());
+        assert!(output.stderr.contains("Patch output was suppressed"));
+    }
+    let output = render(Some(2), Some(1024))
+        .run(&source)
+        .await
+        .unwrap()
+        .terminal(CodeDiffTerminalOptions::default());
+    assert!(!output.patch_suppressed);
+    assert!(output.stdout.starts_with("--- /dev/null\n+++ "));
+    assert!(output.stdout.ends_with(" (total_patch_bytes)\n"));
+    assert!(
+        output
+            .stderr
+            .contains("More matching files exist than the 2 returned")
+    );
+
+    for (field, replacement) in [
+        ("path_encoding", json!("byte_escaped")),
+        ("content_status", json!("binary")),
+        (
+            "content_safety",
+            json!({"filtered":true,"modifications":["invisible_controls_stripped"]}),
+        ),
+        ("content_omission_reason", json!("other_bound")),
+    ] {
+        let mut unsafe_result = result.clone();
+        unsafe_result["files"][1][field] = replacement;
+        let output = render(Some(2), Some(1024))
+            .run(&Source::new(unsafe_result))
+            .await
+            .unwrap()
+            .terminal(CodeDiffTerminalOptions::default());
+        assert!(output.patch_suppressed, "{field}");
+        assert!(output.stdout.is_empty(), "{field}");
+    }
+}
+
+#[tokio::test]
+async fn mcp_bounds_patch_previews_and_clearly_reports_omitted_rows() {
+    let mut result = evidence();
+    let file = result["files"][0].clone();
+    let mut files = vec![file; 21];
+    files[0]["patch"] = json!(format!("--- a/file\n+++ b/file\n+{}", "界".repeat(150)));
+    for (index, file) in files.iter_mut().enumerate().skip(1) {
+        file["path"] = json!(format!("lib/row-{index:02}.rs"));
+    }
+    result["files"] = json!(files);
+    let output = mcp(json!({"target":"npm:@fixture/example","from":"1","to":"2","view":"patch"}))
+        .prepare()
+        .unwrap()
+        .run(&Source::new(result))
+        .await
+        .unwrap()
+        .mcp_text();
+    assert!(output.contains("patch preview (truncated): --- /dev/null"));
+    assert!(output.contains("1 additional file(s) omitted from compact text"));
+    assert!(output.contains("1 preview truncated"));
+    assert!(output.contains("JSON cannot recover backend-omitted content"));
+    assert!(!output.contains("row-20.rs"));
+    let preview = output
+        .lines()
+        .find(|line| line.starts_with("      +界"))
+        .unwrap();
+    assert!(preview.len() <= 326);
+}
+
+#[test]
+fn retry_replaces_only_the_failed_range_side_and_preserves_flags_and_glob() {
+    let original = [
+        "code",
+        "diff",
+        "--repo-url",
+        "https://github.com/fixture/example",
+        "missing..v2",
+        "--stat",
+        "--max-files=2",
+        "--",
+        "lib/a..b\nfile",
+    ]
+    .map(str::to_owned);
+    let retry = githits_tools::CodeDiffRetry {
+        side: CodeDiffSide::From,
+        replacement: "v1",
+    };
+    assert_eq!(
+        retry.cli_action(&original, "missing..v2").as_deref(),
+        Some(
+            r"Try: githits code diff --repo-url https://github.com/fixture/example v1..v2 --stat --max-files=2 -- $'lib/a..b\x0afile'"
+        )
     );
 }

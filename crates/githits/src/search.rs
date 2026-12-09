@@ -183,7 +183,8 @@ fn print_result(
                 ExitCode::FAILURE
             }
         }
-        Err(error) => {
+        Err(mut error) => {
+            crate::auth::add_terms_action(&mut error);
             if format == Format::Json {
                 eprintln!("{}", error.json());
             } else {
