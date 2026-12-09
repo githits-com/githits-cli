@@ -1298,25 +1298,31 @@ it("reports source-only search text gaps without hiding changed hit coordinates"
   });
 });
 
-it("reports missing preparation estimates without losing the exact poll action", () => {
+it("reports missing preparation estimates without losing poll action or target context", () => {
   const followUp =
     "\n\nFollow-up:\n  githits search-status open-search --wait 30000";
-  const output =
-    "No results available yet.\n  Requested target is being indexed; no current snapshot is available yet." +
-    followUp;
-  const baseline =
-    "No results available yet.\n\nPreparing:\n  - example (indexing, estimated total: 15s)" +
-    followUp;
-  expect(compareActiveSearchStatusText(output, baseline)).toEqual({
+  const target = {
+    requested: "npm:example@1",
+    resolvedRequested: "1",
+    availableVersions: [{ version: "2", ref: "v2" }],
+  };
+  const output = `No results available yet.\n  Requested target is being indexed; no current snapshot is available yet.\n\n- npm:example@1 -> 1\n  indexed: versions 2${followUp}`;
+  const baseline = `No results available yet.\n\nPreparing:\n  - example (indexing, estimated total: 15s)\n    Requested: npm:example@1${followUp}`;
+  expect(compareActiveSearchStatusText(output, baseline, target)).toEqual({
     known: ["search preparation estimates and attribution"],
     unexpected: [],
   });
-  expect(
-    compareActiveSearchStatusText(
-      output.replace("open-search", "other-search"),
-      baseline,
-    ).unexpected,
-  ).toEqual(["search text"]);
+  for (const [from, to] of [
+    ["open-search", "other-search"],
+    ["npm:example@1", "npm:unrelated@999"],
+    ["indexed: versions 2", "unavailable: code"],
+    ["versions 2", "versions 123"],
+  ] as const) {
+    expect(
+      compareActiveSearchStatusText(output.replace(from, to), baseline, target)
+        .unexpected,
+    ).toEqual(["search text"]);
+  }
 });
 
 it("reports only estimate-driven wait drift for the same search action", () => {

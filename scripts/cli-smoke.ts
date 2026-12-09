@@ -2211,33 +2211,99 @@ function estimatedPollWaitDifference(
 export function compareActiveSearchStatusText(
   actual: string,
   expected: string,
+  observedTarget: unknown,
 ): PackageComparison {
   const diff = compareSearchText(actual, expected);
   if (diff.unexpected.length === 0) return diff;
-  const followUp = (text: string): string | undefined =>
-    text.split("\n\nFollow-up:\n")[1];
-  const actualAction = followUp(actual);
-  const expectedAction = followUp(expected);
-  const waitDifference = estimatedPollWaitDifference(
-    actualAction,
-    expectedAction,
-  );
+  const target = asComparisonRecord(observedTarget);
+  if (typeof target?.requested !== "string") return diff;
+  const requested = target.requested;
+  const resolved =
+    typeof target.resolvedRequested === "string"
+      ? target.resolvedRequested
+      : undefined;
+  const compact = resolved?.split("@").at(-1);
+  const headers = [
+    `- ${requested}`,
+    `- ${requested} -> ${resolved}`,
+    `- ${requested} -> ${compact}`,
+  ];
+  const parts = (text: string): string[] => text.split("\n\n");
+  const reference = parts(expected);
+  const prose = parts(actual);
   if (
-    actual.startsWith("No results available yet.\n") &&
-    expected.startsWith("No results available yet.\n\nPreparing:\n") &&
-    !actual.includes("\nPreparing:\n") &&
-    actualAction !== undefined &&
-    (actualAction === expectedAction || waitDifference !== undefined)
-  ) {
-    return {
-      known: [
-        "search preparation estimates and attribution",
-        ...(waitDifference ? [waitDifference] : []),
-      ],
-      unexpected: [],
-    };
-  }
-  return diff;
+    reference[0] !== "No results available yet." ||
+    prose[0] !==
+      "No results available yet.\n  Requested target is being indexed; no current snapshot is available yet." ||
+    !reference[1]?.startsWith("Preparing:\n") ||
+    !reference[1]
+      .split("\n")
+      .some((line) => line.trim() === `Requested: ${requested}`)
+  )
+    return diff;
+
+  const group = prose[1]?.split("\n");
+  if (!group || !headers.includes(group[0] ?? "")) return diff;
+  const readiness = group
+    .slice(1)
+    .map((line) => line.trim())
+    .join(" ");
+  if (
+    readiness !== "indexing" &&
+    readiness !== "pending" &&
+    !knownIndexedAlternatives(readiness, target)
+  )
+    return diff;
+
+  const actualFooter = prose.slice(2).join("\n\n");
+  const expectedFooter = reference.slice(2).join("\n\n");
+  const poll = "Follow-up:\n";
+  if (!actualFooter.startsWith(poll) || !expectedFooter.startsWith(poll))
+    return diff;
+  const waitDifference = estimatedPollWaitDifference(
+    actualFooter.slice(poll.length),
+    expectedFooter.slice(poll.length),
+  );
+  if (actualFooter !== expectedFooter && !waitDifference) return diff;
+  return {
+    known: [
+      "search preparation estimates and attribution",
+      ...(waitDifference ? [waitDifference] : []),
+    ],
+    unexpected: [],
+  };
+}
+
+function knownIndexedAlternatives(
+  readiness: string,
+  target: Record<string, unknown>,
+): boolean {
+  if (!readiness.startsWith("indexed: ")) return false;
+  const groups = [
+    ["versions", target.availableVersions],
+    ["refs", target.availableRefs],
+    ["suggested refs", target.suggestedRefs],
+  ] as const;
+  const labels = groups.flatMap(([label, values]) => {
+    if (!Array.isArray(values)) return [];
+    const alternatives = [
+      ...new Set(
+        values.flatMap((value) => {
+          const artifact = asComparisonRecord(value);
+          const name =
+            label === "versions"
+              ? (artifact?.version ?? artifact?.ref)
+              : artifact?.ref;
+          return typeof name === "string" ? [name] : [];
+        }),
+      ),
+    ];
+    if (!alternatives.length) return [];
+    const extra =
+      alternatives.length > 3 ? ` (+${alternatives.length - 3} more)` : "";
+    return [`${label} ${alternatives.slice(0, 3).join(", ")}${extra}`];
+  });
+  return labels.length > 0 && readiness === `indexed: ${labels.join(", ")}`;
 }
 
 async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {
@@ -2445,7 +2511,7 @@ async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {
         "search",
         "cache",
         "--in",
-        "npm:lodash@4.13.1",
+        "npm:lodash@4.12.0",
         "--source",
         "code",
         "--wait",
@@ -2499,7 +2565,8 @@ async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {
           `same-ref ${surface} status JSON`,
           compareSearchJson(actual, expected, true),
         );
-      if (asComparisonRecord(actual.progress) && !actual.completed) {
+      const progress = asComparisonRecord(actual.progress);
+      if (progress && !actual.completed) {
         const statusText = async (target: CliLaunchTarget): Promise<string> =>
           surface === "CLI"
             ? assertTerminalOutput(
@@ -2529,7 +2596,11 @@ async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {
         if (baseline !== undefined)
           reportToolComparison(
             `same-ref ${surface} status text`,
-            compareActiveSearchStatusText(rendered, baseline),
+            compareActiveSearchStatusText(
+              rendered,
+              baseline,
+              Array.isArray(progress.targets) ? progress.targets[0] : undefined,
+            ),
           );
       }
     }
