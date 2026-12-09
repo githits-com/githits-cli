@@ -3218,22 +3218,20 @@ export function compareResolveTargetText(
   locators: ReadonlyMap<string, string>,
 ): PackageComparison {
   const known: string[] = [];
-  const reference = expected
-    .trimEnd()
-    .replace(
-      /^( {2}\d+\. | {7})(\S+)(?= (?:\[|·))/gm,
-      (line: string, indent: string, locator: string): string => {
-        const canonical = locators.get(locator);
-        if (!canonical) return line;
-        known.push(
-          `target ${locator} (distinct public replay locator unavailable)`,
-        );
-        return `${indent}${canonical}`;
-      },
-    );
+  const reference = expected.replace(
+    /^( {2}\d+\. | {7})(\S+)(?= (?:\[|·))/gm,
+    (line: string, indent: string, locator: string): string => {
+      const canonical = locators.get(locator);
+      if (!canonical) return line;
+      known.push(
+        `target ${locator} (distinct public replay locator unavailable)`,
+      );
+      return `${indent}${canonical}`;
+    },
+  );
   return {
     known,
-    unexpected: actual.trimEnd() === reference ? [] : ["terminal text"],
+    unexpected: actual === reference ? [] : ["terminal text"],
   };
 }
 
@@ -3351,14 +3349,12 @@ async function runResolveTargetCliSubset(
         const context = `resolve ${fixture.label} ${surface} ${format}`;
         const run = async (target: CliLaunchTarget): Promise<string> => {
           if (surface === "MCP") {
-            return (
-              await runMcpOutput(
-                tool,
-                { ...fixture.input, format },
-                env,
-                target,
-              )
-            ).trim();
+            return runMcpOutput(
+              tool,
+              { ...fixture.input, format },
+              env,
+              target,
+            );
           }
           const result = await runCliWithEnv(
             [
@@ -3377,10 +3373,14 @@ async function runResolveTargetCliSubset(
             result.stdout.trim().length > 0,
             `${context}: expected stdout`,
           );
-          return result.stdout.trim();
+          return result.stdout;
         };
         const actual = await run(options.target);
         if (format === "json") {
+          assert(
+            actual.endsWith("\n") === (surface === "CLI"),
+            `${context}: unexpected JSON line ending`,
+          );
           const value = parseJson(actual, context);
           assertRecord(value, context);
           assert(

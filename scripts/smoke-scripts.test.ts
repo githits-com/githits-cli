@@ -246,6 +246,13 @@ it("keeps resolver replay gaps and numeric transport precision explicit", () => 
   ).toEqual([]);
   expect(
     compareResolveTargetText(
+      actualText.trimEnd(),
+      referenceText,
+      comparison.locators,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
+  expect(
+    compareResolveTargetText(
       actualText.replace(`repo ${replay}`, `repo ${canonical}`),
       referenceText,
       comparison.locators,

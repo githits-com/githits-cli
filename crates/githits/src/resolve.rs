@@ -96,7 +96,11 @@ fn print_result(
     match result {
         Ok(outcome) => {
             let output = render(&outcome, format, options);
-            let written = stdout().lock().write_all(output.as_bytes());
+            let mut out = stdout().lock();
+            let written = match format {
+                Format::Json => writeln!(out, "{output}"),
+                Format::Text => out.write_all(output.as_bytes()),
+            };
             if written.is_ok() && outcome.best().is_some() {
                 ExitCode::SUCCESS
             } else {
@@ -133,7 +137,7 @@ fn render(
     options: ResolveTargetTextOptions,
 ) -> String {
     match format {
-        Format::Json => format!("{}\n", outcome.json()),
+        Format::Json => outcome.json().to_string(),
         Format::Text => outcome.text(options),
     }
 }

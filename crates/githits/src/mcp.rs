@@ -348,9 +348,20 @@ async fn call_package_report<T: DeserializeOwned>(
     run: impl AsyncFnOnce(T) -> Result<String, Failure>,
     output_format: impl FnOnce(&T) -> Format,
 ) -> CallToolResult {
-    call_report(name, arguments, run, output_format, |error| {
-        error.with_version_retry(|target| format!("Retry {name} with target={}.", json!(target)))
-    })
+    call_report(
+        name,
+        arguments,
+        async move |input| {
+            let mut output = run(input).await?;
+            output.truncate(output.trim_end().len());
+            Ok(output)
+        },
+        output_format,
+        |error| {
+            error
+                .with_version_retry(|target| format!("Retry {name} with target={}.", json!(target)))
+        },
+    )
     .await
 }
 
@@ -373,7 +384,7 @@ async fn call_report<T: DeserializeOwned>(
     };
     let format = output_format(&input);
     match run(input).await {
-        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
+        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(error) => {
             let mut error = recover(error);
             add_access_recovery(&mut error);
@@ -840,6 +851,19 @@ mod tests {
             payload["error"],
             "Inline single-release target already selects one release; drop `limit`."
         );
+    }
+
+    #[tokio::test]
+    async fn resolver_mcp_keeps_the_formatter_line_ending() {
+        let response = call_report(
+            "resolve_target",
+            json!({"name":"express"}),
+            async |_: ResolveTargetInput| Ok("Targets:\n".to_owned()),
+            |input| input.format,
+            |error| error,
+        )
+        .await;
+        assert_eq!(response.content[0].as_text().unwrap().text, "Targets:\n");
     }
 
     #[tokio::test]
