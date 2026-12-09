@@ -159,7 +159,9 @@ fn read_owner(path: &Path) -> OwnerState {
 
 fn reclaim(path: &Path) {
     match read_owner(path) {
-        OwnerState::Present(owner) if owner_is_dead(&owner) => reclaim_owner(path, &owner),
+        OwnerState::Present(owner) if owner_is_dead(&owner, inspect_process) => {
+            reclaim_owner(path, &owner);
+        }
         OwnerState::Missing => reclaim_ownerless(path),
         _ => {}
     }
@@ -245,8 +247,8 @@ fn current_process_start(pid: i32) -> Option<String> {
     start
 }
 
-fn owner_is_dead(owner: &Owner) -> bool {
-    let (gone, start) = inspect_process(owner.pid);
+fn owner_is_dead(owner: &Owner, inspect: impl FnOnce(i32) -> (bool, Option<String>)) -> bool {
+    let (gone, start) = inspect(owner.pid);
     gone || owner
         .process_started_at
         .as_ref()
@@ -422,6 +424,118 @@ mod tests {
         let lock = AuthLock::acquire_with_timeout(home.path(), Duration::from_secs(2)).unwrap();
         assert_ne!(lock.owner.id, record.id);
         assert_eq!(fs::read_dir(path).unwrap().count(), 1);
+    }
+
+    fn fixture_owner(id: &str) -> Owner {
+        Owner {
+            id: id.into(),
+            pid: i32::try_from(process::id()).unwrap(),
+            created_at: "2026-01-02T03:04:05.000Z".into(),
+            process_started_at: Some("2026-01-02T02:03:04.000Z".into()),
+        }
+    }
+
+    fn set_owner(path: &Path, owner: &Owner) {
+        fs::write(path.join(OWNER_FILE), serde_json::to_vec(owner).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn distinguishes_pid_reuse_from_live_or_unknown_ownership() {
+        let owner = fixture_owner("original");
+        assert!(owner_is_dead(&owner, |pid| {
+            assert_eq!(pid, owner.pid);
+            (false, Some("2026-01-02T04:05:06.000Z".into()))
+        }));
+        assert!(!owner_is_dead(&owner, |_| {
+            (false, owner.process_started_at.clone())
+        }));
+        assert!(!owner_is_dead(&owner, |_| (false, None)));
+    }
+
+    #[test]
+    fn keeps_an_owner_record_when_another_reclaimer_has_the_claim() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("auth.lock");
+        secure_dir(&path, false).unwrap();
+        let owner = fixture_owner("claimed");
+        let claim = path.join(format!("reclaim-{}", owner_hash(&owner.id)));
+        set_owner(&path, &owner);
+        write_exclusive(&claim, &[]).unwrap();
+
+        reclaim_owner(&path, &owner);
+
+        assert!(
+            matches!(read_owner(&path), OwnerState::Present(current) if current.id == owner.id)
+        );
+        assert!(claim.exists());
+    }
+
+    #[test]
+    fn a_delayed_reclaimer_keeps_a_successor() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("auth.lock");
+        secure_dir(&path, false).unwrap();
+        let old_owner = fixture_owner("old");
+        let successor = fixture_owner("successor");
+        set_owner(&path, &successor);
+
+        reclaim_owner(&path, &old_owner);
+
+        assert!(
+            matches!(read_owner(&path), OwnerState::Present(current) if current.id == successor.id)
+        );
+        assert_eq!(fs::read_dir(path).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stale_ownerless_reclamation_only_removes_known_claims() {
+        use std::fs::{File, FileTimes};
+        use std::time::SystemTime;
+
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("auth.lock");
+        secure_dir(&path, false).unwrap();
+        let unknown = path.join("reclaim-unexpected");
+        let claim = path.join(format!("reclaim-{}", owner_hash("stale")));
+        write_exclusive(&unknown, &[]).unwrap();
+        write_exclusive(&claim, &[]).unwrap();
+
+        let age_directory = || {
+            File::open(&path)
+                .unwrap()
+                .set_times(
+                    FileTimes::new()
+                        .set_modified(SystemTime::now() - ABANDONED_AFTER - Duration::from_secs(2)),
+                )
+                .unwrap();
+        };
+        reclaim_ownerless(&path);
+        assert!(claim.exists());
+        age_directory();
+        reclaim_ownerless(&path);
+        assert!(unknown.exists());
+        assert!(claim.exists());
+
+        fs::remove_file(unknown).unwrap();
+        age_directory();
+        reclaim_ownerless(&path);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn drop_leaves_a_lock_whose_owner_record_has_changed() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = AuthLock::acquire(home.path()).unwrap();
+        let path = home.path().join("auth.lock");
+        let successor = fixture_owner("successor");
+        set_owner(&path, &successor);
+
+        drop(lock);
+
+        assert!(
+            matches!(read_owner(&path), OwnerState::Present(current) if current.id == successor.id)
+        );
     }
 
     #[test]
