@@ -266,6 +266,10 @@ async fn keeps_typed_missing_version_alternatives() {
 async fn non_npm_omits_the_npm_group_projection() {
     let mut first = page(&[row("finding")], 1, None, false);
     summary(&mut first, 1, &[]);
+    first["filters"]
+        .as_object_mut()
+        .unwrap()
+        .remove("include_bundled_only_findings");
     first["package"]["registry"] = json!("pypi");
     first["vulnerabilities"]
         .as_object_mut()
@@ -284,6 +288,7 @@ async fn non_npm_omits_the_npm_group_projection() {
     let calls = api.calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].fields, [Summary, Advisories, UpgradePaths]);
+    assert_eq!(calls[0].bundled_only, None);
 }
 
 #[tokio::test]

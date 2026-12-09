@@ -98,7 +98,8 @@ impl VulnerabilityInput {
 impl VulnerabilityQuery {
     pub async fn run(self, api: &impl VulnerabilityApi) -> Result<VulnerabilityOutcome, ToolError> {
         let mut fields = vec![Summary, Advisories, UpgradePaths];
-        if self.target.registry == "npm" {
+        let grouped = self.target.registry == "npm";
+        if grouped {
             fields.push(Bundled);
         }
         let mut request = VulnerabilityRequest {
@@ -109,7 +110,7 @@ impl VulnerabilityQuery {
             scope: self.scope,
             min_severity: self.min_severity,
             include_withdrawn: self.include_withdrawn,
-            include_bundled_only_findings: Some(false),
+            include_bundled_only_findings: grouped.then_some(false),
             limit: None,
             after: None,
         };
