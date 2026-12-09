@@ -315,15 +315,25 @@ contract](https://github.com/githits-com/githits-cli/pull/621), [shared tool
 logic](https://github.com/githits-com/githits-cli/pull/622), and [native CLI and
 MCP](https://github.com/githits-com/githits-cli/pull/623).
 
-Port `pkg vulns` using the regular-only advisory page and explicit bundled
-group selector. The summary distinguishes affected counts for regular package
-evidence from findings that include bundled code. Each bundled group stays
-unrated. Order regular advisories and join bundled advisory metadata by the
-IDs in each group. Use the same resolved version and filters across advisory
-pages. The bundled selectors are available in development ahead of production
-deployment. The public API parity plan tracks remaining registry admission,
-assessment and publication provenance, per-artifact evidence, source details,
-and the transitive and related advisory reports.
+Rust `pkg vulns` reports ordinary advisories and independently counted unrated
+bundled groups. The native CLI and MCP share the formatter and replay typed
+version alternatives. Development parity records the remaining gaps in
+registry coverage, assessment and publication provenance, per-artifact
+evidence, source details, and transitive and related advisory reports.
+See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/624)
+and the [native hosts and comparison](https://github.com/githits-com/githits-cli/pull/625).
+Production parity requires deployment of the bundled public API projection.
+
+Rust `pkg changelog` uses the public changelog timeline for latest and range
+requests. Package inspection supplies exact release identity, notes and typed
+version recovery. The statement view uses timeline evidence only when its
+single selected release matches the exact facet and the recent-release window
+on the same immutable note. Keep exact release dates from package inspection.
+When the evidence cannot be matched, retain the exact entry and report that
+exact statements are unavailable. The public API still lacks exact statement
+selection, statement commits and generation state, and the standalone
+timeline does not accept Pub. Keep those gaps visible in the paired comparison.
+
 Later tool ordering and research progress stay at outcome level until
 reorientation.
 

@@ -1,0 +1,186 @@
+use super::{ChangelogMode, ChangelogOutcome, ChangelogView, EXACT_STATEMENTS_UNAVAILABLE};
+use githits_api::{ChangelogClassification, ChangelogEntry, ChangelogStatement};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+const INCOMPLETE_CHANGELOG_ANALYSIS: &str = "GitHits hasn't checked all the release notes yet.";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Filter<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from_version: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to_version: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changes: Option<&'a str>,
+}
+
+impl ChangelogOutcome {
+    /// Build the same compact evidence envelope for CLI and MCP.
+    pub fn json(&self) -> Value {
+        let mode = match self.query.mode() {
+            ChangelogMode::Latest => "latest",
+            ChangelogMode::Exact => "exact",
+            ChangelogMode::Range => "range",
+        };
+        let entries: Vec<_> = self
+            .entries
+            .iter()
+            .map(|entry| project_entry(entry, self.query.view, self.has_changelog))
+            .collect();
+        let mut result = json!({
+            "registry": self.query.target.registry,
+            "name": self.query.target.name,
+            "mode": mode,
+            "entries": {"count": entries.len(), "items": entries},
+        });
+        optional(&mut result, "source", self.source.as_deref());
+        let filter = json!(Filter {
+            from_version: self.query.from_version.as_deref(),
+            to_version: self.query.to_version.as_deref(),
+            limit: self.query.limit,
+            version: self.query.target.version.as_deref(),
+            changes: self.query.changes.map(|changes| changes.name()),
+        });
+        if filter.as_object().is_some_and(|fields| !fields.is_empty()) {
+            result["filter"] = filter;
+        }
+        let mut analysis = Vec::new();
+        if let Some(statements) = &self.statements {
+            result["statements"] = json!({
+                "count": statements.items.len(),
+                "totalCount": statements.total_count,
+                "matchingCount": statements.matching_count,
+                "items": statements.items.iter().map(project_statement).collect::<Vec<_>>(),
+                "coverage": statements.coverage,
+            });
+            for coverage in &statements.coverage {
+                if coverage.status == "not_assessed" || coverage.statements_not_assessed > 0 {
+                    let target = format!(
+                        "{}:{}@{}",
+                        self.query.target.registry, self.query.target.name, coverage.version
+                    );
+                    let operand = if target
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"_:@/.-".contains(&byte))
+                    {
+                        target.clone()
+                    } else {
+                        crate::format::shell_quote(&target)
+                    };
+                    analysis.push(json!({
+                        "version": coverage.version,
+                        "kind": "classification_incomplete",
+                        "message": INCOMPLETE_CHANGELOG_ANALYSIS,
+                        "retry": {
+                            "cli": format!("githits pkg changelog {operand}"),
+                            "mcp": {"tool": "pkg_changelog", "arguments": {"target": target}},
+                        },
+                    }));
+                }
+            }
+        } else if mode == "exact" && self.query.view == ChangelogView::Statements {
+            analysis.push(json!({
+                "version": self.entries[0].version,
+                "kind": "exact_statements_unavailable",
+                "message": EXACT_STATEMENTS_UNAVAILABLE,
+            }));
+        }
+        if !analysis.is_empty() {
+            result["analysis"] = json!(analysis);
+        }
+        result
+    }
+}
+
+fn project_entry(
+    entry: &ChangelogEntry,
+    view: ChangelogView,
+    has_changelog: Option<bool>,
+) -> Value {
+    let mut result = json!({"version": entry.version});
+    optional(
+        &mut result,
+        "normalizedVersion",
+        entry.normalized_version.as_deref(),
+    );
+    optional(&mut result, "publishedAt", entry.published_at.as_deref());
+    optional(&mut result, "htmlUrl", entry.html_url.as_deref());
+    if view == ChangelogView::Verbatim {
+        optional(&mut result, "body", entry.body.as_deref());
+    }
+    optional(&mut result, "hasChangelog", has_changelog);
+    result
+}
+
+fn project_statement(item: &ChangelogStatement) -> Value {
+    let mut result = json!({
+        "version": item.version,
+        "position": item.position,
+        "sourceIndex": item.source_index,
+        "sourcePosition": item.source_position,
+        "text": item.text,
+        "textTruncated": item.text_truncated,
+        "classification": null,
+    });
+    optional(&mut result, "heading", item.heading.as_deref());
+    optional(
+        &mut result,
+        "source",
+        item.source.as_deref().map(str::to_ascii_lowercase),
+    );
+    optional(&mut result, "url", item.url.as_deref());
+    optional(
+        &mut result,
+        "fullText",
+        item.full_text
+            .as_deref()
+            .filter(|value| *value != item.text),
+    );
+    if let Some(context) = &item.context {
+        let mut nested = json!({
+            "text": context.text,
+            "textTruncated": context.text_truncated,
+        });
+        optional(&mut nested, "heading", context.heading.as_deref());
+        optional(
+            &mut nested,
+            "fullText",
+            context
+                .full_text
+                .as_deref()
+                .filter(|value| *value != context.text),
+        );
+        result["context"] = nested;
+    }
+    if let ChangelogClassification::Assessed(label) = &item.classification {
+        let mut classification = json!({
+            "tier": label.tier.as_str(),
+            "ambiguous": label.ambiguous,
+            "model": label.model,
+            "formulation": label.formulation,
+        });
+        optional(&mut classification, "tierConfidence", label.tier_confidence);
+        optional(
+            &mut classification,
+            "kind",
+            label.kind.as_deref().map(str::to_ascii_lowercase),
+        );
+        optional(&mut classification, "kindConfidence", label.kind_confidence);
+        result["classification"] = classification;
+    } else {
+        result["classificationStatus"] = json!("unclassified");
+    }
+    result
+}
+
+fn optional(value: &mut Value, key: &str, data: Option<impl Serialize>) {
+    if let Some(data) = data {
+        value[key] = json!(data);
+    }
+}

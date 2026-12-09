@@ -553,6 +553,7 @@ async fn recovers_only_from_typed_version_suggestions() {
             _: DependencyRequest<'_>,
         ) -> Result<DependencyReport, ApiError> {
             Err(ApiError::VersionNotFound {
+                latest_version: None,
                 available_versions: self.0.clone(),
                 detail: Some("Did you mean 3.0.0?".into()),
             })

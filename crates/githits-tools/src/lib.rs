@@ -1,6 +1,7 @@
 //! Transport-neutral GitHits tool definitions, execution and output.
 
 mod catalog;
+mod changelog;
 mod code_diff;
 mod dependencies;
 mod error;
@@ -16,6 +17,10 @@ mod vulnerabilities;
 pub use catalog::{
     ToolAnnotations, ToolDefinition, definitions, grep_definition, mcp_session_prerequisite,
     quick_start_guide, search_definition, tool_definition,
+};
+pub use changelog::{
+    ChangelogInput, ChangelogMode, ChangelogOutcome, ChangelogQuery, ChangelogStatements,
+    ChangelogVersionCoverage, ChangelogView,
 };
 pub use code_diff::{
     CodeDiffMcpInput, CodeDiffOptions, CodeDiffOutcome, CodeDiffQuery, CodeDiffRetry,
@@ -36,6 +41,7 @@ pub use githits_api::{
     MAX_READ_WAIT_TIMEOUT_MS, PackageApi, PackageInfo, PackageRequest, ReadApi, ReadError,
     ReadRequest, ReadResponse, RequestDiagnostics, Url,
 };
+pub use githits_api::{ChangelogApi, ChangelogGroup, ChangelogRequest, ChangelogTimeline};
 pub use githits_api::{
     CodeDiffApi, CodeDiffError, CodeDiffFields, CodeDiffRequest, CodeDiffResponse, CodeDiffSide,
     CodeDiffTarget,

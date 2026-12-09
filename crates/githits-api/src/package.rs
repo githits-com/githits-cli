@@ -25,7 +25,10 @@ pub enum DataGroup {
     Downloads,
     GithubRepository,
     Security,
+    ChangelogMetadata,
     ChangelogBody,
+    RecentChangelogs,
+    VersionRecovery,
     Lifecycle,
 }
 
@@ -37,7 +40,10 @@ impl DataGroup {
             Self::Downloads => "package.downloads",
             Self::GithubRepository => "package.github_repository",
             Self::Security => "security",
+            Self::ChangelogMetadata => "selected_version.changelog",
             Self::ChangelogBody => "selected_version.changelog.body",
+            Self::RecentChangelogs => "selected_version.recent_changelogs",
+            Self::VersionRecovery => "version_recovery",
             Self::Lifecycle => "selected_version.lifecycle",
         }
     }
@@ -90,18 +96,23 @@ pub struct SelectedVersion {
     pub published_at: Option<String>,
     pub license: Option<String>,
     pub changelog: Option<Changelog>,
+    pub recent_changelogs: Option<Vec<ChangelogEntry>>,
     pub lifecycle: Option<Lifecycle>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Changelog {
+    pub detail_source: Option<String>,
     pub has_changelog: bool,
     pub entry: ChangelogEntry,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq)]
 pub struct ChangelogEntry {
+    pub version: Option<String>,
+    pub normalized_version: Option<String>,
     pub published_at: Option<String>,
+    pub html_url: Option<String>,
     pub body: Option<String>,
 }
 

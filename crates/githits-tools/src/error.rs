@@ -43,13 +43,18 @@ impl ToolError {
 
     /// Add a host-formatted retry command for the first available release.
     pub fn with_version_retry(mut self, action: impl FnOnce(&str) -> String) -> Self {
-        let replacement = self
-            .version_details()
-            .and_then(|(package, _, suggestions)| {
-                suggestions
-                    .first()
-                    .map(|version| format!("{package}@{version}"))
-            });
+        let replacement = self.details.as_ref().and_then(|details| {
+            let package = details.get("package")?.as_str()?;
+            if self.code != "VERSION_NOT_FOUND" {
+                return None;
+            }
+            let latest = details
+                .get("latestVersion")
+                .and_then(Value::as_str)
+                .filter(|value| !value.trim().is_empty() && !value.contains('\0'));
+            let version = latest.or_else(|| self.version_details()?.2.first().copied())?;
+            Some(format!("{package}@{version}"))
+        });
         if let (Some(replacement), Some(details)) = (replacement, &mut self.details)
             && details.get("action").is_none()
         {
@@ -222,7 +227,15 @@ impl ToolError {
             ApiError::VersionNotFound {
                 detail,
                 available_versions,
-            } => Self::version_not_found(target, available_versions, detail),
+                latest_version,
+            } => {
+                let mut error = Self::version_not_found(target, available_versions, detail);
+                if let Some(latest) = latest_version {
+                    error.details.as_mut().expect("version details")["latestVersion"] =
+                        json!(latest);
+                }
+                error
+            }
             error => Self::from_api(error, target),
         }
     }

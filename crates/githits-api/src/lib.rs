@@ -1,6 +1,7 @@
 //! Async client for the GitHits public API. The caller supplies credentials,
 //! the base URL, and the destination for diagnostics.
 
+mod changelog;
 mod code_diff;
 mod dependencies;
 mod grep;
@@ -10,6 +11,7 @@ mod read;
 mod search;
 mod vulnerabilities;
 
+pub use changelog::*;
 pub use code_diff::*;
 pub use dependencies::*;
 pub use grep::*;
@@ -71,6 +73,7 @@ pub enum ApiError {
     #[error("Version not found.")]
     VersionNotFound {
         available_versions: Vec<String>,
+        latest_version: Option<String>,
         detail: Option<String>,
     },
     #[error("The package has no published releases.")]
@@ -114,6 +117,7 @@ impl ApiError {
             detail: Option<String>,
             #[serde(default)]
             available_package_versions: Vec<String>,
+            latest_version: Option<String>,
             retryable: Option<bool>,
         }
 
@@ -134,6 +138,7 @@ impl ApiError {
                     "PACKAGE_NOT_FOUND" => Self::PackageNotFound,
                     "VERSION_NOT_FOUND" => Self::VersionNotFound {
                         available_versions: problem.available_package_versions,
+                        latest_version: problem.latest_version,
                         detail: problem.detail,
                     },
                     "NO_RELEASED_VERSIONS" => Self::NoReleasedVersions,

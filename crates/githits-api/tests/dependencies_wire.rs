@@ -131,6 +131,7 @@ async fn keeps_version_suggestions_separate_from_problem_prose() {
         let Err(ApiError::VersionNotFound {
             detail,
             available_versions,
+            ..
         }) = result
         else {
             panic!("expected a missing package version");
