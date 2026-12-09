@@ -82,7 +82,7 @@ impl ReadInput {
                     error::list_command(path),
                 ),
                 ReadSyntax::Mcp => format!(
-                    "`file_path` must be an exact file path, not a directory prefix. Use `list` with `paths: {path_json}` to list files, then pass an emitted `path` to `read`."
+                    "`path` must be an exact file path, not a directory prefix. Use `list` with `paths: {path_json}` to list files, then pass an emitted `path` to `read`."
                 ),
             };
             return Err(ToolError::argument(message));
