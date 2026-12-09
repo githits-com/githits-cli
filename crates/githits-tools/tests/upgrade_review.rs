@@ -242,12 +242,63 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
     );
 }
 
+#[tokio::test]
+async fn rejects_an_inconsistent_batch_count() {
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":2,"reviews":[review("npm","sample","1","2")]}),
+        expected_pairs: vec![("npm", "sample", "1", "2")],
+        expected_fields: &[
+            DirectSecurity,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+            TransitiveSecurity,
+        ],
+        expected_severity: None,
+    };
+    let outcome = input(
+        json!({"registry":"npm","package_name":"sample","current_version":"1",
+        "target_version":"2"}),
+    )
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await;
+    let Err(error) = outcome else {
+        panic!("expected a protocol error")
+    };
+    assert_eq!(error.code, "PROTOCOL_ERROR");
+}
+
 #[test]
 fn rejects_invalid_addressing_before_request() {
     let row = json!({"registry":"npm","package_name":"@fixture/example","current_version":"1","target_version":"2"});
     let mut mixed = row.clone();
     mixed["packages"] = json!([row]);
+    let override_row = |key: &str, value: &str| {
+        let mut input = row.clone();
+        input[key] = json!(value);
+        input
+    };
     for (value, message) in [
+        (
+            json!({}),
+            "Package upgrade review requires either packages[] or registry, package_name, current_version, and target_version.",
+        ),
+        (
+            override_row("registry", " FOO "),
+            "Unsupported registry \"foo\". Supported: npm, pypi, hex, crates, nuget, maven, zig, vcpkg, packagist, rubygems, go, swift, pub.",
+        ),
+        (
+            override_row("min_severity", "bad"),
+            "Unsupported min_severity 'bad'. Expected one of: low, medium, high, critical.",
+        ),
+        (
+            override_row("changes", "focused"),
+            "changes must be actionable, important (actionable + should know), or all.",
+        ),
         (
             mixed,
             "Pass either packages[] or registry/package_name/current_version/target_version, not both.",
@@ -261,7 +312,7 @@ fn rejects_invalid_addressing_before_request() {
             "Invalid target_version 'v2': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '2').",
         ),
         (
-            json!({"registry":"pub","package_name":"http","current_version":"1.1.0","target_version":"1.2.0"}),
+            json!({"registry":"pub","package_name":"http","current_version":"1.1.0","target_version":"v1.2.0"}),
             "Package upgrade review is unavailable for the pub registry.",
         ),
     ] {

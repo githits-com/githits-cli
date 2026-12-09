@@ -350,3 +350,31 @@ pub(crate) fn source_terms(problem: &PublicProblem, cli: bool) -> ToolError {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aggregate_errors_preserve_public_details_without_assigning_a_pair() {
+        let invalid = ToolError::from_batch_api(ApiError::InvalidRequest {
+            code: Some("VALIDATION_ERROR".into()),
+            detail: Some("packages[1].target_version: required".into()),
+        });
+        assert_eq!(invalid.code, "INVALID_ARGUMENT");
+        assert_eq!(invalid.message, "packages[1].target_version: required");
+        assert_eq!(invalid.details, Some(json!({"apiCode":"VALIDATION_ERROR"})));
+
+        let version = ToolError::from_batch_api(ApiError::VersionNotFound {
+            available_versions: vec!["1.2.3".into()],
+            latest_version: Some("1.2.3".into()),
+            detail: Some("One of the requested versions is unavailable.".into()),
+        });
+        assert_eq!(version.code, "VERSION_NOT_FOUND");
+        assert_eq!(
+            version.message,
+            "One of the requested versions is unavailable."
+        );
+        assert!(version.details.is_none());
+    }
+}

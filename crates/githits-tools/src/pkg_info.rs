@@ -111,21 +111,7 @@ impl Target {
                 REGISTRIES.join(", ")
             ))
         })?;
-        let prefix = prefix.trim().to_ascii_lowercase();
-        let registry = if prefix == "cargo" {
-            "crates"
-        } else {
-            REGISTRIES
-                .iter()
-                .copied()
-                .find(|&registry| registry == prefix)
-                .ok_or_else(|| {
-                    ToolError::argument(format!(
-                        "Unsupported registry \"{prefix}\". Supported: {}.",
-                        REGISTRIES.join(", ")
-                    ))
-                })?
-        };
+        let registry = parse_registry(prefix)?;
         let (name, version) = match rest.rsplit_once('@') {
             Some((name, version)) if !name.is_empty() => {
                 if version.is_empty() {
@@ -142,12 +128,7 @@ impl Target {
                 "Package spec \"{spec}\" is missing a package name after the registry prefix."
             )));
         }
-        if name.is_empty() {
-            return Err(ToolError::argument("Package name is required."));
-        }
-        if name.len() > 255 || name.chars().any(char::is_control) || matches!(name, "." | "..") {
-            return Err(ToolError::argument("Invalid package name."));
-        }
+        validate_package_name(name)?;
         if version.is_some_and(|value| {
             value.is_empty() || value.len() > 100 || value.chars().any(char::is_control)
         }) {
@@ -182,6 +163,33 @@ impl Target {
             .map_err(|error| ToolError::from_api(error, self))?;
         Ok(PackageResult { report, verbose })
     }
+}
+
+pub(crate) fn parse_registry(prefix: &str) -> Result<&'static str, ToolError> {
+    let prefix = prefix.trim().to_ascii_lowercase();
+    if prefix == "cargo" {
+        return Ok("crates");
+    }
+    REGISTRIES
+        .iter()
+        .copied()
+        .find(|&registry| registry == prefix)
+        .ok_or_else(|| {
+            ToolError::argument(format!(
+                "Unsupported registry \"{prefix}\". Supported: {}.",
+                REGISTRIES.join(", ")
+            ))
+        })
+}
+
+pub(crate) fn validate_package_name(name: &str) -> Result<(), ToolError> {
+    if name.is_empty() {
+        return Err(ToolError::argument("Package name is required."));
+    }
+    if name.len() > 255 || name.chars().any(char::is_control) || matches!(name, "." | "..") {
+        return Err(ToolError::argument("Invalid package name."));
+    }
+    Ok(())
 }
 
 pub(crate) fn normalise_report_version(

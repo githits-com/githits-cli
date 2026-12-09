@@ -172,7 +172,7 @@ projects the available evidence and preserves missing-version notices within
 the batch.
 
 The aggregate currently lacks latest-version metadata, statement selection and
-coverage, migration guides and per-advisory publications. The projection keeps
+coverage, migration guides, and per-advisory publications, assessment status and reasons. The projection keeps
 public release entries with their known bodies. Keyword matches do not
 stand in for statements or the sampled release set. Pub is unavailable for
 upgrade review.

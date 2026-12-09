@@ -343,7 +343,7 @@ Rust upgrade review uses one public aggregate request for single and batch
 reviews. The client and library project available JSON facts and preserve
 per-review unknown evidence. The CLI and stdio MCP add text and host wiring in
 the next increment. Track missing latest version, attributable advisory
-publications, statement evidence, ranking, migration guides, and Pub support
+publications, statement evidence, ranking, migration guides, per-advisory assessment, and Pub support
 as public API gaps. The standalone changelog's statement set differs from
 upgrade review's range analysis.
 

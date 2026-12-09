@@ -1,7 +1,7 @@
 mod project;
 
 use crate::changelog::{Changes, parse_changes};
-use crate::pkg_info::{REGISTRIES, normalise_report_version};
+use crate::pkg_info::{normalise_report_version, parse_registry, validate_package_name};
 use crate::{ApiError, Format, ToolError};
 use githits_api::{
     UpgradeReviewApi, UpgradeReviewBatch, UpgradeReviewGroup, UpgradeReviewPackage,
@@ -113,35 +113,16 @@ impl UpgradePairInput {
     }
 
     fn prepare(self) -> Result<UpgradePair, ToolError> {
-        let registry = self.registry.trim().to_ascii_lowercase();
-        let registry = match registry.as_str() {
-            "cargo" => "crates",
-            name => REGISTRIES
-                .iter()
-                .copied()
-                .find(|&registry| registry == name)
-                .ok_or_else(|| {
-                    ToolError::argument(format!(
-                        "Unsupported registry \"{}\". Supported: {}.",
-                        self.registry,
-                        REGISTRIES.join(", ")
-                    ))
-                })?,
-        };
-        let name = self.package_name.trim();
-        if name.is_empty() {
-            return Err(ToolError::argument("Package name is required."));
-        }
-        if name.len() > 255 || name.chars().any(char::is_control) || matches!(name, "." | "..") {
-            return Err(ToolError::argument("Invalid package name."));
-        }
-        let current_version = prepare_version(registry, "current_version", &self.current_version)?;
-        let target_version = prepare_version(registry, "target_version", &self.target_version)?;
+        let registry = parse_registry(&self.registry)?;
         if registry == "pub" {
             return Err(ToolError::argument(
                 "Package upgrade review is unavailable for the pub registry.",
             ));
         }
+        let name = self.package_name.trim();
+        validate_package_name(name)?;
+        let current_version = prepare_version(registry, "current_version", &self.current_version)?;
+        let target_version = prepare_version(registry, "target_version", &self.target_version)?;
         Ok(UpgradePair {
             registry,
             name: name.into(),
