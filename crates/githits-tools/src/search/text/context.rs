@@ -48,8 +48,17 @@ enum State {
     Ready,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum LaneKind {
+    Code,
+    Symbols,
+    RepositoryDocs,
+    SiteDocs,
+    Docs,
+}
+
 struct Lane {
-    kind: u8,
+    kind: LaneKind,
     label: String,
     state: State,
     terminal: Option<String>,
@@ -76,15 +85,38 @@ impl<'a> Group<'a> {
     }
 
     fn freshness(&mut self, fresh: Option<String>, served: Option<String>, state: Option<&str>) {
-        if !self.fallback
-            && state.is_some_and(source::trust_relevant)
+        if self.fallback {
+            return;
+        }
+        if state.is_some_and(source::trust_relevant)
             && served.is_some()
             && fresh.as_deref().unwrap_or(&self.target) != served.as_deref().unwrap_or_default()
         {
             self.fresh = fresh;
             self.served = served;
             self.fallback = true;
+        } else {
+            self.fresh = self.fresh.take().or(fresh);
+            self.served = self.served.take().or(served);
         }
+    }
+
+    fn identity(&self) -> String {
+        if !self.sources_shown
+            && !self.fallback
+            && let Some(resolved) = self
+                .fresh
+                .as_ref()
+                .or(self.served.as_ref())
+                .filter(|resolved| *resolved != &self.target)
+        {
+            return format!(
+                "{} -> {}",
+                self.target,
+                related_target(&self.target, resolved)
+            );
+        }
+        self.target.clone()
     }
 
     fn is_preparing(&self) -> bool {
@@ -220,6 +252,7 @@ pub(super) fn project<'a>(obs: &'a SearchObservation, lifecycle: Lifecycle<'a>) 
             let target = group_for(
                 &mut groups,
                 target_label(&progress.requested, progress.target_resolution.as_ref()),
+                false,
             );
             target.progress = Some(details);
             target.resolution = progress.target_resolution.as_ref();
@@ -259,11 +292,12 @@ pub(super) fn project<'a>(obs: &'a SearchObservation, lifecycle: Lifecycle<'a>) 
                     .requested_target_label
                     .as_deref()
                     .unwrap_or(&hit.target_label);
-                group_for(&mut groups, label(requested, repo)).freshness(
-                    fresh,
-                    served,
-                    hit.freshness.as_deref(),
-                );
+                group_for(
+                    &mut groups,
+                    label(requested, repo),
+                    hit.requested_target_label.is_none(),
+                )
+                .freshness(fresh, served, hit.freshness.as_deref());
             }
         }
     }
@@ -283,14 +317,26 @@ pub(super) fn project<'a>(obs: &'a SearchObservation, lifecycle: Lifecycle<'a>) 
     }
 }
 
-fn group_for<'a, 'b>(groups: &'b mut Vec<Group<'a>>, label: String) -> &'b mut Group<'a> {
-    let position = groups
-        .iter()
-        .position(|group| group.target == label)
-        .unwrap_or_else(|| {
-            groups.push(Group::new(label));
-            groups.len() - 1
+fn group_for<'a, 'b>(
+    groups: &'b mut Vec<Group<'a>>,
+    label: String,
+    try_alias: bool,
+) -> &'b mut Group<'a> {
+    let direct = groups.iter().position(|group| group.target == label);
+    let alias = || {
+        if !try_alias {
+            return None;
+        }
+        let mut matches = groups.iter().enumerate().filter(|(_, group)| {
+            group.fresh.as_ref() == Some(&label) || group.served.as_ref() == Some(&label)
         });
+        let (index, _) = matches.next()?;
+        matches.next().is_none().then_some(index)
+    };
+    let position = direct.or_else(alias).unwrap_or_else(|| {
+        groups.push(Group::new(label));
+        groups.len() - 1
+    });
     &mut groups[position]
 }
 
@@ -307,7 +353,7 @@ fn add_row<'a, 'b>(
         .unwrap_or(&row.target_label);
     let resolution = row.target_resolution.as_ref();
     let target = target_label(requested, resolution);
-    let group = group_for(groups, target);
+    let group = group_for(groups, target, row.requested_target_label.is_none());
     group.resolution = resolution.or(group.resolution);
     let requested_repo = resolution
         .and_then(|scope| scope.requested.as_ref())
@@ -384,11 +430,14 @@ fn source_lane(row: &SearchSourceStatus, target: &str) -> Lane {
         _ => State::Unavailable,
     };
     let (kind, label) = match row.source.as_str() {
-        "code" => (0, "code".into()),
-        "symbol" => (1, "symbols".into()),
-        "docs" if target.starts_with("site:") => (3, format!("{} docs", &target["site:".len()..])),
-        "docs" => (4, "docs".into()),
-        source => (4, source.into()),
+        "code" => (LaneKind::Code, "code".into()),
+        "symbol" => (LaneKind::Symbols, "symbols".into()),
+        "docs" if target.starts_with("site:") => (
+            LaneKind::SiteDocs,
+            format!("{} docs", &target["site:".len()..]),
+        ),
+        "docs" => (LaneKind::Docs, "docs".into()),
+        source => (LaneKind::Docs, source.into()),
     };
     let coverage = coverage(row.coverage.as_ref());
     let provisional = status == Some("provisional");
@@ -431,7 +480,11 @@ fn contributor_lane(contributor: &SearchContributor, target: &str) -> Lane {
     let coverage = coverage(contributor.coverage.as_ref());
     let provisional = contributor.freshness.as_deref() == Some("provisional");
     Lane {
-        kind: if repository { 2 } else { 3 },
+        kind: if repository {
+            LaneKind::RepositoryDocs
+        } else {
+            LaneKind::SiteDocs
+        },
         state,
         limited: coverage.is_some()
             || matches!(
@@ -764,7 +817,9 @@ fn render_group(
         .filter(|lane| {
             lane.state == State::Searched
                 && (!group.sources_shown
-                    || (lane.kind == 3 && lane.result_count == Some(0) && lane.limited))
+                    || (lane.kind == LaneKind::SiteDocs
+                        && lane.result_count == Some(0)
+                        && lane.limited))
         })
         .map(|lane| {
             if group.sources_shown && lane.stale {
@@ -845,7 +900,7 @@ fn render_group(
     if !details.is_empty() || recovery.is_some() || !group.sources_shown {
         lines.push(String::new());
         lines.push(color(
-            &format!("- {}", sanitize(&group.target)),
+            &format!("- {}", sanitize(&group.identity())),
             "\x1b[1m",
             options.color,
         ));

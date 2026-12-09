@@ -237,3 +237,28 @@ async fn selects_available_target_recovery_from_session_state_without_a_source_e
     assert!(terminal.contains("Try: npm:example@1 (also indexed: 2)"));
     assert!(!terminal.contains("Search again later."));
 }
+
+#[tokio::test]
+async fn empty_search_keeps_the_requested_and_resolved_identities_in_one_group() {
+    for requested in [Some("npm:example"), None] {
+        let mut source = row("code", "npm:example@2.1.0", "current", 0);
+        source["requested_target_label"] = json!(requested);
+        source["fresh_target_label"] = json!("npm:example@2.1.0");
+        let outcome = start(json!({
+            "completed":true,"selected_fields":["results","sources","progress"],"query_warnings":[],
+            "result":{"query":"router","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},
+            "partial_results":false,"source_status":[source]},
+            "progress":{"targets_ready":1,"targets_total":1,"elapsed_ms":1,"query":"router","sources":["code"],"requested_sources":["code"],
+                "requested_targets":[],"filters":{},"targets":[{
+                    "requested":"npm:example","resolved_requested":"npm:example@2.1.0","served":"npm:example@2.1.0",
+                    "freshness":"current","available_versions":[],"available_refs":[],"suggested_refs":[]
+                }]}
+        }), "npm:example", "code").await;
+        let text = outcome.text(SearchTextOptions::default());
+        assert!(
+            text.contains("- npm:example -> 2.1.0\n  searched: code"),
+            "{text}"
+        );
+        assert_eq!(text.matches("\n- npm:example").count(), 1, "{text}");
+    }
+}
