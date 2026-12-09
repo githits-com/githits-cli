@@ -136,8 +136,13 @@ fn parse_target(spec: &str, source: Source) -> Result<Target, ToolError> {
 
 fn invalid_target() -> ToolError {
     invalid(format!(
-        "Invalid Diff target. Expected an unversioned package target `<registry>:<name>` (for example `npm:express`; supported registries: {}) or an unversioned repository target (for example `github:expressjs/express`, `codeberg:owner/repo`, `gitlab:group/subgroup/project`, or `launchpad:~owner/+git/repo` (`lp:PROJECT` also accepted)).",
-        REGISTRIES.join(", ")
+        "Invalid Diff target. Expected an unversioned package target `<registry>:<name>` (for example `npm:express`; supported registries: {}) or an unversioned repository target (for example `github:expressjs/express`, `codeberg:owner/repo`, or `gitlab:group/subgroup/project`).",
+        REGISTRIES
+            .iter()
+            .copied()
+            .filter(|registry| *registry != "pub")
+            .collect::<Vec<_>>()
+            .join(", ")
     ))
 }
 

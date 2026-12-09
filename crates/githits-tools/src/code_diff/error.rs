@@ -25,7 +25,7 @@ pub(super) fn map(error: CodeDiffError, syntax: Syntax) -> ToolError {
     }
     let code = match (common.code.as_str(), common.status) {
         ("RAW_DIFF_UNAVAILABLE", _) => "RAW_DIFF_UNAVAILABLE",
-        ("VALIDATION_ERROR" | "INVALID_SESSION_ID", _) => "INVALID_ARGUMENT",
+        ("VALIDATION_ERROR", _) => "INVALID_ARGUMENT",
         ("VERSION_NOT_FOUND", _) => "VERSION_NOT_FOUND",
         ("REF_NOT_FOUND" | "AMBIGUOUS_REF", _) => "REF_NOT_FOUND",
         ("REPOSITORY_NOT_FOUND" | "PACKAGE_NOT_FOUND" | "NOT_FOUND", _) => "NOT_FOUND",

@@ -340,6 +340,16 @@ fn validates_cli_and_mcp_coordinates_before_a_request() {
 }
 
 #[test]
+fn invalid_target_guidance_lists_only_public_admissions() {
+    let error =
+        CodeDiffQuery::prepare_cli(Some("invalid"), None, "1..2", CodeDiffOptions::default())
+            .err()
+            .unwrap();
+    assert!(error.message.contains("github:expressjs/express"));
+    assert!(!error.message.contains("launchpad") && !error.message.contains(", pub"));
+}
+
+#[test]
 fn validates_the_bounded_glob_without_rewriting_valid_paths() {
     for (glob, phrase) in [
         ("", "must not be empty"),
