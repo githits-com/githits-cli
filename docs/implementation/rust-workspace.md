@@ -439,7 +439,9 @@ suggestions are also unavailable from the public route. Provider reauthenticatio
 keeps the recovery status and uses GitHits app guidance because the public
 route omits the provider URL. Public success requires a canonical saved footer
 and a valid evidence status. The native tool uses the returned `solution_id`
-without scanning earlier Markdown links for an ID.
+without scanning earlier Markdown links for an ID. The TypeScript hosts read
+the saved footer on their Markdown-only route and also advise checking saved
+examples after a timeout.
 
 The native smoke subset defaults to a loopback fixture. Run
 `bun run smoke:cli -- --case get_example --cli-bin target/release/githits --compare-cli-entry dist/cli.js`

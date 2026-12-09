@@ -44,3 +44,11 @@ export class ApiRateLimitError extends Error {
     this.retryAfterSeconds = retryAfterSeconds;
   }
 }
+
+/** The example service returned an HTTP timeout after a possible submission. */
+export class ExampleResponseTimeoutError extends Error {
+  constructor() {
+    super("The request timed out.");
+    this.name = "ExampleResponseTimeoutError";
+  }
+}

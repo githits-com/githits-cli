@@ -1,6 +1,7 @@
 import {
   ApiRateLimitError,
   AuthenticationError,
+  ExampleResponseTimeoutError,
   FetchTimeoutError,
 } from "@githits/core-internal/browser";
 import type { MappedError } from "./mapped-error.js";
@@ -42,6 +43,21 @@ export function mapGitHitsServiceError(
           ? { retryAfterSeconds: error.retryAfterSeconds }
           : {}),
       },
+    };
+  }
+
+  if (
+    error instanceof ExampleResponseTimeoutError ||
+    (operation === "get example" && error instanceof FetchTimeoutError)
+  ) {
+    return {
+      code: "TIMEOUT",
+      message:
+        "Failed to get example: The request timed out. A result may already have been saved. Check your saved examples before submitting again.",
+      retryable: false,
+      ...(error instanceof FetchTimeoutError && {
+        details: { timeoutMs: error.timeoutMs },
+      }),
     };
   }
 

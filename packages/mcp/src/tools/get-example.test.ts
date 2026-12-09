@@ -206,7 +206,7 @@ describe("getExampleTool", () => {
     });
   });
 
-  it("returns a retryable timeout envelope with timeout metadata", async () => {
+  it("returns uncertainty guidance and local timeout metadata", async () => {
     const service = createMockGitHitsService({
       search: mock(() => Promise.reject(new FetchTimeoutError(2_500))),
     });
@@ -216,9 +216,10 @@ describe("getExampleTool", () => {
 
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0]?.text ?? "{}")).toEqual({
-      error: "Failed to get example: Request timed out after 2500ms.",
+      error:
+        "Failed to get example: The request timed out. A result may already have been saved. Check your saved examples before submitting again.",
       code: "TIMEOUT",
-      retryable: true,
+      retryable: false,
       details: { timeoutMs: 2_500 },
     });
   });

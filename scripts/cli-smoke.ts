@@ -3285,11 +3285,14 @@ async function assertExampleFixture(
   isolatedEnv: Record<string, string>,
 ): Promise<void> {
   const solutionId = "01900000-0000-7000-8000-000000000012";
-  const markdown = exampleDisplayContract.url.replace(
+  const earlier =
+    "[Earlier example](https://app.githits.com/solutions/01900000-0000-7000-8000-000000000001)\n\n";
+  const source = earlier + exampleDisplayContract.url;
+  const markdown = source.replace(
     'print("example")',
     '\tprint("\u001b[31mexample\u001b[0m")\r\n\t# comment',
   );
-  const clean = exampleDisplayContract.url.replace(
+  const clean = source.replace(
     'print("example")',
     '\tprint("example")\n\t# comment',
   );
@@ -3496,6 +3499,22 @@ async function assertExampleFixture(
           termsError.details?.action === "githits settings terms accept",
         "example terms recovery lost the acceptance action",
       );
+      failure = { status: 504, code: "TIMEOUT" };
+      const timeout = await runCliWithEnv([...cli, "--json"], env, target);
+      assertJsonErrorCode(timeout, "example CLI uncertain timeout", "TIMEOUT");
+      assertDeepEqual(
+        assertCleanErrorEnvelope(
+          timeout.stderr,
+          "example CLI uncertain timeout",
+        ),
+        {
+          error:
+            "Failed to get example: The request timed out. A result may already have been saved. Check your saved examples before submitting again.",
+          code: "TIMEOUT",
+          retryable: false,
+        },
+        "example CLI uncertain timeout",
+      );
       failure = undefined;
     }
     failure = { status: 400, code: "VALIDATION_ERROR" };
@@ -3513,17 +3532,6 @@ async function assertExampleFixture(
       !validationError.retryable &&
         validationError.details?.apiCode === "VALIDATION_ERROR",
       "example validation lost the public error code",
-    );
-    failure = { status: 504, code: "TIMEOUT" };
-    const timeout = await runCliWithEnv([...cli, "--json"], env, native);
-    assertJsonErrorCode(timeout, "example CLI uncertain timeout", "TIMEOUT");
-    const parsed = assertCleanErrorEnvelope(
-      timeout.stderr,
-      "example CLI uncertain timeout",
-    );
-    assert(
-      !parsed.retryable && parsed.error.includes("may already have been saved"),
-      "example timeout must not recommend immediate resubmission",
     );
     failure = { status: 503, code: "UPSTREAM_UNAVAILABLE" };
     const unavailable = await runCliWithEnv([...cli, "--json"], env, native);
@@ -3543,7 +3551,7 @@ async function assertExampleFixture(
     );
     assertDeepEqual(
       requestCounts,
-      { public: 10, legacy: baseline ? 7 : 0 },
+      { public: 10, legacy: baseline ? 8 : 0 },
       "one fixture submission per example call",
     );
     console.log(

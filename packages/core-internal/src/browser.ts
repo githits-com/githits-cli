@@ -34,6 +34,7 @@ export {
   ApiRateLimitError,
   AUTHENTICATION_REQUIRED_MESSAGE,
   AuthenticationError,
+  ExampleResponseTimeoutError,
   LOCAL_AUTHENTICATION_MISSING_MESSAGE,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
 } from "./services/githits-service-errors.js";

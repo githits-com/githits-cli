@@ -15,6 +15,7 @@ import { validateServiceUrl } from "./config.js";
 import {
   ApiRateLimitError,
   AuthenticationError,
+  ExampleResponseTimeoutError,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
 } from "./githits-service-errors.js";
 import {
@@ -266,6 +267,8 @@ export class GitHitsServiceImpl implements GitHitsService {
             Date.now(),
           ),
         );
+      case 504:
+        return new ExampleResponseTimeoutError();
       default: {
         if (status >= 500) {
           return new Error(
