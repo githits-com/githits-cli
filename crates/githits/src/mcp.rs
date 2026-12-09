@@ -150,7 +150,7 @@ where
                 }
             }
             Err(mut error) => {
-                add_auth_action(&mut error);
+                add_access_recovery(&mut error);
                 let output = match format {
                     Format::Text => error.text(80, None),
                     Format::Json => error.json(),
@@ -188,7 +188,7 @@ async fn call_grep(mut arguments: Value) -> CallToolResult {
     match output {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
-            add_auth_action(&mut error);
+            add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
                 Format::Text => format_grep_error(&error, target.as_deref(), options),
@@ -219,7 +219,7 @@ async fn call_read(mut arguments: Value) -> CallToolResult {
     match crate::read::execute(input, options).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
-            add_auth_action(&mut error);
+            add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
                 Format::Text => error.text(80, None),
@@ -251,7 +251,7 @@ async fn call_list(mut arguments: Value) -> CallToolResult {
     match crate::list::execute(input, options).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
-            add_auth_action(&mut error);
+            add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
                 Format::Text => format_list_error(&error, &target, 80),
@@ -276,7 +276,6 @@ async fn call_code_diff(mut arguments: Value) -> CallToolResult {
     match crate::code_diff::execute(input).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
-            crate::code_diff::add_terms_action(&mut error);
             if let Some(retry) = code_diff_retry(&error) {
                 let side = match retry.side {
                     CodeDiffSide::From => "from",
@@ -287,7 +286,7 @@ async fn call_code_diff(mut arguments: Value) -> CallToolResult {
                     details["action"] = json!(action);
                 }
             }
-            add_auth_action(&mut error);
+            add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
                 Format::Text => format_code_diff_error(&error, false, 80),
@@ -321,7 +320,7 @@ async fn call_dependencies(mut arguments: Value) -> CallToolResult {
             let mut error = error.with_version_retry(|target| {
                 format!("Retry pkg_deps with target={}.", json!(target))
             });
-            add_auth_action(&mut error);
+            add_access_recovery(&mut error);
             let text = match format {
                 Format::Json => error.json(),
                 Format::Text => error.text(80, None),
@@ -368,7 +367,7 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
             SearchTextOptions::default(),
         ))]),
         Err(mut error) => {
-            add_auth_action(&mut error);
+            add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
                 Format::Text => error.text(80, None),
@@ -580,7 +579,8 @@ fn validate_schema(
     }
 }
 
-fn add_auth_action(error: &mut Failure) {
+fn add_access_recovery(error: &mut Failure) {
+    crate::auth::add_terms_action(error);
     if let Some(Value::Object(details)) = &mut error.details {
         let action = match error.code {
             "AUTH_REQUIRED"
@@ -818,6 +818,16 @@ mod tests {
                     "local",
                 ));
             }
+            if specs[0] == "npm:terms-required" {
+                return Err(Failure {
+                    details: Some(json!({"acceptanceUrl":"https://example.test/terms"})),
+                    ..Failure::new(
+                        "TERMS_ACCEPTANCE_REQUIRED",
+                        "Terms acceptance required.",
+                        false,
+                    )
+                });
+            }
             let failed = specs
                 .iter()
                 .filter(|target| *target == "npm:missing-fixture")
@@ -899,6 +909,12 @@ mod tests {
             json!({"jsonrpc":"2.0","id":16,"method":"tools/call","params":{
                 "name":"quick_start","arguments":{}
             }}),
+            json!({"jsonrpc":"2.0","id":17,"method":"tools/call","params":{
+                "name":"pkg_info","arguments":{"target":"npm:terms-required","format":"json"}
+            }}),
+            json!({"jsonrpc":"2.0","id":18,"method":"tools/call","params":{
+                "name":"pkg_info","arguments":{"target":"npm:terms-required"}
+            }}),
         ];
         for request in requests {
             write
@@ -932,7 +948,7 @@ mod tests {
                         diff,
                     ] = tools.as_slice()
                     else {
-                        panic!("expected eight registered tools");
+                        panic!("expected nine registered tools");
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
@@ -956,6 +972,10 @@ mod tests {
                         ),
                     );
                     assert_eq!(diff["inputSchema"], descriptor.input_schema);
+                    assert_eq!(
+                        diff["annotations"],
+                        json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true})
+                    );
                     let descriptor = tool_definition("pkg_deps").unwrap();
                     assert_eq!(deps["name"], "pkg_deps");
                     assert_eq!(deps["inputSchema"], descriptor.input_schema);
@@ -1072,6 +1092,22 @@ mod tests {
                 16 => {
                     assert_ne!(result["isError"], true);
                     assert_eq!(result["content"][0]["text"], quick_start_guide());
+                }
+                id @ 17..=18 => {
+                    assert_eq!(result["isError"], true);
+                    let message = "Terms acceptance required. Run `githits settings terms accept`, then retry.";
+                    let text = result["content"][0]["text"].as_str().unwrap();
+                    if id == 17 {
+                        let error: Value = serde_json::from_str(text).unwrap();
+                        assert_eq!(error["error"], message);
+                        assert_eq!(error["details"]["action"], "githits settings terms accept");
+                        assert_eq!(
+                            error["details"]["acceptanceUrl"],
+                            "https://example.test/terms"
+                        );
+                    } else {
+                        assert_eq!(text, message);
+                    }
                 }
                 _ => unreachable!(),
             }

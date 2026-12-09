@@ -13,7 +13,13 @@ use std::{
 
 #[derive(Args)]
 #[command(
-    override_usage = "githits code diff [options] <target> <from>..<to> [-- <path-glob>]\n       githits code diff [options] --repo-url <url> <from>..<to> [-- <path-glob>]"
+    override_usage = "githits code diff [options] <target> <from>..<to> [-- <path-glob>]\n       githits code diff [options] --repo-url <url> <from>..<to> [-- <path-glob>]",
+    after_help = concat!(
+        "Diffs cover the entire repository, including for package targets. Versions and refs belong in the range.\n",
+        "After `--`, pass one repository-relative glob. Use `*`, `?`, or a whole `**` path component.\n",
+        "A backslash escapes the next non-slash character. Use two dots for a left-to-right comparison.\n",
+        "Empty diffs exit 0. Suppressed patch output exits 1. Raw diffs do not prove upgrade safety."
+    )
 )]
 pub(crate) struct CodeDiffArgs {
     /// Target, or range when --repo-url is specified.
@@ -73,8 +79,8 @@ impl CodeDiffArgs {
                     color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
                     verbose: self.verbose,
                 });
-                let wrote_stderr = stderr().lock().write_all(output.stderr.as_bytes()).is_ok();
                 let wrote_stdout = stdout().lock().write_all(output.stdout.as_bytes()).is_ok();
+                let wrote_stderr = stderr().lock().write_all(output.stderr.as_bytes()).is_ok();
                 if wrote_stderr && wrote_stdout && !output.patch_suppressed {
                     ExitCode::SUCCESS
                 } else {
@@ -82,7 +88,7 @@ impl CodeDiffArgs {
                 }
             }
             Err(mut error) => {
-                add_terms_action(&mut error);
+                crate::auth::add_terms_action(&mut error);
                 if let Some(retry) = code_diff_retry(&error)
                     && let Some(range) = if self.repo_url.is_some() {
                         self.first.as_deref()
@@ -178,16 +184,6 @@ impl CodeDiffArgs {
         let range = second
             .ok_or_else(|| configuration("A <from>..<to> range is required after the target."))?;
         Ok((Some(target), range, third))
-    }
-}
-
-pub(crate) fn add_terms_action(error: &mut Failure) {
-    const ACTION: &str = "githits settings terms accept";
-    if error.code == "TERMS_ACCEPTANCE_REQUIRED"
-        && let Some(details) = &mut error.details
-    {
-        error.message = format!("Terms acceptance required. Run `{ACTION}`, then retry.");
-        details["action"] = json!(ACTION);
     }
 }
 

@@ -114,7 +114,9 @@ impl ToolError {
             .map(|line| format::wrap(line, width, false))
             .collect::<Vec<_>>()
             .join("\n");
-        if let Some(recovery) = recovery {
+        if let Some(recovery) =
+            recovery.filter(|&action| !lines.iter().any(|line| line.contains(action)))
+        {
             text.push_str("\n\n");
             text.push_str(
                 &recovery
@@ -123,7 +125,7 @@ impl ToolError {
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
-        } else if self.retryable && retry_seconds.is_none() {
+        } else if recovery.is_none() && self.retryable && retry_seconds.is_none() {
             text.push_str("\n\nTry again.");
         }
         text

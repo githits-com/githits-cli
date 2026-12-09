@@ -1,7 +1,7 @@
 use crate::{Failure, auth_failure, configuration};
 use githits_tools::{ApiClient, BearerToken, Url};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::env;
@@ -9,6 +9,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+
+pub(crate) fn add_terms_action(error: &mut Failure) {
+    const ACTION: &str = "githits settings terms accept";
+    if error.code == "TERMS_ACCEPTANCE_REQUIRED"
+        && let Some(Value::Object(details)) = &mut error.details
+    {
+        error.message = format!("Terms acceptance required. Run `{ACTION}`, then retry.");
+        details.insert("action".into(), json!(ACTION));
+    }
+}
 
 pub struct Environment {
     pub api_url: Url,
