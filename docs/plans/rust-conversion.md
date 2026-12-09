@@ -270,11 +270,14 @@ the shared descriptor. TypeScript-compatible CLI and MCP text/JSON preserve
 source identity and ranges. The native grep smoke can replay returned read
 actions through the native host.
 
-**Dependencies and unknowns.** Phase 3 provides the shared catalogue. The
-public API has a read operation. Verify TypeScript field and selector
-coverage, exact locator replay, and any needed API additions before detailing
-this slice. No first-slice product decision is open. Later ordering and
-research progress stay at outcome level until reorientation.
+The first slice ships the shared descriptor with the verified public API gaps.
+Exact grep locator replay works with the current API. Explicit selectors,
+structured symbol outcomes, continuation actions, provenance and typed
+recovery evidence are tracked in the
+[read field contract](https://github.com/githits-com/githits-cli/pull/608#field-contract).
+The cutover rule applies to any descriptor claims still affected by these gaps.
+Later tool ordering and research progress stay at outcome level until
+reorientation.
 
 ## Phase-boundary reorientation
 

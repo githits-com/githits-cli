@@ -1,4 +1,5 @@
 use crate::{ApiError, Target, format};
+use githits_api::PublicProblem;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::fmt;
@@ -240,3 +241,57 @@ impl fmt::Display for ToolError {
 }
 
 impl std::error::Error for ToolError {}
+
+pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
+    let message = error.to_string();
+    match error {
+        ApiError::MissingCredential | ApiError::InvalidCredential => source_auth(&message, "local"),
+        ApiError::Unauthenticated => source_auth(
+            "GitHits could not accept the authentication token.",
+            "server",
+        ),
+        ApiError::Forbidden => ToolError::new("ACCESS_DENIED", message, false),
+        ApiError::Timeout => ToolError::new("TIMEOUT", message, true),
+        ApiError::Network => ToolError::new("NETWORK", message, true),
+        ApiError::MalformedResponse => ToolError::new("PROTOCOL_ERROR", malformed, false),
+        ApiError::InvalidRequest { code, detail } => ToolError {
+            details: code.map(|code| json!({"apiCode": code})),
+            ..ToolError::argument(detail.unwrap_or(message))
+        },
+        ApiError::RateLimited {
+            retry_after_seconds,
+        } => ToolError {
+            details: retry_after_seconds.map(|seconds| json!({"retryAfterSeconds": seconds})),
+            ..ToolError::new("RATE_LIMITED", message, true)
+        },
+        ApiError::UpstreamFailure { retryable } | ApiError::TargetUpstreamFailure { retryable } => {
+            ToolError::new("BACKEND_ERROR", message, retryable)
+        }
+        _ => ToolError::new("BACKEND_ERROR", message, false),
+    }
+}
+
+pub(crate) fn source_auth(message: &str, source: &str) -> ToolError {
+    ToolError {
+        details: Some(json!({"authSource":source})),
+        ..ToolError::new("AUTH_REQUIRED", message, false)
+    }
+}
+
+pub(crate) fn source_terms(problem: &PublicProblem, cli: bool) -> ToolError {
+    let mut details = json!({
+        "termsUrl": problem.terms_url.as_deref().unwrap_or("https://githits.com/legal/terms-of-service/"),
+        "acceptanceUrl": problem.acceptance_url.as_deref().unwrap_or("https://app.githits.com/settings/privacy"),
+    });
+    if cli {
+        details["action"] = json!("githits settings terms accept");
+    }
+    ToolError {
+        details: Some(details),
+        ..ToolError::new(
+            "TERMS_ACCEPTANCE_REQUIRED",
+            "Terms acceptance required.",
+            false,
+        )
+    }
+}

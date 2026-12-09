@@ -36,7 +36,7 @@ import {
 export interface McpSmokeScriptOptions {
   mode: "live" | "registration";
   target: CliLaunchTarget;
-  caseName?: "pkg_info" | "grep";
+  caseName?: "pkg_info" | "grep" | "read";
 }
 
 export const STABLE_MCP_SMOKE_CONFIG = "[experimental]\ntools = false\n";
@@ -60,8 +60,13 @@ export function parseMcpSmokeArgs(
     const value = parsed.remainingArgs[index];
     if (value === "--case") {
       const requested = parsed.remainingArgs[index + 1];
-      if (caseName || (requested !== "pkg_info" && requested !== "grep")) {
-        throw new Error("--case must specify pkg_info or grep once");
+      if (
+        caseName ||
+        (requested !== "pkg_info" &&
+          requested !== "grep" &&
+          requested !== "read")
+      ) {
+        throw new Error("--case must specify pkg_info, grep, or read once");
       }
       caseName = requested;
       index += 1;
@@ -548,7 +553,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     `[smoke] CLI launch target: ${formatCliLaunchTarget(options.target)}\n`,
   );
   if (options.caseName) {
-    const expectedTools = [options.caseName];
+    const expectedTools =
+      options.caseName === "read" ? ["grep", "read"] : [options.caseName];
     const smoke = (client: Client): Promise<void> =>
       runMcpSmoke(createSmokeCaller(client), { expectedTools });
     const isolated = createIsolatedSmokeEnvironment(

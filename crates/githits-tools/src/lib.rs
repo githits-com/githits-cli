@@ -5,6 +5,7 @@ mod error;
 mod format;
 mod grep;
 mod pkg_info;
+mod read;
 
 pub use catalog::{
     ToolAnnotations, ToolDefinition, definitions, grep_definition, mcp_session_prerequisite,
@@ -17,10 +18,16 @@ pub use format::{
 pub use githits_api::{
     ApiClient, ApiError, BearerToken, DataGroup, GrepApi, GrepError, GrepHit, GrepPathSelector,
     GrepPatternType, GrepRequest, GrepResponse, GrepSelectorKind, MAX_GREP_WAIT_TIMEOUT_MS,
-    PackageApi, PackageInfo, PackageRequest, RequestDiagnostics, Url,
+    MAX_READ_WAIT_TIMEOUT_MS, PackageApi, PackageInfo, PackageRequest, ReadApi, ReadError,
+    ReadRequest, ReadResponse, RequestDiagnostics, Url,
 };
 pub use grep::{
     GrepInput, GrepInputTarget, GrepSearch, GrepSyntax, GrepTextOptions, MAX_GREP_CONTEXT_INPUT,
     format_grep_error, is_site_grep_target,
 };
 pub use pkg_info::{Format, MAX_PKG_INFO_TARGETS, PackageResult, PkgInfoInput, Target};
+
+pub use read::{
+    DEFAULT_READ_WAIT_MS, MAX_READ_LINE, ReadInput, ReadQuery, ReadSyntax, ReadTextOptions,
+    is_exact_file,
+};

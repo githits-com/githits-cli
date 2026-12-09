@@ -4,9 +4,9 @@ pub use text::{TextOptions, format_text};
 pub(crate) use text::{sanitize, wrap};
 
 use crate::{Format, PackageResult, ToolError};
-use githits_api::{Changelog, LifecycleFinding, LifecycleWarning};
+use githits_api::{Changelog, LifecycleFinding, LifecycleWarning, Url};
 use serde_json::{Value, json};
-use std::borrow::Cow;
+use std::{borrow::Cow, fmt::Write as _};
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime, UtcOffset};
@@ -221,7 +221,7 @@ fn timestamp(value: Option<&str>) -> Option<OffsetDateTime> {
     )
 }
 
-fn date(value: Option<&str>) -> Option<String> {
+pub(crate) fn date(value: Option<&str>) -> Option<String> {
     Some(timestamp(value)?.date().to_string())
 }
 
@@ -293,4 +293,59 @@ fn publisher_replacement<'a>(
                     .is_some_and(|suffix| suffix.chars().next().is_none_or(char::is_whitespace)))
     });
     (!already_mentioned).then_some(replacement)
+}
+
+pub(crate) fn repository_name(repo: &str) -> String {
+    Url::parse(repo)
+        .ok()
+        .and_then(|url| {
+            if url.query().is_some()
+                || url.fragment().is_some()
+                || url.port().is_some()
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
+                return None;
+            }
+            let path = url.path().strip_prefix('/')?.trim_end_matches('/');
+            let segments = path.split('/').count();
+            let prefix = match (url.host_str()?, url.scheme(), segments) {
+                ("github.com", "https" | "http", 2) => "github",
+                ("gitlab.com", "https", 2..) if !path.contains("/-/") => "gitlab",
+                ("codeberg.org", "https", 2) => "codeberg",
+                ("git.launchpad.net" | "code.launchpad.net", "https", 3 | 4 | 6)
+                    if path.starts_with('~') && !path.ends_with(".git") =>
+                {
+                    "launchpad"
+                }
+                _ => return None,
+            };
+            Some(format!("{prefix}:{}", path.replace('@', "%40")))
+        })
+        .unwrap_or_else(|| repo.into())
+}
+
+pub(crate) fn shell_control(character: char) -> bool {
+    matches!(character, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
+}
+
+pub(crate) fn shell_quote(value: &str) -> String {
+    if !value.chars().any(shell_control) {
+        return format!("'{}'", value.replace('\'', "'\"'\"'"));
+    }
+    let mut quoted = String::from("$'");
+    for character in value.chars() {
+        if shell_control(character) {
+            for byte in character.encode_utf8(&mut [0; 4]).as_bytes() {
+                write!(quoted, "\\x{byte:02x}").unwrap();
+            }
+        } else {
+            if matches!(character, '\\' | '\'') {
+                quoted.push('\\');
+            }
+            quoted.push(character);
+        }
+    }
+    quoted.push('\'');
+    quoted
 }

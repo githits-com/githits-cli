@@ -1,6 +1,6 @@
 use super::{DEFAULT_WAIT_MS, error::preparation_reason, evidence};
-use crate::format::sanitize;
-use githits_api::{GrepHit, GrepResponse, GrepSlice, GrepTargetStatus, Url};
+use crate::format::{repository_name, sanitize, shell_control, shell_quote};
+use githits_api::{GrepHit, GrepResponse, GrepSlice, GrepTargetStatus};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -697,33 +697,7 @@ fn sources(targets: &[GrepTargetStatus], matched: &HashSet<u64>, exhaustive: boo
 }
 
 fn repository_label(repo: &str, sha: Option<&str>) -> String {
-    let label = Url::parse(repo)
-        .ok()
-        .and_then(|url| {
-            if url.query().is_some()
-                || url.fragment().is_some()
-                || url.port().is_some()
-                || !url.username().is_empty()
-                || url.password().is_some()
-            {
-                return None;
-            }
-            let path = url.path().strip_prefix('/')?.trim_end_matches('/');
-            let segments = path.split('/').count();
-            let prefix = match (url.host_str()?, url.scheme(), segments) {
-                ("github.com", "https" | "http", 2) => "github",
-                ("gitlab.com", "https", 2..) if !path.contains("/-/") => "gitlab",
-                ("codeberg.org", "https", 2) => "codeberg",
-                ("git.launchpad.net" | "code.launchpad.net", "https", 3 | 4 | 6)
-                    if path.starts_with('~') && !path.ends_with(".git") =>
-                {
-                    "launchpad"
-                }
-                _ => return None,
-            };
-            Some(format!("{prefix}:{}", path.replace('@', "%40")))
-        })
-        .unwrap_or_else(|| repo.into());
+    let label = repository_name(repo);
     sha.map(|value| format!("{label}@{}", value.chars().take(8).collect::<String>()))
         .unwrap_or(label)
 }
@@ -831,10 +805,6 @@ fn append_matches<'a>(lines: &mut Vec<String>, hits: &[&'a GrepHit], color: bool
     }
 }
 
-fn shell_control(character: char) -> bool {
-    matches!(character, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
-}
-
 fn escape(value: &str, tabs: bool, backslashes: bool) -> String {
     let mut output = String::new();
     for character in value.chars() {
@@ -887,25 +857,4 @@ fn locator(value: &str, syntax: GrepSyntax) -> String {
         GrepSyntax::Cli => shell_quote(value),
         GrepSyntax::Mcp => quote_json(value),
     }
-}
-
-fn shell_quote(value: &str) -> String {
-    if !value.chars().any(shell_control) {
-        return format!("'{}'", value.replace('\'', "'\"'\"'"));
-    }
-    let mut quoted = String::from("$'");
-    for character in value.chars() {
-        if shell_control(character) {
-            for byte in character.encode_utf8(&mut [0; 4]).as_bytes() {
-                write!(quoted, "\\x{byte:02x}").unwrap();
-            }
-        } else {
-            if matches!(character, '\\' | '\'') {
-                quoted.push('\\');
-            }
-            quoted.push(character);
-        }
-    }
-    quoted.push('\'');
-    quoted
 }
