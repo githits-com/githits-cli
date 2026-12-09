@@ -6,8 +6,8 @@ import {
   formatMappedErrorText,
   InvalidListRequestError,
   type ListRequestField,
-  MAX_DISCOVERY_WAIT_TIMEOUT_MS,
-  MAX_GREP_LIST_WAIT_TIMEOUT_MS,
+  MAX_INDEXING_RETRY_WAIT_MS,
+  MAX_WAIT_TIMEOUT_MS,
   projectListResult,
   requireAuth,
   sanitizeTerminalText,
@@ -148,7 +148,7 @@ function handleListError(
       : sharedMapped,
     "list",
     "cli",
-    { maxWaitMs: MAX_DISCOVERY_WAIT_TIMEOUT_MS, hasAfter },
+    { maxWaitMs: MAX_INDEXING_RETRY_WAIT_MS, hasAfter },
   );
   if (json) {
     console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
@@ -231,7 +231,7 @@ export function registerListCommand(
     .option("--after <cursor>", "Continue from a prior opaque cursor")
     .option(
       "--wait <ms>",
-      `Wait for source indexing (0-${MAX_GREP_LIST_WAIT_TIMEOUT_MS} ms, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
+      `Wait for source indexing (0-${MAX_WAIT_TIMEOUT_MS} ms, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
     )
     .option("-s, --silent", "Emit only paths in text mode")
     .option("--json", "Emit the lossless JSON result")

@@ -34,8 +34,8 @@ The shared wait recommendation takes the largest upper bound, adds ten seconds,
 and rounds up to ten seconds. Uncovered work adds a 30-second floor; no bounds
 uses the unchanged 30-second default. It never sums work or target labels.
 Discovery and grep/list suggestions cap at 120 seconds; read and legacy
-navigation cap at 60 seconds. These are request budgets, not completion
-promises. All CLI and MCP wait arguments and retry actions use milliseconds. The
+navigation cap at 60 seconds. Explicit TypeScript CLI and MCP requests can
+allow up to 210 seconds. All wait arguments and retry actions use milliseconds. The
 indexing wait default is 30,000 ms across surfaces; unified grep continuation
 never waits. There is no automatic retry, polling or new status API. Grep
 preparation errors use the same estimate-aware native retry action as list/read,

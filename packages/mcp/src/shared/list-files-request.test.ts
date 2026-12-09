@@ -139,12 +139,12 @@ describe("buildListFilesParams — limit bounds", () => {
 });
 
 describe("buildListFilesParams — waitTimeoutMs bounds", () => {
-  it.each([-1, 60001, 3.5])(
+  it.each([-1, 210001, 3.5])(
     "rejects out-of-range waitTimeoutMs %s",
     (waitTimeoutMs) => {
       expect(() =>
         buildListFilesParams({ target: packageTarget, waitTimeoutMs }),
-      ).toThrow(/between 0 and 60000/);
+      ).toThrow(/between 0 and 210000/);
     },
   );
 
@@ -155,11 +155,11 @@ describe("buildListFilesParams — waitTimeoutMs bounds", () => {
     ).toBe(0);
   });
 
-  it("accepts 60000 at the upper boundary", () => {
+  it("accepts 210000 at the upper boundary", () => {
     expect(
-      buildListFilesParams({ target: packageTarget, waitTimeoutMs: 60000 })
+      buildListFilesParams({ target: packageTarget, waitTimeoutMs: 210000 })
         .params.waitTimeoutMs,
-    ).toBe(60000);
+    ).toBe(210000);
   });
 });
 

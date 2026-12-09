@@ -374,14 +374,14 @@ describe("unified read contract", () => {
       await tool.handler({
         target,
         path: " src/client.ts ",
-        wait_timeout_ms: 60000,
+        wait_timeout_ms: 210000,
       });
       expect(services.readService.read).toHaveBeenCalledWith({
         target,
         path: " src/client.ts ",
         startLine: 1,
         endLine: 150,
-        waitTimeoutMs: 60000,
+        waitTimeoutMs: 210000,
       });
       expect(services.readService.read).toHaveBeenCalledTimes(1);
     },
@@ -408,7 +408,7 @@ describe("unified read contract", () => {
     { target: "docs-id", start_line: 20, end_line: 10 },
     { target: "npm:example", path: "index.ts", end_line: 1000.5 },
     { target: "docs-id", wait_timeout_ms: -1 },
-    { target: "docs-id", wait_timeout_ms: 60001 },
+    { target: "docs-id", wait_timeout_ms: 210001 },
     { target: "docs-id", wait_timeout_ms: 0.5 },
     { target: "docs-id", format: "yaml" },
   ])("rejects malformed request before either service: %j", async (args) => {

@@ -6,8 +6,8 @@ import type {
 import { z } from "zod";
 import {
   DEFAULT_WAIT_TIMEOUT_MS,
-  MAX_DISCOVERY_WAIT_TIMEOUT_MS,
-  MAX_GREP_LIST_WAIT_TIMEOUT_MS,
+  MAX_INDEXING_RETRY_WAIT_MS,
+  MAX_WAIT_TIMEOUT_MS,
 } from "../shared/code-navigation-defaults.js";
 import {
   mapListError,
@@ -110,10 +110,10 @@ const schema: ZodRawShape = {
     .number()
     .int()
     .min(0)
-    .max(MAX_GREP_LIST_WAIT_TIMEOUT_MS)
+    .max(MAX_WAIT_TIMEOUT_MS)
     .optional()
     .describe(
-      `Maximum wait for indexing in milliseconds (0-${MAX_GREP_LIST_WAIT_TIMEOUT_MS}; default ${DEFAULT_WAIT_TIMEOUT_MS}).`,
+      `Maximum wait for indexing in milliseconds (0-${MAX_WAIT_TIMEOUT_MS}; default ${DEFAULT_WAIT_TIMEOUT_MS}).`,
     ),
   format: z
     .enum(["text", "json"])
@@ -182,7 +182,7 @@ export function createListTool(
         }
         return mcpMappedErrorResult(
           withIndexingRetryAction(mapped, "list", "mcp", {
-            maxWaitMs: MAX_DISCOVERY_WAIT_TIMEOUT_MS,
+            maxWaitMs: MAX_INDEXING_RETRY_WAIT_MS,
             hasAfter: builtParams?.after !== undefined,
           }),
           context,

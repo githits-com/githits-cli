@@ -2,7 +2,7 @@ import type { GrepParams, GrepService } from "@githits/core-internal";
 import { z } from "zod";
 import {
   DEFAULT_WAIT_TIMEOUT_MS,
-  MAX_GREP_LIST_WAIT_TIMEOUT_MS,
+  MAX_WAIT_TIMEOUT_MS,
 } from "../shared/code-navigation-defaults.js";
 import {
   buildGrepContextClampingNotice,
@@ -125,10 +125,10 @@ const schema: ZodRawShape = {
     .number()
     .int()
     .min(0)
-    .max(MAX_GREP_LIST_WAIT_TIMEOUT_MS)
+    .max(MAX_WAIT_TIMEOUT_MS)
     .optional()
     .describe(
-      `First-page preparation wait in milliseconds (0-${MAX_GREP_LIST_WAIT_TIMEOUT_MS}; default ${DEFAULT_WAIT_TIMEOUT_MS}). Continuation never waits.`,
+      `First-page preparation wait in milliseconds (0-${MAX_WAIT_TIMEOUT_MS}; default ${DEFAULT_WAIT_TIMEOUT_MS}). Continuation never waits.`,
     ),
   format: z
     .enum(["text", "json"])

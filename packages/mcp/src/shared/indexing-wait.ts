@@ -4,13 +4,13 @@ import type {
 } from "@githits/core-internal";
 import {
   DEFAULT_WAIT_TIMEOUT_MS,
-  MAX_DISCOVERY_WAIT_TIMEOUT_MS,
+  MAX_INDEXING_RETRY_WAIT_MS,
 } from "./code-navigation-defaults.js";
 
 /** Use total execution evidence to suggest a wait, never a remaining-time ETA. */
 export function indexingWaitMs(
   entries: readonly DiscoveryIndexingEstimate[] | undefined,
-  maxWaitMs: number = MAX_DISCOVERY_WAIT_TIMEOUT_MS,
+  maxWaitMs: number = MAX_INDEXING_RETRY_WAIT_MS,
   singular?: IndexingDurationEstimate,
 ): number {
   let largestUpperSeconds: number | undefined;

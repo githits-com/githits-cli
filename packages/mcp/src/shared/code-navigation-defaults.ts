@@ -4,17 +4,17 @@ import type { FileIntent } from "@githits/core-internal";
 export { DEFAULT_WAIT_TIMEOUT_MS } from "@githits/core-internal/browser";
 
 /**
- * Supported client ceiling for non-discovery indexing waits. Raising it requires
- * verifying request timeouts and the MCP host/proxy chain end to end;
- * backend support alone does not establish a safe client limit.
+ * Maximum accepted preparation wait on the TypeScript GraphQL paths.
+ * Before raising it, check the producer limit, client deadline and ingress
+ * timeouts on the routes that carry the request.
  */
-export const MAX_WAIT_TIMEOUT_MS = 60_000;
+export const MAX_WAIT_TIMEOUT_MS = 210_000;
 
-/** Discovery readiness ceiling below the standard 125-second Cloudflare origin limit. */
-export const MAX_DISCOVERY_WAIT_TIMEOUT_MS = 120_000;
+/** Cap suggested retries for read and legacy navigation. */
+export const MAX_READ_RETRY_WAIT_MS = 60_000;
 
-/** Maximum accepted preparation wait for unified grep and list. */
-export const MAX_GREP_LIST_WAIT_TIMEOUT_MS = 210_000;
+/** Cap suggested retries for search and status, grep, and list. */
+export const MAX_INDEXING_RETRY_WAIT_MS = 120_000;
 
 /** Default and maximum line spans enforced by the MCP `read` surface. */
 export const MCP_READ_DEFAULT_SPAN = 150;

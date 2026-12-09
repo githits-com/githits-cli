@@ -257,7 +257,7 @@ By default each result is a bare path for easy piping; pass
 --verbose to include language / file-type / size annotations.
 
 On an INDEXING response, the dependency is being indexed on-demand
-— retry with a longer --wait (up to 60000 ms) or use an indexed
+— retry with a longer --wait (up to ${MAX_WAIT_TIMEOUT_MS} ms) or use an indexed
 ref/version from the error detail.`;
 
 export function registerCodeFilesCommand(pkgCommand: Command): Command {
@@ -314,7 +314,7 @@ export function registerCodeFilesCommand(pkgCommand: Command): Command {
     .option("--limit <n>", "Max entries (1-1000, default 200)")
     .option(
       "--wait <ms>",
-      `Indexing wait timeout (0-${MAX_WAIT_TIMEOUT_MS}, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
+      `Indexing wait in ms (0-${MAX_WAIT_TIMEOUT_MS}, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
     )
     .option(
       "-v, --verbose",

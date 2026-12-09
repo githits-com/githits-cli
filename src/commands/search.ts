@@ -11,7 +11,8 @@ import {
   InvalidArgumentError,
   knownSymbolCategoryList,
   knownSymbolKindList,
-  MAX_DISCOVERY_WAIT_TIMEOUT_MS,
+  MAX_INDEXING_RETRY_WAIT_MS,
+  MAX_WAIT_TIMEOUT_MS,
   type MappedError,
   parseUnifiedSearchTargetSpec,
   projectUnifiedSearchStatusPayload,
@@ -257,7 +258,7 @@ export function registerSearchCommand(program: Command) {
     .option("--offset <n>", "Result offset")
     .option(
       "--wait <ms>",
-      `Max milliseconds to wait before returning a searchRef (0-${MAX_DISCOVERY_WAIT_TIMEOUT_MS}; default: ${DEFAULT_WAIT_TIMEOUT_MS})`,
+      `Max milliseconds to wait before returning a searchRef (0-${MAX_WAIT_TIMEOUT_MS}; default: ${DEFAULT_WAIT_TIMEOUT_MS})`,
     )
     .option("--json", "Output as JSON")
     .action(async (query: string, options: SearchCommandOptions) => {
@@ -272,7 +273,7 @@ export function registerSearchCommand(program: Command) {
     .argument("<search-ref>", "Search reference returned by githits search")
     .option(
       "--wait <ms>",
-      `Max milliseconds to wait for progress (0-${MAX_DISCOVERY_WAIT_TIMEOUT_MS}; default: ${DEFAULT_WAIT_TIMEOUT_MS})`,
+      `Max milliseconds to wait for progress (0-${MAX_WAIT_TIMEOUT_MS}; default: ${DEFAULT_WAIT_TIMEOUT_MS})`,
     )
     .option("--json", "Output as JSON")
     .action(async (searchRef: string, options: SearchStatusCommandOptions) => {
@@ -337,7 +338,7 @@ function parseOptionalInt(
 }
 
 function parseWaitMs(value: string | undefined): number | undefined {
-  return parseIntCliOption(value, "--wait", 0, MAX_DISCOVERY_WAIT_TIMEOUT_MS);
+  return parseIntCliOption(value, "--wait", 0, MAX_WAIT_TIMEOUT_MS);
 }
 
 function collectRepeatable(value: string, previous: string[]): string[] {
@@ -354,7 +355,7 @@ function handleSearchError(
   );
   const mapped = withVersionRefRecovery(
     withIndexingRetryAction(toMappedError(basePayload), "search", "cli", {
-      maxWaitMs: MAX_DISCOVERY_WAIT_TIMEOUT_MS,
+      maxWaitMs: MAX_INDEXING_RETRY_WAIT_MS,
     }),
     { syntax: "cli", argv: process.argv.slice(2) },
   );
@@ -407,7 +408,7 @@ function formatSearchErrorTerminal(
   if (payload.code === "INDEXING") {
     return formatIndexingError(mapped, {
       operation: "search",
-      maxWaitMs: MAX_DISCOVERY_WAIT_TIMEOUT_MS,
+      maxWaitMs: MAX_INDEXING_RETRY_WAIT_MS,
     });
   }
   const formatted = formatMappedErrorForTerminal(mapped);

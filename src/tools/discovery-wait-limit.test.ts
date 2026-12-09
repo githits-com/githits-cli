@@ -10,12 +10,12 @@ import { createParityMcpTool } from "./parity-test-helpers.js";
 
 for (const operation of ["search", "search_status"] as const) {
   describe(`${operation} bounded discovery wait`, () => {
-    it("accepts 120000 ms but rejects longer or invalid MCP waits", () => {
+    it("accepts 210000 ms but rejects longer or invalid MCP waits", () => {
       const schema = createParityMcpTool(operation).schema.wait_timeout_ms;
       if (!schema) throw new Error("missing wait schema");
-      for (const wait of [0, 60_001, 120_000])
+      for (const wait of [0, 60_001, 210_000])
         expect(schema.safeParse(wait).success).toBe(true);
-      for (const wait of [-1, 120_001, 1.5])
+      for (const wait of [-1, 210_001, 1.5])
         expect(schema.safeParse(wait).success).toBe(false);
     });
 
@@ -66,7 +66,7 @@ for (const operation of ["search", "search_status"] as const) {
             ? { target: "npm:express", query: "router" }
             : { search_ref: "ref" };
         const pending = tool.handler(
-          { ...args, wait_timeout_ms: 120_000 },
+          { ...args, wait_timeout_ms: 210_000 },
           { signal: controller.signal },
         );
         await ready;
@@ -75,7 +75,7 @@ for (const operation of ["search", "search_status"] as const) {
       },
     );
 
-    it("uses CLI and MCP 120000 ms for the same service budget", async () => {
+    it("uses CLI and MCP 210000 ms for the same service budget", async () => {
       const call = mock(async () => defaultUnifiedSearchOutcome);
       const service = createMockCodeNavigationService({
         search: call,
@@ -96,11 +96,11 @@ for (const operation of ["search", "search_status"] as const) {
         if (operation === "search")
           await searchAction(
             "router",
-            { in: ["npm:express"], wait: "120000", json: true },
+            { in: ["npm:express"], wait: "210000", json: true },
             deps,
           );
         else
-          await searchStatusAction("ref", { wait: "120000", json: true }, deps);
+          await searchStatusAction("ref", { wait: "210000", json: true }, deps);
       } finally {
         log.mockRestore();
         error.mockRestore();
@@ -111,7 +111,7 @@ for (const operation of ["search", "search_status"] as const) {
         operation === "search"
           ? (cliArgs[0] as { waitTimeoutMs: number }).waitTimeoutMs
           : cliArgs[1],
-      ).toBe(120_000);
+      ).toBe(210_000);
       call.mockClear();
       const tool = createParityMcpTool(operation, {
         codeNavigationService: service,
@@ -122,7 +122,7 @@ for (const operation of ["search", "search_status"] as const) {
           : { search_ref: "ref" };
       const controller = new AbortController();
       const result = await tool.handler(
-        { ...args, wait_timeout_ms: 120_000, format: "json" },
+        { ...args, wait_timeout_ms: 210_000, format: "json" },
         { signal: controller.signal },
       );
       expect(result.isError).toBeUndefined();
@@ -135,7 +135,7 @@ for (const operation of ["search", "search_status"] as const) {
         operation === "search"
           ? (mcpArgs[0] as { waitTimeoutMs: number }).waitTimeoutMs
           : mcpArgs[1],
-      ).toBe(120_000);
+      ).toBe(210_000);
     });
   });
 }

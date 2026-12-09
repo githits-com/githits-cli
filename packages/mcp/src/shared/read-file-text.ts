@@ -1,4 +1,4 @@
-import { MAX_WAIT_TIMEOUT_MS } from "./code-navigation-defaults.js";
+import { MAX_READ_RETRY_WAIT_MS } from "./code-navigation-defaults.js";
 import {
   formatPreparationRetry,
   renderPreparationSection,
@@ -69,7 +69,10 @@ export function renderReadFileText(
         operation: "read",
         syntax: "mcp",
         refresh: true,
-        waitMs: indexingWaitMs(envelope.indexingEstimates, MAX_WAIT_TIMEOUT_MS),
+        waitMs: indexingWaitMs(
+          envelope.indexingEstimates,
+          MAX_READ_RETRY_WAIT_MS,
+        ),
       }),
     );
   return lines.join("\n");

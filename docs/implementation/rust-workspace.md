@@ -25,6 +25,9 @@ with callable descriptions. Hosts that also expose `quick_start` can return
 `quick_start_guide()` and append `mcp_session_prerequisite()` to their
 operational tool descriptions. The native stdio server offers all five tools. The Rust suite checks that the advertised schemas match native
 input support before a new TypeScript input can drift into the Rust contract.
+The Rust catalog uses the native public API limits for read, search, and search
+status wait descriptors. The generated JSON records the TypeScript GraphQL
+limits.
 
 ## Embedding
 

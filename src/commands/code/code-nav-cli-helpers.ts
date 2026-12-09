@@ -20,7 +20,7 @@ import {
   InvalidPackageSpecError,
   isExactPathAuthorityError,
   looksLikeMissingFileMessage,
-  MAX_WAIT_TIMEOUT_MS,
+  MAX_READ_RETRY_WAIT_MS,
   type MappedError,
   parseCodeNavigationTargetSpec,
   withIndexingRetryAction,
@@ -101,7 +101,7 @@ export function formatIndexingError(
   if (mapped.code !== "INDEXING") return formatMappedErrorForTerminal(mapped);
   return formatMappedErrorText(
     withIndexingRetryAction(mapped, options.operation ?? "request", "cli", {
-      maxWaitMs: options.maxWaitMs ?? MAX_WAIT_TIMEOUT_MS,
+      maxWaitMs: options.maxWaitMs ?? MAX_READ_RETRY_WAIT_MS,
     }),
     {
       indexingTarget: options.target,
@@ -275,7 +275,7 @@ export function handleCodeNavCommandError(
     mapMappedError(mapCodeNavigationErrorForCli(error)),
     "request",
     "cli",
-    { maxWaitMs: MAX_WAIT_TIMEOUT_MS },
+    { maxWaitMs: MAX_READ_RETRY_WAIT_MS },
   );
   if (json) {
     // eslint-disable-next-line no-console

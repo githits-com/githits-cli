@@ -377,7 +377,7 @@ export function registerCodeGrepCommand(pkgCommand: Command): Command {
     )
     .option(
       "--wait <ms>",
-      `Indexing wait timeout (0-${MAX_WAIT_TIMEOUT_MS}, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
+      `Indexing wait in ms (0-${MAX_WAIT_TIMEOUT_MS}, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
     )
     .option("-v, --verbose", "Render grouped output with file headers")
     .option("--json", "Emit the JSON envelope")

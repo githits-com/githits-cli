@@ -182,12 +182,12 @@ describe("searchStatusTool", () => {
 
     searchStatus.mockClear();
     await tool.handler(
-      { search_ref: "search-ref-explicit", wait_timeout_ms: 45_000 },
+      { search_ref: "search-ref-explicit", wait_timeout_ms: 210_000 },
       {},
     );
     expect(searchStatus.mock.calls[0]).toEqual([
       "search-ref-explicit",
-      45_000,
+      210_000,
       {},
     ]);
   });
@@ -198,9 +198,9 @@ describe("searchStatusTool", () => {
     if (!waitSchema) throw new Error("expected wait_timeout_ms schema");
 
     expect(waitSchema.safeParse(0).success).toBe(true);
-    expect(waitSchema.safeParse(120_000).success).toBe(true);
+    expect(waitSchema.safeParse(210_000).success).toBe(true);
     expect(waitSchema.safeParse(-1).success).toBe(false);
-    expect(waitSchema.safeParse(120_001).success).toBe(false);
+    expect(waitSchema.safeParse(210_001).success).toBe(false);
   });
 
   it("adds local MCP auth remediation to auth errors", async () => {

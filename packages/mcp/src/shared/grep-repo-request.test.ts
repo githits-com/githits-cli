@@ -27,6 +27,17 @@ describe("buildGrepRepoParams", () => {
     expect(params.symbolFields).toBeUndefined();
   });
 
+  it("accepts the maximum preparation wait and rejects a longer wait", () => {
+    const input = { target, pattern: "middleware" };
+    expect(
+      buildGrepRepoParams({ ...input, waitTimeoutMs: 210_000 }).params
+        .waitTimeoutMs,
+    ).toBe(210_000);
+    expect(() =>
+      buildGrepRepoParams({ ...input, waitTimeoutMs: 210_001 }),
+    ).toThrow("between 0 and 210000");
+  });
+
   it("defaults the per-file limit to the requested total limit", () => {
     const { params } = buildGrepRepoParams({
       target,

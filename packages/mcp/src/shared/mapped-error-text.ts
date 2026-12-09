@@ -1,4 +1,4 @@
-import { MAX_DISCOVERY_WAIT_TIMEOUT_MS } from "./code-navigation-defaults.js";
+import { MAX_INDEXING_RETRY_WAIT_MS } from "./code-navigation-defaults.js";
 import {
   grepIssueTargetLabel,
   grepPreparationState,
@@ -53,7 +53,7 @@ export function withIndexingRetryAction(
           hasAfter: options.hasAfter,
           waitMs: indexingWaitMs(
             details.indexingEstimates,
-            options.maxWaitMs ?? MAX_DISCOVERY_WAIT_TIMEOUT_MS,
+            options.maxWaitMs ?? MAX_INDEXING_RETRY_WAIT_MS,
             details.indexingEstimate,
           ),
         }),

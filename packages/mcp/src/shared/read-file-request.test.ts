@@ -96,13 +96,16 @@ describe("buildReadFileParams — rejection cases", () => {
     ).toThrow(/reversed/);
   });
 
-  it.each([-1, 60001, 3.5])("rejects out-of-range waitTimeoutMs %s", (wait) => {
-    expect(() =>
-      buildReadFileParams({
-        target,
-        filePath: "src/index.js",
-        waitTimeoutMs: wait,
-      }),
-    ).toThrow(/between 0 and 60000/);
-  });
+  it.each([-1, 210001, 3.5])(
+    "rejects out-of-range waitTimeoutMs %s",
+    (wait) => {
+      expect(() =>
+        buildReadFileParams({
+          target,
+          filePath: "src/index.js",
+          waitTimeoutMs: wait,
+        }),
+      ).toThrow(/between 0 and 210000/);
+    },
+  );
 });
