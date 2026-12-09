@@ -10,13 +10,15 @@ pub(super) fn render(lines: &mut Vec<String>, hits: &[SearchHit], options: Searc
             lines.push(String::new());
         }
         let raw_title = hit.title.as_deref().filter(|title| !title.is_empty());
-        let title = raw_title.map(|title| {
-            title
-                .split('\n')
-                .map(sanitize)
-                .collect::<Vec<_>>()
-                .join("\n")
-        });
+        let title = raw_title
+            .map(|title| {
+                title
+                    .split('\n')
+                    .map(sanitize)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .filter(|title| !title.is_empty());
         let (prefix, title) = if hit.result_type == "documentation_page" {
             (
                 documentation_header(hit, options.color),
@@ -202,6 +204,26 @@ fn title_lines(lines: &mut Vec<String>, title: &str, highlights: &[[u32; 2]], wi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stripped_titles_fall_back_without_a_dangling_separator() {
+        let docs = serde_json::from_value(serde_json::json!({
+            "id":"docs","result_type":"documentation_page","target_label":"site:docs.example.test",
+            "title":"\x1b[2m","locator":{"docs_read_target":"https://docs.example.test/","source_url":"https://docs.example.test/"}
+        })).unwrap();
+        let code = serde_json::from_value(serde_json::json!({
+            "id":"code","result_type":"repository_code","target_label":"npm:example",
+            "title":"\x1b[2m","locator":{"file_path":"lib/router.js"}
+        }))
+        .unwrap();
+        let mut lines = Vec::new();
+        render(&mut lines, &[docs, code], SearchTextOptions::default());
+        assert!(lines.join("\n").contains("title unavailable"));
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("[2] npm:example lib/router.js [repo code]")
+        );
+    }
 
     #[test]
     fn title_highlights_follow_the_source_utf16_offsets_across_wraps() {

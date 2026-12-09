@@ -19,7 +19,7 @@ pub(crate) struct SearchArgs {
     #[arg(long = "in", required = true, value_name = "TARGET")]
     targets: Vec<String>,
     /// Restrict results to docs, code, or symbol. Omit for automatic selection.
-    #[arg(long, value_parser = ["docs", "code", "symbol"], ignore_case = true)]
+    #[arg(long, value_parser = parse_search_source)]
     source: Option<String>,
     /// Precise symbol kind.
     #[arg(long, value_parser = ["function", "method", "constructor", "getter", "setter", "operator", "class", "interface", "trait", "struct", "enum", "record", "protocol", "extension", "delegate", "mixin", "actor", "annotation", "type", "module", "namespace", "package", "object", "field", "property", "event", "constant", "doc_section"])]
@@ -97,7 +97,7 @@ impl SearchArgs {
             query: self.query,
             target: None,
             targets: self.targets,
-            source: self.source.map(|source| source.to_ascii_lowercase()),
+            source: self.source.filter(|source| !source.is_empty()),
             public_only: self.public.then_some(true),
             allow_partial_results: self.no_allow_partial.then_some(false),
             limit: number(self.limit),
@@ -130,6 +130,17 @@ impl SearchStatusArgs {
         }
         .await;
         print_result(result, format, options, true)
+    }
+}
+
+fn parse_search_source(value: &str) -> Result<String, String> {
+    let source = value.to_ascii_lowercase();
+    if matches!(source.as_str(), "" | "docs" | "code" | "symbol") {
+        Ok(source)
+    } else {
+        Err(format!(
+            "Unsupported source '{value}'. Expected docs, code, or symbol."
+        ))
     }
 }
 
@@ -212,5 +223,28 @@ pub(crate) fn render(
     match format {
         Format::Json => outcome.json().to_string(),
         Format::Text => outcome.text(options),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    #[test]
+    fn search_cli_treats_an_explicit_empty_source_as_automatic_selection() {
+        let cli = crate::Cli::try_parse_from([
+            "githits",
+            "search",
+            "router",
+            "--in",
+            "npm:express",
+            "--source",
+            "",
+        ])
+        .unwrap();
+        let crate::Command::Search(args) = cli.command else {
+            panic!("expected search command");
+        };
+        assert!(args.input().source.is_none());
     }
 }
