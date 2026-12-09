@@ -160,6 +160,29 @@ export interface LeanVulnerabilitySummary {
   bySeverity?: Partial<Record<VulnBucket, number>>;
 }
 
+export interface LeanBundledAdvisoryMatch {
+  /** Original advisory ID when the backend chose a different representative. */
+  sourceId?: string;
+  members: { path: string; symbols: string[] }[];
+  replacement?: { version: string; path: string; sha512: string };
+}
+
+export interface LeanBundledAdvisory {
+  id: string;
+  aliases?: string[];
+  summary?: string;
+  advisoryPublications?: AdvisoryPublication[];
+  publishedAt?: string;
+  modifiedAt?: string;
+  withdrawnAt?: string;
+  matches?: LeanBundledAdvisoryMatch[];
+}
+
+export interface LeanBundledAdvisoryGroup
+  extends Omit<BundledAdvisoryGroup, "advisoryIds"> {
+  advisories?: LeanBundledAdvisory[];
+}
+
 export interface LeanVulnerabilityReport {
   paginationComplete?: false;
   related?: {
@@ -176,8 +199,7 @@ export interface LeanVulnerabilityReport {
   summary: LeanVulnerabilitySummary;
   filter?: PackageVulnerabilitiesFilterEcho;
   advisories?: LeanAdvisory[];
-  bundledAdvisoryGroups?: BundledAdvisoryGroup[];
-  bundledAdvisories?: LeanAdvisory[];
+  bundledAdvisoryGroups?: LeanBundledAdvisoryGroup[];
   bundledSourceDetails?: VulnerabilitySourceEntry[];
   upgradePaths?: string[];
   transitive?: LeanTransitiveVulnerabilityAudit;
@@ -215,14 +237,23 @@ export function buildPackageVulnerabilitiesSuccessPayload(
   };
   if (report.sourceDetails !== undefined)
     payload.sourceDetails = report.sourceDetails;
-  if (security?.bundledAdvisoryGroups?.length)
-    payload.bundledAdvisoryGroups = security.bundledAdvisoryGroups;
-  if (report.bundled) {
-    payload.bundledAdvisories =
-      report.bundled.vulnerabilities.map(buildAdvisory);
-    if (report.bundled.sourceDetails !== undefined)
-      payload.bundledSourceDetails = report.bundled.sourceDetails;
+  if (security?.bundledAdvisoryGroups?.length) {
+    const byId = new Map(
+      report.bundled?.vulnerabilities.map((row) => [row.osvId, row]),
+    );
+    payload.bundledAdvisoryGroups = security.bundledAdvisoryGroups.map(
+      ({ advisoryIds, ...group }) => ({
+        ...group,
+        ...(advisoryIds && {
+          advisories: advisoryIds.map((id) =>
+            buildBundledAdvisory(group, id, byId.get(id)),
+          ),
+        }),
+      }),
+    );
   }
+  if (report.bundled?.sourceDetails !== undefined)
+    payload.bundledSourceDetails = report.bundled.sourceDetails;
   if (report.paginationComplete === false) payload.paginationComplete = false;
   if (report.related)
     payload.related = {
@@ -696,6 +727,55 @@ function buildAdvisory(advisory: VulnerabilityDetail): LeanAdvisory {
   return lean;
 }
 
+/** Project the public matches for this group. Its archive and component identity apply to every match. */
+function buildBundledAdvisory(
+  group: BundledAdvisoryGroup,
+  id: string,
+  advisory: VulnerabilityDetail | undefined,
+): LeanBundledAdvisory {
+  if (!advisory) return { id };
+  const {
+    aliases,
+    summary,
+    advisoryPublications,
+    publishedAt,
+    modifiedAt,
+    withdrawnAt,
+  } = buildAdvisory(advisory);
+  const matches: LeanBundledAdvisoryMatch[] = [];
+  for (const evidence of advisory.evidence ?? []) {
+    const artifact = evidence.bundledArtifact;
+    if (
+      evidence.kind !== "BUNDLED_COMPONENT" ||
+      !artifact ||
+      artifact.platform !== group.platform ||
+      artifact.component !== group.component ||
+      artifact.path !== group.artifactPath ||
+      `sha512:${artifact.sha512}` !== group.artifactDigest
+    )
+      continue;
+    const members = artifact.members
+      .filter((member) => member.version === group.componentVersion)
+      .map(({ path, symbols }) => ({ path, symbols }));
+    if (!members.length) continue;
+    matches.push({
+      ...(evidence.sourceId !== id && { sourceId: evidence.sourceId }),
+      members,
+      ...(artifact.replacement && { replacement: artifact.replacement }),
+    });
+  }
+  return {
+    id,
+    aliases,
+    summary,
+    advisoryPublications,
+    publishedAt,
+    modifiedAt,
+    withdrawnAt,
+    ...(matches.length && { matches }),
+  };
+}
+
 // --------------------------------------------------------------------
 // Sort
 // --------------------------------------------------------------------
@@ -997,9 +1077,6 @@ function formatBundledGroups(
 ): string | undefined {
   const groups = payload.bundledAdvisoryGroups;
   if (!groups?.length) return undefined;
-  const advisories = new Map(
-    payload.bundledAdvisories?.map((row) => [row.id, row]),
-  );
   const lines = ["Potentially applicable advisories for bundled components"];
   for (const group of groups) {
     const platform =
@@ -1015,9 +1092,8 @@ function formatBundledGroups(
     if (!verbose) continue;
     if (group.artifactPath)
       lines.push(`    Archive: ${sanitizeIdentity(group.artifactPath)}`);
-    for (const id of group.advisoryIds ?? []) {
-      const advisory = advisories.get(id);
-      if (!advisory) continue;
+    for (const advisory of group.advisories ?? []) {
+      const { id } = advisory;
       const reference = publications.references(
         id,
         advisory.advisoryPublications,
@@ -1026,30 +1102,16 @@ function formatBundledGroups(
         ? `  ${sanitizeProse(advisory.summary)}`
         : "";
       lines.push(`    ${sanitizeIdentity(id)}${reference}${summary}`);
-      for (const evidence of advisory.evidence ?? []) {
-        const artifact = evidence.bundledArtifact;
-        if (
-          evidence.kind !== "BUNDLED_COMPONENT" ||
-          !artifact ||
-          artifact.platform !== group.platform ||
-          artifact.component !== group.component ||
-          artifact.path !== group.artifactPath ||
-          `sha512:${artifact.sha512}` !== group.artifactDigest
-        )
-          continue;
-        const members = artifact.members.filter(
-          (member) => member.version === group.componentVersion,
-        );
-        if (!members.length) continue;
-        for (const member of members) {
+      for (const match of advisory.matches ?? []) {
+        for (const member of match.members) {
           const symbols = member.symbols.length;
           lines.push(
-            `      Executable: ${sanitizeIdentity(member.path)} (Go ${sanitizeIdentity(member.version)}, ${symbols} matching ${symbols === 1 ? "symbol" : "symbols"})`,
+            `      Executable: ${sanitizeIdentity(member.path)} (Go ${sanitizeIdentity(group.componentVersion)}, ${symbols} matching ${symbols === 1 ? "symbol" : "symbols"})`,
           );
         }
-        if (artifact.replacement)
+        if (match.replacement)
           lines.push(
-            `      Verified fix for this advisory on ${platform}: ${sanitizeIdentity(artifact.replacement.version)}.`,
+            `      Verified fix for this advisory on ${platform}: ${sanitizeIdentity(match.replacement.version)}.`,
           );
       }
     }

@@ -1449,7 +1449,18 @@ describe("unified findings parity and exit status", () => {
             affectedVersionRangesTruncated: false,
             matchedAffectedVersionRanges: [],
             fixedInVersions: [],
-            evidence: { entries: [evidence], pageInfo },
+            evidence: {
+              entries: [
+                evidence,
+                {
+                  ...evidence,
+                  kind: "REPOSITORY_COMMIT",
+                  bundledArtifact: undefined,
+                  repositoryUrl: "https://example.test/source",
+                },
+              ],
+              pageInfo: { ...pageInfo, totalCount: 2 },
+            },
           },
         ];
         return Response.json({
@@ -1552,13 +1563,32 @@ describe("unified findings parity and exit status", () => {
       expect(cli).toEqual(JSON.parse(mcp.content[0]?.text ?? ""));
       expect(cli).toMatchObject({
         summary: { total: 1, regularAffectedVulnerabilityCount: 0 },
-        bundledAdvisoryGroups: [{ ...group, ...groupDetails }],
-        bundledAdvisories: [{ id: evidence.sourceId, evidence: [evidence] }],
       });
+      expect(cli).toHaveProperty("bundledAdvisoryGroups", [
+        {
+          ...group,
+          artifactPath: groupDetails.artifactPath,
+          artifactDigest: groupDetails.artifactDigest,
+          advisories: [
+            {
+              id: evidence.sourceId,
+              summary: "Proxy handling in net/http",
+              matches: [
+                {
+                  members: artifact.members.map(({ path, symbols }) => ({
+                    path,
+                    symbols,
+                  })),
+                  ...(replacement ? { replacement } : {}),
+                },
+              ],
+            },
+          ],
+        },
+      ]);
       expect(cli).not.toHaveProperty("upgradePaths");
       expect(cli).not.toHaveProperty("advisories");
-      expect(cli).not.toHaveProperty("bundledAdvisories.0.fixedIn");
-      expect(cli).not.toHaveProperty("bundledAdvisories.0.affectedRanges");
+      expect(cli).not.toHaveProperty("bundledAdvisories");
     },
   );
 
