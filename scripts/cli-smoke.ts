@@ -3624,6 +3624,7 @@ async function assertReadSymbolOutcomes(
     "github:lodash/lodash@c6e281b878b315c7a10d90f9c2af4cdb112d9625";
   const cases = [
     {
+      label: "full GitHub URL",
       status: "AMBIGUOUS",
       target:
         "https://github.com/lodash/lodash@c6e281b878b315c7a10d90f9c2af4cdb112d9625",
@@ -3631,16 +3632,24 @@ async function assertReadSymbolOutcomes(
       count: 4,
     },
     {
+      label: "literal selector",
       status: "NOT_FOUND",
       target: lodash,
       selector: "__githits_read_missing_symbol__%20#name",
       count: 0,
     },
+    {
+      label: "target fragment",
+      status: "NOT_FOUND",
+      target: `${lodash}#__githits_read_missing_symbol__`,
+      selector: undefined,
+      count: 0,
+    },
   ];
-  for (const { status, target, selector, count } of cases) {
+  for (const { label, status, target, selector, count } of cases) {
     for (const surface of ["CLI", "MCP"] as const) {
       for (const format of ["text", "json"] as const) {
-        const context = `read ${status} ${surface} ${format}`;
+        const context = `read ${status} ${surface} ${format} (${label})`;
         const run = async (launch: CliLaunchTarget): Promise<unknown> => {
           if (surface === "MCP") {
             const result = await runMcpOutput(
@@ -3656,8 +3665,7 @@ async function assertReadSymbolOutcomes(
               "read",
               "--wait",
               "0",
-              "--selector",
-              selector,
+              ...(selector === undefined ? [] : ["--selector", selector]),
               ...(format === "json" ? ["--json"] : []),
               "--",
               target,
