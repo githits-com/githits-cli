@@ -5,6 +5,7 @@ mod changelog;
 mod code_diff;
 mod dependencies;
 mod error;
+mod example;
 mod format;
 mod grep;
 mod list;
@@ -34,6 +35,7 @@ pub use dependencies::{
     DependencySyntax, DependencyTextOptions,
 };
 pub use error::ToolError;
+pub use example::{ExampleInput, ExampleOutcome};
 pub use format::{
     TextOptions, format_json, format_pkg_info_batch, format_pkg_info_json, format_text,
 };
@@ -50,6 +52,10 @@ pub use githits_api::{
 };
 pub use githits_api::{
     DependencyApi, DependencyGroup, DependencyLifecycle, DependencyReport, DependencyRequest,
+};
+pub use githits_api::{
+    ExampleApi, ExampleError, ExampleLicenseMode, ExampleRequest, ExampleResponse,
+    ExampleSearchStatus,
 };
 pub use grep::{
     GrepInput, GrepInputTarget, GrepSearch, GrepSyntax, GrepTextOptions, MAX_GREP_CONTEXT_INPUT,

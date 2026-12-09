@@ -2,6 +2,7 @@ mod auth;
 mod changelog;
 mod code_diff;
 mod dependencies;
+mod example;
 mod grep;
 mod list;
 mod mcp;
@@ -35,6 +36,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    Example(example::ExampleArgs),
     /// Find regex or literal matches across source and documentation.
     Grep(Box<grep::GrepArgs>),
     /// List files and documentation in a target.
@@ -110,6 +112,7 @@ async fn main() -> ExitCode {
         Command::Code {
             command: CodeCommand::Diff(args),
         } => args.run().await,
+        Command::Example(args) => args.run().await,
         Command::Grep(args) => args.run().await,
         Command::List(args) => args.run().await,
         Command::Read(args) => args.run().await,
@@ -480,6 +483,15 @@ fn error_text(error: &Failure, width: usize) -> String {
             );
         }
         "AUTH_REQUIRED" => "githits login",
+        "REAUTH_REQUIRED"
+            if error
+                .details
+                .as_ref()
+                .and_then(|details| details["action"].as_str())
+                .is_some() =>
+        {
+            return error.text(width, None);
+        }
         "REAUTH_REQUIRED" => "npx githits@latest login",
         _ => return error.text(width, None),
     };

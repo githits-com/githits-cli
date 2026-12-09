@@ -1,7 +1,7 @@
 use crate::{Failure, PackageOutput, Surface, execute};
 use githits_tools::{
-    CodeDiffMcpInput, CodeDiffSide, Format, GrepInput, GrepSyntax, GrepTextOptions, ListInput,
-    ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions,
+    CodeDiffMcpInput, CodeDiffSide, ExampleInput, Format, GrepInput, GrepSyntax, GrepTextOptions,
+    ListInput, ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions,
     ResolveTargetInput, SearchInput, SearchStatusInput, SearchTextOptions, TextOptions,
     code_diff_retry, definitions, format_code_diff_error, format_grep_error, format_list_error,
     mcp_session_prerequisite, quick_start_guide, search_definition, tool_definition,
@@ -129,6 +129,17 @@ where
                     Value::Object(request.arguments.unwrap_or_default()),
                     crate::vulnerabilities::execute,
                     |input| input.format,
+                )
+                .await
+                .into());
+            }
+            "get_example" => {
+                return Ok(call_report(
+                    &request.name,
+                    Value::Object(request.arguments.unwrap_or_default()),
+                    crate::example::execute,
+                    |input: &ExampleInput| input.format,
+                    |error| error,
                 )
                 .await
                 .into());
@@ -664,7 +675,7 @@ fn add_access_recovery(error: &mut Failure) {
             _ => None,
         };
         if let Some(action) = action {
-            details.insert("action".into(), json!(action));
+            details.entry("action").or_insert_with(|| json!(action));
         }
     }
 }
@@ -1074,13 +1085,21 @@ mod tests {
                         changelog,
                         upgrade,
                         resolve,
+                        example,
                     ] = tools.as_slice()
                     else {
-                        panic!("expected thirteen registered tools");
+                        panic!("expected fourteen registered tools");
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
                     assert_eq!(grep["name"], "grep");
+                    let descriptor = tool_definition("get_example").unwrap();
+                    assert_eq!(example["name"], "get_example");
+                    assert_eq!(example["inputSchema"], descriptor.input_schema);
+                    assert_eq!(
+                        example["annotations"],
+                        json!({"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":true})
+                    );
                     let descriptor = tool_definition("resolve_target").unwrap();
                     assert_eq!(resolve["name"], "resolve_target");
                     assert_eq!(resolve["inputSchema"], descriptor.input_schema);
