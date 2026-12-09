@@ -303,6 +303,45 @@ fn package_server(
 }
 
 #[test]
+fn code_diff_cli_reports_terms_acceptance_in_text_and_json() {
+    let message = "Terms acceptance required. Run `githits settings terms accept`, then retry.";
+    for json in [false, true] {
+        let (url, server) = package_server(
+            "403 Forbidden",
+            r#"{"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Terms acceptance required.","acceptance_url":"https://example.test/terms"}"#,
+        );
+        let mut command = Command::new(CLI);
+        command
+            .args(["code", "diff", "npm:express", "4.18.1..4.18.2"])
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+        if json {
+            command.arg("--json");
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert!(server.join().unwrap().starts_with("POST /v1/code/diff?"));
+        if json {
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "TERMS_ACCEPTANCE_REQUIRED");
+            assert_eq!(error["error"], message);
+            assert_eq!(error["details"]["action"], "githits settings terms accept");
+            assert_eq!(
+                error["details"]["acceptanceUrl"],
+                "https://example.test/terms"
+            );
+        } else {
+            assert_eq!(
+                String::from_utf8(output.stderr).unwrap(),
+                format!("{message}\n")
+            );
+        }
+    }
+}
+
+#[test]
 fn pkg_info_batch_bounds_parallel_requests_and_preserves_every_position() {
     let targets = [
         "npm:slow-fixture",

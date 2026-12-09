@@ -276,6 +276,7 @@ async fn call_code_diff(mut arguments: Value) -> CallToolResult {
     match crate::code_diff::execute(input).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
+            crate::code_diff::add_terms_action(&mut error);
             if let Some(retry) = code_diff_retry(&error) {
                 let side = match retry.side {
                     CodeDiffSide::From => "from",

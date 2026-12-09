@@ -82,6 +82,7 @@ impl CodeDiffArgs {
                 }
             }
             Err(mut error) => {
+                add_terms_action(&mut error);
                 if let Some(retry) = code_diff_retry(&error)
                     && let Some(range) = if self.repo_url.is_some() {
                         self.first.as_deref()
@@ -177,6 +178,16 @@ impl CodeDiffArgs {
         let range = second
             .ok_or_else(|| configuration("A <from>..<to> range is required after the target."))?;
         Ok((Some(target), range, third))
+    }
+}
+
+pub(crate) fn add_terms_action(error: &mut Failure) {
+    const ACTION: &str = "githits settings terms accept";
+    if error.code == "TERMS_ACCEPTANCE_REQUIRED"
+        && let Some(details) = &mut error.details
+    {
+        error.message = format!("Terms acceptance required. Run `{ACTION}`, then retry.");
+        details["action"] = json!(ACTION);
     }
 }
 
