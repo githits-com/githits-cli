@@ -174,23 +174,29 @@ impl LockedAuth {
         match store.mode {
             StorageMode::Keychain => {
                 let _ = keychain::clear(store.keyring.as_ref(), &store.namespace, Account::Tokens);
-                if invalid_client {
-                    let _ =
-                        keychain::clear(store.keyring.as_ref(), &store.namespace, Account::Client);
-                }
             }
             StorageMode::File => {
                 for directory in store.file_dirs() {
                     let cleared = TOKENS.update(directory, &store.namespace, None);
                     result = result.and(cleared);
-                    if invalid_client {
-                        let _ = CLIENTS.update(directory, &store.namespace, None);
-                    }
                 }
             }
         }
         let clear_metadata = SESSIONS.update(&store.canonical, &store.namespace, None);
         result.and(clear_metadata).map_err(file_error)?;
+        if invalid_client {
+            match store.mode {
+                StorageMode::Keychain => {
+                    let _ =
+                        keychain::clear(store.keyring.as_ref(), &store.namespace, Account::Client);
+                }
+                StorageMode::File => {
+                    for directory in store.file_dirs() {
+                        let _ = CLIENTS.update(directory, &store.namespace, None);
+                    }
+                }
+            }
+        }
         store.record_clear(if invalid_client {
             ClearReason::TerminalInvalidClient
         } else {

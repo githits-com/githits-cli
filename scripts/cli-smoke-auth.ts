@@ -205,6 +205,12 @@ export async function runAuthLifecycleSmoke(
       abort.abort();
       try {
         deepStrictEqual(await request, "cancelled");
+        const quickStart = await client.callTool(
+          { name: "quick_start", arguments: {} },
+          undefined,
+          { timeout: SMOKE_TIMEOUT_MS },
+        );
+        ok(!quickStart.isError);
       } finally {
         cancellationGate.released.resolve();
       }
