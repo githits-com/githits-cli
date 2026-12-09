@@ -118,6 +118,11 @@ group member ID. The public API owns the distinct counts, group membership and
 row classification. The client preserves the resolved version, filter and
 opaque cursor across pages. It reports regular severity separately from
 unrated bundled groups and omits unavailable artifact and assessment evidence.
+The native `pkg vulns` command and `pkg_vulns` MCP tool share this report.
+Both offer a typed retry when the API supplies published version alternatives.
+The native report currently covers direct evidence and bundled groups. Full
+advisory source details and transitive assessments are unavailable through the
+native adapters.
 
 The `CodeDiffApi` boundary sends one `POST /v1/code/diff` with a 120-second
 deadline. Set a package registry and name with both versions, or a repository

@@ -6,6 +6,7 @@ mod list;
 mod mcp;
 mod read;
 mod search;
+mod vulnerabilities;
 
 use auth::Environment;
 use clap::error::{ContextKind, ErrorKind};
@@ -60,6 +61,8 @@ enum Command {
 enum PackageCommand {
     /// Analyze dependencies for a package.
     Deps(dependencies::DependencyArgs),
+    /// List known vulnerabilities for a package release.
+    Vulns(vulnerabilities::VulnerabilityArgs),
     /// Show a package overview.
     Info {
         /// Package spec, e.g. npm:express or npm:express@4.21.2.
@@ -106,6 +109,9 @@ async fn main() -> ExitCode {
         Command::SearchStatus(args) => args.run().await,
         Command::Pkg {
             command: PackageCommand::Deps(args),
+        } => args.run().await,
+        Command::Pkg {
+            command: PackageCommand::Vulns(args),
         } => args.run().await,
         Command::Pkg {
             command:
@@ -385,6 +391,16 @@ fn print_diagnostics(request: RequestDiagnostics<'_>) {
 }
 
 type Failure = ToolError;
+
+fn retry_package_command(original: &[String], spec: &str, target: &str) -> String {
+    // A validated package operand cannot also be a valid filter value.
+    let args = original
+        .iter()
+        .map(|arg| quote_cli_arg(if arg == spec { target } else { arg }))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("Try: githits {args}")
+}
 
 fn quote_cli_arg(argument: &str) -> String {
     if !argument.is_empty()

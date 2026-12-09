@@ -71,4 +71,7 @@ pub use githits_api::{
     VulnerabilityScope, VulnerabilitySeverity,
 };
 pub use list::{ListInput, ListQuery, ListSyntax, ListTextOptions, format_list_error};
-pub use vulnerabilities::{VulnerabilityInput, VulnerabilityOutcome, VulnerabilityQuery};
+pub use vulnerabilities::{
+    VulnerabilityInput, VulnerabilityOutcome, VulnerabilityQuery, VulnerabilitySyntax,
+    VulnerabilityTextOptions,
+};

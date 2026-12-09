@@ -417,3 +417,86 @@ fn rejects_unknown_filters_and_unavailable_report_evidence() {
             .contains("source details")
     );
 }
+
+#[tokio::test]
+async fn compact_text_separates_the_unrated_component_from_regular_findings() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["bundled"]);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    let api = Fixture::new([Ok(regular)]);
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    let options = VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 80,
+    };
+    assert_eq!(
+        report.text(options),
+        concat!(
+            "fixture @ 2.0.0 | npm\n",
+            "0 regular package advisories affect this version\n\n",
+            "Potentially applicable advisories for bundled components\n",
+            "  unrated Go standard library 1.22.10 (Linux x64)\n",
+            "    1 matching executable, 1 potentially applicable advisory\n",
+            "Use --verbose for bundled advisory evidence.\n",
+        )
+    );
+    assert!(
+        report
+            .text(VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Mcp,
+                ..options
+            })
+            .ends_with("Use verbose=true for bundled advisory evidence.\n")
+    );
+}
+
+#[tokio::test]
+async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+
+    let rows: Vec<_> = (0..6).map(|i| row(&format!("advisory-{i}"))).collect();
+    let mut regular = page(&rows, 6, None, false);
+    summary(&mut regular, 6, &[]);
+    let api = Fixture::new([Ok(regular)]);
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    let options = VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Mcp,
+        verbose: false,
+        color: false,
+        width: 80,
+    };
+    let mcp = report.text(options);
+    assert!(mcp.contains("6 vulnerabilities affect this version"));
+    assert!(mcp.contains("(+1 more; use verbose=true or format=json)"));
+    assert!(!mcp.contains("advisory-5"));
+    assert!(
+        report
+            .text(VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Cli,
+                ..options
+            })
+            .contains("advisory-5")
+    );
+    assert!(
+        report
+            .text(VulnerabilityTextOptions {
+                verbose: true,
+                ..options
+            })
+            .contains("advisory-5")
+    );
+}

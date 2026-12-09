@@ -1,4 +1,7 @@
 mod project;
+mod text;
+
+pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
 use crate::{ApiError, Format, Target, ToolError};
 use githits_api::{

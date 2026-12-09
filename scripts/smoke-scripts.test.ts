@@ -24,6 +24,8 @@ import {
   compareReadText,
   compareSearchJson,
   compareSearchText,
+  compareVulnerabilityJson,
+  compareVulnerabilityText,
   EXPECTED_STABLE_TOP_LEVEL_COMMANDS,
   EXPECTED_TOP_LEVEL_COMMANDS,
   formatCliLiveCohortSummary,
@@ -35,6 +37,44 @@ import {
 import { parseMcpCallArgs } from "./mcp-call.ts";
 import { parseMcpSmokeArgs, STABLE_MCP_SMOKE_CONFIG } from "./mcp-smoke.ts";
 import { toStdioLaunch } from "./smoke-launch-target.ts";
+
+it("keeps vulnerability comparison gaps separate from changed package evidence", () => {
+  expect(parseCliSmokeArgs(["--case", "pkg_vulns"]).caseName).toBe("pkg_vulns");
+  const expected = {
+    summary: { assessmentComplete: true, total: 4 },
+    advisories: [
+      { id: "GHSA-example", evidence: [{ kind: "PACKAGE_VERSION" }] },
+    ],
+  };
+  const actual = {
+    summary: { total: 4 },
+    advisories: [{ id: "GHSA-example" }],
+  };
+  expect(compareVulnerabilityJson(actual, expected)).toEqual({
+    known: ["summary.assessmentComplete", "advisories.0.evidence"],
+    unexpected: [],
+  });
+  expect(
+    compareVulnerabilityJson({ ...actual, summary: { total: 3 } }, expected)
+      .unexpected,
+  ).toEqual(["summary.total"]);
+  expect(compareVulnerabilityJson(expected, expected)).toEqual({
+    known: [],
+    unexpected: [],
+  });
+
+  const nativeText = "package\n\n  high  GHSA-example  [affects this version]";
+  const tsText =
+    "package\n\n  high  GHSA-example [1]  [affects this version]\n\nAdvisory sources\n  [1] a source\n\nFull advisory report: use details=true for selected package advisories.";
+  expect(compareVulnerabilityText(nativeText, tsText)).toEqual({
+    known: ["advisory publications", "full source report guidance"],
+    unexpected: [],
+  });
+  expect(
+    compareVulnerabilityText(nativeText.replace("high", "low"), tsText)
+      .unexpected,
+  ).toEqual(["terminal text"]);
+});
 
 it("reports only absent code diff correspondence and partial error identity as gaps", () => {
   expect(parseCliSmokeArgs(["--case", "code_diff"]).caseName).toBe("code_diff");

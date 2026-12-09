@@ -1,4 +1,4 @@
-use crate::{Environment, Failure, client, configuration, error_text, quote_cli_arg};
+use crate::{Environment, Failure, client, configuration, error_text, retry_package_command};
 use clap::Args;
 use githits_tools::{
     DependencyInput, DependencyLifecycleInput, DependencySyntax, DependencyTextOptions, Format,
@@ -69,7 +69,7 @@ impl DependencyArgs {
             Err(error) => {
                 let mut error = error.with_version_retry(|target| {
                     let args: Vec<_> = env::args().skip(1).collect();
-                    retry_command(&args, &self.spec, target)
+                    retry_package_command(&args, &self.spec, target)
                 });
                 crate::auth::add_terms_action(&mut error);
                 if json {
@@ -119,16 +119,6 @@ fn parse_depth(value: &str) -> Result<f64, Failure> {
     )))
 }
 
-fn retry_command(original: &[String], spec: &str, target: &str) -> String {
-    // The parsed package spec cannot be a valid depth or lifecycle value.
-    let args = original
-        .iter()
-        .map(|arg| quote_cli_arg(if arg == spec { target } else { arg }))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("Try: githits {args}")
-}
-
 pub(crate) async fn execute(
     input: DependencyInput,
     options: DependencyTextOptions,
@@ -171,7 +161,7 @@ mod tests {
         ]
         .map(str::to_owned);
         assert_eq!(
-            retry_command(&args, "npm:@fixture/a@9", "npm:@fixture/a@1.2.0"),
+            retry_package_command(&args, "npm:@fixture/a@9", "npm:@fixture/a@1.2.0"),
             "Try: githits pkg deps -vl 'peer, optional' --depth=3 npm:@fixture/a@1.2.0 --issues --json"
         );
     }
