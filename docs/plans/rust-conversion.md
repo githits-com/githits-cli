@@ -161,7 +161,7 @@ CI:
 | Porting rate and total effort | The spike measured the rate for package info and grep. The later tool mix still determines total effort. | [Spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116) and each tool port | Each tool port |
 | An external host can embed `githits-tools` without depending on the binary | Verified by the spike part 1 embedding test. | `crates/githits-tools/tests/embedding.rs` | Spike part 1 |
 | The pinned Rust MCP SDK can match TypeScript's oldest legacy negotiation | Both lifecycle paths respond, with a different negotiation result for `2024-10-07`. The SDK exposes a supported-revisions override. | Verify explicit revision advertisement, negotiation and calls against the same legacy and modern wire probes | Host features (phase 5) |
-| The native binary and npm package must report one version from a single source | Version source undecided. The npm update check uses the native crate version for deprecation lookup and cache selection. | Verify the shipped binary, npm package, API header and update check agree in the distribution rehearsal. | Distribution (phase 6) |
+| The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
 | Linux distribution without a preinstalled D-Bus library | The host development build uses the system libdbus runtime, even for help and environment-token invocations. The TypeScript binding vendors libdbus. | Choose and verify a Linux distribution approach in an image without libdbus. Review the license obligations before choosing to bundle or statically link it. | Distribution (phase 6) |
 
 ## Cross-cutting considerations
@@ -219,7 +219,8 @@ Verify that two `githits` invocations from the same shell without explicit or
 automatic session environment markers send the same session ID. An npm wrapper
 that becomes the native child's direct parent can otherwise produce a different
 ID on each invocation. The release rehearsal also verifies that the npm and
-native versions agree, including the version in the native API client header.
+native versions agree, including the native API client header and the version
+used for npm deprecation lookup and update-cache selection.
 
 Cutover requires output that backs every Rust tool descriptor claim. Close the public API gaps or revise the shared descriptors before shipping.
 
