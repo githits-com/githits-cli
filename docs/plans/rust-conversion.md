@@ -43,7 +43,9 @@ Users see no change until cutover. No Rust artifact is released before then.
 | TypeScript and Rust grep enforce the same 210000 ms wait cap, and TypeScript list uses that cap. | [TypeScript wait cap](https://github.com/githits-com/githits-cli/pull/601) and [Rust grep adapter](https://github.com/githits-com/githits-cli/pull/603) |
 | `npx githits@latest` is the documented run path in `init`, skills and the MCP registry entry | `src/commands/init/init.ts` (`AGENT_SAFE_CLI`), `server.json` `runtimeHint: "npx"` |
 | The `ci / Rust` job runs on every PR and is required on `main`. | `.github/workflows/ci.yml` and the `main` branch rules |
-| Smoke suites support `pkg_info` and `grep` subsets against a compiled CLI or a native binary. The CLI smoke can compare text, JSON and MCP between those launch targets. | [Rust workspace checks](../implementation/rust-workspace.md#local-checks) |
+| Smoke suites compare the compiled TypeScript CLI and native Rust `pkg_info`, `grep`, `read` and `list` across CLI and MCP. | [Rust workspace checks](../implementation/rust-workspace.md#local-checks) |
+| TypeScript stdio uses SDK v2 for both the legacy handshake and `2026-07-28` discovery. It serves the canonical GitHits skill on the modern path. | [Protocol negotiation and server-delivered skill](../implementation/tools.md#protocol-negotiation), [MCP package entry points](../../packages/mcp/README.md#mcp-typescript-sdk-v2) |
+| Native stdio on `rmcp` 3.12.1 serves the existing tools through both discovery and a legacy handshake. Its default negotiation falls back to `2025-11-25` when asked for `2024-10-07`, and the skill catalog is not wired. | Native and TypeScript stdio protocol probe, `crates/githits/src/mcp.rs`, and the pinned SDK's supported revision list |
 | TypeScript and Rust report response status, duration and bytes for successful requests under `GITHITS_DEBUG`. | [#599](https://github.com/githits-com/githits-cli/pull/599) |
 | Credentials live in the OS keychain via `@napi-rs/keyring` (chunked on Windows) or in files under `~/.config/githits`, keyed by MCP URL | `docs/implementation/auth.md`, `src/services/auth-storage.ts` |
 
@@ -155,9 +157,10 @@ CI:
 | Rust reads the Keychain entries the TypeScript CLI wrote | Verified with the native macOS Keychain adapter and existing production and development logins. Windows chunking and Linux secret service remain in the host-features phase. | Authenticated release-binary package-info calls | Host features |
 | Config field validation matches TypeScript for incorrectly typed `auth` and `auth.storage` | Decide whether to fix TypeScript accepting a non-table `auth` value, such as a TOML date, before matching its behavior. | Port config parsing and validation. | Host features (phase 5) |
 | The public API path is efficient enough for each tool | Package info and grep measured. Other tools remain unverified. | [Package-info timing](https://github.com/githits-com/githits-cli/pull/599), [batch timing](https://github.com/githits-com/githits-cli/pull/600) and the [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Measure each tool as it is ported. | Each tool port |
-| The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read` and `list`. Other tools remain unverified. | Field contract table per tool | Each tool port |
+| The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read`, `list` and `search`. Other tools remain unverified. | Field contract table per tool | Each tool port |
 | Porting rate and total effort | The spike measured the rate for package info and grep. The later tool mix still determines total effort. | [Spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116) and each tool port | Each tool port |
 | An external host can embed `githits-tools` without depending on the binary | Verified by the spike part 1 embedding test. | `crates/githits-tools/tests/embedding.rs` | Spike part 1 |
+| The pinned Rust MCP SDK can match TypeScript's oldest legacy negotiation | Both lifecycle paths respond, with a different negotiation result for `2024-10-07`. The SDK exposes a supported-revisions override. | Verify explicit revision advertisement, negotiation and calls against the same legacy and modern wire probes | Host features (phase 5) |
 | The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
 
 ## Cross-cutting considerations
@@ -202,7 +205,7 @@ CI:
 | 2 | Spike part 2: `grep` and go/no-go | Rust `grep` with preparation works; measured porting rate, efficiency and public API gap list; go/no-go | 1 |
 | 3 | Shared tool definitions | Tool names, descriptions, input schemas, annotations, and the stable guide have one authored source. Comparison covers the descriptors and output of every ported tool. | 2 (go) |
 | 4 | Tool port | All tools ported in vertical slices, each matching TypeScript output; public API gaps closed; research progress decided | 3; public API additions |
-| 5 | Host features | Login, refresh, logout, status, settings, doctor, update check, init and setup work in Rust | 3 |
+| 5 | Host features | Login, refresh, logout, status, settings, doctor, update check, init and setup work in Rust. Stdio matches TypeScript protocol negotiation, bundled Skills delivery, deadlines and attribution. | 3 |
 | 6 | Distribution | npm package launches per-platform native binaries (macOS, Linux, Windows); release pipeline rehearsed without publishing | 4, 5 |
 | 7 | Cutover | Short TypeScript freeze; the Rust release replaces the TypeScript CLI, expected as a major version; TypeScript CLI code removed | 6; public API generally available |
 | 8 | Library consumers | `@githits/mcp` consumers can move to the Rust libraries. The authored tool contract moves before any `@githits/mcp` deprecation. | 7 |
@@ -224,11 +227,18 @@ approved grep additions expose target resolutions, path warnings and indexing
 estimates behind selectors. These fields remain gaps until deployment. A grep
 missing-ref problem still lacks the typed recovery evidence documented in the
 [client field contract](https://github.com/githits-com/githits-cli/pull/602).
+The public `version_recovery` selector adds the registry latest field used by
+TypeScript's `latestVersion` detail and missing-version recovery message.
+Production deployment is pending. Select it in Rust after deployment and
+include a mixed-result batch with an unavailable version in the comparison.
 The [read field contract](https://github.com/githits-com/githits-cli/pull/608)
 tracks selectors, structured symbol outcomes, continuation actions, provenance and
 typed recovery. The [list field contract](https://github.com/githits-com/githits-cli/pull/611)
 tracks guidance, aggregate estimates, source provenance and structured preparation
 and error recovery details.
+The [search field contract](https://github.com/githits-com/githits-cli/pull/613#public-api-field-contract)
+tracks hit evidence, exact follow-up actions, progress and typed ref recovery.
+The approved 120000 ms public wait limit applies to Rust after deployment.
 
 Each tool's field contract table feeds the public API work, so gaps can close
 while later tools are ported. Phases 4 and 5 can run as parallel lanes.
@@ -282,8 +292,45 @@ actions that lead to `read`. See the [client and public API field contract](http
 and the [native tool and comparison](https://github.com/githits-com/githits-cli/pull/612).
 
 The next slice adds native `search` and `search_status` for multi-target
-discovery, per-source status and retained search sessions. Later tool ordering
-and research progress stay at outcome level until reorientation.
+discovery, per-source status and retained search sessions. The
+[public client and field contract](https://github.com/githits-com/githits-cli/pull/613)
+are in place. Keep `search_status` as a separate tool so callers can observe
+partial results. Later tool ordering and research progress stay at outcome
+level until reorientation.
+
+## Phase 5: Native MCP host parity
+
+The stdio host negotiates the same legacy handshake revisions and
+`2026-07-28` discovery as the TypeScript host. Both modes use the same tool
+catalog and quick-start guide. The modern mode advertises the Skills extension,
+serves `skills/list` and `skills/get`, and returns the canonical Markdown at
+`skill://githits-mcp/SKILL.md` through `resources/read` without authentication.
+The legacy mode exposes the same capabilities as TypeScript for that path.
+
+Reuse the pinned `rmcp` lifecycle and its request context. Check the
+supported-revisions override for `2024-10-07` before considering a different
+SDK or compatibility layer. Extend the existing shared contract generator
+to include the skill catalog and canonical Markdown from the same authored
+source. Cargo already packages that asset inside `githits-tools`, so the
+binary can serve the bytes without a runtime file lookup or a second authored
+copy. The binary owns SDK integration and request context. Embedding the
+tools library still requires no MCP SDK dependency.
+
+Match TypeScript's connection or request client identity in its respective
+protocol and its local session header resolution. An explicit valid
+`GITHITS_SESSION_ID` wins. Automatic detection prioritizes the Claude Code
+conversation, follows the existing fallback order and hashes the result
+before it crosses the API boundary. Diagnostics omit raw session identifiers.
+Keep the HTTP deadline active through body consumption, release request work
+when it finishes and propagate client cancellation to the associated tool
+request. `reqwest` already owns the transport deadline. Verify the behavior
+over the existing native client before adding any separate timer.
+
+Compare negotiated revisions, descriptors and guide on both paths. Compare
+the modern skill catalog URI, metadata, size, digest and full UTF-8 bytes with
+TypeScript. Exercise the request deadline and MCP cancellation with a delayed
+local response body and verify caller attribution with isolated environment
+fixtures. Measure the required host changes separately from tool-port work.
 
 ## Phase-boundary reorientation
 

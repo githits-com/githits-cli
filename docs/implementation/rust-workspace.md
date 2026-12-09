@@ -139,6 +139,17 @@ instead of a package keeps the selection and drops the package's cursor.
 The [list field contract](https://github.com/githits-com/githits-cli/pull/611#public-api-field-contract)
 tracks missing guidance, aggregate estimates, provenance and typed recovery.
 
+### Search and search status
+
+Deserialize arguments as `SearchInput` or `SearchStatusInput`, then call
+`prepare()` with the host's CLI or MCP syntax. The prepared query issues one
+request through `SearchApi` and returns a `SearchOutcome`. Its `json()`
+projection preserves the difference between an initial response, a retained
+result snapshot, and progress without any result. Only active sessions offer a
+status action. The public API's exact locator fields are carried through, and
+the [search field contract](https://github.com/githits-com/githits-cli/pull/613#public-api-field-contract)
+tracks the unavailable evidence and follow-up actions.
+
 ## CLI and authentication
 
 The release build produces `target/release/githits`. Use `pkg info` for text,
