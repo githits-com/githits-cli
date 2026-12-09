@@ -2,6 +2,7 @@ use crate::{Environment, Failure, client, configuration, error_text, quote_cli_a
 use clap::Args;
 use githits_tools::{
     DependencyInput, DependencyLifecycleInput, DependencySyntax, DependencyTextOptions, Format,
+    Target,
 };
 use std::io::{IsTerminal, Write, stdout};
 use std::{env, process::ExitCode};
@@ -68,7 +69,7 @@ impl DependencyArgs {
             Err(error) => {
                 let error = error.with_version_retry(|target| {
                     let args: Vec<_> = env::args().skip(1).collect();
-                    retry_command(&args, target)
+                    retry_command(&args, &self.spec, target)
                 });
                 if json {
                     eprintln!("{}", error.json());
@@ -80,13 +81,19 @@ impl DependencyArgs {
         }
     }
 
-    fn input(self) -> Result<DependencyInput, Failure> {
+    fn input(&self) -> Result<DependencyInput, Failure> {
+        let depth = self.depth.as_deref().map(parse_depth).transpose();
+        // TypeScript reports a malformed package before a malformed depth.
+        let max_depth = depth.or_else(|error| {
+            Target::parse(&self.spec)?;
+            Err(error)
+        })?;
         Ok(DependencyInput {
-            target: self.spec,
-            lifecycle: self.lifecycle.map(DependencyLifecycleInput::One),
+            target: self.spec.clone(),
+            lifecycle: self.lifecycle.clone().map(DependencyLifecycleInput::One),
             include_importers: Some(self.verbose),
             include_issues: Some(self.issues),
-            max_depth: self.depth.as_deref().map(parse_depth).transpose()?,
+            max_depth,
             format: if self.json {
                 Format::Json
             } else {
@@ -110,30 +117,11 @@ fn parse_depth(value: &str) -> Result<f64, Failure> {
     )))
 }
 
-fn retry_command(original: &[String], target: &str) -> String {
-    let mut args = original.to_vec();
-    let mut entries = args.iter_mut().skip(2);
-    while let Some(arg) = entries.next() {
-        match arg.as_str() {
-            "--" => {
-                if let Some(operand) = entries.next() {
-                    *operand = target.into();
-                }
-                break;
-            }
-            "--depth" | "--lifecycle" | "-l" => {
-                entries.next();
-            }
-            flag if flag.starts_with('-') => {}
-            _ => {
-                *arg = target.into();
-                break;
-            }
-        }
-    }
-    let args = args
+fn retry_command(original: &[String], spec: &str, target: &str) -> String {
+    // The parsed package spec cannot be a valid depth or lifecycle value.
+    let args = original
         .iter()
-        .map(|arg| quote_cli_arg(arg))
+        .map(|arg| quote_cli_arg(if arg == spec { target } else { arg }))
         .collect::<Vec<_>>()
         .join(" ");
     format!("Try: githits {args}")
@@ -172,7 +160,7 @@ mod tests {
         let args = [
             "pkg",
             "deps",
-            "-l",
+            "-vl",
             "peer, optional",
             "--depth=3",
             "npm:@fixture/a@9",
@@ -181,8 +169,26 @@ mod tests {
         ]
         .map(str::to_owned);
         assert_eq!(
-            retry_command(&args, "npm:@fixture/a@1.2.0"),
-            "Try: githits pkg deps -l 'peer, optional' --depth=3 npm:@fixture/a@1.2.0 --issues --json"
+            retry_command(&args, "npm:@fixture/a@9", "npm:@fixture/a@1.2.0"),
+            "Try: githits pkg deps -vl 'peer, optional' --depth=3 npm:@fixture/a@1.2.0 --issues --json"
+        );
+    }
+
+    #[test]
+    fn malformed_package_precedes_malformed_depth() {
+        let args = DependencyArgs {
+            spec: "invalid".into(),
+            lifecycle: None,
+            depth: Some("no".into()),
+            issues: false,
+            verbose: false,
+            json: true,
+        };
+        assert!(
+            args.input()
+                .unwrap_err()
+                .message
+                .contains("missing a registry prefix")
         );
     }
 }
