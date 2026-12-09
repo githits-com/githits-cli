@@ -18,7 +18,11 @@ impl DependencyApi for Source {
     ) -> Result<DependencyReport, ApiError> {
         assert_eq!(
             (request.registry, request.name, request.version),
-            ("npm", "@fixture/example", Some("1.2"))
+            (
+                self.result["package"]["registry"].as_str().unwrap(),
+                self.result["package"]["name"].as_str().unwrap(),
+                Some("1.2"),
+            )
         );
         assert_eq!(request.groups, self.groups);
         assert_eq!(request.lifecycles, self.lifecycles);
@@ -43,6 +47,16 @@ fn minimal() -> Value {
             {"name":"fixture-child","constraint":"^2.0.0","version":"2.0.0"}
         ]}}
     })
+}
+
+async fn render(api: &Source, args: Value, options: DependencyTextOptions) -> String {
+    input(args)
+        .prepare(options.syntax)
+        .unwrap()
+        .run(api)
+        .await
+        .unwrap()
+        .text(options)
 }
 
 #[tokio::test]
@@ -180,6 +194,248 @@ async fn renders_the_same_runtime_evidence_with_surface_specific_group_hints() {
         assert!(output.contains(&format!("Hidden groups: peer - {hint}")));
         assert!(output.contains("\n\nRuntime dependencies:\n\n  fixture-child@2.0.0"));
     }
+}
+
+#[tokio::test]
+async fn renders_verbose_python_groups_with_markers_and_resolved_versions() {
+    let mut result = minimal();
+    result["package"] = json!({"registry":"pypi","name":"fixture","version":"1.2.3"});
+    result["dependencies"]["direct"] = json!({"count":1,"items":[
+        {"name":"httpx","constraint":">=1","version":"1.1.0"}
+    ]});
+    result["dependencies"]["groups"] = json!({
+        "items":[
+            {"name":"async","lifecycle":"optional","condition_type":"feature","condition_value":"async",
+             "selection_mode":"optional","default_enabled":false,"dependencies":[{"name":"anyio","constraint":">=4"}]},
+            {"name":"runtime","lifecycle":"runtime","condition_type":"always","selection_mode":"required",
+             "dependencies":[{"name":"httpx","constraint":">=1"}]}
+        ],
+        "environment_markers":[{"kind":"python_version","value":">=3.12"}]
+    });
+    let api = Source {
+        groups: vec![DependencyGroup::Direct, DependencyGroup::Groups],
+        lifecycles: vec![DependencyLifecycle::All],
+        depth: None,
+        result,
+    };
+    let text = render(
+        &api,
+        json!({"target":"pypi:fixture@1.2","format":"text","lifecycle":"all"}),
+        DependencyTextOptions {
+            syntax: DependencySyntax::Cli,
+            verbose: true,
+            width: 80,
+            color: false,
+        },
+    )
+    .await;
+    assert_eq!(
+        text,
+        "fixture @ 1.2.3 | pypi
+(requested 1.2)
+1 direct runtime dependency
+
+Dependency groups:
+
+2 groups (1 runtime, 1 optional):
+
+environmentMarkers (1):
+  python_version: >=3.12
+
+  runtime
+    httpx@1.1.0  >=1
+
+  async (optional, extra)
+    selectionMode: optional
+    defaultEnabled: false
+    anyio  >=4
+"
+    );
+}
+
+#[tokio::test]
+async fn renders_depth_limited_importers_conflicts_and_cycles() {
+    let mut result = minimal();
+    result["dependencies"]["transitive"] = json!({
+        "total_edges":3,"unique_packages_count":2,
+        "graph":{"format_version":4,"nodes":[
+            result["package"],
+            {"registry":"npm","name":"parent","version":"1.0.0"},
+            {"registry":"npm","name":"shared","version":"2.0.0"}
+        ],"edges":[
+            {"from_index":1,"to_index":2,"constraint":"^2"},
+            {"from_index":0,"to_index":2,"constraint":"^1"},
+            {"from_index":0,"to_index":1,"constraint":"^1"}
+        ]},
+        "conflicts":[
+            {"name":"界面","required_versions":["^2","^1"],"requirements":[]},
+            {"name":"tiny","required_versions":["^3","^2"],"requirements":[]}
+        ],
+        "cycles":[{"circular_path":["parent","shared","parent"],"cycle_start":"parent","display_chain":"parent -> shared -> parent"}]
+    });
+    let api = Source {
+        groups: vec![DependencyGroup::Direct, DependencyGroup::Transitive],
+        lifecycles: vec![],
+        depth: Some(2),
+        result,
+    };
+    let text = render(
+        &api,
+        json!({"max_depth":2,"include_importers":true,"format":"text","lifecycle":"runtime"}),
+        DependencyTextOptions {
+            syntax: DependencySyntax::Cli,
+            verbose: true,
+            width: 80,
+            color: false,
+        },
+    )
+    .await;
+    // Both conflict names occupy four terminal columns.
+    assert_eq!(text, "@fixture/example @ 1.2.3 | npm
+(requested 1.2)
+1 direct runtime dependency | 3 transitive edges | 2 unique packages (max depth 2) | 2 conflicts | 1 cycle
+
+Transitive packages:
+
+  parent@1.0.0
+    - ^1 required by @fixture/example@1.2.3
+  shared@2.0.0
+    - ^1 required by @fixture/example@1.2.3
+    - ^2 required by parent@1.0.0
+
+Conflicts (2):
+  tiny:   ^2, ^3
+  界面:   ^1, ^2
+
+Circular dependencies (1):
+  parent -> shared -> parent
+");
+}
+
+#[tokio::test]
+async fn compact_issues_limit_sorted_rows_and_use_surface_recovery() {
+    let mut result = minimal();
+    let indices = (1..=4).rev();
+    result["dependencies"]["issues"] = json!({
+        "total_count":16,"deprecated_count":4,"outdated_count":4,"duplicate_count":4,"conflict_count":4,
+        "deprecated":indices.clone().map(|n| json!({"registry":"npm","name":format!("old-{n}"),"versions":["1"],"reasons":[]})).collect::<Vec<_>>(),
+        "outdated":indices.clone().map(|n| json!({"registry":"npm","name":format!("stale-{n}"),"versions":[{"version":"1","severity":"minor"}],"latest_version":"2","severity":"minor"})).collect::<Vec<_>>(),
+        "duplicates":indices.clone().map(|n| json!({"registry":"npm","name":format!("dup-{n}"),"versions":["1","2"]})).collect::<Vec<_>>(),
+        "conflicts":indices.map(|n| json!({"registry":"npm","name":format!("conflict-{n}"),"versions":["1","2"],"required_versions":["^1","^2"],"requirements":[]})).collect::<Vec<_>>()
+    });
+    let api = Source {
+        groups: vec![DependencyGroup::Direct, DependencyGroup::Issues],
+        lifecycles: vec![],
+        depth: None,
+        result,
+    };
+    let evidence = "@fixture/example @ 1.2.3 | npm
+(requested 1.2)
+1 direct runtime dependency
+
+Runtime dependencies:
+
+  fixture-child@2.0.0
+
+Dependency issues: 16 (full graph)
+  Deprecated 4 | Outdated 4 | Dup...
+Deprecated dependencies:
+  - old-1 [1]
+  - old-2 [1]
+  - old-3 [1]
+Outdated dependencies:
+  - stale-1 [1 (MINOR)] (latest 2)
+  - stale-2 [1 (MINOR)] (latest 2)
+  - stale-3 [1 (MINOR)] (latest 2)
+Duplicate dependencies:
+  - dup-1 [1, 2]
+  - dup-2 [1, 2]
+  - dup-3 [1, 2]
+Conflicts:
+  - conflict-1 [1, 2]: ^1, ^2
+  - conflict-2 [1, 2]: ^1, ^2
+  - conflict-3 [1, 2]: ^1, ^2
+";
+    for (syntax, hint) in [
+        (
+            DependencySyntax::Cli,
+            "Use --verbose for complete issue\ndetails.\n",
+        ),
+        (
+            DependencySyntax::Mcp,
+            "Pass format: \"json\" for complete\nissue details.\n",
+        ),
+    ] {
+        let text = render(
+            &api,
+            json!({"include_issues":true,"format":"text","lifecycle":"runtime"}),
+            DependencyTextOptions {
+                syntax,
+                verbose: false,
+                width: 36,
+                color: false,
+            },
+        )
+        .await;
+        assert_eq!(text, format!("{evidence}{hint}"));
+    }
+}
+
+#[tokio::test]
+async fn verbose_issue_conflict_wraps_with_hanging_indents() {
+    let mut result = minimal();
+    let shared = json!({"registry":"npm","name":"shared-component","version":"1.0.0"});
+    result["dependencies"]["issues"] = json!({
+        "total_count":1,"deprecated_count":0,"outdated_count":0,"duplicate_count":0,"conflict_count":1,
+        "deprecated":[],"outdated":[],"duplicates":[],
+        "conflicts":[{"registry":"npm","name":"shared-component","versions":["1.0.0","2.0.0"],"required_versions":["^1","^2"],
+            "requirements":[
+                {"importer":{"registry":"npm","name":"long-importer-package","version":"1.0.0"},"target":shared,"constraint":"^1","dependency_type":"runtime"},
+                {"importer":{"registry":"npm","name":"parent","version":"2.0.0"},"target":shared,"constraint":"^2","dependency_type":"peer"}
+            ]
+        }]
+    });
+    let api = Source {
+        groups: vec![DependencyGroup::Direct, DependencyGroup::Issues],
+        lifecycles: vec![],
+        depth: None,
+        result,
+    };
+    let text = render(
+        &api,
+        json!({"include_issues":true,"format":"text","lifecycle":"runtime"}),
+        DependencyTextOptions {
+            syntax: DependencySyntax::Cli,
+            verbose: true,
+            width: 30,
+            color: false,
+        },
+    )
+    .await;
+    assert_eq!(
+        text,
+        "@fixture/example @ 1.2.3 | npm
+(requested 1.2)
+1 direct runtime dependency
+
+Runtime dependencies:
+
+  fixture-child@2.0.0
+    - ^2.0.0 required by @fixture/example@1.2.3
+
+Dependency issues: 1 (full graph)
+  Deprecated 0 | Outdated 0 |
+  Duplicates 0 | Conflicts 1
+Issue conflicts:
+  - shared-component [1.0.0,
+    2.0.0]: ^1, ^2
+    - ^1 required by
+      long-importer-package@1.
+      0.0
+    - ^2 required by
+      parent@2.0.0
+"
+    );
 }
 
 #[tokio::test]
