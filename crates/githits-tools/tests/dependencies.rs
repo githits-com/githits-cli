@@ -329,7 +329,7 @@ async fn compact_issues_limit_sorted_rows_and_use_surface_recovery() {
         depth: None,
         result,
     };
-    let evidence = "@fixture/example @ 1.2.3 | npm
+    let header = "@fixture/example @ 1.2.3 | npm
 (requested 1.2)
 1 direct runtime dependency
 
@@ -338,8 +338,8 @@ Runtime dependencies:
   fixture-child@2.0.0
 
 Dependency issues: 16 (full graph)
-  Deprecated 4 | Outdated 4 | Dup...
-Deprecated dependencies:
+";
+    let rows = "Deprecated dependencies:
   - old-1 [1]
   - old-2 [1]
   - old-3 [1]
@@ -356,14 +356,33 @@ Conflicts:
   - conflict-2 [1, 2]: ^1, ^2
   - conflict-3 [1, 2]: ^1, ^2
 ";
-    for (syntax, hint) in [
+    let narrow_summary = "  Deprecated 4 | Outdated 4 | Dup...\n";
+    let wide_summary = "  Deprecated 4 | Outdated 4 | Duplicates 4 | Conflicts 4\n";
+    // At width 80 only the omitted rows can trigger the hint.
+    for (syntax, width, summary, hint) in [
         (
             DependencySyntax::Cli,
+            36,
+            narrow_summary,
             "Use --verbose for complete issue\ndetails.\n",
         ),
         (
             DependencySyntax::Mcp,
+            36,
+            narrow_summary,
             "Pass format: \"json\" for complete\nissue details.\n",
+        ),
+        (
+            DependencySyntax::Cli,
+            80,
+            wide_summary,
+            "Use --verbose for complete issue details.\n",
+        ),
+        (
+            DependencySyntax::Mcp,
+            80,
+            wide_summary,
+            "Pass format: \"json\" for complete issue details.\n",
         ),
     ] {
         let text = render(
@@ -372,12 +391,12 @@ Conflicts:
             DependencyTextOptions {
                 syntax,
                 verbose: false,
-                width: 36,
+                width,
                 color: false,
             },
         )
         .await;
-        assert_eq!(text, format!("{evidence}{hint}"));
+        assert_eq!(text, format!("{header}{summary}{rows}{hint}"));
     }
 }
 
