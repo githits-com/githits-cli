@@ -1,0 +1,104 @@
+mod error;
+mod input;
+mod output;
+mod source;
+
+use crate::ToolError;
+use githits_api::{SearchApi, SearchGroup, SearchObservation, SearchRequest};
+use serde_json::Value;
+
+pub use input::{SearchInput, SearchStatusInput};
+
+const GROUPS: &[SearchGroup] = &[
+    SearchGroup::ResultsWithHighlights,
+    SearchGroup::Sources,
+    SearchGroup::Progress,
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SearchSyntax {
+    Cli,
+    Mcp,
+}
+
+pub struct SearchQuery {
+    request: SearchRequest,
+    raw_query: String,
+}
+
+pub struct SearchStatusQuery {
+    search_ref: String,
+    wait_timeout_ms: u32,
+}
+
+/// A search observation with the original request echo for an initial call.
+pub struct SearchOutcome {
+    initial: Option<SearchQuery>,
+    observation: SearchObservation,
+}
+
+impl SearchQuery {
+    /// Begin a single search with the evidence needed by the shared output.
+    pub async fn run(
+        self,
+        api: &impl SearchApi,
+        syntax: SearchSyntax,
+    ) -> Result<SearchOutcome, ToolError> {
+        let observation = api
+            .search(&self.request, GROUPS)
+            .await
+            .map_err(|error| error::map(error, false, syntax))?;
+        build_outcome(Some(self), observation)
+    }
+}
+
+impl SearchStatusQuery {
+    /// Read one retained observation for the original search.
+    pub async fn run(
+        self,
+        api: &impl SearchApi,
+        syntax: SearchSyntax,
+    ) -> Result<SearchOutcome, ToolError> {
+        let observation = api
+            .search_status(&self.search_ref, self.wait_timeout_ms, GROUPS)
+            .await
+            .map_err(|error| error::map(error, true, syntax))?;
+        build_outcome(None, observation)
+    }
+}
+
+impl SearchOutcome {
+    pub fn json(&self) -> Value {
+        output::project(self)
+    }
+}
+
+fn build_outcome(
+    initial: Option<SearchQuery>,
+    observation: SearchObservation,
+) -> Result<SearchOutcome, ToolError> {
+    if observation.completed && observation.result.is_none() {
+        return Err(protocol_error("a completed search has no result snapshot"));
+    }
+    if !observation.completed && observation.search_ref.as_ref().is_none_or(String::is_empty) {
+        return Err(protocol_error(
+            "an incomplete search has no retained reference",
+        ));
+    }
+    Ok(SearchOutcome {
+        initial,
+        observation,
+    })
+}
+
+fn protocol_error(reason: &str) -> ToolError {
+    ToolError::new(
+        "PROTOCOL_ERROR",
+        format!("Malformed response from the search service: {reason}."),
+        false,
+    )
+}
+
+fn active(status: &str) -> bool {
+    matches!(status, "pending" | "indexing" | "searching")
+}

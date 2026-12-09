@@ -7,6 +7,7 @@ mod grep;
 mod list;
 mod pkg_info;
 mod read;
+mod search;
 
 pub use catalog::{
     ToolAnnotations, ToolDefinition, definitions, grep_definition, mcp_session_prerequisite,
@@ -31,6 +32,11 @@ pub use pkg_info::{Format, MAX_PKG_INFO_TARGETS, PackageResult, PkgInfoInput, Ta
 pub use read::{
     DEFAULT_READ_WAIT_MS, MAX_READ_LINE, ReadInput, ReadQuery, ReadSyntax, ReadTextOptions,
     is_exact_file,
+};
+
+pub use githits_api::{SearchApi, SearchError, SearchGroup, SearchObservation, SearchRequest};
+pub use search::{
+    SearchInput, SearchOutcome, SearchQuery, SearchStatusInput, SearchStatusQuery, SearchSyntax,
 };
 
 pub use githits_api::{
