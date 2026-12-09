@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { VulnerabilityReport } from "@githits/core-internal";
+import { formatPackageVulnerabilitiesTerminal } from "@githits/mcp/internal";
 import {
   assertMcpResolveText,
   EXPECTED_MCP_TOOLS,
@@ -75,14 +77,62 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
       .unexpected,
   ).toEqual(["terminal text"]);
 
-  const bundled =
-    "package\n\nPotentially applicable advisories for bundled components\n    GO-2025-0001  Summary";
-  const bundledWithSource =
-    "package\n\nPotentially applicable advisories for bundled components\n    GO-2025-0001 [1]  Summary\n\nAdvisory sources\n  [1] a source";
+  const advisory = { osvId: "GO-2025-0001", summary: "Summary" };
+  const report: VulnerabilityReport = {
+    package: { registry: "NPM", name: "fixture", version: "1.0.0" },
+    security: {
+      affectedVulnerabilityCount: 1,
+      regularAffectedVulnerabilityCount: 0,
+      nonAffectingVulnerabilityCount: 0,
+      allVulnerabilityCount: 1,
+      bundledAdvisoryGroups: [
+        {
+          component: "Go standard library",
+          componentVersion: "1.23.0",
+          platform: "linux-x64",
+          memberPaths: ["package/bin/fixture"],
+          advisoryCount: 1,
+          advisoryIds: [advisory.osvId],
+        },
+      ],
+    },
+    bundled: { vulnerabilities: [advisory] },
+  };
+  const bundled = formatPackageVulnerabilitiesTerminal(report, {
+    verbose: true,
+  });
+  const bundledWithSource = formatPackageVulnerabilitiesTerminal(
+    {
+      ...report,
+      bundled: {
+        vulnerabilities: [
+          {
+            ...advisory,
+            advisoryPublications: [
+              {
+                advisoryId: advisory.osvId,
+                originalId: advisory.osvId,
+                sourcePublisher: "Go",
+                url: "https://pkg.go.dev/vuln/GO-2025-0001",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    { verbose: true },
+  );
+  expect(bundledWithSource).toContain("    GO-2025-0001 [1] Summary");
   expect(compareVulnerabilityText(bundled, bundledWithSource)).toEqual({
     known: ["advisory publications"],
     unexpected: [],
   });
+  expect(
+    compareVulnerabilityText(
+      bundled.replace("Summary", "Other summary"),
+      bundledWithSource,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
   const cliWithActions = [
     nativeText,
     "",

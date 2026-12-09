@@ -2743,7 +2743,7 @@ export function compareVulnerabilityText(
     expected = expected
       .replace(/\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/, "")
       .replace(/^([^\n]+?\S) \[\d+(?:,\d+)*\](?= {2}\[)/gm, "$1")
-      .replace(/^( {4}\S+) \[\d+(?:,\d+)*\](?= {2}\S|$)/gm, "$1");
+      .replace(/^( {4}\S+) \[\d+(?:,\d+)*\](?= \S|$)/gm, "$1");
   }
   if (
     !actual.includes("      Executable:") &&
@@ -2925,12 +2925,13 @@ async function runVulnerabilityCliSubset(
               /^Try: githits (pkg vulns [A-Za-z0-9_:@%=,./ -]+)$/.exec(
                 action,
               )?.[1];
+            const retryArgs = command?.split(" ");
             assert(
-              command && command.split(" ").includes(next),
+              retryArgs !== undefined && retryArgs.includes(next),
               `${context}: malformed CLI action`,
             );
             const replay = assertJsonOutput(
-              await runCliWithEnv(command.split(" "), env, options.target),
+              await runCliWithEnv(retryArgs, env, options.target),
               context,
             );
             assertRecord(replay, context);
