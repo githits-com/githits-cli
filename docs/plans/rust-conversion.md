@@ -155,7 +155,7 @@ CI:
 | Rust reads the Keychain entries the TypeScript CLI wrote | Verified with the native macOS Keychain adapter and existing production and development logins. Windows chunking and Linux secret service remain in the host-features phase. | Authenticated release-binary package-info calls | Host features |
 | Config field validation matches TypeScript for incorrectly typed `auth` and `auth.storage` | Decide whether to fix TypeScript accepting a non-table `auth` value, such as a TOML date, before matching its behavior. | Port config parsing and validation. | Host features (phase 5) |
 | The public API path is efficient enough for each tool | Package info and grep measured. Other tools remain unverified. | [Package-info timing](https://github.com/githits-com/githits-cli/pull/599), [batch timing](https://github.com/githits-com/githits-cli/pull/600) and the [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Measure each tool as it is ported. | Each tool port |
-| The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info` and `grep`; others unknown | Field contract table per tool | Each tool port |
+| The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read` and `list`. Other tools remain unverified. | Field contract table per tool | Each tool port |
 | Porting rate and total effort | The spike measured the rate for package info and grep. The later tool mix still determines total effort. | [Spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116) and each tool port | Each tool port |
 | An external host can embed `githits-tools` without depending on the binary | Verified by the spike part 1 embedding test. | `crates/githits-tools/tests/embedding.rs` | Spike part 1 |
 | The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
@@ -224,6 +224,11 @@ approved grep additions expose target resolutions, path warnings and indexing
 estimates behind selectors. These fields remain gaps until deployment. A grep
 missing-ref problem still lacks the typed recovery evidence documented in the
 [client field contract](https://github.com/githits-com/githits-cli/pull/602).
+The [read field contract](https://github.com/githits-com/githits-cli/pull/608)
+tracks selectors, structured symbol outcomes, continuation actions, provenance and
+typed recovery. The [list field contract](https://github.com/githits-com/githits-cli/pull/611)
+tracks guidance, aggregate estimates, source provenance and structured preparation
+and error recovery details.
 
 Each tool's field contract table feeds the public API work, so gaps can close
 while later tools are ported. Phases 4 and 5 can run as parallel lanes.
@@ -264,18 +269,16 @@ and [delivery PR](https://github.com/githits-com/githits-cli/pull/606).
 
 ## Phase 4: Tool port
 
-**First slice outcome.** Rust `read` follows the exact package, repository,
-and hosted-documentation locators returned by grep, using the public API and
-the shared descriptor. TypeScript-compatible CLI and MCP text/JSON preserve
-source identity and ranges. The native grep smoke can replay returned read
-actions through the native host.
+Rust `read` follows the exact package, repository, and hosted-documentation
+locators returned by grep. The CLI and MCP share the tool implementation and
+descriptor, and native smoke replays both kinds of grep read action. See the
+[client and field contract](https://github.com/githits-com/githits-cli/pull/608),
+[native tool and comparison](https://github.com/githits-com/githits-cli/pull/609),
+and [validation follow-up](https://github.com/githits-com/githits-cli/pull/610).
 
-The first slice ships the shared descriptor with the verified public API gaps.
-Exact grep locator replay works with the current API. Explicit selectors,
-structured symbol outcomes, continuation actions, provenance and typed
-recovery evidence are tracked in the
-[read field contract](https://github.com/githits-com/githits-cli/pull/608#field-contract).
-The cutover rule applies to any descriptor claims still affected by these gaps.
+The next slice adds native `list` for the inventories that lead to grep and
+read. It preserves path filters, pagination, preparation and exact actions,
+and matches TypeScript CLI and MCP output apart from recorded public API gaps.
 Later tool ordering and research progress stay at outcome level until
 reorientation.
 

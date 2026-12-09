@@ -1,0 +1,48 @@
+{
+  "inventory_kind": "site",
+  "requested_target": "site:docs.example.test/en",
+  "canonical_target": "site:docs.example.test/en",
+  "entries": [
+    {
+      "kind": "page",
+      "path": "getting-started/",
+      "title": "Getting started",
+      "read": {
+        "target": "site:docs.example.test/en",
+        "path": "getting-started"
+      },
+      "browse": null,
+      "language": null,
+      "file_type": null,
+      "intent": null,
+      "byte_size": null,
+      "line_count": null,
+      "content_hash": null
+    }
+  ],
+  "has_more": false,
+  "next_cursor": null,
+  "indexed_version": null,
+  "resolution": null,
+  "target_resolution": null,
+  "code_index_state": null,
+  "indexing_status": null,
+  "indexing_ref": null,
+  "available_versions": null,
+  "indexing_estimate": null,
+  "inventory_state": "available",
+  "crawl_status": "running",
+  "coverage_state": "partial",
+  "coverage_reason": "fixture site refresh",
+  "preparation": {
+    "selected": 3,
+    "enqueued": 1,
+    "repair_limit_reached": 0,
+    "active_jobs": [{ "mode": "incremental", "state": "RUNNING" }],
+    "awaited": [
+      { "mode": "full", "outcome": "discarded", "status": "failed" },
+      { "mode": "incremental", "outcome": "cancelled", "status": "superseded" },
+      { "mode": null, "outcome": "timeout", "status": "timeout" }
+    ]
+  }
+}
