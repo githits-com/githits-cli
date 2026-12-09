@@ -57,8 +57,8 @@ fn status() -> SearchStatusInput {
 fn rejects_over_cap_waits_and_incompatible_targets_or_filters() {
     for (input, message) in [
         (
-            json!({"query":"router","target":"npm:express","wait_timeout_ms":60001}),
-            "wait_timeout_ms exceeds the public API limit of 60000 ms.",
+            json!({"query":"router","target":"npm:express","wait_timeout_ms":210001}),
+            "wait_timeout_ms must be a safe integer from 0 to 210000.",
         ),
         (
             json!({"query":"router","target":"site:docs.example.test","path_prefix":"lib/"}),
@@ -79,12 +79,12 @@ fn rejects_over_cap_waits_and_incompatible_targets_or_filters() {
         );
     }
     let input = SearchStatusInput {
-        wait_timeout_ms: Some(60001),
+        wait_timeout_ms: Some(210001),
         ..status()
     };
     assert_eq!(
         input.prepare(SearchSyntax::Cli).err().unwrap().message,
-        "--wait exceeds the public API limit of 60000 ms."
+        "--wait must be a safe integer from 0 to 210000."
     );
 }
 

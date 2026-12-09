@@ -3,6 +3,7 @@ mod grep;
 mod list;
 mod mcp;
 mod read;
+mod search;
 
 use auth::Environment;
 use clap::error::{ContextKind, ErrorKind};
@@ -32,6 +33,10 @@ enum Command {
     List(Box<list::ListArgs>),
     /// Read an indexed file, code symbol, or docs section.
     Read(Box<read::ReadArgs>),
+    /// Explore code, documentation and symbols across known public targets.
+    Search(Box<search::SearchArgs>),
+    /// Observe the status and results of an earlier search.
+    SearchStatus(search::SearchStatusArgs),
     /// Inspect packages and their releases.
     Pkg {
         #[command(subcommand)]
@@ -79,6 +84,8 @@ async fn main() -> ExitCode {
         Command::Grep(args) => args.run().await,
         Command::List(args) => args.run().await,
         Command::Read(args) => args.run().await,
+        Command::Search(args) => args.run().await,
+        Command::SearchStatus(args) => args.run().await,
         Command::Pkg {
             command:
                 PackageCommand::Info {
@@ -164,19 +171,32 @@ fn parse_cli() -> Result<Cli, ExitCode> {
     let grep = argv.get(1).is_some_and(|arg| arg == "grep");
     let read = argv.get(1).is_some_and(|arg| arg == "read");
     let list = argv.get(1).is_some_and(|arg| arg == "list");
+    let search = argv.get(1).is_some_and(|arg| arg == "search");
+    let search_status = argv.get(1).is_some_and(|arg| arg == "search-status");
     let package_info =
         argv.get(1).is_some_and(|arg| arg == "pkg") && argv.get(2).is_some_and(|arg| arg == "info");
     let json = argv
         .iter()
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "--json");
-    if (grep || package_info || read || list) && json {
+    if (grep || package_info || read || list || search || search_status) && json {
         let message = match error.kind() {
             ErrorKind::MissingRequiredArgument => {
                 let name = if package_info {
                     "spec"
                 } else if list {
                     "target"
+                } else if search_status {
+                    "search-ref"
+                } else if search {
+                    if error
+                        .get(ContextKind::InvalidArg)
+                        .is_some_and(|args| args.to_string().contains("<QUERY>"))
+                    {
+                        "query"
+                    } else {
+                        "in"
+                    }
                 } else if error
                     .get(ContextKind::InvalidArg)
                     .is_some_and(|args| args.to_string().contains("<PATTERN>"))
@@ -185,7 +205,11 @@ fn parse_cli() -> Result<Cli, ExitCode> {
                 } else {
                     "targets"
                 };
-                format!("error: missing required argument '{name}'")
+                if search && name == "in" {
+                    "Provide at least one --in target.".into()
+                } else {
+                    format!("error: missing required argument '{name}'")
+                }
             }
             ErrorKind::UnknownArgument => error.get(ContextKind::InvalidArg).map_or_else(
                 || "error: unknown option".into(),
@@ -344,6 +368,32 @@ type Failure = ToolError;
 
 fn configuration(message: &str) -> Failure {
     Failure::new("INVALID_ARGUMENT", message, false)
+}
+
+fn parse_cli_number(
+    raw: Option<&str>,
+    name: &str,
+    min: u32,
+    max: u32,
+) -> Result<Option<u32>, Failure> {
+    raw.map(|value| {
+        let trimmed = value.trim();
+        trimmed
+            .strip_prefix('-')
+            .unwrap_or(trimmed)
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| trimmed.parse::<i64>().ok())
+            .flatten()
+            .and_then(|number| u32::try_from(number).ok())
+            .filter(|number| (min..=max).contains(number))
+            .ok_or_else(|| {
+                configuration(&format!(
+                    "{name} expects an integer between {min} and {max}. Got '{value}'."
+                ))
+            })
+    })
+    .transpose()
 }
 
 fn auth_failure(code: &'static str, message: &str, source: &str) -> Failure {

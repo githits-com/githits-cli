@@ -16,6 +16,13 @@ function formatMs(ms: number): string {
 
 export function formatCliCommand(args: string[]): string {
   const redacted = [...args];
+  if (
+    redacted[0] === "search-status" &&
+    redacted[1] &&
+    !redacted[1].startsWith("--")
+  ) {
+    redacted[1] = "<search-ref>";
+  }
   for (let index = 0; index < redacted.length - 1; index += 1) {
     if (["--token", "--api-token"].includes(redacted[index] ?? "")) {
       redacted[index + 1] = "<redacted>";
@@ -38,11 +45,11 @@ export function summarizeMcpArgs(args: Record<string, unknown>): string {
     "limit",
     "lifecycle",
     "advisory_scope",
-    "search_ref",
   ]) {
     if (key in args) summary[key] = args[key];
   }
   if ("target" in args) summary.target = args.target;
+  if ("search_ref" in args) summary.search_ref = "<search-ref>";
   return Object.keys(summary).length > 0 ? ` ${JSON.stringify(summary)}` : "";
 }
 

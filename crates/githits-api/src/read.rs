@@ -1,6 +1,6 @@
-use crate::{ApiClient, ApiError, PublicProblem};
+use crate::{ApiClient, ApiError, PublicProblem, indexing_deadline};
 use serde::{Deserialize, Serialize};
-use std::{future::Future, time::Duration};
+use std::future::Future;
 use thiserror::Error;
 
 /// The public read operation used by native and embedding hosts.
@@ -11,7 +11,7 @@ pub trait ReadApi: Send + Sync {
     ) -> impl Future<Output = Result<ReadResponse, ReadError>> + Send;
 }
 
-pub const MAX_READ_WAIT_TIMEOUT_MS: u32 = 60_000;
+pub const MAX_READ_WAIT_TIMEOUT_MS: u32 = 210_000;
 
 /// One indexed file or page locator. The API interprets the opaque target.
 #[derive(Debug, Serialize)]
@@ -144,11 +144,12 @@ impl ReadApi for ApiClient {
         }
         let url = self.url(["v1", "read"])?;
         // The public API returns metadata and content under its default selection.
-        // Apply the TypeScript deadline for any supported read wait (0–60 seconds).
         let http_request = self
             .http
             .get(url.clone())
-            .timeout(Duration::from_secs(120))
+            .timeout(indexing_deadline(
+                request.wait_timeout_ms.min(MAX_READ_WAIT_TIMEOUT_MS),
+            ))
             .query(&request);
         let response = self.send(http_request, "GET", url.path()).await?;
         if response.status.is_success() {

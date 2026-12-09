@@ -66,7 +66,7 @@ async fn sends_ordered_scope_and_reads_interim_results_with_all_evidence() {
                 {"site":"docs.example.test/en"}
             ],
             "sources":["docs","code"], "filters":{"path_prefix":"sources/","public_only":false},
-            "allow_partial_results":true,"limit":2,"offset":4,"wait_timeout_ms":60000
+            "allow_partial_results":true,"limit":2,"offset":4,"wait_timeout_ms":210000
         })
     );
     assert!(!observation.completed);
@@ -116,12 +116,16 @@ async fn polls_the_opaque_ref_once_without_exposing_it_in_diagnostics() {
     )
     .unwrap();
     let observation = client
-        .search_status("fixture/ref%2Fwith space?#", 30_000, &[])
+        .search_status(
+            "fixture/ref%2Fwith space?#",
+            MAX_SEARCH_WAIT_TIMEOUT_MS,
+            &[],
+        )
         .await
         .unwrap();
     let wire = capture.await.unwrap();
     assert!(wire.starts_with(
-        "GET /v1/searches/fixture%2Fref%252Fwith%20space%3F%23?wait_timeout_ms=30000 HTTP/1.1\r\n"
+        "GET /v1/searches/fixture%2Fref%252Fwith%20space%3F%23?wait_timeout_ms=210000 HTTP/1.1\r\n"
     ));
     assert!(!observation.completed);
     assert_eq!(observation.status.as_deref(), Some("deferred"));
@@ -208,7 +212,7 @@ async fn rejects_waits_over_the_public_limit_before_requesting_credentials() {
         assert_eq!(code.as_deref(), Some("VALIDATION_ERROR"));
         assert_eq!(
             detail.as_deref(),
-            Some("wait_timeout_ms exceeds the public API limit of 60000 ms.")
+            Some("wait_timeout_ms exceeds the public API limit of 210000 ms.")
         );
     }
 }

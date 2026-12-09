@@ -112,7 +112,7 @@ async fn sends_an_exact_package_path_and_inclusive_range() {
             ("path".into(), "src/café a+b.ts:7".into()),
             ("start_line".into(), "4".into()),
             ("end_line".into(), "5".into()),
-            ("wait_timeout_ms".into(), "60000".into()),
+            ("wait_timeout_ms".into(), "210000".into()),
         ])
     );
     let ReadResponse::Code(result) = result else {

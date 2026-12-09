@@ -1,4 +1,4 @@
-use crate::{Environment, Failure, client, configuration, error_text};
+use crate::{Environment, Failure, client, configuration, error_text, parse_cli_number};
 use clap::Args;
 use githits_tools::{
     Format, MAX_READ_LINE, MAX_READ_WAIT_TIMEOUT_MS, ReadInput, ReadSyntax, ReadTextOptions,
@@ -37,7 +37,7 @@ pub(crate) struct ReadArgs {
     /// Ending line (alternative to --lines).
     #[arg(long, allow_negative_numbers = true)]
     end: Option<String>,
-    /// Indexing wait (0-60000 ms, default 30000).
+    /// Indexing wait (0-210000 ms, default 30000).
     #[arg(long, allow_negative_numbers = true)]
     wait: Option<String>,
     /// Show metadata and line numbers.
@@ -266,29 +266,6 @@ fn positive_line(raw: &str, name: &str) -> Result<u32, Failure> {
     Ok(value)
 }
 
-fn parse_cli_number(
-    raw: Option<&str>,
-    name: &str,
-    min: u32,
-    max: u32,
-) -> Result<Option<u32>, Failure> {
-    raw.map(|value| {
-        let trimmed = value.trim();
-        trimmed
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
-            .then(|| trimmed.parse::<u32>().ok())
-            .flatten()
-            .filter(|number| (min..=max).contains(number))
-            .ok_or_else(|| {
-                configuration(&format!(
-                    "{name} expects an integer between {min} and {max}. Got '{value}'."
-                ))
-            })
-    })
-    .transpose()
-}
-
 pub(crate) async fn execute(input: ReadInput, options: ReadTextOptions) -> Result<String, Failure> {
     let read = input.prepare(options.syntax)?;
     let environment = Environment::from_env()?;
@@ -380,14 +357,20 @@ mod tests {
             "--git-ref",
             "v1",
             "--wait",
-            "60000",
+            "210000",
             "--",
             "-path",
         ])
         .unwrap();
         assert_eq!(parsed.target, "https://github.com/example/demo@v1");
         assert_eq!(parsed.path.as_deref(), Some("-path"));
-        assert_eq!(parsed.wait_timeout_ms, Some(60000.0));
+        assert_eq!(parsed.wait_timeout_ms, Some(210000.0));
+        assert_eq!(
+            input(&["npm:demo", "src/a.ts", "--wait", "-0"])
+                .unwrap()
+                .wait_timeout_ms,
+            Some(0.0),
+        );
         for (args, message) in [
             (
                 vec!["npm:demo", "src/a.ts:2-9", "--lines", "2"],
@@ -399,8 +382,8 @@ mod tests {
             ),
             (vec!["npm:demo", "src/a.ts:9-2"], "Path range is reversed"),
             (
-                vec!["npm:demo", "src/a.ts", "--wait", "60001"],
-                "--wait expects an integer between 0 and 60000",
+                vec!["npm:demo", "src/a.ts", "--wait", "210001"],
+                "--wait expects an integer between 0 and 210000",
             ),
             (
                 vec!["npm:demo", "src/a.ts", "--lines", "2147483648"],

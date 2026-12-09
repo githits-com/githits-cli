@@ -1,7 +1,5 @@
-use crate::DEFAULT_READ_WAIT_MS;
-use githits_api::{MAX_READ_WAIT_TIMEOUT_MS, MAX_SEARCH_WAIT_TIMEOUT_MS};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::LazyLock;
 
 /// A tool catalog entry independent of any protocol SDK.
@@ -53,45 +51,36 @@ pub fn tool_definition(name: &str) -> Option<ToolDefinition> {
         .tools
         .iter()
         .find(|tool| tool.name == name)
-        .map(|tool| {
-            let mut input_schema = tool.input_schema.clone();
-            // The generated contract describes the TypeScript GraphQL client.
-            // Native tools use the public API, which owns their wait bounds.
-            match name {
-                "read" => {
-                    input_schema["properties"]["wait_timeout_ms"]["description"] = json!(format!(
-                        "Indexing wait in ms (0-{MAX_READ_WAIT_TIMEOUT_MS}, default {DEFAULT_READ_WAIT_MS}); the backend applies it when relevant."
-                    ));
-                }
-                "search" | "search_status" => {
-                    let wait = &mut input_schema["properties"]["wait_timeout_ms"];
-                    let description = wait["description"].as_str().expect("wait description");
-                    wait["description"] = json!(description.replacen(
-                        &format!("max {}", wait["maximum"]),
-                        &format!("max {MAX_SEARCH_WAIT_TIMEOUT_MS}"),
-                        1,
-                    ));
-                    wait["maximum"] = json!(MAX_SEARCH_WAIT_TIMEOUT_MS);
-                }
-                _ => {}
-            }
-            ToolDefinition {
-                name: &tool.name,
-                description: &tool.description,
-                input_schema,
-                annotations: tool.annotations,
-            }
+        .map(|tool| ToolDefinition {
+            name: &tool.name,
+            description: &tool.description,
+            input_schema: tool.input_schema.clone(),
+            annotations: tool.annotations,
         })
 }
 
 /// Callable tools implemented by this library.
-pub fn definitions() -> [ToolDefinition; 4] {
+pub fn definitions() -> [ToolDefinition; 6] {
     [
         tool_definition("pkg_info").expect("package info descriptor"),
         grep_definition(),
         tool_definition("read").expect("read descriptor"),
         tool_definition("list").expect("list descriptor"),
+        search_definition("search").expect("search descriptor"),
+        search_definition("search_status").expect("search status descriptor"),
     ]
+}
+
+/// Shared search descriptor, constrained by the public transport's current bounds.
+pub fn search_definition(name: &str) -> Option<ToolDefinition> {
+    if !matches!(name, "search" | "search_status") {
+        return None;
+    }
+    let mut definition = tool_definition(name)?;
+    if name == "search" {
+        definition.input_schema["properties"]["offset"]["maximum"] = i32::MAX.into();
+    }
+    Some(definition)
 }
 
 /// The grep descriptor for hosts registering the search tool explicitly.
@@ -135,6 +124,8 @@ pub(crate) fn assert_input_contract(name: &str, supported: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use githits_api::{MAX_READ_WAIT_TIMEOUT_MS, MAX_SEARCH_WAIT_TIMEOUT_MS};
+    use serde_json::json;
 
     #[test]
     fn wait_descriptors_follow_the_native_public_api_limits() {
@@ -157,6 +148,38 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn search_descriptors_preserve_the_selection_sentence_and_native_bounds() {
+        for (name, first_sentence) in [
+            (
+                "search",
+                "Discover relevant docs, code, and symbols in a known public target.",
+            ),
+            (
+                "search_status",
+                "Continue an explicit search reference for progress and results.",
+            ),
+        ] {
+            let canonical = tool_definition(name).unwrap();
+            let definition = search_definition(name).unwrap();
+            assert_eq!(definition.description, canonical.description);
+            let (sentence, _) = definition.description.split_once(". ").unwrap();
+            assert_eq!(format!("{sentence}."), first_sentence);
+            assert!(
+                definition
+                    .description
+                    .chars()
+                    .take(80)
+                    .collect::<String>()
+                    .starts_with(first_sentence)
+            );
+        }
+        assert_eq!(
+            search_definition("search").unwrap().input_schema["properties"]["offset"]["maximum"],
+            i32::MAX
+        );
     }
 
     #[test]

@@ -45,7 +45,7 @@ interface ErrorEnvelope {
 export interface CliSmokeOptions {
   mode: "live" | "unauthenticated";
   target: CliLaunchTarget;
-  caseName?: "pkg_info" | "grep" | "read" | "list";
+  caseName?: "pkg_info" | "grep" | "read" | "list" | "search";
   compare?: CliLaunchTarget;
 }
 
@@ -401,10 +401,11 @@ export function parseCliSmokeArgs(
         (requested !== "pkg_info" &&
           requested !== "grep" &&
           requested !== "read" &&
-          requested !== "list")
+          requested !== "list" &&
+          requested !== "search")
       ) {
         throw new Error(
-          "--case must specify pkg_info, grep, read, or list once",
+          "--case must specify pkg_info, grep, read, list, or search once",
         );
       }
       caseName = requested;
@@ -434,7 +435,7 @@ export function parseCliSmokeArgs(
 
   if (compare && (!caseName || parsed.target.kind !== "native")) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info, grep, read, or list and --cli-bin",
+      "--compare-cli-entry requires --case pkg_info, grep, read, list, or search and --cli-bin",
     );
   }
   return {
@@ -1066,13 +1067,28 @@ async function assertMcpContractComparison(
     const actual = await withMcpClient(native, launch, readMcpContract);
     assertDeepEqual(
       actual.tools.map(({ name }) => name).sort(),
-      ["grep", "list", "pkg_info", "quick_start", "read"],
+      [
+        "grep",
+        "list",
+        "pkg_info",
+        "quick_start",
+        "read",
+        "search",
+        "search_status",
+      ],
       "Native MCP tool names",
     );
     for (const tool of actual.tools) {
       const match = expected.tools.find(({ name }) => name === tool.name);
       assert(match, `Missing TypeScript MCP descriptor for ${tool.name}`);
-      assertDeepEqual(tool, match, `MCP descriptor ${tool.name}`);
+      if (tool.name === "search" || tool.name === "search_status") {
+        reportToolComparison(
+          `MCP descriptor ${tool.name}`,
+          compareSearchDescriptor(tool, match),
+        );
+      } else {
+        assertDeepEqual(tool, match, `MCP descriptor ${tool.name}`);
+      }
     }
     assertDeepEqual(actual.guide, expected.guide, "MCP quick_start guide");
     console.log("Matched MCP tool descriptors and quick_start guide");
@@ -1936,7 +1952,7 @@ async function runListCliSubset(options: CliSmokeOptions): Promise<void> {
               String(expected),
               "list text",
             );
-      reportListComparison(context, diff);
+      reportToolComparison(context, diff);
     }
   }
   assert(
@@ -1969,6 +1985,667 @@ async function runListCliSubset(options: CliSmokeOptions): Promise<void> {
   console.log("CLI list live smoke passed");
 }
 
+const SEARCH_WAIT_LIMIT = 210000;
+
+function compareSearchDescriptor(
+  actual: unknown,
+  expected: unknown,
+): PackageComparison {
+  const baseline = structuredClone(expected);
+  assertRecord(baseline, "search descriptor baseline");
+  const schema = baseline.inputSchema;
+  assertRecord(schema, "search input schema");
+  const properties = schema.properties;
+  assertRecord(properties, "search input properties");
+  const known: string[] = [];
+  if (properties.offset) {
+    assertRecord(properties.offset, "search offset property");
+    if (
+      typeof properties.offset.maximum === "number" &&
+      properties.offset.maximum > 2147483647
+    ) {
+      properties.offset.maximum = 2147483647;
+      known.push("offset maximum");
+    }
+  }
+  const { unexpected } = compareJsonFields(actual, baseline, () => false);
+  return { known, unexpected };
+}
+
+const PUBLIC_API_SEARCH_HIT_GAPS = new Set([
+  "documentationPreview",
+  "followUp",
+  "repositoryEvidence",
+  "locator.category",
+  "locator.indexedRange",
+  "locator.kind",
+  "locator.language",
+  "locator.qualifiedPath",
+  "locator.symbolContext",
+]);
+
+export function compareSearchJson(
+  actual: unknown,
+  expected: unknown,
+  sameRef = false,
+): PackageComparison {
+  const stable = (value: unknown): unknown => {
+    const result = structuredClone(value);
+    const record = asComparisonRecord(result);
+    if (!record) return result;
+    if (!sameRef && typeof record.searchRef === "string")
+      record.searchRef = "<ref>";
+    const progress = asComparisonRecord(record.progress);
+    if (progress) {
+      if (typeof progress.elapsedMs === "number")
+        progress.elapsedMs = "<elapsed>";
+      if (typeof progress.expiresAt === "string")
+        progress.expiresAt = "<expiry>";
+      if (!sameRef && typeof progress.next === "string") {
+        progress.next = progress.next.replace(
+          /search_ref="(?:[^"\\]|\\.)*"/,
+          'search_ref="<ref>"',
+        );
+      }
+      if (Array.isArray(progress.targets)) {
+        for (const target of progress.targets) {
+          const detail = asComparisonRecord(target);
+          if (
+            detail &&
+            (detail.freshness === "PENDING" || detail.freshness === "INDEXING")
+          ) {
+            detail.freshness = "<preparing>";
+          }
+        }
+      }
+    }
+    return result;
+  };
+  const actualStable = stable(actual);
+  const expectedStable = stable(expected);
+  const diff = compareJsonFields(actualStable, expectedStable, (path) => {
+    if (path === "progress.indexingEstimates") return true;
+    const hit = /^(?:result\.)?results\.\d+\.(.+)$/.exec(path)?.[1];
+    if (hit && PUBLIC_API_SEARCH_HIT_GAPS.has(hit)) return true;
+    return /^(?:(?:result\.)?sourceStatus\.\d+|progress\.targets\.\d+)\.(?:indexingStatus|targetResolution\.(?:requested|resolvedRequested|served)\.(?:committedAt|releaseCorrespondence))$/.test(
+      path,
+    );
+  });
+  const actualProgress = asComparisonRecord(
+    asComparisonRecord(actualStable)?.progress,
+  );
+  const expectedProgress = asComparisonRecord(
+    asComparisonRecord(expectedStable)?.progress,
+  );
+  const estimates = expectedProgress?.indexingEstimates;
+  if (
+    actualProgress?.indexingEstimates === undefined &&
+    Array.isArray(estimates) &&
+    estimates.length &&
+    diff.unexpected.includes("progress.next")
+  ) {
+    const difference = estimatedPollWaitDifference(
+      actualProgress?.next,
+      expectedProgress?.next,
+    );
+    if (difference) {
+      diff.unexpected = diff.unexpected.filter(
+        (path) => path !== "progress.next",
+      );
+      diff.known.push(`progress.next ${difference}`);
+    }
+  }
+  return diff;
+}
+
+export function compareSearchText(
+  actual: string,
+  expected: string,
+): PackageComparison {
+  const known = new Set<string>();
+  if (actual === expected) return { known: [], unexpected: [] };
+  const sections = (text: string): string[] =>
+    text.split(/\n\n(?=\[\d+\] |Read:\n|More results:\n|Follow-up:\n)/);
+  const observed = sections(actual);
+  const baseline = sections(expected).filter((entry) => {
+    if (
+      !entry.startsWith("Read:\n") ||
+      observed.some((other) => other.startsWith("Read:\n"))
+    )
+      return true;
+    known.add("exact producer read action");
+    return false;
+  });
+  const same =
+    observed.length === baseline.length &&
+    observed.every((section, index) => {
+      const reference = baseline[index];
+      if (reference === undefined) return false;
+      if (section === reference) return true;
+      if (index === 0) {
+        const sourceDate =
+          / \(committed \d{4}-\d{2}-\d{2}\)$|committed \d{4}-\d{2}-\d{2}, /gm;
+        const foldRows = (value: string): string =>
+          value.replace(/(^ {2}- [^\n]+)\n {4}([^\n]+)/gm, "$1 $2");
+        const withoutDates = reference.replace(sourceDate, "");
+        if (
+          withoutDates !== reference &&
+          foldRows(section) === foldRows(withoutDates)
+        ) {
+          known.add("source commit dates");
+          return true;
+        }
+        return false;
+      }
+      if (
+        section.includes(" [docs page] ") &&
+        reference.startsWith(`${section}\n`)
+      ) {
+        known.add("documentation preview");
+        return true;
+      }
+      const [header, ...body] = reference.split("\n");
+      if (
+        header?.startsWith("[") &&
+        reference.includes("\n") &&
+        body.every((line) => /^(?: {2}- |[ >] +\d+ \|)/.test(line))
+      ) {
+        if (
+          section === header ||
+          (header.endsWith(" [repo code]") &&
+            section.startsWith(`${header} - `) &&
+            !section.includes("\n"))
+        ) {
+          known.add("matched repository source and semantic context");
+          return true;
+        }
+      }
+      return false;
+    });
+  return { known: [...known], unexpected: same ? [] : ["search text"] };
+}
+
+function estimatedPollWaitDifference(
+  actual: unknown,
+  expected: unknown,
+): string | undefined {
+  const command =
+    /^(?:(?:githits search-status .+ --wait )|(?:search_status search_ref="(?:[^"\\]|\\.)*" wait_timeout_ms=))(\d+)$/;
+  const observed =
+    typeof actual === "string" ? command.exec(actual.trim()) : null;
+  const baseline =
+    typeof expected === "string" ? command.exec(expected.trim()) : null;
+  const observedWait = observed?.[1];
+  const baselineWait = baseline?.[1];
+  if (
+    !observed ||
+    !baseline ||
+    observedWait !== "30000" ||
+    !baselineWait ||
+    baselineWait === observedWait
+  )
+    return undefined;
+  if (
+    observed[0].slice(0, -observedWait.length) !==
+    baseline[0].slice(0, -baselineWait.length)
+  )
+    return undefined;
+  return `estimate-based wait (Rust ${observedWait} ms, TypeScript ${baselineWait} ms)`;
+}
+
+export function compareActiveSearchStatusText(
+  actual: string,
+  expected: string,
+  observedTarget: unknown,
+): PackageComparison {
+  const diff = compareSearchText(actual, expected);
+  if (diff.unexpected.length === 0) return diff;
+  const target = asComparisonRecord(observedTarget);
+  if (typeof target?.requested !== "string") return diff;
+  const requested = target.requested;
+  const resolved =
+    typeof target.resolvedRequested === "string"
+      ? target.resolvedRequested
+      : undefined;
+  const compact = resolved?.split("@").at(-1);
+  const headers = [
+    `- ${requested}`,
+    `- ${requested} -> ${resolved}`,
+    `- ${requested} -> ${compact}`,
+  ];
+  const parts = (text: string): string[] => text.split("\n\n");
+  const reference = parts(expected);
+  const prose = parts(actual);
+  if (
+    reference[0] !== "No results available yet." ||
+    prose[0] !==
+      "No results available yet.\n  Requested target is being indexed; no current snapshot is available yet." ||
+    !reference[1]?.startsWith("Preparing:\n") ||
+    !reference[1]
+      .split("\n")
+      .some((line) => line.trim() === `Requested: ${requested}`)
+  )
+    return diff;
+
+  const group = prose[1]?.split("\n");
+  if (!group || !headers.includes(group[0] ?? "")) return diff;
+  const readiness = group
+    .slice(1)
+    .map((line) => line.trim())
+    .join(" ");
+  const alternatives = indexedAlternatives(target);
+  if (
+    alternatives
+      ? readiness !== alternatives
+      : !["indexing", "pending"].includes(readiness)
+  )
+    return diff;
+
+  const actualFooter = prose.slice(2).join("\n\n");
+  const expectedFooter = reference.slice(2).join("\n\n");
+  const poll = "Follow-up:\n";
+  if (!actualFooter.startsWith(poll) || !expectedFooter.startsWith(poll))
+    return diff;
+  const waitDifference = estimatedPollWaitDifference(
+    actualFooter.slice(poll.length),
+    expectedFooter.slice(poll.length),
+  );
+  if (actualFooter !== expectedFooter && !waitDifference) return diff;
+  return {
+    known: [
+      "search preparation estimates and attribution",
+      ...(waitDifference ? [waitDifference] : []),
+    ],
+    unexpected: [],
+  };
+}
+
+function indexedAlternatives(
+  target: Record<string, unknown>,
+): string | undefined {
+  const groups = [
+    ["versions", target.availableVersions],
+    ["refs", target.availableRefs],
+    ["suggested refs", target.suggestedRefs],
+  ] as const;
+  const labels = groups.flatMap(([label, values]) => {
+    if (!Array.isArray(values)) return [];
+    const alternatives = [
+      ...new Set(
+        values.flatMap((value) => {
+          const artifact = asComparisonRecord(value);
+          const name =
+            label === "versions"
+              ? (artifact?.version ?? artifact?.ref)
+              : artifact?.ref;
+          return typeof name === "string" ? [name] : [];
+        }),
+      ),
+    ];
+    if (!alternatives.length) return [];
+    const extra =
+      alternatives.length > 3 ? ` (+${alternatives.length - 3} more)` : "";
+    return [`${label} ${alternatives.slice(0, 3).join(", ")}${extra}`];
+  });
+  return labels.length > 0 ? `indexed: ${labels.join(", ")}` : undefined;
+}
+
+function searchHelpChoices(help: string, option: string): string {
+  const flag = new RegExp(
+    `^ *--${option} <[^>]+>[^\\r\\n]*(?:\\r?\\n {8,}[^\\r\\n]+)*`,
+    "m",
+  ).exec(help)?.[0];
+  const values = flag?.match(
+    /\[possible values: ([^\]]+)\]|\(choices: ([^)]+)\)/,
+  );
+  const choices = values?.[1] ?? values?.[2];
+  assert(choices, `search help should list --${option} choices`);
+  return choices.replace(/[\s"]/g, "");
+}
+
+async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {
+  const executable = options.target;
+  const isolated = createIsolatedSmokeEnvironment("githits-cli-search-");
+  const valid = [
+    "search",
+    "createApplication",
+    "--in",
+    SMOKE_PACKAGE_SPEC,
+    "--source",
+    "code",
+    "--limit",
+    "3",
+  ];
+  try {
+    if (options.compare) {
+      const help = async (target: CliLaunchTarget): Promise<string> => {
+        const result = await runCliWithEnv(
+          ["search", "--help"],
+          isolated.env,
+          target,
+        );
+        assert(result.exitCode === 0, "search help should succeed");
+        return result.stdout;
+      };
+      const [observed, baseline] = await Promise.all([
+        help(executable),
+        help(options.compare),
+      ]);
+      for (const option of ["kind", "category", "intent"]) {
+        assert(
+          searchHelpChoices(observed, option) ===
+            searchHelpChoices(baseline, option),
+          `search --${option} choices differ from TypeScript`,
+        );
+      }
+    }
+    for (const args of [
+      valid,
+      ["search-status", "00000000-0000-4000-8000-000000000001"],
+    ]) {
+      assertJsonErrorCode(
+        await runCliWithEnv(
+          [...args, "--wait", "0", "--json"],
+          isolated.env,
+          executable,
+        ),
+        `${args[0]} auth`,
+        "AUTH_REQUIRED",
+      );
+      if (executable.kind === "native") {
+        const invalid = await runCliWithEnv(
+          [...args, "--wait", `${SEARCH_WAIT_LIMIT + 1}`, "--json"],
+          {
+            ...isolated.env,
+            GITHITS_API_TOKEN: "dummy-probe",
+            GITHITS_PUBLIC_API_URL: "http://127.0.0.1:1",
+          },
+          executable,
+        );
+        assertJsonErrorCode(invalid, `${args[0]} wait`, "INVALID_ARGUMENT");
+        assert(
+          invalid.stderr.includes(
+            `--wait expects an integer between 0 and ${SEARCH_WAIT_LIMIT}. Got '${SEARCH_WAIT_LIMIT + 1}'.`,
+          ),
+          `${args[0]} should report the wait limit`,
+        );
+      }
+    }
+    console.log("CLI search unauthenticated smoke passed");
+  } finally {
+    isolated.cleanup();
+  }
+  if (options.mode === "unauthenticated") return;
+
+  const env = {
+    ...inheritedEnv(),
+    GITHITS_DISABLE_UPDATE_CHECK: "1",
+    GITHITS_DISABLE_SKILL_UPDATE: "1",
+  };
+  const probe = await runCliWithEnv(
+    [...valid, "--wait", "0", "--json"],
+    env,
+    executable,
+  );
+  if (
+    probe.exitCode !== 0 &&
+    assertCleanErrorEnvelope(probe.stderr, "search live probe").code ===
+      "AUTH_REQUIRED"
+  ) {
+    assert(
+      !options.compare,
+      "Authenticated search comparison requires a login",
+    );
+    console.log("AUTH_REQUIRED: live search smoke skipped");
+    return;
+  }
+  assertJsonOutput(probe, "search live probe");
+  const cases = [
+    {
+      label: "package code",
+      query: "createApplication",
+      targets: [SMOKE_PACKAGE_SPEC],
+      source: "code",
+      limit: 3,
+    },
+    {
+      label: "pinned symbol",
+      query: "name:createApplication",
+      targets: [GREP_PINNED_REPOSITORY],
+      source: "symbol",
+      limit: 3,
+    },
+    {
+      label: "mixed docs",
+      query: "routing middleware",
+      targets: [SMOKE_PACKAGE_SPEC, "site:expressjs.com"],
+      source: "docs",
+      limit: 3,
+    },
+    {
+      label: "next mixed page",
+      query: "routing middleware",
+      targets: [SMOKE_PACKAGE_SPEC, "site:expressjs.com"],
+      source: "docs",
+      limit: 3,
+      offset: 3,
+    },
+    {
+      label: "no results",
+      query: "unlikelyGithitsTestMatch445996",
+      targets: [SMOKE_PACKAGE_SPEC],
+      source: "code",
+      limit: 3,
+    },
+  ];
+  for (const { label, query, targets, source, limit, offset } of cases) {
+    const wait = label === "pinned symbol" ? 1000 : 0;
+    const cli = [
+      "search",
+      query,
+      ...targets.flatMap((target) => ["--in", target]),
+      "--source",
+      source,
+      "--wait",
+      `${wait}`,
+      "--limit",
+      `${limit}`,
+      ...(offset === undefined ? [] : ["--offset", `${offset}`]),
+    ];
+    const mcp = {
+      query,
+      targets,
+      source,
+      wait_timeout_ms: wait,
+      limit,
+      ...(offset === undefined ? {} : { offset }),
+    };
+    for (const surface of ["CLI", "MCP"] as const) {
+      const json = async (target: CliLaunchTarget): Promise<unknown> =>
+        surface === "CLI"
+          ? assertJsonOutput(
+              await runCliWithEnv([...cli, "--json"], env, target),
+              label,
+            )
+          : parseJson(
+              await runMcpOutput(
+                "search",
+                { ...mcp, format: "json" },
+                env,
+                target,
+              ),
+              label,
+            );
+      const actual = await json(executable);
+      assertRecord(actual, label);
+      assert(Array.isArray(actual.results), `${label}: missing search results`);
+      assert(
+        (actual.results.length === 0) === (label === "no results"),
+        `${label}: unexpected result count`,
+      );
+      if (label === "mixed docs") {
+        assert(
+          actual.hasMore === true && actual.nextOffset === limit,
+          "the first mixed search page did not return the next offset used by the second page",
+        );
+      }
+      if (options.compare)
+        reportToolComparison(
+          `search ${label} ${surface} JSON`,
+          compareSearchJson(actual, await json(options.compare)),
+        );
+      const text = async (target: CliLaunchTarget): Promise<string> =>
+        surface === "CLI"
+          ? assertTerminalOutput(
+              await runCliWithEnv(cli, env, target),
+              label,
+            ).trimEnd()
+          : (
+              await runMcpOutput(
+                "search",
+                { ...mcp, format: "text" },
+                env,
+                target,
+              )
+            ).trimEnd();
+      const rendered = await text(executable);
+      assert(
+        rendered.startsWith(
+          label === "no results" ? "No results found." : "Found ",
+        ),
+        `${label}: unexpected headline`,
+      );
+      if (options.compare) {
+        reportToolComparison(
+          `search ${label} ${surface} text`,
+          compareSearchText(rendered, await text(options.compare)),
+        );
+      }
+    }
+  }
+
+  const cold = assertJsonOutput(
+    await runCliWithEnv(
+      [
+        "search",
+        "cache",
+        "--in",
+        "npm:lodash@4.12.0",
+        "--source",
+        "code",
+        "--wait",
+        "0",
+        "--json",
+      ],
+      env,
+      executable,
+    ),
+    "cold search",
+  );
+  assertRecord(cold, "cold search");
+  const coldProgress = asComparisonRecord(cold.progress);
+  if (
+    cold.completed === false &&
+    typeof cold.searchRef === "string" &&
+    ["PENDING", "INDEXING", "SEARCHING"].includes(String(coldProgress?.status))
+  ) {
+    const reference = cold.searchRef;
+    for (const surface of ["CLI", "MCP"] as const) {
+      const poll = async (target: CliLaunchTarget): Promise<unknown> =>
+        surface === "CLI"
+          ? assertJsonOutput(
+              await runCliWithEnv(
+                ["search-status", reference, "--wait", "0", "--json"],
+                env,
+                target,
+              ),
+              "search status",
+            )
+          : parseJson(
+              await runMcpOutput(
+                "search_status",
+                { search_ref: reference, wait_timeout_ms: 0, format: "json" },
+                env,
+                target,
+              ),
+              "search status",
+            );
+      const [actual, expected] = await Promise.all([
+        poll(executable),
+        options.compare ? poll(options.compare) : undefined,
+      ]);
+      assertRecord(actual, "search status");
+      assert(
+        actual.searchRef === reference,
+        "status did not retain the original search reference",
+      );
+      if (options.compare)
+        reportToolComparison(
+          `same-ref ${surface} status JSON`,
+          compareSearchJson(actual, expected, true),
+        );
+      const progress = asComparisonRecord(actual.progress);
+      if (progress && !actual.completed) {
+        const statusText = async (target: CliLaunchTarget): Promise<string> =>
+          surface === "CLI"
+            ? assertTerminalOutput(
+                await runCliWithEnv(
+                  ["search-status", reference, "--wait", "0"],
+                  env,
+                  target,
+                ),
+                "search status",
+              ).trimEnd()
+            : (
+                await runMcpOutput(
+                  "search_status",
+                  { search_ref: reference, wait_timeout_ms: 0, format: "text" },
+                  env,
+                  target,
+                )
+              ).trimEnd();
+        const [rendered, baseline] = await Promise.all([
+          statusText(executable),
+          options.compare ? statusText(options.compare) : undefined,
+        ]);
+        assert(
+          rendered.includes(reference),
+          "active status text must preserve its exact polling reference",
+        );
+        if (baseline !== undefined)
+          reportToolComparison(
+            `same-ref ${surface} status text`,
+            compareActiveSearchStatusText(
+              rendered,
+              baseline,
+              Array.isArray(progress.targets) ? progress.targets[0] : undefined,
+            ),
+          );
+      }
+    }
+  } else {
+    console.log(
+      "Pinned cold search did not return an active reference to poll",
+    );
+  }
+  assertJsonErrorCode(
+    await runCliWithEnv(
+      [
+        "search-status",
+        "00000000-0000-4000-8000-000000000001",
+        "--wait",
+        "0",
+        "--json",
+      ],
+      env,
+      executable,
+    ),
+    "missing search status",
+    "NOT_FOUND",
+  );
+  console.log("CLI search live smoke passed");
+}
+
 function firstEntryPath(result: Record<string, unknown>): unknown {
   assert(
     Array.isArray(result.entries) && result.entries.length === 1,
@@ -1978,7 +2655,7 @@ function firstEntryPath(result: Record<string, unknown>): unknown {
   return result.entries[0].path;
 }
 
-function reportListComparison(context: string, diff: PackageComparison): void {
+function reportToolComparison(context: string, diff: PackageComparison): void {
   assert(
     diff.unexpected.length === 0,
     `${context}: unexpected differences: ${diff.unexpected.join(", ")}`,
@@ -4393,6 +5070,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   );
   if (options.compare) {
     await assertMcpContractComparison(options.target, options.compare);
+  }
+  if (options.caseName === "search") {
+    await runSearchCliSubset(options);
+    return;
   }
   if (options.caseName === "list") {
     await runListCliSubset(options);
