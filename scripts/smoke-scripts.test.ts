@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { VulnerabilityReport } from "@githits/core-internal";
+import { formatPackageVulnerabilitiesTerminal } from "@githits/mcp/internal";
 import {
   assertMcpResolveText,
   EXPECTED_MCP_TOOLS,
@@ -24,6 +26,8 @@ import {
   compareReadText,
   compareSearchJson,
   compareSearchText,
+  compareVulnerabilityJson,
+  compareVulnerabilityText,
   EXPECTED_STABLE_TOP_LEVEL_COMMANDS,
   EXPECTED_TOP_LEVEL_COMMANDS,
   formatCliLiveCohortSummary,
@@ -35,6 +39,132 @@ import {
 import { parseMcpCallArgs } from "./mcp-call.ts";
 import { parseMcpSmokeArgs, STABLE_MCP_SMOKE_CONFIG } from "./mcp-smoke.ts";
 import { toStdioLaunch } from "./smoke-launch-target.ts";
+
+it("keeps vulnerability comparison gaps separate from changed package evidence", () => {
+  expect(parseCliSmokeArgs(["--case", "pkg_vulns"]).caseName).toBe("pkg_vulns");
+  const expected = {
+    summary: { assessmentComplete: true, total: 4 },
+    advisories: [
+      { id: "GHSA-example", evidence: [{ kind: "PACKAGE_VERSION" }] },
+    ],
+  };
+  const actual = {
+    summary: { total: 4 },
+    advisories: [{ id: "GHSA-example" }],
+  };
+  expect(compareVulnerabilityJson(actual, expected)).toEqual({
+    known: ["summary.assessmentComplete", "advisories.0.evidence"],
+    unexpected: [],
+  });
+  expect(
+    compareVulnerabilityJson({ ...actual, summary: { total: 3 } }, expected)
+      .unexpected,
+  ).toEqual(["summary.total"]);
+  expect(compareVulnerabilityJson(expected, expected)).toEqual({
+    known: [],
+    unexpected: [],
+  });
+
+  const nativeText = "package\n\n  high  GHSA-example  [affects this version]";
+  const tsText =
+    "package\n\n  high  GHSA-example [1]  [affects this version]\n\nAdvisory sources\n  [1] a source\n\nFull advisory report: use details=true for selected package advisories.";
+  expect(compareVulnerabilityText(nativeText, tsText)).toEqual({
+    known: ["advisory publications", "full source report guidance"],
+    unexpected: [],
+  });
+  expect(
+    compareVulnerabilityText(nativeText.replace("high", "low"), tsText)
+      .unexpected,
+  ).toEqual(["terminal text"]);
+
+  const advisory = { osvId: "GO-2025-0001", summary: "Summary" };
+  const report: VulnerabilityReport = {
+    package: { registry: "NPM", name: "fixture", version: "1.0.0" },
+    security: {
+      affectedVulnerabilityCount: 1,
+      regularAffectedVulnerabilityCount: 0,
+      nonAffectingVulnerabilityCount: 0,
+      allVulnerabilityCount: 1,
+      bundledAdvisoryGroups: [
+        {
+          component: "Go standard library",
+          componentVersion: "1.23.0",
+          platform: "linux-x64",
+          memberPaths: ["package/bin/fixture"],
+          advisoryCount: 1,
+          advisoryIds: [advisory.osvId],
+        },
+      ],
+    },
+    bundled: { vulnerabilities: [advisory] },
+  };
+  const bundled = formatPackageVulnerabilitiesTerminal(report, {
+    verbose: true,
+  });
+  const bundledWithSource = formatPackageVulnerabilitiesTerminal(
+    {
+      ...report,
+      bundled: {
+        vulnerabilities: [
+          {
+            ...advisory,
+            advisoryPublications: [
+              {
+                advisoryId: advisory.osvId,
+                originalId: advisory.osvId,
+                sourcePublisher: "Go",
+                url: "https://pkg.go.dev/vuln/GO-2025-0001",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    { verbose: true },
+  );
+  expect(bundledWithSource).toContain("    GO-2025-0001 [1] Summary");
+  expect(compareVulnerabilityText(bundled, bundledWithSource)).toEqual({
+    known: ["advisory publications"],
+    unexpected: [],
+  });
+  expect(
+    compareVulnerabilityText(
+      bundled.replace("Summary", "Other summary"),
+      bundledWithSource,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
+  const cliWithActions = [
+    nativeText,
+    "",
+    "Full advisory report: githits vulns --verbose -- 'GHSA-example'",
+    "Full reports: add --details for selected package advisories.",
+  ].join("\n");
+  expect(compareVulnerabilityText(nativeText, cliWithActions)).toEqual({
+    known: ["standalone advisory report action", "full source report guidance"],
+    unexpected: [],
+  });
+  const withRelated = [
+    nativeText,
+    "",
+    "Related vulnerabilities (package applicability unproved)",
+    "  high  GHSA-related",
+    "    reason   Related findings are not established as affecting this package",
+    "",
+    "  high  CVE-related",
+    "",
+    "Related findings are not established as affecting this package.",
+    "",
+    "Full reports: add --details for selected package and Related advisories.",
+  ].join("\n");
+  const regularWithReason = `${nativeText}\n\nRelated findings are not established as affecting this package.`;
+  expect(compareVulnerabilityText(regularWithReason, withRelated)).toEqual({
+    known: ["related advisory rows", "full source report guidance"],
+    unexpected: [],
+  });
+  expect(compareVulnerabilityText(nativeText, withRelated).unexpected).toEqual([
+    "terminal text",
+  ]);
+});
 
 it("reports only absent code diff correspondence and partial error identity as gaps", () => {
   expect(parseCliSmokeArgs(["--case", "code_diff"]).caseName).toBe("code_diff");

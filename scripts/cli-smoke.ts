@@ -48,6 +48,7 @@ export interface CliSmokeOptions {
   caseName?:
     | "pkg_info"
     | "pkg_deps"
+    | "pkg_vulns"
     | "grep"
     | "read"
     | "list"
@@ -407,6 +408,7 @@ export function parseCliSmokeArgs(
         caseName ||
         (requested !== "pkg_info" &&
           requested !== "pkg_deps" &&
+          requested !== "pkg_vulns" &&
           requested !== "code_diff" &&
           requested !== "grep" &&
           requested !== "read" &&
@@ -414,7 +416,7 @@ export function parseCliSmokeArgs(
           requested !== "search")
       ) {
         throw new Error(
-          "--case must specify pkg_info, pkg_deps, code_diff, grep, read, list, or search once",
+          "--case must specify pkg_info, pkg_deps, pkg_vulns, code_diff, grep, read, list, or search once",
         );
       }
       caseName = requested;
@@ -444,7 +446,7 @@ export function parseCliSmokeArgs(
 
   if (compare && (!caseName || parsed.target.kind !== "native")) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info, pkg_deps, code_diff, grep, read, list, or search and --cli-bin",
+      "--compare-cli-entry requires --case pkg_info, pkg_deps, pkg_vulns, code_diff, grep, read, list, or search and --cli-bin",
     );
   }
   return {
@@ -1082,6 +1084,7 @@ async function assertMcpContractComparison(
         "list",
         "pkg_deps",
         "pkg_info",
+        "pkg_vulns",
         "quick_start",
         "read",
         "search",
@@ -2714,6 +2717,289 @@ export function compareCodeDiffJson(
       path === "to.releaseCorrespondence" ||
       path === "details.codeDiffResolution",
   );
+}
+
+export function compareVulnerabilityJson(
+  actual: unknown,
+  expected: unknown,
+): PackageComparison {
+  return compareJsonFields(actual, expected, (path) =>
+    /^(?:summary\.assessmentComplete|registryRepository|related|transitive|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
+      path,
+    ),
+  );
+}
+
+export function compareVulnerabilityText(
+  actual: string,
+  expected: string,
+): PackageComparison {
+  const known: string[] = [];
+  if (
+    !actual.includes("Advisory sources\n") &&
+    expected.includes("Advisory sources\n")
+  ) {
+    known.push("advisory publications");
+    expected = expected
+      .replace(/\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/, "")
+      .replace(/^([^\n]+?\S) \[\d+(?:,\d+)*\](?= {2}\[)/gm, "$1")
+      .replace(/^( {4}\S+) \[\d+(?:,\d+)*\](?= \S|$)/gm, "$1");
+  }
+  if (
+    !actual.includes("      Executable:") &&
+    expected.includes("      Executable:")
+  ) {
+    known.push("individual bundled file matches and verified fixes");
+    expected = expected.replace(
+      /\n {6}(?:Executable:|Verified fix for this advisory)[^\n]*(?:\n {6}[^\n]*)*/g,
+      "",
+    );
+  }
+  const relatedHeading =
+    "Related vulnerabilities (package applicability unproved)\n";
+  if (!actual.includes(relatedHeading) && expected.includes(relatedHeading)) {
+    known.push("related advisory rows");
+    expected = expected.replace(
+      /\n\nRelated vulnerabilities \(package applicability unproved\)(?:\n(?:\n(?= {2}))? {2}[^\n]+)+/,
+      "",
+    );
+  }
+  const directSource =
+    /^Full advisory report: githits vulns --verbose -- [^\n]+$/m;
+  if (!directSource.test(actual) && directSource.test(expected)) {
+    known.push("standalone advisory report action");
+    expected = expected.replace(
+      /\nFull advisory report: githits vulns --verbose -- [^\n]+/,
+      "",
+    );
+  }
+  const sourceGuidance = [
+    "Full reports: add --details for selected package advisories.",
+    "Full reports: add --details for selected package and Related advisories.",
+    "Full advisory report: use details=true for selected package advisories.",
+    "Full advisory report: use details=true for selected package and Related\nadvisories.",
+  ];
+  for (const guidance of sourceGuidance) {
+    if (!actual.includes(guidance) && expected.includes(guidance)) {
+      known.push("full source report guidance");
+      expected = expected.replace(`\n${guidance}`, "");
+    }
+  }
+  return {
+    known,
+    unexpected:
+      actual.trimEnd() === expected.trimEnd() ? [] : ["terminal text"],
+  };
+}
+
+async function runVulnerabilityCliSubset(
+  options: CliSmokeOptions,
+): Promise<void> {
+  const direct = ["pkg", "vulns", "npm:lodash@4.17.20"];
+  const isolated = createIsolatedSmokeEnvironment("githits-cli-vulnerability-");
+  try {
+    assertJsonErrorCode(
+      await runCliWithEnv([...direct, "--json"], isolated.env, options.target),
+      "vulnerability auth",
+      "AUTH_REQUIRED",
+    );
+    console.log("CLI vulnerability unauthenticated smoke passed");
+  } finally {
+    isolated.cleanup();
+  }
+  if (options.mode === "unauthenticated") return;
+  const env = {
+    ...inheritedEnv(),
+    GITHITS_DISABLE_UPDATE_CHECK: "1",
+    GITHITS_DISABLE_SKILL_UPDATE: "1",
+    NO_COLOR: "1",
+  };
+  const probe = await runCliWithEnv([...direct, "--json"], env, options.target);
+  if (
+    probe.exitCode !== 0 &&
+    assertCleanErrorEnvelope(probe.stderr, "vulnerability probe").code ===
+      "AUTH_REQUIRED"
+  ) {
+    assert(
+      !options.compare,
+      "Authenticated vulnerability comparison requires a login",
+    );
+    console.log("AUTH_REQUIRED: live vulnerability smoke skipped");
+    return;
+  }
+  assertJsonOutput(probe, "vulnerability probe");
+
+  const bundled = "npm:@bufbuild/buf-linux-x64@1.49.0";
+  const cases = [
+    { label: "bundled", spec: bundled, cli: [], mcp: {} },
+    {
+      label: "bundled expanded",
+      spec: bundled,
+      cli: ["--verbose"],
+      mcp: { verbose: true },
+    },
+    {
+      label: "regular",
+      spec: "npm:lodash@4.17.20",
+      cli: [],
+      mcp: {},
+    },
+    {
+      label: "scoped",
+      spec: "npm:express@4.17.1",
+      cli: ["--scope", "all", "--severity", "medium"],
+      mcp: { advisory_scope: "all", min_severity: "medium" },
+    },
+    {
+      label: "non-npm",
+      spec: "pypi:requests@2.31.0",
+      cli: [],
+      mcp: {},
+    },
+    {
+      label: "unknown scope",
+      spec: "npm:lodash@4.17.20",
+      cli: ["--scope", "unknown"],
+      mcp: { advisory_scope: "unknown" },
+    },
+    {
+      label: "empty",
+      spec: "npm:is-number@7.0.0",
+      cli: [],
+      mcp: {},
+    },
+    {
+      label: "missing version",
+      spec: "npm:express@9999.0.0",
+      cli: ["--severity", "medium"],
+      mcp: { min_severity: "medium" },
+      error: "VERSION_NOT_FOUND",
+    },
+  ];
+  for (const sample of cases) {
+    for (const format of ["text", "json"] as const) {
+      if (format === "text" && sample.error) continue;
+      for (const surface of ["CLI", "MCP"] as const) {
+        const context = `vulnerabilities ${sample.label} ${surface} ${format}`;
+        const expectedStatus = sample.error ? 1 : 0;
+        const argv = [
+          "pkg",
+          "vulns",
+          sample.spec,
+          ...sample.cli,
+          ...(format === "json" ? ["--json"] : []),
+        ];
+        const args = { target: sample.spec, ...sample.mcp, format };
+        const execute = async (target: CliLaunchTarget): Promise<unknown> => {
+          if (surface === "MCP") {
+            const output = await runMcpOutput(
+              "pkg_vulns",
+              args,
+              env,
+              target,
+              expectedStatus,
+            );
+            return format === "json" ? JSON.parse(output) : output;
+          }
+          const output = await runCliWithEnv(argv, env, target);
+          assert(
+            output.exitCode === expectedStatus,
+            `${context}: unexpected command status ${output.exitCode}`,
+          );
+          if (format === "text") return output.stdout;
+          return sample.error
+            ? assertCleanErrorEnvelope(output.stderr, context)
+            : assertJsonOutput(output, context);
+        };
+        const observed = await execute(options.target);
+        if (sample.error) {
+          assertRecord(observed, context);
+          assert(
+            observed.code === sample.error,
+            `${context}: unexpected lookup error`,
+          );
+          assertRecord(observed.details, context);
+          const versions = observed.details.availablePackageVersions;
+          const action = observed.details.action;
+          assert(
+            Array.isArray(versions) && versions.length > 0,
+            `${context}: no typed version alternatives`,
+          );
+          assert(
+            typeof action === "string",
+            `${context}: no typed version action`,
+          );
+          const next = `npm:express@${versions[0]}`;
+          if (surface === "CLI") {
+            const command =
+              /^Try: githits (pkg vulns [A-Za-z0-9_:@%=,./ -]+)$/.exec(
+                action,
+              )?.[1];
+            const retryArgs = command?.split(" ");
+            assert(
+              retryArgs !== undefined && retryArgs.includes(next),
+              `${context}: malformed CLI action`,
+            );
+            const replay = assertJsonOutput(
+              await runCliWithEnv(retryArgs, env, options.target),
+              context,
+            );
+            assertRecord(replay, context);
+            assert(
+              replay.name === "express",
+              `${context}: retry did not yield a report`,
+            );
+          } else {
+            assert(
+              action === `Retry pkg_vulns with target=${JSON.stringify(next)}.`,
+              `${context}: malformed MCP action`,
+            );
+            const replay = JSON.parse(
+              await runMcpOutput(
+                "pkg_vulns",
+                { ...args, target: next },
+                env,
+                options.target,
+              ),
+            );
+            assertRecord(replay, context);
+            assert(
+              replay.name === "express",
+              `${context}: retry did not yield a report`,
+            );
+          }
+          console.log(`Replayed ${context}`);
+        } else if (format === "json") {
+          assertRecord(observed, context);
+          assertRecord(observed.summary, context);
+          if (sample.spec === bundled) {
+            assert(
+              observed.summary.regularAffectedVulnerabilityCount === 0,
+              `${context}: bundled evidence counted as a regular finding`,
+            );
+            assert(
+              Array.isArray(observed.bundledAdvisoryGroups) &&
+                observed.bundledAdvisoryGroups.length > 0,
+              `${context}: missing bundled group`,
+            );
+          }
+        }
+        if (!options.compare) continue;
+        const expected = await execute(options.compare);
+        const diff =
+          format === "json"
+            ? compareVulnerabilityJson(observed, expected)
+            : compareVulnerabilityText(String(observed), String(expected));
+        const known = [
+          ...new Set(
+            diff.known.map((path) => path.replace(/\.\d+(?=\.|$)/g, ".*")),
+          ),
+        ];
+        reportToolComparison(context, { ...diff, known });
+      }
+    }
+  }
+  console.log("CLI vulnerability live smoke passed");
 }
 
 async function runCodeDiffCliSubset(options: CliSmokeOptions): Promise<void> {
@@ -5600,6 +5886,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   }
   if (options.caseName === "pkg_deps") {
     await runDependencyCliSubset(options);
+    return;
+  }
+  if (options.caseName === "pkg_vulns") {
+    await runVulnerabilityCliSubset(options);
     return;
   }
   if (options.caseName === "search") {

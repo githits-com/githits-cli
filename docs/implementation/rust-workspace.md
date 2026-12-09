@@ -118,6 +118,11 @@ group member ID. The public API owns the distinct counts, group membership and
 row classification. The client preserves the resolved version, filter and
 opaque cursor across pages. It reports regular severity separately from
 unrated bundled groups and omits unavailable artifact and assessment evidence.
+The native `pkg vulns` command and `pkg_vulns` MCP tool share this report.
+Both offer a typed retry when the API supplies published version alternatives.
+The native report currently covers direct evidence and bundled groups. Full
+advisory source details and transitive assessments are unavailable through the
+native adapters. Native vulnerability reports reject Pub and vcpkg targets.
 
 The `CodeDiffApi` boundary sends one `POST /v1/code/diff` with a 120-second
 deadline. Set a package registry and name with both versions, or a repository
@@ -214,7 +219,8 @@ follow-up locator.
 
 The release build produces `target/release/githits`. Use `pkg info` for text,
 `pkg info --json` for structured package output, `pkg deps` for a release's
-dependency inventory, `grep` for mixed-source
+dependency inventory, `pkg vulns` for direct and bundled advisory evidence,
+`grep` for mixed-source
 matching, `list` for inventory, `read` to follow an indexed file or page locator,
 and `search` to discover code, symbols, and documentation across repeated
 `--in` targets. `search-status` observes an active search using its returned
@@ -224,8 +230,8 @@ patch view emits the primary diff on stdout and diagnostics on stderr. It
 suppresses unsafe patch output while `--json` retains the returned evidence.
 The MCP `code_diff` tool defaults to name-status inventory and bounds patch
 previews in text. Both surfaces preserve the failed side in recovery actions.
-`mcp start` serves `quick_start`, `pkg_info`, `pkg_deps`, `grep`, `read`, `list`,
-`search`, `search_status` and `code_diff` over stdio. Native search uses the shared wait bounds and
+`mcp start` serves `quick_start`, `pkg_info`, `pkg_deps`, `pkg_vulns`, `grep`,
+`read`, `list`, `search`, `search_status` and `code_diff` over stdio. Native search uses the shared wait bounds and
 the public API's signed 32-bit offset maximum.
 Use a positional package spec or up to 30 repeated `--package` flags in
 the CLI, and `target` or `targets` in MCP. The native host sends at most four
@@ -280,6 +286,7 @@ bun run smoke:cli -- --case read --cli-bin target/release/githits --compare-cli-
 bun run smoke:mcp -- --case read --cli-bin target/release/githits
 bun run smoke:cli -- --case list --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 bun run smoke:cli -- --case search --cli-bin target/release/githits --compare-cli-entry dist/cli.js
+bun run smoke:cli -- --case pkg_vulns --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 ```
 
 The subset checks unauthenticated handling using an isolated config and uses

@@ -417,3 +417,183 @@ fn rejects_unknown_filters_and_unavailable_report_evidence() {
             .contains("source details")
     );
 }
+
+#[tokio::test]
+async fn compact_text_separates_the_unrated_component_from_regular_findings() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["bundled"]);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    let api = Fixture::new([Ok(regular)]);
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    let options = VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 80,
+    };
+    assert_eq!(
+        report.text(options),
+        concat!(
+            "fixture @ 2.0.0 | npm\n",
+            "0 regular package advisories affect this version\n\n",
+            "Potentially applicable advisories for bundled components\n",
+            "  unrated Go standard library 1.22.10 (Linux x64)\n",
+            "    1 matching executable, 1 potentially applicable advisory\n",
+            "Use --verbose for bundled advisory evidence.\n",
+        )
+    );
+    assert!(
+        report
+            .text(VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Mcp,
+                ..options
+            })
+            .ends_with("Use verbose=true for bundled advisory evidence.\n")
+    );
+}
+
+#[tokio::test]
+async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+
+    let rows: Vec<_> = (0..6).map(|i| row(&format!("advisory-{i}"))).collect();
+    let mut regular = page(&rows, 6, None, false);
+    summary(&mut regular, 6, &[]);
+    let api = Fixture::new([Ok(regular)]);
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    let options = VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Mcp,
+        verbose: false,
+        color: false,
+        width: 80,
+    };
+    let mcp = report.text(options);
+    assert!(mcp.contains("6 vulnerabilities affect this version"));
+    assert!(mcp.contains("(+1 more; use verbose=true or format=json)"));
+    assert!(!mcp.contains("advisory-5"));
+    let cli = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        ..options
+    });
+    assert!(cli.contains("advisory-5"));
+    assert!(!cli.contains("githits vulns"));
+    assert!(
+        report
+            .text(VulnerabilityTextOptions {
+                verbose: true,
+                ..options
+            })
+            .contains("advisory-5")
+    );
+}
+
+#[tokio::test]
+async fn report_orders_active_malware_severity_dates_and_withdrawal() {
+    let mut withdrawn = row("withdrawn");
+    withdrawn["severity_score"] = json!(9.8);
+    withdrawn["withdrawn_at"] = json!("2025-03-03T00:00:00Z");
+    let mut unrated = row("unrated");
+    unrated["severity_score"] = Value::Null;
+    let mut newer = row("newer");
+    newer["published_at"] = json!("2025-03-02T00:00:00Z");
+    let mut malware = row("malware");
+    malware["is_malicious"] = json!(true);
+    malware["severity_score"] = json!(2.0);
+    let mut first = page(
+        &[withdrawn, unrated, row("older"), newer, malware],
+        5,
+        None,
+        false,
+    );
+    summary(&mut first, 5, &[]);
+    first["filters"]["include_withdrawn"] = json!(true);
+    first["vulnerabilities"]["upgrade_paths"] =
+        json!(["v2.1.0", "2.10.0", "2.1", "2.1.0-rc1", "v2.1.0"]);
+    let api = Fixture::new([Ok(first)]);
+    let mut input = input("npm:fixture@2.0.0", Format::Json);
+    input.include_withdrawn = Some(true);
+    let report = input.prepare().unwrap().run(&api).await.unwrap().json();
+    let ids: Vec<_> = report["advisories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["malware", "newer", "older", "unrated", "withdrawn"]);
+    assert_eq!(
+        report["summary"]["bySeverity"],
+        json!({"malware":1,"critical":1,"high":2,"unrated":1})
+    );
+    assert_eq!(
+        report["upgradePaths"],
+        json!(["2.1.0-rc1", "v2.1.0", "2.1", "2.10.0"])
+    );
+}
+
+#[tokio::test]
+async fn text_keeps_reported_assessment_reasons_without_inferring_completeness() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+
+    let options = VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 80,
+    };
+    let mut clear = page(&[], 0, None, false);
+    summary(&mut clear, 0, &[]);
+    let status = &mut clear["vulnerabilities"]["summary"];
+    status["assessment_status"] = json!("non_affecting");
+    status["current_version_affected"] = json!(false);
+    status["assessment_reasons"] = json!(["RELATED_APPLICABILITY_UNPROVED"]);
+
+    let mut advisory = row("unknown-advisory");
+    advisory["assessment_status"] = json!("unknown");
+    advisory["affects_inspected_version"] = json!(false);
+    advisory["assessment_reasons"] = json!(["INVALID_RANGE"]);
+    let mut unknown = page(&[advisory], 1, None, false);
+    summary(&mut unknown, 0, &[]);
+    unknown["filters"]["advisory_scope"] = json!("unknown");
+    let status = &mut unknown["vulnerabilities"]["summary"];
+    status["assessment_status"] = json!("unknown");
+    status["current_version_affected"] = Value::Null;
+    status["unknown_vulnerability_count"] = json!(1);
+    status["all_vulnerability_count"] = json!(1);
+
+    let api = Fixture::new([Ok(clear), Ok(unknown)]);
+    let text = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .text(options);
+    assert!(text.contains("No active vulnerabilities affect this version."));
+    assert!(text.contains("Related findings are not established as affecting this package."));
+
+    let mut query = input("npm:fixture@2.0.0", Format::Text);
+    query.advisory_scope = Some("unknown".into());
+    let text = query
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .text(options);
+    assert!(text.contains("No confirmed vulnerabilities affect this version."));
+    assert!(text.contains("1 unknown"));
+    assert!(text.contains("[unknown]"));
+    assert!(text.contains("Advisory range could not be evaluated"));
+}

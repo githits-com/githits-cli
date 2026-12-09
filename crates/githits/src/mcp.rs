@@ -3,9 +3,9 @@ use githits_tools::{
     CodeDiffMcpInput, CodeDiffSide, DependencyInput, DependencySyntax, DependencyTextOptions,
     Format, GrepInput, GrepSyntax, GrepTextOptions, ListInput, ListSyntax, ListTextOptions,
     PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions, SearchInput, SearchStatusInput,
-    SearchTextOptions, TextOptions, code_diff_retry, definitions, format_code_diff_error,
-    format_grep_error, format_list_error, mcp_session_prerequisite, quick_start_guide,
-    search_definition, tool_definition,
+    SearchTextOptions, TextOptions, VulnerabilityInput, code_diff_retry, definitions,
+    format_code_diff_error, format_grep_error, format_list_error, mcp_session_prerequisite,
+    quick_start_guide, search_definition, tool_definition,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -109,6 +109,13 @@ where
         if request.name == "code_diff" {
             return Ok(
                 call_code_diff(Value::Object(request.arguments.unwrap_or_default()))
+                    .await
+                    .into(),
+            );
+        }
+        if request.name == "pkg_vulns" {
+            return Ok(
+                call_vulnerabilities(Value::Object(request.arguments.unwrap_or_default()))
                     .await
                     .into(),
             );
@@ -319,6 +326,34 @@ async fn call_dependencies(mut arguments: Value) -> CallToolResult {
         Err(error) => {
             let mut error = error.with_version_retry(|target| {
                 format!("Retry pkg_deps with target={}.", json!(target))
+            });
+            add_access_recovery(&mut error);
+            let text = match format {
+                Format::Json => error.json(),
+                Format::Text => error.text(80, None),
+            };
+            CallToolResult::error(vec![ContentBlock::text(text)])
+        }
+    }
+}
+
+async fn call_vulnerabilities(mut arguments: Value) -> CallToolResult {
+    let descriptor = tool_definition("pkg_vulns").expect("package vulnerability descriptor");
+    let mut issues = Vec::new();
+    schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
+    if !issues.is_empty() {
+        return invalid_tool_input("pkg_vulns", &issues.join(", "));
+    }
+    let input: VulnerabilityInput = match serde_json::from_value(arguments) {
+        Ok(input) => input,
+        Err(error) => return invalid_tool_input("pkg_vulns", &error.to_string()),
+    };
+    let format = input.format;
+    match crate::vulnerabilities::execute(input).await {
+        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
+        Err(error) => {
+            let mut error = error.with_version_retry(|target| {
+                format!("Retry pkg_vulns with target={}.", json!(target))
             });
             add_access_recovery(&mut error);
             let text = match format {
@@ -946,9 +981,10 @@ mod tests {
                         search_status,
                         deps,
                         diff,
+                        vulns,
                     ] = tools.as_slice()
                     else {
-                        panic!("expected nine registered tools");
+                        panic!("expected ten registered tools");
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
@@ -980,6 +1016,13 @@ mod tests {
                     assert_eq!(deps["name"], "pkg_deps");
                     assert_eq!(deps["inputSchema"], descriptor.input_schema);
                     assert_eq!(deps["annotations"]["readOnlyHint"], true);
+                    let descriptor = tool_definition("pkg_vulns").unwrap();
+                    assert_eq!(vulns["name"], "pkg_vulns");
+                    assert_eq!(vulns["inputSchema"], descriptor.input_schema);
+                    assert_eq!(
+                        vulns["annotations"],
+                        json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true})
+                    );
                     for (tool, name) in [(search, "search"), (search_status, "search_status")] {
                         let descriptor = search_definition(name).unwrap();
                         assert_eq!(tool["name"], name);

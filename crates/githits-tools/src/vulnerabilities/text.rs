@@ -1,0 +1,549 @@
+use super::project::{
+    advisory_dates, advisory_summary, severity_band, severity_counts, upgrade_paths,
+};
+use super::{
+    VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
+};
+use crate::format::sanitize;
+use unicode_width::UnicodeWidthStr;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum VulnerabilitySyntax {
+    Cli,
+    Mcp,
+}
+
+#[derive(Clone, Copy)]
+pub struct VulnerabilityTextOptions {
+    pub syntax: VulnerabilitySyntax,
+    pub verbose: bool,
+    pub color: bool,
+    pub width: usize,
+}
+
+impl VulnerabilityOutcome {
+    /// Render regular findings alongside separately grouped, unrated bundled evidence.
+    pub fn text(&self, mut options: VulnerabilityTextOptions) -> String {
+        options.width = if options.width == 0 {
+            80
+        } else {
+            options.width.max(20)
+        };
+        let package = &self.package;
+        let target = paint(&sanitize(&package.name), 1, options.color);
+        let registry = sanitize(&package.registry);
+        let header = package.version.as_deref().map_or_else(
+            || format!("{target} | {registry} (no release selected)"),
+            |version| format!("{target} @ {} | {registry}", sanitize(version)),
+        );
+        let mut lines = vec![header];
+        if let Some(requested) = &self.query.target.version
+            && package.version.as_ref() != Some(requested)
+        {
+            lines.push(paint(
+                &format!("(requested {})", sanitize(requested)),
+                2,
+                options.color,
+            ));
+        }
+        let scope = self.query.scope.unwrap_or(VulnerabilityScope::Affected);
+        match scope {
+            VulnerabilityScope::Affected => {}
+            VulnerabilityScope::NonAffecting => {
+                lines.push("Scope   non-affecting advisories only".into())
+            }
+            VulnerabilityScope::Unknown => lines.push("Scope   unknown".into()),
+            VulnerabilityScope::All => lines.push("Scope   all package advisories".into()),
+        }
+        if let Some(severity) = self.query.min_severity {
+            let band = match severity {
+                VulnerabilitySeverity::Low => "low",
+                VulnerabilitySeverity::Medium => "medium",
+                VulnerabilitySeverity::High => "high",
+                VulnerabilitySeverity::Critical => "critical",
+            };
+            lines.push(format!("Filter  severity >= {band}"));
+        }
+        if self.query.include_withdrawn == Some(true) {
+            lines.push("Filter  include withdrawn".into());
+        }
+        let count = self.summary.affected_vulnerability_count;
+        if count == 0 {
+            let filtered =
+                self.query.min_severity.is_some() || self.query.include_withdrawn == Some(true);
+            lines.push(self.no_affected(scope, filtered));
+        } else {
+            let (regular, noun) = if self.bundled.is_empty() {
+                (count, plural(count, "vulnerability", "vulnerabilities"))
+            } else {
+                let regular = self.summary.regular_affected_vulnerability_count;
+                (
+                    regular,
+                    plural(
+                        regular,
+                        "regular package advisory",
+                        "regular package advisories",
+                    ),
+                )
+            };
+            let label = format!(
+                "{regular} {noun} {} this version",
+                plural(regular, "affects", "affect")
+            );
+            lines.push(paint(
+                &label,
+                33,
+                options.color && regular > 0 && self.summary.current_version_affected == Some(true),
+            ));
+            let selected = self.advisories.len() as u64;
+            let noun = plural(selected, "advisory", "advisories");
+            match scope {
+                VulnerabilityScope::All => lines.push(format!("  showing {selected} package {noun} across affected, non-affecting and unknown scopes")),
+                VulnerabilityScope::NonAffecting => lines.push(format!("  showing {selected} non-affecting {noun}")),
+                VulnerabilityScope::Affected if regular > 1 => breakdown(&mut lines, &self.advisories, options),
+                _ => {}
+            }
+        }
+        self.assessment_hint(&mut lines, scope, options);
+        let mut blocks = vec![lines.join("\n")];
+        if !self.advisories.is_empty() {
+            blocks.push(advisory_list(&self.advisories, options));
+        }
+        if !self.bundled.is_empty()
+            && matches!(
+                scope,
+                VulnerabilityScope::Affected | VulnerabilityScope::All
+            )
+        {
+            blocks.push(self.bundled_text(options));
+        }
+        let paths = upgrade_paths(&self.upgrade_paths);
+        if count > 0 && !paths.is_empty() {
+            let versions = paths
+                .iter()
+                .map(|value| sanitize(value))
+                .collect::<Vec<_>>()
+                .join(", ");
+            blocks.push(format!(
+                "Candidate fix {}: {versions}.",
+                plural(paths.len() as u64, "version", "versions")
+            ));
+        }
+        let reasons = self
+            .summary
+            .assessment_reasons
+            .iter()
+            .filter(|reason| {
+                !(self.summary.assessment_status == "unsupported"
+                    && reason.eq_ignore_ascii_case("UNSUPPORTED_NATIVE_CORPUS"))
+            })
+            .map(|reason| assessment_reason(reason))
+            .collect::<Vec<_>>();
+        if !reasons.is_empty() {
+            blocks.push(wrap_indented(
+                &format!("{}.", reasons.join("; ")),
+                options.width,
+            ));
+        }
+        format!("{}\n", blocks.join("\n\n"))
+    }
+
+    fn no_affected(&self, scope: VulnerabilityScope, filtered: bool) -> String {
+        if self.summary.unknown_vulnerability_count > 0
+            || self.summary.assessment_status != "non_affecting"
+        {
+            return "No confirmed vulnerabilities affect this version.".into();
+        }
+        let empty = self.advisories.is_empty();
+        match scope {
+            VulnerabilityScope::NonAffecting if empty => "No active vulnerabilities affect this version; no non-affecting advisories match the current filter.".into(),
+            VulnerabilityScope::NonAffecting => "No active vulnerabilities affect this version; non-affecting advisories are listed below.".into(),
+            VulnerabilityScope::All if empty => "No active vulnerabilities affect this version; no package advisories match the current filter.".into(),
+            VulnerabilityScope::All => "No active vulnerabilities affect this version; package advisories are listed below.".into(),
+            _ if filtered || scope == VulnerabilityScope::Unknown => "No vulnerabilities matching the filter affect this version.".into(),
+            _ if self.summary.non_affecting_vulnerability_count > 0 => {
+                let n = self.summary.non_affecting_vulnerability_count;
+                format!("No active vulnerabilities affect this version ({n} {} {} not apply).", plural(n, "advisory", "advisories"), plural(n, "does", "do"))
+            }
+            _ => "No active vulnerabilities affect this version.".into(),
+        }
+    }
+
+    fn assessment_hint(
+        &self,
+        lines: &mut Vec<String>,
+        scope: VulnerabilityScope,
+        options: VulnerabilityTextOptions,
+    ) {
+        let summary = &self.summary;
+        let unknown = summary.unknown_vulnerability_count;
+        let uncertainty = match summary.assessment_status.as_str() {
+            "affected" if summary.affected_vulnerability_count > 0 => None,
+            "non_affecting" if summary.affected_vulnerability_count == 0 => None,
+            "unsupported" => Some(
+                "vulnerability data unavailable for this package assessment; no findings is not evidence of safety",
+            ),
+            "unknown" if unknown > 0 => None,
+            "unknown" => Some("assessment incomplete"),
+            "not_assessed" => Some("no concrete version assessed"),
+            status => Some(status),
+        };
+        if unknown == 0 && uncertainty.is_none() {
+            return;
+        }
+        let mut counts = format!(
+            "{} non-affecting | {unknown} unknown",
+            summary.non_affecting_vulnerability_count
+        );
+        if self.bundled.is_empty() {
+            counts.push_str(&format!(" | {} all", summary.all_vulnerability_count));
+        }
+        let unknown_hint = if unknown == 0 {
+            None
+        } else if scope == VulnerabilityScope::Unknown {
+            Some("unknown = not evaluable; reasons below")
+        } else if options.syntax == VulnerabilitySyntax::Mcp {
+            Some("unknown = not evaluable, list with advisory_scope=\"unknown\"")
+        } else {
+            Some("unknown = not evaluable, list with --scope unknown")
+        };
+        let prose = [Some(counts.as_str()), unknown_hint, uncertainty]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("; ");
+        lines.push(wrap_prose(&prose, options.width));
+    }
+
+    fn bundled_text(&self, options: VulnerabilityTextOptions) -> String {
+        let mut lines = vec!["Potentially applicable advisories for bundled components".into()];
+        for group in &self.bundled {
+            let platform = if group.platform == "linux-x64" {
+                "Linux x64".into()
+            } else {
+                sanitize(&group.platform)
+            };
+            let members = group.member_paths.len() as u64;
+            let count = group.advisory_count;
+            lines.push(format!(
+                "  unrated {} {} ({platform})",
+                prose(&group.component),
+                sanitize(&group.component_version)
+            ));
+            lines.push(format!(
+                "    {members} matching {}, {count} potentially applicable {}",
+                plural(members, "executable", "executables"),
+                plural(count, "advisory", "advisories")
+            ));
+            if options.verbose {
+                if !group.artifact_path.is_empty() {
+                    lines.push(format!("    Archive: {}", sanitize(&group.artifact_path)));
+                }
+                for id in &group.advisory_ids {
+                    let summary = self
+                        .bundled_advisories
+                        .get(id)
+                        .and_then(advisory_summary)
+                        .map_or_else(String::new, |value| format!(" {}", prose(value)));
+                    lines.push(format!("    {}{summary}", sanitize(id)));
+                }
+            }
+        }
+        if !options.verbose {
+            lines.push(match options.syntax {
+                VulnerabilitySyntax::Cli => "Use --verbose for bundled advisory evidence.".into(),
+                VulnerabilitySyntax::Mcp => {
+                    "Use verbose=true for bundled advisory evidence.".into()
+                }
+            });
+        }
+        lines
+            .iter()
+            .map(|line| wrap_indented(line, options.width))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+fn breakdown(
+    lines: &mut Vec<String>,
+    rows: &[VulnerabilityAdvisory],
+    options: VulnerabilityTextOptions,
+) {
+    let labels = ["MALWARE", "crit", "high", "medium", "low", "unrated"];
+    let mut uncolored = String::new();
+    let mut styled = String::new();
+    for (count, label) in severity_counts(rows)
+        .into_iter()
+        .zip(labels)
+        .filter(|(count, _)| *count > 0)
+    {
+        let segment = format!("{count} {label}");
+        if !uncolored.is_empty() && uncolored.width() + segment.width() + 5 > options.width {
+            lines.push(format!("  {}", std::mem::take(&mut styled)));
+            uncolored.clear();
+        }
+        if !uncolored.is_empty() {
+            uncolored.push_str(" | ");
+            styled.push_str(" | ");
+        }
+        uncolored.push_str(&segment);
+        styled.push_str(&paint(&segment, 31, options.color && label == "MALWARE"));
+    }
+    if !styled.is_empty() {
+        lines.push(format!("  {styled}"));
+    }
+}
+
+fn advisory_list(rows: &[VulnerabilityAdvisory], options: VulnerabilityTextOptions) -> String {
+    let count = if options.verbose || options.syntax == VulnerabilitySyntax::Cli {
+        rows.len()
+    } else {
+        rows.len().min(5)
+    };
+    let labels: Vec<_> = rows[..count].iter().map(severity_label).collect();
+    let label_width = labels.iter().map(String::len).max().unwrap_or_default();
+    let mut blocks: Vec<_> = rows[..count]
+        .iter()
+        .zip(labels)
+        .map(|(row, label)| advisory_text(row, &label, label_width, options))
+        .collect();
+    let hidden = rows.len() - count;
+    if hidden > 0 {
+        let hint = format!("... (+{hidden} more; use verbose=true or format=json)");
+        blocks.push(
+            wrap_prose(&hint, options.width)
+                .lines()
+                .map(|line| paint(line, 2, options.color))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
+    blocks.join("\n\n")
+}
+
+fn advisory_text(
+    row: &VulnerabilityAdvisory,
+    label: &str,
+    label_width: usize,
+    options: VulnerabilityTextOptions,
+) -> String {
+    let (published, modified, withdrawn) = advisory_dates(row);
+    let color = match (
+        withdrawn.is_some(),
+        row.is_malicious,
+        severity_band(row.severity_score),
+    ) {
+        (true, _, _) => 2,
+        (_, Some(true), _) | (_, _, Some("critical")) => 31,
+        (_, _, Some("high" | "medium")) => 33,
+        _ => 2,
+    };
+    let assessment = match row.assessment_status.as_str() {
+        "affected" => "affects this version",
+        "non_affecting" => "non-affecting",
+        "unknown" => "unknown",
+        status => status,
+    };
+    let mut header = vec![
+        paint(&format!("{label:<label_width$}"), color, options.color),
+        sanitize(&row.osv_id),
+        format!("[{}]", sanitize(assessment)),
+    ];
+    header.extend(published.iter().cloned());
+    if let Some(summary) = advisory_summary(row) {
+        header.push(prose(summary));
+    }
+    let mut lines = vec![format!("  {}", header.join("  "))];
+    let detail_width = if options.verbose { 12 } else { 8 };
+    let mut detail = |name, value: String| lines.push(format!("    {name:<detail_width$} {value}"));
+    let affecting = assessment == "affects this version";
+    if !row.assessment_reasons.is_empty() && !affecting {
+        detail(
+            "reason",
+            row.assessment_reasons
+                .iter()
+                .map(|reason| assessment_reason(reason))
+                .collect::<Vec<_>>()
+                .join("; "),
+        );
+    }
+    let ranges = row.affected_version_display.as_ref();
+    if let Some(ranges) = ranges
+        && !ranges.ranges.is_empty()
+    {
+        let hidden = if ranges.truncated {
+            ranges
+                .total_count
+                .saturating_sub(ranges.ranges.len() as u64)
+        } else {
+            0
+        };
+        detail("affected", range_list(&ranges.ranges, hidden, options));
+    }
+    let matched = &row.matched_affected_version_ranges;
+    if affecting
+        && !matched.is_empty()
+        && ranges.is_none_or(|ranges| {
+            ranges.truncated
+                || ranges.ranges.len() != matched.len()
+                || !matched.iter().all(|range| ranges.ranges.contains(range))
+        })
+    {
+        detail("matched", range_list(matched, 0, options));
+    }
+    if !row.fixed_in_versions.is_empty() {
+        detail("fixed in", list(&row.fixed_in_versions));
+    }
+    if options.verbose {
+        if !row.aliases.is_empty() {
+            detail("aliases", list(&row.aliases));
+        }
+        if let Some(score) = row.severity_score.filter(|score| *score > 0.0) {
+            detail("severity", format!("{score} (CVSS)"));
+        }
+        for (label, value) in [
+            ("published", published),
+            ("modified", modified),
+            ("withdrawn", withdrawn),
+        ] {
+            if let Some(value) = value {
+                detail(label, value);
+            }
+        }
+        if row.is_malicious == Some(true) {
+            detail("malicious", "yes".into());
+        }
+    }
+    lines.join("\n")
+}
+
+fn range_list(ranges: &[String], backend_hidden: u64, options: VulnerabilityTextOptions) -> String {
+    let limit = if options.verbose {
+        ranges.len()
+    } else if options.width >= 160 {
+        8
+    } else if options.width >= 120 {
+        6
+    } else {
+        4
+    };
+    let shown = ranges.len().min(limit);
+    let safe = ranges[..shown]
+        .iter()
+        .map(|range| {
+            if range.starts_with("osv-invalid:") {
+                "(unevaluable source range)".into()
+            } else {
+                sanitize(range)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let hidden = ranges.len() - shown;
+    let action = if options.syntax == VulnerabilitySyntax::Mcp {
+        "use verbose=true"
+    } else {
+        "use -v"
+    };
+    let hint = match (hidden, backend_hidden) {
+        (0, 0) => return safe,
+        (0, _) => format!("... (+{backend_hidden} ranges omitted by service)"),
+        (_, 0) => format!("... (+{hidden} more; {action})"),
+        _ => format!("... (+{hidden} more with {action}; +{backend_hidden} omitted by service)"),
+    };
+    format!("{safe}, {}", paint(&hint, 2, options.color))
+}
+
+fn severity_label(row: &VulnerabilityAdvisory) -> String {
+    let band = severity_band(row.severity_score);
+    if row.is_malicious == Some(true) {
+        band.map_or_else(|| "MALWARE".into(), |band| format!("MALWARE | {band}"))
+    } else {
+        band.unwrap_or("unrated").into()
+    }
+}
+
+fn assessment_reason(reason: &str) -> String {
+    match reason.to_ascii_uppercase().as_str() {
+        "SOURCE_NOT_ASSESSED" => {
+            "Some advisory assessments are not available for this release".into()
+        }
+        "SOURCE_PREPARING" => "Some advisory assessments are still running".into(),
+        "SOURCE_INCOMPLETE" => "Some advisory results could not be determined".into(),
+        "SOURCE_UNAVAILABLE" => "Some advisory data is unavailable".into(),
+        "RELATED_APPLICABILITY_UNPROVED" => {
+            "Related findings are not established as affecting this package".into()
+        }
+        "UNSUPPORTED_NATIVE_CORPUS" => {
+            "Advisory corpus coverage is incomplete for this registry".into()
+        }
+        "LOOKUP_FAILED" => "Advisory lookup failed".into(),
+        "INVALID_VERSION" => "Version could not be evaluated".into(),
+        "INVALID_RANGE" => "Advisory range could not be evaluated".into(),
+        "MISSING_RANGES" => "Advisory has no affected ranges".into(),
+        _ => prose(reason),
+    }
+}
+
+fn wrap_indented(value: &str, width: usize) -> String {
+    let prefix = &value[..value.len() - value.trim_start().len()];
+    wrap_words(value, width, prefix, prefix)
+}
+
+fn wrap_prose(value: &str, width: usize) -> String {
+    wrap_words(value, width, "", "  ")
+}
+
+fn wrap_words(value: &str, width: usize, first: &str, continuation: &str) -> String {
+    let safe = sanitize(value);
+    let mut line = first.to_owned();
+    let mut output = Vec::new();
+    let mut words = safe.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        let joined;
+        let word = if word == "--scope" && words.peek() == Some(&"unknown") {
+            joined = format!("{word} {}", words.next().unwrap());
+            joined.as_str()
+        } else {
+            word
+        };
+        if !line.trim().is_empty() {
+            if line.width() + 1 + word.width() > width {
+                output.push(std::mem::replace(&mut line, continuation.into()));
+            } else {
+                line.push(' ');
+            }
+        }
+        line.push_str(word);
+    }
+    output.push(line);
+    output.join("\n")
+}
+
+fn list(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|value| sanitize(value))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn prose(value: &str) -> String {
+    sanitize(&value.split_whitespace().collect::<Vec<_>>().join(" "))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn plural<'a>(count: u64, one: &'a str, many: &'a str) -> &'a str {
+    if count == 1 { one } else { many }
+}
+
+fn paint(value: &str, code: u8, color: bool) -> String {
+    if color {
+        format!("\x1b[{code}m{value}\x1b[0m")
+    } else {
+        value.into()
+    }
+}

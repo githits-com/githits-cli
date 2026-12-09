@@ -31,20 +31,11 @@ impl VulnerabilityOutcome {
             summary["regularAffectedVulnerabilityCount"] =
                 json!(counts.regular_affected_vulnerability_count);
         }
-        let mut severity_counts = [0; 6];
-        for row in &self.advisories {
-            let bucket = if row.is_malicious == Some(true) {
-                0
-            } else {
-                5 - severity_rank(row.severity_score)
-            };
-            severity_counts[bucket] += 1;
-        }
         if !self.advisories.is_empty() {
             summary["bySeverity"] = Value::Object(
                 ["malware", "critical", "high", "medium", "low", "unrated"]
                     .into_iter()
-                    .zip(severity_counts)
+                    .zip(severity_counts(&self.advisories))
                     .filter(|(_, count)| *count != 0)
                     .map(|(key, count)| (key.into(), json!(count)))
                     .collect(),
@@ -87,14 +78,7 @@ impl VulnerabilityOutcome {
             }).collect());
         }
         if !self.upgrade_paths.is_empty() {
-            let mut seen = HashSet::new();
-            let mut paths: Vec<_> = self
-                .upgrade_paths
-                .iter()
-                .filter(|path| seen.insert(path.as_str()))
-                .collect();
-            paths.sort_by_cached_key(|path| version_key(path));
-            result["upgradePaths"] = json!(paths);
+            result["upgradePaths"] = json!(upgrade_paths(&self.upgrade_paths));
         }
         result
     }
@@ -149,13 +133,15 @@ fn some_items(items: &[String]) -> Option<&[String]> {
     (!items.is_empty()).then_some(items)
 }
 
-fn advisory_summary(row: &VulnerabilityAdvisory) -> Option<&str> {
+pub(super) fn advisory_summary(row: &VulnerabilityAdvisory) -> Option<&str> {
     row.summary.as_deref().filter(|text| {
         !text.is_empty() && !text.trim().eq_ignore_ascii_case("no summary available")
     })
 }
 
-fn advisory_dates(row: &VulnerabilityAdvisory) -> (Option<String>, Option<String>, Option<String>) {
+pub(super) fn advisory_dates(
+    row: &VulnerabilityAdvisory,
+) -> (Option<String>, Option<String>, Option<String>) {
     let published = date(row.published_at.as_deref());
     let modified =
         date(row.modified_at.as_deref()).filter(|modified| published.as_ref() != Some(modified));
@@ -173,7 +159,20 @@ fn severity_rank(score: Option<f64>) -> usize {
     }
 }
 
-fn severity_band(score: Option<f64>) -> Option<&'static str> {
+pub(super) fn severity_counts(rows: &[VulnerabilityAdvisory]) -> [usize; 6] {
+    let mut counts = [0; 6];
+    for row in rows {
+        let bucket = if row.is_malicious == Some(true) {
+            0
+        } else {
+            5 - severity_rank(row.severity_score)
+        };
+        counts[bucket] += 1;
+    }
+    counts
+}
+
+pub(super) fn severity_band(score: Option<f64>) -> Option<&'static str> {
     [
         None,
         Some("low"),
@@ -212,4 +211,15 @@ fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {
         segments.pop();
     }
     (segments, pre.is_none(), pre.map(str::to_owned))
+}
+
+pub(super) fn upgrade_paths(paths: &[String]) -> Vec<&str> {
+    let mut seen = HashSet::new();
+    let mut unique: Vec<_> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| seen.insert(*path))
+        .collect();
+    unique.sort_by_cached_key(|path| version_key(path));
+    unique
 }
