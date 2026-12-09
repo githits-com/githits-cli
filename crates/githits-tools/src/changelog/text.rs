@@ -245,13 +245,14 @@ fn render_statements<'a>(
         if source_index != Some(item.source_index) {
             source_index = Some(item.source_index);
             heading = None;
-            let source = source_label(item.source.as_deref());
-            let reference = if item.source.as_deref() == Some("generated") {
+            let source = item.source.as_deref().map(str::to_ascii_lowercase);
+            let source_name = source_label(source.as_deref());
+            let reference = if source.as_deref() == Some("generated") {
                 "(generated from commits)".into()
             } else if let Some(url) = item.url.as_deref().filter(|url| !url.is_empty()) {
-                format!("{source}: {url}")
+                format!("{source_name}: {url}")
             } else {
-                format!("{source} (source URL unavailable)")
+                format!("{source_name} (source URL unavailable)")
             };
             prose(lines, &reference, "  ", options.width);
         }
@@ -321,7 +322,8 @@ fn annotation(label: &ChangelogClassification) -> (Option<String>, &'static str,
     let ChangelogClassification::Assessed(label) = label else {
         return (Some("[unclassified]".into()), "2", false);
     };
-    let kind = match label.kind.as_deref() {
+    let kind = label.kind.as_deref().map(str::to_ascii_lowercase);
+    let kind = match kind.as_deref() {
         Some("removes_or_renames_api") => Some("removal"),
         Some("changes_behavior_or_default") => Some("behavior"),
         Some("raises_runtime_or_platform_requirement") => Some("runtime/platform"),

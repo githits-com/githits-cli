@@ -130,10 +130,10 @@ fn timeline(items: Vec<Value>, total: u32, remaining: u32, next: Option<u32>) ->
 async fn renders_statement_context_and_host_specific_recovery() {
     let mut classified = statement(0);
     classified["heading"] = json!("Breaking changes");
-    classified["source"] = json!("changelog_file");
+    classified["source"] = json!("CHANGELOG_FILE");
     classified["url"] = json!(NOTES);
     classified["classification"]["tier"] = json!("must_act");
-    classified["classification"]["kind"] = json!("changes_behavior_or_default");
+    classified["classification"]["kind"] = json!("CHANGES_BEHAVIOR_OR_DEFAULT");
     classified["classification"]["ambiguous"] = json!(true);
     classified["text"] = json!(
         "- Change the default.\n  - Keep the existing override.\n\n    ```text\n    cfg = old\n    ```"
@@ -170,6 +170,7 @@ async fn renders_statement_context_and_host_specific_recovery() {
             width: 120,
             color: false,
         });
+        assert!(text.contains(&format!("  Changelog: {NOTES}\n")));
         assert!(text.contains("Context for next statement - Configuration\n"));
         assert!(text.contains("    * [!behavior] (uncertain) Change the default.\n"));
         assert!(text.contains(" - Keep the existing override.\n"));
