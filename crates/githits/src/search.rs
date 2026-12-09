@@ -101,8 +101,9 @@ impl SearchArgs {
             public_only: self.public.then_some(true),
             allow_partial_results: (self.allow_partial || self.no_allow_partial)
                 .then_some(!self.no_allow_partial),
-            limit: number(self.limit),
-            offset: number(self.offset),
+            limit: parse_cli_number(self.limit.as_deref(), "--limit", 1, 100)?.map(i64::from),
+            offset: parse_cli_number(self.offset.as_deref(), "--offset", 0, i32::MAX as u32)?
+                .map(i64::from),
             wait_timeout_ms: wait_value(self.wait.as_deref())?,
             kind: self.kind,
             category: self.category,
@@ -147,18 +148,6 @@ fn parse_search_source(value: &str) -> Result<String, String> {
 
 fn wait_value(raw: Option<&str>) -> Result<Option<i64>, Failure> {
     Ok(parse_cli_number(raw, "--wait", 0, MAX_SEARCH_WAIT_TIMEOUT_MS)?.map(i64::from))
-}
-
-fn number(raw: Option<String>) -> Option<i64> {
-    raw.map(|raw| {
-        let value = raw.trim();
-        if value.bytes().all(|byte| byte.is_ascii_digit())
-            && let Ok(parsed) = value.parse::<i64>()
-        {
-            return parsed;
-        }
-        i64::MIN
-    })
 }
 
 fn output_format(json: bool) -> Format {
@@ -271,6 +260,46 @@ mod tests {
                 panic!("expected search command");
             };
             assert_eq!(args.input().unwrap().allow_partial_results, expected);
+        }
+    }
+
+    #[test]
+    fn search_cli_reports_numeric_errors_in_option_order() {
+        for (limit, offset, expected) in [
+            (
+                "0",
+                "-1",
+                "--limit expects an integer between 1 and 100. Got '0'.",
+            ),
+            (
+                "1",
+                "-1",
+                "--offset expects an integer between 0 and 2147483647. Got '-1'.",
+            ),
+            (
+                "1",
+                "0",
+                "--wait expects an integer between 0 and 210000. Got '210001'.",
+            ),
+        ] {
+            let cli = crate::Cli::try_parse_from([
+                "githits",
+                "search",
+                "router",
+                "--in",
+                "npm:express",
+                "--limit",
+                limit,
+                "--offset",
+                offset,
+                "--wait",
+                "210001",
+            ])
+            .unwrap();
+            let crate::Command::Search(args) = cli.command else {
+                panic!("expected search command");
+            };
+            assert_eq!(args.input().unwrap_err().message, expected);
         }
     }
 }
