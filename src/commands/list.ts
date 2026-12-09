@@ -1,11 +1,13 @@
 import type { ListParams, ListService } from "@githits/core-internal";
 import {
   buildListParams,
+  DEFAULT_WAIT_TIMEOUT_MS,
   formatListText,
   formatMappedErrorText,
   InvalidListRequestError,
   type ListRequestField,
   MAX_DISCOVERY_WAIT_TIMEOUT_MS,
+  MAX_GREP_LIST_WAIT_TIMEOUT_MS,
   projectListResult,
   requireAuth,
   sanitizeTerminalText,
@@ -229,7 +231,7 @@ export function registerListCommand(
     .option("--after <cursor>", "Continue from a prior opaque cursor")
     .option(
       "--wait <ms>",
-      "Wait for source indexing (0-300000 ms, default 30000)",
+      `Wait for source indexing (0-${MAX_GREP_LIST_WAIT_TIMEOUT_MS} ms, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
     )
     .option("-s, --silent", "Emit only paths in text mode")
     .option("--json", "Emit the lossless JSON result")

@@ -245,7 +245,7 @@ describe("createListTool", () => {
       schema.safeParse({
         target: "npm:x",
         limit: 500,
-        wait_timeout_ms: 300_000,
+        wait_timeout_ms: 210_000,
       }).success,
     ).toBe(true);
     expect(schema.safeParse({ target: "npm:x", limit: 0 }).success).toBe(false);
@@ -255,9 +255,9 @@ describe("createListTool", () => {
     expect(
       schema.safeParse({ target: "npm:x", wait_timeout_ms: -1 }).success,
     ).toBe(false);
-    expect(
-      schema.safeParse({ target: "npm:x", wait_timeout_ms: 300_001 }).success,
-    ).toBe(false);
+    expect(() =>
+      schema.parse({ target: "npm:x", wait_timeout_ms: 210_001 }),
+    ).toThrow(/wait_timeout_ms[\s\S]*210000/);
   });
 
   it("normalizes empty arrays and cursor while preserving explicit recursive false", async () => {

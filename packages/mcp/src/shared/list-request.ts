@@ -1,5 +1,8 @@
 import type { ListFileIntent, ListParams } from "@githits/core-internal";
-import { DEFAULT_WAIT_TIMEOUT_MS } from "./code-navigation-defaults.js";
+import {
+  DEFAULT_WAIT_TIMEOUT_MS,
+  MAX_GREP_LIST_WAIT_TIMEOUT_MS,
+} from "./code-navigation-defaults.js";
 import { InvalidArgumentError } from "./package-spec.js";
 
 const MAX_PATHS = 1000;
@@ -8,7 +11,6 @@ const MAX_SOURCE_FILTER_VALUES = 64;
 const MIN_LIMIT = 1;
 const MAX_LIMIT = 500;
 const MIN_WAIT_TIMEOUT_MS = 0;
-const MAX_WAIT_TIMEOUT_MS = 300_000;
 
 const LIST_FILE_INTENTS = [
   "PRODUCTION",
@@ -88,7 +90,7 @@ export function buildListParams(input: ListRequestInput): ListParams {
     input.waitTimeoutMs,
     "waitTimeoutMs",
     MIN_WAIT_TIMEOUT_MS,
-    MAX_WAIT_TIMEOUT_MS,
+    MAX_GREP_LIST_WAIT_TIMEOUT_MS,
   );
   const after = normalizeAfter(input.after);
 

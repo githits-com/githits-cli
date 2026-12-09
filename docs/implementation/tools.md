@@ -808,9 +808,10 @@ legacy code navigation apply it at the CLI/MCP and concrete service boundaries.
 Explicit zero remains zero; unified grep continuation never waits. Every CLI
 `--wait` value and MCP `wait_timeout_ms` value uses milliseconds. Indexing HTTP
 budgets share `max(120000, waitTimeoutMs + 30000)`; these are per-request client
-budgets, separate from backend readiness and production proxy limits. List/grep
-still accept up to 300000 ms as client inputs, which is unverified through the
-standard production edge; generated recommendations retain their 120000 ms cap.
+budgets, separate from backend readiness and production proxy limits. Unified
+list and grep accept up to 210000 ms, matching the public API limit. The full
+wait duration remains unverified through the production edge. Generated
+recommendations retain their 120000 ms cap.
 GraphQL and REST example body reads run within the original HTTP deadline,
 so expiry maps to `TIMEOUT` rather than malformed JSON or `UNKNOWN`. Research,
 example generation, auth, settings, and local probes keep their independent

@@ -2,12 +2,14 @@ import type { GrepService } from "@githits/core-internal";
 import {
   buildGrepContextClampingNotice,
   buildGrepParams,
+  DEFAULT_WAIT_TIMEOUT_MS,
   formatGrepText,
   formatMappedErrorText,
   type GrepRequestTargetInput,
   InvalidGrepRequestError,
   InvalidPackageSpecError,
   isGrepSiteTarget,
+  MAX_GREP_LIST_WAIT_TIMEOUT_MS,
   mapGrepError,
   normalizeGrepContextValue,
   projectGrepResult,
@@ -226,7 +228,7 @@ export function registerGrepCommand(
     )
     .option(
       "--wait <ms>",
-      "Wait for target preparation (0-300000 ms, default 30000)",
+      `Wait for target preparation (0-${MAX_GREP_LIST_WAIT_TIMEOUT_MS} ms, default ${DEFAULT_WAIT_TIMEOUT_MS})`,
     )
     .option("--json", "Emit the detailed JSON page")
     .action(

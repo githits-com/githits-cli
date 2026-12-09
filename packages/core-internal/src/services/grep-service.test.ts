@@ -282,10 +282,10 @@ describe("unified grep service", () => {
     try {
       await service(async () => response({ data: { grep: result() } })).grep({
         ...params,
-        waitTimeoutMs: 300_000,
+        waitTimeoutMs: 210_000,
       });
       expect(timeout).toHaveBeenCalledTimes(1);
-      expect(timeout.mock.calls[0]?.[1]).toBeGreaterThan(300_000);
+      expect(timeout.mock.calls[0]?.[1]).toBeGreaterThan(210_000);
     } finally {
       timeout.mockRestore();
     }

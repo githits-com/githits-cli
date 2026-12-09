@@ -543,7 +543,7 @@ describe("MCP grep schema", () => {
     expect(inputSchema.properties?.wait_timeout_ms).toMatchObject({
       type: "integer",
       minimum: 0,
-      maximum: 300_000,
+      maximum: 210_000,
     });
     expect(inputSchema.properties?.format).toMatchObject({
       type: "string",
