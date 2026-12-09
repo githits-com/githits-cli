@@ -262,3 +262,19 @@ async fn empty_search_keeps_the_requested_and_resolved_identities_in_one_group()
         assert_eq!(text.matches("\n- npm:example").count(), 1, "{text}");
     }
 }
+
+#[tokio::test]
+async fn unversioned_scoped_package_keeps_its_registry_and_scope_in_the_resolved_target() {
+    let mut source = row("code", "npm:@example/router latest", "current", 0);
+    source["fresh_target_label"] = json!("npm:@example/router");
+    let outcome = start(json!({
+        "completed":true,"selected_fields":["results","sources"],"query_warnings":[],
+        "result":{"query":"router","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},
+        "partial_results":false,"source_status":[source]}
+    }), "npm:@example/router", "code").await;
+    assert!(
+        outcome
+            .text(SearchTextOptions::default())
+            .contains("- npm:@example/router latest -> npm:@example/router\n  searched: code")
+    );
+}

@@ -932,6 +932,7 @@ fn with_stale_label(label: &str) -> String {
 fn related_target<'a>(base: &str, value: &'a str) -> &'a str {
     let base = base.strip_suffix(" latest").unwrap_or(base);
     if let Some((name, reference)) = value.rsplit_once('@')
+        && !name.ends_with(':')
         && (base == name
             || base
                 .strip_prefix(name)
