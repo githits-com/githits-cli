@@ -1,4 +1,4 @@
-use crate::{Failure, PackageOutput, Surface, execute};
+use crate::{Failure, PackageOutput, Surface, attribution, execute};
 use githits_tools::{
     CodeDiffMcpInput, CodeDiffSide, ExampleInput, Format, GrepInput, GrepSyntax, GrepTextOptions,
     ListInput, ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions,
@@ -250,7 +250,30 @@ where
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let agent = context
+            .client_info()
+            .and_then(|client| attribution::agent_identity(&client.name, &client.version));
+        let run = attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request));
+        // rmcp drops the response to a cancelled request. Dropping this
+        // future also releases work waiting on the upstream HTTP body.
+        context
+            .ct
+            .run_until_cancelled(run)
+            .await
+            .unwrap_or_else(|| Err(ErrorData::internal_error("Request cancelled", None)))
+    }
+}
+
+impl<F, Output> McpServer<F>
+where
+    F: Fn(PkgInfoInput) -> Output + Send + Sync + 'static,
+    Output: Future<Output = Result<PackageOutput, Failure>> + Send + 'static,
+{
+    async fn dispatch_tool(
+        &self,
+        request: CallToolRequestParams,
     ) -> Result<CallToolResponse, ErrorData> {
         if request.name == "quick_start" {
             return Ok(
@@ -878,7 +901,8 @@ fn invalid_tool_input(name: &str, message: &str) -> CallToolResult {
     ))])
 }
 
-pub async fn serve_stdio() -> Result<(), ()> {
+pub async fn serve_stdio() -> Result<(), Failure> {
+    attribution::validate_session_override()?;
     let server = McpServer(|input: PkgInfoInput| async move {
         let options = TextOptions {
             unresolved_advisory_action: Some(|target| {
@@ -891,13 +915,20 @@ pub async fn serve_stdio() -> Result<(), ()> {
         };
         execute(&input, options, Surface::Mcp).await
     });
+    let failure = || {
+        Failure::new(
+            "INTERNAL_ERROR",
+            "The MCP server could not complete its stdio session.",
+            false,
+        )
+    };
     server
         .serve(rmcp::transport::stdio())
         .await
-        .map_err(|_| ())?
+        .map_err(|_| failure())?
         .waiting()
         .await
-        .map_err(|_| ())?;
+        .map_err(|_| failure())?;
     Ok(())
 }
 

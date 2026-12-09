@@ -60,6 +60,15 @@ pub struct RequestDiagnostics<'a> {
     pub bytes: usize,
 }
 
+/// Local client identity supplied by the host for public API requests.
+/// The host normalizes these values before passing them to the API client.
+pub struct ClientAttribution<'a> {
+    pub client_name: &'a str,
+    pub client_version: &'a str,
+    pub session_id: &'a str,
+    pub agent: Option<&'a str>,
+}
+
 #[derive(Debug, Error)]
 pub enum ApiError {
     #[error("Invalid public API configuration.")]
@@ -185,6 +194,7 @@ pub struct ApiClient {
     base_url: Url,
     credentials: Box<CredentialProvider>,
     diagnostics: Box<DiagnosticsSink>,
+    client_headers: header::HeaderMap,
 }
 
 impl ApiClient {
@@ -223,7 +233,40 @@ impl ApiClient {
             base_url,
             credentials: Box::new(credentials),
             diagnostics: Box::new(diagnostics),
+            client_headers: header::HeaderMap::new(),
         })
+    }
+
+    /// Attach host-supplied identity without exposing it through diagnostics.
+    /// Returns [`ApiError::InvalidConfiguration`] if a value cannot be sent as an HTTP header.
+    pub fn with_attribution(
+        mut self,
+        attribution: ClientAttribution<'_>,
+    ) -> Result<Self, ApiError> {
+        let mut headers = header::HeaderMap::new();
+        for (name, value, sensitive) in [
+            (
+                "x-githits-client-name",
+                Some(attribution.client_name),
+                false,
+            ),
+            (
+                "x-githits-client-version",
+                Some(attribution.client_version),
+                false,
+            ),
+            ("x-githits-session-id", Some(attribution.session_id), true),
+            ("x-githits-agent", attribution.agent, true),
+        ] {
+            if let Some(value) = value {
+                let mut value = header::HeaderValue::from_bytes(value.as_bytes())
+                    .map_err(|_| ApiError::InvalidConfiguration)?;
+                value.set_sensitive(sensitive);
+                headers.insert(name, value);
+            }
+        }
+        self.client_headers = headers;
+        Ok(self)
     }
 
     async fn get_package(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
@@ -290,7 +333,11 @@ impl ApiClient {
     ) -> Result<ApiResponse, ApiError> {
         let token = (self.credentials)()?;
         let start = Instant::now();
-        let response = request.header(header::AUTHORIZATION, token.0).send().await;
+        let response = request
+            .headers(self.client_headers.clone())
+            .header(header::AUTHORIZATION, token.0)
+            .send()
+            .await;
         let mut status = None;
         let mut retry_after_seconds = None;
         let mut bytes = Vec::new();
@@ -412,6 +459,54 @@ impl PackageApi for ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn request_deadline_stays_active_after_receiving_headers() {
+        use std::sync::{Arc, Mutex};
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+            time::timeout,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\n\r\npartial")
+                .await
+                .unwrap();
+            assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+        });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let recorded = events.clone();
+        let client = ApiClient::new(
+            url.clone(),
+            || BearerToken::new("local-deadline-fixture"),
+            move |event| recorded.lock().unwrap().push((event.status, event.bytes)),
+        )
+        .unwrap();
+        let request = client.http.get(url).timeout(Duration::from_secs(1));
+        assert!(matches!(
+            client.send(request, "GET", "/").await,
+            Err(ApiError::Timeout)
+        ));
+        assert_eq!(*events.lock().unwrap(), [(Some(200), 7)]);
+        timeout(Duration::from_secs(5), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
 
     #[test]
     fn grep_transport_can_receive_the_server_deadline_response() {

@@ -40,10 +40,10 @@ pub use format::{
     TextOptions, format_json, format_pkg_info_batch, format_pkg_info_json, format_text,
 };
 pub use githits_api::{
-    ApiClient, ApiError, BearerToken, DataGroup, GrepApi, GrepError, GrepHit, GrepPathSelector,
-    GrepPatternType, GrepRequest, GrepResponse, GrepSelectorKind, MAX_GREP_WAIT_TIMEOUT_MS,
-    MAX_READ_WAIT_TIMEOUT_MS, PackageApi, PackageInfo, PackageRequest, ReadApi, ReadError,
-    ReadRequest, ReadResponse, RequestDiagnostics, Url,
+    ApiClient, ApiError, BearerToken, ClientAttribution, DataGroup, GrepApi, GrepError, GrepHit,
+    GrepPathSelector, GrepPatternType, GrepRequest, GrepResponse, GrepSelectorKind,
+    MAX_GREP_WAIT_TIMEOUT_MS, MAX_READ_WAIT_TIMEOUT_MS, PackageApi, PackageInfo, PackageRequest,
+    ReadApi, ReadError, ReadRequest, ReadResponse, RequestDiagnostics, Url,
 };
 pub use githits_api::{ChangelogApi, ChangelogGroup, ChangelogRequest, ChangelogTimeline};
 pub use githits_api::{
