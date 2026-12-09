@@ -160,7 +160,7 @@ CI:
 | The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read`, `list` and `search`. Other tools remain unverified. | Field contract table per tool | Each tool port |
 | Porting rate and total effort | The spike measured the rate for package info and grep. The later tool mix still determines total effort. | [Spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116) and each tool port | Each tool port |
 | An external host can embed `githits-tools` without depending on the binary | Verified by the spike part 1 embedding test. | `crates/githits-tools/tests/embedding.rs` | Spike part 1 |
-| The pinned Rust MCP SDK can match TypeScript's oldest legacy negotiation | Both lifecycle paths respond, with a different negotiation result for `2024-10-07`. The SDK exposes a supported-revisions override. | Verify explicit revision advertisement, negotiation and calls against the same legacy and modern wire probes | Host features (phase 5) |
+| The pinned Rust MCP SDK can match TypeScript's oldest legacy negotiation | Verified. The supported-revisions override echoes `2024-10-07`. | [TypeScript and Rust legacy and modern wire comparison](https://github.com/githits-com/githits-cli/pull/641#issuecomment-7568965868) | Host features (phase 5) |
 | The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
 
 ## Cross-cutting considerations
@@ -383,16 +383,19 @@ serves the canonical skill from the embedded contract. See the
 [native host and shared contract](../implementation/rust-workspace.md#native-host-adapters).
 
 The request attribution and cancellation increment uses `rmcp` request
-context in the binary and the typed public API transport in `githits-api`.
-
-The request attribution and cancellation increment uses `rmcp` request
 context for client identity and cancellation and `reqwest` for the deadline
-through body consumption. The binary resolves local session headers. See the
-[native request contract](../implementation/rust-workspace.md#embedding).
+through body consumption. The binary resolves local session headers. The
+[native request contract](../implementation/rust-workspace.md#embedding)
+and [wire verification](https://github.com/githits-com/githits-cli/pull/643#issuecomment-7569286940)
+cover attribution, cancellation and the delayed-body deadline.
 
-Exercise the request deadline and MCP cancellation with a delayed
-local response body and verify caller attribution with isolated environment
-fixtures. Measure the required host changes separately from tool-port work.
+- Run the native Windows parent-PID fallback when Phase 6 builds Windows
+  binaries, or earlier if Rust CI adds a Windows job. The helper has
+  cross-compiled for Windows.
+- Port installed-skill auto-upgrade with init and setup. The general native
+  registration smoke still stops at its installed-skill upgrade assertion.
+- Run the agent eval launcher against the native binary during Distribution
+  or Cutover (Phases 6 and 7). The local launcher currently starts TypeScript.
 
 ## Phase-boundary reorientation
 
