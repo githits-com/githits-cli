@@ -166,6 +166,14 @@ impl ToolError {
     }
 
     pub(crate) fn from_api(error: ApiError, target: &Target) -> Self {
+        Self::map_api_error(error, Some(target))
+    }
+
+    pub(crate) fn from_batch_api(error: ApiError) -> Self {
+        Self::map_api_error(error, None)
+    }
+
+    fn map_api_error(error: ApiError, target: Option<&Target>) -> Self {
         let message = error.to_string();
         match error {
             ApiError::MissingCredential | ApiError::InvalidCredential => Self {
@@ -182,17 +190,23 @@ impl ToolError {
             },
             ApiError::Forbidden => Self::new("ACCESS_DENIED", message, false),
             ApiError::TermsAcceptanceRequired(problem) => source_terms(&problem, false),
-            ApiError::PackageNotFound => Self::new(
-                "NOT_FOUND",
-                format!(
-                    "Package \"{}\" was not found in the {} registry. Verify the registry and the exact package name. If the package is published in a different registry, query that registry instead of retrying unchanged input.",
-                    target.name, target.registry
-                ),
-                false,
-            ),
+            ApiError::PackageNotFound => {
+                let message = target.map_or(message, |target| {
+                    format!(
+                        "Package \"{}\" was not found in the {} registry. Verify the registry and the exact package name. If the package is published in a different registry, query that registry instead of retrying unchanged input.",
+                        target.name, target.registry
+                    )
+                });
+                Self::new("NOT_FOUND", message, false)
+            }
             ApiError::VersionNotFound {
-                available_versions, ..
-            } => Self::version_not_found(target, available_versions, None),
+                available_versions,
+                detail,
+                ..
+            } => match target {
+                Some(target) => Self::version_not_found(target, available_versions, None),
+                None => Self::new("VERSION_NOT_FOUND", detail.unwrap_or(message), false),
+            },
             ApiError::NoReleasedVersions => Self::new("NOT_FOUND", message, false),
             ApiError::NoCurrentRelease => Self {
                 details: Some(json!({"graphqlCode":"NO_CURRENT_RELEASE"})),

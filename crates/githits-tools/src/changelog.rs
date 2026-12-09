@@ -59,14 +59,14 @@ pub struct ChangelogQuery {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Changes {
+pub(crate) enum Changes {
     Actionable,
     Important,
     All,
 }
 
 impl Changes {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Actionable => "actionable",
             Self::Important => "important",
@@ -81,6 +81,19 @@ impl Changes {
             Self::Important => &[MustAct, ShouldKnow],
             Self::All => &[],
         }
+    }
+}
+
+pub(crate) fn parse_changes(raw: Option<&str>) -> Result<Option<Changes>, ToolError> {
+    let value = raw.and_then(nonblank).map(str::to_ascii_lowercase);
+    match value.as_deref() {
+        Some("actionable") => Ok(Some(Changes::Actionable)),
+        Some("important") => Ok(Some(Changes::Important)),
+        Some("all") => Ok(Some(Changes::All)),
+        Some(_) => Err(ToolError::argument(
+            "changes must be actionable, important (actionable + should know), or all.",
+        )),
+        None => Ok(None),
     }
 }
 
@@ -121,21 +134,10 @@ impl ChangelogInput {
         } else {
             ChangelogView::Statements
         };
-        let changes_value = self
-            .changes
-            .as_deref()
-            .and_then(nonblank)
-            .map(str::to_ascii_lowercase);
-        let changes = match (view, changes_value.as_deref()) {
-            (ChangelogView::Statements, Some("actionable")) => Some(Changes::Actionable),
-            (ChangelogView::Statements, Some("important")) => Some(Changes::Important),
-            (ChangelogView::Statements, Some("all")) => Some(Changes::All),
-            (ChangelogView::Statements, Some(_)) => {
-                return Err(ToolError::argument(
-                    "changes must be actionable, important (actionable + should know), or all.",
-                ));
-            }
-            _ => None,
+        let changes = if view == ChangelogView::Statements {
+            parse_changes(self.changes.as_deref())?
+        } else {
+            None
         };
 
         // Split an interval before invoking the package parser so each endpoint

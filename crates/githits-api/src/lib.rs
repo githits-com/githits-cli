@@ -9,6 +9,7 @@ mod list;
 mod package;
 mod read;
 mod search;
+mod upgrade_review;
 mod vulnerabilities;
 
 pub use changelog::*;
@@ -20,6 +21,7 @@ pub use package::*;
 pub use read::*;
 pub use reqwest::Url;
 pub use search::*;
+pub use upgrade_review::*;
 pub use vulnerabilities::*;
 
 use reqwest::{RequestBuilder, StatusCode, header};

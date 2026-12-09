@@ -203,6 +203,41 @@ mod tests {
     }
 
     #[test]
+    fn package_upgrade_review_schema_matches_native_input() {
+        let pair = json!({
+            "registry": {"type": "string"},
+            "package_name": {"type": "string"},
+            "current_version": {"type": "string"},
+            "target_version": {"type": "string"}
+        });
+        let mut properties = pair.clone();
+        properties["packages"] = json!({
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": pair,
+                "required": ["registry","package_name","current_version","target_version"]
+            }
+        });
+        for field in [
+            "skip_transitive_security",
+            "include_dependency_issues",
+            "verbose",
+        ] {
+            properties[field] = json!({"type": "boolean"});
+        }
+        for field in ["min_severity", "changes"] {
+            properties[field] = json!({"type": "string"});
+        }
+        properties["format"] =
+            json!({"type": "string", "enum": ["text", "json"], "default": "text"});
+        assert_input_contract(
+            "pkg_upgrade_review",
+            json!({"type": "object", "properties": properties}),
+        );
+    }
+
+    #[test]
     fn package_changelog_schema_matches_native_input() {
         assert_input_contract(
             "pkg_changelog",

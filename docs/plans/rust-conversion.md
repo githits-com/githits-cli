@@ -339,6 +339,14 @@ Pub timelines remain public API gaps. When the public API adds a body hash or
 exact statement mode under C1, use it in place of comparing the two release
 bodies.
 
+Rust upgrade review uses one public aggregate request for single and batch
+reviews. The client and library project available JSON facts and preserve
+per-review unknown evidence. The CLI and stdio MCP add text and host wiring in
+the next increment. Track missing latest version, attributable advisory
+publications, statement evidence, ranking, migration guides, and Pub support
+as public API gaps. The standalone changelog's statement set differs from
+upgrade review's range analysis.
+
 Later tool ordering and research progress stay at outcome level until
 reorientation.
 

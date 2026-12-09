@@ -1,0 +1,226 @@
+mod project;
+
+use crate::changelog::{Changes, parse_changes};
+use crate::pkg_info::{REGISTRIES, normalise_report_version};
+use crate::{ApiError, Format, ToolError};
+use githits_api::{
+    UpgradeReviewApi, UpgradeReviewBatch, UpgradeReviewGroup, UpgradeReviewPackage,
+    UpgradeReviewRequest, VulnerabilitySeverity,
+};
+use serde::Deserialize;
+
+pub const MAX_UPGRADE_REVIEWS: usize = 30;
+
+#[derive(Debug, Deserialize)]
+pub struct UpgradePairInput {
+    pub registry: String,
+    pub package_name: String,
+    pub current_version: String,
+    pub target_version: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct UpgradeReviewInput {
+    pub registry: Option<String>,
+    pub package_name: Option<String>,
+    pub current_version: Option<String>,
+    pub target_version: Option<String>,
+    pub packages: Option<Vec<UpgradePairInput>>,
+    pub skip_transitive_security: Option<bool>,
+    pub include_dependency_issues: Option<bool>,
+    pub min_severity: Option<String>,
+    pub changes: Option<String>,
+    pub verbose: Option<bool>,
+    #[serde(default)]
+    pub format: Format,
+}
+
+struct UpgradePair {
+    registry: &'static str,
+    name: String,
+    current_version: String,
+    target_version: String,
+}
+
+pub struct UpgradeReviewQuery {
+    packages: Vec<UpgradePair>,
+    include_transitive_security: bool,
+    include_dependency_issues: bool,
+    min_severity: Option<VulnerabilitySeverity>,
+    changes: Option<Changes>,
+    format: Format,
+}
+
+pub struct UpgradeReviewOutcome {
+    batch: UpgradeReviewBatch,
+    changes: Option<Changes>,
+}
+
+impl UpgradeReviewInput {
+    pub fn prepare(self) -> Result<UpgradeReviewQuery, ToolError> {
+        let single = UpgradePairInput {
+            registry: self.registry.unwrap_or_default(),
+            package_name: self.package_name.unwrap_or_default(),
+            current_version: self.current_version.unwrap_or_default(),
+            target_version: self.target_version.unwrap_or_default(),
+        };
+        let mut batch = self.packages.unwrap_or_default();
+        batch.retain(|pair| !pair.is_blank());
+        match (batch.is_empty(), single.is_blank()) {
+            (false, false) => {
+                return Err(ToolError::argument(
+                    "Pass either packages[] or registry/package_name/current_version/target_version, not both.",
+                ));
+            }
+            (true, true) => {
+                return Err(ToolError::argument(
+                    "Package upgrade review requires either packages[] or registry, package_name, current_version, and target_version.",
+                ));
+            }
+            (true, false) => batch.push(single),
+            (false, true) => {}
+        }
+        if batch.len() > MAX_UPGRADE_REVIEWS {
+            return Err(ToolError::argument(format!(
+                "packages[] must contain at most {MAX_UPGRADE_REVIEWS} upgrades."
+            )));
+        }
+        let packages = batch
+            .into_iter()
+            .map(UpgradePairInput::prepare)
+            .collect::<Result<_, _>>()?;
+        Ok(UpgradeReviewQuery {
+            packages,
+            include_transitive_security: self.skip_transitive_security != Some(true),
+            include_dependency_issues: self.include_dependency_issues == Some(true),
+            min_severity: prepare_severity(self.min_severity.as_deref())?,
+            changes: parse_changes(self.changes.as_deref())?,
+            format: self.format,
+        })
+    }
+}
+
+impl UpgradePairInput {
+    fn is_blank(&self) -> bool {
+        [
+            &self.registry,
+            &self.package_name,
+            &self.current_version,
+            &self.target_version,
+        ]
+        .into_iter()
+        .all(|value| value.trim().is_empty())
+    }
+
+    fn prepare(self) -> Result<UpgradePair, ToolError> {
+        let registry = self.registry.trim().to_ascii_lowercase();
+        let registry = match registry.as_str() {
+            "cargo" => "crates",
+            name => REGISTRIES
+                .iter()
+                .copied()
+                .find(|&registry| registry == name)
+                .ok_or_else(|| {
+                    ToolError::argument(format!(
+                        "Unsupported registry \"{}\". Supported: {}.",
+                        self.registry,
+                        REGISTRIES.join(", ")
+                    ))
+                })?,
+        };
+        let name = self.package_name.trim();
+        if name.is_empty() {
+            return Err(ToolError::argument("Package name is required."));
+        }
+        if name.len() > 255 || name.chars().any(char::is_control) || matches!(name, "." | "..") {
+            return Err(ToolError::argument("Invalid package name."));
+        }
+        let current_version = prepare_version(registry, "current_version", &self.current_version)?;
+        let target_version = prepare_version(registry, "target_version", &self.target_version)?;
+        if registry == "pub" {
+            return Err(ToolError::argument(
+                "Package upgrade review is unavailable for the pub registry.",
+            ));
+        }
+        Ok(UpgradePair {
+            registry,
+            name: name.into(),
+            current_version,
+            target_version,
+        })
+    }
+}
+
+fn prepare_version(registry: &str, field: &str, version: &str) -> Result<String, ToolError> {
+    let version = version.trim();
+    if version.is_empty() {
+        return Err(ToolError::argument(format!("{field} is required.")));
+    }
+    normalise_report_version(registry, field, version)
+}
+
+fn prepare_severity(raw: Option<&str>) -> Result<Option<VulnerabilitySeverity>, ToolError> {
+    let label = raw.unwrap_or_default().trim().to_ascii_lowercase();
+    use VulnerabilitySeverity::{Critical, High, Medium};
+    match label.as_str() {
+        "" | "low" => Ok(None),
+        "medium" => Ok(Some(Medium)),
+        "high" => Ok(Some(High)),
+        "critical" => Ok(Some(Critical)),
+        _ => Err(ToolError::argument(format!(
+            "Unsupported min_severity '{}'. Expected one of: low, medium, high, critical.",
+            raw.unwrap_or_default()
+        ))),
+    }
+}
+
+impl UpgradeReviewQuery {
+    pub async fn run(self, api: &impl UpgradeReviewApi) -> Result<UpgradeReviewOutcome, ToolError> {
+        use UpgradeReviewGroup::{
+            Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies,
+            DirectSecurity, TransitiveDependencies, TransitiveSecurity,
+        };
+        let mut fields = vec![
+            DirectSecurity,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+        ];
+        fields.push(if self.format == Format::Json {
+            ChangelogBody
+        } else {
+            Changelog
+        });
+        if self.include_transitive_security {
+            fields.push(TransitiveSecurity);
+        }
+        if self.include_dependency_issues {
+            fields.push(DependencyIssues);
+        }
+        let packages: Vec<_> = self
+            .packages
+            .iter()
+            .map(|pair| UpgradeReviewPackage {
+                registry: pair.registry,
+                name: &pair.name,
+                current_version: &pair.current_version,
+                target_version: &pair.target_version,
+            })
+            .collect();
+        let batch = api
+            .review_package_upgrades(UpgradeReviewRequest {
+                packages: &packages,
+                min_severity: self.min_severity,
+                fields: &fields,
+            })
+            .await
+            .map_err(ToolError::from_batch_api)?;
+        if batch.total != packages.len() as u64 || batch.reviews.len() != packages.len() {
+            return Err(ToolError::from_batch_api(ApiError::MalformedResponse));
+        }
+        Ok(UpgradeReviewOutcome {
+            batch,
+            changes: self.changes,
+        })
+    }
+}

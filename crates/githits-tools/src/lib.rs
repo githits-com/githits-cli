@@ -12,6 +12,7 @@ mod pkg_info;
 mod read;
 mod repository_target;
 mod search;
+mod upgrade_review;
 mod vulnerabilities;
 
 pub use catalog::{
@@ -80,4 +81,13 @@ pub use list::{ListInput, ListQuery, ListSyntax, ListTextOptions, format_list_er
 pub use vulnerabilities::{
     VulnerabilityInput, VulnerabilityOutcome, VulnerabilityQuery, VulnerabilitySyntax,
     VulnerabilityTextOptions,
+};
+
+pub use githits_api::{
+    UpgradeReviewApi, UpgradeReviewBatch, UpgradeReviewGroup, UpgradeReviewPackage,
+    UpgradeReviewRequest,
+};
+pub use upgrade_review::{
+    MAX_UPGRADE_REVIEWS, UpgradePairInput, UpgradeReviewInput, UpgradeReviewOutcome,
+    UpgradeReviewQuery,
 };
