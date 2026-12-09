@@ -193,12 +193,7 @@ async fn preserves_status_problems_and_reports_a_malformed_success() {
 
 #[tokio::test]
 async fn rejects_waits_over_the_public_limit_before_requesting_credentials() {
-    let client = ApiClient::new(
-        Url::parse("http://127.0.0.1:1").unwrap(),
-        || panic!("must validate first"),
-        |_| panic!("must not send a request"),
-    )
-    .unwrap();
+    let client = validation_client();
     let mut request = request();
     request.wait_timeout_ms = MAX_SEARCH_WAIT_TIMEOUT_MS + 1;
     for result in [
@@ -216,4 +211,26 @@ async fn rejects_waits_over_the_public_limit_before_requesting_credentials() {
             Some("wait_timeout_ms exceeds the public API limit of 60000 ms.")
         );
     }
+}
+
+#[tokio::test]
+async fn rejects_empty_and_dot_segment_search_references_before_transport() {
+    let client = validation_client();
+    for search_ref in ["", ".", ".."] {
+        let error = client.search_status(search_ref, 0, &[]).await.unwrap_err();
+        assert!(matches!(
+            error,
+            SearchError::Transport(ApiError::InvalidRequest { code: Some(code), .. })
+                if code == "VALIDATION_ERROR"
+        ));
+    }
+}
+
+fn validation_client() -> ApiClient {
+    ApiClient::new(
+        Url::parse("http://127.0.0.1:1").unwrap(),
+        || panic!("must validate first"),
+        |_| panic!("must not send a request"),
+    )
+    .unwrap()
 }
