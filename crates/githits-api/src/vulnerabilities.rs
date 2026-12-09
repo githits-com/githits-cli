@@ -1,12 +1,13 @@
 use crate::{ApiClient, ApiError};
 use serde::{Deserialize, Serialize};
+use std::future::Future;
 
-#[allow(async_fn_in_trait)]
+/// Vulnerability assessment for one published release.
 pub trait VulnerabilityApi: Send + Sync {
-    async fn package_vulnerabilities(
+    fn package_vulnerabilities(
         &self,
         request: VulnerabilityRequest<'_>,
-    ) -> Result<VulnerabilityReport, ApiError>;
+    ) -> impl Future<Output = Result<VulnerabilityReport, ApiError>> + Send;
 }
 
 #[derive(Debug)]
