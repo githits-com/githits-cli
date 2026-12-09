@@ -1495,7 +1495,7 @@ function formatAdvisoryLines(
       artifact.platform === "linux-x64"
         ? "Linux x64"
         : sanitizeIdentity(artifact.platform);
-    const summary = [`    ${component} ships in the ${platform} executables.`];
+    const summary = [`    Bundled: ${component} (${platform} executables)`];
     if (artifact.replacement) {
       const version = sanitizeIdentity(artifact.replacement.version);
       summary.push(
@@ -1570,9 +1570,9 @@ function formatEvidenceLines(
   if (evidence.kind === "BUNDLED_COMPONENT" && artifact) {
     lines.push(`      Archive: ${sanitizeIdentity(artifact.path)}`);
     for (const member of artifact.members) {
-      const symbols = member.symbols.map(sanitizeIdentity).join(", ");
+      const count = member.symbols.length;
       lines.push(
-        `      Executable: ${sanitizeIdentity(member.path)} (Go ${sanitizeIdentity(member.version)})${symbols ? ` - ${symbols}` : ""}`,
+        `      Executable: ${sanitizeIdentity(member.path)} (Go ${sanitizeIdentity(member.version)}, ${count} matching ${count === 1 ? "symbol" : "symbols"})`,
       );
     }
     if (artifact.replacement)

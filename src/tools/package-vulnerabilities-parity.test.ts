@@ -1381,6 +1381,11 @@ describe("unified findings parity and exit status", () => {
             version: "1.22.10",
             symbols: ["net/http.ProxyFromEnvironment"],
           },
+          {
+            path: "package/bin/protoc-gen-buf-breaking",
+            version: "1.22.10",
+            symbols: ["net/http.ProxyFromEnvironment", "net/http.envProxyFunc"],
+          },
         ],
         replacement,
       };
@@ -1502,18 +1507,21 @@ describe("unified findings parity and exit status", () => {
           expect(text).toContain("1 vulnerability affects this version");
           expect(text).toContain("GO-2025-3503");
           expect(text).toContain(
-            "Go standard library ships in the Linux x64 executables.",
+            "Bundled: Go standard library (Linux x64 executables)",
           );
           expect(
             text.includes("Verified fix for this issue on Linux x64: 1.53.0."),
           ).toBe(hasReplacement);
           expect(
+            text.includes("package/bin/buf (Go 1.22.10, 1 matching symbol)"),
+          ).toBe(verbose);
+          expect(
             text.includes(
-              "package/bin/buf (Go 1.22.10) - net/http.ProxyFromEnvironment",
+              "package/bin/protoc-gen-buf-breaking (Go 1.22.10, 2 matching symbols)",
             ),
           ).toBe(verbose);
           expect(text).not.toMatch(
-            /Candidate fix version|fixed in|fixture-affected|warning/i,
+            /Candidate fix version|fixed in|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
           );
         }
       }
