@@ -118,6 +118,7 @@ where
                     &request.name,
                     Value::Object(request.arguments.unwrap_or_default()),
                     crate::changelog::execute,
+                    |input| input.format,
                 )
                 .await
                 .into());
@@ -127,6 +128,7 @@ where
                     &request.name,
                     Value::Object(request.arguments.unwrap_or_default()),
                     crate::vulnerabilities::execute,
+                    |input| input.format,
                 )
                 .await
                 .into());
@@ -136,6 +138,7 @@ where
                     &request.name,
                     Value::Object(request.arguments.unwrap_or_default()),
                     crate::dependencies::execute,
+                    |input| input.format,
                 )
                 .await
                 .into());
@@ -322,6 +325,7 @@ async fn call_package_report<T: DeserializeOwned>(
     name: &str,
     mut arguments: Value,
     run: impl AsyncFnOnce(T) -> Result<String, Failure>,
+    output_format: impl FnOnce(&T) -> Format,
 ) -> CallToolResult {
     let descriptor = tool_definition(name).expect("package report descriptor");
     let mut issues = Vec::new();
@@ -329,15 +333,11 @@ async fn call_package_report<T: DeserializeOwned>(
     if !issues.is_empty() {
         return invalid_tool_input(name, &issues.join(", "));
     }
-    let format = if arguments["format"] == "json" {
-        Format::Json
-    } else {
-        Format::Text
-    };
     let input = match T::deserialize(&arguments) {
         Ok(input) => input,
         Err(error) => return invalid_tool_input(name, &error.to_string()),
     };
+    let format = output_format(&input);
     match run(input).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output.trim_end())]),
         Err(error) => {
@@ -797,6 +797,7 @@ mod tests {
                 "from_version":"4.19.2","to_version":"4.20.0"
             }),
             crate::changelog::execute,
+            |input| input.format,
         )
         .await;
         assert_eq!(actual.is_error, Some(true));
@@ -822,6 +823,7 @@ mod tests {
             "pkg_deps",
             json!({"target":"npm:express","lifecycle":[true]}),
             crate::dependencies::execute,
+            |input| input.format,
         )
         .await;
         assert_eq!(response.is_error, Some(true));
