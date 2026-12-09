@@ -186,6 +186,7 @@ async fn rejects_a_page_that_cannot_be_continued() {
         r#"{"inventory_kind":"source","requested_target":"npm:demo","entries":[],"has_more":true}"#,
         r#"{"inventory_kind":"source","requested_target":"npm:demo","entries":[],"has_more":true,"next_cursor":null}"#,
         r#"{"inventory_kind":"source","requested_target":"npm:demo","entries":[],"has_more":true,"next_cursor":""}"#,
+        r#"{"inventory_kind":"source","requested_target":"npm:demo","entries":[],"has_more":true,"next_cursor":" \t "}"#,
     ] {
         let (url, capture) = server(200, body).await;
         let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();

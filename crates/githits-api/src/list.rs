@@ -4,7 +4,7 @@ use std::{future::Future, time::Duration};
 use thiserror::Error;
 
 /// One page of the public inventory, usable by a native or embedding host.
-/// A page with more entries includes a nonempty continuation cursor.
+/// A page with more entries includes a nonblank continuation cursor.
 pub trait ListApi: Send + Sync {
     fn list(
         &self,
@@ -203,7 +203,12 @@ impl ListApi for ApiClient {
         if response.status.is_success() {
             let page: ListResponse =
                 serde_json::from_slice(&response.bytes).map_err(|_| ApiError::MalformedResponse)?;
-            if page.has_more && page.next_cursor.as_deref().is_none_or(str::is_empty) {
+            if page.has_more
+                && page
+                    .next_cursor
+                    .as_deref()
+                    .is_none_or(|cursor| cursor.trim().is_empty())
+            {
                 return Err(ApiError::MalformedResponse.into());
             }
             return Ok(page);
