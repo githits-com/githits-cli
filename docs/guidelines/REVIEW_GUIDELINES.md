@@ -17,6 +17,13 @@ Checklist for reviewing code changes in githits-cli.
 - [ ] Functions follow single responsibility principle
 - [ ] Error handling is consistent and uses shared utilities
 
+## User-Facing Output
+
+- [ ] Rendered CLI/MCP text checked at narrow width without colour, plus JSON, against `AGENTS.md` "Tool output UX"
+- [ ] Messages name each surface's public arguments (MCP `path`, CLI `--file-types`), not internal names
+- [ ] Paired response fields agree (more-results flag and cursor, counts and lists, status and payload)
+- [ ] Rust parity: a defect inherited from TypeScript is reported and fixed in both, not accepted as parity
+
 ## Testing
 
 - [ ] Good test coverage for new functionality
