@@ -44,6 +44,10 @@ pub(super) fn map(error: SearchError, status_request: bool, syntax: SearchSyntax
         .retryable
         .unwrap_or(matches!(code, "RATE_LIMITED" | "TIMEOUT"));
     let mut details = json!({});
+    if matches!(code, "BACKEND_ERROR" | "RATE_LIMITED" | "TIMEOUT") {
+        details["graphqlCode"] = json!(problem.code);
+        details["status"] = json!(problem.status);
+    }
     if let Some(seconds) = problem.retry_after_seconds {
         details["retryAfterSeconds"] = json!(seconds);
     }
@@ -97,6 +101,28 @@ mod tests {
     }
 
     #[test]
+    fn retains_public_diagnostics_for_generic_backend_failures_and_timeouts() {
+        for (status, source_code, expected_code, retryable) in [
+            (500, "INTERNAL_ERROR", "BACKEND_ERROR", false),
+            (504, "TIMEOUT", "TIMEOUT", true),
+        ] {
+            let error = map(
+                problem(
+                    status,
+                    json!({"code":source_code,"detail":"Source failure."}),
+                ),
+                false,
+                SearchSyntax::Mcp,
+            );
+            assert_eq!((error.code, error.retryable), (expected_code, retryable));
+            assert_eq!(
+                error.details,
+                Some(json!({"graphqlCode":source_code,"status":status}))
+            );
+        }
+    }
+
+    #[test]
     fn maps_public_rate_limits_auth_and_terms_without_inventing_recovery() {
         let error = map(
             problem(
@@ -110,7 +136,7 @@ mod tests {
         assert_eq!(
             error.details,
             Some(
-                json!({"retryAfterSeconds":15,"pool":"search","limit":500,"resetsAt":"2026-01-02T03:04:05Z"})
+                json!({"graphqlCode":"RATE_LIMITED","status":429,"retryAfterSeconds":15,"pool":"search","limit":500,"resetsAt":"2026-01-02T03:04:05Z"})
             )
         );
         let error = map(
