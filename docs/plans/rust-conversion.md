@@ -339,13 +339,14 @@ Pub timelines remain public API gaps. When the public API adds a body hash or
 exact statement mode under C1, use it in place of comparing the two release
 bodies.
 
-Rust upgrade review uses one public aggregate request for single and batch
-reviews. The client and library project available JSON facts and preserve
-per-review unknown evidence. The CLI and stdio MCP add text and host wiring in
-the next increment. Track missing latest version, attributable advisory
-publications, statement evidence, ranking, migration guides, per-advisory assessment, and Pub support
-as public API gaps. The standalone changelog's statement set differs from
-upgrade review's range analysis.
+Rust `pkg upgrade-review` and `pkg_upgrade_review` use one public aggregate
+request for single and batch reviews. The CLI and MCP share the available
+security, compatibility and dependency evidence and preserve per-review
+unknowns. See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/632)
+and the [native upgrade review contract](../implementation/rust-workspace.md#embedding).
+Latest version, per-advisory publications and assessment, statement evidence,
+ranking, migration guides and Pub admission remain public API gaps. Standalone
+changelog statements differ from upgrade review's range analysis.
 
 Later tool ordering and research progress stay at outcome level until
 reorientation.

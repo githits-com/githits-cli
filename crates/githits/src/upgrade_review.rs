@@ -1,0 +1,265 @@
+use crate::{Environment, Failure, client, configuration, package_report, terminal};
+use clap::Args;
+use githits_tools::{
+    Format, Target, UpgradePairInput, UpgradeReviewInput, UpgradeReviewOutcome,
+    UpgradeReviewSyntax, UpgradeReviewTextOptions,
+};
+use std::process::ExitCode;
+
+const RANGE_GRAMMAR: &str = "<registry>:<name>@<current>..<target>";
+
+#[derive(Args)]
+#[command(about = "Report dependency upgrade evidence")]
+pub(crate) struct UpgradeReviewArgs {
+    /// Package spec with a current version and an inline range or --to.
+    spec: Option<String>,
+    /// Target version for single-package mode.
+    #[arg(long)]
+    to: Option<String>,
+    /// Repeat a package upgrade range for a batch of up to 30.
+    #[arg(long = "package", value_name = "SPEC")]
+    packages: Vec<String>,
+    /// Skip transitive vulnerability summaries.
+    #[arg(long)]
+    no_transitive_security: bool,
+    /// Compare transitive dependency issue summaries.
+    #[arg(long)]
+    dependency_issues: bool,
+    /// Minimum direct advisory severity: low, medium, high, or critical.
+    #[arg(long)]
+    min_severity: Option<String>,
+    /// Detailed changelog filter: actionable, important, or all.
+    #[arg(long)]
+    changes: Option<String>,
+    /// Show full batch reports and expand dependency change examples.
+    #[arg(short, long)]
+    verbose: bool,
+    /// Emit the JSON envelope.
+    #[arg(long)]
+    json: bool,
+}
+
+impl UpgradeReviewArgs {
+    pub(crate) async fn run(self) -> ExitCode {
+        let options = UpgradeReviewTextOptions {
+            syntax: UpgradeReviewSyntax::Cli,
+            width: terminal::stdout_width(80),
+            color: terminal::stdout_color(),
+            verbose: self.verbose,
+        };
+        let format = if self.json {
+            Format::Json
+        } else {
+            Format::Text
+        };
+        package_report::run_cli(
+            self.spec.as_deref().unwrap_or_default(),
+            format,
+            options.width,
+            async |environment, credential| {
+                let query = self.input(format)?.prepare()?;
+                let outcome = query.run(&client(environment, credential)?).await?;
+                Ok(render(&outcome, format, options))
+            },
+        )
+        .await
+    }
+
+    fn input(&self, format: Format) -> Result<UpgradeReviewInput, Failure> {
+        let mut input = UpgradeReviewInput {
+            skip_transitive_security: Some(self.no_transitive_security),
+            include_dependency_issues: Some(self.dependency_issues),
+            min_severity: self.min_severity.clone(),
+            changes: self.changes.clone(),
+            verbose: Some(self.verbose),
+            format,
+            ..Default::default()
+        };
+        if let Some(spec) = self.spec.as_deref() {
+            if !self.packages.is_empty() {
+                return Err(configuration(
+                    "Pass one of these forms: positional <spec>@<current> --to <target>; positional <spec>@<current>..<target> range; or repeatable --package entries. Choose one form.",
+                ));
+            }
+            let pair = parse_positional(spec, self.to.as_deref())?;
+            input.registry = Some(pair.registry);
+            input.package_name = Some(pair.package_name);
+            input.current_version = Some(pair.current_version);
+            input.target_version = Some(pair.target_version);
+        } else if !self.packages.is_empty() {
+            input.packages = Some(
+                self.packages
+                    .iter()
+                    .map(|spec| parse_range(spec, RangeArgument::Package, None))
+                    .collect::<Result<_, _>>()?,
+            );
+        }
+        Ok(input)
+    }
+}
+
+fn parse_positional(spec: &str, to: Option<&str>) -> Result<UpgradePairInput, Failure> {
+    if let Some((_, suffix)) = version_suffix(spec) {
+        if suffix.contains("->") {
+            return Err(range_error(spec, RangeArgument::Positional, true));
+        }
+        if suffix.contains("..") {
+            return parse_range(spec, RangeArgument::Positional, to);
+        }
+    }
+    let package = Target::parse(spec)?;
+    let Some(current) = package.version.as_deref() else {
+        return Err(configuration(
+            "Single-package upgrade review requires <spec>@<current> and --to <target>.",
+        ));
+    };
+    let Some(to) = to.filter(|to| !to.is_empty()) else {
+        return Err(configuration(
+            "Single-package upgrade review requires --to <target>.",
+        ));
+    };
+    Ok(make_pair(&package, current, to))
+}
+
+#[derive(Clone, Copy)]
+enum RangeArgument {
+    Positional,
+    Package,
+}
+
+fn version_suffix(spec: &str) -> Option<(&str, &str)> {
+    let at = spec.rfind('@')?;
+    (at > spec.find(':').map_or(0, |colon| colon + 1)).then(|| (&spec[..at], &spec[at + 1..]))
+}
+
+fn parse_range(
+    spec: &str,
+    argument: RangeArgument,
+    to: Option<&str>,
+) -> Result<UpgradePairInput, Failure> {
+    let Some((package, suffix)) = version_suffix(spec) else {
+        return Err(range_error(spec, argument, false));
+    };
+    if suffix.contains("->") {
+        return Err(range_error(spec, argument, true));
+    }
+    let Some((current, target)) = suffix.split_once("..") else {
+        return Err(range_error(spec, argument, false));
+    };
+    if current.is_empty() || target.is_empty() || suffix.contains("...") || target.contains("..") {
+        return Err(range_error(spec, argument, false));
+    }
+    if to.is_some() {
+        return Err(configuration(&format!(
+            "Positional range '{spec}' already contains the target version. Use '{spec}' without --to, or split it as '{package}@{current}' --to '{target}'.",
+        )));
+    }
+    let package = Target::parse(&format!("{package}@{current}"))?;
+    Ok(make_pair(&package, current, target))
+}
+
+fn range_error(spec: &str, argument: RangeArgument, arrow: bool) -> Failure {
+    let label = match argument {
+        RangeArgument::Positional => "positional range",
+        RangeArgument::Package => "--package",
+    };
+    let detail = if arrow {
+        format!("The '->' delimiter is not supported; use {RANGE_GRAMMAR}.")
+    } else {
+        format!("Expected {RANGE_GRAMMAR}.")
+    };
+    configuration(&format!("Invalid {label} '{spec}'. {detail}"))
+}
+
+fn make_pair(package: &Target, current: &str, target: &str) -> UpgradePairInput {
+    UpgradePairInput {
+        registry: package.registry.into(),
+        package_name: package.name.clone(),
+        current_version: current.into(),
+        target_version: target.into(),
+    }
+}
+
+pub(crate) async fn execute(input: UpgradeReviewInput) -> Result<String, Failure> {
+    let format = input.format;
+    let options = UpgradeReviewTextOptions {
+        syntax: UpgradeReviewSyntax::Mcp,
+        width: 80,
+        color: false,
+        verbose: input.verbose == Some(true),
+    };
+    let query = input.prepare()?;
+    let environment = Environment::from_env()?;
+    let credential = environment.credential()?;
+    let outcome = query.run(&client(environment, credential)?).await?;
+    Ok(render(&outcome, format, options))
+}
+
+fn render(
+    outcome: &UpgradeReviewOutcome,
+    format: Format,
+    options: UpgradeReviewTextOptions,
+) -> String {
+    match format {
+        Format::Json => outcome.json().to_string(),
+        Format::Text => outcome.text(options),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Parsed {
+        #[command(flatten)]
+        args: UpgradeReviewArgs,
+    }
+
+    #[test]
+    fn cli_repeated_packages_and_inline_ranges_preserve_scopes() {
+        let parsed = Parsed::try_parse_from([
+            "fixture",
+            "--package",
+            "npm:@fixture/a@1.2.3..2.0.0",
+            "--package",
+            "go:example.org/project@1.0.0..v2.0.0",
+            "--no-transitive-security",
+            "--json",
+        ])
+        .unwrap()
+        .args;
+        let input = parsed.input(Format::Json).unwrap();
+        assert_eq!(input.skip_transitive_security, Some(true));
+        let pairs = input.packages.unwrap();
+        assert_eq!(pairs[0].package_name, "@fixture/a");
+        assert_eq!(pairs[0].target_version, "2.0.0");
+        assert_eq!(pairs[1].current_version, "1.0.0");
+    }
+
+    #[test]
+    fn conflicting_and_incomplete_cli_ranges_name_the_public_operand() {
+        for (spec, to, fragment) in [
+            (
+                "npm:@fixture/a@1.2.3..2.0.0",
+                Some("3.0.0"),
+                "already contains the target version",
+            ),
+            (
+                "npm:@fixture/a@1.2.3...2.0.0",
+                None,
+                "Invalid positional range",
+            ),
+            (
+                "npm:@fixture/a@1.2.3->2.0.0",
+                None,
+                "The '->' delimiter is not supported",
+            ),
+            ("npm:@fixture/a@1.2.3", None, "requires --to <target>"),
+        ] {
+            let error = parse_positional(spec, to).unwrap_err();
+            assert!(error.message.contains(fragment));
+        }
+    }
+}

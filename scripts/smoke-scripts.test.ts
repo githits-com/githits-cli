@@ -28,6 +28,8 @@ import {
   compareReadText,
   compareSearchJson,
   compareSearchText,
+  compareUpgradeReviewJson,
+  compareUpgradeReviewText,
   compareVulnerabilityJson,
   compareVulnerabilityText,
   EXPECTED_STABLE_TOP_LEVEL_COMMANDS,
@@ -41,6 +43,131 @@ import {
 import { parseMcpCallArgs } from "./mcp-call.ts";
 import { parseMcpSmokeArgs, STABLE_MCP_SMOKE_CONFIG } from "./mcp-smoke.ts";
 import { toStdioLaunch } from "./smoke-launch-target.ts";
+
+it("reports upgrade review gaps without deleting supported JSON fields", () => {
+  expect(parseCliSmokeArgs(["--case", "pkg_upgrade_review"]).caseName).toBe(
+    "pkg_upgrade_review",
+  );
+  const native = {
+    reviews: [{ name: "test", changelog: { totalEntries: 3 } }],
+  };
+  const expected = {
+    reviews: [
+      {
+        name: "test",
+        latestVersion: "2.0.0",
+        changelog: { totalEntries: 3, statements: { count: 5 } },
+      },
+    ],
+  };
+  expect(compareUpgradeReviewJson(native, expected)).toEqual({
+    known: ["reviews.0.latestVersion", "reviews.0.changelog.statements"],
+    unexpected: [],
+  });
+  const drift = { reviews: [{ name: "test", changelog: { totalEntries: 2 } }] };
+  expect(compareUpgradeReviewJson(drift, expected).unexpected).toEqual([
+    "reviews.0.changelog.totalEntries",
+  ]);
+  expect(compareUpgradeReviewJson(expected, expected)).toEqual({
+    known: [],
+    unexpected: [],
+  });
+});
+
+it("retains dependency layout and advisory identity around known upgrade review gaps", () => {
+  const beginning = "Upgrade review - 1 package\n\nnpm:test 1 -> 2 (major)\n";
+  const dependencies =
+    "Dependencies\n  Direct: 1 added | 0 removed | 0 changed";
+  const native =
+    beginning +
+    [
+      "",
+      "Security",
+      "  Still present direct advisories",
+      "    - EXAMPLE-1 high",
+      "",
+      "Changelog statements",
+      "  Statement evidence and classification coverage are",
+      "  unavailable.",
+      "",
+      dependencies,
+    ].join("\n");
+  const expected =
+    beginning +
+    [
+      "  Migration guide available at https://example.test/guide",
+      "    (Guide)",
+      "",
+      "Security",
+      "  Still present direct advisories",
+      "    - EXAMPLE-1 high [1]",
+      "",
+      "Advisory sources",
+      "  [1] EXAMPLE-1 - https://example.test/advisory",
+      "",
+      "Changelog statements",
+      "  2 require action",
+      "",
+      dependencies,
+    ].join("\n");
+  const known = [
+    "changelog statements and classification coverage",
+    "migration guides",
+    "advisory publications",
+  ];
+  expect(compareUpgradeReviewText(native, expected)).toEqual({
+    known,
+    unexpected: [],
+  });
+  expect(
+    compareUpgradeReviewText(native.replace("EXAMPLE-1", "EXAMPLE-2"), expected)
+      .unexpected,
+  ).toEqual(["terminal text"]);
+  expect(
+    compareUpgradeReviewText(
+      native.replace("  Direct: ", " Direct: "),
+      expected,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
+  expect(compareUpgradeReviewText(expected, expected)).toEqual({
+    known: [],
+    unexpected: [],
+  });
+});
+
+it("compares whole upgrade rows when only the reference can rank statements", () => {
+  const title = "Upgrade review - 2 packages";
+  const a = "  npm:a 1 -> 2 (major)";
+  const b = "  npm:b 1 -> 2 (major)";
+  const rows = " | not deprecated | 0 unknowns";
+  const native = [
+    title,
+    "",
+    "Batch triage",
+    a + rows,
+    b + rows,
+    "  Classification coverage and ranking are unavailable. Rows follow input order.",
+  ].join("\n");
+  const counts =
+    " | 1 act | 1 know | 0 too long to classify | versions: 1 classified | 0 labeled no impact";
+  const expected = [
+    title,
+    "",
+    "Batch triage - statement totals",
+    b + counts + rows,
+    a + counts + rows,
+  ].join("\n");
+  expect(compareUpgradeReviewText(native, expected)).toEqual({
+    known: ["batch classification and ranking"],
+    unexpected: [],
+  });
+  expect(
+    compareUpgradeReviewText(
+      native.replace("not deprecated", "deprecated"),
+      expected,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
+});
 
 it("keeps unavailable changelog generation separate from release evidence", () => {
   expect(parseCliSmokeArgs(["--case", "pkg_changelog"]).caseName).toBe(

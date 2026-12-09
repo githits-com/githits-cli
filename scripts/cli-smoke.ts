@@ -50,6 +50,7 @@ export interface CliSmokeOptions {
     | "pkg_deps"
     | "pkg_vulns"
     | "pkg_changelog"
+    | "pkg_upgrade_review"
     | "grep"
     | "read"
     | "list"
@@ -411,6 +412,7 @@ export function parseCliSmokeArgs(
           requested !== "pkg_deps" &&
           requested !== "pkg_vulns" &&
           requested !== "pkg_changelog" &&
+          requested !== "pkg_upgrade_review" &&
           requested !== "code_diff" &&
           requested !== "grep" &&
           requested !== "read" &&
@@ -418,7 +420,7 @@ export function parseCliSmokeArgs(
           requested !== "search")
       ) {
         throw new Error(
-          "--case must specify pkg_info, pkg_deps, pkg_vulns, pkg_changelog, code_diff, grep, read, list, or search once",
+          "--case must specify pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, code_diff, grep, read, list, or search once",
         );
       }
       caseName = requested;
@@ -448,7 +450,7 @@ export function parseCliSmokeArgs(
 
   if (compare && (!caseName || parsed.target.kind !== "native")) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info, pkg_deps, pkg_vulns, pkg_changelog, code_diff, grep, read, list, or search and --cli-bin",
+      "--compare-cli-entry requires --case pkg_info, pkg_deps, pkg_vulns, pkg_changelog, pkg_upgrade_review, code_diff, grep, read, list, or search and --cli-bin",
     );
   }
   return {
@@ -1087,6 +1089,7 @@ async function assertMcpContractComparison(
         "pkg_changelog",
         "pkg_deps",
         "pkg_info",
+        "pkg_upgrade_review",
         "pkg_vulns",
         "quick_start",
         "read",
@@ -2687,6 +2690,413 @@ function reportToolComparison(context: string, diff: PackageComparison): void {
       ? `Known public API differences for ${context}: ${diff.known.join(", ")}`
       : `Matched ${context}`,
   );
+}
+
+const UPGRADE_REVIEW_JSON_GAPS =
+  /^reviews\.\d+\.(?:latestVersion|migrationGuides|changelog\.(?:analysis|riskCoverage|sampledEntries|statements)|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:advisoryPublications|assessmentStatus|assessmentReasons))$/;
+
+export function compareUpgradeReviewJson(
+  actual: unknown,
+  expected: unknown,
+): PackageComparison {
+  return compareJsonFields(actual, expected, (path) =>
+    UPGRADE_REVIEW_JSON_GAPS.test(path),
+  );
+}
+
+export function compareUpgradeReviewText(
+  actual: string,
+  expected: string,
+): PackageComparison {
+  if (actual.trimEnd() === expected.trimEnd())
+    return { known: [], unexpected: [] };
+  actual = `${actual.trimEnd()}\n`;
+  expected = `${expected.trimEnd()}\n`;
+  const known = new Set<string>();
+  let foldBatchSummary = false;
+  let foldSecurity = false;
+  const edit = (pattern: RegExp, replacement: string, label: string): void => {
+    const next = expected.replace(pattern, replacement);
+    if (next !== expected) known.add(label);
+    expected = next;
+  };
+
+  const missingStatements =
+    /^ {2}Statement evidence and classification coverage are\s+unavailable\.\n/gm;
+  if (actual.match(missingStatements)) {
+    const removed = expected.replace(
+      /^Changelog statements\n(?:(?:[ \t][^\n]*)?\n)*/gm,
+      (section) => {
+        known.add("changelog statements and classification coverage");
+        return section
+          .replace(/\s+/g, " ")
+          .includes("Using package-version metadata for the release list.")
+          ? "Changelog statements\n  Using package-version metadata for the release list.\n\n"
+          : "Changelog statements\n\n";
+      },
+    );
+    if (removed !== expected) {
+      expected = removed;
+      actual = actual.replace(missingStatements, "");
+    }
+  }
+
+  const unranked =
+    /^ {2}Classification coverage and ranking are unavailable\.\s+Rows follow input order\.\n?/m;
+  if (
+    unranked.test(actual) &&
+    expected.includes("Batch triage - statement totals")
+  ) {
+    actual = actual.replace(unranked, "");
+    foldBatchSummary = true;
+    edit(
+      /^Batch triage - statement totals$/gm,
+      "Batch triage",
+      "batch classification and ranking",
+    );
+    edit(
+      /^ {2}(\S+:\S+ [^\n|]+?) \| \d+ act[^\n]*? \| \d+ labeled no impact(?= \| )/gm,
+      "  $1",
+      "batch classification and ranking",
+    );
+    edit(
+      /\s*\|\s*\d+ with\s+classification\s+coverage\s+gaps/g,
+      "",
+      "batch classification and ranking",
+    );
+    edit(
+      /^ {2}Counts separate backend-confident statements[^\n]*(?:\n {2}[^\n]+)*?Use verbose for full per-package quotes and\s+evidence\.\n?/gm,
+      "",
+      "batch classification and ranking",
+    );
+  }
+  edit(
+    /^ {2}Migration guide available at(?: +https?:\/\/\S+)?[^\S\n]*\n(?: {4}[^\n]*(?:\n|$))*/gm,
+    "",
+    "migration guides",
+  );
+  const withoutSources = expected.replace(
+    /^Advisory sources\n(?:(?:[ \t][^\n]*)?\n)*/gm,
+    "",
+  );
+  if (withoutSources !== expected && !actual.includes("\nAdvisory sources\n")) {
+    expected = withoutSources.replace(
+      /^Security\n(?:(?:[ \t][^\n]*)?\n)*/gm,
+      (section) => section.replace(/\s+\[\d+(?:,\d+)*\]/g, ""),
+    );
+    known.add("advisory publications");
+    foldSecurity = true;
+  }
+  const comparable = (value: string): string => {
+    const sections = value.trimEnd().split(/\n{2,}/);
+    return (
+      foldBatchSummary ? orderUnrankedUpgradeSections(sections) : sections
+    )
+      .map((section) => {
+        if (
+          (foldSecurity && section.startsWith("Security\n")) ||
+          (foldBatchSummary &&
+            section.startsWith("Upgrade review - ") &&
+            section.includes("\nAcross packages: "))
+        ) {
+          // Removing the gap words changes wrapping inside these sections only.
+          return section.replace(/\s+/g, " ");
+        }
+        return section;
+      })
+      .join("\n\n");
+  };
+  return {
+    known: [...known],
+    unexpected:
+      comparable(actual) === comparable(expected) ? [] : ["terminal text"],
+  };
+}
+
+function orderUnrankedUpgradeSections(sections: string[]): string[] {
+  const identity = /^\S+:\S+ \S+ -> \S+ \([^)]+\)$/;
+  const detailStart = sections.findIndex((section) => identity.test(section));
+  const leading = (
+    detailStart < 0 ? sections : sections.slice(0, detailStart)
+  ).map((section) => {
+    if (!section.startsWith("Batch triage\n")) return section;
+    // Preserve each row and its attached unknown-evidence lines as one unit.
+    const [heading, ...rows] = section.split(/\n(?= {2}\S+:\S+ [^\n]+? \| )/);
+    return [heading, ...rows.sort()].join("\n");
+  });
+  if (detailStart < 0) return leading;
+  const reports: string[][] = [];
+  let footer: string | undefined;
+  for (const section of sections.slice(detailStart)) {
+    if (identity.test(section)) {
+      reports.push([section]);
+    } else if (section.startsWith("Advisory sources\n")) {
+      footer = section;
+    } else {
+      reports.at(-1)?.push(section);
+    }
+  }
+  reports.sort(([left = ""], [right = ""]) => left.localeCompare(right));
+  return [
+    ...leading,
+    ...reports.flat(),
+    ...(footer === undefined ? [] : [footer]),
+  ];
+}
+
+async function runUpgradeReviewCliSubset(
+  options: CliSmokeOptions,
+): Promise<void> {
+  const name = "pkg_upgrade_review";
+  const pair = (
+    packageName: string,
+    currentVersion: string,
+    targetVersion: string,
+  ) => ({
+    registry: "npm",
+    package_name: packageName,
+    current_version: currentVersion,
+    target_version: targetVersion,
+  });
+  const express = pair("express", "5.0.0", "5.2.1");
+  const lodash = pair("lodash", "4.17.15", "4.17.21");
+  const cliPrefix = ["pkg", "upgrade-review"];
+  const minor = [
+    "npm:express@5.0.0",
+    "--to",
+    "5.2.1",
+    "--no-transitive-security",
+  ];
+  const isolated = createIsolatedSmokeEnvironment(
+    "githits-cli-upgrade-review-",
+  );
+  try {
+    assertJsonErrorCode(
+      await runCliWithEnv(
+        [...cliPrefix, ...minor, "--json"],
+        isolated.env,
+        options.target,
+      ),
+      "upgrade review CLI auth",
+      "AUTH_REQUIRED",
+    );
+    const mcpError = await runMcpOutput(
+      name,
+      { ...express, format: "json" },
+      isolated.env,
+      options.target,
+      1,
+    );
+    assert(
+      assertCleanErrorEnvelope(mcpError, "upgrade review MCP auth").code ===
+        "AUTH_REQUIRED",
+      "upgrade review MCP requires an authenticated login",
+    );
+    console.log("CLI upgrade review unauthenticated smoke passed");
+  } finally {
+    isolated.cleanup();
+  }
+  if (options.mode === "unauthenticated") return;
+  const env = {
+    ...inheritedEnv(),
+    GITHITS_DISABLE_UPDATE_CHECK: "1",
+    GITHITS_DISABLE_SKILL_UPDATE: "1",
+    NO_COLOR: "1",
+  };
+  const probe = await runCliWithEnv(
+    [...cliPrefix, ...minor, "--json"],
+    env,
+    options.target,
+  );
+  if (
+    probe.exitCode !== 0 &&
+    assertCleanErrorEnvelope(probe.stderr, "upgrade review probe").code ===
+      "AUTH_REQUIRED"
+  ) {
+    assert(
+      !options.compare,
+      "Authenticated upgrade review comparison requires a login",
+    );
+    console.log("AUTH_REQUIRED: live upgrade review smoke skipped");
+    return;
+  }
+  assertJsonOutput(probe, "upgrade review probe");
+
+  const batch = [express, lodash, express];
+  const batchCli = batch.flatMap((item) => [
+    "--package",
+    `npm:${item.package_name}@${item.current_version}..${item.target_version}`,
+  ]);
+  const cases: {
+    label: string;
+    cli: string[];
+    mcp: Record<string, unknown>;
+    identities: string[];
+  }[] = [
+    {
+      label: "separate target",
+      cli: minor,
+      mcp: { ...express, skip_transitive_security: true },
+      identities: ["express"],
+    },
+    {
+      label: "major with issues",
+      cli: [
+        "npm:express@4.21.2..5.2.1",
+        "--dependency-issues",
+        "--changes",
+        "important",
+      ],
+      mcp: {
+        ...pair("express", "4.21.2", "5.2.1"),
+        include_dependency_issues: true,
+        changes: "important",
+      },
+      identities: ["express"],
+    },
+    {
+      label: "direct advisory evidence",
+      cli: ["npm:lodash@4.17.15..4.17.21"],
+      mcp: lodash,
+      identities: ["lodash"],
+    },
+    {
+      label: "batch",
+      cli: [...batchCli, "--no-transitive-security"],
+      mcp: { packages: batch, skip_transitive_security: true },
+      identities: ["express", "lodash", "express"],
+    },
+    {
+      label: "verbose batch",
+      cli: [...batchCli, "--no-transitive-security", "--verbose"],
+      mcp: { packages: batch, skip_transitive_security: true, verbose: true },
+      identities: ["express", "lodash", "express"],
+    },
+    {
+      label: "unknown version",
+      cli: ["npm:express@5.0.0..999.999.999", "--no-transitive-security"],
+      mcp: {
+        ...pair("express", "5.0.0", "999.999.999"),
+        skip_transitive_security: true,
+      },
+      identities: ["express"],
+    },
+  ];
+  for (const { label, cli, mcp, identities } of cases) {
+    for (const [surface, format] of [
+      ["CLI", "text"],
+      ["CLI", "json"],
+      ["MCP", "text"],
+      ["MCP", "json"],
+    ] as const) {
+      const context = `upgrade review ${label} ${surface} ${format}`;
+      const run = async (target: CliLaunchTarget): Promise<unknown> => {
+        if (surface === "MCP") {
+          const output = await runMcpOutput(
+            name,
+            { ...mcp, format },
+            env,
+            target,
+          );
+          return format === "json" ? parseJson(output, context) : output;
+        }
+        const output = await runCliWithEnv(
+          [...cliPrefix, ...cli, ...(format === "json" ? ["--json"] : [])],
+          env,
+          target,
+        );
+        return format === "json"
+          ? assertJsonOutput(output, context)
+          : assertCompleteTerminalOutput(output, context);
+      };
+      const actual = await run(options.target);
+      if (format === "json") {
+        assertRecord(actual, context);
+        assertRecord(actual.summary, context);
+        assert(Array.isArray(actual.reviews), `${context}: missing reviews`);
+        assertDeepEqual(
+          actual.reviews.map(
+            (value: unknown) => asComparisonRecord(value)?.name,
+          ),
+          identities,
+          `${context}: pair order or duplicates changed`,
+        );
+        assert(
+          actual.summary.total === identities.length,
+          `${context}: incorrect review count`,
+        );
+        if (label === "unknown version") {
+          const details = asComparisonRecord(actual.reviews[0])?.unknownDetails;
+          assert(
+            Array.isArray(details) &&
+              details.some(
+                (detail: unknown) =>
+                  asComparisonRecord(detail)?.code === "version_not_found",
+              ),
+            `${context}: missing version evidence`,
+          );
+        }
+      } else {
+        assert(
+          typeof actual === "string" && actual.startsWith("Upgrade review - "),
+          `${context}: missing report headline`,
+        );
+        if (options.target.kind === "native") {
+          assert(
+            /classification coverage/i.test(actual) &&
+              actual.includes("unavailable"),
+            `${context}: missing coverage guidance`,
+          );
+          if (identities.length > 1) {
+            assertDeepEqual(
+              [...actual.matchAll(/^ {2}[^ :]+:([^ ]+) [^\n|]+ \| /gm)].map(
+                (match) => match[1],
+              ),
+              identities,
+              `${context}: triage pair order or duplicates changed`,
+            );
+          }
+        }
+      }
+      if (options.compare) {
+        const expected = await run(options.compare);
+        if (format === "json") {
+          reportToolComparison(
+            context,
+            compareUpgradeReviewJson(actual, expected),
+          );
+        } else {
+          assert(
+            typeof actual === "string" && typeof expected === "string",
+            context,
+          );
+          reportToolComparison(
+            context,
+            compareUpgradeReviewText(actual, expected),
+          );
+        }
+      }
+    }
+  }
+
+  if (options.target.kind === "native") {
+    const pub = ["pub:http@1.1.0..1.2.0", "--no-transitive-security", "--json"];
+    assertJsonErrorCode(
+      await runCliWithEnv([...cliPrefix, ...pub], env, options.target),
+      "upgrade review Pub admission",
+      "INVALID_ARGUMENT",
+    );
+    if (options.compare) {
+      assertJsonOutput(
+        await runCliWithEnv([...cliPrefix, ...pub], env, options.compare),
+        "TypeScript upgrade review Pub admission",
+      );
+      console.log(
+        "Known public API differences for upgrade review registry admission: pub",
+      );
+    }
+  }
+  console.log("CLI upgrade review live smoke passed");
 }
 
 export function compareDependencyJson(
@@ -6362,6 +6772,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   }
   if (options.caseName === "pkg_vulns") {
     await runVulnerabilityCliSubset(options);
+    return;
+  }
+  if (options.caseName === "pkg_upgrade_review") {
+    await runUpgradeReviewCliSubset(options);
     return;
   }
   if (options.caseName === "pkg_changelog") {

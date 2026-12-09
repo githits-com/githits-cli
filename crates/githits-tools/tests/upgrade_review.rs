@@ -1,6 +1,6 @@
 use githits_tools::{
     UpgradeReviewApi, UpgradeReviewBatch, UpgradeReviewGroup, UpgradeReviewInput,
-    UpgradeReviewRequest, VulnerabilitySeverity,
+    UpgradeReviewRequest, UpgradeReviewSyntax, UpgradeReviewTextOptions, VulnerabilitySeverity,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -137,16 +137,16 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
     .unwrap()
     .run(&api)
     .await
-    .unwrap()
-    .json();
+    .unwrap();
+    let rendered = outcome.json();
     assert_eq!(api.calls.load(Ordering::Relaxed), 1);
-    assert_eq!(outcome["filter"], json!({"changes":"important"}));
+    assert_eq!(rendered["filter"], json!({"changes":"important"}));
     assert_eq!(
-        outcome["summary"],
+        rendered["summary"],
         json!({"total":3,"withUnknowns":2,"withAddedAdvisories":2,
             "withDirectDependencyChanges":2,"withTransitiveVulnerabilityAdditions":2})
     );
-    let reviews = outcome["reviews"].as_array().unwrap();
+    let reviews = rendered["reviews"].as_array().unwrap();
     assert_eq!(reviews[0], reviews[2]);
     assert_eq!(reviews[1]["registry"], "go");
     let supported = &reviews[0];
@@ -207,6 +207,45 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
             .get("advisoryPublications")
             .is_none()
     );
+
+    for (syntax, action) in [
+        (
+            UpgradeReviewSyntax::Cli,
+            "pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
+        ),
+        (
+            UpgradeReviewSyntax::Mcp,
+            r#"pkg_vulns target="npm:@fixture/example@1.0.0" advisory_scope="unknown""#,
+        ),
+    ] {
+        let text = outcome.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 54,
+            color: false,
+            verbose: true,
+        });
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(text.starts_with("Upgrade review - 3 packages\n"));
+        assert!(!text.contains('\x1b'));
+        assert!(words.contains(
+            "Classification coverage and ranking are unavailable. Rows follow input order."
+        ));
+        assert!(words.contains("Statement evidence and classification coverage are unavailable."));
+        assert!(words.contains(action));
+        assert!(text.contains("    - npm:indirect@3.0.0 affected=1 high(7.5)\n"));
+        assert!(text.contains("    - ... +2 more not returned by backend page"));
+        assert_eq!(
+            text.matches("npm:@fixture/example 1.0.0 -> 2.0.0 (major)")
+                .count(),
+            4
+        );
+        assert!(
+            text.find("npm:@fixture/example 1.0.0 -> 2.0.0").unwrap()
+                < text
+                    .find("go:example.org/project v1.0.0 -> v2.0.0")
+                    .unwrap()
+        );
+    }
 }
 
 #[tokio::test]

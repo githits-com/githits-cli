@@ -9,6 +9,7 @@ mod package_report;
 mod read;
 mod search;
 mod terminal;
+mod upgrade_review;
 mod vulnerabilities;
 
 use auth::Environment;
@@ -67,6 +68,7 @@ enum PackageCommand {
     /// List known vulnerabilities for a package release.
     Vulns(vulnerabilities::VulnerabilityArgs),
     Changelog(changelog::ChangelogArgs),
+    UpgradeReview(upgrade_review::UpgradeReviewArgs),
     /// Show a package overview.
     Info {
         /// Package spec, e.g. npm:express or npm:express@4.21.2.
@@ -119,6 +121,9 @@ async fn main() -> ExitCode {
         } => args.run().await,
         Command::Pkg {
             command: PackageCommand::Changelog(args),
+        } => args.run().await,
+        Command::Pkg {
+            command: PackageCommand::UpgradeReview(args),
         } => args.run().await,
         Command::Pkg {
             command:
