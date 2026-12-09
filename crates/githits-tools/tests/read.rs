@@ -234,3 +234,144 @@ async fn missing_file_guidance_preserves_the_exact_containing_prefix() {
         }))
     );
 }
+
+fn code_source(target: &'static str, path: Option<&'static str>) -> Source {
+    Source {
+        expected_target: target,
+        expected_path: path,
+        expected_range: (None, None),
+        result: json!({
+            "kind":"code", "path":path.unwrap_or("src/demo.ts"), "repository_file_path":path.unwrap_or("src/demo.ts"),
+            "is_binary":false, "code_index_state":"current", "indexing_ref":null,
+            "target_resolution":{
+                "requested":{"kind":"repo_commit","repo_url":"https://github.com/example/demo","git_ref":"requested"},
+                "resolved_requested":{"repo_url":"https://github.com/example/demo","commit_sha":"0123456789"},
+                "served":{"repo_url":"https://github.com/example/demo","commit_sha":"0123456789"},
+                "freshness":"current"
+            },
+            "metadata":{"language":"typescript","total_lines":1},
+            "content":{"body":"line\n","start_line":1,"end_line":1}
+        }),
+    }
+}
+
+async fn read_fixture(api: &Source, syntax: ReadSyntax, format: &str) -> String {
+    let input: ReadInput = serde_json::from_value(json!({
+        "target": api.expected_target,
+        "path": api.expected_path,
+        "format": format,
+    }))
+    .unwrap();
+    input
+        .prepare(syntax)
+        .unwrap()
+        .run(api, options(syntax))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn read_cli_snapshot_page_ids_keep_served_sha_when_path_contains_at_sign() {
+    let api = code_source(
+        "github:example/demo@0123456789abcdef0123456789abcdef01234567/packages/@scope/demo.ts",
+        Some("packages/@scope/demo.ts"),
+    );
+    let response: Value =
+        serde_json::from_str(&read_fixture(&api, ReadSyntax::Cli, "json").await).unwrap();
+    assert_eq!(response["path"], "packages/@scope/demo.ts");
+    assert_eq!(response["gitRef"], "0123456789");
+    let text = read_fixture(&api, ReadSyntax::Cli, "text").await;
+    assert_eq!(
+        text,
+        "packages/@scope/demo.ts · typescript · lines 1-1 of 1\nSources:\n  - github:example/demo@01234567\n\n1  line\n"
+    );
+}
+
+#[tokio::test]
+async fn read_formats_binary_empty_and_general_code_caps_separately() {
+    let mut api = code_source("npm:demo#symbol", None);
+    api.result["is_binary"] = true.into();
+    api.result["content"] = json!({"body":null,"start_line":null,"end_line":null});
+    api.result["metadata"]["total_lines"] = Value::Null;
+    let payload: Value =
+        serde_json::from_str(&read_fixture(&api, ReadSyntax::Cli, "json").await).unwrap();
+    assert_eq!(payload["isBinary"], true);
+    assert!(payload.get("content").is_none());
+    assert!(
+        read_fixture(&api, ReadSyntax::Mcp, "text")
+            .await
+            .ends_with("Binary file - cannot display as text.")
+    );
+
+    api.result["is_binary"] = false.into();
+    api.result["content"] = json!({"body":"","start_line":0,"end_line":0});
+    api.result["metadata"]["total_lines"] = 0.into();
+    let payload: Value =
+        serde_json::from_str(&read_fixture(&api, ReadSyntax::Cli, "json").await).unwrap();
+    assert_eq!(payload["content"], "");
+    assert!(payload.get("isBinary").is_none());
+    assert!(
+        read_fixture(&api, ReadSyntax::Mcp, "text")
+            .await
+            .ends_with("(no content returned)")
+    );
+
+    api.result["content"] =
+        json!({"body":vec!["line";151].join("\n"),"start_line":20,"end_line":170});
+    api.result["metadata"]["total_lines"] = 200.into();
+    api.result["target_resolution"]["freshness"] = "fallback_recent".into();
+    api.result["target_resolution"]["freshness_reason"] = "requested_ref_indexing".into();
+    api.result["target_resolution"]["resolved_requested"]["commit_sha"] = "fedcba9812".into();
+    let payload: Value =
+        serde_json::from_str(&read_fixture(&api, ReadSyntax::Mcp, "json").await).unwrap();
+    assert_eq!(payload["endLine"], 169);
+    assert!(
+        payload.get("hint").is_none(),
+        "no exact continuation action on the wire"
+    );
+    let text = read_fixture(&api, ReadSyntax::Mcp, "text").await;
+    assert!(text.contains("github:example/demo@01234567 (older snapshot)"));
+    assert!(
+        text.ends_with("Requested: github:example/demo@fedcba98\nRequested ref is being indexed.")
+    );
+}
+
+#[tokio::test]
+async fn empty_repo_docs_keep_the_locator_and_render_an_empty_range() {
+    let mut api = Source {
+        expected_target: "docs:opaque",
+        expected_path: None,
+        expected_range: (None, None),
+        result: json!({
+            "kind":"documentation",
+            "id":"docs:opaque",
+            "docs_read_target":"docs:served",
+            "source":{
+                "kind":"repository","url":"https://github.com/example/demo",
+                "repo_url":"https://github.com/example/demo","git_ref":"abc","file_path":"docs/a.md"
+            },
+            "metadata":{
+                "owner":null,"title":"Empty","content_format":"markdown","breadcrumbs":[],
+                "requested_ref":"v1"
+            },
+            "content":{"start_line":null,"end_line":null,"total_lines":0,"body":"","anchor":null}
+        }),
+    };
+    let text = read_fixture(&api, ReadSyntax::Cli, "text").await;
+    assert_eq!(
+        text,
+        "documentation [repo] - Empty\ndocsReadTarget: docs:served\npageId: docs:opaque\nsource: https://github.com/example/demo\nfile: docs/a.md @ v1\nrange: empty/0\n\n"
+    );
+    api.result["source"]
+        .as_object_mut()
+        .unwrap()
+        .remove("file_path");
+    let input: ReadInput = serde_json::from_value(json!({"target":"docs:opaque"})).unwrap();
+    let error = input
+        .prepare(ReadSyntax::Cli)
+        .unwrap()
+        .run(&api, options(ReadSyntax::Cli))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "PROTOCOL_ERROR");
+}

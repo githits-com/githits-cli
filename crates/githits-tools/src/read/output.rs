@@ -76,13 +76,11 @@ pub(super) fn code(mut result: ReadCode, options: CodeOptions<'_>) -> String {
 }
 
 fn is_snapshot_page_id(target: &str, path: Option<&str>) -> bool {
-    let Some((_, tail)) = target.rsplit_once('@') else {
-        return false;
-    };
-    let Some((hash, suffix)) = tail.split_once('/') else {
-        return false;
-    };
-    hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) && path == Some(suffix)
+    path.is_some_and(|path| target.ends_with(&format!("/{path}")))
+        && target.match_indices('@').any(|(index, _)| {
+            let suffix = &target.as_bytes()[index + 1..];
+            suffix.get(40) == Some(&b'/') && suffix[..40].iter().all(u8::is_ascii_hexdigit)
+        })
 }
 
 fn without_nulls(mut value: Value) -> Value {

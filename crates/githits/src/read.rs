@@ -295,3 +295,122 @@ pub(crate) async fn execute(input: ReadInput, options: ReadTextOptions) -> Resul
     let credential = environment.credential()?;
     read.run(&client(environment, credential)?, options).await
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{Cli, Command};
+    use clap::Parser;
+
+    fn input(args: &[&str]) -> Result<super::ReadInput, super::Failure> {
+        let cli = Cli::try_parse_from(["githits", "read"].into_iter().chain(args.iter().copied()))
+            .expect("CLI grammar");
+        let Command::Read(read) = cli.command else {
+            panic!("expected read command")
+        };
+        read.input()
+    }
+
+    #[test]
+    fn exact_read_ranges_keep_shorthand_and_literal_operands_distinct() {
+        for (args, path, start, end) in [
+            (
+                vec!["npm:demo", "src/a.ts:2-9"],
+                "src/a.ts",
+                Some(2.0),
+                Some(9.0),
+            ),
+            (
+                vec!["npm:demo", "src/a.ts:4-"],
+                "src/a.ts",
+                Some(4.0),
+                Some(4.0),
+            ),
+            (
+                vec!["npm:demo", "src/a.ts:9", "--literal-path"],
+                "src/a.ts:9",
+                None,
+                None,
+            ),
+            (
+                vec!["npm:demo", "src/a.ts", "--lines", "2"],
+                "src/a.ts",
+                Some(2.0),
+                Some(2.0),
+            ),
+            (
+                vec!["npm:demo", "src/a.ts", "--lines", "2-"],
+                "src/a.ts",
+                Some(2.0),
+                None,
+            ),
+            (
+                vec!["npm:demo", "src/a.ts", "--lines", "-9"],
+                "src/a.ts",
+                Some(1.0),
+                Some(9.0),
+            ),
+            (
+                vec!["npm:demo", "src/a.ts", "--start", "2", "--end", "9"],
+                "src/a.ts",
+                Some(2.0),
+                Some(9.0),
+            ),
+            (
+                vec!["site:docs.test/en", "/a:9", "--lines", "-3"],
+                "/a:9",
+                None,
+                Some(3.0),
+            ),
+        ] {
+            let parsed = input(&args).unwrap();
+            assert_eq!(parsed.path.as_deref(), Some(path), "{args:?}");
+            assert_eq!(
+                (parsed.start_line, parsed.end_line),
+                (start, end),
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_repo_flags_and_conflicting_ranges_validate_before_transport() {
+        let parsed = input(&[
+            "--repo-url",
+            "https://github.com/example/demo",
+            "--git-ref",
+            "v1",
+            "--wait",
+            "60000",
+            "--",
+            "-path",
+        ])
+        .unwrap();
+        assert_eq!(parsed.target, "https://github.com/example/demo@v1");
+        assert_eq!(parsed.path.as_deref(), Some("-path"));
+        assert_eq!(parsed.wait_timeout_ms, Some(60000.0));
+        for (args, message) in [
+            (
+                vec!["npm:demo", "src/a.ts:2-9", "--lines", "2"],
+                "Use one line-range form only",
+            ),
+            (
+                vec!["npm:demo", "src/a.ts", "--end", "3", "--lines", "2"],
+                "Use one line-range form only",
+            ),
+            (vec!["npm:demo", "src/a.ts:9-2"], "Path range is reversed"),
+            (
+                vec!["npm:demo", "src/a.ts", "--wait", "60001"],
+                "--wait expects an integer between 0 and 60000",
+            ),
+            (
+                vec!["npm:demo", "src/a.ts", "--lines", "2147483648"],
+                "--lines line: maximum 2147483647",
+            ),
+        ] {
+            assert!(
+                input(&args).unwrap_err().message.starts_with(message),
+                "{args:?}"
+            );
+        }
+    }
+}

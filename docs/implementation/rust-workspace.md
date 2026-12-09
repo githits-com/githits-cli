@@ -20,10 +20,10 @@ in-memory TypeScript MCP server. It writes the packaged asset at
 
 Cargo embeds the generated contract from inside the crate. Rust callers can
 inspect the whole stable catalogue by name through `tool_definition()`.
-`definitions()` returns the implemented `pkg_info` and `grep` descriptors
+`definitions()` returns the implemented `pkg_info`, `grep`, and `read` descriptors
 with callable descriptions. Hosts that also expose `quick_start` can return
 `quick_start_guide()` and append `mcp_session_prerequisite()` to their
-operational tool descriptions. The native stdio server offers those three
+operational tool descriptions. The native stdio server offers those four
 tools. The Rust suite checks that the advertised schemas match native
 input support before a new TypeScript input can drift into the Rust contract.
 
@@ -90,11 +90,29 @@ context was capped. Text uses the same sources, read locators and recovery
 facts. Logical target resolution, path warnings and indexing estimates are
 omitted until the public API supplies them.
 
+### Read
+
+Register the shared `read` descriptor and deserialize calls as `ReadInput`.
+`prepare()` validates the request and applies the MCP file span cap before
+the host calls `ReadQuery::run()` with its `ReadApi` and text options. The API
+client sends one `GET /v1/read` with the exact target, optional path, inclusive
+range, and wait. Read accepts 0–60000 ms and sends a 30000 ms default.
+
+The CLI supports raw output, verbose metadata, and JSON. For paths emitted by
+grep, pass `--literal-path` before the operands to preserve any line-like
+suffix in the path. Pass documentation URLs and page IDs as targets. The
+public API supports file and documentation results. Explicit selectors and
+structured symbol-resolution results need public API support. The field
+contract also tracks missing continuation, provenance, estimates and typed
+recovery evidence. [Read field contract](https://github.com/githits-com/githits-cli/pull/608#field-contract)
+
 ## CLI and authentication
 
 The release build produces `target/release/githits`. Use `pkg info` for text,
-`pkg info --json` for structured output, and `grep` for mixed-source
-matching. `mcp start` serves `quick_start`, `pkg_info` and `grep` over stdio. Use a positional spec or up to 30 repeated `--package` flags in
+`pkg info --json` for structured package output, `grep` for mixed-source
+matching, and `read` to follow an indexed file or page locator.
+`mcp start` serves `quick_start`, `pkg_info`, `grep`, and `read` over stdio.
+Use a positional package spec or up to 30 repeated `--package` flags in
 the CLI, and `target` or `targets` in MCP. The native host sends at most four
 package requests concurrently for each batch. JSON has one `results` entry for
 each input position, including duplicates and lookup errors. Batch text numbers
@@ -143,6 +161,8 @@ bun run smoke:mcp -- --case pkg_info --cli-bin target/release/githits
 bun run smoke:cli -- --case pkg_info --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 bun run smoke:cli -- --case grep --cli-bin target/release/githits --compare-cli-entry dist/cli.js
 bun run smoke:mcp -- --case grep --cli-bin target/release/githits
+bun run smoke:cli -- --case read --cli-bin target/release/githits --compare-cli-entry dist/cli.js
+bun run smoke:mcp -- --case read --cli-bin target/release/githits
 ```
 
 The subset checks unauthenticated handling using an isolated config and uses
@@ -151,5 +171,5 @@ release inputs, disables color, and compares CLI and MCP text and JSON at the
 pipe's default width. It reports known public API differences separately and
 normalizes counts and refresh dates that can change between requests.
 The grep subset tests repository and hosted-documentation matching and
-continuation. It retains the emitted read locators. The full TypeScript suite
-also replays those locators through the `read` tool.
+continuation. The native read subsets replay the emitted repository and hosted
+page locators and check that the returned ranges are preserved.
