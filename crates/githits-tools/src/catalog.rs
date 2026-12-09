@@ -213,6 +213,14 @@ mod tests {
                 definition.input_schema["properties"]["wait_timeout_ms"]["maximum"],
                 githits_api::MAX_SEARCH_WAIT_TIMEOUT_MS
             );
+            let wait_description =
+                definition.input_schema["properties"]["wait_timeout_ms"]["description"]
+                    .as_str()
+                    .unwrap();
+            assert!(
+                wait_description
+                    .contains(&format!("max {}.", githits_api::MAX_SEARCH_WAIT_TIMEOUT_MS))
+            );
         }
         assert_eq!(
             search_definition("search").unwrap().input_schema["properties"]["offset"]["maximum"],

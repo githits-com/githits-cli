@@ -660,3 +660,16 @@ fn search_cli_preserves_order_and_polls_the_exact_reference() {
     assert_eq!(status["searchRef"], reference);
     server.join().unwrap();
 }
+
+#[test]
+fn search_cli_explains_the_missing_scope_in_json() {
+    let output = Command::new(CLI)
+        .args(["search", "router", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "INVALID_ARGUMENT");
+    assert_eq!(error["error"], "Provide at least one --in target.");
+}

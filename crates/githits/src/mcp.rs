@@ -254,28 +254,8 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
         .expect("tool schema object");
     let arguments_object = arguments.as_object_mut().expect("tool arguments object");
     arguments_object.retain(|key, _| properties.contains_key(key));
-    for (key, value) in arguments_object {
-        if properties[key]["type"] == "integer" {
-            let number = match value {
-                Value::Null => Some(0.0),
-                Value::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
-                Value::String(value) => {
-                    let value = value.trim();
-                    if value.is_empty() {
-                        Some(0.0)
-                    } else {
-                        value.parse::<f64>().ok().filter(|value| value.is_finite())
-                    }
-                }
-                _ => None,
-            };
-            if let Some(number) = number {
-                *value = json!(number);
-            }
-        }
-    }
     let mut issues = Vec::new();
-    schema_issues(&schema, &mut arguments, "", &mut issues);
+    validate_schema(&schema, &mut arguments, "", &mut issues, true);
     if !issues.is_empty() {
         return invalid_tool_input(name, &issues.join(", "));
     }
@@ -312,9 +292,72 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
     }
 }
 
+// The TypeScript search schemas use JavaScript Number() coercion for integer inputs.
+fn search_number(mut value: &Value) -> f64 {
+    let mut from_array = false;
+    while let Value::Array(values) = value {
+        match values.as_slice() {
+            [] => return 0.0,
+            [item] => value = item,
+            _ => return f64::NAN,
+        }
+        from_array = true;
+    }
+    let text = match value {
+        Value::Number(value) => return value.as_f64().unwrap_or(f64::NAN),
+        Value::Null => return 0.0,
+        Value::Bool(value) if !from_array => return if *value { 1.0 } else { 0.0 },
+        Value::String(value) => {
+            value.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
+        }
+        _ => return f64::NAN,
+    };
+    match text {
+        "" => return 0.0,
+        "Infinity" | "+Infinity" => return f64::INFINITY,
+        "-Infinity" => return f64::NEG_INFINITY,
+        _ => {}
+    }
+    for (prefix, radix) in [(['x', 'X'], 16), (['o', 'O'], 8), (['b', 'B'], 2)] {
+        if let Some(value) = text
+            .strip_prefix('0')
+            .and_then(|value| value.strip_prefix(prefix))
+        {
+            if value.is_empty() {
+                return f64::NAN;
+            }
+            return value
+                .chars()
+                .try_fold(0.0, |result, ch| {
+                    ch.to_digit(radix)
+                        .map(|digit| result * f64::from(radix) + f64::from(digit))
+                })
+                .unwrap_or(f64::NAN);
+        }
+    }
+    if text
+        .trim_start_matches(['+', '-'])
+        .starts_with(|ch: char| ch.is_ascii_digit() || ch == '.')
+    {
+        text.parse().unwrap_or(f64::NAN)
+    } else {
+        f64::NAN
+    }
+}
+
 /// Collect every schema issue in schema property order, as the TypeScript
 /// MCP server's validator reports them, and normalize integral numbers.
 fn schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec<String>) {
+    validate_schema(schema, value, path, issues, false);
+}
+
+fn validate_schema(
+    schema: &Value,
+    value: &mut Value,
+    path: &str,
+    issues: &mut Vec<String>,
+    coerce_numbers: bool,
+) {
     let kind = schema["type"].as_str().expect("tool schema type");
     let mut issue = |message: String| issues.push(format!("{path}: {message}"));
     if let Some(options) = schema["enum"].as_array()
@@ -326,6 +369,22 @@ fn schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec
             .collect::<Vec<_>>()
             .join("|");
         return issue(format!("Invalid option: expected one of {options}"));
+    }
+    if coerce_numbers && kind == "integer" {
+        let number = search_number(value);
+        if !number.is_finite() {
+            let description = if number.is_nan() {
+                "NaN"
+            } else if number.is_sign_positive() {
+                "Infinity"
+            } else {
+                "-Infinity"
+            };
+            return issue(format!(
+                "Invalid input: expected number, received {description}"
+            ));
+        }
+        *value = json!(number);
     }
     let actual = json_type(value);
     let expected = if kind == "integer" { "number" } else { kind };
@@ -346,7 +405,7 @@ fn schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec
                     format!("{path}.{key}")
                 };
                 if let Some(field) = value.get_mut(key) {
-                    schema_issues(property, field, &key_path, issues);
+                    validate_schema(property, field, &key_path, issues, coerce_numbers);
                 } else if schema["required"]
                     .as_array()
                     .is_some_and(|fields| fields.iter().any(|field| field == key))
@@ -372,7 +431,13 @@ fn schema_issues(schema: &Value, value: &mut Value, path: &str, issues: &mut Vec
                 issue(format!("Too big: expected array to have <={max} items"));
             }
             for (index, item) in values.iter_mut().enumerate() {
-                schema_issues(&schema["items"], item, &format!("{path}.{index}"), issues);
+                validate_schema(
+                    &schema["items"],
+                    item,
+                    &format!("{path}.{index}"),
+                    issues,
+                    coerce_numbers,
+                );
             }
         }
         "string" => {
@@ -508,6 +573,30 @@ mod tests {
         assert_eq!(
             response.content[0].as_text().unwrap().text,
             "Input validation error: Invalid arguments for tool grep: wait_timeout_ms: Too big: expected number to be <=210000"
+        );
+    }
+
+    #[test]
+    fn search_mcp_coerces_the_same_integer_inputs_as_typescript() {
+        let schema = search_definition("search").unwrap().input_schema;
+        let mut arguments = json!({"query": "router", "target":"npm:express", "wait_timeout_ms": [], "offset":[7], "limit":"0x10"});
+        let mut issues = Vec::new();
+        validate_schema(&schema, &mut arguments, "", &mut issues, true);
+        assert!(issues.is_empty());
+        assert_eq!(arguments["limit"], 16);
+        assert_eq!(arguments["offset"], 7);
+        assert_eq!(arguments["wait_timeout_ms"], 0);
+        arguments["limit"] = json!("abc");
+        arguments["offset"] = json!({});
+        arguments["wait_timeout_ms"] = json!("-Infinity");
+        validate_schema(&schema, &mut arguments, "", &mut issues, true);
+        assert_eq!(
+            issues,
+            [
+                "limit: Invalid input: expected number, received NaN",
+                "offset: Invalid input: expected number, received NaN",
+                "wait_timeout_ms: Invalid input: expected number, received -Infinity",
+            ]
         );
     }
 

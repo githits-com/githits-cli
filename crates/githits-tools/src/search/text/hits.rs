@@ -108,7 +108,7 @@ fn repository_header(hit: &SearchHit, use_color: bool) -> String {
     let locator = &hit.locator;
     let target = color(
         &sanitize(&label(&hit.target_label, locator.repo_url.as_deref())),
-        "\x1b[36m",
+        "\x1b[1m\x1b[36m",
         use_color,
     );
     let bounds = locator

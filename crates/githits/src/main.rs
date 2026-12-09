@@ -205,7 +205,11 @@ fn parse_cli() -> Result<Cli, ExitCode> {
                 } else {
                     "targets"
                 };
-                format!("error: missing required argument '{name}'")
+                if search && name == "in" {
+                    "Provide at least one --in target.".into()
+                } else {
+                    format!("error: missing required argument '{name}'")
+                }
             }
             ErrorKind::UnknownArgument => error.get(ContextKind::InvalidArg).map_or_else(
                 || "error: unknown option".into(),
