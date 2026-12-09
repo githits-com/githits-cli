@@ -108,9 +108,10 @@ fn parse_depth(value: &str) -> Result<f64, Failure> {
     let digits = trimmed.strip_prefix('-').unwrap_or(trimmed);
     if !digits.is_empty()
         && digits.bytes().all(|byte| byte.is_ascii_digit())
-        && let Ok(parsed) = trimmed.parse()
+        && let Ok(parsed) = trimmed.parse::<f64>()
     {
-        return Ok(parsed);
+        // TypeScript prints negative zero as zero in the validation error.
+        return Ok(parsed + 0.0);
     }
     Err(configuration(&format!(
         "--depth expects an integer between 1 and 10. Got '{value}'."
@@ -190,5 +191,10 @@ mod tests {
                 .message
                 .contains("missing a registry prefix")
         );
+    }
+
+    #[test]
+    fn negative_zero_depth_uses_the_same_error_as_zero() {
+        assert_eq!(parse_depth("-0").unwrap().to_string(), "0");
     }
 }
