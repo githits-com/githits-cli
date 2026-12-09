@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -65,9 +66,12 @@ fn migrate_tokens(
     }));
     let Some(index) = index else {
         if ambiguous {
-            eprintln!(
-                "Warning: multiple legacy plaintext auth entries exist with ambiguous timestamps; no canonical config-path entry was found, so the legacy entries were left intact."
-            );
+            static AMBIGUOUS_WARNING: Once = Once::new();
+            AMBIGUOUS_WARNING.call_once(|| {
+                eprintln!(
+                    "Warning: multiple legacy plaintext auth entries exist with ambiguous timestamps; no canonical config-path entry was found, so the legacy entries were left intact."
+                );
+            });
         }
         return Ok(None);
     };

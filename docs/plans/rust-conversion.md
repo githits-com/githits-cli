@@ -154,7 +154,7 @@ CI:
 | Item | Status | Resolved by | Latest phase |
 | --- | --- | --- | --- |
 | The public API accepts personal tokens | Existing TypeScript OAuth logins work in production and development. Personal tokens remain unverified. | One authenticated public API call with a personal token | Host features |
-| Rust reads the Keychain entries the TypeScript CLI wrote | Verified with the native macOS Keychain adapter and existing production and development logins. Windows chunking and Linux secret service remain in the host-features phase. | Authenticated release-binary package-info calls | Host features |
+| Rust reads the keychain entries the TypeScript CLI wrote | macOS was verified with existing logins during the spike. The Windows chunk reader and Linux adapter are implemented. Their OS credential-store interoperability remains unverified. | Before publishing, run the release binary against TypeScript-written fixture entries in isolated Windows Credential Manager and Linux Secret Service stores. | Distribution (phase 6) |
 | Config field validation matches TypeScript for incorrectly typed `auth` and `auth.storage` | Decide whether to fix TypeScript accepting a non-table `auth` value, such as a TOML date, before matching its behavior. | Port config parsing and validation. | Host features (phase 5) |
 | The public API path is efficient enough for each tool | Package info and grep measured. Other tools remain unverified. | [Package-info timing](https://github.com/githits-com/githits-cli/pull/599), [batch timing](https://github.com/githits-com/githits-cli/pull/600) and the [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Measure each tool as it is ported. | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read`, `list` and `search`. Other tools remain unverified. | Field contract table per tool | Each tool port |
@@ -162,6 +162,7 @@ CI:
 | An external host can embed `githits-tools` without depending on the binary | Verified by the spike part 1 embedding test. | `crates/githits-tools/tests/embedding.rs` | Spike part 1 |
 | The pinned Rust MCP SDK can match TypeScript's oldest legacy negotiation | Both lifecycle paths respond, with a different negotiation result for `2024-10-07`. The SDK exposes a supported-revisions override. | Verify explicit revision advertisement, negotiation and calls against the same legacy and modern wire probes | Host features (phase 5) |
 | The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
+| Linux distribution without a preinstalled D-Bus library | The host development build uses the system libdbus runtime, even for help and environment-token invocations. The TypeScript binding vendors libdbus. | Choose and verify a Linux distribution approach in an image without libdbus. Review the license obligations before choosing to bundle or statically link it. | Distribution (phase 6) |
 
 ## Cross-cutting considerations
 
@@ -402,7 +403,9 @@ independently through the existing tool entry points.
    same lock. Keep token comparisons, load-after-lock, and atomic writes
    inside that boundary. Test cross-process exclusion, abandoned locks,
    Windows handoff, and concurrent writes by both hosts to one fake auth
-   directory. Use fixture keyring adapters and temporary directories.
+   directory. Commit the cross-host mutation fixture with refresh and logout
+   so it exercises a real write path. Use fixture keyring adapters and
+   temporary directories.
 3. Add `githits auth status` and `githits logout` through the credential store.
    Match the exact status text and exit behavior for environment token,
    missing, current, refreshed and expired credentials. Status with an
