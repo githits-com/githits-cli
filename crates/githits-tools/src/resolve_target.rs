@@ -56,12 +56,12 @@ impl ResolveTargetInput {
         reject_canonical_target(name)?;
         let limit = self.limit.unwrap_or(DEFAULT_LIMIT.into());
         if limit.fract() != 0.0 || !(1.0..=MAX_RESOLVE_TARGET_LIMIT.into()).contains(&limit) {
-            let label = match syntax {
-                ResolveTargetSyntax::Cli => "--limit",
-                ResolveTargetSyntax::Mcp => "limit",
+            let (label, supplied) = match syntax {
+                ResolveTargetSyntax::Cli => ("--limit", format!("'{limit}'")),
+                ResolveTargetSyntax::Mcp => ("limit", limit.to_string()),
             };
             return Err(ToolError::argument(format!(
-                "{label} expects an integer between 1 and {MAX_RESOLVE_TARGET_LIMIT}. Got {limit}."
+                "{label} expects an integer between 1 and {MAX_RESOLVE_TARGET_LIMIT}. Got {supplied}."
             )));
         }
         let registries = registries(&self.registries)?;

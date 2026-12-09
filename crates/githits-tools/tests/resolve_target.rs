@@ -112,6 +112,26 @@ async fn projects_resolver_evidence_without_replacing_the_canonical_coordinate()
     );
 }
 
+#[test]
+fn names_the_host_limit_argument_in_validation_errors() {
+    for (syntax, message) in [
+        (
+            ResolveTargetSyntax::Cli,
+            "--limit expects an integer between 1 and 20. Got '21'.",
+        ),
+        (
+            ResolveTargetSyntax::Mcp,
+            "limit expects an integer between 1 and 20. Got 21.",
+        ),
+    ] {
+        let error = input(json!({"name":"example","limit":21}))
+            .prepare(syntax)
+            .err()
+            .unwrap();
+        assert_eq!(error.message, message);
+    }
+}
+
 #[tokio::test]
 async fn continuation_uses_confidence_ambiguity_safety_and_the_native_target_parser() {
     for (target, status, confidence, ambiguous, expected) in [
