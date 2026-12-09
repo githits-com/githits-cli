@@ -21,61 +21,6 @@ interface CandidateOverrides extends Partial<ResolveTargetTarget> {
   score?: number;
 }
 
-it("wraps resolver prose at the caller width while keeping actionable tokens whole", () => {
-  const replay =
-    "site:example.test/guide/a-very-long-existing-documentation-collection";
-  const site = candidate({
-    kind: "SITE",
-    canonicalKey: replay,
-    searchTarget: replay,
-    description:
-      "First line of public docs.\nSecond line has enough words to wrap cleanly at a narrow width.",
-  });
-  const advisoryId = "MAL-2026-1234-that-is-long-enough-for-a-narrow-terminal";
-  const warning = candidate({
-    latestVersionMaliciousStatus: "UNKNOWN",
-    latestVersionMaliciousEvidence: {
-      advisories: [{ osvId: advisoryId, classificationReasons: [] }],
-      totalCount: 1,
-      truncated: false,
-    },
-  });
-  const selected = result({
-    best: site,
-    targets: [site, warning],
-    protectedMatches: [],
-  });
-  const width = 54;
-  const cli = formatResolveTargetTerminal(selected, {
-    name: "documentation",
-    width,
-  });
-  const mcp = formatResolveTargetMcpText(selected, {
-    name: "documentation",
-    width,
-  });
-  for (const rendered of [cli, mcp]) {
-    const lines = rendered.split("\n");
-    const start = lines.findIndex((line) => line.startsWith("     First line"));
-    expect(start).toBeGreaterThan(0);
-    expect(lines[start + 1]?.startsWith("     ")).toBe(true);
-    const description = lines.slice(start, start + 2);
-    expect(description.every((line) => line.length <= width)).toBe(true);
-    expect(description.join(" ")).toContain("docs. Second line");
-    expect(
-      lines.some((line) =>
-        line.includes(`https://osv.dev/vulnerability/${advisoryId}`),
-      ),
-    ).toBe(true);
-  }
-  expect(cli.split("\n")).toContain(
-    `  githits search '<query>' --in '${replay}' --source docs`,
-  );
-  expect(mcp.split("\n").some((line) => line.includes(`"${replay}"`))).toBe(
-    true,
-  );
-});
-
 function candidate(
   overrides: CandidateOverrides = {},
 ): ResolveTargetTarget & { confidence: string } {
@@ -505,6 +450,64 @@ describe("findResolveTargetBestTarget", () => {
 });
 
 describe("formatResolveTargetTerminal", () => {
+  it("wraps resolver prose at the caller width while keeping actionable tokens whole", () => {
+    const replay =
+      "site:example.test/guide/a-very-long-existing-documentation-collection";
+    const site = candidate({
+      kind: "SITE",
+      canonicalKey: replay,
+      searchTarget: replay,
+      description:
+        "First line of public docs.\nSecond line has enough words to wrap cleanly at a narrow width.",
+    });
+    const advisoryId =
+      "MAL-2026-1234-that-is-long-enough-for-a-narrow-terminal";
+    const warning = candidate({
+      latestVersionMaliciousStatus: "UNKNOWN",
+      latestVersionMaliciousEvidence: {
+        advisories: [{ osvId: advisoryId, classificationReasons: [] }],
+        totalCount: 1,
+        truncated: false,
+      },
+    });
+    const selected = result({
+      best: site,
+      targets: [site, warning],
+      protectedMatches: [],
+    });
+    const width = 54;
+    const cli = formatResolveTargetTerminal(selected, {
+      name: "documentation",
+      width,
+    });
+    const mcp = formatResolveTargetMcpText(selected, {
+      name: "documentation",
+      width,
+    });
+    for (const rendered of [cli, mcp]) {
+      const lines = rendered.split("\n");
+      const start = lines.findIndex((line) =>
+        line.startsWith("     First line"),
+      );
+      expect(start).toBeGreaterThan(0);
+      expect(lines[start + 1]?.startsWith("     ")).toBe(true);
+      const description = lines.slice(start, start + 2);
+      expect(description.every((line) => line.length <= width)).toBe(true);
+      expect(description.join(" ")).toContain("docs. Second line");
+      expect(
+        lines.some((line) =>
+          line.includes(`https://osv.dev/vulnerability/${advisoryId}`),
+        ),
+      ).toBe(true);
+    }
+    expect(cli.split("\n")).toContain(
+      `  githits search '<query>' --in '${replay}' --source docs`,
+    );
+    expect(mcp.split("\n").some((line) => line.includes(`"${replay}"`))).toBe(
+      true,
+    );
+  });
+
   it("renders direct and relation-only identities as one understandable group", () => {
     const packageTarget = candidate({
       groupKey: "github:expressjs/express",
