@@ -1,8 +1,9 @@
 use crate::{Failure, PackageOutput, Surface, execute};
 use githits_tools::{
-    DependencyInput, DependencySyntax, DependencyTextOptions, Format, GrepInput, GrepSyntax,
-    GrepTextOptions, ListInput, ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax,
-    ReadTextOptions, SearchInput, SearchStatusInput, SearchTextOptions, TextOptions, definitions,
+    CodeDiffMcpInput, CodeDiffSide, DependencyInput, DependencySyntax, DependencyTextOptions,
+    Format, GrepInput, GrepSyntax, GrepTextOptions, ListInput, ListSyntax, ListTextOptions,
+    PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions, SearchInput, SearchStatusInput,
+    SearchTextOptions, TextOptions, code_diff_retry, definitions, format_code_diff_error,
     format_grep_error, format_list_error, mcp_session_prerequisite, quick_start_guide,
     search_definition, tool_definition,
 };
@@ -104,6 +105,13 @@ where
             )
             .await
             .into());
+        }
+        if request.name == "code_diff" {
+            return Ok(
+                call_code_diff(Value::Object(request.arguments.unwrap_or_default()))
+                    .await
+                    .into(),
+            );
         }
         if request.name == "pkg_deps" {
             return Ok(
@@ -247,6 +255,41 @@ async fn call_list(mut arguments: Value) -> CallToolResult {
             let output = match format {
                 Format::Json => error.json(),
                 Format::Text => format_list_error(&error, &target, 80),
+            };
+            CallToolResult::error(vec![ContentBlock::text(output)])
+        }
+    }
+}
+
+async fn call_code_diff(mut arguments: Value) -> CallToolResult {
+    let descriptor = tool_definition("code_diff").expect("code diff descriptor");
+    let mut issues = Vec::new();
+    schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
+    if !issues.is_empty() {
+        return invalid_tool_input("code_diff", &issues.join(", "));
+    }
+    let input: CodeDiffMcpInput = match serde_json::from_value(arguments) {
+        Ok(input) => input,
+        Err(error) => return invalid_tool_input("code_diff", &error.to_string()),
+    };
+    let format = input.format;
+    match crate::code_diff::execute(input).await {
+        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
+        Err(mut error) => {
+            if let Some(retry) = code_diff_retry(&error) {
+                let side = match retry.side {
+                    CodeDiffSide::From => "from",
+                    CodeDiffSide::To => "to",
+                };
+                let action = format!("Retry code_diff with {side}={}.", json!(retry.replacement));
+                if let Some(details) = &mut error.details {
+                    details["action"] = json!(action);
+                }
+            }
+            add_auth_action(&mut error);
+            let output = match format {
+                Format::Json => error.json(),
+                Format::Text => format_code_diff_error(&error, false, 80),
             };
             CallToolResult::error(vec![ContentBlock::text(output)])
         }
@@ -885,6 +928,7 @@ mod tests {
                         search,
                         search_status,
                         deps,
+                        diff,
                     ] = tools.as_slice()
                     else {
                         panic!("expected eight registered tools");
@@ -900,6 +944,17 @@ mod tests {
                     assert_eq!(list["name"], "list");
                     assert_eq!(list["inputSchema"], descriptor.input_schema);
                     assert_eq!(list["annotations"]["readOnlyHint"], true);
+                    let descriptor = tool_definition("code_diff").unwrap();
+                    assert_eq!(diff["name"], "code_diff");
+                    assert_eq!(
+                        diff["description"],
+                        format!(
+                            "{}\n\n{}",
+                            descriptor.description,
+                            mcp_session_prerequisite()
+                        ),
+                    );
+                    assert_eq!(diff["inputSchema"], descriptor.input_schema);
                     let descriptor = tool_definition("pkg_deps").unwrap();
                     assert_eq!(deps["name"], "pkg_deps");
                     assert_eq!(deps["inputSchema"], descriptor.input_schema);

@@ -17,8 +17,9 @@ pub use catalog::{
     quick_start_guide, search_definition, tool_definition,
 };
 pub use code_diff::{
-    CodeDiffMcpInput, CodeDiffOptions, CodeDiffOutcome, CodeDiffQuery, CodeDiffRetry, CodeDiffView,
-    code_diff_retry,
+    CodeDiffMcpInput, CodeDiffOptions, CodeDiffOutcome, CodeDiffQuery, CodeDiffRetry,
+    CodeDiffTerminal, CodeDiffTerminalOptions, CodeDiffView, code_diff_retry,
+    format_code_diff_error,
 };
 pub use dependencies::{
     DependencyInput, DependencyLifecycleInput, DependencyOutcome, DependencyQuery,

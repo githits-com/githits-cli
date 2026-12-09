@@ -112,6 +112,43 @@ pub struct CodeDiffRetry<'a> {
     pub replacement: &'a str,
 }
 
+impl CodeDiffRetry<'_> {
+    /// Replace the failed endpoint in the original range and keep the other operands intact.
+    pub fn cli_action(&self, original: &[String], range: &str) -> Option<String> {
+        let (from, to) = range.split_once("..")?;
+        let updated = match self.side {
+            CodeDiffSide::From => format!("{}..{to}", self.replacement),
+            CodeDiffSide::To => format!("{from}..{}", self.replacement),
+        };
+        let separator = original
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(original.len());
+        let positional = original[..separator].iter().rposition(|arg| arg == range)?;
+        if updated == range {
+            return None;
+        }
+        let args = original
+            .iter()
+            .enumerate()
+            .map(|(index, arg)| {
+                let arg = if index == positional { &updated } else { arg };
+                if !arg.is_empty()
+                    && arg
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"_:@%+=,./-".contains(&byte))
+                {
+                    arg.clone()
+                } else {
+                    crate::format::shell_quote(arg)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        Some(format!("Try: githits {args}"))
+    }
+}
+
 pub fn code_diff_retry(error: &ToolError) -> Option<CodeDiffRetry<'_>> {
     let details = error.details.as_ref()?;
     let side = match details["side"].as_str()? {
@@ -119,38 +156,290 @@ pub fn code_diff_retry(error: &ToolError) -> Option<CodeDiffRetry<'_>> {
         "to" => CodeDiffSide::To,
         _ => return None,
     };
-    let list = |name| {
-        details[name]
-            .as_array()
-            .filter(|entries| !entries.is_empty())
-    };
-    let replacement = match error.code {
-        "VERSION_NOT_FOUND" => {
-            if details["repoUrl"].as_str().is_some() && list("suggestedRefs").is_some() {
-                return None;
-            }
-            list("availableVersions")
-                .and_then(|rows| {
-                    rows.iter()
-                        .filter_map(|row| row["version"].as_str())
-                        .find(|value| !value.is_empty())
-                })
-                .or_else(|| list("publishedVersions")?.first()?.as_str())?
-        }
-        "REF_NOT_FOUND" => {
-            if list("refKinds").is_some() {
-                return None;
-            }
-            list("suggestedRefs")
-                .or_else(|| list("availableRefs"))
-                .or_else(|| list("availableVersions"))?
-                .first()?["ref"]
-                .as_str()?
-        }
-        _ => return None,
-    };
+    let replacement = suggestions(error, details).into_iter().next()?;
     if replacement.is_empty() || replacement.contains('\0') {
         return None;
     }
     Some(CodeDiffRetry { side, replacement })
+}
+
+fn entries<'a>(details: &'a Value, key: &str) -> &'a [Value] {
+    details[key]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+
+fn strings<'a>(details: &'a Value, key: &str) -> Vec<&'a str> {
+    entries(details, key)
+        .iter()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+fn suggestions<'a>(error: &ToolError, details: &'a Value) -> Vec<&'a str> {
+    match error.code {
+        "VERSION_NOT_FOUND" => {
+            if details["repoUrl"].as_str().is_some()
+                && !entries(details, "suggestedRefs").is_empty()
+            {
+                return Vec::new();
+            }
+            let versions: Vec<_> = entries(details, "availableVersions")
+                .iter()
+                .filter_map(|row| row["version"].as_str())
+                .filter(|value| !value.is_empty())
+                .collect();
+            if versions.is_empty() {
+                strings(details, "publishedVersions")
+            } else {
+                versions
+            }
+        }
+        "REF_NOT_FOUND" if entries(details, "refKinds").is_empty() => {
+            ["suggestedRefs", "availableRefs", "availableVersions"]
+                .into_iter()
+                .map(|key| entries(details, key))
+                .find(|values| !values.is_empty())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|row| row["ref"].as_str())
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Human output for CodeDiff comparison errors, including the failed side and retry when supplied.
+pub fn format_code_diff_error(error: &ToolError, cli: bool, width: usize) -> String {
+    use crate::format::{sanitize, wrap};
+
+    let details = error.details.as_ref().unwrap_or(&Value::Null);
+    let action = details["action"].as_str();
+    let side = details["side"].as_str();
+    let stage = details["stage"].as_str();
+    let limit = details["limitKind"].as_str();
+    let lookup = matches!(error.code, "REF_NOT_FOUND" | "VERSION_NOT_FOUND");
+    let truncated = details["publishedVersionsTruncated"]
+        .as_bool()
+        .unwrap_or_default();
+    let ref_kinds = strings(details, "refKinds");
+    let versions = entries(details, "availableVersions");
+    let available_refs = entries(details, "availableRefs");
+    let formatted_versions: Vec<_> = versions
+        .iter()
+        .filter_map(|entry| {
+            let reference = entry["ref"].as_str()?;
+            let version = entry["version"].as_str();
+            Some(version.map_or_else(
+                || reference.to_owned(),
+                |version| format!("{version} (ref: {reference})"),
+            ))
+        })
+        .collect();
+    let mut rows = vec![error.message.clone()];
+    if lookup {
+        let suggestions = suggestions(error, details);
+        let identity = if error.code == "REF_NOT_FOUND" && !suggestions.is_empty() {
+            details["repoUrl"]
+                .as_str()
+                .zip(details["gitRef"].as_str())
+                .map(|(repo, reference)| format!("Repository {repo} has no ref {reference}."))
+        } else {
+            None
+        };
+        if let Some(identity) = identity {
+            rows[0] = identity;
+            if suggestions.len() > 1 || action.is_none() {
+                rows.push(format!(
+                    "Did you mean {}?",
+                    recovery_list(&suggestions, 5, truncated)
+                ));
+            }
+        } else if (side.is_some() || stage.is_some())
+            && !error.message.to_ascii_lowercase().contains("did you mean")
+            && !(suggestions.len() == 1 && action.is_some())
+        {
+            if error.code == "VERSION_NOT_FOUND" && !versions.is_empty() {
+                rows.push(format!(
+                    "Available versions/refs: {}",
+                    recovery_list(&formatted_versions, 5, false)
+                ));
+            } else if !suggestions.is_empty() {
+                let label = if error.code == "REF_NOT_FOUND" {
+                    "Available refs"
+                } else {
+                    "Published versions"
+                };
+                rows.push(format!(
+                    "{label}: {}",
+                    recovery_list(&suggestions, 5, truncated)
+                ));
+            }
+        }
+    } else if !cli {
+        let refs: Vec<_> = available_refs
+            .iter()
+            .filter_map(|entry| entry["ref"].as_str())
+            .collect();
+        let published = strings(details, "publishedVersions");
+        if !versions.is_empty() || !refs.is_empty() || !published.is_empty() {
+            rows.push(String::new());
+        }
+        if !formatted_versions.is_empty() {
+            rows.push(format!(
+                "Available versions/refs: {}",
+                recovery_list(&formatted_versions, 5, false)
+            ));
+        }
+        if !refs.is_empty() {
+            rows.push(format!(
+                "Available refs: {}",
+                recovery_list(&refs, 5, false)
+            ));
+        }
+        if !published.is_empty() {
+            rows.push(format!("Published versions: {}", published.join(", ")));
+        }
+    }
+    if !cli || lookup {
+        if !ref_kinds.is_empty() {
+            rows.push(format!("Matching ref types: {}", ref_kinds.join(", ")));
+        }
+        if let Some(side) = side {
+            rows.push(format!("Comparison side: {side}"));
+        }
+    }
+    if lookup {
+        if let Some(stage) = stage {
+            rows.push(format!("Stage: {stage}"));
+        }
+        if let Some(limit) = limit {
+            rows.push(format!("Limit: {limit}"));
+        }
+    }
+    let timing = if error.code == "RATE_LIMITED" && error.retryable {
+        details["retryAfterSeconds"].as_u64().or_else(|| {
+            details["retryAfterMs"]
+                .as_u64()
+                .map(|delay| delay.div_ceil(1000))
+        })
+    } else {
+        None
+    };
+    if let Some(seconds) = timing {
+        let advice = match seconds {
+            0 => "Try again now.".to_owned(),
+            1 => "Try again in 1 second.".to_owned(),
+            _ => format!("Try again in {seconds} seconds."),
+        };
+        if !rows[0].contains(&advice) {
+            let message = rows[0]
+                .strip_suffix("; retry after the limit resets.")
+                .map_or_else(|| rows[0].clone(), |message| format!("{message}."));
+            let punctuation = if message.ends_with(['.', '!', '?']) {
+                ""
+            } else {
+                "."
+            };
+            rows[0] = format!("{message}{punctuation} {advice}");
+        }
+    }
+    let already_advised = rows.iter().any(|row| {
+        let lower = row.to_ascii_lowercase();
+        lower.contains("try again")
+            || lower
+                .split(|ch: char| !ch.is_ascii_alphanumeric())
+                .any(|word| word == "retry")
+    });
+    let mut output: Vec<_> = rows
+        .iter()
+        .flat_map(|line| {
+            line.split('\n').map(|line| {
+                if cli && !lookup {
+                    sanitize(line)
+                } else {
+                    wrap(line, width, false)
+                }
+            })
+        })
+        .collect();
+    if let Some(action) = action {
+        if lookup || (!cli && !rows.iter().any(|line| line.contains(action))) {
+            output.push(String::new());
+            output.extend(action.split('\n').map(sanitize));
+        }
+    } else if !lookup && error.retryable && timing.is_none() && !already_advised {
+        if cli {
+            if let Some(advice) = match error.code {
+                "TIMEOUT" => Some(" Try again."),
+                "RATE_LIMITED" => Some(" Try again shortly."),
+                _ => None,
+            } {
+                output[0].push_str(advice);
+            }
+        } else {
+            output.extend([String::new(), "Try again.".into()]);
+        }
+    }
+    if cli && !lookup {
+        for (label, value) in [("side", side), ("stage", stage), ("limit", limit)] {
+            if let Some(value) = value {
+                output.push(format!("  {label}: {}", sanitize(value)));
+            }
+        }
+        let published = strings(details, "publishedVersions");
+        if !published.is_empty() {
+            output.push(format!(
+                "  published versions: {}",
+                recovery_list(&published, 8, truncated)
+            ));
+        }
+        if !versions.is_empty() {
+            let available: Vec<_> = versions
+                .iter()
+                .filter_map(|entry| {
+                    let reference = entry["ref"].as_str()?;
+                    Some(entry["version"].as_str().map_or_else(
+                        || format!("ref: {reference}"),
+                        |version| format!("{version} (ref: {reference})"),
+                    ))
+                })
+                .collect();
+            output.push(format!(
+                "  available versions: {}",
+                recovery_list(&available, 8, false)
+            ));
+        }
+        for (field, label) in [
+            ("availableRefs", "available refs"),
+            ("suggestedRefs", "suggested refs"),
+        ] {
+            let refs: Vec<_> = entries(details, field)
+                .iter()
+                .filter_map(|entry| entry["version"].as_str().or_else(|| entry["ref"].as_str()))
+                .collect();
+            if !refs.is_empty() {
+                output.push(format!("  {label}: {}", recovery_list(&refs, 8, false)));
+            }
+        }
+    }
+    output.join("\n")
+}
+
+fn recovery_list(values: &[impl AsRef<str>], limit: usize, truncated: bool) -> String {
+    let omitted = values.len().saturating_sub(limit);
+    let suffix = match (truncated, omitted) {
+        (true, 0) => " (+more)".into(),
+        (true, omitted) => format!(" (+{omitted}+ more)"),
+        (false, 0) => String::new(),
+        (false, omitted) => format!(" (+{omitted} more)"),
+    };
+    let shown = values
+        .iter()
+        .take(limit)
+        .map(|value| crate::format::sanitize(value.as_ref()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{shown}{suffix}")
 }

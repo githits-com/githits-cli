@@ -1,4 +1,5 @@
 mod auth;
+mod code_diff;
 mod dependencies;
 mod grep;
 mod list;
@@ -43,6 +44,11 @@ enum Command {
         #[command(subcommand)]
         command: PackageCommand,
     },
+    /// Compare exact source changes.
+    Code {
+        #[command(subcommand)]
+        command: CodeCommand,
+    },
     /// Run GitHits as an MCP server.
     Mcp {
         #[command(subcommand)]
@@ -72,6 +78,12 @@ enum PackageCommand {
 }
 
 #[derive(Subcommand)]
+enum CodeCommand {
+    /// Compare resolved repository trees.
+    Diff(Box<code_diff::CodeDiffArgs>),
+}
+
+#[derive(Subcommand)]
 enum McpCommand {
     /// Start the stdio MCP server.
     Start,
@@ -84,6 +96,9 @@ async fn main() -> ExitCode {
         Err(exit) => return exit,
     };
     match cli.command {
+        Command::Code {
+            command: CodeCommand::Diff(args),
+        } => args.run().await,
         Command::Grep(args) => args.run().await,
         Command::List(args) => args.run().await,
         Command::Read(args) => args.run().await,

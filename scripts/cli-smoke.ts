@@ -45,7 +45,14 @@ interface ErrorEnvelope {
 export interface CliSmokeOptions {
   mode: "live" | "unauthenticated";
   target: CliLaunchTarget;
-  caseName?: "pkg_info" | "pkg_deps" | "grep" | "read" | "list" | "search";
+  caseName?:
+    | "pkg_info"
+    | "pkg_deps"
+    | "grep"
+    | "read"
+    | "list"
+    | "search"
+    | "code_diff";
   compare?: CliLaunchTarget;
 }
 
@@ -400,13 +407,14 @@ export function parseCliSmokeArgs(
         caseName ||
         (requested !== "pkg_info" &&
           requested !== "pkg_deps" &&
+          requested !== "code_diff" &&
           requested !== "grep" &&
           requested !== "read" &&
           requested !== "list" &&
           requested !== "search")
       ) {
         throw new Error(
-          "--case must specify pkg_info, pkg_deps, grep, read, list, or search once",
+          "--case must specify pkg_info, pkg_deps, code_diff, grep, read, list, or search once",
         );
       }
       caseName = requested;
@@ -436,7 +444,7 @@ export function parseCliSmokeArgs(
 
   if (compare && (!caseName || parsed.target.kind !== "native")) {
     throw new Error(
-      "--compare-cli-entry requires --case pkg_info, pkg_deps, grep, read, list, or search and --cli-bin",
+      "--compare-cli-entry requires --case pkg_info, pkg_deps, code_diff, grep, read, list, or search and --cli-bin",
     );
   }
   return {
@@ -1069,6 +1077,7 @@ async function assertMcpContractComparison(
     assertDeepEqual(
       actual.tools.map(({ name }) => name).sort(),
       [
+        "code_diff",
         "grep",
         "list",
         "pkg_deps",
@@ -2691,6 +2700,306 @@ export function compareDependencyJson(
     }
     return false;
   });
+}
+
+export function compareCodeDiffJson(
+  actual: unknown,
+  expected: unknown,
+): PackageComparison {
+  return compareJsonFields(
+    actual,
+    expected,
+    (path) =>
+      path === "from.releaseCorrespondence" ||
+      path === "to.releaseCorrespondence" ||
+      path === "details.codeDiffResolution",
+  );
+}
+
+async function runCodeDiffCliSubset(options: CliSmokeOptions): Promise<void> {
+  const target = options.target;
+  const isolated = createIsolatedSmokeEnvironment("githits-cli-code-diff-");
+  const pkg = "npm:express";
+  const repo = "https://github.com/expressjs/express";
+  const packageEndpoints = { target: pkg, from: "4.18.1", to: "4.18.2" };
+  const repositoryEndpoints = { ...packageEndpoints, target: repo };
+  const direct = [
+    "code",
+    "diff",
+    pkg,
+    "4.18.1..4.18.2",
+    "--name-only",
+    "--max-files",
+    "1",
+  ];
+  try {
+    assertJsonErrorCode(
+      await runCliWithEnv([...direct, "--json"], isolated.env, target),
+      "code diff auth",
+      "AUTH_REQUIRED",
+    );
+    console.log("CLI code diff unauthenticated smoke passed");
+  } finally {
+    isolated.cleanup();
+  }
+  if (options.mode === "unauthenticated") return;
+
+  const env = {
+    ...inheritedEnv(),
+    GITHITS_DISABLE_UPDATE_CHECK: "1",
+    GITHITS_DISABLE_SKILL_UPDATE: "1",
+    NO_COLOR: "1",
+  };
+  const probe = await runCliWithEnv([...direct, "--json"], env, target);
+  if (
+    probe.exitCode !== 0 &&
+    assertCleanErrorEnvelope(probe.stderr, "code diff probe").code ===
+      "AUTH_REQUIRED"
+  ) {
+    assert(
+      !options.compare,
+      "Authenticated code diff comparison requires a login",
+    );
+    console.log("AUTH_REQUIRED: live code diff smoke skipped");
+    return;
+  }
+  assertJsonOutput(probe, "code diff probe");
+
+  const missingRepo =
+    "https://github.com/expressjs/githits-diff-parity-nonexistent-20472";
+  const cases = [
+    {
+      label: "package inventory",
+      cli: direct,
+      mcp: { ...packageEndpoints, view: "name-only", max_files: 1 },
+    },
+    {
+      label: "default MCP inventory",
+      cli: [
+        "code",
+        "diff",
+        pkg,
+        "4.18.1..4.18.2",
+        "--name-status",
+        "--max-files",
+        "1",
+      ],
+      mcp: { ...packageEndpoints, max_files: 1 },
+    },
+    {
+      label: "repository stats",
+      cli: [
+        "code",
+        "diff",
+        "--repo-url",
+        repo,
+        "4.18.1..4.18.2",
+        "--stat",
+        "--verbose",
+        "--max-files",
+        "2",
+      ],
+      mcp: { ...repositoryEndpoints, view: "stat", max_files: 2 },
+    },
+    {
+      label: "package patch",
+      cli: [
+        "code",
+        "diff",
+        pkg,
+        "4.18.1..4.18.2",
+        "--max-files",
+        "1",
+        "--",
+        "lib/**",
+      ],
+      mcp: {
+        ...packageEndpoints,
+        view: "patch",
+        max_files: 1,
+        path_glob: "lib/**",
+      },
+    },
+    {
+      label: "missing version",
+      cli: [
+        "code",
+        "diff",
+        pkg,
+        "4.18.1..9999.99.99",
+        "--name-only",
+        "--max-files",
+        "1",
+      ],
+      mcp: {
+        ...packageEndpoints,
+        to: "9999.99.99",
+        view: "name-only",
+        max_files: 1,
+      },
+      error: "VERSION_NOT_FOUND",
+      side: "to",
+    },
+    {
+      label: "missing ref",
+      cli: [
+        "code",
+        "diff",
+        "--repo-url",
+        repo,
+        "v99.99.99-nope..4.18.2",
+        "--name-only",
+        "--max-files",
+        "1",
+      ],
+      mcp: {
+        ...repositoryEndpoints,
+        from: "v99.99.99-nope",
+        view: "name-only",
+        max_files: 1,
+      },
+      error: "REF_NOT_FOUND",
+      side: "from",
+    },
+    {
+      label: "missing repository",
+      cli: [
+        "code",
+        "diff",
+        "--repo-url",
+        missingRepo,
+        "4.18.1..4.18.2",
+        "--name-only",
+      ],
+      mcp: { ...repositoryEndpoints, target: missingRepo, view: "name-only" },
+      error: "NOT_FOUND",
+      side: "from",
+    },
+  ];
+  for (const sample of cases) {
+    for (const format of ["text", "json"] as const) {
+      for (const surface of ["CLI", "MCP"] as const) {
+        const context = `code diff ${sample.label} ${surface} ${format}`;
+        const execute = async (launch: CliLaunchTarget): Promise<unknown> => {
+          if (surface === "MCP") {
+            const output = await runMcpOutput(
+              "code_diff",
+              { ...sample.mcp, format },
+              env,
+              launch,
+              sample.error ? 1 : 0,
+            );
+            return format === "json" ? JSON.parse(output) : output;
+          }
+          const separator = sample.cli.indexOf("--");
+          const split = separator === -1 ? sample.cli.length : separator;
+          const argv =
+            format === "json"
+              ? [
+                  ...sample.cli.slice(0, split),
+                  "--json",
+                  ...sample.cli.slice(split),
+                ]
+              : sample.cli;
+          const result = await runCliWithEnv(argv, env, launch);
+          assert(
+            result.exitCode === (sample.error ? 1 : 0),
+            `${context}: unexpected command status ${result.exitCode}`,
+          );
+          if (format === "text")
+            return { stdout: result.stdout, stderr: result.stderr };
+          return sample.error
+            ? assertCleanErrorEnvelope(result.stderr, context)
+            : assertJsonOutput(result, context);
+        };
+        const observed = await execute(target);
+        if (format === "json") {
+          assertRecord(observed, context);
+          if (sample.error) {
+            assert(
+              observed.code === sample.error,
+              `${context}: unexpected error code`,
+            );
+            assertRecord(observed.details, context);
+            assert(
+              observed.details.side === sample.side,
+              `${context}: missing failed comparison side`,
+            );
+            if (sample.error !== "NOT_FOUND")
+              assert(
+                typeof observed.details.action === "string",
+                `${context}: missing typed retry action`,
+              );
+          } else {
+            assert(
+              Array.isArray(observed.files) && observed.files.length > 0,
+              `${context}: missing file evidence`,
+            );
+          }
+        }
+        if (options.compare) {
+          reportToolComparison(
+            context,
+            compareCodeDiffJson(observed, await execute(options.compare)),
+          );
+        }
+        if (
+          format === "json" &&
+          (sample.error === "VERSION_NOT_FOUND" ||
+            sample.error === "REF_NOT_FOUND")
+        ) {
+          assertRecord(observed, context);
+          assertRecord(observed.details, context);
+          const action = observed.details.action;
+          assert(
+            typeof action === "string",
+            `${context}: expected a typed retry`,
+          );
+          let replayed: unknown;
+          if (surface === "CLI") {
+            // These pinned targets, ranges and options are shell-safe words.
+            const command =
+              /^Try: githits (code diff [A-Za-z0-9_:@%+=,./ -]+)$/.exec(
+                action,
+              )?.[1];
+            assert(command, `${context}: malformed replay command`);
+            replayed = assertJsonOutput(
+              await runCliWithEnv(command.split(" "), env, target),
+              context,
+            );
+          } else {
+            const prefix = `Retry code_diff with ${sample.side}=`;
+            assert(
+              action.startsWith(prefix) && action.endsWith("."),
+              `${context}: malformed replay action`,
+            );
+            const replacement: unknown = JSON.parse(
+              action.slice(prefix.length, -1),
+            );
+            assert(
+              typeof replacement === "string" && sample.side,
+              `${context}: invalid replay endpoint`,
+            );
+            replayed = JSON.parse(
+              await runMcpOutput(
+                "code_diff",
+                { ...sample.mcp, [sample.side]: replacement, format },
+                env,
+                target,
+              ),
+            );
+          }
+          assertRecord(replayed, context);
+          assert(
+            Array.isArray(replayed.files),
+            `${context}: replay did not return an inventory`,
+          );
+          console.log(`Replayed code diff ${sample.label} ${surface}`);
+        }
+      }
+    }
+  }
+  console.log("CLI code diff live smoke passed");
 }
 
 async function runDependencyCliSubset(options: CliSmokeOptions): Promise<void> {
@@ -5284,6 +5593,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   );
   if (options.compare) {
     await assertMcpContractComparison(options.target, options.compare);
+  }
+  if (options.caseName === "code_diff") {
+    await runCodeDiffCliSubset(options);
+    return;
   }
   if (options.caseName === "pkg_deps") {
     await runDependencyCliSubset(options);

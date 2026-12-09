@@ -1,9 +1,11 @@
 mod error;
 mod input;
 mod project;
+mod text;
 
-pub use error::{CodeDiffRetry, code_diff_retry};
+pub use error::{CodeDiffRetry, code_diff_retry, format_code_diff_error};
 pub use input::{CodeDiffMcpInput, CodeDiffOptions};
+pub use text::{CodeDiffTerminal, CodeDiffTerminalOptions};
 
 use crate::ToolError;
 use githits_api::{CodeDiffApi, CodeDiffFields, CodeDiffRequest, CodeDiffResponse, CodeDiffTarget};

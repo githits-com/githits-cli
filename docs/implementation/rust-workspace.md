@@ -20,11 +20,11 @@ in-memory TypeScript MCP server. It writes the packaged asset at
 
 Cargo embeds the generated contract from inside the crate. Rust callers can
 inspect the whole stable catalogue by name through `tool_definition()`.
-`definitions()` returns the implemented `pkg_info`, `grep`, `read`, and `list` descriptors
-with callable descriptions. Hosts that also expose `quick_start` can return
-`quick_start_guide()` and append `mcp_session_prerequisite()` to their
-operational tool descriptions. The native stdio server offers all five tools. The Rust suite checks that the advertised schemas match native
-input support before a new TypeScript input can drift into the Rust contract.
+`definitions()` returns the descriptors for the implemented tools. Hosts that
+also expose `quick_start` can return `quick_start_guide()` and append
+`mcp_session_prerequisite()` to their operational tool descriptions. The Rust
+suite checks that advertised schemas match native input support before a new
+TypeScript input can drift into the Rust contract.
 The Rust catalog uses the native public API limits for read, search, and search
 status wait descriptors. The generated JSON records the TypeScript GraphQL
 limits.
@@ -209,8 +209,13 @@ matching, `list` for inventory, `read` to follow an indexed file or page locator
 and `search` to discover code, symbols, and documentation across repeated
 `--in` targets. `search-status` observes an active search using its returned
 reference. Both native search commands accept waits from 0 to 210000 ms.
-`mcp start` serves `quick_start`, `pkg_info`, `pkg_deps`, `grep`, `read`, `list`, `search`,
-and `search_status` over stdio. Native search uses the shared wait bounds and
+Use `code diff` to compare package versions or repository refs. Its default
+patch view emits the primary diff on stdout and diagnostics on stderr. It
+suppresses unsafe patch output while `--json` retains the returned evidence.
+The MCP `code_diff` tool defaults to name-status inventory and bounds patch
+previews in text. Both surfaces preserve the failed side in recovery actions.
+`mcp start` serves `quick_start`, `pkg_info`, `pkg_deps`, `grep`, `read`, `list`,
+`search`, `search_status` and `code_diff` over stdio. Native search uses the shared wait bounds and
 the public API's signed 32-bit offset maximum.
 Use a positional package spec or up to 30 repeated `--package` flags in
 the CLI, and `target` or `targets` in MCP. The native host sends at most four
