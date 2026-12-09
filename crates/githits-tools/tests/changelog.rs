@@ -151,9 +151,70 @@ async fn exact_statement_composition_keeps_authoritative_entry_metadata() {
     assert!(response["statements"]["items"][0].get("fullText").is_none());
     let calls = api.calls.lock().unwrap();
     assert!(matches!(&calls[0], Call::Package {version, groups}
-        if version.as_deref() == Some("2.0.0") && groups == &[DataGroup::ChangelogMetadata, DataGroup::VersionRecovery, DataGroup::RecentChangelogs]));
+        if version.as_deref() == Some("2.0.0") && groups == &[DataGroup::ChangelogBody, DataGroup::VersionRecovery, DataGroup::RecentChangelogs]));
     assert!(matches!(&calls[1], Call::Timeline {to, limit, groups, ..}
         if to.as_deref() == Some("2.0.0") && *limit == Some(1) && groups.contains(&ChangelogGroup::StatementFullText)));
+}
+
+#[tokio::test]
+async fn release_statements_require_equal_bodies_and_do_not_refetch_them_on_later_pages() {
+    let url = "https://github.com/example/project/releases/tag/2.0.0";
+    let mut exact = package();
+    let selected = &mut exact["selected_version"];
+    selected["changelog"]["detail_source"] = json!("releases");
+    selected["changelog"]["entry"]["html_url"] = json!(url);
+    selected["changelog"]["entry"]["body"] = json!("## Original notes");
+    selected["recent_changelogs"][0]["html_url"] = json!(url);
+
+    let mut first = timeline(vec![statement(0)], 2, 1, Some(1));
+    first["source"] = json!("releases");
+    first["entries"][0]["html_url"] = json!(url);
+    first["entries"][0]["body"] = json!("## Original notes");
+    let mut second = first.clone();
+    second["entries"][0].as_object_mut().unwrap().remove("body");
+    second["statements"]["items"] = json!([statement(1)]);
+    second["statements"]["next_offset"] = json!(null);
+    second["statements"]["has_more"] = json!(false);
+    second["statements"]["remaining_count"] = json!(0);
+    let api = Fixture::new([Ok(exact.clone()), Ok(first.clone()), Ok(second)]);
+    let result = input("npm:@fixture/example@2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(result["statements"]["count"], 2);
+    assert!(result["entries"]["items"][0].get("body").is_none());
+    {
+        let calls = api.calls.lock().unwrap();
+        assert!(
+            matches!(&calls[1], Call::Timeline { groups, offset: None, .. }
+            if groups.contains(&ChangelogGroup::EntryBodies))
+        );
+        assert!(
+            matches!(&calls[2], Call::Timeline { groups, offset: Some(1), .. }
+            if !groups.contains(&ChangelogGroup::EntryBodies) && !groups.contains(&ChangelogGroup::Entries))
+        );
+    }
+
+    for replacement in [Value::Null, json!("## Changed release notes")] {
+        first["entries"][0]["body"] = replacement;
+        let api = Fixture::new([Ok(exact.clone()), Ok(first.clone())]);
+        let result = input("npm:@fixture/example@2.0.0", Format::Json)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap()
+            .json();
+        assert!(result.get("statements").is_none());
+        assert_eq!(result["entries"]["items"][0]["htmlUrl"], url);
+        assert_eq!(
+            result["analysis"][0]["kind"],
+            "exact_statements_unavailable"
+        );
+    }
 }
 
 #[tokio::test]
@@ -191,6 +252,23 @@ async fn exact_statements_are_unavailable_when_note_provenance_cannot_be_certifi
         .unwrap()
         .json();
     assert_eq!(response["analysis"][0]["version"], "2.0.0");
+    assert_eq!(api.calls.lock().unwrap().len(), 1);
+    let mut mutable = package();
+    let branch = "https://github.com/example/project/blob/main/CHANGES.md#L1-L5";
+    mutable["selected_version"]["changelog"]["entry"]["html_url"] = json!(branch);
+    mutable["selected_version"]["recent_changelogs"][0]["html_url"] = json!(branch);
+    let api = Fixture::new([Ok(mutable)]);
+    let response = input("npm:@fixture/example@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(
+        response["analysis"][0]["kind"],
+        "exact_statements_unavailable"
+    );
     assert_eq!(api.calls.lock().unwrap().len(), 1);
 }
 
@@ -319,7 +397,7 @@ async fn exact_pub_keeps_package_evidence_without_calling_the_unavailable_timeli
 }
 
 #[tokio::test]
-async fn latest_recovery_uses_the_typed_version_without_reordering_suggestions() {
+async fn recovery_prefers_the_first_suggestion_and_preserves_the_typed_latest_version() {
     let api = Fixture::new([Err(ApiError::VersionNotFound {
         detail: Some("Release not found.".into()),
         available_versions: vec!["2.0.0".into(), "2.1.0".into()],
@@ -338,7 +416,7 @@ async fn latest_recovery_uses_the_typed_version_without_reordering_suggestions()
         details["availablePackageVersions"],
         json!(["2.0.0", "2.1.0"])
     );
-    assert_eq!(details["action"], "Retry npm:@fixture/example@2.1.0");
+    assert_eq!(details["action"], "Retry npm:@fixture/example@2.0.0");
 }
 
 #[tokio::test]

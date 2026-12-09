@@ -321,18 +321,21 @@ version alternatives. Development parity records the remaining gaps in
 registry coverage, assessment and publication provenance, per-artifact
 evidence, source details, and transitive and related advisory reports.
 See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/624)
-and the [native hosts and comparison](https://github.com/githits-com/githits-cli/pull/625).
-Production parity requires deployment of the bundled public API projection.
+the [native hosts and comparison](https://github.com/githits-com/githits-cli/pull/625),
+and the [compact text follow-up](https://github.com/githits-com/githits-cli/pull/626).
 
 Rust `pkg changelog` uses the public changelog timeline for latest and range
 requests. Package inspection supplies exact release identity, notes and typed
 version recovery. The statement view uses timeline evidence only when its
-single selected release matches the exact facet and the recent-release window
-on the same immutable note. Keep exact release dates from package inspection.
+single selected release matches the exact facet and the recent-release window.
+Immutable note links establish the source identity. GitHub Releases also require
+equal original note bodies across the two reads. Keep exact release dates from package inspection.
 When the evidence cannot be matched, retain the exact entry and report that
 exact statements are unavailable. The public API still lacks exact statement
 selection, statement commits and generation state, and the standalone
 timeline does not accept Pub. Keep those gaps visible in the paired comparison.
+When the public API adds a body hash or exact statement mode under C1, use it
+in place of comparing the two release bodies.
 
 Later tool ordering and research progress stay at outcome level until
 reorientation.

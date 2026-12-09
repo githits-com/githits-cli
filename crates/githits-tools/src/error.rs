@@ -44,15 +44,19 @@ impl ToolError {
     /// Add a host-formatted retry command for the first available release.
     pub fn with_version_retry(mut self, action: impl FnOnce(&str) -> String) -> Self {
         let replacement = self.details.as_ref().and_then(|details| {
-            let package = details.get("package")?.as_str()?;
-            if self.code != "VERSION_NOT_FOUND" {
+            let package = details.get("package")?.as_str()?.trim();
+            let requested = details.get("requestedVersion")?.as_str()?.trim();
+            if self.code != "VERSION_NOT_FOUND" || package.is_empty() || requested.is_empty() {
                 return None;
             }
             let latest = details
                 .get("latestVersion")
                 .and_then(Value::as_str)
                 .filter(|value| !value.trim().is_empty() && !value.contains('\0'));
-            let version = latest.or_else(|| self.version_details()?.2.first().copied())?;
+            let version = self
+                .version_details()
+                .and_then(|(_, _, versions)| versions.first().copied())
+                .or(latest)?;
             Some(format!("{package}@{version}"))
         });
         if let (Some(replacement), Some(details)) = (replacement, &mut self.details)

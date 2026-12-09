@@ -314,14 +314,14 @@ impl ChangelogQuery {
         self,
         api: &(impl ChangelogApi + PackageApi),
     ) -> Result<ChangelogOutcome, ToolError> {
-        let group = if self.view == ChangelogView::Verbatim {
+        let allow_composition =
+            self.view == ChangelogView::Statements && self.target.registry != "pub";
+        let group = if self.view == ChangelogView::Verbatim || allow_composition {
             DataGroup::ChangelogBody
         } else {
             DataGroup::ChangelogMetadata
         };
         let mut groups = vec![group, DataGroup::VersionRecovery];
-        let allow_composition =
-            self.view == ChangelogView::Statements && self.target.registry != "pub";
         if allow_composition {
             groups.push(DataGroup::RecentChangelogs);
         }
@@ -343,18 +343,26 @@ impl ChangelogQuery {
         let has_changelog = exact.as_ref().map(|value| value.has_changelog);
         let mut entry = exact.map_or_else(empty_entry, |value| value.entry);
         let mut statements = None;
+        let github_url = entry.html_url.as_deref().and_then(github_note_url);
+        let release_notes = source.as_deref() == Some("releases")
+            && entry.body.as_deref().and_then(nonblank).is_some()
+            && github_url.as_ref().is_some_and(github_release_url);
+        let immutable_notes = source.as_deref() == Some("changelog_file")
+            && github_url.as_ref().is_some_and(immutable_note_url);
         if allow_composition
             && has_changelog == Some(true)
             && entry.version.as_deref() == Some(resolved_version.as_str())
-            && source.as_deref() == Some("changelog_file")
-            && entry.html_url.as_deref().is_some_and(immutable_note_url)
+            && (release_notes || immutable_notes)
             && report
                 .selected_version
                 .recent_changelogs
                 .as_ref()
                 .is_some_and(|recent| recent.iter().any(|candidate| same_note(&entry, candidate)))
         {
-            let groups = self.timeline_groups();
+            let mut groups = self.timeline_groups();
+            if release_notes {
+                groups[0] = ChangelogGroup::EntryBodies;
+            }
             let request = ChangelogRequest {
                 to_version: Some(&resolved_version),
                 limit: Some(1),
@@ -365,8 +373,17 @@ impl ChangelogQuery {
             if timeline.mode == ChangelogTimelineMode::Latest
                 && timeline.package.registry == report.package.registry
                 && timeline.package.name == report.package.name
-                && timeline.source == source
-                && matches!(candidates.as_slice(), [candidate] if same_note(&entry, candidate))
+                && timeline
+                    .source
+                    .as_deref()
+                    .and_then(nonblank)
+                    .is_some_and(|value| {
+                        source
+                            .as_deref()
+                            .is_some_and(|expected| value.eq_ignore_ascii_case(expected))
+                    })
+                && matches!(candidates.as_slice(), [candidate]
+                    if same_note(&entry, candidate) && (!release_notes || candidate.body == entry.body))
             {
                 statements = Some(
                     statements::collect(&self, api, request, &mut timeline, &candidates).await?,
@@ -438,22 +455,32 @@ fn same_note(exact: &ChangelogEntry, candidate: &ChangelogEntry) -> bool {
         && exact.html_url == candidate.html_url
 }
 
+fn github_note_url(value: &str) -> Option<crate::Url> {
+    let url = crate::Url::parse(value).ok()?;
+    (url.scheme() == "https"
+        && url.host_str() == Some("github.com")
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
+}
+
+fn github_release_url(url: &crate::Url) -> bool {
+    url.path_segments().is_some_and(|mut parts| {
+        parts.nth(2) == Some("releases")
+            && parts.next() == Some("tag")
+            && parts.next().is_some_and(|tag| !tag.is_empty())
+    })
+}
+
 // Public GitHub blob links pinned to full object IDs identify immutable notes.
-fn immutable_note_url(value: &str) -> bool {
-    let Ok(url) = crate::Url::parse(value) else {
-        return false;
-    };
-    if url.scheme() != "https" || url.host_str() != Some("github.com") {
-        return false;
-    }
-    let Some(mut parts) = url.path_segments() else {
-        return false;
-    };
-    parts.nth(2) == Some("blob")
-        && parts
-            .next()
-            .is_some_and(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        && parts.next().is_some_and(|name| !name.is_empty())
+fn immutable_note_url(url: &crate::Url) -> bool {
+    url.path_segments().is_some_and(|mut parts| {
+        parts.nth(2) == Some("blob")
+            && parts.next().is_some_and(|sha| {
+                sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            && parts.next().is_some_and(|name| !name.is_empty())
+    })
 }
 
 fn empty_entry() -> ChangelogEntry {

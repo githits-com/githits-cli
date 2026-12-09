@@ -50,7 +50,7 @@ pub(super) async fn collect(
         .fields
         .iter()
         .copied()
-        .filter(|field| *field != ChangelogGroup::Entries)
+        .filter(|field| !matches!(field, ChangelogGroup::Entries | ChangelogGroup::EntryBodies))
         .collect();
     while let Some(offset) = next {
         let response = query
@@ -69,7 +69,7 @@ pub(super) async fn collect(
             || response
                 .entries
                 .as_deref()
-                .is_some_and(|page_entries| page_entries != entries)
+                .is_some_and(|page_entries| !same_entry_metadata(page_entries, entries))
         {
             return Err(changed());
         }
@@ -95,6 +95,16 @@ pub(super) async fn collect(
         matching_count,
         coverage,
     })
+}
+
+fn same_entry_metadata(first: &[ChangelogEntry], current: &[ChangelogEntry]) -> bool {
+    first.len() == current.len()
+        && first.iter().zip(current).all(|(a, b)| {
+            a.version == b.version
+                && a.normalized_version == b.normalized_version
+                && a.html_url == b.html_url
+                && a.published_at == b.published_at
+        })
 }
 
 fn same_coverage(
