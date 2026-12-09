@@ -11,6 +11,7 @@ mod pkg_info;
 mod read;
 mod repository_target;
 mod search;
+mod vulnerabilities;
 
 pub use catalog::{
     ToolAnnotations, ToolDefinition, definitions, grep_definition, mcp_session_prerequisite,
@@ -65,4 +66,9 @@ pub use search::{
 pub use githits_api::{
     ListApi, ListError, ListIntent, ListRequest, ListResponse, MAX_LIST_WAIT_TIMEOUT_MS,
 };
+pub use githits_api::{
+    VulnerabilityApi, VulnerabilityGroup, VulnerabilityReport, VulnerabilityRequest,
+    VulnerabilityScope, VulnerabilitySeverity,
+};
 pub use list::{ListInput, ListQuery, ListSyntax, ListTextOptions, format_list_error};
+pub use vulnerabilities::{VulnerabilityInput, VulnerabilityOutcome, VulnerabilityQuery};

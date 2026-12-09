@@ -8,6 +8,7 @@ mod list;
 mod package;
 mod read;
 mod search;
+mod vulnerabilities;
 
 pub use code_diff::*;
 pub use dependencies::*;
@@ -17,6 +18,7 @@ pub use package::*;
 pub use read::*;
 pub use reqwest::Url;
 pub use search::*;
+pub use vulnerabilities::*;
 
 use reqwest::{RequestBuilder, StatusCode, header};
 use serde::{Deserialize, de::DeserializeOwned};

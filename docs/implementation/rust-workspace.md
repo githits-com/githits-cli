@@ -109,6 +109,16 @@ suggestion array when the API supplies it and keeps API prose for display.
 MCP follow-up wording from its text options. Compact text reports hidden group
 names without expanding all group rows.
 
+`VulnerabilityApi` reads package advisories through
+`GET /v1/packages/{registry}/{name}/vulnerabilities`. The shared tool requests
+the regular-only page. For npm it also selects the bundled component groups.
+Compact reports use the group summaries directly. JSON and verbose reports
+can select advisory metadata from the combined affected page and join it by
+group member ID. The public API owns the distinct counts, group membership and
+row classification. The client preserves the resolved version, filter and
+opaque cursor across pages. It reports regular severity separately from
+unrated bundled groups and omits unavailable artifact and assessment evidence.
+
 The `CodeDiffApi` boundary sends one `POST /v1/code/diff` with a 120-second
 deadline. Set a package registry and name with both versions, or a repository
 URL with both Git refs. Select `files` for inventory, `files.stats` for line
