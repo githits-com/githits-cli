@@ -3502,18 +3502,31 @@ async function assertExampleFixture(
       failure = { status: 504, code: "TIMEOUT" };
       const timeout = await runCliWithEnv([...cli, "--json"], env, target);
       assertJsonErrorCode(timeout, "example CLI uncertain timeout", "TIMEOUT");
+      const timeoutEnvelope = {
+        error:
+          "Failed to get example: The request timed out. A result may already have been saved. Check your saved examples before submitting again.",
+        code: "TIMEOUT",
+        retryable: false,
+      };
       assertDeepEqual(
         assertCleanErrorEnvelope(
           timeout.stderr,
           "example CLI uncertain timeout",
         ),
-        {
-          error:
-            "Failed to get example: The request timed out. A result may already have been saved. Check your saved examples before submitting again.",
-          code: "TIMEOUT",
-          retryable: false,
-        },
+        timeoutEnvelope,
         "example CLI uncertain timeout",
+      );
+      const mcpTimeout = await runMcpOutput(
+        EXAMPLE_TOOL,
+        { ...mcp, format: "json" },
+        env,
+        target,
+        1,
+      );
+      assertDeepEqual(
+        assertCleanErrorEnvelope(mcpTimeout, "example MCP uncertain timeout"),
+        timeoutEnvelope,
+        "example MCP uncertain timeout",
       );
       failure = undefined;
     }
@@ -3551,7 +3564,7 @@ async function assertExampleFixture(
     );
     assertDeepEqual(
       requestCounts,
-      { public: 10, legacy: baseline ? 8 : 0 },
+      { public: 11, legacy: baseline ? 9 : 0 },
       "one fixture submission per example call",
     );
     console.log(
