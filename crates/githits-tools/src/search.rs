@@ -2,12 +2,14 @@ mod error;
 mod input;
 mod output;
 mod source;
+mod text;
 
 use crate::ToolError;
 use githits_api::{SearchApi, SearchGroup, SearchObservation, SearchRequest};
 use serde_json::Value;
 
 pub use input::{SearchInput, SearchStatusInput};
+pub use text::SearchTextOptions;
 
 const GROUPS: &[SearchGroup] = &[
     SearchGroup::ResultsWithHighlights,
@@ -70,6 +72,11 @@ impl SearchStatusQuery {
 impl SearchOutcome {
     pub fn json(&self) -> Value {
         output::project(self)
+    }
+
+    /// Format the lifecycle, source context and available result evidence for a host.
+    pub fn text(&self, options: SearchTextOptions) -> String {
+        text::render(self, options)
     }
 }
 

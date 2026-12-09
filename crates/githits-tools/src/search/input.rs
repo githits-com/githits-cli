@@ -150,7 +150,7 @@ fn targets(
     }
 }
 
-fn parse_target(spec: &str) -> Result<SearchTarget, ToolError> {
+pub(super) fn parse_target(spec: &str) -> Result<SearchTarget, ToolError> {
     let spec = spec.trim();
     if spec.is_empty() {
         return Err(ToolError::argument("Target spec cannot be empty."));

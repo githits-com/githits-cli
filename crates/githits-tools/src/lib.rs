@@ -37,6 +37,7 @@ pub use read::{
 pub use githits_api::{SearchApi, SearchError, SearchGroup, SearchObservation, SearchRequest};
 pub use search::{
     SearchInput, SearchOutcome, SearchQuery, SearchStatusInput, SearchStatusQuery, SearchSyntax,
+    SearchTextOptions,
 };
 
 pub use githits_api::{
