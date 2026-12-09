@@ -155,7 +155,7 @@ CI:
 | Rust reads the Keychain entries the TypeScript CLI wrote | Verified with the native macOS Keychain adapter and existing production and development logins. Windows chunking and Linux secret service remain in the host-features phase. | Authenticated release-binary package-info calls | Host features |
 | Config field validation matches TypeScript for incorrectly typed `auth` and `auth.storage` | Decide whether to fix TypeScript accepting a non-table `auth` value, such as a TOML date, before matching its behavior. | Port config parsing and validation. | Host features (phase 5) |
 | The public API path is efficient enough for each tool | Package info and grep measured. Other tools remain unverified. | [Package-info timing](https://github.com/githits-com/githits-cli/pull/599), [batch timing](https://github.com/githits-com/githits-cli/pull/600) and the [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Measure each tool as it is ported. | Each tool port |
-| The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info` and `grep`; others unknown | Field contract table per tool | Each tool port |
+| The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read` and `list`. Other tools remain unverified. | Field contract table per tool | Each tool port |
 | Porting rate and total effort | The spike measured the rate for package info and grep. The later tool mix still determines total effort. | [Spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116) and each tool port | Each tool port |
 | An external host can embed `githits-tools` without depending on the binary | Verified by the spike part 1 embedding test. | `crates/githits-tools/tests/embedding.rs` | Spike part 1 |
 | The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
@@ -224,6 +224,11 @@ approved grep additions expose target resolutions, path warnings and indexing
 estimates behind selectors. These fields remain gaps until deployment. A grep
 missing-ref problem still lacks the typed recovery evidence documented in the
 [client field contract](https://github.com/githits-com/githits-cli/pull/602).
+The [read field contract](https://github.com/githits-com/githits-cli/pull/608)
+tracks selectors, structured symbol outcomes, continuation actions, provenance and
+typed recovery. The [list field contract](https://github.com/githits-com/githits-cli/pull/611)
+tracks guidance, aggregate estimates, source provenance and structured preparation
+and error recovery details.
 
 Each tool's field contract table feeds the public API work, so gaps can close
 while later tools are ported. Phases 4 and 5 can run as parallel lanes.
