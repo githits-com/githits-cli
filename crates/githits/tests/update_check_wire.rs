@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::json;
 use std::fs;
 use std::process::Command;
 
@@ -38,18 +38,15 @@ fn cached_required_update_runs_before_cli_parsing_and_mcp_startup() {
     assert_eq!(json.status.code(), Some(1));
     assert!(json.stdout.is_empty());
     assert_eq!(
-        serde_json::from_slice::<Value>(&json.stderr).unwrap(),
-        json!({
-            "error":"Update required: Fixture deprecation",
-            "code":"UPDATE_REQUIRED",
-            "retryable":false,
-            "details":{
-                "currentVersion": version,
-                "latestKnownVersion":"999.0.0",
-                "reason":"Fixture deprecation",
-                "updateCommand":"bun add -g githits@latest"
-            }
-        })
+        String::from_utf8(json.stderr).unwrap(),
+        format!(
+            concat!(
+                "{{\"error\":\"Update required: Fixture deprecation\",\"code\":\"UPDATE_REQUIRED\",\"retryable\":false,",
+                "\"details\":{{\"currentVersion\":\"{}\",\"latestKnownVersion\":\"999.0.0\",",
+                "\"updateCommand\":\"bun add -g githits@latest\",\"reason\":\"Fixture deprecation\"}}}}\n"
+            ),
+            version
+        )
     );
     let mcp = run(&["mcp", "start"]);
     assert_eq!(mcp.status.code(), Some(1));
