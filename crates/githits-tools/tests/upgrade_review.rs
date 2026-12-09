@@ -212,12 +212,12 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
         (
             UpgradeReviewSyntax::Cli,
             "pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
-            "pkg changelog npm:@fixture/example@1.0.0..2.0.0",
+            "pkg changelog npm:@fixture/example@1.0.0..2.0.0 --changes important",
         ),
         (
             UpgradeReviewSyntax::Mcp,
             r#"pkg_vulns target="npm:@fixture/example@1.0.0" advisory_scope="unknown""#,
-            r#"pkg_changelog target="npm:@fixture/example@1.0.0..2.0.0""#,
+            r#"pkg_changelog target="npm:@fixture/example@1.0.0..2.0.0" changes="important""#,
         ),
     ] {
         let text = outcome.text(UpgradeReviewTextOptions {
@@ -239,6 +239,7 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
             "See {changelog_action} for standalone changelog evidence."
         )));
         assert!(words.contains("Changes filter: important (statement evidence unavailable)."));
+        assert!(!words.contains("Use verbose for full per-package evidence."));
         let compact = outcome.text(UpgradeReviewTextOptions {
             syntax,
             width: 54,

@@ -154,9 +154,9 @@ impl Text {
         );
         if !self.options.verbose {
             self.changes_filter(outcome);
+            self.lines.push(String::new());
+            self.wrapped("  ", "Use verbose for full per-package evidence.", "  ", "");
         }
-        self.lines.push(String::new());
-        self.wrapped("  ", "Use verbose for full per-package evidence.", "  ", "");
     }
 
     fn changes_filter(&mut self, outcome: &UpgradeReviewOutcome) {
@@ -278,10 +278,18 @@ impl Text {
                 "{}:{}@{}..{}",
                 review.registry, review.name, review.current_version, review.target_version
             );
-            let action = match self.options.syntax {
+            let mut action = match self.options.syntax {
                 UpgradeReviewSyntax::Cli => format!("pkg changelog {target}"),
                 UpgradeReviewSyntax::Mcp => format!("pkg_changelog target={target:?}"),
             };
+            if let Some(changes) = outcome.changes {
+                let name = changes.name();
+                let filter = match self.options.syntax {
+                    UpgradeReviewSyntax::Cli => format!(" --changes {name}"),
+                    UpgradeReviewSyntax::Mcp => format!(" changes={name:?}"),
+                };
+                action.push_str(&filter);
+            }
             self.wrapped(
                 "  ",
                 &format!("See {action} for standalone changelog evidence."),

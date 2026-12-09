@@ -2704,6 +2704,8 @@ export function compareUpgradeReviewJson(
   );
 }
 
+const UPGRADE_REVIEW_HEADING = /^\S+:\S+ \S+ -> \S+ \([^)]+\)$/;
+
 export function compareUpgradeReviewText(
   actual: string,
   expected: string,
@@ -2740,7 +2742,7 @@ export function compareUpgradeReviewText(
       actual = actual
         .replace(missingStatements, "")
         .replace(
-          /^ {2}(?:Changes filter: (?:actionable|important|all)\s+\(statement evidence unavailable\)\.|See\s+(?:pkg\s+changelog\s+\S+|pkg_changelog\s+target="[^"]+")\s+for\s+standalone\s+changelog\s+evidence\.)\n/gm,
+          /^ {2}(?:Changes filter: (?:actionable|important|all)\s+\(statement evidence unavailable\)\.|See\s+(?:pkg\s+changelog\s+\S+(?:\s+--changes\s+\w+)?|pkg_changelog\s+target="[^"]+"(?:\s+changes="\w+")?)\s+for\s+standalone\s+changelog\s+evidence\.)\n/gm,
           "",
         );
     }
@@ -2789,7 +2791,9 @@ export function compareUpgradeReviewText(
             .replaceAll(" ", "\\s+"),
         "gm",
       ),
-      "\n  Use verbose for full per-package evidence.",
+      expected.split("\n").some((line) => UPGRADE_REVIEW_HEADING.test(line))
+        ? ""
+        : "\n  Use verbose for full per-package evidence.",
       "batch classification and ranking",
     );
   }
@@ -2837,8 +2841,9 @@ export function compareUpgradeReviewText(
 }
 
 function orderUnrankedUpgradeSections(sections: string[]): string[] {
-  const identity = /^\S+:\S+ \S+ -> \S+ \([^)]+\)$/;
-  const detailStart = sections.findIndex((section) => identity.test(section));
+  const detailStart = sections.findIndex((section) =>
+    UPGRADE_REVIEW_HEADING.test(section),
+  );
   const leading = (
     detailStart < 0 ? sections : sections.slice(0, detailStart)
   ).map((section) => {
@@ -2851,7 +2856,7 @@ function orderUnrankedUpgradeSections(sections: string[]): string[] {
   const reports: string[][] = [];
   let footer: string | undefined;
   for (const section of sections.slice(detailStart)) {
-    if (identity.test(section)) {
+    if (UPGRADE_REVIEW_HEADING.test(section)) {
       reports.push([section]);
     } else if (section.startsWith("Advisory sources\n")) {
       footer = section;

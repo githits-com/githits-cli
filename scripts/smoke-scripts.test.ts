@@ -90,8 +90,8 @@ it("retains dependency layout and advisory identity around known upgrade review 
       "  Statement evidence and classification coverage are",
       "  unavailable.",
       "  Changes filter: important (statement evidence unavailable).",
-      "  See pkg changelog npm:example@1..2 for standalone",
-      "  changelog evidence.",
+      "  See pkg changelog npm:example@1..2 --changes important",
+      "  for standalone changelog evidence.",
       "",
       dependencies,
     ].join("\n");
@@ -176,6 +176,17 @@ it("compares whole upgrade rows when only the reference can rank statements", ()
       native.replace("  Use verbose for full per-package evidence.", ""),
       expected,
     ).unexpected,
+  ).toEqual(["terminal text"]);
+  const detail = "\n\nnpm:a 1 -> 2 (major)\n\nSecurity\n  Direct: none";
+  const verbose = native.replace(
+    "\n\n  Use verbose for full per-package evidence.",
+    "",
+  );
+  expect(
+    compareUpgradeReviewText(verbose + detail, expected + detail).unexpected,
+  ).toEqual([]);
+  expect(
+    compareUpgradeReviewText(native + detail, expected + detail).unexpected,
   ).toEqual(["terminal text"]);
   expect(
     compareUpgradeReviewText(
