@@ -3388,11 +3388,35 @@ async function assertExampleFixture(
       requestCounts.public === 0,
       "--explain submitted a generation request",
     );
+    const invalidExampleCalls = [
+      {
+        args: ["example", "--json"],
+        error: "error: missing required argument 'query'",
+      },
+      {
+        args: ["example", EXAMPLE_QUERY, "--license", "bad-mode", "--json"],
+        error:
+          "error: option '--license <mode>' argument 'bad-mode' is invalid. Allowed choices are strict, yolo, custom.",
+      },
+    ];
     const expectedJson = JSON.stringify({
       result: markdown,
       solution_id: solutionId,
     });
     for (const target of baseline ? [native, baseline] : [native]) {
+      for (const { args, error } of invalidExampleCalls) {
+        const invalid = await runCliWithEnv(args, env, target);
+        assertJsonErrorCode(
+          invalid,
+          "example CLI parse error",
+          "INVALID_ARGUMENT",
+        );
+        assertDeepEqual(
+          assertCleanErrorEnvelope(invalid.stderr, "example CLI parse error"),
+          { error, code: "INVALID_ARGUMENT", retryable: false },
+          "example CLI parse error",
+        );
+      }
       const text = await runCliWithEnv(cli, env, target);
       assert(
         text.exitCode === 0 && text.stdout === `${clean}\n`,
@@ -3498,9 +3522,25 @@ async function assertExampleFixture(
       !parsed.retryable && parsed.error.includes("may already have been saved"),
       "example timeout must not recommend immediate resubmission",
     );
+    failure = { status: 503, code: "UPSTREAM_UNAVAILABLE" };
+    const unavailable = await runCliWithEnv([...cli, "--json"], env, native);
+    assertJsonErrorCode(
+      unavailable,
+      "example CLI uncertain server error",
+      "BACKEND_ERROR",
+    );
+    const serverError = assertCleanErrorEnvelope(
+      unavailable.stderr,
+      "example CLI uncertain server error",
+    );
+    assert(
+      !serverError.retryable &&
+        serverError.error.includes("may already have been saved"),
+      "an example server error must not recommend immediate resubmission",
+    );
     assertDeepEqual(
       requestCounts,
-      { public: 9, legacy: baseline ? 7 : 0 },
+      { public: 10, legacy: baseline ? 7 : 0 },
       "one fixture submission per example call",
     );
     console.log(

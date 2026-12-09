@@ -114,7 +114,7 @@ fn example_problem(problem: &PublicProblem) -> ToolError {
         (403, _) => ToolError::new("ACCESS_DENIED", "Access denied.", false),
         (429, _) => rate_limit(problem.retry_after_seconds),
         (504, _) => uncertainty("TIMEOUT", "The request timed out."),
-        (502, _) => uncertainty("BACKEND_ERROR", &problem.detail),
+        (500..=599, _) => uncertainty("BACKEND_ERROR", &problem.detail),
         (400, _) => ToolError {
             details: Some(json!({"apiCode":problem.code})),
             ..ToolError::argument(&problem.detail)

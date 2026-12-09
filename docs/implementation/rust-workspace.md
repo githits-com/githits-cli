@@ -404,7 +404,11 @@ fails. The client never automatically resubmits; after an uncertain outcome,
 check saved examples before trying again. `--explain` exits before sending a
 request while the public API lacks that option. Public results carry source
 URLs rather than native read actions. Live stage updates and language
-suggestions are also unavailable from the public route.
+suggestions are also unavailable from the public route. Provider reauthentication
+keeps the recovery status and uses GitHits app guidance because the public
+route omits the provider URL. Public success requires a canonical saved footer
+and a valid evidence status. The native tool uses the returned `solution_id`
+without scanning earlier Markdown links for an ID.
 
 The native smoke subset defaults to a loopback fixture. Run
 `bun run smoke:cli -- --case get_example --cli-bin target/release/githits --compare-cli-entry dist/cli.js`
