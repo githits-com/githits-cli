@@ -244,6 +244,7 @@ async fn rejects_combined_rows_and_repeated_cursors_in_regular_collection() {
 #[tokio::test]
 async fn keeps_typed_missing_version_alternatives() {
     let api = Fixture::new([Err(ApiError::VersionNotFound {
+        latest_version: None,
         available_versions: vec!["2.1.0".into(), "2.0.0".into()],
         detail: Some("Release not found.".into()),
     })]);

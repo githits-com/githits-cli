@@ -1,0 +1,503 @@
+use githits_api::{
+    ApiError, ChangelogApi, ChangelogGroup, ChangelogRequest, ChangelogTier, ChangelogTimeline,
+    DataGroup, PackageApi, PackageInfo, PackageRequest,
+};
+use githits_tools::{ChangelogInput, Format};
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::sync::Mutex;
+
+const NOTES: &str = "https://github.com/example/project/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/CHANGES.md#L1-L5";
+
+#[derive(Debug)]
+enum Call {
+    Package {
+        version: Option<String>,
+        groups: Vec<DataGroup>,
+    },
+    Timeline {
+        name: String,
+        from: Option<String>,
+        to: Option<String>,
+        limit: Option<u8>,
+        groups: Vec<ChangelogGroup>,
+        offset: Option<u32>,
+        tiers: Vec<ChangelogTier>,
+    },
+}
+
+struct Fixture {
+    calls: Mutex<Vec<Call>>,
+    responses: Mutex<VecDeque<Result<Value, ApiError>>>,
+}
+
+impl Fixture {
+    fn new(responses: impl IntoIterator<Item = Result<Value, ApiError>>) -> Self {
+        Self {
+            calls: Mutex::default(),
+            responses: Mutex::new(responses.into_iter().collect()),
+        }
+    }
+
+    fn next<T: serde::de::DeserializeOwned>(&self) -> Result<T, ApiError> {
+        self.responses
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected request")
+            .map(|wire| serde_json::from_value(wire).unwrap())
+    }
+}
+
+impl PackageApi for Fixture {
+    async fn package_info(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+        self.calls.lock().unwrap().push(Call::Package {
+            version: request.version.map(str::to_owned),
+            groups: request.groups.to_vec(),
+        });
+        self.next()
+    }
+}
+
+impl ChangelogApi for Fixture {
+    async fn package_changelog(
+        &self,
+        request: ChangelogRequest<'_>,
+    ) -> Result<ChangelogTimeline, ApiError> {
+        self.calls.lock().unwrap().push(Call::Timeline {
+            name: request.name.to_owned(),
+            from: request.from_version.map(str::to_owned),
+            to: request.to_version.map(str::to_owned),
+            limit: request.limit,
+            groups: request.fields.to_vec(),
+            offset: request.statements_offset,
+            tiers: request.statements_tiers.to_vec(),
+        });
+        self.next()
+    }
+}
+
+fn input(target: &str, format: Format) -> ChangelogInput {
+    let format = if format == Format::Json {
+        "json"
+    } else {
+        "text"
+    };
+    serde_json::from_value(json!({"target":target,"format":format})).unwrap()
+}
+
+fn entry(date: &str) -> Value {
+    json!({
+        "version":"2.0.0","normalized_version":"2.0.0",
+        "published_at":date,"html_url":NOTES,
+    })
+}
+
+fn package() -> Value {
+    let exact = entry("2025-03-01T00:00:00Z");
+    let recent = entry("2025-03-01T12:34:56Z");
+    json!({
+        "package":{"registry":"npm","name":"@fixture/example"},
+        "selected_version":{
+            "resolved_version":"2.0.0","is_latest":false,
+            "changelog":{"detail_source":"changelog_file","has_changelog":true,"entry":exact},
+            "recent_changelogs":[recent],
+        },
+    })
+}
+
+fn statement(position: u32) -> Value {
+    json!({
+        "version":"2.0.0","position":position,"source_index":0,"source_position":position,
+        "text":"Version change","text_truncated":false,"full_text":"Version change","context":null,
+        "classification":{"tier":"should_know","ambiguous":false,"model":"test","formulation":"test"},
+    })
+}
+
+fn timeline(items: Vec<Value>, total: u32, remaining: u32, next: Option<u32>) -> Value {
+    json!({
+        "mode":"latest","package":{"registry":"npm","name":"@fixture/example","limit":1,"to_version":"2.0.0"},
+        "source":"changelog_file","entries":[entry("2025-03-01T12:34:56Z")],
+        "statements":{
+            "items":items, "total_count":total,"matching_count":total,
+            "remaining_count":remaining,"has_more":next.is_some(),"next_offset":next,
+            "coverage":[{"version":"2.0.0","status":"classified","statements_total":total}],
+        },
+    })
+}
+
+#[tokio::test]
+async fn exact_statement_composition_keeps_authoritative_entry_metadata() {
+    let api = Fixture::new([Ok(package()), Ok(timeline(vec![statement(0)], 1, 0, None))]);
+    let response = input("npm:@fixture/example@2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(response["mode"], "exact");
+    assert_eq!(response["filter"], json!({"version":"2.0.0"}));
+    assert_eq!(
+        response["entries"]["items"][0]["publishedAt"],
+        "2025-03-01T00:00:00Z"
+    );
+    assert_eq!(response["entries"]["items"][0]["hasChangelog"], true);
+    assert_eq!(response["statements"]["count"], 1);
+    assert_eq!(
+        response["statements"]["items"][0]["classification"]["tier"],
+        "should_know"
+    );
+    assert!(response["statements"]["items"][0].get("fullText").is_none());
+    let calls = api.calls.lock().unwrap();
+    assert!(matches!(&calls[0], Call::Package {version, groups}
+        if version.as_deref() == Some("2.0.0") && groups == &[DataGroup::ChangelogBody, DataGroup::VersionRecovery, DataGroup::RecentChangelogs]));
+    assert!(matches!(&calls[1], Call::Timeline {to, limit, groups, ..}
+        if to.as_deref() == Some("2.0.0") && *limit == Some(1) && groups.contains(&ChangelogGroup::StatementFullText)));
+}
+
+#[tokio::test]
+async fn release_statements_require_equal_bodies_and_do_not_refetch_them_on_later_pages() {
+    let url = "https://github.com/example/project/releases/tag/2.0.0";
+    let mut exact = package();
+    let selected = &mut exact["selected_version"];
+    selected["changelog"]["detail_source"] = json!("releases");
+    selected["changelog"]["entry"]["html_url"] = json!(url);
+    selected["changelog"]["entry"]["body"] = json!("## Original notes");
+    selected["recent_changelogs"][0]["html_url"] = json!(url);
+
+    let mut first = timeline(vec![statement(0)], 2, 1, Some(1));
+    first["source"] = json!("releases");
+    first["entries"][0]["html_url"] = json!(url);
+    first["entries"][0]["body"] = json!("## Original notes");
+    let mut second = first.clone();
+    second["entries"][0].as_object_mut().unwrap().remove("body");
+    second["statements"]["items"] = json!([statement(1)]);
+    second["statements"]["next_offset"] = json!(null);
+    second["statements"]["has_more"] = json!(false);
+    second["statements"]["remaining_count"] = json!(0);
+    let api = Fixture::new([Ok(exact.clone()), Ok(first.clone()), Ok(second)]);
+    let result = input("npm:@fixture/example@2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(result["statements"]["count"], 2);
+    assert!(result["entries"]["items"][0].get("body").is_none());
+    {
+        let calls = api.calls.lock().unwrap();
+        assert!(
+            matches!(&calls[1], Call::Timeline { groups, offset: None, .. }
+            if groups.contains(&ChangelogGroup::EntryBodies))
+        );
+        assert!(
+            matches!(&calls[2], Call::Timeline { groups, offset: Some(1), .. }
+            if !groups.contains(&ChangelogGroup::EntryBodies) && !groups.contains(&ChangelogGroup::Entries))
+        );
+    }
+
+    for replacement in [Value::Null, json!("## Changed release notes")] {
+        first["entries"][0]["body"] = replacement;
+        let api = Fixture::new([Ok(exact.clone()), Ok(first.clone())]);
+        let result = input("npm:@fixture/example@2.0.0", Format::Json)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap()
+            .json();
+        assert!(result.get("statements").is_none());
+        assert_eq!(result["entries"]["items"][0]["htmlUrl"], url);
+        assert_eq!(
+            result["analysis"][0]["kind"],
+            "exact_statements_unavailable"
+        );
+    }
+}
+
+#[tokio::test]
+async fn exact_statements_are_unavailable_when_note_provenance_cannot_be_certified() {
+    for field in ["version", "normalized_version", "html_url", "source"] {
+        let mut candidate = timeline(vec![statement(0)], 1, 0, None);
+        if field == "source" {
+            candidate["source"] = json!("releases");
+        } else {
+            candidate["entries"][0][field] = json!("other");
+        }
+        let api = Fixture::new([Ok(package()), Ok(candidate)]);
+        let response = input("npm:@fixture/example@2.0.0", Format::Json)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap()
+            .json();
+        assert_eq!(response["entries"]["items"][0]["htmlUrl"], NOTES, "{field}");
+        assert_eq!(
+            response["analysis"][0]["kind"], "exact_statements_unavailable",
+            "{field}"
+        );
+        assert!(response.get("statements").is_none(), "{field}");
+    }
+    let mut unlinked = package();
+    unlinked["selected_version"]["recent_changelogs"] = json!(null);
+    let api = Fixture::new([Ok(unlinked)]);
+    let response = input("npm:@fixture/example@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(response["analysis"][0]["version"], "2.0.0");
+    assert_eq!(api.calls.lock().unwrap().len(), 1);
+    let mut mutable = package();
+    let branch = "https://github.com/example/project/blob/main/CHANGES.md#L1-L5";
+    mutable["selected_version"]["changelog"]["entry"]["html_url"] = json!(branch);
+    mutable["selected_version"]["recent_changelogs"][0]["html_url"] = json!(branch);
+    let api = Fixture::new([Ok(mutable)]);
+    let response = input("npm:@fixture/example@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(
+        response["analysis"][0]["kind"],
+        "exact_statements_unavailable"
+    );
+    assert_eq!(api.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn timeline_and_verbatim_avoid_statement_requests() {
+    let mut result = package();
+    result["selected_version"]["changelog"]["entry"]["body"] = json!("## Notes");
+    let api = Fixture::new([Ok(result)]);
+    let mut args = input("npm:@fixture/example@2.0.0", Format::Json);
+    args.verbatim = Some(true);
+    args.changes = Some("ignored".into());
+    let response = args.prepare().unwrap().run(&api).await.unwrap().json();
+    assert_eq!(response["entries"]["items"][0]["body"], "## Notes");
+    assert_eq!(response["filter"], json!({"version":"2.0.0"}));
+    assert!(response.get("statements").is_none());
+    {
+        let calls = api.calls.lock().unwrap();
+        assert!(matches!(&calls[..], [Call::Package { groups, .. }]
+        if groups == &[DataGroup::ChangelogBody, DataGroup::VersionRecovery]));
+    }
+
+    let api = Fixture::new([Ok(timeline(vec![], 0, 0, None))]);
+    let mut args = input("npm:@fixture/example@..2.0.0", Format::Text);
+    args.omit_bodies = Some(true);
+    args.body_lines = Some(-1.0);
+    args.limit = Some(1.0);
+    let response = args.prepare().unwrap().run(&api).await.unwrap().json();
+    assert_eq!(response["filter"], json!({"limit":1,"toVersion":"2.0.0"}));
+    assert!(response.get("statements").is_none());
+    assert!(matches!(&api.calls.lock().unwrap()[..],
+        [Call::Timeline { name, groups, tiers, offset: None, .. }]
+        if name == "@fixture/example" && groups == &[ChangelogGroup::Entries] && tiers.is_empty()));
+}
+
+#[tokio::test]
+async fn range_pages_keep_order_and_derive_collective_assessment() {
+    let mut second_row = statement(1);
+    second_row["classification"] = json!(null);
+    let mut first = timeline(vec![statement(0)], 2, 1, Some(1));
+    first["mode"] = json!("range");
+    first["package"] = json!({"registry":"npm","name":"@fixture/example","from_version":"1.0.0","to_version":"2.0.0"});
+    let mut second = first.clone();
+    second["statements"]["items"] = json!([second_row]);
+    second["statements"]["next_offset"] = json!(null);
+    second["statements"]["has_more"] = json!(false);
+    second["statements"]["remaining_count"] = json!(0);
+    let api = Fixture::new([Ok(first), Ok(second)]);
+    let response = input("npm:@fixture/example@1.0.0..2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(response["mode"], "range");
+    assert_eq!(
+        response["statements"]["items"][1]["classificationStatus"],
+        "unclassified"
+    );
+    assert_eq!(
+        response["statements"]["coverage"][0]["statementsNotAssessed"],
+        1
+    );
+    assert_eq!(
+        response["statements"]["coverage"][0]["status"],
+        "not_assessed"
+    );
+    assert_eq!(
+        response["analysis"][0]["retry"]["mcp"]["arguments"]["target"],
+        "npm:@fixture/example@2.0.0"
+    );
+    let calls = api.calls.lock().unwrap();
+    assert!(
+        matches!(&calls[1], Call::Timeline { from, to, limit: None, groups, offset: Some(1), .. }
+        if from.as_deref() == Some("1.0.0") && to.as_deref() == Some("2.0.0")
+        && !groups.contains(&ChangelogGroup::Entries))
+    );
+}
+
+#[tokio::test]
+async fn distinguishes_changed_coverage_from_a_nonadvancing_page() {
+    for changed in [true, false] {
+        let first = timeline(vec![statement(0)], 2, 1, Some(1));
+        let mut next = first.clone();
+        if changed {
+            next["statements"]["total_count"] = json!(3);
+        }
+        let api = Fixture::new([Ok(first), Ok(next)]);
+        let error = input("npm:@fixture/example", Format::Text)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.code,
+            if changed {
+                "BACKEND_ERROR"
+            } else {
+                "PROTOCOL_ERROR"
+            }
+        );
+        assert_eq!(error.retryable, changed);
+        assert_eq!(api.calls.lock().unwrap().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn exact_pub_keeps_package_evidence_without_calling_the_unavailable_timeline() {
+    let mut exact = package();
+    exact["package"]["registry"] = json!("pub");
+    exact["package"]["name"] = json!("collection");
+    let api = Fixture::new([Ok(exact)]);
+    let json = input("pub:collection@2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(json["registry"], "pub");
+    assert_eq!(json["entries"]["items"][0]["hasChangelog"], true);
+    assert_eq!(json["analysis"][0]["kind"], "exact_statements_unavailable");
+    assert!(matches!(&api.calls.lock().unwrap()[..],
+        [Call::Package {groups,..}] if !groups.contains(&DataGroup::RecentChangelogs)));
+}
+
+#[tokio::test]
+async fn recovery_prefers_the_first_suggestion_and_preserves_the_typed_latest_version() {
+    let api = Fixture::new([Err(ApiError::VersionNotFound {
+        detail: Some("Release not found.".into()),
+        available_versions: vec!["2.0.0".into(), "2.1.0".into()],
+        latest_version: Some("2.1.0".into()),
+    })]);
+    let error = input("npm:@fixture/example@9", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap_err()
+        .with_version_retry(|target| format!("Retry {target}"));
+    let details = error.details.unwrap();
+    assert_eq!(details["latestVersion"], "2.1.0");
+    assert_eq!(
+        details["availablePackageVersions"],
+        json!(["2.0.0", "2.1.0"])
+    );
+    assert_eq!(details["action"], "Retry npm:@fixture/example@2.0.0");
+}
+
+#[tokio::test]
+async fn exact_release_without_notes_keeps_its_metadata_without_a_statement_gap_notice() {
+    let mut exact = package();
+    let changelog = &mut exact["selected_version"]["changelog"];
+    changelog["has_changelog"] = json!(false);
+    changelog["detail_source"] = Value::Null;
+    changelog["entry"]["html_url"] = Value::Null;
+    let api = Fixture::new([Ok(exact)]);
+    let output = input("npm:@fixture/example@2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(output["entries"]["items"][0]["hasChangelog"], false);
+    assert!(output.get("analysis").is_none());
+    assert!(output.get("statements").is_none());
+    assert_eq!(api.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn filtered_timeline_preserves_full_release_coverage_across_pages() {
+    let mut first = timeline(vec![statement(1), statement(3)], 5, 1, Some(2));
+    first["statements"]["matching_count"] = json!(3);
+    first["statements"]["coverage"][0] = json!({
+        "version":"2.0.0","status":"not_assessed","statements_total":5,
+        "statements_assessed":4,"statements_not_assessed":1,
+        "statements_no_impact":1,"statements_unclassified":0,
+    });
+    let mut next = first.clone();
+    next.as_object_mut().unwrap().remove("entries");
+    next["statements"]["items"] = json!([statement(4)]);
+    next["statements"]["remaining_count"] = json!(0);
+    next["statements"]["has_more"] = json!(false);
+    next["statements"]["next_offset"] = Value::Null;
+    let api = Fixture::new([Ok(first), Ok(next)]);
+    let mut args = input("npm:@fixture/example", Format::Json);
+    args.changes = Some(" IMPORTANT ".into());
+    let json = args.prepare().unwrap().run(&api).await.unwrap().json();
+    assert_eq!(json["filter"]["changes"], "important");
+    assert_eq!(json["statements"]["matchingCount"], 3);
+    assert_eq!(json["statements"]["totalCount"], 5);
+    assert_eq!(json["statements"]["coverage"][0]["statementsNoImpact"], 1);
+    let positions: Vec<_> = json["statements"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["position"].as_u64().unwrap())
+        .collect();
+    assert_eq!(positions, [1, 3, 4]);
+    let tiers = [ChangelogTier::MustAct, ChangelogTier::ShouldKnow];
+    assert!(matches!(&api.calls.lock().unwrap()[..],
+        [Call::Timeline { tiers: first_tiers, offset: None, .. },
+         Call::Timeline { tiers: next_tiers, offset: Some(2), .. }]
+        if first_tiers == &tiers && next_tiers == &tiers));
+}
+
+#[test]
+fn rejects_conflicting_views_and_bounds() {
+    let mut args = input("npm:@fixture/example@1.0.0..2.0.0", Format::Json);
+    args.limit = Some(2.0);
+    assert!(args.prepare().unwrap_err().message.contains("latest-mode"));
+
+    let mut args = input("npm:@fixture/example@2.0.0", Format::Json);
+    args.omit_bodies = Some(true);
+    args.verbatim = Some(true);
+    assert!(
+        args.prepare()
+            .unwrap_err()
+            .message
+            .contains("cannot be combined")
+    );
+
+    let args = input("npm:@fixture/example@1.0.0...2.0.0", Format::Json);
+    assert!(
+        args.prepare()
+            .unwrap_err()
+            .message
+            .contains("'...' is not supported")
+    );
+}

@@ -107,6 +107,7 @@ async fn omits_unset_filters_and_retains_typed_version_recovery() {
     let ApiError::VersionNotFound {
         detail,
         available_versions,
+        ..
     } = error
     else {
         panic!("expected a version lookup error")

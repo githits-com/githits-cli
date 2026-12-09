@@ -92,17 +92,7 @@ impl Target {
     pub(crate) fn parse_report(spec: &str) -> Result<Self, ToolError> {
         let mut target = Self::parse(spec)?;
         if let Some(version) = &mut target.version {
-            if target.registry == "go" && version.starts_with(|ch: char| ch.is_ascii_digit()) {
-                version.insert(0, 'v');
-            } else if target.registry != "swift"
-                && let Some(numeric) = version.strip_prefix(['v', 'V'])
-                && numeric.starts_with(|ch: char| ch.is_ascii_digit())
-                && !(target.registry == "go" && version.starts_with('v'))
-            {
-                return Err(ToolError::argument(format!(
-                    "Invalid version '{version}': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '{numeric}')."
-                )));
-            }
+            *version = normalise_report_version(target.registry, "version", version)?;
         }
         Ok(target)
     }
@@ -192,6 +182,29 @@ impl Target {
             .map_err(|error| ToolError::from_api(error, self))?;
         Ok(PackageResult { report, verbose })
     }
+}
+
+pub(crate) fn normalise_report_version(
+    registry: &str,
+    field: &str,
+    version: &str,
+) -> Result<String, ToolError> {
+    if version.len() > 100 || version.chars().any(char::is_control) {
+        return Err(ToolError::argument("Invalid package version."));
+    }
+    if registry == "go" && version.starts_with(|ch: char| ch.is_ascii_digit()) {
+        return Ok(format!("v{version}"));
+    }
+    if registry != "swift"
+        && let Some(numeric) = version.strip_prefix(['v', 'V'])
+        && numeric.starts_with(|ch: char| ch.is_ascii_digit())
+        && !(registry == "go" && version.starts_with('v'))
+    {
+        return Err(ToolError::argument(format!(
+            "Invalid {field} '{version}': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '{numeric}')."
+        )));
+    }
+    Ok(version.to_owned())
 }
 
 /// A successful result ready for the library's text and JSON formatters.

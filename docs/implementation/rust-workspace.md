@@ -124,6 +124,23 @@ The native report currently covers direct evidence and bundled groups. Full
 advisory source details and transitive assessments are unavailable through the
 native adapters. Native vulnerability reports reject Pub and vcpkg targets.
 
+The `ChangelogApi` boundary reads publisher notes and parsed statements through
+`GET /v1/changelog`. The shared tool requests only the active view and collects
+all matching statement pages, checking ordered positions, release identity
+and page progress. With no tier filter, counts reflect the collected labels,
+which may arrive between pages. Exact selections keep package-inspection
+metadata. A capped timeline supplies statements only when the release,
+normalized version, link and source match. The recent-release window
+corroborates the link. GitHub Releases also require equal original note bodies.
+One package inspection selects the original body for eligible exact statement
+requests because the note source is learned from that response. The capped
+timeline selects the body only for GitHub Releases. This keeps both source
+types at two initial reads and the returned statement view omits both bodies.
+An exact selection uses the unavailable-statements notice when the match
+cannot be established and the release has not explicitly reported an absence
+of notes. Request failures and inconsistent pages remain errors. The tool
+never infers commit references or generation coverage.
+
 The `CodeDiffApi` boundary sends one `POST /v1/code/diff` with a 120-second
 deadline. Set a package registry and name with both versions, or a repository
 URL with both Git refs. Select `files` for inventory, `files.stats` for line
