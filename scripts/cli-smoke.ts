@@ -2725,6 +2725,8 @@ export function compareUpgradeReviewText(
 
   const missingStatements =
     /^ {2}Statement evidence and classification coverage are\s+unavailable\.\n/gm;
+  const unavailableFilter =
+    /^ {2}Changes\s+filter:\s+(?:actionable|important|all)\s+\(statement\s+evidence\s+unavailable\)\.\n/gm;
   if (actual.match(missingStatements)) {
     const removed = expected.replace(
       /^Changelog statements\n(?:(?:[ \t][^\n]*)?\n)*/gm,
@@ -2741,8 +2743,9 @@ export function compareUpgradeReviewText(
       expected = removed;
       actual = actual
         .replace(missingStatements, "")
+        .replace(unavailableFilter, "")
         .replace(
-          /^ {2}(?:Changes filter: (?:actionable|important|all)\s+\(statement evidence unavailable\)\.|See\s+(?:pkg\s+changelog\s+\S+(?:\s+--changes\s+\w+)?|pkg_changelog\s+target="[^"]+"(?:\s+changes="\w+")?)\s+for\s+standalone\s+changelog\s+evidence\.)\n/gm,
+          /^ {2}See\s+(?:pkg\s+changelog\s+\S+(?:\s+--changes\s+\w+)?|pkg_changelog\s+target="[^"]+"(?:\s+changes="\w+")?)\s+for\s+standalone\s+changelog\s+evidence\.\n/gm,
           "",
         );
     }
@@ -2754,12 +2757,7 @@ export function compareUpgradeReviewText(
     unranked.test(actual) &&
     expected.includes("Batch triage - statement totals")
   ) {
-    actual = actual
-      .replace(unranked, "")
-      .replace(
-        /^ {2}Changes filter: (?:actionable|important|all)\s+\(statement evidence unavailable\)\.\n/gm,
-        "",
-      );
+    actual = actual.replace(unranked, "").replace(unavailableFilter, "");
     foldBatchSummary = true;
     edit(
       /^Batch triage - statement totals$/gm,
