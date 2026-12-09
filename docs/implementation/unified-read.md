@@ -198,7 +198,7 @@ extra body hydration is made.
 - Validate requested positive integer bounds and their order before applying caps;
   a fractional end beyond the cap must not silently become a valid bounded request.
 - `wait_timeout_ms` is forwarded to unified `read`: default 30,000 ms, range
-  0–60,000, including explicit zero. The backend applies it when indexing is
+  0–210,000, including explicit zero. The backend applies it when indexing is
   relevant. INDEXING retains backend metadata and supplies recovery through the
   same read locator. No client retry loop.
 

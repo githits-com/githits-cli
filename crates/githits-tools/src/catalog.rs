@@ -65,10 +65,13 @@ pub fn tool_definition(name: &str) -> Option<ToolDefinition> {
                 }
                 "search" | "search_status" => {
                     let wait = &mut input_schema["properties"]["wait_timeout_ms"];
-                    wait["maximum"] = json!(MAX_SEARCH_WAIT_TIMEOUT_MS);
-                    wait["description"] = json!(format!(
-                        "Time to wait for results in ms (max {MAX_SEARCH_WAIT_TIMEOUT_MS})."
+                    let description = wait["description"].as_str().expect("wait description");
+                    wait["description"] = json!(description.replacen(
+                        &format!("max {}", wait["maximum"]),
+                        &format!("max {MAX_SEARCH_WAIT_TIMEOUT_MS}"),
+                        1,
                     ));
+                    wait["maximum"] = json!(MAX_SEARCH_WAIT_TIMEOUT_MS);
                 }
                 _ => {}
             }
@@ -147,11 +150,11 @@ mod tests {
             let descriptor = tool_definition(name).unwrap();
             let wait = &descriptor.input_schema["properties"]["wait_timeout_ms"];
             assert_eq!(wait["maximum"], MAX_SEARCH_WAIT_TIMEOUT_MS);
-            assert!(
-                wait["description"]
-                    .as_str()
-                    .unwrap()
-                    .contains(&format!("max {MAX_SEARCH_WAIT_TIMEOUT_MS}"))
+            assert_eq!(
+                wait["description"],
+                format!(
+                    "Time to wait for results in ms. Default 30000, max {MAX_SEARCH_WAIT_TIMEOUT_MS}."
+                )
             );
         }
     }
