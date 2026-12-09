@@ -76,7 +76,8 @@ must provide a nonblank cursor. The public API owns the page-size default and
 the cursor format. The client allows at least 120 seconds, or five seconds
 beyond the server budget of 30 seconds plus the requested wait when that
 deadline is longer. This also applies to continuations. `ListProblem` preserves
-structured preparation and repository fallback evidence supplied by the API.
+an indexing reference and the repository URL and commit SHA when the public
+API supplies them.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an
