@@ -1513,7 +1513,13 @@ describe("unified findings parity and exit status", () => {
         expect(mcp.isError).toBeUndefined();
         for (const output of [writes.join(""), mcp.content[0]?.text ?? ""]) {
           const text = stripVTControlCharacters(output).replace(/\s+/g, " ");
-          expect(text).not.toContain("affects this version");
+          expect(text).toContain(
+            "0 regular package advisories affect this version",
+          );
+          expect(text).toContain(
+            "Potentially applicable advisories for bundled components",
+          );
+          expect(text).not.toContain("1 vulnerability affects this version");
           expect(text.includes("GO-2025-3503")).toBe(verbose);
           expect(text).toContain(
             "unrated Go standard library 1.22.10 (Linux x64)",

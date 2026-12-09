@@ -955,8 +955,7 @@ export function formatPackageVulnerabilitiesTerminal(
   const headerBlock: string[] = [headerLine];
   if (requestedLine) headerBlock.push(requestedLine);
   headerBlock.push(...filterLines);
-  if (!bundledBlock || payload.summary.regularAffectedVulnerabilityCount !== 0)
-    headerBlock.push(formatSummaryLine(payload, useColors));
+  headerBlock.push(formatSummaryLine(payload, useColors));
   const selectedAdvisoryCount = payload.advisories?.length ?? 0;
   const selectedCountLine = formatSelectedAdvisoryCountLine(
     selectedAdvisoryCount,
@@ -1001,7 +1000,7 @@ function formatBundledGroups(
   const advisories = new Map(
     payload.bundledAdvisories?.map((row) => [row.id, row]),
   );
-  const lines = ["Bundled components"];
+  const lines = ["Potentially applicable advisories for bundled components"];
   for (const group of groups) {
     const platform =
       group.platform === "linux-x64"
@@ -1167,8 +1166,6 @@ function formatSummaryLine(
   useColors: boolean,
 ): string {
   const regular = payload.summary.regularAffectedVulnerabilityCount;
-  if (regular === 0)
-    return "No regular package advisories affect this version.";
   const n = regular ?? payload.summary.total;
   const noun =
     regular === undefined
@@ -1182,11 +1179,8 @@ function formatSummaryLine(
   const base = `${n} ${noun} ${verb} this version`;
   // Colour reflects caller risk: yellow/warn when the inspected version
   // is affected; plain text when clean.
-  if (payload.summary.affected === true) {
+  if (n > 0 && payload.summary.affected === true) {
     return colorize(base, "yellow", useColors);
-  }
-  if (payload.summary.affected === false) {
-    return base;
   }
   return base;
 }
