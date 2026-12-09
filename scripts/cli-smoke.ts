@@ -2948,7 +2948,7 @@ async function runChangelogCliSubset(options: CliSmokeOptions): Promise<void> {
       mode: "exact",
       view: "statements",
       cli: [],
-      mcp: {},
+      mcp: { from_version: "4.19.2", to_version: "4.20.0" },
     },
     {
       label: "exact GitHub release",

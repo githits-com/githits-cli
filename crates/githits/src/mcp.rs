@@ -346,6 +346,7 @@ async fn call_dependencies(mut arguments: Value) -> CallToolResult {
 
 async fn call_changelog(mut arguments: Value) -> CallToolResult {
     let descriptor = tool_definition("pkg_changelog").expect("package changelog descriptor");
+    retain_schema_properties(&descriptor.input_schema, &mut arguments);
     let mut issues = Vec::new();
     schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
     if !issues.is_empty() {
@@ -404,11 +405,7 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
     let schema = search_definition(name)
         .expect("search descriptor")
         .input_schema;
-    let properties = schema["properties"]
-        .as_object()
-        .expect("tool schema object");
-    let arguments_object = arguments.as_object_mut().expect("tool arguments object");
-    arguments_object.retain(|key, _| properties.contains_key(key));
+    retain_schema_properties(&schema, &mut arguments);
     let mut issues = Vec::new();
     validate_schema(&schema, &mut arguments, "", &mut issues, true);
     if !issues.is_empty() {
@@ -445,6 +442,15 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
             CallToolResult::error(vec![ContentBlock::text(output)])
         }
     }
+}
+
+// TypeScript's MCP argument objects discard properties absent from the schema.
+fn retain_schema_properties(schema: &Value, arguments: &mut Value) {
+    let properties = schema["properties"]
+        .as_object()
+        .expect("tool schema object");
+    let arguments = arguments.as_object_mut().expect("tool arguments object");
+    arguments.retain(|key, _| properties.contains_key(key));
 }
 
 // The TypeScript search schemas use JavaScript Number() coercion for integer inputs.
@@ -831,6 +837,23 @@ mod tests {
         assert_eq!(
             response.content[0].as_text().unwrap().text,
             "Input validation error: Invalid arguments for tool list: wait_timeout_ms: Too big: expected number to be <=210000"
+        );
+    }
+
+    #[tokio::test]
+    async fn changelog_mcp_ignores_cli_only_range_fields() {
+        let actual = call_changelog(json!({
+            "target":"npm:express@4.20.0","limit":1,"format":"json",
+            "from_version":"4.19.2","to_version":"4.20.0"
+        }))
+        .await;
+        assert_eq!(actual.is_error, Some(true));
+        let payload: Value =
+            serde_json::from_str(&actual.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(payload["code"], "INVALID_ARGUMENT");
+        assert_eq!(
+            payload["error"],
+            "Inline single-release target already selects one release; drop `limit`."
         );
     }
 
