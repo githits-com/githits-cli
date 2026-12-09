@@ -238,6 +238,9 @@ tracks guidance, aggregate estimates, source provenance and structured preparati
 and error recovery details.
 The [search field contract](https://github.com/githits-com/githits-cli/pull/613#public-api-field-contract)
 tracks hit evidence, exact follow-up actions, progress and typed ref recovery.
+The [code diff field contract](https://github.com/githits-com/githits-cli/pull/621)
+tracks per-side release correspondence, partial error identity and public
+admission of Pub, Launchpad and Googlesource targets.
 Public read, search and search status accept the same 210000 ms wait limit as
 the TypeScript and Rust commands.
 
@@ -299,14 +302,18 @@ status, pagination and retained search sessions from the CLI and MCP. See the
 [shared formatter](https://github.com/githits-com/githits-cli/pull/616) and
 [native hosts, comparison and measurements](https://github.com/githits-com/githits-cli/pull/617).
 
-Port package dependencies next, followed by package vulnerabilities. Both tools
-retain the TypeScript single-target contract. Dependency inventory uses the
-public direct, group, graph and issue selectors. Vulnerability output uses the
-public direct assessment and records any missing provenance and coverage. The
-npm vulnerability port needs a public projection that distinguishes regular
-findings from potentially applicable bundled matches. The
-[public dependency client field contract](https://github.com/githits-com/githits-cli/pull/618#bundled-advisories-after-607)
-records the live difference.
+Rust `pkg deps` uses the public direct, group, graph and issue selectors and
+the shared dependency descriptor. The CLI and MCP show the same inventory and
+use typed version alternatives for recovery. See the [public dependency client
+and field contract](https://github.com/githits-com/githits-cli/pull/618),
+[shared tool logic](https://github.com/githits-com/githits-cli/pull/619), and
+[native hosts, comparison and measurement](https://github.com/githits-com/githits-cli/pull/620).
+
+Port `code diff` through the public API with package and repository ranges,
+name, stat and patch views, and typed side-aware recovery. The npm vulnerability
+port waits for a public projection that distinguishes regular findings from
+potentially applicable bundled matches. The [live advisory comparison](https://github.com/githits-com/githits-cli/pull/618#bundled-advisories-after-607)
+records the difference.
 Later tool ordering and research progress stay at outcome level until
 reorientation.
 

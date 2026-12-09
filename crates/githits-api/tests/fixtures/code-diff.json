@@ -1,0 +1,75 @@
+{
+  "package": {
+    "registry": "npm",
+    "name": "@fixture/example",
+    "repo_url": "https://github.com/fixture/example"
+  },
+  "from_resolution": {
+    "requested": "1.0",
+    "resolved_version": "1.0.2",
+    "ref": "refs/tags/1.0.2",
+    "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+    "ref_kind": "tag",
+    "version_source": "registry"
+  },
+  "to_resolution": {
+    "requested": "2.0.0",
+    "resolved_version": "2.0.0",
+    "ref": "refs/tags/2.0.0",
+    "commit_sha": "abcdef0123456789abcdef0123456789abcdef01",
+    "ref_kind": "tag",
+    "version_source": "registry"
+  },
+  "summary": {
+    "files_changed": 3,
+    "added": 0,
+    "deleted": 0,
+    "modified": 3,
+    "mode_changed": 1,
+    "type_changed": 0,
+    "inventory_complete": true,
+    "unprojectable_files": 0
+  },
+  "scope": {
+    "status": "repository",
+    "from_subpath": null,
+    "to_subpath": null,
+    "path_prefix": null,
+    "path_glob": "lib/**"
+  },
+  "content_coverage": "failed",
+  "content_failure": {
+    "code": "UPSTREAM_ERROR",
+    "retryable": true,
+    "retry_after_ms": 2500,
+    "stage": "content",
+    "limit_kind": null
+  },
+  "files": [
+    {
+      "path": "lib/example.rs",
+      "path_encoding": "utf8",
+      "status": "modified",
+      "mode_changed": false,
+      "type_changed": false,
+      "additions": 1,
+      "deletions": 1,
+      "content_status": "patch",
+      "patch": "@@ -1 +1 @@\n-old\n+new\n",
+      "content_safety": { "filtered": false, "modifications": [] }
+    },
+    {
+      "path": "lib/opaque\\377",
+      "path_encoding": "byte_escaped",
+      "status": "modified",
+      "mode_changed": true,
+      "type_changed": false,
+      "content_status": "unavailable",
+      "content_safety": {
+        "filtered": true,
+        "modifications": ["invisible_controls_stripped"]
+      }
+    }
+  ],
+  "has_more_files": true
+}
