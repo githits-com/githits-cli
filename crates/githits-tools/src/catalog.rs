@@ -12,6 +12,7 @@ pub struct ToolDefinition {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolAnnotations {
     #[serde(rename = "readOnlyHint")]
     pub read_only: bool,
@@ -24,7 +25,7 @@ pub struct ToolAnnotations {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Contract {
     session_prerequisite: String,
     quick_start: String,
@@ -32,7 +33,7 @@ struct Contract {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Descriptor {
     name: String,
     description: String,
@@ -122,6 +123,29 @@ mod tests {
                     "format": {"type": "string", "enum": ["text", "json"], "default": "text"}
                 }
             }),
+        );
+    }
+
+    #[test]
+    fn package_info_advertises_native_registries_and_batch_limit() {
+        let schema = tool_definition("pkg_info").unwrap().input_schema;
+        let properties = &schema["properties"];
+        let target = properties["target"]["description"].as_str().unwrap();
+        let (_, registries) = target.split_once("Registries: ").unwrap();
+        assert_eq!(
+            registries.trim_end_matches('.'),
+            crate::pkg_info::REGISTRIES.join(", ")
+        );
+        let targets = properties["targets"]["description"].as_str().unwrap();
+        let (_, limit) = targets.split_once("Batch of 1 to ").unwrap();
+        assert_eq!(
+            limit
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap(),
+            crate::MAX_PKG_INFO_TARGETS
         );
     }
 
