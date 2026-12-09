@@ -1,0 +1,325 @@
+use githits_tools::{
+    UpgradeReviewApi, UpgradeReviewBatch, UpgradeReviewGroup, UpgradeReviewInput,
+    UpgradeReviewRequest, VulnerabilitySeverity,
+};
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use UpgradeReviewGroup::{
+    Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies, DirectSecurity,
+    TransitiveDependencies, TransitiveSecurity,
+};
+
+struct Fixture {
+    calls: AtomicUsize,
+    response: Value,
+    expected_pairs: Vec<(&'static str, &'static str, &'static str, &'static str)>,
+    expected_fields: &'static [UpgradeReviewGroup],
+    expected_severity: Option<VulnerabilitySeverity>,
+}
+
+impl UpgradeReviewApi for Fixture {
+    async fn review_package_upgrades(
+        &self,
+        request: UpgradeReviewRequest<'_>,
+    ) -> Result<UpgradeReviewBatch, githits_tools::ApiError> {
+        assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
+        let pairs = request
+            .packages
+            .iter()
+            .map(|pair| {
+                (
+                    pair.registry,
+                    pair.name,
+                    pair.current_version,
+                    pair.target_version,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(pairs, self.expected_pairs);
+        assert_eq!(request.fields, self.expected_fields);
+        assert_eq!(request.min_severity, self.expected_severity);
+        Ok(serde_json::from_value(self.response.clone()).unwrap())
+    }
+}
+
+fn input(value: Value) -> UpgradeReviewInput {
+    serde_json::from_value(value).unwrap()
+}
+
+fn review(registry: &str, name: &str, from: &str, to: &str) -> Value {
+    json!({
+        "registry":registry,"name":name,"current_version":from,"target_version":to,
+        "version_delta":"major",
+        "unknown_details":[],
+        "security":{"introduced":[],"fixed":[],"unchanged":[]},
+        "changelog":{"source":"changelog_file","fallback":null,"entries":[],
+            "total_entries":0,"total_entries_with_bodies":0,"truncated":false,
+            "has_release_note_bodies":false}
+    })
+}
+
+#[tokio::test]
+async fn projects_security_and_changelog_evidence_without_synthesizing_classification() {
+    let pair = json!({"registry":" NPM ", "package_name":" @fixture/example ",
+        "current_version":"1.0.0","target_version":"2.0.0"});
+    let go = json!({"registry":"go","package_name":"example.org/project",
+        "current_version":"1.0.0","target_version":"v2.0.0"});
+    let blank = json!({"registry":" ","package_name":"","current_version":"","target_version":""});
+    let mut npm = review("npm", "@fixture/example", "1.0.0", "2.0.0");
+    let advisory = json!({
+        "id":"FIXTURE-1","aliases":["ALIAS-1"],"summary":"Example advisory","severity":7.5,
+        "severity_label":"high","fixed_in":[],"is_malicious":false
+    });
+    let package = json!({
+        "id":"npm:indirect","registry":"npm","name":"indirect","versions":["3.0.0"],
+        "affected_count":1,"max_severity_score":7.5,"max_severity_label":"high",
+        "advisory_ids":["FIXTURE-1"]
+    });
+    npm["security"]["introduced"] = json!([advisory]);
+    npm["security"]["current"] = json!({
+        "version":"1.0.0","published_at":null,"deprecated":false,"deprecation_reason":null,
+        "assessment_status":"unknown","affected_count":0,"unknown_count":1,
+        "non_affecting_count":0,"all_count":1,"advisories":[]
+    });
+    npm["security"]["transitive"] = json!({
+        "current_affected":0,"target_affected":3,"introduced_packages":["npm:indirect"],
+        "fixed_packages":[],
+        "introduced_package_details":{"entries":[package],"total_count":3,"truncated":true},
+        "fixed_package_details":{"entries":[],"total_count":0,"truncated":false},
+        "still_affected_package_details":{"entries":[],"total_count":0,"truncated":false}
+    });
+    npm["dependency_changes"] = json!({
+        "direct":{"added":[{"name":"new","registry":null,"version":"^2",
+            "from_versions":[],"to_versions":["^2"],"constraint":"^2","type":"runtime"}],
+            "removed":[],"changed":[]},
+        "transitive":{"added":[],"removed":[],"changed":[]}
+    });
+    npm["dependency_issues"] = json!({
+        "current_total":1,"target_total":2,"introduced_deprecated":[],
+        "introduced_duplicates":["npm:indirect@1,2"],"introduced_conflicts":[],"introduced_outdated":[]
+    });
+    npm["compatibility"] = json!({"peer_dependency_changes":["An example peer"],"notes":[]});
+    npm["changelog"]["entries"] = json!([
+        {"version":null,"detail_source":"changelog_file","published_at":null,"html_url":null,
+         "body":"Original notes","body_preview":null,"headline":"Notes"}
+    ]);
+    npm["changelog"]["total_entries"] = json!(1);
+    npm["changelog"]["total_entries_with_bodies"] = json!(1);
+    npm["changelog"]["has_release_note_bodies"] = json!(true);
+    npm["unknown_details"] = json!([{
+        "section":"current_vulnerabilities","code":"vulnerability_checks_incomplete",
+        "message":"Some checks are still running.","retryable":true
+    }]);
+    let go_response = review("go", "example.org/project", "v1.0.0", "v2.0.0");
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":3,"reviews":[npm,go_response,npm]}),
+        expected_pairs: vec![
+            ("npm", "@fixture/example", "1.0.0", "2.0.0"),
+            ("go", "example.org/project", "v1.0.0", "v2.0.0"),
+            ("npm", "@fixture/example", "1.0.0", "2.0.0"),
+        ],
+        expected_fields: &[
+            DirectSecurity,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            ChangelogBody,
+            TransitiveSecurity,
+            DependencyIssues,
+        ],
+        expected_severity: Some(VulnerabilitySeverity::High),
+    };
+    let outcome = input(json!({"packages":[pair,blank,go,pair],"format":"json",
+        "changes":" IMPORTANT ","min_severity":" HIGH ","include_dependency_issues":true}))
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap()
+    .json();
+    assert_eq!(api.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(outcome["filter"], json!({"changes":"important"}));
+    assert_eq!(
+        outcome["summary"],
+        json!({"total":3,"withUnknowns":2,"withAddedAdvisories":2,
+            "withDirectDependencyChanges":2,"withTransitiveVulnerabilityAdditions":2})
+    );
+    let reviews = outcome["reviews"].as_array().unwrap();
+    assert_eq!(reviews[0], reviews[2]);
+    assert_eq!(reviews[1]["registry"], "go");
+    let supported = &reviews[0];
+    assert_eq!(
+        supported["unknowns"],
+        json!(["Some checks are still running."])
+    );
+    assert_eq!(
+        supported["unknownDetails"][0]["section"],
+        "CURRENT_VULNERABILITIES"
+    );
+    assert_eq!(
+        supported["security"]["added"],
+        supported["security"]["introduced"]
+    );
+    assert_eq!(
+        supported["security"]["current"]["assessmentStatus"],
+        "UNKNOWN"
+    );
+    assert_eq!(
+        supported["security"]["current"]["unknownVulnerabilityCount"],
+        1
+    );
+    assert_eq!(
+        supported["security"]["transitive"]["introducedPackageDetailsTotalCount"],
+        3
+    );
+    assert_eq!(
+        supported["security"]["transitive"]["introducedPackageDetailsTruncated"],
+        true
+    );
+    assert_eq!(
+        supported["security"]["transitive"]["introducedPackageDetails"][0]["id"],
+        "npm:indirect"
+    );
+    assert_eq!(
+        supported["dependencyIssues"]["introducedDuplicates"],
+        json!(["npm:indirect@1,2"])
+    );
+    assert_eq!(
+        supported["dependencyChanges"]["direct"]["added"][0]["toVersions"],
+        json!(["^2"])
+    );
+    assert_eq!(
+        supported["compatibility"]["peerDependencyChanges"],
+        json!(["An example peer"])
+    );
+    assert_eq!(
+        supported["changelog"]["entries"][0],
+        json!({"version":null,"detailSource":"changelog_file","body":"Original notes","headline":"Notes"})
+    );
+    for absent in ["statements", "riskCoverage", "sampledEntries", "analysis"] {
+        assert!(supported["changelog"].get(absent).is_none());
+    }
+    assert!(supported.get("latestVersion").is_none());
+    assert!(
+        supported["security"]["introduced"][0]
+            .get("advisoryPublications")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn text_mode_omits_bodies_and_respects_optional_groups() {
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[review("crates","sample","1","2")]}),
+        expected_pairs: vec![("crates", "sample", "1", "2")],
+        expected_fields: &[
+            DirectSecurity,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+        ],
+        expected_severity: None,
+    };
+    let projected = input(
+        json!({"registry":"cargo","package_name":"sample","current_version":"1",
+        "target_version":"2","skip_transitive_security":true,"min_severity":"low","changes":" "}),
+    )
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap()
+    .json();
+    assert!(projected.get("filter").is_none());
+    assert!(
+        projected["reviews"][0]["security"]
+            .get("transitive")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn rejects_an_inconsistent_batch_count() {
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":2,"reviews":[review("npm","sample","1","2")]}),
+        expected_pairs: vec![("npm", "sample", "1", "2")],
+        expected_fields: &[
+            DirectSecurity,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+            TransitiveSecurity,
+        ],
+        expected_severity: None,
+    };
+    let outcome = input(
+        json!({"registry":"npm","package_name":"sample","current_version":"1",
+        "target_version":"2"}),
+    )
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await;
+    let Err(error) = outcome else {
+        panic!("expected a protocol error")
+    };
+    assert_eq!(error.code, "PROTOCOL_ERROR");
+}
+
+#[test]
+fn rejects_invalid_addressing_before_request() {
+    let row = json!({"registry":"npm","package_name":"@fixture/example","current_version":"1","target_version":"2"});
+    let mut mixed = row.clone();
+    mixed["packages"] = json!([row]);
+    let override_row = |key: &str, value: &str| {
+        let mut input = row.clone();
+        input[key] = json!(value);
+        input
+    };
+    for (value, message) in [
+        (
+            json!({}),
+            "Package upgrade review requires either packages[] or registry, package_name, current_version, and target_version.",
+        ),
+        (
+            override_row("registry", " FOO "),
+            "Unsupported registry \"foo\". Supported: npm, pypi, hex, crates, nuget, maven, zig, vcpkg, packagist, rubygems, go, swift, pub.",
+        ),
+        (
+            override_row("min_severity", "bad"),
+            "Unsupported min_severity 'bad'. Expected one of: low, medium, high, critical.",
+        ),
+        (
+            override_row("changes", "focused"),
+            "changes must be actionable, important (actionable + should know), or all.",
+        ),
+        (
+            mixed,
+            "Pass either packages[] or registry/package_name/current_version/target_version, not both.",
+        ),
+        (
+            json!({"packages":vec![row;31]}),
+            "packages[] must contain at most 30 upgrades.",
+        ),
+        (
+            json!({"registry":"npm","package_name":"example","current_version":"1","target_version":"v2"}),
+            "Invalid target_version 'v2': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '2').",
+        ),
+        (
+            json!({"registry":"pub","package_name":"http","current_version":"1.1.0","target_version":"v1.2.0"}),
+            "Package upgrade review is unavailable for the pub registry.",
+        ),
+    ] {
+        let Err(error) = input(value).prepare() else {
+            panic!("expected rejection")
+        };
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+        assert_eq!(error.message, message);
+    }
+}

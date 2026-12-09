@@ -161,6 +161,22 @@ cannot be established and the release has not explicitly reported an absence
 of notes. Request failures and inconsistent pages remain errors. The tool
 never infers commit references or generation coverage.
 
+The `UpgradeReviewApi` boundary sends one `POST /v1/package-upgrade-reviews`.
+Use the stable `pkg_upgrade_review` descriptor with `UpgradeReviewInput`, then
+prepare and run the query with the host's public API client. The query accepts
+one pair or an ordered batch of up to 30 nonblank pairs. Requests preserve
+duplicates and select direct security, dependencies, compatibility and release
+metadata. Transitive security is selected by default, dependency issues are
+opt-in, and complete note bodies are selected for JSON. The shared outcome
+projects the available evidence and preserves missing-version notices within
+the batch.
+
+The aggregate currently lacks latest-version metadata, statement selection and
+coverage, migration guides, and per-advisory publications, assessment status and reasons. The projection keeps
+public release entries with their known bodies. Keyword matches do not
+stand in for statements or the sampled release set. Pub is unavailable for
+upgrade review.
+
 The `CodeDiffApi` boundary sends one `POST /v1/code/diff` with a 120-second
 deadline. Set a package registry and name with both versions, or a repository
 URL with both Git refs. Select `files` for inventory, `files.stats` for line
