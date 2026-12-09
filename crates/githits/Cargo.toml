@@ -27,6 +27,7 @@ uuid = { version = "1", features = ["v4"] }
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target.'cfg(unix)'.dependencies]
+jiff = "1"
 nix = { version = "0.31", features = ["signal"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

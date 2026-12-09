@@ -285,9 +285,24 @@ fn inspect_process(pid: i32) -> (bool, Option<String>) {
             ),
         )
         .ok()?;
-        super::format_timestamp(parsed.assume_utc())
+        unambiguous_start_time(parsed.assume_utc(), &jiff::tz::TimeZone::system())
     });
     (false, start)
+}
+
+#[cfg(unix)]
+fn unambiguous_start_time(
+    start: time::OffsetDateTime,
+    zone: &jiff::tz::TimeZone,
+) -> Option<String> {
+    let timestamp = jiff::Timestamp::from_second(start.unix_timestamp()).ok()?;
+    let local_start = zone.to_datetime(timestamp);
+    // TypeScript reads the local ps timestamp. During a repeated hour it
+    // can report the other occurrence for the same running process.
+    if zone.to_ambiguous_timestamp(local_start).is_ambiguous() {
+        return None;
+    }
+    super::format_timestamp(start)
 }
 
 #[cfg(windows)]
@@ -355,13 +370,35 @@ mod tests {
         assert!(raw["createdAt"].as_str().unwrap().ends_with('Z'));
         assert!(raw.get("processStartedAt").is_some());
         #[cfg(unix)]
-        assert!(raw["processStartedAt"].as_str().unwrap().ends_with(".000Z"));
+        if let Some(started_at) = raw["processStartedAt"].as_str() {
+            assert!(started_at.ends_with(".000Z"));
+        }
 
         let result = AuthLock::acquire_with_timeout(home.path(), RETRY_DELAY);
         assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::TimedOut));
         drop(lock);
         assert!(!path.exists());
         assert!(AuthLock::acquire(home.path()).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ambiguous_local_start_time_is_not_evidence_of_a_reused_pid() {
+        use jiff::tz::TimeZone;
+        use time::macros::datetime;
+
+        let zone = TimeZone::get("America/New_York").unwrap();
+        for start in [
+            datetime!(2026-11-01 05:30 UTC),
+            datetime!(2026-11-01 06:30 UTC),
+        ] {
+            assert_eq!(unambiguous_start_time(start, &zone), None);
+        }
+        let start = datetime!(2026-11-01 07:30 UTC);
+        assert_eq!(
+            unambiguous_start_time(start, &zone).as_deref(),
+            Some("2026-11-01T07:30:00.000Z")
+        );
     }
 
     #[cfg(unix)]
