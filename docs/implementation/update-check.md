@@ -184,6 +184,21 @@ The CLI injects the proxy-aware fetcher from `src/services/proxy-fetch.ts`, so
 the direct npm registry calls honor `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY`
 without requiring package-manager configuration.
 
+### Native CLI
+
+The Rust binary reads the same cache and enforces a cached deprecation before
+parsing arguments or starting an MCP server. An invocation blocked by cached
+metadata exits before refreshing npm. Its error includes the package-manager
+command for installing a supported version.
+
+For eligible invocations, a single background task refreshes the installed
+version status and then, when advisory output applies, the `latest` dist-tag.
+Combining those operations lets the task keep both cache records without
+competing writes within an invocation. It uses `reqwest` with a one-second
+deadline through response consumption. After the command finishes, the binary
+allows 50 ms for pending work, with a separate 50 ms window for advisory
+invocations to finish the installed-version check. It cancels unfinished work.
+
 ## Backend Compatibility Signals
 
 All backend requests already include `x-githits-client-version` and a
