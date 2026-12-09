@@ -205,7 +205,7 @@ CI:
 | 5 | Host features | Login, refresh, logout, status, settings, doctor, update check, init and setup work in Rust | 3 |
 | 6 | Distribution | npm package launches per-platform native binaries (macOS, Linux, Windows); release pipeline rehearsed without publishing | 4, 5 |
 | 7 | Cutover | Short TypeScript freeze; the Rust release replaces the TypeScript CLI, expected as a major version; TypeScript CLI code removed | 6; public API generally available |
-| 8 | Library consumers | `@githits/mcp` consumers can move to the Rust libraries; `@githits/mcp` deprecation decided | 7 |
+| 8 | Library consumers | `@githits/mcp` consumers can move to the Rust libraries. The authored tool contract moves before any `@githits/mcp` deprecation. | 7 |
 
 Rust `pkg info` moves to the approved batch operation and selected evidence when
 the public API deploys them. Both are Phase 4 dependencies for closing its gaps.
@@ -306,7 +306,13 @@ decisions. Open product decisions for this phase are none.
   handlers, local experimental appendices and the option to omit the posture
   remain with their current owners. Rust's typed CLI inputs and request
   validation stay in Rust. Existing Rust constraints and the ordered schema
-  error contract must still match TypeScript for the ported tools. Preserve
+  error contract must still match TypeScript for the ported tools. In the
+  existing `ci / Rust` suite, assert the generated schema's supported
+  structure, property names, required fields, enums and bounds against what
+  the two Rust inputs and their validation constants accept. This check is
+  needed because descriptor equality can hold while Rust ignores a new
+  TypeScript field or rejects a changed bound. Keep descriptive prose out
+  of these support assertions. Preserve
   the default absence of MCP initialize instructions and the legacy
   `buildMcpInstructions()` export. The source change leaves the published
   TypeScript runtime and skill bytes intact, so it needs no release fragment.
@@ -333,9 +339,12 @@ decisions. Open product decisions for this phase are none.
    exercise the authenticated paired cases in production and development.
 4. Update the [Rust workspace guide](../implementation/rust-workspace.md) and
    [plugin packaging](../implementation/plugin-packaging.md) with the source,
-   regeneration command and Rust callable subset. Update the transition
-   guidance for editing the authored stable guide and regenerating its exact
-   skill body. Keep frontmatter and copy checks in place.
+   regeneration command and Rust callable subset. Update AGENTS.md's Plugin
+   Asset Workflow and the repository's `githits-plugin-maintenance` skill.
+   Document editing the authored TypeScript contract and running
+   `bun run plugins:generate`, which also regenerates the exact skill body
+   after its frontmatter. Name that command in the stale-contract check.
+   Keep the exact skill-body and generated plugin checks in place.
 
 **Overlap and delivery.** Ship one PR under the implementation budget. The
 estimate is 100–150 lines for projection, asset wiring and skill-body sync,
@@ -345,11 +354,14 @@ Tests and docs are separate. Prefer landing this move ahead of the grep
 symbol metadata change [#543](https://github.com/githits-com/githits-cli/pull/543)
 and selected-release license change [#592](https://github.com/githits-com/githits-cli/pull/592).
 Both change descriptor fields or prose as well as behavior. They can then
-regenerate the projection from their own changes. If one lands first,
-rebaseline against main and report any new Rust behavior gap before adopting
-its descriptor. The init/setup branches share smoke files but have no
-observed stable descriptor or guide overlap. Rebase and keep their smoke
-cases when they land.
+regenerate the projection from their own changes. A changed input shape must
+pass the Rust support assertions, with verified public API gaps recorded in
+the field contract and dispositioned before the assertions change. If one
+lands first, rebaseline against main and report any new Rust behavior gap
+before adopting its descriptor. The init/setup branches touch adjacent
+plugin guidance and share smoke files. Their changes leave the stable
+descriptions and guide body intact. Rebase and keep their smoke cases and
+setup guidance when they land.
 
 **Acceptance.**
 
@@ -369,6 +381,10 @@ cases when they land.
   credentials. The paired `pkg_info` and `grep` CLI and MCP output checks
   pass except the named public API gaps. Existing built and live CLI/MCP
   smoke suites pass.
+- The Rust input support assertions fail on an added unhandled property, an
+  unsupported schema node, or a numeric validation bound that diverges from
+  the Rust implementation. The current two ported schemas have no known
+  input-shape gaps.
 
 ## Phase 4: Tool port
 
