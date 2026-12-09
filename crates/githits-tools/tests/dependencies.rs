@@ -227,6 +227,15 @@ async fn recovers_only_from_typed_version_suggestions() {
         assert_eq!(error.code, "VERSION_NOT_FOUND");
         assert_eq!(error.message, "Did you mean 3.0.0?");
         let error = error.with_version_retry(|target| format!("Try: githits pkg deps {target}"));
+        let text = error.text(80, None);
+        if retry {
+            assert_eq!(
+                text,
+                "Version not found: npm:@fixture/example@1.2.\n\nTry: githits pkg deps npm:@fixture/example@3.0.0"
+            );
+        } else {
+            assert_eq!(text, "Did you mean 3.0.0?");
+        }
         let details = error.details.unwrap();
         assert_eq!(details.get("availablePackageVersions").is_some(), retry);
         assert_eq!(
