@@ -11,7 +11,7 @@ pub(crate) async fn run_cli(
 ) -> ExitCode {
     let result = async {
         let environment = Environment::from_env()?;
-        let credential = environment.credential()?;
+        let credential = environment.credential().await?;
         run(environment, credential).await
     }
     .await;

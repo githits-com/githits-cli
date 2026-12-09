@@ -220,6 +220,23 @@ based on known API-key prefixes.
 - **Telemetry (opt-in, local repro only)** — When `GITHITS_TELEMETRY` is enabled, auth spans carry diagnostic attributes: `auth.fingerprint` records the resolved storage `mode`, platform, and which scope-determining env vars are set (booleans only, never values); token/client clear spans carry a `reason` (`terminal_invalid_refresh_token`, `terminal_invalid_client`, `logout`). This flushes to stderr and is invisible to external users running the MCP server, so it only helps when we reproduce locally with the flag on.
 - **Persisted auth-clear breadcrumb (doctor-visible)** — Because the only diagnostic channel that reaches an external user is persisted state surfaced by `githits doctor`, the last auth-clear `{ reason, at }` is persisted to `auth/diagnostics.json` and rendered by `doctor` as `last clear: ...`. When the active token is missing, `doctor` adds a recommendation explaining the cause (rejected refresh credentials, rejected client registration, or explicit logout). Writes happen at the clear sites — `logout` and `TokenManager` terminal refresh failures — and are best-effort, so a diagnostics write can never break the path it observes. The file lives separately from `metadata.json` because credential clears wipe metadata and a breadcrumb stored there would erase itself; it is only ever overwritten by the next event, never cleared, and holds no secrets (a reason enum and timestamp keyed by MCP URL). Like other auth-associated files, successful POSIX rewrites are capped at 0600.
 
+## Rust host compatibility
+
+The Rust binary reads the same MCP URL namespace, keychain service and token
+account as the TypeScript CLI. It reads TypeScript's Windows chunked entries
+and uses the Secret Service entry attributes on Linux. On Linux, credential
+lookup uses the kernel keyring when Secret Service initialization fails, as
+the TypeScript keyring binding does. A failed keychain read does not switch
+the app to plaintext file storage. To build the Linux binary, install the
+D-Bus development package (`libdbus-1-dev` on Ubuntu). The binary needs
+`libdbus-1.so.3` at startup, including for `--help` and environment-token
+invocations.
+
+In explicit file mode, Rust reconciles legacy token records and updates
+the non-secret session metadata under the same per-user `auth.lock` as
+TypeScript. Both processes can take turns using one credential directory.
+The host owns storage and passes a bearer token into the public API client.
+
 ## Key Reference Files
 
 | File | What it demonstrates |

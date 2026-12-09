@@ -84,7 +84,7 @@ pub(crate) async fn execute(input: VulnerabilityInput) -> Result<String, Failure
     let format = input.format;
     let query = input.prepare()?;
     let environment = Environment::from_env()?;
-    let credential = environment.credential()?;
+    let credential = environment.credential().await?;
     let result = query.run(&client(environment, credential)?).await?;
     Ok(render(&result, format, options))
 }

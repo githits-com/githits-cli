@@ -163,7 +163,7 @@ impl GrepArgs {
     async fn execute(self, options: GrepTextOptions) -> Result<String, Failure> {
         // The CLI checks authentication before validating the search controls.
         let environment = crate::Environment::from_env()?;
-        let token = environment.credential()?;
+        let token = environment.credential().await?;
         let search = self.input()?.prepare(GrepSyntax::Cli)?;
         let api = client(environment, token)?;
         if let Some(notice) = search.text_notice() {
@@ -179,7 +179,7 @@ pub(crate) async fn execute_mcp(
 ) -> Result<String, Failure> {
     let search = input.prepare(GrepSyntax::Mcp)?;
     let environment = crate::Environment::from_env()?;
-    let token = environment.credential()?;
+    let token = environment.credential().await?;
     let api = client(environment, token)?;
     search.run(&api, options).await
 }

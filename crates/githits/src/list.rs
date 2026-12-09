@@ -73,7 +73,7 @@ impl ListArgs {
 
     async fn execute(self, options: ListTextOptions) -> Result<String, Failure> {
         let environment = Environment::from_env()?;
-        let credential = environment.credential()?;
+        let credential = environment.credential().await?;
         let list = self.input().prepare(ListSyntax::Cli)?;
         list.run(&client(environment, credential)?, options).await
     }
@@ -114,7 +114,7 @@ fn number(raw: Option<String>) -> Option<i64> {
 pub(crate) async fn execute(input: ListInput, options: ListTextOptions) -> Result<String, Failure> {
     let list = input.prepare(options.syntax)?;
     let environment = Environment::from_env()?;
-    let credential = environment.credential()?;
+    let credential = environment.credential().await?;
     list.run(&client(environment, credential)?, options).await
 }
 

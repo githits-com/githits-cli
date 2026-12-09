@@ -268,7 +268,7 @@ fn positive_line(raw: &str, name: &str) -> Result<u32, Failure> {
 pub(crate) async fn execute(input: ReadInput, options: ReadTextOptions) -> Result<String, Failure> {
     let read = input.prepare(options.syntax)?;
     let environment = Environment::from_env()?;
-    let credential = environment.credential()?;
+    let credential = environment.credential().await?;
     read.run(&client(environment, credential)?, options).await
 }
 

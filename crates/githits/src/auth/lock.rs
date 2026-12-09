@@ -1,0 +1,553 @@
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{self, Command, Stdio};
+use std::sync::OnceLock;
+use std::thread;
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+const RETRY_DELAY: Duration = Duration::from_millis(25);
+const OWNER_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+const ABANDONED_AFTER: Duration = Duration::from_secs(5);
+const LOCK_TIMEOUT: Duration = Duration::from_secs(250);
+const OWNER_FILE: &str = "owner.json";
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Owner {
+    id: String,
+    pid: i32,
+    created_at: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    process_started_at: Option<String>,
+}
+
+enum OwnerState {
+    Present(Owner),
+    Missing,
+    Unknown,
+}
+
+/// The lock directory and owner/reclaim records also belong to the TypeScript
+/// CLI. Keep this protocol compatible while both binaries can write credentials.
+pub(super) struct AuthLock {
+    path: PathBuf,
+    owner: Owner,
+}
+
+impl AuthLock {
+    pub(super) fn acquire(state_dir: &Path) -> io::Result<Self> {
+        Self::acquire_with_timeout(state_dir, LOCK_TIMEOUT)
+    }
+
+    fn acquire_with_timeout(state_dir: &Path, timeout: Duration) -> io::Result<Self> {
+        let path = state_dir.join("auth.lock");
+        let pid = i32::try_from(process::id()).map_err(io::Error::other)?;
+        let process_started_at = current_process_start(pid);
+        secure_dir(state_dir, true)?;
+        let start = Instant::now();
+        let mut next_check = start;
+
+        loop {
+            match secure_dir(&path, false) {
+                Ok(()) => {
+                    let owner = Owner {
+                        id: Uuid::new_v4().to_string(),
+                        pid,
+                        created_at: super::timestamp(),
+                        process_started_at: process_started_at.clone(),
+                    };
+                    let encoded = serde_json::to_vec(&owner).map_err(io::Error::other)?;
+                    match write_exclusive(&path.join(OWNER_FILE), &encoded) {
+                        Ok(()) => return Ok(Self { path, owner }),
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound
+                            ) => {}
+                        Err(error) => {
+                            let _ = fs::remove_dir(&path);
+                            return Err(error);
+                        }
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    if Instant::now() >= next_check {
+                        reclaim(&path);
+                        next_check = Instant::now() + OWNER_CHECK_INTERVAL;
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+            if start.elapsed() >= timeout {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "Timed out waiting for GitHits auth storage lock at {}. After stopping all GitHits CLI and MCP processes, remove this directory and retry.",
+                        path.display()
+                    ),
+                ));
+            }
+            thread::sleep(RETRY_DELAY);
+        }
+    }
+}
+
+impl Drop for AuthLock {
+    fn drop(&mut self) {
+        let mut state = read_owner(&self.path);
+        for _ in 0..2 {
+            if !matches!(state, OwnerState::Unknown) {
+                break;
+            }
+            thread::sleep(RETRY_DELAY);
+            state = read_owner(&self.path);
+        }
+        let OwnerState::Present(owner) = state else {
+            return;
+        };
+        if owner.id != self.owner.id || !remove_file(&self.path.join(OWNER_FILE)) {
+            return;
+        }
+
+        // Give the shared pathname back by rename. Removing it in place
+        // can race the next mkdir on Windows.
+        let release = self
+            .path
+            .with_file_name(format!("auth.lock.release-{}", owner_hash(&owner.id)));
+        if fs::rename(&self.path, &release).is_ok() {
+            let _ = fs::remove_dir(release);
+        }
+    }
+}
+
+pub(super) fn secure_dir(path: &Path, recursive: bool) -> io::Result<()> {
+    let mut builder = DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
+fn write_exclusive(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(bytes)
+}
+
+fn read_owner(path: &Path) -> OwnerState {
+    match fs::read(path.join(OWNER_FILE)) {
+        Ok(bytes) => match serde_json::from_slice::<Owner>(&bytes) {
+            Ok(owner) if owner.pid > 0 => OwnerState::Present(owner),
+            _ => OwnerState::Unknown,
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => OwnerState::Missing,
+        Err(_) => OwnerState::Unknown,
+    }
+}
+
+fn reclaim(path: &Path) {
+    match read_owner(path) {
+        OwnerState::Present(owner) if owner_is_dead(&owner, inspect_process) => {
+            reclaim_owner(path, &owner);
+        }
+        OwnerState::Missing => reclaim_ownerless(path),
+        _ => {}
+    }
+}
+
+fn owner_hash(id: &str) -> String {
+    hex::encode(Sha256::digest(id.as_bytes()))
+}
+
+fn reclaim_owner(path: &Path, owner: &Owner) {
+    let claim = path.join(format!("reclaim-{}", owner_hash(&owner.id)));
+    if write_exclusive(&claim, &[]).is_err() {
+        return;
+    }
+    // A reclaimer delayed between inspection and claiming may now see a
+    // successor. Only remove the owner record whose identity we proved dead.
+    let removed = matches!(read_owner(path), OwnerState::Present(current) if current.id == owner.id)
+        && remove_file(&path.join(OWNER_FILE));
+    if remove_file(&claim) && removed {
+        let _ = fs::remove_dir(path);
+    }
+}
+
+fn reclaim_ownerless(path: &Path) {
+    let elapsed = fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok());
+    if !elapsed.is_some_and(|age| age >= ABANDONED_AFTER) {
+        return;
+    }
+    let Ok(entries) =
+        fs::read_dir(path).and_then(|entries| entries.collect::<io::Result<Vec<_>>>())
+    else {
+        return;
+    };
+    if entries.iter().any(|entry| {
+        let name = entry.file_name();
+        !name
+            .to_str()
+            .and_then(|name| name.strip_prefix("reclaim-"))
+            .is_some_and(|hash| {
+                hash.len() == 64
+                    && hash
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            })
+    }) {
+        return;
+    }
+    if entries.iter().all(|entry| remove_file(&entry.path())) {
+        let _ = fs::remove_dir(path);
+    }
+}
+
+fn remove_file(path: &Path) -> bool {
+    for attempt in 0..3 {
+        match fs::remove_file(path) {
+            Ok(()) => return true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+            Err(error)
+                if cfg!(windows)
+                    && attempt < 2
+                    && matches!(error.raw_os_error(), Some(5 | 32 | 33)) =>
+            {
+                thread::sleep(RETRY_DELAY);
+            }
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+fn current_process_start(pid: i32) -> Option<String> {
+    static PROCESS_START: OnceLock<String> = OnceLock::new();
+    if let Some(value) = PROCESS_START.get() {
+        return Some(value.clone());
+    }
+    let (_, start) = inspect_process(pid);
+    if let Some(value) = &start {
+        let _ = PROCESS_START.set(value.clone());
+    }
+    start
+}
+
+fn owner_is_dead(owner: &Owner, inspect: impl FnOnce(i32) -> (bool, Option<String>)) -> bool {
+    let (gone, start) = inspect(owner.pid);
+    gone || owner
+        .process_started_at
+        .as_ref()
+        .zip(start.as_ref())
+        .is_some_and(|(expected, observed)| expected != observed)
+}
+
+#[cfg(unix)]
+fn inspect_process(pid: i32) -> (bool, Option<String>) {
+    use nix::errno::Errno;
+    use nix::sys::signal::kill;
+    use nix::unistd::Pid;
+    use time::PrimitiveDateTime;
+    use time::macros::format_description;
+
+    match kill(Pid::from_raw(pid), None) {
+        Err(Errno::ESRCH) => return (true, None),
+        Err(_) => return (false, None),
+        Ok(()) => {}
+    }
+    let mut command = Command::new("ps");
+    command
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .args(["-p", &pid.to_string(), "-o", "lstart="]);
+    let start = process_output(command).and_then(|(status, output)| {
+        if !status.success() {
+            return None;
+        }
+        let (_, date) = output.trim().split_once(' ')?;
+        let normalized = date.split_whitespace().collect::<Vec<_>>().join(" ");
+        let parsed = PrimitiveDateTime::parse(
+            &normalized,
+            format_description!(
+                "[month repr:short] [day padding:none] [hour]:[minute]:[second] [year]"
+            ),
+        )
+        .ok()?;
+        unambiguous_start_time(parsed.assume_utc(), &jiff::tz::TimeZone::system())
+    });
+    (false, start)
+}
+
+#[cfg(unix)]
+fn unambiguous_start_time(
+    start: time::OffsetDateTime,
+    zone: &jiff::tz::TimeZone,
+) -> Option<String> {
+    let timestamp = jiff::Timestamp::from_second(start.unix_timestamp()).ok()?;
+    let local_start = zone.to_datetime(timestamp);
+    // TypeScript reads the local ps timestamp. During a repeated hour it
+    // can report the other occurrence for the same running process.
+    if zone.to_ambiguous_timestamp(local_start).is_ambiguous() {
+        return None;
+    }
+    super::format_timestamp(start)
+}
+
+#[cfg(windows)]
+fn inspect_process(pid: i32) -> (bool, Option<String>) {
+    use std::os::windows::process::CommandExt;
+
+    let query = format!(
+        "try {{ (Get-Process -Id {pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o') }} catch {{ if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*') {{ exit 3 }}; exit 1 }}"
+    );
+    let mut command = Command::new("powershell.exe");
+    command
+        .creation_flags(0x0800_0000)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &query]);
+    match process_output(command) {
+        Some((status, _)) if status.code() == Some(3) => (true, None),
+        Some((status, start)) if status.success() && !start.trim().is_empty() => {
+            (false, Some(start.trim().to_owned()))
+        }
+        _ => (false, None),
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn inspect_process(_pid: i32) -> (bool, Option<String>) {
+    (false, None)
+}
+
+fn process_output(mut command: Command) -> Option<(process::ExitStatus, String)> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let output = child.wait_with_output().ok()?;
+                return Some((status, String::from_utf8(output.stdout).ok()?));
+            }
+            Ok(None) if started.elapsed() < ABANDONED_AFTER => thread::sleep(RETRY_DELAY),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contenders_wait_for_the_shared_owner_and_release_its_directory() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = AuthLock::acquire(home.path()).unwrap();
+        let path = home.path().join("auth.lock");
+        let raw: serde_json::Value =
+            serde_json::from_slice(&fs::read(path.join("owner.json")).unwrap()).unwrap();
+        assert_eq!(raw["pid"], process::id());
+        assert_eq!(raw["id"], lock.owner.id);
+        assert!(raw["createdAt"].as_str().unwrap().ends_with('Z'));
+        assert!(raw.get("processStartedAt").is_some());
+        #[cfg(unix)]
+        if let Some(started_at) = raw["processStartedAt"].as_str() {
+            assert!(started_at.ends_with(".000Z"));
+        }
+
+        let result = AuthLock::acquire_with_timeout(home.path(), RETRY_DELAY);
+        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::TimedOut));
+        drop(lock);
+        assert!(!path.exists());
+        assert!(AuthLock::acquire(home.path()).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ambiguous_local_start_time_is_not_evidence_of_a_reused_pid() {
+        use jiff::tz::TimeZone;
+        use time::macros::datetime;
+
+        let zone = TimeZone::get("America/New_York").unwrap();
+        for start in [
+            datetime!(2026-11-01 05:30 UTC),
+            datetime!(2026-11-01 06:30 UTC),
+        ] {
+            assert_eq!(unambiguous_start_time(start, &zone), None);
+        }
+        let start = datetime!(2026-11-01 07:30 UTC);
+        assert_eq!(
+            unambiguous_start_time(start, &zone).as_deref(),
+            Some("2026-11-01T07:30:00.000Z")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reclaims_only_a_proven_dead_owner() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("auth.lock");
+        secure_dir(&path, false).unwrap();
+        let record = Owner {
+            id: "dead-fixture-owner".into(),
+            pid: i32::MAX,
+            created_at: super::super::timestamp(),
+            process_started_at: None,
+        };
+        write_exclusive(
+            &path.join(OWNER_FILE),
+            &serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+
+        let lock = AuthLock::acquire_with_timeout(home.path(), Duration::from_secs(2)).unwrap();
+        assert_ne!(lock.owner.id, record.id);
+        assert_eq!(fs::read_dir(path).unwrap().count(), 1);
+    }
+
+    fn fixture_owner(id: &str) -> Owner {
+        Owner {
+            id: id.into(),
+            pid: i32::try_from(process::id()).unwrap(),
+            created_at: "2026-01-02T03:04:05.000Z".into(),
+            process_started_at: Some("2026-01-02T02:03:04.000Z".into()),
+        }
+    }
+
+    fn set_owner(path: &Path, owner: &Owner) {
+        fs::write(path.join(OWNER_FILE), serde_json::to_vec(owner).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn distinguishes_pid_reuse_from_live_or_unknown_ownership() {
+        let owner = fixture_owner("original");
+        assert!(owner_is_dead(&owner, |pid| {
+            assert_eq!(pid, owner.pid);
+            (false, Some("2026-01-02T04:05:06.000Z".into()))
+        }));
+        assert!(!owner_is_dead(&owner, |_| {
+            (false, owner.process_started_at.clone())
+        }));
+        assert!(!owner_is_dead(&owner, |_| (false, None)));
+    }
+
+    #[test]
+    fn keeps_an_owner_record_when_another_reclaimer_has_the_claim() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("auth.lock");
+        secure_dir(&path, false).unwrap();
+        let owner = fixture_owner("claimed");
+        let claim = path.join(format!("reclaim-{}", owner_hash(&owner.id)));
+        set_owner(&path, &owner);
+        write_exclusive(&claim, &[]).unwrap();
+
+        reclaim_owner(&path, &owner);
+
+        assert!(
+            matches!(read_owner(&path), OwnerState::Present(current) if current.id == owner.id)
+        );
+        assert!(claim.exists());
+    }
+
+    #[test]
+    fn a_delayed_reclaimer_keeps_a_successor() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("auth.lock");
+        secure_dir(&path, false).unwrap();
+        let old_owner = fixture_owner("old");
+        let successor = fixture_owner("successor");
+        set_owner(&path, &successor);
+
+        reclaim_owner(&path, &old_owner);
+
+        assert!(
+            matches!(read_owner(&path), OwnerState::Present(current) if current.id == successor.id)
+        );
+        assert_eq!(fs::read_dir(path).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stale_ownerless_reclamation_only_removes_known_claims() {
+        use std::fs::{File, FileTimes};
+        use std::time::SystemTime;
+
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("auth.lock");
+        secure_dir(&path, false).unwrap();
+        let unknown = path.join("reclaim-unexpected");
+        let claim = path.join(format!("reclaim-{}", owner_hash("stale")));
+        write_exclusive(&unknown, &[]).unwrap();
+        write_exclusive(&claim, &[]).unwrap();
+
+        let age_directory = || {
+            File::open(&path)
+                .unwrap()
+                .set_times(
+                    FileTimes::new()
+                        .set_modified(SystemTime::now() - ABANDONED_AFTER - Duration::from_secs(2)),
+                )
+                .unwrap();
+        };
+        reclaim_ownerless(&path);
+        assert!(claim.exists());
+        age_directory();
+        reclaim_ownerless(&path);
+        assert!(unknown.exists());
+        assert!(claim.exists());
+
+        fs::remove_file(unknown).unwrap();
+        age_directory();
+        reclaim_ownerless(&path);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn drop_leaves_a_lock_whose_owner_record_has_changed() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = AuthLock::acquire(home.path()).unwrap();
+        let path = home.path().join("auth.lock");
+        let successor = fixture_owner("successor");
+        set_owner(&path, &successor);
+
+        drop(lock);
+
+        assert!(
+            matches!(read_owner(&path), OwnerState::Present(current) if current.id == successor.id)
+        );
+    }
+
+    #[test]
+    fn leaves_unknown_ownership_intact() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("auth.lock");
+        secure_dir(&path, false).unwrap();
+        let malformed = br#"{"id":"fixture","pid":2147483647,"createdAt":"2026-01-01T00:00:00Z"}"#;
+        write_exclusive(&path.join(OWNER_FILE), malformed).unwrap();
+
+        let result = AuthLock::acquire_with_timeout(home.path(), RETRY_DELAY);
+        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::TimedOut));
+        assert_eq!(fs::read(path.join(OWNER_FILE)).unwrap(), malformed);
+    }
+}

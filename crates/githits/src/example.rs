@@ -77,7 +77,7 @@ impl ExampleArgs {
 
 async fn generate(input: ExampleInput) -> Result<ExampleOutcome, Failure> {
     let environment = Environment::from_env()?;
-    let credential = environment.credential()?;
+    let credential = environment.credential().await?;
     input.run(&client(environment, credential)?).await
 }
 

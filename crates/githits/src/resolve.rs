@@ -51,7 +51,7 @@ impl ResolveArgs {
             color: terminal::stdout_color(),
         };
         let result = async {
-            let api = resolve_client()?;
+            let api = resolve_client().await?;
             let query = self.input(format)?.prepare(ResolveTargetSyntax::Cli)?;
             query.run(&api).await
         }
@@ -82,9 +82,9 @@ impl ResolveArgs {
     }
 }
 
-fn resolve_client() -> Result<ApiClient, Failure> {
+async fn resolve_client() -> Result<ApiClient, Failure> {
     let environment = Environment::from_env()?;
-    let credential = environment.credential()?;
+    let credential = environment.credential().await?;
     client(environment, credential)
 }
 
@@ -127,7 +127,7 @@ pub(crate) async fn execute(input: ResolveTargetInput) -> Result<String, Failure
         color: false,
     };
     let query = input.prepare(ResolveTargetSyntax::Mcp)?;
-    let outcome = query.run(&resolve_client()?).await?;
+    let outcome = query.run(&resolve_client().await?).await?;
     Ok(render(&outcome, format, options))
 }
 

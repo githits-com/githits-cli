@@ -10,21 +10,32 @@ publish.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 githits-tools.workspace = true
+hex = "0.4"
+keyring-core = "1"
 rmcp = { version = "3.12.1", default-features = false, features = ["server", "transport-io"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
+tempfile = "3"
 terminal_size = "0.4"
-time.workspace = true
+time = { workspace = true, features = ["formatting", "macros"] }
 tokio.workspace = true
 toml = "1"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
-keyring-core = "1"
+
+[target.'cfg(unix)'.dependencies]
+jiff = "1"
+nix = { version = "0.31", features = ["signal"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+linux-keyutils-keyring-store = "1"
 
 [target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1", default-features = false }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [lints]

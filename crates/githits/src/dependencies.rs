@@ -105,7 +105,7 @@ pub(crate) async fn execute(input: DependencyInput) -> Result<String, Failure> {
     let format = input.format;
     let prepared = input.prepare(options.syntax)?;
     let environment = Environment::from_env()?;
-    let credential = environment.credential()?;
+    let credential = environment.credential().await?;
     let api = client(environment, credential)?;
     let result = prepared.run(&api).await?;
     Ok(render(result, format, options))
