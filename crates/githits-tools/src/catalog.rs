@@ -1,0 +1,166 @@
+use serde::Deserialize;
+use serde_json::Value;
+use std::sync::LazyLock;
+
+/// A tool catalog entry independent of any protocol SDK.
+#[derive(Debug)]
+pub struct ToolDefinition {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub input_schema: Value,
+    pub annotations: ToolAnnotations,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolAnnotations {
+    #[serde(rename = "readOnlyHint")]
+    pub read_only: bool,
+    #[serde(rename = "destructiveHint")]
+    pub destructive: bool,
+    #[serde(rename = "idempotentHint")]
+    pub idempotent: bool,
+    #[serde(rename = "openWorldHint")]
+    pub open_world: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Contract {
+    session_prerequisite: String,
+    quick_start: String,
+    tools: Vec<Descriptor>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Descriptor {
+    name: String,
+    description: String,
+    input_schema: Value,
+    annotations: ToolAnnotations,
+}
+
+static CONTRACT: LazyLock<Contract> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../data/mcp-contract.json")).expect("generated MCP contract")
+});
+
+/// Look up a callable descriptor in the stable catalog, including tools awaiting a Rust port.
+pub fn tool_definition(name: &str) -> Option<ToolDefinition> {
+    CONTRACT
+        .tools
+        .iter()
+        .find(|tool| tool.name == name)
+        .map(|tool| ToolDefinition {
+            name: &tool.name,
+            description: &tool.description,
+            input_schema: tool.input_schema.clone(),
+            annotations: tool.annotations,
+        })
+}
+
+/// Callable tools implemented by this library.
+pub fn definitions() -> [ToolDefinition; 2] {
+    [
+        tool_definition("pkg_info").expect("package info descriptor"),
+        grep_definition(),
+    ]
+}
+
+/// The grep descriptor for hosts registering the search tool explicitly.
+pub fn grep_definition() -> ToolDefinition {
+    tool_definition("grep").expect("grep descriptor")
+}
+
+/// Stable guidance returned by quick_start.
+pub fn quick_start_guide() -> &'static str {
+    &CONTRACT.quick_start
+}
+
+/// Guidance appended by MCP hosts that offer the quick-start tool.
+pub fn mcp_session_prerequisite() -> &'static str {
+    &CONTRACT.session_prerequisite
+}
+
+#[cfg(test)]
+pub(crate) fn assert_input_contract(name: &str, supported: Value) {
+    // Drop prose at schema nodes, leaving all property names and validation rules.
+    fn remove_prose(schema: &mut Value) {
+        let node = schema.as_object_mut().expect("schema node");
+        node.shift_remove("description");
+        node.shift_remove("$schema");
+        if let Some(properties) = node.get_mut("properties").and_then(Value::as_object_mut) {
+            properties.values_mut().for_each(remove_prose);
+        }
+        if let Some(items) = node.get_mut("items") {
+            remove_prose(items);
+        }
+    }
+
+    let mut definition = tool_definition(name).expect("implemented descriptor");
+    remove_prose(&mut definition.input_schema);
+    assert_eq!(
+        definition.input_schema, supported,
+        "{name} descriptor changed. Verify native input support before updating this test."
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn package_info_schema_matches_native_input() {
+        assert_input_contract(
+            "pkg_info",
+            json!({
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string"},
+                    "targets": {"type": "array", "items": {"type": "string"}},
+                    "verbose": {"type": "boolean"},
+                    "format": {"type": "string", "enum": ["text", "json"], "default": "text"}
+                }
+            }),
+        );
+    }
+
+    #[test]
+    fn package_info_advertises_native_registries_and_batch_limit() {
+        let descriptor = tool_definition("pkg_info").unwrap();
+        let limit = crate::MAX_PKG_INFO_TARGETS;
+        assert!(
+            descriptor
+                .description
+                .contains(&format!("up to {limit} such strings")),
+            "pkg_info must advertise a batch limit of {limit}"
+        );
+        let properties = &descriptor.input_schema["properties"];
+        let target = properties["target"]["description"].as_str().unwrap();
+        let (_, registries) = target.split_once("Registries: ").unwrap();
+        assert_eq!(
+            registries.trim_end_matches('.'),
+            crate::pkg_info::REGISTRIES.join(", ")
+        );
+        let targets = properties["targets"]["description"].as_str().unwrap();
+        let (_, limit) = targets.split_once("Batch of 1 to ").unwrap();
+        assert_eq!(
+            limit
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap(),
+            crate::MAX_PKG_INFO_TARGETS
+        );
+    }
+
+    #[test]
+    fn embedded_tools_can_be_used_without_session_guidance() {
+        for tool in definitions() {
+            assert!(!tool.description.contains(mcp_session_prerequisite()));
+        }
+        assert!(tool_definition("read").is_some());
+    }
+}

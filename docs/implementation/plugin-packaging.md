@@ -32,7 +32,13 @@ bun run plugins:generate
 bun run plugins:check
 ```
 
-The generator owns:
+The workflow first regenerates the embedded Rust MCP contract and the body
+after the frontmatter in `skills/githits-mcp/SKILL.md`. The TypeScript tool
+factories and the stable guide builder are their authoring locations. The
+plugin stage then copies the resulting public skill into the Claude payload.
+The check runs the same stages without writing files.
+
+The plugin asset generator owns:
 
 - `.plugin/plugin.json`
 - `.claude-plugin/plugin.json`

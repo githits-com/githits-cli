@@ -630,6 +630,28 @@ describe("smoke script options", () => {
     ).toEqual(["node", entry]);
   });
 
+  it("supports credential-free descriptor comparison for a native subset", () => {
+    const entry = createEntry("dist/cli.js");
+    const binary = createEntry("bin/githits");
+    expect(
+      parseCliSmokeArgs([
+        "--mode",
+        "unauthenticated",
+        "--case",
+        "grep",
+        "--cli-bin",
+        binary,
+        "--compare-cli-entry",
+        entry,
+      ]),
+    ).toMatchObject({
+      mode: "unauthenticated",
+      caseName: "grep",
+      target: { kind: "native" },
+      compare: { kind: "built" },
+    });
+  });
+
   it("rejects unknown and duplicate CLI smoke modes", () => {
     expect(() => parseCliSmokeArgs(["--wat"])).toThrow(
       "Unknown CLI smoke option",

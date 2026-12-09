@@ -24,13 +24,14 @@ host MCP files as reviewable build artifacts, not authoring locations.
 2. Read `docs/implementation/plugin-packaging.md` before changing packaging or
    transport behavior.
 3. Edit canonical inputs only.
-4. For the stable MCP quick-start guide, keep
-   `packages/mcp/src/mcp/instructions.ts` `buildMcpQuickStart()` and the
-   terminal `## Quick-start guide` section in `skills/githits-mcp/SKILL.md`
-   byte-for-byte aligned in the same PR. `src/skills-packaging.test.ts` is the
-   exact-parity contract; exclude `buildLocalMcpQuickStart()` runtime
-   appendices from the public copy. Route behavior-dependent guide changes
-   through the public Agent Skill lifecycle.
+4. Edit stable MCP descriptions, schemas and annotations in the TypeScript
+   tool factories. Edit the stable guide in `packages/mcp/src/mcp/instructions.ts`
+   or its authored posture block. Generation refreshes the crate-local Rust
+   contract and the body after the YAML frontmatter in
+   `skills/githits-mcp/SKILL.md`. `src/skills-packaging.test.ts` checks exact
+   guide parity. Local runtime appendices stay in `buildLocalMcpQuickStart()`.
+   Route behavior-dependent guide changes through the public Agent Skill
+   lifecycle.
 5. Run `bun run plugins:generate`.
 6. Inspect every generated diff and confirm it follows from the canonical
    change.
@@ -40,11 +41,12 @@ host MCP files as reviewable build artifacts, not authoring locations.
 
 ## Canonical Ownership
 
-- Author public skill content only under `skills/`.
+- Author public skill files under `skills/`. The generated MCP quick-start body follows the stable TypeScript guide.
 - Author shared agent guidance in `AGENTS.md`; keep `CLAUDE.md` and `GEMINI.md`
   as symlinks to it.
-- `packages/mcp/src/mcp/instructions.ts` owns the stable quick-start builder;
-  the terminal guide in `skills/githits-mcp/SKILL.md` is its exact public copy.
+- The TypeScript tool factories and `buildMcpQuickStart()` own the stable
+  MCP contract. The exact public skill body and
+  `crates/githits-tools/data/mcp-contract.json` are generated from them.
 - Use `package.json` for root version, identity, and shared package metadata.
 - Use `server.json` for registry transports and the hosted MCP endpoint.
 - Use `scripts/generate-plugin-assets.ts` for host rendering and validation.

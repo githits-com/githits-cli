@@ -9,6 +9,24 @@ published CLI and MCP package remain TypeScript.
 | `githits-tools` | Tool definitions, package target parsing, API group selection and shared text and JSON output. |
 | `githits` | Command parsing, stdio MCP adaptation, service configuration and local credential lookup. |
 
+## Shared MCP contract
+
+The TypeScript tool factories own stable names, descriptions, Zod inputs and
+annotations. The TypeScript guide builder owns the default quick-start text.
+`bun run plugins:generate` takes the stable catalogue and guide from an
+in-memory TypeScript MCP server. It writes the packaged asset at
+`crates/githits-tools/data/mcp-contract.json` and refreshes the MCP skill body.
+`bun run plugins:check` checks both products against the authored source.
+
+Cargo embeds the generated contract from inside the crate. Rust callers can
+inspect the whole stable catalogue by name through `tool_definition()`.
+`definitions()` returns the implemented `pkg_info` and `grep` descriptors
+with callable descriptions. Hosts that also expose `quick_start` can return
+`quick_start_guide()` and append `mcp_session_prerequisite()` to their
+operational tool descriptions. The native stdio server offers those three
+tools. The Rust suite checks that the advertised schemas match native
+input support before a new TypeScript input can drift into the Rust contract.
+
 ## Embedding
 
 An embedding host can depend on `githits-tools` and register the entries returned
@@ -75,8 +93,8 @@ omitted until the public API supplies them.
 ## CLI and authentication
 
 The release build produces `target/release/githits`. Use `pkg info` for text,
-`pkg info --json` for structured output and `mcp start` to serve `pkg_info`
-over stdio. Use a positional spec or up to 30 repeated `--package` flags in
+`pkg info --json` for structured output, and `grep` for mixed-source
+matching. `mcp start` serves `quick_start`, `pkg_info` and `grep` over stdio. Use a positional spec or up to 30 repeated `--package` flags in
 the CLI, and `target` or `targets` in MCP. The native host sends at most four
 package requests concurrently for each batch. JSON has one `results` entry for
 each input position, including duplicates and lookup errors. Batch text numbers
@@ -114,6 +132,10 @@ cargo deny --locked check
 
 The native smoke subsets use the same runners as the TypeScript CLI and MCP.
 Build the TypeScript CLI with `bun run build` before comparing both implementations.
+Paired smoke compares the matching `tools/list` entries and exact guide in
+isolated subprocesses. Run the same paired command with
+`--mode unauthenticated` to check registration and auth handling without
+live credentials.
 
 ```sh
 bun run smoke:cli -- --case pkg_info --cli-bin target/release/githits

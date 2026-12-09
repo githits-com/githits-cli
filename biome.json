@@ -9,7 +9,8 @@
       "!.agent-eval",
       "!dist",
       "!**/dist",
-      "!node_modules"
+      "!node_modules",
+      "!crates/githits-tools/data/mcp-contract.json"
     ],
     "ignoreUnknown": true
   },

@@ -1,7 +1,7 @@
 use crate::{Failure, PackageOutput, Surface, execute};
 use githits_tools::{
     Format, GrepInput, GrepSyntax, GrepTextOptions, PkgInfoInput, TextOptions, definitions,
-    format_grep_error,
+    format_grep_error, mcp_session_prerequisite, quick_start_guide, tool_definition,
 };
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -12,7 +12,7 @@ use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ServerHandler, ServiceExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::future::Future;
+use std::{borrow::Cow, future::Future};
 
 struct McpServer<F>(F);
 
@@ -32,9 +32,19 @@ where
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let tools = definitions()
-            .into_iter()
+        let quick_start = tool_definition("quick_start").expect("quick-start descriptor");
+        let tools = std::iter::once(quick_start)
+            .chain(definitions())
             .map(|definition| {
+                let description = if definition.name == "quick_start" {
+                    Cow::Borrowed(definition.description)
+                } else {
+                    Cow::Owned(format!(
+                        "{}\n\n{}",
+                        definition.description.trim_end(),
+                        mcp_session_prerequisite()
+                    ))
+                };
                 let Value::Object(schema) = definition.input_schema else {
                     unreachable!("tool catalog schemas are objects");
                 };
@@ -46,7 +56,7 @@ where
                     Some(hints.idempotent),
                     Some(hints.open_world),
                 );
-                Tool::new_with_raw(definition.name, Some(definition.description.into()), schema)
+                Tool::new_with_raw(definition.name, Some(description), schema)
                     .with_annotations(annotations)
             })
             .collect();
@@ -58,6 +68,11 @@ where
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        if request.name == "quick_start" {
+            return Ok(
+                CallToolResult::success(vec![ContentBlock::text(quick_start_guide())]).into(),
+            );
+        }
         if request.name == "grep" {
             return Ok(
                 call_grep(Value::Object(request.arguments.unwrap_or_default()))
@@ -73,9 +88,7 @@ where
         }
         let mut arguments = Value::Object(request.arguments.unwrap_or_default());
         let Ok(input) = PkgInfoInput::deserialize(&arguments) else {
-            let schema = definitions()
-                .into_iter()
-                .find(|tool| tool.name == "pkg_info")
+            let schema = tool_definition("pkg_info")
                 .expect("package info is registered")
                 .input_schema;
             let mut issues = Vec::new();
@@ -420,6 +433,9 @@ mod tests {
             json!({"jsonrpc":"2.0","id":15,"method":"tools/call","params":{
                 "name":"grep","arguments":{"targets":[{"target":"npm:express","path_selectors":[{"kind":"fuzzy","value":"x"}]}],"pattern":"router","format":"json"}
             }}),
+            json!({"jsonrpc":"2.0","id":16,"method":"tools/call","params":{
+                "name":"quick_start","arguments":{}
+            }}),
         ];
         for request in requests {
             write
@@ -440,17 +456,28 @@ mod tests {
                     assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
                 }
                 2 => {
-                    assert_eq!(result["tools"].as_array().unwrap().len(), 2);
-                    assert_eq!(result["tools"][1]["name"], "grep");
+                    let tools = result["tools"].as_array().unwrap();
+                    let [quick_start, package, grep] = tools.as_slice() else {
+                        panic!("expected exactly the three implemented tools");
+                    };
+                    assert_eq!(quick_start["name"], "quick_start");
+                    assert_eq!(quick_start["annotations"]["openWorldHint"], false);
+                    assert_eq!(grep["name"], "grep");
                     assert_eq!(
-                        result["tools"][1]["inputSchema"]["properties"]["wait_timeout_ms"]["maximum"],
+                        grep["inputSchema"]["properties"]["wait_timeout_ms"]["maximum"],
                         210000
                     );
-                    assert_eq!(result["tools"][0]["name"], "pkg_info");
-                    assert_eq!(result["tools"][0]["annotations"]["readOnlyHint"], true);
+                    assert_eq!(package["name"], "pkg_info");
+                    assert_eq!(package["annotations"]["readOnlyHint"], true);
                     assert_eq!(
-                        result["tools"][0]["inputSchema"]["properties"]["targets"]["type"],
+                        package["inputSchema"]["properties"]["targets"]["type"],
                         "array"
+                    );
+                    assert!(
+                        package["description"]
+                            .as_str()
+                            .unwrap()
+                            .ends_with(mcp_session_prerequisite())
                     );
                 }
                 3 => {
@@ -537,6 +564,10 @@ mod tests {
                             "Input validation error: Invalid arguments for tool grep: {expected}"
                         )
                     );
+                }
+                16 => {
+                    assert_ne!(result["isError"], true);
+                    assert_eq!(result["content"][0]["text"], quick_start_guide());
                 }
                 _ => unreachable!(),
             }
