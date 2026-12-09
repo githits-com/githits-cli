@@ -290,7 +290,8 @@ locators returned by grep. The CLI and MCP share the tool implementation and
 descriptor, and native smoke replays both kinds of grep read action. See the
 [client and field contract](https://github.com/githits-com/githits-cli/pull/608),
 [native tool and comparison](https://github.com/githits-com/githits-cli/pull/609),
-and [validation follow-up](https://github.com/githits-com/githits-cli/pull/610).
+[validation follow-up](https://github.com/githits-com/githits-cli/pull/610),
+and [commit dates, symbol candidates, and recovery](https://github.com/githits-com/githits-cli/pull/628).
 
 Rust `list` inventories paths and hosted pages with filters, pagination and
 preparation guidance. The native CLI and MCP preserve the exact file and page
@@ -328,18 +329,15 @@ and the [compact text follow-up](https://github.com/githits-com/githits-cli/pull
 The bundled projection is available in both public API environments.
 See the [production comparison](https://github.com/githits-com/githits-cli/pull/625#issuecomment-7560064807).
 
-Rust `pkg changelog` uses the public changelog timeline for latest and range
-requests. Package inspection supplies exact release identity, notes and typed
-version recovery. The statement view uses timeline evidence only when its
-single selected release matches the exact facet and the recent-release window.
-Immutable note links establish the source identity. GitHub Releases also require
-equal original note bodies across the two reads. Keep exact release dates from package inspection.
-When the evidence cannot be matched, retain the exact entry and report that
-exact statements are unavailable. The public API still lacks exact statement
-selection, statement commits and generation state, and the standalone
-timeline does not accept Pub. Keep those gaps visible in the paired comparison.
-When the public API adds a body hash or exact statement mode under C1, use it
-in place of comparing the two release bodies.
+Rust `pkg changelog` shows latest and range timelines, exact release notes,
+and verified statement evidence through the CLI and MCP. Both hosts offer
+typed version recovery. See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/627),
+[native hosts and comparisons](https://github.com/githits-com/githits-cli/pull/629)
+and the [exact release evidence contract](../implementation/rust-workspace.md#embedding).
+Exact statement selection, statement commits, generation state and standalone
+Pub timelines remain public API gaps. When the public API adds a body hash or
+exact statement mode under C1, use it in place of comparing the two release
+bodies.
 
 Later tool ordering and research progress stay at outcome level until
 reorientation.

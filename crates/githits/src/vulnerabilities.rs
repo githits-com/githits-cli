@@ -1,10 +1,9 @@
-use crate::{Environment, Failure, client, error_text, retry_package_command};
+use crate::{Environment, Failure, client, package_report};
 use clap::Args;
 use githits_tools::{
     Format, VulnerabilityInput, VulnerabilityOutcome, VulnerabilitySyntax, VulnerabilityTextOptions,
 };
-use std::io::{IsTerminal, Write, stdout};
-use std::{env, process::ExitCode};
+use std::process::ExitCode;
 
 #[derive(Args)]
 #[command(
@@ -41,9 +40,8 @@ impl VulnerabilityArgs {
         let options = VulnerabilityTextOptions {
             syntax: VulnerabilitySyntax::Cli,
             verbose: self.verbose,
-            width: terminal_size::terminal_size_of(stdout())
-                .map_or(80, |(terminal_size::Width(width), _)| width.into()),
-            color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+            width: crate::terminal::stdout_width(80),
+            color: crate::terminal::stdout_color(),
         };
         let format = if self.json {
             Format::Json
@@ -60,44 +58,19 @@ impl VulnerabilityArgs {
             verbose: self.verbose.then_some(true),
             format,
         };
-        let result = async {
-            let environment = Environment::from_env()?;
-            let credential = environment.credential()?;
-            input
-                .prepare()?
-                .run(&client(environment, credential)?)
-                .await
-        }
-        .await;
-        match result {
-            Ok(report) => {
-                let mut out = stdout().lock();
-                let output = render(&report, format, options);
-                let written = if self.json {
-                    writeln!(out, "{output}")
-                } else {
-                    out.write_all(output.as_bytes())
-                };
-                if written.is_ok() {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::FAILURE
-                }
-            }
-            Err(error) => {
-                let mut error = error.with_version_retry(|target| {
-                    let args: Vec<_> = env::args().skip(1).collect();
-                    retry_package_command(&args, &self.spec, target)
-                });
-                crate::auth::add_terms_action(&mut error);
-                if self.json {
-                    eprintln!("{}", error.json());
-                } else {
-                    eprintln!("{}", error_text(&error, options.width));
-                }
-                ExitCode::FAILURE
-            }
-        }
+        package_report::run_cli(
+            &self.spec,
+            format,
+            options.width,
+            async |environment, credential| {
+                let report = input
+                    .prepare()?
+                    .run(&client(environment, credential)?)
+                    .await?;
+                Ok(render(&report, format, options))
+            },
+        )
+        .await
     }
 }
 

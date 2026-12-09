@@ -5,8 +5,10 @@ mod dependencies;
 mod grep;
 mod list;
 mod mcp;
+mod package_report;
 mod read;
 mod search;
+mod terminal;
 mod vulnerabilities;
 
 use auth::Environment;
@@ -19,7 +21,7 @@ use githits_tools::{
 };
 use serde_json::json;
 use std::env;
-use std::io::{IsTerminal, Write, stdout};
+use std::io::{Write, stdout};
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -134,9 +136,8 @@ async fn main() -> ExitCode {
                 format: if json { Format::Json } else { Format::Text },
             };
             let options = TextOptions {
-                width: terminal_size::terminal_size_of(stdout())
-                    .map_or(80, |(terminal_size::Width(width), _)| width.into()),
-                color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+                width: crate::terminal::stdout_width(80),
+                color: crate::terminal::stdout_color(),
                 unresolved_advisory_action: Some(|target| {
                     format!(
                         "githits pkg vulns '{}' --scope unknown",

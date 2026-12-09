@@ -1,10 +1,9 @@
-use crate::{Environment, Failure, client, configuration, error_text, retry_package_command};
+use crate::{Environment, Failure, client, configuration, package_report};
 use clap::Args;
 use githits_tools::{
     ChangelogInput, ChangelogOutcome, ChangelogSyntax, ChangelogTextOptions, Format,
 };
-use std::io::{IsTerminal, Write, stdout};
-use std::{env, process::ExitCode};
+use std::process::ExitCode;
 
 #[derive(Args)]
 #[command(
@@ -44,66 +43,40 @@ impl ChangelogArgs {
     pub(crate) async fn run(self) -> ExitCode {
         let options = ChangelogTextOptions {
             syntax: ChangelogSyntax::Cli,
-            width: terminal_size::terminal_size_of(stdout())
-                .map_or(80, |(terminal_size::Width(width), _)| width.into()),
-            color: stdout().is_terminal() && env::var_os("NO_COLOR").is_none(),
+            width: crate::terminal::stdout_width(80),
+            color: crate::terminal::stdout_color(),
         };
         let format = if self.json {
             Format::Json
         } else {
             Format::Text
         };
-        let result = async {
-            let environment = Environment::from_env()?;
-            let credential = environment.credential()?;
-            let limit = self.limit.as_deref().map(parse_limit).transpose()?;
-            let input = ChangelogInput {
-                target: self.spec.clone(),
-                from_version: self.from,
-                to_version: self.to,
-                limit,
-                omit_bodies: Some(self.no_body),
-                verbatim: Some(self.verbatim),
-                verbose: Some(self.verbose),
-                body_lines: None,
-                changes: self.changes,
-                format,
-            };
-            input
-                .prepare()?
-                .run(&client(environment, credential)?)
-                .await
-        }
-        .await;
-        match result {
-            Ok(report) => {
-                let mut out = stdout().lock();
-                let text = render(&report, format, options);
-                let written = if self.json {
-                    writeln!(out, "{text}")
-                } else {
-                    out.write_all(text.as_bytes())
+        package_report::run_cli(
+            &self.spec,
+            format,
+            options.width,
+            async |environment, credential| {
+                let limit = self.limit.as_deref().map(parse_limit).transpose()?;
+                let input = ChangelogInput {
+                    target: self.spec.clone(),
+                    from_version: self.from,
+                    to_version: self.to,
+                    limit,
+                    omit_bodies: Some(self.no_body),
+                    verbatim: Some(self.verbatim),
+                    verbose: Some(self.verbose),
+                    body_lines: None,
+                    changes: self.changes,
+                    format,
                 };
-                if written.is_ok() {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::FAILURE
-                }
-            }
-            Err(error) => {
-                let mut error = error.with_version_retry(|target| {
-                    let argv: Vec<_> = env::args().skip(1).collect();
-                    retry_package_command(&argv, &self.spec, target)
-                });
-                crate::auth::add_terms_action(&mut error);
-                if self.json {
-                    eprintln!("{}", error.json());
-                } else {
-                    eprintln!("{}", error_text(&error, options.width));
-                }
-                ExitCode::FAILURE
-            }
-        }
+                let report = input
+                    .prepare()?
+                    .run(&client(environment, credential)?)
+                    .await?;
+                Ok(render(&report, format, options))
+            },
+        )
+        .await
     }
 }
 
