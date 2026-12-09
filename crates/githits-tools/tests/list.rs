@@ -330,3 +330,68 @@ async fn annotated_site_inventory_only_recommends_a_shared_page_target() {
         assert!(text.ends_with("setup\nupgrade\nhttps://docs.example.test/about/"));
     }
 }
+
+#[tokio::test]
+async fn source_inventory_json_preserves_metadata_provenance_and_timing() {
+    let target = "npm:demo@1.2.3";
+    let pinned = "github:example/demo@0123456789abcdef";
+    let api = Inventory {
+        expected: json!({"target":target,"wait_timeout_ms":30000}),
+        response: Ok(json!({
+            "inventory_kind":"source", "requested_target":target, "canonical_target":target,
+            "entries":[
+                {"kind":"file","path":"src/main.ts","language":"typescript","file_type":"source",
+                 "intent":"PRODUCTION","byte_size":120,"line_count":6,"content_hash":"fixture-hash",
+                 "read":{"target":pinned,"path":"packages/demo/src/main.ts"}},
+                {"kind":"directory","path":"src/internal","browse":{"target":target,"paths":["src/internal/"]}}
+            ],
+            "has_more":true,"next_cursor":"next +/%","indexed_version":"1.2.3",
+            "code_index_state":"indexing","indexing_status":"indexing","indexing_ref":"fixture-indexing",
+            "resolution":{"requested_version":"1.2.3","resolved_ref":"v1.2.3","commit_sha":"0123456789abcdef"},
+            "target_resolution":{
+                "requested":{"kind":"package_exact_version","registry":"npm","package_name":"demo","version":"1.2.3"},
+                "served":{"repo_url":"https://github.com/example/demo","git_ref":"v1.2.3","commit_sha":"0123456789abcdef"},
+                "freshness":"fallback_recent","freshness_reason":"requested_ref_indexing","indexing_ref":"fixture-indexing",
+                "available_versions":[{"ref":"v1.2.3","version":"1.2.3"}],"available_refs":[],"suggested_refs":[{"ref":"main"}]
+            },
+            "available_versions":[{"ref":"v1.2.3","version":"1.2.3"}],
+            "indexing_estimate":{"lower_seconds":15,"upper_seconds":35,"elapsed_seconds":3,"sample_count":10,"source":"fixture"}
+        })),
+    };
+    let output = input(json!({"target":target,"format":"json"}))
+        .prepare(ListSyntax::Mcp)
+        .unwrap()
+        .run(&api, options(ListSyntax::Mcp, false))
+        .await
+        .unwrap();
+    let payload: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(
+        payload,
+        json!({
+            "inventoryKind":"SOURCE","requestedTarget":target,"canonicalTarget":target,
+            "entries":[
+                {"kind":"FILE","path":"src/main.ts","title":null,"language":"typescript","fileType":"source",
+                 "intent":"PRODUCTION","byteSize":120,"lineCount":6,"contentHash":"fixture-hash",
+                 "read":{"target":pinned,"path":"packages/demo/src/main.ts"},"browse":null},
+                {"kind":"DIRECTORY","path":"src/internal","title":null,"language":null,"fileType":null,
+                 "intent":null,"byteSize":null,"lineCount":null,"contentHash":null,
+                 "read":null,"browse":{"target":target,"paths":["src/internal/"]}}
+            ],
+            "hasMore":true,"nextCursor":"next +/%","indexedVersion":"1.2.3",
+            "codeIndexState":"INDEXING","indexingStatus":"INDEXING","indexingRef":"fixture-indexing",
+            "resolution":{"requestedVersion":"1.2.3","requestedRef":null,"resolvedRef":"v1.2.3","commitSha":"0123456789abcdef"},
+            "targetResolution":{
+                "requested":{"kind":"package_exact_version","registry":"npm","packageName":"demo","version":"1.2.3",
+                             "repoUrl":null,"gitRef":null,"commitSha":null},
+                "resolvedRequested":null,
+                "served":{"kind":null,"registry":null,"packageName":null,"version":null,
+                          "repoUrl":"https://github.com/example/demo","gitRef":"v1.2.3","commitSha":"0123456789abcdef"},
+                "freshness":"fallback_recent","freshnessReason":"requested_ref_indexing","indexingRef":"fixture-indexing",
+                "availableVersions":[{"ref":"v1.2.3","version":"1.2.3"}],"availableRefs":[],"suggestedRefs":[{"ref":"main","version":null}]
+            },
+            "availableVersions":[{"ref":"v1.2.3","version":"1.2.3"}],
+            "indexingEstimate":{"lowerSeconds":15,"upperSeconds":35,"elapsedSeconds":3,"sampleCount":10,"source":"fixture"},
+            "inventoryState":null,"crawlStatus":null,"coverageState":null,"coverageReason":null,"preparation":null
+        })
+    );
+}
