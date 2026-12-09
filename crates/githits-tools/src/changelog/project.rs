@@ -84,7 +84,10 @@ impl ChangelogOutcome {
                     }));
                 }
             }
-        } else if mode == "exact" && self.query.view == ChangelogView::Statements {
+        } else if mode == "exact"
+            && self.query.view == ChangelogView::Statements
+            && self.has_changelog != Some(false)
+        {
             analysis.push(json!({
                 "version": self.entries[0].version,
                 "kind": "exact_statements_unavailable",

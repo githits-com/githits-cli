@@ -420,25 +420,61 @@ async fn recovery_prefers_the_first_suggestion_and_preserves_the_typed_latest_ve
 }
 
 #[tokio::test]
-async fn filtered_timeline_preserves_full_release_coverage() {
-    let mut group = timeline(vec![statement(1)], 3, 0, None);
-    group["statements"]["matching_count"] = json!(1);
-    group["statements"]["coverage"][0] = json!({
-        "version":"2.0.0","status":"not_assessed","statements_total":3,
-        "statements_assessed":2,"statements_not_assessed":1,
+async fn exact_release_without_notes_keeps_its_metadata_without_a_statement_gap_notice() {
+    let mut exact = package();
+    let changelog = &mut exact["selected_version"]["changelog"];
+    changelog["has_changelog"] = json!(false);
+    changelog["detail_source"] = Value::Null;
+    changelog["entry"]["html_url"] = Value::Null;
+    let api = Fixture::new([Ok(exact)]);
+    let output = input("npm:@fixture/example@2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(output["entries"]["items"][0]["hasChangelog"], false);
+    assert!(output.get("analysis").is_none());
+    assert!(output.get("statements").is_none());
+    assert_eq!(api.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn filtered_timeline_preserves_full_release_coverage_across_pages() {
+    let mut first = timeline(vec![statement(1), statement(3)], 5, 1, Some(2));
+    first["statements"]["matching_count"] = json!(3);
+    first["statements"]["coverage"][0] = json!({
+        "version":"2.0.0","status":"not_assessed","statements_total":5,
+        "statements_assessed":4,"statements_not_assessed":1,
         "statements_no_impact":1,"statements_unclassified":0,
     });
-    let api = Fixture::new([Ok(group)]);
+    let mut next = first.clone();
+    next.as_object_mut().unwrap().remove("entries");
+    next["statements"]["items"] = json!([statement(4)]);
+    next["statements"]["remaining_count"] = json!(0);
+    next["statements"]["has_more"] = json!(false);
+    next["statements"]["next_offset"] = Value::Null;
+    let api = Fixture::new([Ok(first), Ok(next)]);
     let mut args = input("npm:@fixture/example", Format::Json);
     args.changes = Some(" IMPORTANT ".into());
     let json = args.prepare().unwrap().run(&api).await.unwrap().json();
     assert_eq!(json["filter"]["changes"], "important");
-    assert_eq!(json["statements"]["matchingCount"], 1);
+    assert_eq!(json["statements"]["matchingCount"], 3);
+    assert_eq!(json["statements"]["totalCount"], 5);
     assert_eq!(json["statements"]["coverage"][0]["statementsNoImpact"], 1);
-    assert_eq!(json["statements"]["items"][0]["position"], 1);
+    let positions: Vec<_> = json["statements"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["position"].as_u64().unwrap())
+        .collect();
+    assert_eq!(positions, [1, 3, 4]);
+    let tiers = [ChangelogTier::MustAct, ChangelogTier::ShouldKnow];
     assert!(matches!(&api.calls.lock().unwrap()[..],
-        [Call::Timeline { tiers, .. }]
-        if tiers == &[ChangelogTier::MustAct, ChangelogTier::ShouldKnow]));
+        [Call::Timeline { tiers: first_tiers, offset: None, .. },
+         Call::Timeline { tiers: next_tiers, offset: Some(2), .. }]
+        if first_tiers == &tiers && next_tiers == &tiers));
 }
 
 #[test]
