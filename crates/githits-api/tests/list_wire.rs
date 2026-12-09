@@ -179,3 +179,21 @@ async fn reports_malformed_success_without_inventing_a_page() {
         Err(ListError::Transport(ApiError::MalformedResponse))
     ));
 }
+
+#[tokio::test]
+async fn rejects_a_page_that_cannot_be_continued() {
+    for body in [
+        r#"{"inventory_kind":"source","requested_target":"npm:demo","entries":[],"has_more":true}"#,
+        r#"{"inventory_kind":"source","requested_target":"npm:demo","entries":[],"has_more":true,"next_cursor":null}"#,
+        r#"{"inventory_kind":"source","requested_target":"npm:demo","entries":[],"has_more":true,"next_cursor":""}"#,
+    ] {
+        let (url, capture) = server(200, body).await;
+        let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+        let failure = client.list(&request("npm:demo")).await;
+        capture.await.unwrap();
+        assert!(matches!(
+            failure,
+            Err(ListError::Transport(ApiError::MalformedResponse))
+        ));
+    }
+}

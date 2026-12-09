@@ -4,6 +4,7 @@ use std::{future::Future, time::Duration};
 use thiserror::Error;
 
 /// One page of the public inventory, usable by a native or embedding host.
+/// A page with more entries includes a nonempty continuation cursor.
 pub trait ListApi: Send + Sync {
     fn list(
         &self,
@@ -112,6 +113,7 @@ pub struct ListTargetResolution {
     pub freshness: Option<String>,
     pub freshness_reason: Option<String>,
     pub indexing_ref: Option<String>,
+    // The public API returns empty arrays when recovery alternatives are unavailable.
     pub available_versions: Vec<ListAvailableVersion>,
     pub available_refs: Vec<ListAvailableVersion>,
     pub suggested_refs: Vec<ListAvailableVersion>,
@@ -199,8 +201,12 @@ impl ListApi for ApiClient {
             .json(request);
         let response = self.send(http_request, "POST", url.path()).await?;
         if response.status.is_success() {
-            return serde_json::from_slice(&response.bytes)
-                .map_err(|_| ApiError::MalformedResponse.into());
+            let page: ListResponse =
+                serde_json::from_slice(&response.bytes).map_err(|_| ApiError::MalformedResponse)?;
+            if page.has_more && page.next_cursor.as_deref().is_none_or(str::is_empty) {
+                return Err(ApiError::MalformedResponse.into());
+            }
+            return Ok(page);
         }
         let problem = response.public_problem(|problem: &mut ListProblem| &mut problem.common)?;
         Err(Box::new(problem).into())
