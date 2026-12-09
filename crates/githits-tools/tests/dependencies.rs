@@ -118,6 +118,37 @@ async fn selects_text_groups_and_issue_analysis_independently() {
 }
 
 #[tokio::test]
+async fn echoes_runtime_without_exposing_it_in_a_concrete_group_filter() {
+    let mut result = minimal();
+    result["dependencies"]["groups"] = json!({
+        "items":[
+            {"name":"runtime","lifecycle":"runtime","condition_type":"always","selection_mode":"required","dependencies":[]},
+            {"name":"development","lifecycle":"development","condition_type":"always","selection_mode":"required","dependencies":[]}
+        ]
+    });
+    let api = Source {
+        groups: vec![DependencyGroup::Direct, DependencyGroup::Groups],
+        lifecycles: vec![DependencyLifecycle::Development],
+        depth: None,
+        result,
+    };
+    let report = input(json!({"lifecycle":"runtime,development"}))
+        .prepare(DependencySyntax::Cli)
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(report["runtime"]["count"], 1);
+    assert_eq!(
+        report["filter"]["lifecycles"],
+        json!(["runtime", "development"])
+    );
+    assert_eq!(report["groups"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(report["groups"]["items"][0]["lifecycle"], "development");
+}
+
+#[tokio::test]
 async fn projects_issues_and_graph_without_inventing_ambiguous_origins() {
     let mut report = minimal();
     report["dependencies"]["groups"] = json!({

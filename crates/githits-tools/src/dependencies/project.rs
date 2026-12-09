@@ -286,8 +286,7 @@ impl DependencyOutcome {
                         .filter(|group| {
                             show_all
                                 || query
-                                    .lifecycles
-                                    .iter()
+                                    .group_lifecycles()
                                     .any(|lifecycle| lifecycle.as_str() == group.lifecycle)
                         })
                         .map(project_group)

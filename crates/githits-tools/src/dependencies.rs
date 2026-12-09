@@ -132,12 +132,10 @@ impl DependencyQuery {
             groups.push(DependencyGroup::Issues);
         }
 
-        let lifecycles: &[DependencyLifecycle] = if hidden_groups {
-            &[DependencyLifecycle::All][..]
-        } else if self.show_groups() {
-            &self.lifecycles
+        let lifecycles = if hidden_groups {
+            vec![DependencyLifecycle::All]
         } else {
-            &[]
+            self.group_lifecycles().collect()
         };
         let report = api
             .package_dependencies(DependencyRequest {
@@ -145,7 +143,7 @@ impl DependencyQuery {
                 name: &self.target.name,
                 version: self.target.version.as_deref(),
                 groups: &groups,
-                lifecycles,
+                lifecycles: &lifecycles,
                 max_depth: self.max_depth,
             })
             .await
@@ -172,9 +170,15 @@ impl DependencyQuery {
     }
 
     fn show_groups(&self) -> bool {
+        self.group_lifecycles().next().is_some()
+    }
+
+    fn group_lifecycles(&self) -> impl Iterator<Item = DependencyLifecycle> + '_ {
+        // TypeScript keeps runtime in the filter echo but omits it from concrete group selectors.
         self.lifecycles
             .iter()
-            .any(|lifecycle| *lifecycle != DependencyLifecycle::Runtime)
+            .copied()
+            .filter(|lifecycle| *lifecycle != DependencyLifecycle::Runtime)
     }
 }
 

@@ -199,3 +199,20 @@ pub struct PackageResult {
     pub(crate) report: PackageInfo,
     pub(crate) verbose: bool,
 }
+
+#[cfg(test)]
+mod report_target_tests {
+    use super::*;
+
+    #[test]
+    fn report_versions_match_go_and_swift_registry_conventions() {
+        for (spec, version) in [
+            ("go:golang.org/x/text@0.14.0", "v0.14.0"),
+            ("go:golang.org/x/text@v0.14.0", "v0.14.0"),
+            ("swift:github.com/apple/swift-log@v1.6.1", "v1.6.1"),
+        ] {
+            let target = Target::parse_report(spec).unwrap();
+            assert_eq!(target.version.as_deref(), Some(version));
+        }
+    }
+}
