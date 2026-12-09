@@ -209,3 +209,31 @@ async fn partial_hosted_coverage_stays_visible_beside_repository_provenance() {
     assert!(rendered.contains("Sources:\n  - github:example/project@d591bfa0"));
     assert!(rendered.contains("searched: docs.example.test docs (10 pages; partial)"));
 }
+
+#[tokio::test]
+async fn selects_available_target_recovery_from_session_state_without_a_source_error() {
+    let base = json!({
+        "completed":true,"selected_fields":["results","sources","progress"],"query_warnings":[],
+        "result":{"query":"router","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},
+        "partial_results":false,"source_status":[]},
+        "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":1,"query":"router","sources":["code"],"requested_sources":["code"],
+            "requested_targets":[],"filters":{},"targets":[{
+                "requested":"npm:example latest","freshness":"pending","available_versions":[{"ref":"v1","version":"1"},{"ref":"v2","version":"2"}],
+                "available_refs":[],"suggested_refs":[]
+            }]}
+    });
+    let completed = start(base.clone(), "npm:example", "code").await;
+    assert!(
+        completed
+            .text(SearchTextOptions::default())
+            .contains("Try: npm:example@1 (also indexed: 2)")
+    );
+    let mut closed = base;
+    closed["completed"] = json!(false);
+    closed["status"] = json!("timeout");
+    closed["search_ref"] = json!("fixture/with space");
+    closed["progress"]["targets"][0]["freshness"] = json!("unknown");
+    let terminal = status(closed).await.text(SearchTextOptions::default());
+    assert!(terminal.contains("Try: npm:example@1 (also indexed: 2)"));
+    assert!(!terminal.contains("Search again later."));
+}

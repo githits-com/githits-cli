@@ -15,6 +15,7 @@ pub(super) struct Context<'a> {
     records: Vec<Provenance>,
     groups: Vec<Group<'a>>,
     lifecycle: Lifecycle<'a>,
+    empty_snapshot: bool,
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -98,6 +99,27 @@ impl<'a> Group<'a> {
         self.lanes.iter().any(|lane| lane.terminal.is_some())
     }
 
+    fn recovery(&self, lifecycle: Lifecycle<'_>, empty_snapshot: bool) -> Option<String> {
+        let terminal = self.has_terminal();
+        if terminal && self.mixed() {
+            return None;
+        }
+        let alternatives_allowed = terminal
+            || matches!(lifecycle, Lifecycle::Terminal(_) | Lifecycle::Unknown)
+            || (lifecycle == Lifecycle::Completed
+                && empty_snapshot
+                && (self.is_preparing() || !self.site_suggestions.is_empty()));
+        if alternatives_allowed && let Some(candidate) = recovery_action(self) {
+            return Some(candidate);
+        }
+        terminal.then(|| match family(&self.target) {
+            "package" => "Fix: verify registry coordinate/version; use its public repository for repo-wide search.",
+            "repository" => "Fix: verify public repository/ref.",
+            "site" => "Fix: verify site host/path.",
+            _ => "Fix: verify or replace target.",
+        }.into())
+    }
+
     fn mixed(&self) -> bool {
         self.lanes
             .iter()
@@ -111,9 +133,11 @@ impl Context<'_> {
     }
 
     pub(super) fn has_recovery(&self) -> bool {
-        self.groups
-            .iter()
-            .any(|group| group.has_terminal() && !group.mixed())
+        self.groups.iter().any(|group| {
+            group
+                .recovery(self.lifecycle, self.empty_snapshot)
+                .is_some()
+        })
     }
 
     pub(super) fn has_mixed_recovery(&self) -> bool {
@@ -175,7 +199,13 @@ impl Context<'_> {
             }
         }
         for group in &self.groups {
-            render_group(lines, group, options, historical);
+            render_group(
+                lines,
+                group,
+                options,
+                historical,
+                group.recovery(self.lifecycle, self.empty_snapshot),
+            );
         }
     }
 }
@@ -249,6 +279,7 @@ pub(super) fn project<'a>(obs: &'a SearchObservation, lifecycle: Lifecycle<'a>) 
         records,
         groups,
         lifecycle,
+        empty_snapshot: snapshot.is_some_and(|snapshot| snapshot.results.is_empty()),
     }
 }
 
@@ -701,6 +732,7 @@ fn render_group(
     group: &Group<'_>,
     options: SearchTextOptions,
     historical: bool,
+    recovery: Option<String>,
 ) {
     let mut details = Vec::new();
     if !group.sources_shown
@@ -766,9 +798,14 @@ fn render_group(
         };
         details.push(format!("{title}: {}", lane.label));
     }
-    let recovery = group.has_terminal() && !mixed;
     let ready = unique(
-        by_state(State::Ready).chain(group.site_suggestions.iter().copied().filter(|_| !recovery)),
+        by_state(State::Ready).chain(
+            group
+                .site_suggestions
+                .iter()
+                .copied()
+                .filter(|_| recovery.is_none()),
+        ),
     );
     if !ready.is_empty() {
         details.push(format!(
@@ -787,7 +824,7 @@ fn render_group(
             .into_iter()
             .filter_map(|(name, values)| format_alternatives(name, values))
             .collect::<Vec<_>>();
-        if !alternatives.is_empty() && !recovery {
+        if !alternatives.is_empty() && recovery.is_none() {
             details.push(format!("indexed: {}", alternatives.join(", ")));
         }
         if !group.sources_shown
@@ -805,7 +842,7 @@ fn render_group(
         }
     }
     details.extend(group.constraints.iter().cloned());
-    if !details.is_empty() || recovery || !group.sources_shown {
+    if !details.is_empty() || recovery.is_some() || !group.sources_shown {
         lines.push(String::new());
         lines.push(color(
             &format!("- {}", sanitize(&group.target)),
@@ -820,13 +857,7 @@ fn render_group(
             options.width,
         ));
     }
-    if recovery {
-        let action = recovery_action(group).unwrap_or_else(|| match family(&group.target) {
-            "package" => "Fix: verify registry coordinate/version; use its public repository for repo-wide search.",
-            "repository" => "Fix: verify public repository/ref.",
-            "site" => "Fix: verify site host/path.",
-            _ => "Fix: verify or replace target.",
-        }.into());
+    if let Some(action) = recovery {
         lines.extend(
             prose(&action, "  ", options.width)
                 .into_iter()
@@ -844,6 +875,7 @@ fn with_stale_label(label: &str) -> String {
 }
 
 fn related_target<'a>(base: &str, value: &'a str) -> &'a str {
+    let base = base.strip_suffix(" latest").unwrap_or(base);
     if let Some((name, reference)) = value.rsplit_once('@')
         && (base == name
             || base
@@ -869,7 +901,14 @@ fn recovery_action(group: &Group<'_>) -> Option<String> {
         )
     } else {
         let progress = group.progress?;
-        let candidates: Vec<_> = match parse_target(&group.target).ok()? {
+        let candidates: Vec<_> = match parse_target(
+            group
+                .target
+                .strip_suffix(" latest")
+                .unwrap_or(&group.target),
+        )
+        .ok()?
+        {
             SearchTarget::Package { registry, name, .. } => progress
                 .available_versions
                 .iter()
