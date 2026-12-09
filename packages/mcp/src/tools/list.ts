@@ -13,7 +13,10 @@ import {
   mapListError,
   withListScopeRecovery,
 } from "../shared/list-error-map.js";
-import { buildListParams } from "../shared/list-request.js";
+import {
+  buildListParams,
+  InvalidListRequestError,
+} from "../shared/list-request.js";
 import { projectListResult } from "../shared/list-response.js";
 import { formatListText } from "../shared/list-text.js";
 import { withIndexingRetryAction } from "../shared/mapped-error-text.js";
@@ -171,6 +174,12 @@ export function createListTool(
           "mcp",
           builtParams,
         );
+        if (
+          error instanceof InvalidListRequestError &&
+          error.field === "fileTypes"
+        ) {
+          mapped.message = mapped.message.replace(error.field, "file_types");
+        }
         return mcpMappedErrorResult(
           withIndexingRetryAction(mapped, "list", "mcp", {
             maxWaitMs: MAX_DISCOVERY_WAIT_TIMEOUT_MS,

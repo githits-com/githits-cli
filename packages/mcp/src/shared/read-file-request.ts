@@ -34,12 +34,12 @@ export function buildReadFileParams(
   const filePath = input.filePath ?? "";
   if (filePath.trim().length === 0) {
     throw new InvalidPackageSpecError(
-      "`file_path` is required — pass the path to the file within the package or repo.",
+      "`path` is required — pass the path to the file within the package or repo.",
     );
   }
   if (filePath.endsWith("/")) {
     throw new InvalidPackageSpecError(
-      `\`file_path\` must be an exact file path, not a directory prefix. Use \`list\` with \`paths: ${JSON.stringify([filePath])}\` to list files, then pass an emitted \`path\` to \`read\`.`,
+      `\`path\` must be an exact file path, not a directory prefix. Use \`list\` with \`paths: ${JSON.stringify([filePath])}\` to list files, then pass an emitted \`path\` to \`read\`.`,
     );
   }
 
