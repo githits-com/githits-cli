@@ -23,6 +23,16 @@ and applies `NO_COLOR` to stdout. Commands retain their existing defaults for
 redirected output. The tool library accepts width and color as formatter inputs,
 so embedding hosts can supply their own terminal policy.
 
+The stdio MCP adapter uses `rmcp` for both the legacy `initialize` lifecycle
+and `2026-07-28` discovery with per-request metadata. Legacy negotiation
+includes the `2024-10-07` revision echoed by the TypeScript local host. Both
+lifecycles publish the native callable catalog and the same `quick_start`
+guide. Modern peers can discover the Skills extension, list and get the
+canonical `githits-mcp` skill, and read its Markdown at
+`skill://githits-mcp/SKILL.md`. The modern resource listing, template, and
+directory expose the same file. These methods are served directly from the
+embedded contract and require no credentials.
+
 ## Shared MCP contract
 
 The TypeScript tool factories own stable names, descriptions, Zod inputs and
@@ -30,13 +40,17 @@ annotations. The TypeScript guide builder owns the default quick-start text.
 `bun run plugins:generate` takes the stable catalogue and guide from an
 in-memory TypeScript MCP server. It writes the packaged asset at
 `crates/githits-tools/data/mcp-contract.json` and refreshes the MCP skill body.
+The generator takes the Skills catalog entry from the TypeScript SDK using
+the same complete UTF-8 bytes that it writes as the public Markdown, so the
+embedded frontmatter, byte size and SHA-256 digest agree with TypeScript.
 `bun run plugins:check` checks both products against the authored source.
 
 Cargo embeds the generated contract from inside the crate. Rust callers can
 inspect the whole stable catalogue by name through `tool_definition()`.
 `definitions()` returns the descriptors for the implemented tools. Hosts that
 also expose `quick_start` can return `quick_start_guide()` and append
-`mcp_session_prerequisite()` to their operational tool descriptions. The Rust
+`mcp_session_prerequisite()` to their operational tool descriptions. A host
+can obtain the skill catalog entry and Markdown through `mcp_skill()`. The Rust
 suite checks the advertised `grep`, `pkg_info`, and `pkg_changelog` schemas
 against native input support.
 The Rust catalog uses the native public API limits for read, search, and search

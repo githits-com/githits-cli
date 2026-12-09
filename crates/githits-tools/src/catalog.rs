@@ -30,6 +30,17 @@ struct Contract {
     session_prerequisite: String,
     quick_start: String,
     tools: Vec<Descriptor>,
+    skill: McpSkill,
+}
+
+/// A generated, transport-independent copy of the canonical skill.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpSkill {
+    /// MCP Skills catalog entry, including the SHA-256 digest and byte size.
+    pub entry: Value,
+    /// Complete UTF-8 content, including the authored frontmatter.
+    pub markdown: String,
 }
 
 #[derive(Deserialize)]
@@ -103,6 +114,11 @@ pub fn quick_start_guide() -> &'static str {
 /// Guidance appended by MCP hosts that offer the quick-start tool.
 pub fn mcp_session_prerequisite() -> &'static str {
     &CONTRACT.session_prerequisite
+}
+
+/// Canonical skill catalog entry and resource content for a host to serve.
+pub fn mcp_skill() -> &'static McpSkill {
+    &CONTRACT.skill
 }
 
 #[cfg(test)]

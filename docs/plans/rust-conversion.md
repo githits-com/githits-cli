@@ -369,21 +369,14 @@ reorientation.
 
 ## Phase 5: Native MCP host parity
 
-The stdio host negotiates the same legacy handshake revisions and
-`2026-07-28` discovery as the TypeScript host. Both modes use the same tool
-catalog and quick-start guide. The modern mode advertises the Skills extension,
-serves `skills/list` and `skills/get`, and returns the canonical Markdown at
-`skill://githits-mcp/SKILL.md` through `resources/read` without authentication.
-The legacy mode exposes the same capabilities as TypeScript for that path.
+The protocol and Skills increment uses the pinned `rmcp` lifecycle for the
+same legacy handshake revisions and `2026-07-28` discovery as TypeScript. Both
+modes use the same native catalog and quick-start guide. The modern mode
+serves the canonical skill from the embedded contract. See the
+[native host and shared contract](../implementation/rust-workspace.md#native-host-adapters).
 
-Reuse the pinned `rmcp` lifecycle and its request context. Check the
-supported-revisions override for `2024-10-07` before considering a different
-SDK or compatibility layer. Extend the existing shared contract generator
-to include the skill catalog and canonical Markdown from the same authored
-source. Cargo already packages that asset inside `githits-tools`, so the
-binary can serve the bytes without a runtime file lookup or a second authored
-copy. The binary owns SDK integration and request context. Embedding the
-tools library still requires no MCP SDK dependency.
+The request attribution and cancellation increment uses `rmcp` request
+context in the binary and the typed public API transport in `githits-api`.
 
 Match TypeScript's connection or request client identity in its respective
 protocol and its local session header resolution. An explicit valid
@@ -395,9 +388,7 @@ when it finishes and propagate client cancellation to the associated tool
 request. `reqwest` already owns the transport deadline. Verify the behavior
 over the existing native client before adding any separate timer.
 
-Compare negotiated revisions, descriptors and guide on both paths. Compare
-the modern skill catalog URI, metadata, size, digest and full UTF-8 bytes with
-TypeScript. Exercise the request deadline and MCP cancellation with a delayed
+Exercise the request deadline and MCP cancellation with a delayed
 local response body and verify caller attribution with isolated environment
 fixtures. Measure the required host changes separately from tool-port work.
 

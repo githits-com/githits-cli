@@ -18,8 +18,8 @@ mod upgrade_review;
 mod vulnerabilities;
 
 pub use catalog::{
-    ToolAnnotations, ToolDefinition, definitions, grep_definition, mcp_session_prerequisite,
-    quick_start_guide, search_definition, tool_definition,
+    McpSkill, ToolAnnotations, ToolDefinition, definitions, grep_definition,
+    mcp_session_prerequisite, mcp_skill, quick_start_guide, search_definition, tool_definition,
 };
 pub use changelog::{
     ChangelogInput, ChangelogMode, ChangelogOutcome, ChangelogQuery, ChangelogStatements,
