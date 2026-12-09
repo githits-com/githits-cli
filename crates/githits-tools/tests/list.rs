@@ -72,7 +72,7 @@ fn validates_wait_and_rejects_source_filters_and_a_mixed_root_on_site_targets() 
         (
             ListSyntax::Cli,
             json!({"target":"site:docs.example.test","paths":["/","/examples"]}),
-            "`/` cannot be combined with other site paths.",
+            "`/` cannot be combined with other site [paths...].",
         ),
     ] {
         assert_eq!(input(value).prepare(syntax).err().unwrap().message, message);
@@ -205,6 +205,27 @@ async fn scope_retry_pins_public_repository_and_keeps_selection_without_the_curs
         json!({
             "target": "github:example/demo@fixture-sha", "paths":["lib with space/"], "wait_timeout_ms":0, "file_types":["js"], "limit":2
         })
+    );
+
+    let request = json!({
+        "target":"npm:demo", "paths":["lib with a 'quote' and\ttab/"], "after":"fixture",
+        "wait_timeout_ms":0, "file_types":["source"], "intents":["PRODUCTION"], "limit":2
+    });
+    let mut expected = request.clone();
+    expected["intents"] = json!(["production"]);
+    let cli = Inventory {
+        expected,
+        response: api.response,
+    };
+    let error = input(request)
+        .prepare(ListSyntax::Cli)
+        .unwrap()
+        .run(&cli, options(ListSyntax::Cli, true))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.details.unwrap()["action"],
+        r"githits list --file-type 'source' --intent 'PRODUCTION' --limit 2 --wait 0 --silent -- 'github:example/demo@fixture-sha' $'lib with a \'quote\' and\x09tab/'",
     );
 }
 

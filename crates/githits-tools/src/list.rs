@@ -52,7 +52,7 @@ impl ListInput {
     pub fn prepare(self, syntax: ListSyntax) -> Result<ListQuery, ToolError> {
         if self.target.trim().is_empty() {
             return Err(ToolError::argument(match syntax {
-                ListSyntax::Cli => "`<target>` is required.",
+                ListSyntax::Cli => "<target> is required.",
                 ListSyntax::Mcp => "`target` is required.",
             }));
         }
@@ -81,9 +81,9 @@ impl ListInput {
             }
         }
         if site && self.paths.len() > 1 && self.paths.iter().any(|path| path == "/") {
-            return Err(ToolError::argument(
-                "`/` cannot be combined with other site paths.",
-            ));
+            return Err(ToolError::argument(format!(
+                "`/` cannot be combined with other site {paths_label}."
+            )));
         }
         let [
             types_label,

@@ -1,8 +1,6 @@
-use crate::{Environment, Failure, client, configuration, error_text};
+use crate::{Environment, Failure, client, error_text};
 use clap::Args;
-use githits_tools::{
-    Format, ListInput, ListSyntax, ListTextOptions, MAX_LIST_WAIT_TIMEOUT_MS, format_list_error,
-};
+use githits_tools::{Format, ListInput, ListSyntax, ListTextOptions, format_list_error};
 use std::io::{IsTerminal, Write, stdout};
 use std::{env, process::ExitCode};
 
@@ -76,43 +74,41 @@ impl ListArgs {
     async fn execute(self, options: ListTextOptions) -> Result<String, Failure> {
         let environment = Environment::from_env()?;
         let credential = environment.credential()?;
-        let list = self.input()?.prepare(ListSyntax::Cli)?;
+        let list = self.input().prepare(ListSyntax::Cli)?;
         list.run(&client(environment, credential)?, options).await
     }
 
-    fn input(self) -> Result<ListInput, Failure> {
-        Ok(ListInput {
+    fn input(self) -> ListInput {
+        ListInput {
             target: self.target,
             paths: self.paths,
             recursive: self.recursive.then_some(true),
             file_types: self.file_types,
             languages: self.languages,
             intents: self.intents,
-            limit: number(self.limit, "--limit", 1, 500)?,
+            limit: number(self.limit),
             after: self.after,
-            wait_timeout_ms: number(self.wait, "--wait", 0, MAX_LIST_WAIT_TIMEOUT_MS)?,
+            wait_timeout_ms: number(self.wait),
             format: if self.json {
                 Format::Json
             } else {
                 Format::Text
             },
-        })
+        }
     }
 }
 
-fn number(raw: Option<String>, field: &str, min: u32, max: u32) -> Result<Option<i64>, Failure> {
+fn number(raw: Option<String>) -> Option<i64> {
     raw.map(|raw| {
         let value = raw.trim();
         if value.bytes().all(|byte| byte.is_ascii_digit())
-            && let Ok(value) = value.parse::<i64>()
+            && let Ok(parsed) = value.parse::<i64>()
         {
-            return Ok(value);
+            return parsed;
         }
-        Err(configuration(&format!(
-            "{field} must be an integer from {min} to {max}."
-        )))
+        // Let shared range validation report malformed numbers in field order.
+        i64::MIN
     })
-    .transpose()
 }
 
 pub(crate) async fn execute(input: ListInput, options: ListTextOptions) -> Result<String, Failure> {
@@ -137,7 +133,7 @@ mod tests {
         else {
             unreachable!()
         };
-        let input = args.input().unwrap();
+        let input = args.input();
         assert_eq!(input.wait_timeout_ms, Some(210000));
         assert!(input.prepare(ListSyntax::Cli).is_ok());
     }
