@@ -89,5 +89,5 @@ pub use githits_api::{
 };
 pub use upgrade_review::{
     MAX_UPGRADE_REVIEWS, UpgradePairInput, UpgradeReviewInput, UpgradeReviewOutcome,
-    UpgradeReviewQuery,
+    UpgradeReviewQuery, UpgradeReviewSyntax, UpgradeReviewTextOptions,
 };

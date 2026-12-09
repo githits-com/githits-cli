@@ -169,7 +169,11 @@ duplicates and select direct security, dependencies, compatibility and release
 metadata. Transitive security is selected by default, dependency issues are
 opt-in, and complete note bodies are selected for JSON. The shared outcome
 projects the available evidence and preserves missing-version notices within
-the batch.
+the batch. The CLI command is `pkg upgrade-review` and the stdio tool uses
+`pkg_upgrade_review`. Both use the same formatter, with caller width, color,
+verbosity and follow-up syntax supplied by the host. Text shows available
+security, compatibility and dependency evidence. It marks classification
+coverage and ranking unavailable and keeps batches in caller order.
 
 The aggregate currently lacks latest-version metadata, statement selection and
 coverage, migration guides, and per-advisory publications, assessment status and reasons. The projection keeps

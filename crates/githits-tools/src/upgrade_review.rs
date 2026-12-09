@@ -1,4 +1,7 @@
 mod project;
+mod text;
+
+pub use text::{UpgradeReviewSyntax, UpgradeReviewTextOptions};
 
 use crate::changelog::{Changes, parse_changes};
 use crate::pkg_info::{normalise_report_version, parse_registry, validate_package_name};

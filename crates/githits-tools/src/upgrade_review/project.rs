@@ -8,31 +8,22 @@ use githits_api::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Summary {
+    total: u64,
+    pub with_unknowns: usize,
+    pub with_added_advisories: usize,
+    pub with_direct_dependency_changes: usize,
+    pub with_transitive_vulnerability_additions: usize,
+}
+
 impl UpgradeReviewOutcome {
     /// Project the available aggregate evidence into the shared upgrade review envelope.
     pub fn json(&self) -> Value {
-        let reviews = &self.batch.reviews;
         let mut result = json!({
-            "summary": {
-                "total": self.batch.total,
-                "withUnknowns": reviews.iter().filter(|review| !review.unknown_details.is_empty()).count(),
-                "withAddedAdvisories": reviews.iter().filter(|review| {
-                    review.security.as_ref()
-                        .and_then(|security| security.introduced.as_ref())
-                        .is_some_and(|items| !items.is_empty())
-                }).count(),
-                "withDirectDependencyChanges": reviews.iter().filter(|review| {
-                    review.dependency_changes.as_ref()
-                        .and_then(|changes| changes.direct.as_ref())
-                        .is_some_and(has_changes)
-                }).count(),
-                "withTransitiveVulnerabilityAdditions": reviews.iter().filter(|review| {
-                    review.security.as_ref()
-                        .and_then(|security| security.transitive.as_ref())
-                        .is_some_and(|security| security.introduced_package_details.total_count > 0)
-                }).count(),
-            },
-            "reviews": reviews.iter().map(project_review).collect::<Vec<_>>(),
+            "summary": self.summary(),
+            "reviews": self.batch.reviews.iter().map(project_review).collect::<Vec<_>>(),
         });
         optional(
             &mut result,
@@ -42,9 +33,50 @@ impl UpgradeReviewOutcome {
         );
         result
     }
+
+    pub(super) fn summary(&self) -> Summary {
+        let reviews = &self.batch.reviews;
+        Summary {
+            total: self.batch.total,
+            with_unknowns: reviews
+                .iter()
+                .filter(|review| !review.unknown_details.is_empty())
+                .count(),
+            with_added_advisories: reviews
+                .iter()
+                .filter(|review| {
+                    review
+                        .security
+                        .as_ref()
+                        .and_then(|security| security.introduced.as_ref())
+                        .is_some_and(|items| !items.is_empty())
+                })
+                .count(),
+            with_direct_dependency_changes: reviews
+                .iter()
+                .filter(|review| {
+                    review
+                        .dependency_changes
+                        .as_ref()
+                        .and_then(|changes| changes.direct.as_ref())
+                        .is_some_and(has_changes)
+                })
+                .count(),
+            with_transitive_vulnerability_additions: reviews
+                .iter()
+                .filter(|review| {
+                    review
+                        .security
+                        .as_ref()
+                        .and_then(|security| security.transitive.as_ref())
+                        .is_some_and(|security| security.introduced_package_details.total_count > 0)
+                })
+                .count(),
+        }
+    }
 }
 
-fn has_changes(group: &UpgradeChangeGroup) -> bool {
+pub(super) fn has_changes(group: &UpgradeChangeGroup) -> bool {
     !group.added.is_empty() || !group.removed.is_empty() || !group.changed.is_empty()
 }
 

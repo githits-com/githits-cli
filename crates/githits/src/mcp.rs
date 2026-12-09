@@ -133,6 +133,16 @@ where
                 .await
                 .into());
             }
+            "pkg_upgrade_review" => {
+                return Ok(call_package_report(
+                    &request.name,
+                    Value::Object(request.arguments.unwrap_or_default()),
+                    crate::upgrade_review::execute,
+                    |input| input.format,
+                )
+                .await
+                .into());
+            }
             "pkg_deps" => {
                 return Ok(call_package_report(
                     &request.name,
@@ -811,6 +821,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upgrade_review_mcp_validates_nested_package_rows() {
+        let response = call_package_report(
+            "pkg_upgrade_review",
+            json!({"packages":[{"registry":"npm","package_name":"express","current_version":"5.0.0"}]}),
+            crate::upgrade_review::execute,
+            |input| input.format,
+        )
+        .await;
+        assert_eq!(response.is_error, Some(true));
+        assert_eq!(
+            response.content[0].as_text().unwrap().text,
+            "Input validation error: Invalid arguments for tool pkg_upgrade_review: packages.0.target_version: Invalid input: expected string, received undefined"
+        );
+    }
+
+    #[tokio::test]
     async fn dependency_mcp_validates_both_lifecycle_input_shapes() {
         let schema = tool_definition("pkg_deps").unwrap().input_schema;
         for lifecycle in [json!("development"), json!(["peer", "optional"])] {
@@ -1000,9 +1026,10 @@ mod tests {
                         diff,
                         vulns,
                         changelog,
+                        upgrade,
                     ] = tools.as_slice()
                     else {
-                        panic!("expected eleven registered tools");
+                        panic!("expected twelve registered tools");
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
@@ -1046,6 +1073,13 @@ mod tests {
                     assert_eq!(changelog["inputSchema"], descriptor.input_schema);
                     assert_eq!(
                         changelog["annotations"],
+                        json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true})
+                    );
+                    let descriptor = tool_definition("pkg_upgrade_review").unwrap();
+                    assert_eq!(upgrade["name"], "pkg_upgrade_review");
+                    assert_eq!(upgrade["inputSchema"], descriptor.input_schema);
+                    assert_eq!(
+                        upgrade["annotations"],
                         json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true})
                     );
                     for (tool, name) in [(search, "search"), (search_status, "search_status")] {

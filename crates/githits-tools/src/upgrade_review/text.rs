@@ -1,0 +1,731 @@
+use super::{UpgradeReviewOutcome, project::has_changes};
+use crate::format::sanitize;
+use githits_api::{
+    UpgradeAdvisory, UpgradeChange, UpgradeChangeGroup, UpgradeCompatibility,
+    UpgradeDependencyChanges, UpgradeDependencyIssues, UpgradeReview, UpgradeSecurity,
+    UpgradeTransitivePage, UpgradeUnknownEvidence, UpgradeVersionSecurity,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum UpgradeReviewSyntax {
+    Cli,
+    Mcp,
+}
+
+#[derive(Clone, Copy)]
+pub struct UpgradeReviewTextOptions {
+    pub syntax: UpgradeReviewSyntax,
+    pub width: usize,
+    pub color: bool,
+    pub verbose: bool,
+    pub changelog_action: bool,
+}
+
+impl UpgradeReviewOutcome {
+    pub fn text(&self, mut options: UpgradeReviewTextOptions) -> String {
+        options.width = options.width.max(20);
+        let mut report = Text {
+            lines: Vec::new(),
+            options,
+        };
+        let reviews = &self.batch.reviews;
+        let batch = reviews.len() > 1;
+        report.line(
+            &format!(
+                "Upgrade review - {} {}",
+                reviews.len(),
+                if batch { "packages" } else { "package" }
+            ),
+            "1",
+        );
+        if batch {
+            report.batch(self);
+        }
+        if !batch || options.verbose {
+            for review in reviews {
+                report.review(review, self);
+            }
+        }
+        format!("{}\n", report.lines.join("\n").trim_end())
+    }
+}
+
+struct Text {
+    lines: Vec<String>,
+    options: UpgradeReviewTextOptions,
+}
+
+impl Text {
+    fn line(&mut self, value: &str, style: &str) {
+        let value = sanitize(value);
+        self.lines.push(if self.options.color && !style.is_empty() {
+            format!("\x1b[{style}m{value}\x1b[0m")
+        } else {
+            value
+        });
+    }
+
+    fn section(&mut self, title: &str, style: &str) {
+        self.lines.push(String::new());
+        self.line(title, style);
+    }
+
+    fn wrapped(&mut self, prefix: &str, value: &str, continuation: &str, style: &str) {
+        let mut line = prefix.to_owned();
+        for word in value.split_whitespace() {
+            let at_prefix = line == prefix;
+            let separator = if at_prefix { "" } else { " " };
+            if line.encode_utf16().count() + separator.len() + word.encode_utf16().count()
+                <= self.options.width
+                || (at_prefix && prefix.trim_end().encode_utf16().count() >= self.options.width)
+            {
+                line.push_str(separator);
+                line.push_str(word);
+            } else {
+                if !line.trim().is_empty() {
+                    self.line(line.trim_end(), style);
+                }
+                line = format!("{continuation}{word}");
+            }
+        }
+        self.line(line.trim_end(), style);
+    }
+
+    fn limit(&self, compact: usize) -> usize {
+        if self.options.verbose {
+            usize::MAX
+        } else {
+            compact
+        }
+    }
+
+    fn batch(&mut self, outcome: &UpgradeReviewOutcome) {
+        let reviews = &outcome.batch.reviews;
+        let summary = outcome.summary();
+        let with_transitive = reviews
+            .iter()
+            .filter(|review| {
+                review
+                    .security
+                    .as_ref()
+                    .is_some_and(|security| security.transitive.is_some())
+            })
+            .count();
+        let mut clauses = vec![
+            format!("{} with reported unknowns", summary.with_unknowns),
+            format!(
+                "{} with added direct vulnerabilities",
+                summary.with_added_advisories
+            ),
+        ];
+        if with_transitive == 0 {
+            clauses.push("transitive security not checked".into());
+        } else {
+            clauses.push(format!(
+                "{} with added transitive vulnerabilities",
+                summary.with_transitive_vulnerability_additions
+            ));
+            if with_transitive < reviews.len() {
+                clauses.push(format!(
+                    "{} without transitive security evidence",
+                    reviews.len() - with_transitive
+                ));
+            }
+        }
+        clauses.push(format!(
+            "{} with direct dependency changes",
+            summary.with_direct_dependency_changes
+        ));
+        self.wrapped(
+            "Across packages: ",
+            &clauses.join(" | "),
+            "                 ",
+            "",
+        );
+        self.section("Batch triage", "1");
+        for review in reviews {
+            self.triage(review);
+        }
+        self.wrapped(
+            "  ",
+            "Classification coverage and ranking are unavailable. Rows follow input order.",
+            "  ",
+            "",
+        );
+        if !self.options.verbose {
+            self.changes_filter(outcome);
+            self.lines.push(String::new());
+            self.wrapped("  ", "Use verbose for full per-package evidence.", "  ", "");
+        }
+    }
+
+    fn changes_filter(&mut self, outcome: &UpgradeReviewOutcome) {
+        if let Some(changes) = outcome.changes {
+            self.wrapped(
+                "  ",
+                &format!(
+                    "Changes filter: {} (statement evidence unavailable).",
+                    changes.name()
+                ),
+                "  ",
+                "",
+            );
+        }
+    }
+
+    fn triage(&mut self, review: &UpgradeReview) {
+        let security = review.security.as_ref();
+        let current = security.and_then(|value| value.current.as_ref());
+        let target = security.and_then(|value| value.target.as_ref());
+        let deprecation = match target.and_then(|value| value.deprecated) {
+            Some(true) => "deprecated",
+            Some(false) => "not deprecated",
+            None => "deprecation unknown",
+        };
+        let current_unknown = current.map(|value| value.unknown_count);
+        let target_unknown = target.map(|value| value.unknown_count);
+        let uncertainty = if current_unknown.unwrap_or(0) > 0 || target_unknown.unwrap_or(0) > 0 {
+            format!(
+                " / {} -> {} unknown advisories",
+                display_count(current_unknown, "?"),
+                display_count(target_unknown, "?")
+            )
+        } else {
+            String::new()
+        };
+        let assessment_text = [("current", current), ("target", target)]
+            .into_iter()
+            .filter_map(|(label, summary)| {
+                let summary = summary?;
+                if summary.unknown_count > 0
+                    && summary.assessment_status.eq_ignore_ascii_case("unknown")
+                {
+                    return None;
+                }
+                uncertainty_text(summary).map(|text| format!("{label}: {text}"))
+            })
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let mut direct = format!(
+            "direct vulnerabilities: {} added / {} still present{uncertainty}",
+            display_count(security.and_then(|value| count(&value.introduced)), "?"),
+            display_count(security.and_then(|value| count(&value.unchanged)), "?"),
+        );
+        if !assessment_text.is_empty() {
+            direct.push_str(&format!(" / {assessment_text}"));
+        }
+        let transitive = security
+            .and_then(|value| value.transitive.as_ref())
+            .map_or_else(
+                || "transitive: not checked".into(),
+                |value| {
+                    format!(
+                        "transitive: {} added / {} still affected",
+                        value.introduced_package_details.total_count,
+                        value.still_affected_package_details.total_count
+                    )
+                },
+            );
+        let peer = review
+            .compatibility
+            .as_ref()
+            .map(|value| value.peer_dependency_changes.len() as u64);
+        let notes = review
+            .compatibility
+            .as_ref()
+            .map(|value| value.notes.len() as u64);
+        let dependency_count = review
+            .dependency_changes
+            .as_ref()
+            .and_then(|value| value.direct.as_ref())
+            .map(|group| (group.added.len() + group.removed.len() + group.changed.len()) as u64);
+        let issues = review
+            .dependency_issues
+            .as_ref()
+            .map(|value| issue_count(value) as u64);
+        self.line(&format!(
+            "  {} | {deprecation} | {direct} | {transitive} | {} peer dependency changes | {} compatibility notes | {} direct dependency changes | {} dependency issues | {} unknowns",
+            identity(review),
+            display_count(peer, "not checked"),
+            display_count(notes, "not checked"),
+            display_count(dependency_count, "not checked"),
+            display_count(issues, "not checked"),
+            review.unknown_details.len(),
+        ), "");
+        if !self.options.verbose {
+            for detail in &review.unknown_details {
+                self.wrapped("    Unknown: ", &unknown(detail), "      ", "");
+            }
+        }
+    }
+
+    fn review(&mut self, review: &UpgradeReview, outcome: &UpgradeReviewOutcome) {
+        self.section(&identity(review), "1;36");
+        if let Some(security) = &review.security {
+            self.security(review, security);
+        }
+        self.deprecation(review.security.as_ref());
+        self.section("Changelog statements", "1");
+        self.wrapped(
+            "  ",
+            "Statement evidence and classification coverage are unavailable.",
+            "  ",
+            "",
+        );
+        self.changes_filter(outcome);
+        if self.options.changelog_action {
+            let target = format!(
+                "{}:{}@{}..{}",
+                review.registry, review.name, review.current_version, review.target_version
+            );
+            let mut action = match self.options.syntax {
+                UpgradeReviewSyntax::Cli => format!("pkg changelog {target}"),
+                UpgradeReviewSyntax::Mcp => format!("pkg_changelog target={target:?}"),
+            };
+            if let Some(changes) = outcome.changes {
+                let name = changes.name();
+                let filter = match self.options.syntax {
+                    UpgradeReviewSyntax::Cli => format!(" --changes {name}"),
+                    UpgradeReviewSyntax::Mcp => format!(" changes={name:?}"),
+                };
+                action.push_str(&filter);
+            }
+            self.wrapped(
+                "  ",
+                &format!("See {action} for standalone changelog evidence."),
+                "  ",
+                "",
+            );
+        }
+        if review
+            .changelog
+            .as_ref()
+            .and_then(|notes| notes.fallback.as_deref())
+            == Some("package_versions")
+        {
+            self.wrapped(
+                "  ",
+                "Using package-version metadata for the release list.",
+                "  ",
+                "",
+            );
+        }
+        if let Some(compatibility) = &review.compatibility {
+            self.compatibility(compatibility);
+        }
+        if let Some(changes) = &review.dependency_changes {
+            self.dependencies(changes);
+        }
+        if let Some(issues) = &review.dependency_issues {
+            self.issues(issues);
+        }
+        if !review.unknown_details.is_empty() {
+            self.section("Unknown evidence", "1;33");
+            for detail in &review.unknown_details {
+                self.wrapped("  - ", &unknown(detail), "    ", "");
+            }
+        }
+    }
+
+    fn security(&mut self, review: &UpgradeReview, evidence: &UpgradeSecurity) {
+        self.section("Security", "1");
+        let current = evidence.current.as_ref().map(|value| value.affected_count);
+        let target = evidence.target.as_ref().map(|value| value.affected_count);
+        let added = count(&evidence.introduced);
+        let fixed = count(&evidence.fixed);
+        let unchanged = count(&evidence.unchanged);
+        let attention = added.unwrap_or(0) > 0 || unchanged.unwrap_or(0) > 0;
+        self.wrapped(
+            "  Direct: ",
+            &format!(
+                "{} affected -> {} affected | {} fixed | {} added | {} still present",
+                display_count(current, "unknown"),
+                display_count(target, "unknown"),
+                display_count(fixed, "unknown"),
+                display_count(added, "unknown"),
+                display_count(unchanged, "unknown"),
+            ),
+            "          ",
+            if attention { "33" } else { "" },
+        );
+        for (label, summary) in [("Current", &evidence.current), ("Target", &evidence.target)] {
+            if let Some(summary) = summary {
+                self.assessment(review, label, summary);
+            }
+        }
+        if let Some(transitive) = &evidence.transitive {
+            let introduced = transitive.introduced_package_details.total_count;
+            let fixed = transitive.fixed_package_details.total_count;
+            let remaining = transitive.still_affected_package_details.total_count;
+            self.wrapped(
+                "  Transitive: ",
+                &format!("{} affected packages -> {} | {fixed} fixed | {introduced} added | {remaining} still affected",
+                    transitive.current_affected, transitive.target_affected),
+                "             ",
+                if introduced > 0 || remaining > 0 { "33" } else { "" },
+            );
+        } else {
+            self.line("  Transitive: not checked", "33");
+        }
+        for (label, findings, style) in [
+            ("Added direct advisories", &evidence.introduced, "33"),
+            ("Fixed direct advisories", &evidence.fixed, ""),
+            ("Still present direct advisories", &evidence.unchanged, "33"),
+        ] {
+            if let Some(findings) = findings {
+                self.advisories(label, findings, style);
+            }
+        }
+        if let Some(transitive) = &evidence.transitive {
+            self.transitive_page(
+                "Added transitive vulnerable packages",
+                &transitive.introduced_package_details,
+                "33",
+            );
+            self.transitive_page(
+                "Still affected transitive packages",
+                &transitive.still_affected_package_details,
+                "33",
+            );
+            self.transitive_page(
+                "Fixed transitive vulnerable packages",
+                &transitive.fixed_package_details,
+                "",
+            );
+        }
+    }
+
+    fn assessment(
+        &mut self,
+        review: &UpgradeReview,
+        label: &str,
+        summary: &UpgradeVersionSecurity,
+    ) {
+        let uncertainty = uncertainty_text(summary);
+        let explanation = if summary.unknown_count > 0 {
+            let noun = if summary.all_count == 1 {
+                "advisory"
+            } else {
+                "advisories"
+            };
+            let mut parts = vec![format!(
+                "{} of {} {noun} not evaluable",
+                summary.unknown_count, summary.all_count
+            )];
+            if !summary.assessment_status.eq_ignore_ascii_case("unknown")
+                && let Some(text) = uncertainty
+            {
+                parts.push(text);
+            }
+            let target = format!("{}:{}@{}", review.registry, review.name, summary.version);
+            parts.push(match self.options.syntax {
+                UpgradeReviewSyntax::Mcp => {
+                    format!("pkg_vulns target={target:?} advisory_scope=\"unknown\"")
+                }
+                UpgradeReviewSyntax::Cli => format!("pkg vulns {target} --scope unknown"),
+            });
+            parts.join("; ")
+        } else if let Some(text) = uncertainty {
+            text
+        } else {
+            return;
+        };
+        self.wrapped(&format!("  {label}: "), &explanation, "    ", "");
+    }
+
+    fn advisories(&mut self, label: &str, advisories: &[UpgradeAdvisory], style: &str) {
+        if advisories.is_empty() {
+            return;
+        }
+        self.line(&format!("  {label}"), style);
+        let limit = self.limit(5);
+        for advisory in advisories.iter().take(limit) {
+            let id = advisory
+                .id
+                .as_deref()
+                .or_else(|| advisory.aliases.first().map(String::as_str))
+                .unwrap_or("unknown-id");
+            let severity = severity(advisory.severity_label.as_deref(), advisory.severity);
+            let malicious = if advisory.is_malicious == Some(true) {
+                " malicious"
+            } else {
+                ""
+            };
+            let prefix = format!("    - {id}{severity}{malicious}");
+            let prose = match (
+                advisory.summary.as_deref().filter(|text| !text.is_empty()),
+                advisory.fixed_in.is_empty(),
+            ) {
+                (Some(text), true) => text.to_owned(),
+                (Some(text), false) => {
+                    format!("{text} | fixed in {}", advisory.fixed_in.join(", "))
+                }
+                (None, false) => format!("fixed in {}", advisory.fixed_in.join(", ")),
+                (None, true) => String::new(),
+            };
+            if prose.is_empty() {
+                self.line(&prefix, "");
+            } else {
+                self.wrapped(&format!("{prefix}: "), &prose, "      ", "");
+            }
+        }
+        self.more_with_verbose(advisories.len(), limit);
+    }
+
+    fn transitive_page(&mut self, label: &str, page: &UpgradeTransitivePage, style: &str) {
+        if page.total_count == 0 {
+            return;
+        }
+        self.line(&format!("  {label}"), style);
+        let limit = self.limit(5);
+        for package in page.entries.iter().take(limit) {
+            let severity = severity(
+                package.max_severity_label.as_deref(),
+                package.max_severity_score,
+            );
+            self.line(
+                &format!(
+                    "    - {}:{}@{} affected={}{severity}",
+                    package.registry,
+                    package.name,
+                    package.versions.join("|"),
+                    package.affected_count
+                ),
+                "",
+            );
+            if !package.advisory_ids.is_empty() {
+                self.wrapped(
+                    "      Advisories: ",
+                    &package.advisory_ids.join(", "),
+                    "                  ",
+                    "",
+                );
+            }
+        }
+        self.more_with_verbose(page.entries.len(), limit);
+        let additional = page.total_count.saturating_sub(page.entries.len() as u64);
+        if page.truncated || additional > 0 {
+            self.line(
+                &format!("    - ... +{additional} more not returned by backend page"),
+                "",
+            );
+        }
+    }
+
+    fn deprecation(&mut self, security: Option<&UpgradeSecurity>) {
+        let current = security
+            .and_then(|value| value.current.as_ref())
+            .and_then(|value| value.deprecated);
+        let target = security.and_then(|value| value.target.as_ref());
+        let target_deprecated = target.and_then(|value| value.deprecated);
+        if current != Some(true) && target_deprecated == Some(false) {
+            return;
+        }
+        self.section("Deprecation", "1");
+        if current == Some(true) {
+            self.line("  Current: deprecated", "33");
+        }
+        match target_deprecated {
+            Some(true) => {
+                let reason = target
+                    .and_then(|value| value.deprecation_reason.as_deref())
+                    .filter(|value| !value.is_empty())
+                    .map_or_else(|| "deprecated".into(), |text| format!("deprecated: {text}"));
+                self.wrapped("  Target: ", &reason, "          ", "33");
+            }
+            None => self.line("  Target: deprecation unknown", "33"),
+            Some(false) => {}
+        }
+    }
+
+    fn compatibility(&mut self, compatibility: &UpgradeCompatibility) {
+        if compatibility.peer_dependency_changes.is_empty() && compatibility.notes.is_empty() {
+            return;
+        }
+        self.section("Compatibility", "1");
+        if !compatibility.peer_dependency_changes.is_empty() {
+            self.line("  Peer dependency changes", "");
+            let limit = self.limit(10);
+            for change in compatibility.peer_dependency_changes.iter().take(limit) {
+                self.wrapped("    - ", change, "      ", "");
+            }
+            self.more_with_verbose(compatibility.peer_dependency_changes.len(), limit);
+        }
+        for note in &compatibility.notes {
+            self.wrapped("  Note: ", note, "        ", "");
+        }
+    }
+
+    fn dependencies(&mut self, changes: &UpgradeDependencyChanges) {
+        self.section("Dependencies", "1");
+        if let Some(direct) = &changes.direct {
+            self.dependency_group("Direct", direct, true);
+        }
+        if let Some(transitive) = &changes.transitive {
+            self.dependency_group("Transitive", transitive, self.options.verbose);
+            if !self.options.verbose && has_changes(transitive) {
+                self.line(
+                    "  More transitive dependency details are available with verbose output.",
+                    "",
+                );
+            }
+        }
+    }
+
+    fn dependency_group(&mut self, scope: &str, group: &UpgradeChangeGroup, show_rows: bool) {
+        self.line(
+            &format!(
+                "  {scope}: {} added | {} removed | {} changed",
+                group.added.len(),
+                group.removed.len(),
+                group.changed.len()
+            ),
+            "",
+        );
+        if !show_rows {
+            return;
+        }
+        let limit = self.limit(5);
+        for (label, items) in [
+            ("added", &group.added),
+            ("removed", &group.removed),
+            ("changed", &group.changed),
+        ] {
+            if items.is_empty() {
+                continue;
+            }
+            let extra = items.len().saturating_sub(limit);
+            let detail = if extra == 0 {
+                String::new()
+            } else {
+                format!(" (+{extra} more) with verbose output")
+            };
+            self.line(&format!("  {scope} {label}{detail}"), "");
+            for item in items.iter().take(limit) {
+                self.line(&format!("    - {}", change_item(item)), "");
+            }
+        }
+    }
+
+    fn issues(&mut self, issues: &UpgradeDependencyIssues) {
+        self.section("Dependency issues", "1");
+        let introduced = issue_count(issues);
+        let previous = issues.current_total;
+        let proposed = issues.target_total;
+        if introduced == 0 {
+            self.line(
+                &format!(
+                    "  none introduced | current total: {previous} | target total: {proposed}"
+                ),
+                "",
+            );
+            return;
+        }
+        self.line(
+            &format!(
+                "  {introduced} introduced | current total: {previous} | target total: {proposed}"
+            ),
+            "33",
+        );
+        let limit = self.limit(5);
+        for (name, values) in issue_groups(issues) {
+            if values.is_empty() {
+                continue;
+            }
+            self.line(&format!("  Introduced {name}"), "33");
+            for value in values.iter().take(limit) {
+                self.line(&format!("    - {value}"), "");
+            }
+            self.more_with_verbose(values.len(), limit);
+        }
+    }
+
+    fn more_with_verbose(&mut self, count: usize, limit: usize) {
+        if count > limit {
+            self.line(
+                &format!("    - ... +{} more with verbose output", count - limit),
+                "",
+            );
+        }
+    }
+}
+
+fn identity(review: &UpgradeReview) -> String {
+    format!(
+        "{}:{} {} -> {} ({})",
+        review.registry,
+        review.name,
+        review.current_version,
+        review.target_version,
+        review.version_delta
+    )
+}
+
+fn unknown(evidence: &UpgradeUnknownEvidence) -> String {
+    format!(
+        "{} ({}): {}",
+        evidence.section.to_ascii_uppercase(),
+        evidence.code,
+        evidence.message
+    )
+}
+
+fn count(rows: &Option<Vec<UpgradeAdvisory>>) -> Option<u64> {
+    rows.as_ref().map(|values| values.len() as u64)
+}
+
+fn display_count(count: Option<u64>, unavailable: &str) -> String {
+    count.map_or_else(|| unavailable.into(), |count| count.to_string())
+}
+
+fn uncertainty_text(summary: &UpgradeVersionSecurity) -> Option<String> {
+    let status = summary.assessment_status.to_ascii_uppercase();
+    match (status.as_str(), summary.affected_count > 0) {
+        ("AFFECTED", true) | ("NON_AFFECTING", false) => None,
+        ("UNSUPPORTED", _) => Some("vulnerability data unavailable for this package assessment; no findings is not evidence of safety".into()),
+        ("UNKNOWN", _) => Some("assessment incomplete".into()),
+        ("NOT_ASSESSED", _) => Some("no concrete version assessed".into()),
+        _ => Some(status),
+    }
+}
+
+fn severity(label: Option<&str>, score: Option<f64>) -> String {
+    label.map_or_else(String::new, |label| match score {
+        Some(score) => format!(" {label}({score})"),
+        None => format!(" {label}"),
+    })
+}
+
+fn change_item(item: &UpgradeChange) -> String {
+    let name = item.registry.as_ref().map_or_else(
+        || item.name.clone(),
+        |registry| format!("{registry}:{}", item.name),
+    );
+    let from = item.from_versions.join("|");
+    let to = item.to_versions.join("|");
+    if !from.is_empty() && !to.is_empty() && from != to {
+        format!("{name} {from} -> {to}")
+    } else if !to.is_empty() {
+        format!("{name}@{to}")
+    } else if !from.is_empty() {
+        format!("{name}@{from}")
+    } else {
+        name
+    }
+}
+
+fn issue_groups(issues: &UpgradeDependencyIssues) -> [(&'static str, &[String]); 4] {
+    [
+        ("deprecated", &issues.introduced_deprecated),
+        ("duplicates", &issues.introduced_duplicates),
+        ("conflicts", &issues.introduced_conflicts),
+        ("outdated", &issues.introduced_outdated),
+    ]
+}
+
+fn issue_count(issues: &UpgradeDependencyIssues) -> usize {
+    issue_groups(issues)
+        .iter()
+        .map(|(_, rows)| rows.len())
+        .sum()
+}

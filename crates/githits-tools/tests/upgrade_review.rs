@@ -1,6 +1,6 @@
 use githits_tools::{
     UpgradeReviewApi, UpgradeReviewBatch, UpgradeReviewGroup, UpgradeReviewInput,
-    UpgradeReviewRequest, VulnerabilitySeverity,
+    UpgradeReviewRequest, UpgradeReviewSyntax, UpgradeReviewTextOptions, VulnerabilitySeverity,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -137,16 +137,16 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
     .unwrap()
     .run(&api)
     .await
-    .unwrap()
-    .json();
+    .unwrap();
+    let rendered = outcome.json();
     assert_eq!(api.calls.load(Ordering::Relaxed), 1);
-    assert_eq!(outcome["filter"], json!({"changes":"important"}));
+    assert_eq!(rendered["filter"], json!({"changes":"important"}));
     assert_eq!(
-        outcome["summary"],
+        rendered["summary"],
         json!({"total":3,"withUnknowns":2,"withAddedAdvisories":2,
             "withDirectDependencyChanges":2,"withTransitiveVulnerabilityAdditions":2})
     );
-    let reviews = outcome["reviews"].as_array().unwrap();
+    let reviews = rendered["reviews"].as_array().unwrap();
     assert_eq!(reviews[0], reviews[2]);
     assert_eq!(reviews[1]["registry"], "go");
     let supported = &reviews[0];
@@ -207,6 +207,62 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
             .get("advisoryPublications")
             .is_none()
     );
+
+    for (syntax, advisory_action, changelog_action) in [
+        (
+            UpgradeReviewSyntax::Cli,
+            "pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
+            "pkg changelog npm:@fixture/example@1.0.0..2.0.0 --changes important",
+        ),
+        (
+            UpgradeReviewSyntax::Mcp,
+            r#"pkg_vulns target="npm:@fixture/example@1.0.0" advisory_scope="unknown""#,
+            r#"pkg_changelog target="npm:@fixture/example@1.0.0..2.0.0" changes="important""#,
+        ),
+    ] {
+        let text = outcome.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 54,
+            color: false,
+            verbose: true,
+            changelog_action: true,
+        });
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(text.starts_with("Upgrade review - 3 packages\n"));
+        assert!(!text.contains('\x1b'));
+        assert!(words.contains(
+            "Classification coverage and ranking are unavailable. Rows follow input order."
+        ));
+        assert!(words.contains("Statement evidence and classification coverage are unavailable."));
+        assert!(words.contains(advisory_action));
+        assert!(words.contains(&format!(
+            "See {changelog_action} for standalone changelog evidence."
+        )));
+        assert!(words.contains("Changes filter: important (statement evidence unavailable)."));
+        assert!(!words.contains("Use verbose for full per-package evidence."));
+        let compact = outcome.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 54,
+            color: false,
+            verbose: false,
+            changelog_action: false,
+        });
+        assert!(compact.contains("  Use verbose for full per-package evidence."));
+        assert!(!compact.contains(changelog_action));
+        assert!(text.contains("    - npm:indirect@3.0.0 affected=1 high(7.5)\n"));
+        assert!(text.contains("    - ... +2 more not returned by backend page"));
+        assert_eq!(
+            text.matches("npm:@fixture/example 1.0.0 -> 2.0.0 (major)")
+                .count(),
+            4
+        );
+        assert!(
+            text.find("npm:@fixture/example 1.0.0 -> 2.0.0").unwrap()
+                < text
+                    .find("go:example.org/project v1.0.0 -> v2.0.0")
+                    .unwrap()
+        );
+    }
 }
 
 #[tokio::test]
@@ -232,8 +288,17 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
     .unwrap()
     .run(&api)
     .await
-    .unwrap()
-    .json();
+    .unwrap();
+    let text = projected.text(UpgradeReviewTextOptions {
+        syntax: UpgradeReviewSyntax::Mcp,
+        width: 54,
+        color: false,
+        verbose: false,
+        changelog_action: false,
+    });
+    assert!(text.contains("Statement evidence and classification coverage"));
+    assert!(!text.contains("pkg_changelog"));
+    let projected = projected.json();
     assert!(projected.get("filter").is_none());
     assert!(
         projected["reviews"][0]["security"]
