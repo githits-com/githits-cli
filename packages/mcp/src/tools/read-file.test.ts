@@ -299,7 +299,7 @@ describe("createCodeReadTool — validation errors", () => {
     expect(result.isError).toBe(true);
     const payload = parseText(result) as { code: string; error: string };
     expect(payload.code).toBe("INVALID_ARGUMENT");
-    expect(payload.error).toContain("exact file path");
+    expect(payload.error).toStartWith("`path` must be an exact file path");
     expect(payload.error).toContain('`list` with `paths: ["lib/"]`');
     expect(payload.error).not.toContain("code_files");
     expect(payload.error).not.toContain("path_prefix");

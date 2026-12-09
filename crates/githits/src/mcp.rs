@@ -383,8 +383,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_mcp_reports_invalid_wait_and_reversed_ranges() {
+    async fn read_mcp_reports_public_validation_errors() {
         for (arguments, expected) in [
+            (
+                json!({"target":"npm:express","path":"lib/","format":"json"}),
+                "`path` must be an exact file path, not a directory prefix. Use `list` with `paths: [\"lib/\"]` to list files, then pass an emitted `path` to `read`.",
+            ),
             (
                 json!({"target":"npm:express","wait_timeout_ms":60001,"format":"json"}),
                 "`wait_timeout_ms` must be an integer between 0 and 60000. Got 60001.",

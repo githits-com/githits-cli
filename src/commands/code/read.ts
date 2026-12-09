@@ -188,7 +188,7 @@ export function buildCliReadFileParams(
       );
     }
     const rewritten = error.message
-      .replace(/^`file_path`/, "`<path>`")
+      .replace(/^`path`/, "`<path>`")
       .replace("start_line (", "--start (")
       .replace("end_line (", "--end (")
       .replace(/emitted `path`/g, "emitted path")

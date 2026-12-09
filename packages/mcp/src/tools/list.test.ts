@@ -46,6 +46,25 @@ function errorPayload(result: { content: Array<{ text: string }> }) {
 }
 
 describe("createListTool", () => {
+  it("uses the MCP argument name for a source filter on a site", async () => {
+    const service = createService(async () => listResult());
+    const result = await createListTool(service).handler(
+      {
+        target: "site:example.test",
+        file_types: ["source"],
+        format: "json",
+      },
+      {},
+    );
+    expect(result.isError).toBe(true);
+    expect(errorPayload(result)).toEqual({
+      code: "INVALID_ARGUMENT",
+      error: "file_types cannot be used with a site target.",
+      retryable: false,
+    });
+    expect(service.list).not.toHaveBeenCalled();
+  });
+
   it.each(["text", "json"] as const)(
     "returns a scoped repository retry with original paths (%s)",
     async (format) => {
