@@ -279,25 +279,29 @@ decisions. Open product decisions for this phase are none.
   guide and posture option. These are the authored sources. The public
   `@githits/mcp` API reads them through its existing paths. It gains no
   import of a generated file or runtime filesystem dependency.
-- A dev script, `scripts/generate-mcp-contract.ts`, projects the stable
-  `tools/list` entries and default `quick_start` text into
-  `crates/githits-tools/data/mcp-contract.json`. This checked-in JSON is a
-  generated asset. Produce it through the real in-memory MCP adapter with
-  descriptor services, as the package tests do. Preserve published schema
-  property order, defaults, required lists and annotations. Build the public
-  skill's body from the same guide and keep its existing frontmatter. Run the
-  contract projection before plugin asset generation in `plugins:generate`
-  and compare it byte-for-byte in the existing `plugins:check` CI step.
+- A dev script, `scripts/generate-mcp-contract.ts`, writes the stable
+  catalogue and guide to `crates/githits-tools/data/mcp-contract.json`. The
+  real in-memory MCP adapter supplies the published input schemas and
+  annotations, preserving field order, defaults, and required lists. The
+  stable factories supply the callable descriptions, and the same projection
+  carries the authored session prerequisite separately. The projection checks
+  that composing those pieces reproduces the wire descriptions. The
+  `quick_start` handler supplies the default guide, which also regenerates
+  the public skill's body while retaining its frontmatter. Run the contract
+  projection before plugin asset generation in `plugins:generate` and
+  compare it byte-for-byte in the existing `plugins:check` CI step.
   Generating the crate-local asset from the real server avoids maintaining
   JSON Schema beside the exported Zod validators and lets Cargo build from the
   packaged crate without Bun or repository-relative includes.
 - `githits-tools` embeds and parses the packaged JSON with the existing
   `serde_json` dependency. It exposes neutral descriptor lookup for Rust
   consumers and the stable guide. Preserve the existing `definitions()`
-  callable subset for embedding hosts and expose `quick_start` separately.
-  The native MCP host registers `quick_start` and the implemented
-  `pkg_info` and `grep` tools. Data for later tools is available without
-  advertising them. Remove the hard-coded Rust copies.
+  callable subset and callable descriptions for embedding hosts. The native
+  MCP host adds the session prerequisite only when publishing the
+  descriptions of operational tools and registers `quick_start` separately.
+  The native catalogue contains `quick_start`, `pkg_info` and `grep`. Data
+  for later tools is available without advertising them. Remove the
+  hard-coded Rust copies.
 - Zod validation and refinements, dynamic TypeScript text composition, tool
   handlers, local experimental appendices and the option to omit the posture
   remain with their current owners. Rust's typed CLI inputs and request
@@ -360,7 +364,8 @@ cases when they land.
   remain byte-identical.
 - The native catalogue has exactly the implemented subset and its matching
   TypeScript descriptors, including all annotation values and schema text.
-  The native `quick_start` response and TypeScript guide match without
+  An embedding host gets callable descriptions without the MCP session
+  suffix. The native `quick_start` text and TypeScript guide match without
   credentials. The paired `pkg_info` and `grep` CLI and MCP output checks
   pass except the named public API gaps. Existing built and live CLI/MCP
   smoke suites pass.
