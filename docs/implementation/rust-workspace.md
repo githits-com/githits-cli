@@ -98,6 +98,14 @@ lifecycle filter applies to declaration groups. Traversal depth applies to
 graph-derived evidence. Interpret graph indices against the returned node array
 and preserve unavailable evidence separately from empty evidence.
 
+For embedded dependency JSON, deserialize `DependencyInput`, validate with
+`prepare()`, and call `DependencyQuery::run()` with a `DependencyApi`.
+`DependencyOutcome::json()` projects the selected groups and graph facts into
+the shared tool envelope. Compact requests select direct dependencies only.
+Report versions and requested depth retain their separate meanings. Provenance
+requires an unambiguous graph identity. Version recovery uses the typed
+suggestion array when the API supplies it and keeps API prose for display.
+
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, security counts and lifecycle. For JSON or verbose text with an
 explicit version, it also requests the selected-release changelog body to

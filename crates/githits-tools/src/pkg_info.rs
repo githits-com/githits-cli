@@ -89,6 +89,24 @@ pub struct Target {
 }
 
 impl Target {
+    pub(crate) fn parse_report(spec: &str) -> Result<Self, ToolError> {
+        let mut target = Self::parse(spec)?;
+        if let Some(version) = &mut target.version {
+            if target.registry == "go" && version.starts_with(|ch: char| ch.is_ascii_digit()) {
+                version.insert(0, 'v');
+            } else if target.registry != "swift"
+                && let Some(numeric) = version.strip_prefix(['v', 'V'])
+                && numeric.starts_with(|ch: char| ch.is_ascii_digit())
+                && !(target.registry == "go" && version.starts_with('v'))
+            {
+                return Err(ToolError::argument(format!(
+                    "Invalid version '{version}': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '{numeric}')."
+                )));
+            }
+        }
+        Ok(target)
+    }
+
     /// Parse a registry-qualified package, preserving the leading @ of npm scopes.
     pub fn parse(spec: &str) -> Result<Self, ToolError> {
         let spec = spec.trim();
@@ -180,4 +198,21 @@ impl Target {
 pub struct PackageResult {
     pub(crate) report: PackageInfo,
     pub(crate) verbose: bool,
+}
+
+#[cfg(test)]
+mod report_target_tests {
+    use super::*;
+
+    #[test]
+    fn report_versions_match_go_and_swift_registry_conventions() {
+        for (spec, version) in [
+            ("go:golang.org/x/text@0.14.0", "v0.14.0"),
+            ("go:golang.org/x/text@v0.14.0", "v0.14.0"),
+            ("swift:github.com/apple/swift-log@v1.6.1", "v1.6.1"),
+        ] {
+            let target = Target::parse_report(spec).unwrap();
+            assert_eq!(target.version.as_deref(), Some(version));
+        }
+    }
 }

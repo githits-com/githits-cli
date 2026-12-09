@@ -302,7 +302,11 @@ status, pagination and retained search sessions from the CLI and MCP. See the
 Port package dependencies next, followed by package vulnerabilities. Both tools
 retain the TypeScript single-target contract. Dependency inventory uses the
 public direct, group, graph and issue selectors. Vulnerability output uses the
-public direct assessment and records any missing provenance and coverage.
+public direct assessment and records any missing provenance and coverage. The
+npm vulnerability port needs a public projection that distinguishes regular
+findings from potentially applicable bundled matches. The
+[public dependency client field contract](https://github.com/githits-com/githits-cli/pull/618#bundled-advisories-after-607)
+records the live difference.
 Later tool ordering and research progress stay at outcome level until
 reorientation.
 
