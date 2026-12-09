@@ -132,7 +132,7 @@ describe("resolveAction", () => {
     });
     const output = String(writeSpy.mock.calls[0]?.[0]);
     expect(output).toContain("40% name similarity");
-    expect(output).toContain(
+    expect(output.replace(/\s+/g, " ")).toContain(
       "Name similarity is coarse lexical support; candidate order follows broader backend policy.",
     );
   });
@@ -247,7 +247,7 @@ describe("resolveAction", () => {
     );
 
     expect(String(writeSpy.mock.calls[0]?.[0])).toBe(
-      "No targets found for 'missing'.\nCheck the spelling or adjust --registry filters; --query, --prefer-kind, and --intent-hint only rank existing candidates.\n",
+      "No targets found for 'missing'.\nCheck the spelling or adjust --registry filters; --query, --prefer-kind, and\n--intent-hint only rank existing candidates.\n",
     );
     expect(process.exitCode).toBe(1);
   });

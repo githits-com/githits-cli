@@ -11,6 +11,7 @@ import { buildResolveTargetParams } from "../shared/resolve-target-request.js";
 import {
   buildResolveTargetEvidencePlan,
   buildResolveTargetSuccessPayload,
+  compactResolveTargetDescription,
   findResolveTargetBestTarget,
   formatLatestVersionMaliciousStatus,
   formatResolveTargetEvidence,
@@ -22,7 +23,10 @@ import {
   type ResolveTargetEvidenceOptions,
 } from "../shared/resolve-target-response.js";
 import { serviceRequestArgs } from "../shared/service-request-args.js";
-import { sanitizeTerminalText } from "../shared/terminal-text.js";
+import {
+  sanitizeTerminalText,
+  wrapTerminalProse,
+} from "../shared/terminal-text.js";
 import { mcpMappedErrorResult, throwIfCallerCancellation } from "./shared.js";
 import {
   OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
@@ -142,6 +146,7 @@ export function createResolveTargetTool(
 export interface FormatResolveTargetMcpTextOptions {
   name: string;
   verbose?: boolean;
+  width?: number;
 }
 
 /** Render agent-facing guidance without emitting CLI-specific commands. */
@@ -149,6 +154,7 @@ export function formatResolveTargetMcpText(
   result: ResolveTargetResult,
   options: FormatResolveTargetMcpTextOptions,
 ): string {
+  const width = Math.max(20, options.width ?? 80);
   const actionable = isResolveTargetActionable(result);
   const identityActionable = isResolveTargetIdentityActionable(result);
   const bestTarget = findResolveTargetBestTarget(result);
@@ -165,15 +171,17 @@ export function formatResolveTargetMcpText(
   );
   const groups = groupResolveTargets(result.targets);
   const lines: string[] = [];
-
+  const prose = (message: string): void => {
+    lines.push(...wrapTerminalProse(message, width));
+  };
   if (result.ambiguous) {
-    lines.push(`Ambiguous: ${formatAmbiguousReason(result.ambiguousReason)}`);
+    prose(`Ambiguous: ${formatAmbiguousReason(result.ambiguousReason)}`);
   } else if (actionable && result.best) {
     lines.push(`Best match: ${formatReference(result.best)}.`);
   } else if (blockedBest && result.best) {
     lines.push(`Best identity match: ${formatReference(result.best)}.`);
   } else if (!result.best) {
-    lines.push(`No targets found for "${sanitizeTerminalText(options.name)}".`);
+    prose(`No targets found for "${sanitizeTerminalText(options.name)}".`);
   }
 
   if (groups.length > 0) {
@@ -185,54 +193,55 @@ export function formatResolveTargetMcpText(
           index + 1,
           protectedKeys,
           options.verbose === true,
+          width,
         ),
       );
     });
   }
 
   if (result.targetsTruncated) {
-    lines.push(
+    prose(
       "Note: Additional related targets were omitted; direct matches are complete.",
     );
   }
-  lines.push(
-    ...formatResolveTargetEvidenceNotes(
-      result.targets,
-      options.verbose === true,
-    ),
-  );
+  for (const note of formatResolveTargetEvidenceNotes(
+    result.targets,
+    options.verbose === true,
+  )) {
+    prose(note);
+  }
 
   if (blockedBest) {
     if (!bestTarget) {
-      lines.push(
+      prose(
         "Warning: Malicious-content status is unavailable for the best match. Do not use this target.",
       );
     }
   } else if (result.ambiguous && hasBlockedDirectTarget) {
-    lines.push(
+    prose(
       "Warning: Some candidates are not actionable. Narrow the result before continuing.",
     );
   } else if (result.ambiguous) {
-    lines.push(
+    prose(
       "Next: narrow the name or filters, or explicitly choose a candidate; pass its exact returned target to the next MCP tool, never auto-select.",
     );
   } else if (actionable && result.best) {
     const target = sanitizeTerminalText(result.best.searchTarget);
-    lines.push(
+    prose(
       result.best.kind === "SITE"
         ? `Next: call search with target "${target}" and source "docs", then call read for relevant results.`
         : `Next: pass the returned target "${target}" to the next MCP tool.`,
     );
   } else if (result.best && hasBlockedDirectTarget) {
-    lines.push(
+    prose(
       "Warning: Some candidates are not actionable. Narrow the result before continuing.",
     );
   } else if (result.best) {
-    lines.push(
+    prose(
       "Next: narrow the name or filters, or explicitly choose a candidate; never auto-select the best match.",
     );
   } else {
-    lines.push(
+    prose(
       "Next: check spelling or registry filters; query, preferred kind, and intent hints only rank existing candidates.",
     );
   }
@@ -257,6 +266,7 @@ function formatMcpGroup(
   groupNumber: number,
   protectedKeys: ReadonlySet<string>,
   includeNameSimilarity: boolean,
+  width: number,
 ): string[] {
   const [lead, ...members] = targets;
   if (!lead) return [];
@@ -266,13 +276,13 @@ function formatMcpGroup(
   );
   const lines = [
     `  ${groupNumber}. ${formatMcpTargetLine(lead, evidencePlan(lead), protectedKeys)}`,
-    ...formatMcpTargetDetails(lead, "     "),
+    ...formatMcpTargetDetails(lead, "     ", width),
   ];
   if (members.length > 0) lines.push("     Related targets:");
   for (const member of members) {
     lines.push(
       `       ${formatMcpTargetLine(member, evidencePlan(member), protectedKeys)}`,
-      ...formatMcpTargetDetails(member, "         "),
+      ...formatMcpTargetDetails(member, "         ", width),
     );
   }
   return lines;
@@ -307,26 +317,26 @@ function formatProtectedMarker(
 function formatMcpTargetDetails(
   target: ResolveTargetTarget,
   indent: string,
+  width: number,
 ): string[] {
   const lines: string[] = [];
-  const description = compactDescription(target.description);
-  if (description) lines.push(`${indent}${description}`);
+  const description = compactResolveTargetDescription(target.description);
+  if (description)
+    lines.push(...wrapTerminalProse(`${indent}${description}`, width, indent));
   const maliciousWarning = formatLatestVersionMaliciousStatus(
     target.latestVersionMaliciousStatus,
     target.latestVersionMaliciousEvidence,
   );
-  if (maliciousWarning) lines.push(`${indent}Warning: ${maliciousWarning}`);
+  if (maliciousWarning) {
+    lines.push(
+      ...wrapTerminalProse(
+        `${indent}Warning: ${maliciousWarning}`,
+        width,
+        indent,
+      ),
+    );
+  }
   return lines;
-}
-
-function compactDescription(value: string | undefined): string | undefined {
-  const normalized = sanitizeTerminalText(value ?? "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!normalized) return undefined;
-  return normalized.length > 240
-    ? `${normalized.slice(0, 237).trimEnd()}...`
-    : normalized;
 }
 
 function formatAmbiguousReason(reason: string): string {

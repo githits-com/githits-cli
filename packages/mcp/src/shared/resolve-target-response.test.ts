@@ -3,6 +3,7 @@ import type {
   ResolveTargetResult,
   ResolveTargetTarget,
 } from "@githits/core-internal";
+import { formatResolveTargetMcpText } from "../tools/resolve-target.js";
 import {
   buildResolveTargetSuccessPayload,
   findResolveTargetBestTarget,
@@ -19,6 +20,61 @@ interface CandidateOverrides extends Partial<ResolveTargetTarget> {
   matchTier?: number;
   score?: number;
 }
+
+it("wraps resolver prose at the caller width while keeping actionable tokens whole", () => {
+  const replay =
+    "site:example.test/guide/a-very-long-existing-documentation-collection";
+  const site = candidate({
+    kind: "SITE",
+    canonicalKey: replay,
+    searchTarget: replay,
+    description:
+      "First line of public docs.\nSecond line has enough words to wrap cleanly at a narrow width.",
+  });
+  const advisoryId = "MAL-2026-1234-that-is-long-enough-for-a-narrow-terminal";
+  const warning = candidate({
+    latestVersionMaliciousStatus: "UNKNOWN",
+    latestVersionMaliciousEvidence: {
+      advisories: [{ osvId: advisoryId, classificationReasons: [] }],
+      totalCount: 1,
+      truncated: false,
+    },
+  });
+  const selected = result({
+    best: site,
+    targets: [site, warning],
+    protectedMatches: [],
+  });
+  const width = 54;
+  const cli = formatResolveTargetTerminal(selected, {
+    name: "documentation",
+    width,
+  });
+  const mcp = formatResolveTargetMcpText(selected, {
+    name: "documentation",
+    width,
+  });
+  for (const rendered of [cli, mcp]) {
+    const lines = rendered.split("\n");
+    const start = lines.findIndex((line) => line.startsWith("     First line"));
+    expect(start).toBeGreaterThan(0);
+    expect(lines[start + 1]?.startsWith("     ")).toBe(true);
+    const description = lines.slice(start, start + 2);
+    expect(description.every((line) => line.length <= width)).toBe(true);
+    expect(description.join(" ")).toContain("docs. Second line");
+    expect(
+      lines.some((line) =>
+        line.includes(`https://osv.dev/vulnerability/${advisoryId}`),
+      ),
+    ).toBe(true);
+  }
+  expect(cli.split("\n")).toContain(
+    `  githits search '<query>' --in '${replay}' --source docs`,
+  );
+  expect(mcp.split("\n").some((line) => line.includes(`"${replay}"`))).toBe(
+    true,
+  );
+});
 
 function candidate(
   overrides: CandidateOverrides = {},
@@ -654,7 +710,7 @@ describe("formatResolveTargetTerminal", () => {
     expect(output).not.toContain("no docs");
     expect(output).not.toContain("no code");
     expect(output).not.toContain("license ");
-    expect(output).toContain(
+    expect(output.replace(/\s+/g, " ")).toContain(
       "Warning: Malicious-content status is uncertain. Verify the advisory details before using this version.",
     );
     expect(output).toContain(
@@ -725,7 +781,7 @@ describe("formatResolveTargetTerminal", () => {
     expect(output.indexOf("npm:lodash-es")).toBeLessThan(
       output.indexOf("npm:lodash ["),
     );
-    expect(output).toContain(
+    expect(output.replace(/\s+/g, " ")).toContain(
       "Name similarity is coarse lexical support; candidate order follows broader backend policy.",
     );
     expect(output).not.toContain("readiness");
@@ -792,7 +848,7 @@ describe("formatResolveTargetTerminal", () => {
     expect(output).toContain(
       "site:developer.apple.com/design/human-interface-guidelines [exact] · site · docs available\n     Fast web framework",
     );
-    expect(output).toContain(
+    expect(output.replace(/\s+/g, " ")).toContain(
       "Next: githits search '<query>' --in 'site:developer.apple.com/design/human-interface-guidelines' --source docs",
     );
   });
@@ -822,7 +878,7 @@ describe("formatResolveTargetTerminal", () => {
     expect(output.match(/^ {2}\d+\. \S+/gm)).toEqual(["  1. npm:express"]);
     expect(output).not.toContain("pypi:express");
     expect(output).not.toContain("github:expressjs/express");
-    expect(output).toContain(
+    expect(output.replace(/\s+/g, " ")).toContain(
       "Warning: Malicious-content status is unavailable for the best match. Do not use this target.",
     );
     expect(output.match(/Warning:/g)).toHaveLength(1);
@@ -990,7 +1046,7 @@ describe("formatResolveTargetTerminal", () => {
         { name: "express", query: "middleware", useColors: false },
       );
 
-      expect(output).toContain(evidence);
+      expect(output.replace(/\s+/g, " ")).toContain(evidence);
       expect(output).toContain("Warning:");
       expect(output).not.toContain("Next:");
       expect(output).not.toContain("Next after choosing:");
@@ -1017,8 +1073,13 @@ describe("formatResolveTargetTerminal", () => {
       { name: "express", useColors: true },
     );
 
-    expect(output).toContain(
-      "\u001b[31mWarning: Malicious content affects the latest version — MAL-2026-1234: https://osv.dev/vulnerability/MAL-2026-1234. Do not use the latest version. Verify another version against the linked evidence.\u001b[0m",
+    const warnings = output
+      .split("\n")
+      .filter((line) => line.startsWith("\u001b[31m"));
+    expect(warnings.length).toBeGreaterThan(1);
+    expect(warnings.every((line) => line.endsWith("\u001b[0m"))).toBe(true);
+    expect(warnings.map((line) => line.slice(5, -4).trim()).join(" ")).toBe(
+      "Warning: Malicious content affects the latest version — MAL-2026-1234: https://osv.dev/vulnerability/MAL-2026-1234. Do not use the latest version. Verify another version against the linked evidence.",
     );
   });
 
@@ -1041,7 +1102,7 @@ describe("formatResolveTargetTerminal", () => {
       { name: "express", useColors: false },
     );
 
-    expect(output).toContain(
+    expect(output.replace(/\s+/g, " ")).toContain(
       "Warning: Malicious-content status is uncertain — MAL-2026/unsafe id (affected range invalid, unrecognized reason FUTURE_REASON): https://osv.dev/vulnerability/MAL-2026%2Funsafe%20id; +2 more. Verify the advisory details before using this version.",
     );
     expect(output).not.toContain("Next:");
@@ -1075,7 +1136,7 @@ describe("formatResolveTargetTerminal", () => {
         { name: "express", useColors: false },
       );
 
-      expect(output).toContain(`MAL-2026-1234 (${label})`);
+      expect(output.replace(/\s+/g, " ")).toContain(`MAL-2026-1234 (${label})`);
     }
   });
 
@@ -1097,7 +1158,7 @@ describe("formatResolveTargetTerminal", () => {
       { name: "express", useColors: false },
     );
 
-    expect(output).toContain(
+    expect(output.replace(/\s+/g, " ")).toContain(
       "Warning: Some candidates are not actionable. Narrow the result before continuing.",
     );
     expect(output).not.toContain("Next after choosing:");
@@ -1115,7 +1176,7 @@ describe("formatResolveTargetTerminal", () => {
       { name: "express", query: "middleware", useColors: false },
     );
 
-    expect(output).toContain(
+    expect(output.replace(/\s+/g, " ")).toContain(
       "Warning: Malicious-content status is unavailable for the best match. Do not use this target.",
     );
     expect(output.match(/Warning:/g)).toHaveLength(1);
@@ -1146,7 +1207,11 @@ describe("formatResolveTargetTerminal", () => {
       result({ best: long, targets: [long] }),
       { name: "express", useColors: false },
     );
-    const description = output.split("\n")[2]?.trim() ?? "";
+    const description = output
+      .split("\n")
+      .filter((line) => line.startsWith("     "))
+      .map((line) => line.trim())
+      .join(" ");
     expect(description).toStartWith("first x");
     expect(description.length).toBe(240);
     expect(description).toEndWith("...");
@@ -1189,7 +1254,7 @@ describe("formatResolveTargetTerminal", () => {
         { name: "\u001b]0;owned\u0007missing", useColors: false },
       ),
     ).toBe(
-      "No targets found for 'missing'.\nCheck the spelling or adjust --registry filters; --query, --prefer-kind, and --intent-hint only rank existing candidates.\n",
+      "No targets found for 'missing'.\nCheck the spelling or adjust --registry filters; --query, --prefer-kind, and\n--intent-hint only rank existing candidates.\n",
     );
   });
 
@@ -1200,7 +1265,7 @@ describe("formatResolveTargetTerminal", () => {
         { name: "missing", useColors: false },
       ),
     ).toBe(
-      "No targets found for 'missing'.\nCheck the spelling or adjust --registry filters; --query, --prefer-kind, and --intent-hint only rank existing candidates.\n",
+      "No targets found for 'missing'.\nCheck the spelling or adjust --registry filters; --query, --prefer-kind, and\n--intent-hint only rank existing candidates.\n",
     );
   });
 

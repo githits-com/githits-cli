@@ -33,6 +33,10 @@ identity with `clear` or `not_applicable` status. Other or missing decisions are
 non-actionable and suppress the normal next-tool handoff. `clear` is not a
 vulnerability-free claim.
 
+Resolver descriptions, warnings, and guidance wrap to the CLI terminal width.
+The MCP formatter uses 80 columns by default. Target headings, advisory URLs,
+and copyable continuation commands retain their full text on one line.
+
 ## Identity and replay addresses
 
 The backend's `canonicalKey` identifies a candidate for best/protected matching,

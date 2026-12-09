@@ -234,22 +234,85 @@ async fn rendered_actions_distinguish_public_identity_from_replayable_target() {
             syntax,
             color: false,
             verbose: true,
+            width: 54,
         };
         let text = unsupported.text(options);
         assert!(text.contains(target));
-        assert!(text.contains("without a native replay locator"));
+        assert!(
+            text.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains("without a native replay locator")
+        );
         assert!(!text.contains("Next:"));
         let text = unknown.text(options);
         assert!(text.contains("Malicious-content status is uncertain"));
-        assert!(text.contains(
-            "MAL-FIXTURE-1 (affected range invalid): https://osv.dev/vulnerability/MAL-FIXTURE-1"
-        ));
-        assert!(text.contains("+1 more"));
+        assert!(text.contains("MAL-FIXTURE-1 (affected range invalid):"));
+        assert!(text.contains("https://osv.dev/vulnerability/MAL-FIXTURE-1"));
+        assert!(
+            text.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains("+1 more")
+        );
         assert!(!text.contains("Next:"));
         let text = documentation.text(options);
-        assert!(text.contains(docs_action));
+        assert!(
+            text.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains(docs_action)
+        );
         assert!(text.contains("40% name similarity"));
         assert!(!text.contains('\x1b'));
+    }
+}
+
+#[tokio::test]
+async fn wraps_narrow_resolver_prose_with_whole_citations_and_commands() {
+    let target = "site:example.test/guide/a-very-long-existing-documentation-collection";
+    let mut fixture = outcome_fixture(target, "not_applicable", "high", false);
+    fixture.0["targets"][0]["kind"] = json!("site");
+    fixture.0["targets"][0]["description"] = json!(
+        "First line of public docs.\nSecond line has enough words to wrap cleanly at a narrow width."
+    );
+    let advisory = "MAL-2026-1234-that-is-long-enough-for-a-narrow-terminal";
+    let mut warning =
+        outcome_fixture("npm:example", "unknown", "medium", false).0["targets"][0].take();
+    warning["latest_version_malicious_evidence"]["advisories"][0]["osv_id"] = json!(advisory);
+    fixture.0["targets"].as_array_mut().unwrap().push(warning);
+    let report = prepared().run(&fixture).await.unwrap();
+    for syntax in [ResolveTargetSyntax::Cli, ResolveTargetSyntax::Mcp] {
+        let output = report.text(ResolveTargetTextOptions {
+            syntax,
+            color: false,
+            verbose: false,
+            width: 54,
+        });
+        let lines = output.lines().collect::<Vec<_>>();
+        let start = lines
+            .iter()
+            .position(|line| line.starts_with("     First line"))
+            .unwrap();
+        assert!(lines[start + 1].starts_with("     "));
+        let description = &lines[start..start + 2];
+        assert!(description.iter().all(|line| line.len() <= 54));
+        assert!(description.join(" ").contains("docs. Second line"));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains(&format!("https://osv.dev/vulnerability/{advisory}")))
+        );
+        match syntax {
+            ResolveTargetSyntax::Cli => assert!(lines.contains(
+                &format!("  githits search 'lookup' --in '{target}' --source docs").as_str()
+            )),
+            ResolveTargetSyntax::Mcp => assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains(&format!("\"{target}\"")))
+            ),
+        }
     }
 }
 
@@ -268,11 +331,48 @@ async fn affected_direct_candidates_block_general_continuation_guidance() {
                 syntax,
                 color: false,
                 verbose: false,
+                width: 54,
             });
-            assert!(text.contains(
+            let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(prose.contains(
                 "Warning: Some candidates are not actionable. Narrow the result before continuing."
             ));
             assert!(!text.contains("Next"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn wraps_warnings_without_leaking_controls_or_adding_unsafe_guidance() {
+    let identity = "github:owner/project\u{1b}[31m";
+    for (status, warning) in [
+        (
+            "affected",
+            "Malicious content affects the latest version. Do not use the latest version.",
+        ),
+        (
+            "future_decision",
+            "Unrecognized malicious-content status: future_decision. Do not use this target.",
+        ),
+    ] {
+        let mut fixture = outcome_fixture(identity, status, "exact", false);
+        fixture.0["targets"][0]["latest_version_malicious_evidence"] = Value::Null;
+        fixture.0["targets"][0]["description"] = json!("First line\nSecond\u{1b}[31m line");
+        fixture.0["targets"][0]["license"] = json!("M\u{1b}[31mIT");
+        let report = prepared().run(&fixture).await.unwrap();
+        for syntax in [ResolveTargetSyntax::Cli, ResolveTargetSyntax::Mcp] {
+            let output = report.text(ResolveTargetTextOptions {
+                syntax,
+                color: false,
+                verbose: false,
+                width: 54,
+            });
+            let prose = output.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(prose.contains("First line Second line"));
+            assert!(prose.contains("license MIT"));
+            assert!(prose.contains(warning));
+            assert!(!output.contains('\x1b'));
+            assert!(!output.contains("Next:"));
         }
     }
 }

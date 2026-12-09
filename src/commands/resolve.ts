@@ -77,6 +77,7 @@ export async function resolveAction(
           query: params.query,
           verbose: options.verbose,
           useColors: shouldUseColors(),
+          width: process.stdout.columns,
         }),
       );
     }
