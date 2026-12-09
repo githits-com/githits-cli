@@ -261,3 +261,154 @@ async fn keeps_typed_missing_version_alternatives() {
         json!(["2.1.0", "2.0.0"])
     );
 }
+
+#[tokio::test]
+async fn non_npm_omits_the_npm_group_projection() {
+    let mut first = page(&[row("finding")], 1, None, false);
+    summary(&mut first, 1, &[]);
+    first["package"]["registry"] = json!("pypi");
+    first["vulnerabilities"]
+        .as_object_mut()
+        .unwrap()
+        .remove("bundled");
+    let api = Fixture::new([Ok(first)]);
+    let output = input("pypi:fixture@2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(output["advisories"].as_array().unwrap().len(), 1);
+    assert!(output.get("bundledAdvisoryGroups").is_none());
+    let calls = api.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].fields, [Summary, Advisories, UpgradePaths]);
+}
+
+#[tokio::test]
+async fn bundled_enrichment_stops_when_all_group_ids_have_been_seen() {
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["bundled-a", "bundled-b"]);
+    let bundled_first = page(&[row("bundled-a")], 3, Some("next"), true);
+    let bundled_second = page(&[row("bundled-b")], 3, Some("unused"), true);
+    let api = Fixture::new([Ok(regular.clone()), Ok(bundled_first), Ok(bundled_second)]);
+    let outcome = input("npm:fixture@2", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(
+        outcome["bundledAdvisoryGroups"][0]["advisories"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    {
+        let calls = api.calls.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[2].after.as_deref(), Some("next"));
+        assert_eq!(calls[2].bundled_only, Some(true));
+    }
+    let shortened = page(&[row("bundled-a")], 1, None, true);
+    let api = Fixture::new([Ok(regular), Ok(shortened)]);
+    let error = input("npm:fixture@2", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "BACKEND_ERROR");
+    assert!(error.retryable);
+}
+
+#[tokio::test]
+async fn stale_internal_cursor_reports_a_retryable_change() {
+    let mut first = page(&[row("one")], 2, Some("stale"), false);
+    summary(&mut first, 2, &[]);
+    let api = Fixture::new([
+        Ok(first),
+        Err(ApiError::InvalidRequest {
+            code: Some("VALIDATION_ERROR".into()),
+            detail: Some("Invalid cursor.".into()),
+        }),
+    ]);
+    let error = input("npm:fixture@2", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(
+        error.message,
+        "Vulnerability results changed during pagination."
+    );
+    assert!(error.retryable);
+}
+
+#[tokio::test]
+async fn normalizes_scope_and_blank_severity_without_requesting_unselected_evidence() {
+    let mut first = page(&[], 0, None, false);
+    summary(&mut first, 0, &[]);
+    first["filters"]["advisory_scope"] = json!("non_affecting");
+    let api = Fixture::new([Ok(first)]);
+    let mut input = input("npm:fixture@2", Format::Text);
+    input.advisory_scope = Some(" NON-AFFECTING ".into());
+    input.min_severity = Some(" ".into());
+    let outcome = input.prepare().unwrap().run(&api).await.unwrap().json();
+    assert_eq!(outcome["filter"], json!({"advisoryScope":"non_affecting"}));
+    let calls = api.calls.lock().unwrap();
+    assert_eq!(calls[0].min_severity, None);
+    assert_eq!(calls[0].scope, Some(VulnerabilityScope::NonAffecting));
+}
+
+#[test]
+fn rejects_unknown_filters_and_unavailable_report_evidence() {
+    for spec in ["pub:fixture", "vcpkg:fixture", "zig:fixture"] {
+        assert_eq!(
+            input(spec, Format::Text).prepare().err().unwrap().code,
+            "INVALID_ARGUMENT"
+        );
+    }
+    let mut base = input("npm:fixture", Format::Text);
+    base.min_severity = Some("urgent".into());
+    assert!(
+        base.prepare()
+            .err()
+            .unwrap()
+            .message
+            .contains("Unsupported severity")
+    );
+    let mut base = input("npm:fixture", Format::Text);
+    base.advisory_scope = Some("related".into());
+    assert!(
+        base.prepare()
+            .err()
+            .unwrap()
+            .message
+            .contains("Unsupported advisory scope")
+    );
+    let mut base = input("npm:fixture", Format::Text);
+    base.include_transitive = Some(true);
+    assert!(
+        base.prepare()
+            .err()
+            .unwrap()
+            .message
+            .contains("transitive dependency assessment")
+    );
+    let mut base = input("npm:fixture", Format::Text);
+    base.details = Some(true);
+    assert!(
+        base.prepare()
+            .err()
+            .unwrap()
+            .message
+            .contains("source details")
+    );
+}

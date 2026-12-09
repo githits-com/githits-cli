@@ -158,7 +158,7 @@ impl VulnerabilityQuery {
             request.include_bundled_only_findings = Some(true);
             let first = self.fetch(api, &request).await?;
             if first.package != package {
-                return Err(malformed());
+                return Err(changed_report());
             }
             self.collect_pages(
                 api,
@@ -193,7 +193,12 @@ impl VulnerabilityQuery {
         let report = api
             .package_vulnerabilities(VulnerabilityRequest { ..*request })
             .await
-            .map_err(|error| ToolError::from_package_report(error, &self.target))?;
+            .map_err(|error| match &error {
+                ApiError::InvalidRequest {
+                    code: Some(code), ..
+                } if request.after.is_some() && code == "VALIDATION_ERROR" => changed_report(),
+                _ => ToolError::from_package_report(error, &self.target),
+            })?;
         let expected = VulnerabilityFilters {
             advisory_scope: request.scope.unwrap_or(Affected),
             min_severity: request.min_severity,
@@ -219,9 +224,10 @@ impl VulnerabilityQuery {
         let mut seen = HashSet::new();
         let mut rows = Vec::new();
         loop {
-            if page.page_info.total_count != total
-                || (page.page_info.has_next_page && page.entries.is_empty())
-            {
+            if page.page_info.total_count != total {
+                return Err(changed_report());
+            }
+            if page.page_info.has_next_page && page.entries.is_empty() {
                 return Err(malformed());
             }
             for row in page.entries {
@@ -243,10 +249,13 @@ impl VulnerabilityQuery {
                 return Ok(rows);
             }
             if !page.page_info.has_next_page {
-                return if count == total && wanted.is_none() {
+                if count != total {
+                    return Err(malformed());
+                }
+                return if wanted.is_none() {
                     Ok(rows)
                 } else {
-                    Err(malformed())
+                    Err(changed_report())
                 };
             }
             let after = page
@@ -267,7 +276,7 @@ impl VulnerabilityQuery {
                 )
                 .await?;
             if &next.package != package {
-                return Err(malformed());
+                return Err(changed_report());
             }
             page = next.vulnerabilities.advisories.ok_or_else(malformed)?;
         }
@@ -279,5 +288,13 @@ fn malformed() -> ToolError {
         "PROTOCOL_ERROR",
         ApiError::MalformedResponse.to_string(),
         false,
+    )
+}
+
+fn changed_report() -> ToolError {
+    ToolError::new(
+        "BACKEND_ERROR",
+        "Vulnerability results changed during pagination.",
+        true,
     )
 }
