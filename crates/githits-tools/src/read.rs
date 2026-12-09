@@ -143,6 +143,8 @@ impl ReadInput {
 }
 
 fn symbol_target(target: &str, selector: &str) -> Result<String, ToolError> {
+    // The resolver decodes the target fragment after the HTTP query is decoded.
+    let selector = selector.replace('%', "%25").replace('#', "%23");
     if Target::parse(target).is_ok() {
         return Ok(format!("{target}#{selector}"));
     }
@@ -160,7 +162,7 @@ fn symbol_target(target: &str, selector: &str) -> Result<String, ToolError> {
         }
         return Err(ToolError::new(
             "UNRESOLVABLE",
-            "Use a compact repository target with a symbol selector, or read an exact path and line range.",
+            "Use a compact repository target if supported by this provider, or read an exact file path and line range.",
             false,
         ));
     }

@@ -3632,8 +3632,8 @@ async function assertReadSymbolOutcomes(
     },
     {
       status: "NOT_FOUND",
-      target: `${lodash}#__githits_read_missing_symbol__`,
-      selector: undefined,
+      target: lodash,
+      selector: "__githits_read_missing_symbol__%20#name",
       count: 0,
     },
   ];
@@ -3656,7 +3656,8 @@ async function assertReadSymbolOutcomes(
               "read",
               "--wait",
               "0",
-              ...(selector ? ["--selector", selector] : []),
+              "--selector",
+              selector,
               ...(format === "json" ? ["--json"] : []),
               "--",
               target,

@@ -277,6 +277,39 @@ fn unsupported_full_repo_and_documentation_selectors_have_distinct_guidance() {
 }
 
 #[tokio::test]
+async fn encodes_literal_selector_fragment_bytes_without_changing_the_output() {
+    for (selector, expected_target) in [
+        ("a#b", "npm:demo@1.2.3#a%23b"),
+        ("a%20b", "npm:demo@1.2.3#a%2520b"),
+    ] {
+        let api = Source {
+            expected_target,
+            expected_path: None,
+            expected_range: (None, None),
+            expected_wait: 0,
+            result: json!({
+                "kind":"symbol_resolution","status":"NOT_FOUND","has_more":false,
+                "repo_url":"https://github.com/example/demo","git_ref":"0123456789",
+                "code_index_state":"current","candidates":[],
+            }),
+        };
+        let input: ReadInput = serde_json::from_value(json!({
+            "target":"npm:demo@1.2.3","selector":selector,"format":"json","wait_timeout_ms":0,
+        }))
+        .unwrap();
+        let output = input
+            .prepare(ReadSyntax::Mcp)
+            .unwrap()
+            .run(&api, options(ReadSyntax::Mcp))
+            .await
+            .unwrap();
+        let result: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(result["selector"], selector);
+        assert!(result["action"].as_str().unwrap().contains(selector));
+    }
+}
+
+#[tokio::test]
 async fn missing_symbol_search_replays_the_base_target_and_selector() {
     let api = Source {
         expected_target: "npm:demo@1.2.3#non'existent",

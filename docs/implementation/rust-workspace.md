@@ -193,7 +193,8 @@ The CLI supports raw output, verbose metadata, and JSON. For paths emitted by
 grep, pass `--literal-path` before the operands to preserve any line-like
 suffix in the path. Pass documentation URLs and page IDs as targets. For
 package and compact repository reads, an explicit symbol selector becomes a
-target fragment on the public request. Full GitHub repository URLs are sent
+target fragment on the public request, with literal percent and hash characters
+encoded for the fragment parser. Full GitHub repository URLs are sent
 without their scheme to select code rather than hosted documentation. Full
 URLs for other repository providers need the compact form for an explicit
 symbol lookup. Read presents the returned candidates and uses the original
