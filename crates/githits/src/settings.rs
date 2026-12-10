@@ -151,7 +151,7 @@ impl SettingsArgs {
             }
         };
         match self.execute(key).await {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(exit) => exit,
             Err(error) => {
                 if self.json {
                     eprintln!("{}", error.json());
@@ -173,7 +173,7 @@ impl SettingsArgs {
         }
     }
 
-    async fn execute(&self, key: Option<Key>) -> Result<(), Failure> {
+    async fn execute(&self, key: Option<Key>) -> Result<ExitCode, Failure> {
         let patch = match (&self.command, key) {
             (Some(Command::Set { key: name, values }), Some(key)) => Some(key.patch(name, values)?),
             (Some(Command::Clear { .. }), Some(Key::DefaultLanguageId)) => {
@@ -198,7 +198,26 @@ impl SettingsArgs {
             } else {
                 println!("Terms were not accepted.");
             }
-            return Ok(());
+            return Ok(ExitCode::SUCCESS);
+        }
+        let continuation = match &self.command {
+            None | Some(Command::Show) => "Authentication complete. Loading account settings...",
+            Some(Command::Get { .. }) => "Authentication complete. Loading account setting...",
+            Some(Command::Set { .. }) => "Authentication complete. Updating account settings...",
+            Some(Command::Clear { .. }) => "Authentication complete. Clearing account setting...",
+            Some(Command::Terms { command: None }) => {
+                "Authentication complete. Loading terms status..."
+            }
+            Some(Command::Terms {
+                command: Some(TermsCommand::Accept { .. }),
+            }) => "Authentication complete. Accepting terms...",
+        };
+        let auto_login = auth::AutoLogin {
+            continuation,
+            json: self.json,
+        };
+        if let Err(exit) = auto_login.run().await {
+            return Ok(exit);
         }
         let base = accounts_url()?;
         let credential = auth::credential_for_request(&auth::auth_scope()).await?;
@@ -271,7 +290,7 @@ impl SettingsArgs {
                 }
             }
         }
-        Ok(())
+        Ok(ExitCode::SUCCESS)
     }
 
     fn print_settings(&self, settings: &Settings) {

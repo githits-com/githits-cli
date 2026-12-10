@@ -408,13 +408,11 @@ See the [OAuth flow](../implementation/auth.md#oauth-pkce-flow) for the shared c
 
 ### Interactive automatic sign-in
 
-After standalone login, port TypeScript's automatic sign-in for eligible
-interactive commands. Reuse the standalone flow and preserve the metadata
-trust checks, TTY eligibility, stderr progress, continuation and machine
-error behavior from `src/shared/auto-login.ts` and the CLI pre-action.
-Noninteractive requests keep the normal authentication error unless the
-TypeScript entry point explicitly opts in to sign-in. Init reuses the flow
-when the setup slice lands.
+The native CLI reuses standalone browser login for eligible interactive
+commands, including Settings after local validation and confirmation.
+See [Interactive automatic sign-in](../implementation/auth.md#interactive-automatic-sign-in)
+for the shared terminal, metadata, continuation, and error behavior. Init
+reuses the flow when the setup slice lands.
 
 ### Settings and doctor
 

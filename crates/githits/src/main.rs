@@ -22,9 +22,9 @@ mod update_check;
 mod upgrade_review;
 mod vulnerabilities;
 
-use auth::{Credential, Environment};
+use auth::{AutoLogin, Credential, Environment};
 use clap::error::{ContextKind, ErrorKind};
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use githits_tools::{
     ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
@@ -135,10 +135,15 @@ async fn main() -> ExitCode {
 }
 
 async fn run_cli(argv: &[OsString]) -> ExitCode {
-    let cli = match parse_cli(argv) {
-        Ok(cli) => cli,
+    let (cli, auto_login) = match parse_cli(argv) {
+        Ok(parsed) => parsed,
         Err(exit) => return exit,
     };
+    if let Some(auto_login) = auto_login
+        && let Err(exit) = auto_login.run().await
+    {
+        return exit;
+    }
     match cli.command {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
@@ -227,14 +232,40 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
     }
 }
 
-fn parse_cli(argv: &[OsString]) -> Result<Cli, ExitCode> {
+fn cli_auto_login(matches: &ArgMatches) -> Option<AutoLogin> {
+    let (name, args) = matches.subcommand()?;
+    let (continuation, args) = match name {
+        "example" if !args.get_flag("explain") => {
+            ("Authentication complete. Running example search...", args)
+        }
+        "list" => ("Authentication complete. Listing target inventory...", args),
+        "resolve" => ("Authentication complete. Resolving target...", args),
+        "read" | "search" | "search-status" => {
+            ("Authentication complete. Running command...", args)
+        }
+        "pkg" => match args.subcommand()? {
+            ("info" | "deps" | "vulns" | "changelog" | "upgrade-review", args) => {
+                ("Authentication complete. Running command...", args)
+            }
+            _ => return None,
+        },
+        // Settings runs sign-in after its own validation and confirmation.
+        _ => return None,
+    };
+    Some(AutoLogin {
+        continuation,
+        json: args.get_flag("json"),
+    })
+}
+
+fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
     let error = match Cli::command().try_get_matches_from(argv) {
         Ok(matches) => {
             let mut cli = Cli::from_arg_matches(&matches).expect("parsed command");
             if let Command::Grep(args) = &mut cli.command {
                 args.order_selectors(matches.subcommand_matches("grep").expect("grep arguments"));
             }
-            return Ok(cli);
+            return Ok((cli, cli_auto_login(&matches)));
         }
         Err(error) => error,
     };

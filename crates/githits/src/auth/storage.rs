@@ -11,6 +11,7 @@ use std::env;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use time::OffsetDateTime;
 
 pub(super) struct LocalAuth {
     pub(super) scope: String,
@@ -50,6 +51,16 @@ impl LocalAuth {
             state_dir,
             legacy,
             keyring: Box::new(SystemKeyring),
+        })
+    }
+
+    pub(super) fn has_recent_session(scope: &str) -> bool {
+        super::config_dir().is_some_and(|dir| {
+            files::has_recent_session(
+                &dir.join("auth"),
+                scope.trim_end_matches('/'),
+                OffsetDateTime::now_utc(),
+            )
         })
     }
 
@@ -134,6 +145,21 @@ pub(super) struct LockedAuth {
 }
 
 impl LockedAuth {
+    pub(super) fn clear_stale_session_metadata(&self) -> Result<(), Failure> {
+        let store = &self.store;
+        // A concurrent login can finish between the credential probe and this lock.
+        if !files::has_recent_session(
+            &store.canonical,
+            &store.namespace,
+            OffsetDateTime::now_utc(),
+        ) {
+            SESSIONS
+                .update(&store.canonical, &store.namespace, None)
+                .map_err(file_error)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn tokens(&self) -> Result<Option<StoredToken>, Failure> {
         self.store.read_tokens(true)
     }

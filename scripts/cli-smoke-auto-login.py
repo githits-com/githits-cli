@@ -1,0 +1,309 @@
+"""Compare the CLI auto-login entry points with a loopback OAuth and Accounts fixture."""
+
+import errno
+import json
+import os
+import pty
+import re
+import selectors
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import ProxyHandler, build_opener
+
+
+DISCOVER = "/.well-known/oauth-authorization-server"
+SETTINGS = "/functions/v1/settings/me"
+ACCEPT = SETTINGS + "/terms/accept"
+TOKENS = {"access_token": "fixture-access", "refresh_token": "fixture-refresh",
+          "expires_in": 3600, "token_type": "Bearer"}
+ACCOUNT = {"user_id": "a67443a1-a254-44a7-accd-cd842d609f4a",
+           "default_language_id": None, "license_mode": "safe",
+           "blocked_license_ids": None, "marketing_email_opted_out": False,
+           "example_generation_limit": 0}
+BROWSER_URL = re.compile(rb"^ {2}(http://127\.0\.0\.1:[0-9]+/authorize\?[^\r\n]+)", re.M)
+JSON_LINE = re.compile(r'(\{[^\n]*\})$', re.M)
+TERMS = ["settings", "terms"]
+TERMS_ACCEPT = [*TERMS, "accept"]
+EXAMPLE_PATHS = ("/search", "/v1/examples/search")
+LOOPBACK = build_opener(ProxyHandler({}))
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def reply(self, payload, status=200):
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def serve(self):
+        path = urlsplit(self.path).path
+        self.server.requests.append((self.command, path))
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        if path == DISCOVER:
+            self.reply({f"{name}_endpoint": self.server.base + route for name, route in [
+                ("authorization", "/authorize"), ("registration", "/register"),
+                ("token", "/token"),
+            ]})
+        elif path == "/register":
+            if self.server.mode == "registration":
+                self.reply({"detail": "Registration is unavailable."}, 503)
+            else:
+                self.reply({"client_id": "fixture-client", "client_secret": "fixture-secret"})
+        elif path == "/token":
+            form = parse_qs(body.decode())
+            if self.server.mode == "save":
+                # OAuth and the persistence probe completed. Block only the final token write.
+                self.server.token_path.mkdir()
+            if self.server.mode == "exchange":
+                self.reply({"error": "temporarily_unavailable"}, 503)
+            else:
+                assert form["grant_type"] in (["authorization_code"], ["refresh_token"])
+                self.reply(TOKENS)
+        elif path in EXAMPLE_PATHS:
+            assert self.headers["Authorization"] == "Bearer fixture-access"
+            self.reply({"code": "TERMS_ACCEPTANCE_REQUIRED",
+                        "detail": "Terms acceptance required.",
+                        "terms_url": "https://example.test/terms",
+                        "acceptance_url": "https://example.test/accept"}, 403)
+        elif path in (SETTINGS, ACCEPT):
+            assert self.headers["Authorization"] == "Bearer fixture-access"
+            self.reply({**ACCOUNT, "terms_required": path != ACCEPT})
+        else:
+            self.reply({"code": "FIXTURE_UNEXPECTED_ROUTE"}, 404)
+
+    do_GET = do_POST = do_PATCH = serve
+
+
+def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out):
+    master, slave = pty.openpty()
+    child = None
+    try:
+        child = subprocess.Popen(
+            [*entry, *args], cwd=home, env=env,
+            stdin=slave if tty_in else subprocess.DEVNULL,
+            stdout=slave if tty_out else subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        with selectors.DefaultSelector() as selector:
+            if tty_out:
+                selector.register(master, selectors.EVENT_READ, "stdout")
+            else:
+                selector.register(child.stdout, selectors.EVENT_READ, "stdout")
+            selector.register(child.stderr, selectors.EVENT_READ, "stderr")
+            os.close(slave)
+            slave = None
+            captured = {"stdout": b"", "stderr": b""}
+            sent_callback = False
+            deadline = time.monotonic() + 10
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                assert remaining > 0, "CLI did not exit after the fixture response"
+                for key, _ in selector.select(remaining):
+                    try:
+                        chunk = os.read(key.fd, 8192)
+                    except OSError as error:
+                        if error.errno != errno.EIO or key.fd != master:
+                            raise
+                        chunk = b""  # Linux signals PTY EOF with EIO.
+                    if chunk:
+                        captured[key.data] += chunk
+                    else:
+                        selector.unregister(key.fileobj)
+                if confirmation and b"Accept the GitHits Terms of Service at" in captured["stdout"]:
+                    os.write(master, confirmation)
+                    confirmation = None
+                if not sent_callback and (match := BROWSER_URL.search(captured["stderr"])):
+                    sent_callback = True
+                    query = parse_qs(urlsplit(match[1].decode()).query)
+                    params = ({"error": "access_denied"} if mode == "cancel" else
+                              {"state": query["state"][0], "code": "fixture-code"})
+                    callback = query["redirect_uri"][0] + "&" + urlencode(params)
+                    assert urlsplit(callback).hostname == "127.0.0.1"
+                    with LOOPBACK.open(callback, timeout=3) as response:
+                        assert response.status == 200
+            return child.wait(timeout=1), {
+                stream: data.decode(errors="replace").replace("\r", "")
+                for stream, data in captured.items()
+            }
+    finally:
+        if child is not None and child.poll() is None:
+            child.kill()
+            child.wait()
+        os.close(master)
+        if slave is not None:
+            os.close(slave)
+
+
+def run(server, entry, args, *, mode="success", tty=(True, True),
+        confirmation=None, seed=None):
+    server.mode, server.requests = mode, []
+    with tempfile.TemporaryDirectory(prefix="githits-auto-login-") as root:
+        home = Path(root)
+        # Intercept both native launchers and the TypeScript open package.
+        for launcher in ("open", "xdg-open", "fixture-browser"):
+            shim = home / launcher
+            shim.write_text("#!/bin/sh\nexit 0\n")
+            shim.chmod(0o700)
+        env = {
+            "PATH": f"{home}:/usr/bin:/bin",
+            "BROWSER": str(home / "fixture-browser"),
+            "TERM": "xterm", "NO_COLOR": "1", "COLUMNS": "60",
+            "HOME": root, "XDG_CONFIG_HOME": root,
+            "GITHITS_ENV": "prod", "GITHITS_AUTH_STORAGE": "file",
+            "GITHITS_DISABLE_UPDATE_CHECK": "1",
+            **{f"GITHITS_{service}_URL": server.base for service in (
+                "MCP", "API", "CODE_NAV", "PUBLIC_API", "ACCOUNTS",
+            )},
+        }
+        auth = home / "githits" / "auth"
+        server.token_path = auth / "auth.json"
+        if seed == "env":
+            env["GITHITS_API_TOKEN"] = "fixture-access"
+        elif seed:
+            auth.mkdir(parents=True)
+            now = datetime.now(timezone.utc)
+            updated = now - timedelta(minutes=0 if seed == "recent" else 11)
+            metadata = {"createdAt": now.isoformat(), "expiresAt": None,
+                        "updatedAt": updated.isoformat()}
+            (auth / "metadata.json").write_text(json.dumps({
+                "version": 1, "sessions": {server.base: metadata},
+            }))
+            if seed == "stored":
+                (auth / "auth.json").write_text(json.dumps({
+                    "version": 1, "tokens": {server.base: {
+                        "accessToken": TOKENS["access_token"],
+                        "refreshToken": TOKENS["refresh_token"],
+                        "createdAt": now.isoformat(),
+                        "expiresAt": (now + timedelta(hours=1)).isoformat(),
+                    }},
+                }))
+        code, output = launch(entry, args, home, env, mode, confirmation, *tty)
+        assert not BROWSER_URL.search(output["stdout"].encode()), "OAuth URL on stdout"
+        if mode in ("cancel", "exchange", "registration"):
+            assert not (auth / "auth.json").exists(), "Failed sign-in saved a token"
+        if any(path == "/token" for _, path in server.requests) and mode == "success":
+            assert (auth / "auth.json").is_file(), "Successful sign-in did not save its session"
+        return code, output["stdout"], output["stderr"], server.requests
+
+
+def check(server, entry):
+    code, stdout, stderr, calls = run(server, entry, [*TERMS, "--json"], seed="stale")
+    assert code == 0 and json.loads(stdout) == {"terms_required": True}
+    assert "Authentication complete. Loading terms status..." in stderr
+    assert calls == [("GET", DISCOVER), ("POST", "/register"), ("POST", "/token"), ("GET", SETTINGS)]
+
+    for seed in ("env", "stored"):
+        code, stdout, stderr, calls = run(server, entry, [*TERMS, "--json"], seed=seed)
+        assert code == 0 and json.loads(stdout) == {"terms_required": True}
+        assert stderr == "" and calls == [("GET", SETTINGS)], seed
+
+    code, stdout, stderr, calls = run(
+        server, entry, [*TERMS_ACCEPT, "--json"], confirmation=b"y\n",
+    )
+    assert code == 0 and json.loads(JSON_LINE.findall(stdout)[-1])["accepted"] is True
+    assert "Accept the GitHits Terms of Service at" in stdout
+    assert "Authentication complete. Accepting terms..." in stderr
+    assert calls == [
+        ("GET", DISCOVER), ("POST", "/register"), ("POST", "/token"),
+        ("POST", ACCEPT), ("GET", DISCOVER), ("POST", "/token"),
+    ]
+
+    code, stdout, stderr, calls = run(
+        server, entry, [*TERMS_ACCEPT, "--json"], confirmation=b"\n",
+    )
+    assert code == 0 and json.loads(JSON_LINE.findall(stdout)[-1]) == {"accepted": False}
+    assert stderr == "" and not calls
+
+    code, stdout, stderr, calls = run(server, entry, ["example", "fixture query", "--json"])
+    assert code == 1 and stdout == ""
+    assert "Authentication complete. Running example search..." in stderr
+    assert json.loads(stderr.splitlines()[-1])["code"] == "TERMS_ACCEPTANCE_REQUIRED"
+    assert calls[:3] == [("GET", DISCOVER), ("POST", "/register"), ("POST", "/token")]
+    assert calls[-1][1] in EXAMPLE_PATHS
+    assert sum(path == "/register" for _, path in calls) == 1
+
+    eligible = ["pkg", "info", "npm:express", "--json"]
+    for mode, expected_calls in [
+        ("cancel", [("GET", DISCOVER), ("POST", "/register")]),
+        ("exchange", [("GET", DISCOVER), ("POST", "/register"), ("POST", "/token")]),
+        ("registration", [("GET", DISCOVER), ("POST", "/register")]),
+        ("save", [("GET", DISCOVER), ("POST", "/register"), ("POST", "/token")]),
+    ]:
+        code, stdout, stderr, calls = run(server, entry, eligible, mode=mode)
+        assert code == 1 and stdout == "" and calls == expected_calls, mode
+        error = json.loads(stderr.splitlines()[-1])
+        assert error.keys() == {"error", "code", "retryable"}, mode
+        assert error["code"] == "AUTH_REQUIRED" and error["retryable"] is False, mode
+        assert "try signing in again" not in stderr, mode
+        if mode == "save":
+            assert "run `githits login --force`" in error["error"]
+
+    code, stdout, stderr, calls = run(server, entry, eligible[:-1], mode="registration")
+    assert code == 1 and stdout == "" and len(calls) == 2
+    assert "Run the same command again to try signing in again." in stderr
+
+    for tty in [(False, False), (True, False), (False, True)]:
+        code, stdout, stderr, calls = run(server, entry, eligible, tty=tty)
+        assert code == 1 and stdout == "" and not calls, tty
+        assert json.loads(stderr)["code"] == "AUTH_REQUIRED", tty
+
+    code, stdout, stderr, calls = run(server, entry, eligible, seed="recent")
+    assert code == 1 and stdout == "" and not calls
+    assert json.loads(stderr)["code"] == "AUTH_REQUIRED"
+
+    for args, expected in [
+        (["grep", "router", "npm:express"], "AUTH_REQUIRED"),
+        (["settings", "set", "license-mode", "bogus"], None),
+        (["settings", "get", "unknown"], "INVALID_ARGUMENT"),
+        (["settings", "clear", "license-mode"], "INVALID_ARGUMENT"),
+        ([*TERMS_ACCEPT, "--yes"], "AUTH_REQUIRED"),
+        (TERMS_ACCEPT, "UNKNOWN"),
+    ]:
+        tty = (False, False) if args[:len(TERMS_ACCEPT)] == TERMS_ACCEPT else (True, True)
+        code, stdout, stderr, calls = run(server, entry, [*args, "--json"], tty=tty)
+        assert code == 1 and stdout == "" and not calls, args
+        error = json.loads(stderr)
+        if expected:
+            assert error["code"] == expected, args
+        else:
+            assert "Expected 'safe', 'yolo', or 'custom'." in error["error"], args
+
+
+def main():
+    typescript = Path(__file__).resolve().parent.parent / "src" / "cli.ts"
+    native = Path(sys.argv[1]).resolve(strict=True)
+    bun = shutil.which("bun")
+    assert bun, "Bun is required for the TypeScript comparison"
+    with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+        server.base = f"http://127.0.0.1:{server.server_port}"
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            for name, entry in [("TypeScript", [bun, str(typescript)]), ("Rust", [str(native)])]:
+                check(server, entry)
+                print(f"{name} automatic sign-in parity cases passed")
+            # The native public API lacks explanations, so this is a local error.
+            args = ["example", "fixture query", "--explain", "--json"]
+            code, stdout, stderr, calls = run(server, [str(native)], args)
+            assert code == 1 and stdout == "" and not calls
+            assert json.loads(stderr)["code"] == "UNSUPPORTED_OPTION"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+if __name__ == "__main__":
+    main()
