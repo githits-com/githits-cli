@@ -71,6 +71,8 @@ pub enum ResearchError {
     Http(Box<ResearchProblem>),
     #[error(transparent)]
     Stream(Box<ResearchProblem>),
+    #[error("The Research response was interrupted before completion")]
+    Interrupted,
 }
 
 impl ApiClient {
@@ -152,8 +154,13 @@ impl ApiClient {
         if stream {
             read_stream(&mut response, on_progress, &mut diagnostics.bytes).await
         } else {
-            display(&read_body(&mut response, MAX_FRAME, &mut diagnostics.bytes).await?)
-                .map_err(Into::into)
+            let body = read_body(&mut response, MAX_FRAME, &mut diagnostics.bytes)
+                .await
+                .map_err(|error| match error {
+                    ApiError::Network => ResearchError::Interrupted,
+                    error => error.into(),
+                })?;
+            display(&body).map_err(Into::into)
         }
     }
 }
@@ -287,7 +294,13 @@ async fn read_stream(
 ) -> Result<ResearchDisplay, ResearchError> {
     let mut parser = Sse::default();
     let mut line = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(network)? {
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        if error.is_timeout() {
+            ResearchError::Api(ApiError::Timeout)
+        } else {
+            ResearchError::Interrupted
+        }
+    })? {
         *seen = seen.saturating_add(chunk.len());
         for part in chunk.split_inclusive(|byte| *byte == b'\n') {
             if parser.data.len() + line.len() + part.len() > MAX_FRAME {
@@ -301,9 +314,9 @@ async fn read_stream(
         }
     }
     if !line.is_empty() || parser.event.is_some() || !parser.data.is_empty() {
-        return Err(ApiError::MalformedResponse.into());
+        return Err(ResearchError::Interrupted);
     }
-    parser.terminal.ok_or(ApiError::MalformedResponse)?
+    parser.terminal.ok_or(ResearchError::Interrupted)?
 }
 
 #[derive(Default)]
@@ -318,6 +331,7 @@ enum Event {
     Progress,
     Result,
     Error,
+    Other,
 }
 
 impl Sse {
@@ -332,24 +346,31 @@ impl Sse {
         if line.is_empty() {
             return self.finish_frame(on_progress);
         }
-        if let Some(value) = line.strip_prefix(b"event:") {
-            if self.event.is_some() {
-                return Err(ApiError::MalformedResponse);
-            }
-            self.event = Some(match value.strip_prefix(b" ").unwrap_or(value) {
-                b"progress" => Event::Progress,
-                b"result" => Event::Result,
-                b"error" => Event::Error,
-                _ => return Err(ApiError::MalformedResponse),
+        let (field, value) = line
+            .iter()
+            .position(|byte| *byte == b':')
+            .map_or((line, &[][..]), |index| {
+                (&line[..index], &line[index + 1..])
             });
-        } else if let Some(value) = line.strip_prefix(b"data:") {
-            if !self.data.is_empty() {
+        let value = value.strip_prefix(b" ").unwrap_or(value);
+        match field {
+            b"event" => {
+                if self.event.is_some() {
+                    return Err(ApiError::MalformedResponse);
+                }
+                self.event = Some(match value {
+                    b"progress" => Event::Progress,
+                    b"result" => Event::Result,
+                    b"error" => Event::Error,
+                    _ => Event::Other,
+                });
+            }
+            b"data" => {
+                self.data.extend_from_slice(value);
                 self.data.push(b'\n');
             }
-            self.data
-                .extend_from_slice(value.strip_prefix(b" ").unwrap_or(value));
-        } else {
-            return Err(ApiError::MalformedResponse);
+            // SSE metadata does not change this one-shot request.
+            _ => {}
         }
         Ok(())
     }
@@ -358,30 +379,29 @@ impl Sse {
         &mut self,
         on_progress: &mut impl FnMut(ResearchProgress),
     ) -> Result<(), ApiError> {
-        let Some(event) = self.event.take() else {
-            return if self.data.is_empty() {
-                Ok(())
-            } else {
-                Err(ApiError::MalformedResponse)
-            };
-        };
+        let event = self.event.take();
+        if event.is_none() && self.data.is_empty() {
+            return Ok(());
+        }
         if self.terminal.is_some() {
             return Err(ApiError::MalformedResponse);
         }
+        let data = self.data.strip_suffix(b"\n").unwrap_or(&self.data);
+        let event = event.unwrap_or(Event::Other);
         match event {
             Event::Progress => {
                 let progress: ResearchProgress =
-                    serde_json::from_slice(&self.data).map_err(|_| ApiError::MalformedResponse)?;
+                    serde_json::from_slice(data).map_err(|_| ApiError::MalformedResponse)?;
                 if progress.sequence <= self.last_sequence || progress.sequence > i32::MAX as u32 {
                     return Err(ApiError::MalformedResponse);
                 }
                 self.last_sequence = progress.sequence;
                 on_progress(progress);
             }
-            Event::Result => self.terminal = Some(Ok(display(&self.data)?)),
+            Event::Result => self.terminal = Some(Ok(display(data)?)),
             Event::Error => {
                 let mut problem: ResearchProblem =
-                    serde_json::from_slice(&self.data).map_err(|_| ApiError::MalformedResponse)?;
+                    serde_json::from_slice(data).map_err(|_| ApiError::MalformedResponse)?;
                 if !matches!(StatusCode::from_u16(problem.wire_status), Ok(code) if code.is_client_error() || code.is_server_error())
                 {
                     return Err(ApiError::MalformedResponse);
@@ -400,6 +420,7 @@ impl Sse {
                     .and_then(normalize_research_id);
                 self.terminal = Some(Err(ResearchError::Stream(Box::new(problem))));
             }
+            Event::Other => {}
         }
         self.data.clear();
         Ok(())
@@ -409,6 +430,28 @@ impl Sse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn research_stream_ignores_metadata_and_unrecognized_events() {
+        let mut frames = Sse::default();
+        for line in [
+            "event: new_event",
+            "data: future content",
+            "",
+            "event: result",
+            "id: ignored",
+            "retry: 1000",
+            "data",
+            r#"data: {"display_markdown":"Answer."}"#,
+            "",
+        ] {
+            frames
+                .line(line.as_bytes(), &mut |_| panic!("no progress event"))
+                .unwrap();
+        }
+        let display = frames.terminal.unwrap().unwrap();
+        assert_eq!(display.display_markdown, "Answer.");
+    }
 
     #[test]
     fn research_stream_rejects_duplicate_sequences_and_terminals() {

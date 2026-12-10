@@ -18,7 +18,8 @@ use std::{
 #[command(
     about = "Research a public repository or package to answer a question",
     override_usage = "githits research [options] [target] <question>\n       githits research --thread <UUID> <question>",
-    after_help = "Use direct reads or package commands when sufficient. Omit the target to identify the project from the question. If Research returns candidates, choose the one matching established context. Reuse --thread for a follow-up and name scope changes in the question."
+    long_about = "Answer a question about an open-source package or repository. Quote multi-word questions. Ask for missing information. Sources are included. Use and cite a sufficient answer directly. Open sources only for a specific missing detail, contradiction, or explicit source-inspection request. Prefer direct reads or package commands when sufficient. Omit the target to identify the project from the question. Research covers package and repository targets, including their docs. Use direct lookup for site: targets.",
+    after_help = "If Research returns candidates, retry with the one matching established context. Reuse --thread for follow-ups and name scope changes in the question. Respect retry delays and daily resets. After a failure, use a direct lookup for a specific gap."
 )]
 pub(crate) struct ResearchArgs {
     /// Question, or target when followed by a question.

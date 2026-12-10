@@ -10,6 +10,10 @@ const DAILY_LIMIT: &str = "Research daily request limit reached for this account
 const REQUEST_LIMIT: &str = "Research request rate limit reached. Wait the returned delay, or pause briefly if none is given, before any Research call, including other targets, questions, or threads. Use direct lookups only for a specific missing fact.";
 const PROVIDER_LIMIT: &str = "Research reached a repository provider rate limit. Respect any returned retry delay. Use a direct lookup for a specific missing fact.";
 const MALFORMED_RESPONSE: &str = "GitHits returned an invalid Research response.";
+const TIMEOUT_MESSAGE: &str = "Research timed out. Reuse existing results or a direct lookup where sufficient; retry only if still needed and the caller allows enough execution time.";
+const CONNECTION_MESSAGE: &str =
+    "Could not connect to GitHits. Check your connection and try again.";
+const INTERRUPTION_MESSAGE: &str = "The Research response was interrupted. The run may have completed. Retry only if still needed.";
 
 #[derive(Debug, Deserialize)]
 pub struct ResearchInput {
@@ -77,16 +81,16 @@ pub async fn run_research(
                 ResearchError::Http(problem) | ResearchError::Stream(problem) => problem,
                 ResearchError::Api(ApiError::Timeout) => {
                     return ToolError {
-                    details: Some(json!({"timeoutMs": RESEARCH_TIMEOUT.as_millis()})),
-                    ..ToolError::new(
-                        "TIMEOUT",
-                        "Research timed out. Reuse existing results or a direct lookup where sufficient; retry only if still needed and the caller allows enough execution time.",
-                        true,
-                    )
-                }.into();
-            }
-            ResearchError::Api(ApiError::Network) => {
-                return ToolError::new("NETWORK", "Could not connect to GitHits. Check your connection and try again.", true).into();
+                        details: Some(json!({"timeoutMs": RESEARCH_TIMEOUT.as_millis()})),
+                        ..ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, true)
+                    }
+                    .into();
+                }
+                ResearchError::Api(ApiError::Network) => {
+                    return ToolError::new("NETWORK", CONNECTION_MESSAGE, true).into();
+                }
+                ResearchError::Interrupted => {
+                    return ToolError::new("NETWORK", INTERRUPTION_MESSAGE, true).into();
                 }
                 ResearchError::Api(error) => {
                     return error::source_transport(error, MALFORMED_RESPONSE).into();

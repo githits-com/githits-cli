@@ -146,7 +146,7 @@ When the public API explicitly reports that the stream route or method is
 unavailable, the client tries the blocking Research route with the same
 display request. That route must support the display representation. A missing
 thread, timeout, interruption or in-band failure never triggers fallback.
-An interrupted stream leaves the execution outcome unknown. The CLI and MCP
+An interrupted response reports that the run might have completed. The CLI and MCP
 surface typed target guidance, retry delays, quota scope and any run locators
 provided by the API. A daily quota indicates a reset at 00:00 UTC and is
 non-retryable.

@@ -2026,7 +2026,12 @@ mod research {
 
     #[test]
     fn cli_research_does_not_repeat_a_failed_or_interrupted_run() {
-        for scenario in ["thread-missing", "eof", "terminal-http-status"] {
+        for scenario in [
+            "thread-missing",
+            "eof",
+            "body-closed",
+            "terminal-http-status",
+        ] {
             let (url, listener) = listen();
             let server = std::thread::spawn(move || {
                 let (mut client, _) = listener.accept().unwrap();
@@ -2044,6 +2049,9 @@ mod research {
                         "404 Not Found",
                         r#"{"code":"THREAD_NOT_FOUND","detail":"Not found."}"#,
                     ),
+                    "body-closed" => client.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nevent: prog",
+                    ).unwrap(),
                     "eof" => reply(
                         &mut client,
                         STREAM,
@@ -2077,10 +2085,18 @@ mod research {
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
             let expected = match scenario {
                 "thread-missing" => "NOT_FOUND",
-                "eof" => "PROTOCOL_ERROR",
+                "eof" | "body-closed" => "NETWORK",
                 _ => "BACKEND_ERROR",
             };
             assert_eq!(error["code"], expected);
+            if matches!(scenario, "eof" | "body-closed") {
+                assert!(
+                    error["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("The run may have completed.")
+                );
+            }
             if scenario == "terminal-http-status" {
                 assert_eq!(error["tool_call_id"], RUN);
                 assert_eq!(error["thread_id"], THREAD);
