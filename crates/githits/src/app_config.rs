@@ -1,0 +1,70 @@
+//! Shared host config lookup. Callers validate the sections they own.
+
+use crate::{Failure, configuration};
+use std::{env, fs, path::PathBuf};
+
+pub(crate) fn config_dir() -> Option<PathBuf> {
+    let root = if cfg!(windows) {
+        env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(|| env::home_dir().map(|home| home.join("AppData/Roaming")))
+    } else {
+        env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::home_dir().map(|home| home.join(".config")))
+    };
+    Some(root?.join("githits"))
+}
+
+pub(crate) fn mac_legacy_config_dir() -> Option<PathBuf> {
+    cfg!(target_os = "macos")
+        .then(env::home_dir)
+        .flatten()
+        .map(|home| home.join("Library/Application Support/githits"))
+}
+
+pub(crate) fn default_config_path() -> Result<PathBuf, Failure> {
+    config_dir()
+        .map(|dir| dir.join("config.toml"))
+        .ok_or_else(|| configuration("Could not locate the GitHits config directory."))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ConfigLocation {
+    Canonical,
+    Legacy,
+}
+
+pub(crate) struct ConfigFile {
+    pub(crate) path: PathBuf,
+    pub(crate) location: ConfigLocation,
+    pub(crate) contents: std::io::Result<String>,
+}
+
+pub(crate) fn read_config_file() -> Result<ConfigFile, Failure> {
+    let canonical = default_config_path()?;
+    let contents = fs::read_to_string(&canonical);
+    if contents
+        .as_ref()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        && let Some(dir) = mac_legacy_config_dir()
+    {
+        let path = dir.join("config.toml");
+        let legacy = fs::read_to_string(&path);
+        if !legacy
+            .as_ref()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(ConfigFile {
+                path,
+                location: ConfigLocation::Legacy,
+                contents: legacy,
+            });
+        }
+    }
+    Ok(ConfigFile {
+        path: canonical,
+        location: ConfigLocation::Canonical,
+        contents,
+    })
+}
