@@ -1365,14 +1365,10 @@ export function collectSecretValues(
 ): string[] {
   const values = new Set<string>();
   for (const [key, value] of Object.entries(env)) {
-    const url = key.endsWith("_URL") ? URL.parse(value) : null;
     if (
       (SECRET_PATTERN.test(key) && value.length >= 8) ||
       (providerEnvKeys.includes(key) && value.length > 0) ||
-      (key.endsWith("_URL") &&
-        (url
-          ? url.username || url.password || url.search || url.hash
-          : /[@?#]/.test(value)))
+      (key.endsWith("_URL") && /[@?#]/.test(value))
     ) {
       values.add(value);
     }

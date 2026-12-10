@@ -596,6 +596,7 @@ describe("agent eval harness", () => {
       ]);
       await runAgentEval(options, {
         baseEnv: {
+          GITHITS_API_URL: "fixture:scheme-less-password@example.test",
           GITHITS_PUBLIC_API_URL:
             "https://fixture:fixture-password@example.test/private?key=fixture-query",
         },
@@ -609,7 +610,10 @@ describe("agent eval harness", () => {
         cliBin: binary,
         cliBinSha256:
           "64ebca93757ec4c6995c8b2e690dbd80ba04ad2126139f82568e7e7adb02b092",
-        env: { GITHITS_PUBLIC_API_URL: "https://example.test" },
+        env: {
+          GITHITS_API_URL: "invalid",
+          GITHITS_PUBLIC_API_URL: "https://example.test",
+        },
         backend: { preset: "prod", apiOrigin: "https://example.test" },
       });
       for (const artifact of [
@@ -622,6 +626,7 @@ describe("agent eval harness", () => {
         const content = readFileSync(join(outDir, artifact), "utf8");
         expect(content).not.toContain("fixture-password");
         expect(content).not.toContain("fixture-query");
+        expect(content).not.toContain("scheme-less-password");
       }
     } finally {
       rmSync(outDir, { recursive: true, force: true });
