@@ -2671,9 +2671,8 @@ async function runInitAuthentication(
       return "authenticated";
     }
 
-    console.log(
-      `    ${warning(`Login failed: ${loginResult.message}`, useColors)}\n`,
-    );
+    const loginError = loginResult.message.replaceAll("\n", "\n    ");
+    console.log(`    ${warning(`Login failed: ${loginError}`, useColors)}\n`);
     printAuthRecoveryHint(useColors);
 
     if (options.yes) {
