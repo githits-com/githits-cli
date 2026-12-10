@@ -24,7 +24,10 @@ export interface RequiredUpdateNotice {
 }
 
 export interface UpdateCheckService {
-  checkForUpdate(signal?: AbortSignal): Promise<UpdateCheckNotice | undefined>;
+  checkForUpdate(
+    signal?: AbortSignal,
+    onInstalledChecked?: () => void,
+  ): Promise<UpdateCheckNotice | undefined>;
   refreshRequiredUpdateStatus(signal?: AbortSignal): Promise<void>;
   getRequiredUpdateNotice(): Promise<RequiredUpdateNotice | undefined>;
 }
@@ -97,74 +100,35 @@ export class NpmRegistryUpdateCheckService implements UpdateCheckService {
 
   async checkForUpdate(
     signal?: AbortSignal,
+    onInstalledChecked?: () => void,
   ): Promise<UpdateCheckNotice | undefined> {
-    const cache = await this.loadCache();
-    const latestDue = !cache || this.isCheckDue(cache);
-    const currentVersionStatusDue = this.isCurrentVersionStatusDue(
-      cache?.currentVersionStatus,
-    );
-    const currentVersionStatus = await this.refreshCurrentVersionStatusIfDue(
-      cache?.currentVersionStatus,
-      signal,
-    );
-    const currentVersionStatusChanged =
-      currentVersionStatusDue &&
-      !sameCurrentVersionStatus(
-        currentVersionStatus,
-        cache?.currentVersionStatus,
-      );
-
-    if (cache && !latestDue) {
-      if (currentVersionStatusChanged) {
-        await this.saveCache({
-          ...cache,
-          currentVersionStatus,
-        });
-      }
+    const cached = (await this.loadCache()) ?? {};
+    const latestDue = this.isCheckDue(cached);
+    const cache = await this.refreshAndSaveInstalledStatus(cached, signal);
+    onInstalledChecked?.();
+    if (!latestDue) {
       return this.noticeFromLatest(cache.latestVersion);
     }
 
     const latestVersion = await this.fetchLatestVersion(signal);
     if (!latestVersion) {
-      if (currentVersionStatusChanged) {
-        await this.saveCache({
-          ...cache,
-          currentVersionStatus,
-        });
-      }
-      return this.noticeFromLatest(cache?.latestVersion);
+      return this.noticeFromLatest(cache.latestVersion);
     }
 
     await this.saveCache({
+      ...cache,
       checkedAt: this.now().toISOString(),
       latestVersion,
-      currentVersionStatus,
     });
 
     return this.noticeFromLatest(latestVersion);
   }
 
   async refreshRequiredUpdateStatus(signal?: AbortSignal): Promise<void> {
-    const cache = await this.loadCache();
-    const currentVersionStatusDue = this.isCurrentVersionStatusDue(
-      cache?.currentVersionStatus,
-    );
-    const currentVersionStatus = await this.refreshCurrentVersionStatusIfDue(
-      cache?.currentVersionStatus,
+    await this.refreshAndSaveInstalledStatus(
+      (await this.loadCache()) ?? {},
       signal,
     );
-    if (
-      currentVersionStatusDue &&
-      !sameCurrentVersionStatus(
-        currentVersionStatus,
-        cache?.currentVersionStatus,
-      )
-    ) {
-      await this.saveCache({
-        ...cache,
-        currentVersionStatus,
-      });
-    }
   }
 
   async getRequiredUpdateNotice(): Promise<RequiredUpdateNotice | undefined> {
@@ -231,22 +195,26 @@ export class NpmRegistryUpdateCheckService implements UpdateCheckService {
     return this.now().getTime() - checkedAtMs >= this.checkIntervalMs;
   }
 
-  private async refreshCurrentVersionStatusIfDue(
-    cached: CurrentVersionStatus | undefined,
+  private async refreshAndSaveInstalledStatus(
+    cache: UpdateCheckCache,
     signal: AbortSignal | undefined,
-  ): Promise<CurrentVersionStatus | undefined> {
+  ): Promise<UpdateCheckCache> {
+    const cached = cache.currentVersionStatus;
     const reusableCached =
       cached?.version === this.currentVersion ? cached : undefined;
     if (!this.isCurrentVersionStatusDue(reusableCached)) {
-      return reusableCached;
+      return cache;
     }
 
     const remote = await this.fetchCurrentVersionStatus(signal);
-    if (!remote) {
-      return reusableCached;
+    const currentVersionStatus = remote ?? reusableCached;
+    if (sameCurrentVersionStatus(currentVersionStatus, cached)) {
+      return cache;
     }
 
-    return remote;
+    const updated = { ...cache, currentVersionStatus };
+    await this.saveCache(updated);
+    return updated;
   }
 
   private async fetchLatestVersion(
