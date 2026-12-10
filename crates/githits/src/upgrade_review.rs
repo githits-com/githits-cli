@@ -1,7 +1,7 @@
 use crate::{Environment, Failure, client, configuration, package_report, terminal};
 use clap::Args;
 use githits_tools::{
-    Format, Target, UpgradePairInput, UpgradeReviewInput, UpgradeReviewOutcome,
+    Format, Target, UpgradePairInput, UpgradeReviewInput, UpgradeReviewOutcome, UpgradeReviewQuery,
     UpgradeReviewSyntax, UpgradeReviewTextOptions,
 };
 use std::process::ExitCode;
@@ -61,12 +61,27 @@ impl UpgradeReviewArgs {
             format,
             options.width,
             async |environment, credential| {
-                let query = self.input(format)?.prepare()?;
+                let query = self.prepare(format)?;
                 let outcome = query.run(&client(environment, credential)?).await?;
                 Ok(render(&outcome, format, options))
             },
         )
         .await
+    }
+
+    fn prepare(&self, format: Format) -> Result<UpgradeReviewQuery, Failure> {
+        let (current_field, target_field) = if !self.packages.is_empty() {
+            (
+                "current version in --package",
+                "target version in --package",
+            )
+        } else if self.spec.is_some() && self.to.is_some() {
+            ("current version in <spec>", "--to")
+        } else {
+            ("current version in <spec>", "target version in <spec>")
+        };
+        self.input(format)?
+            .prepare_with_version_fields(current_field, target_field)
     }
 
     fn input(&self, format: Format) -> Result<UpgradeReviewInput, Failure> {
@@ -241,6 +256,46 @@ mod tests {
         assert_eq!(pairs[0].package_name, "@fixture/a");
         assert_eq!(pairs[0].target_version, "2.0.0");
         assert_eq!(pairs[1].current_version, "1.0.0");
+    }
+
+    #[test]
+    fn cli_invalid_versions_name_the_argument_that_contains_them() {
+        for (args, expected) in [
+            (
+                vec!["fixture", "npm:express@5.0.0", "--to", "v5.2.1"],
+                "Invalid --to 'v5.2.1'",
+            ),
+            (
+                vec!["fixture", "npm:express@5.0.0..v5.2.1"],
+                "Invalid target version in <spec> 'v5.2.1'",
+            ),
+            (
+                vec!["fixture", "--package", "npm:express@v5.0.0..5.2.1"],
+                "Invalid current version in --package 'v5.0.0'",
+            ),
+        ] {
+            let input = Parsed::try_parse_from(args).unwrap().args;
+            let error = input.prepare(Format::Json).err().unwrap();
+            assert!(error.message.starts_with(expected), "{}", error.message);
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_names_an_unsupported_registry_once() {
+        let input = UpgradeReviewInput {
+            registry: Some(" Foobar ".into()),
+            package_name: Some("express".into()),
+            current_version: Some("5.0.0".into()),
+            target_version: Some("5.2.1".into()),
+            ..Default::default()
+        };
+        let error = execute(input).await.unwrap_err();
+        assert!(
+            error
+                .message
+                .starts_with("Unsupported registry \"foobar\". Supported: ")
+        );
+        assert_eq!(error.message.matches("Unsupported registry").count(), 1);
     }
 
     #[test]

@@ -137,14 +137,18 @@ describe("buildPackageUpgradeReviewRequest", () => {
   });
 
   it("rejects unknown registries", () => {
-    expect(() =>
+    const build = (): ReturnType<typeof buildPackageUpgradeReviewRequest> =>
       buildPackageUpgradeReviewRequest({
-        registry: "foobar",
+        registry: " Foobar ",
         packageName: "serde",
         currentVersion: "1.0.0",
         targetVersion: "1.0.1",
-      }),
-    ).toThrow(UnsupportedRegistryError);
+      });
+
+    expect(build).toThrow(UnsupportedRegistryError);
+    expect(build).toThrow(
+      /^Unsupported registry "foobar"\. Supported: [^"]+\.$/,
+    );
   });
 
   it.each([

@@ -710,8 +710,14 @@ describe("package_upgrade_review parity", () => {
     });
 
     expect(isError).toBe(true);
-    expect(cli).toEqual(json);
-    expect(cli).toMatchObject({ code: "INVALID_ARGUMENT", retryable: false });
+    const errorShape = { code: "INVALID_ARGUMENT", retryable: false };
+    const detail =
+      "'v5.0.0': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '5.0.0').";
+    expect(cli).toEqual({ ...errorShape, error: `Invalid --to ${detail}` });
+    expect(json).toEqual({
+      ...errorShape,
+      error: `Invalid target_version ${detail}`,
+    });
   });
 });
 

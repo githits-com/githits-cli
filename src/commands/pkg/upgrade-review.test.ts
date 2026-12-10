@@ -292,6 +292,36 @@ describe("pkgUpgradeReviewAction", () => {
     expect(output.error).toContain("'npm:@scope/pkg@1.2.3' --to '1.3.0'");
   });
 
+  it.each([
+    ["npm:express@5.0.0", { to: "v5.2.1" }, "Invalid --to 'v5.2.1'"],
+    [
+      "npm:express@5.0.0..v5.2.1",
+      {},
+      "Invalid target version in <spec> 'v5.2.1'",
+    ],
+    [
+      undefined,
+      { package: ["npm:express@v5.0.0..5.2.1"] },
+      "Invalid current version in --package 'v5.0.0'",
+    ],
+  ] satisfies Array<
+    [string | undefined, Parameters<typeof pkgUpgradeReviewAction>[1], string]
+  >)(
+    "names the CLI argument containing an invalid version (%s)",
+    async (spec, options, expected) => {
+      const service = createMockPackageIntelligenceService();
+      const output = await expectActionError(
+        spec,
+        { ...options, json: true },
+        service,
+      );
+
+      expect(service.packageUpgradeReview).not.toHaveBeenCalled();
+      expect(output.code).toBe("INVALID_ARGUMENT");
+      expect(output.error).toStartWith(expected);
+    },
+  );
+
   it("rejects malformed positional range intent", async () => {
     const cases = [
       "npm:@scope/pkg@1.2.3..",
@@ -430,7 +460,7 @@ describe("pkgUpgradeReviewAction", () => {
 });
 
 async function expectActionError(
-  spec: string,
+  spec: string | undefined,
   options: Parameters<typeof pkgUpgradeReviewAction>[1],
   service: ReturnType<typeof createMockPackageIntelligenceService>,
 ): Promise<{ error: string; code: string }> {
