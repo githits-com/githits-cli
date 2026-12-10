@@ -398,11 +398,11 @@ substitution. Use synthetic credentials in its verification.
 
 ### Browser login
 
-A user can sign in to the Rust CLI through the same accounts service consent
+The Rust CLI will let a user sign in through the same accounts service consent
 flow and use that session from either CLI. The existing `--force`,
-`--no-browser` and `--port` options keep their documented behavior. The
-accounts service owns consent and terms. The CLI uses the discovered OAuth
-authorization endpoint and preserves the existing request parameters.
+`--no-browser` and `--port` options will keep their documented behavior. The
+accounts service owns consent and terms. The CLI will use the discovered OAuth
+authorization endpoint and preserve the existing request parameters.
 
 The native executable owns the browser launch, command output and local auth
 state. It reuses `crates/githits/src/auth/oauth.rs` for OAuth discovery and
