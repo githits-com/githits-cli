@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, mock } from "bun:test";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getAuthLockDir } from "./app-config-paths.js";
@@ -632,6 +632,54 @@ describe("LockedAuthStorage", () => {
     expect(metadata.saveFromTokens).toHaveBeenCalledWith(baseUrl, updated);
   });
 
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "loads keychain credentials without changing metadata when the sandbox denies the lock",
+    async () => {
+      const { fsWithHome } = await createStoragePaths();
+      const lockParent = getAuthLockDir(fsWithHome);
+      await mkdir(lockParent, { recursive: true });
+      const token = createValidTokenData();
+      const primary = createMockAuthStorage({
+        loadTokens: mock(async () => token),
+      });
+      const metadata = {
+        load: mock(async () => null),
+        saveFromTokens: mock(async () => {}),
+        clear: mock(async () => {}),
+      };
+      const createStorage = (mode: "keychain" | "file"): LockedAuthStorage =>
+        new LockedAuthStorage(
+          new MigratingAuthStorage(
+            primary,
+            createMockAuthStorage(),
+            createMockAuthStorage(),
+            mode,
+            "test-config.toml",
+            () => {},
+            metadata,
+          ),
+          fsWithHome,
+          { getProcessStartedAt: testProcessStartedAt },
+        );
+      const keychain = createStorage("keychain");
+      const file = createStorage("file");
+      await chmod(lockParent, 0o500);
+      try {
+        await expect(keychain.loadTokens(baseUrl)).resolves.toEqual(token);
+        await expect(keychain.saveTokens(baseUrl, token)).rejects.toMatchObject(
+          { code: "EACCES" },
+        );
+        await expect(file.loadTokens(baseUrl)).rejects.toMatchObject({
+          code: "EACCES",
+        });
+      } finally {
+        await chmod(lockParent, 0o700);
+      }
+      expect(metadata.saveFromTokens).not.toHaveBeenCalled();
+      expect(primary.saveTokens).not.toHaveBeenCalled();
+    },
+  );
+
   it("serializes token loads with external writes", async () => {
     const { fsWithHome } = await createStoragePaths();
     let releaseLoad!: () => void;
@@ -648,7 +696,7 @@ describe("LockedAuthStorage", () => {
       saveStarted = () => resolve("save");
     });
     const firstInner = createMockAuthStorage({
-      requiresLoadLock: true,
+      loadLock: "required",
       loadTokens: mock<(_baseUrl: string) => Promise<TokenData | null>>(
         () =>
           new Promise<TokenData | null>((resolve) => {
@@ -701,7 +749,7 @@ describe("LockedAuthStorage", () => {
       saveStarted = () => resolve("save");
     });
     const firstInner = createMockAuthStorage({
-      requiresLoadLock: true,
+      loadLock: "required",
       loadClient: mock<
         (_baseUrl: string) => Promise<ClientRegistration | null>
       >(

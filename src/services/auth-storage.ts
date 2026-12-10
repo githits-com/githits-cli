@@ -44,11 +44,14 @@ export interface StoredClients {
  * Abstraction allows for easy testing with mock implementations.
  */
 export interface AuthStorage {
-  /** Whether loads may reconcile storage and therefore require mutation locking. */
-  readonly requiresLoadLock?: boolean;
+  /** Preferred locking permits a read-only load if filesystem permissions deny the lock. */
+  readonly loadLock?: "required" | "preferred";
 
-  /** Load tokens for a specific base URL, returns null if not found */
-  loadTokens(baseUrl: string): Promise<TokenData | null>;
+  /** Load tokens for a specific base URL. Preferred locking supports read-only loads. */
+  loadTokens(
+    baseUrl: string,
+    options?: { readOnly: true },
+  ): Promise<TokenData | null>;
 
   /** Save tokens for a specific base URL */
   saveTokens(baseUrl: string, data: TokenData): Promise<void>;

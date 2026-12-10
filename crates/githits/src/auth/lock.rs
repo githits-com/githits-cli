@@ -44,6 +44,22 @@ impl AuthLock {
         Self::acquire_with_timeout(state_dir, LOCK_TIMEOUT)
     }
 
+    pub(super) fn acquire_keychain_read(state_dir: &Path) -> io::Result<Option<Self>> {
+        match Self::acquire(state_dir) {
+            // Windows chunked records still need the guard to read consistently.
+            Err(error)
+                if !cfg!(windows)
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                    ) =>
+            {
+                Ok(None)
+            }
+            result => result.map(Some),
+        }
+    }
+
     fn acquire_with_timeout(state_dir: &Path, timeout: Duration) -> io::Result<Self> {
         let path = state_dir.join("auth.lock");
         let pid = i32::try_from(process::id()).map_err(io::Error::other)?;

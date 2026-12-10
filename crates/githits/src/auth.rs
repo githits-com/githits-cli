@@ -204,7 +204,7 @@ fn locked_keychain_read(
     state_dir: &Path,
     read: impl FnOnce() -> keyring_core::Result<Option<StoredToken>>,
 ) -> Result<Option<StoredToken>, Failure> {
-    let _guard = lock::AuthLock::acquire(state_dir).map_err(|error| {
+    let _guard = lock::AuthLock::acquire_keychain_read(state_dir).map_err(|error| {
         Failure::new(
             "UNKNOWN",
             format!("Could not acquire the auth storage lock: {error}"),

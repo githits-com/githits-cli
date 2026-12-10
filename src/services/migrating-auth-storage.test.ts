@@ -17,12 +17,11 @@ describe("MigratingAuthStorage", () => {
     const legacy = createMockAuthStorage();
 
     expect(
-      new MigratingAuthStorage(primary, file, legacy, "keychain")
-        .requiresLoadLock,
-    ).toBe(true);
+      new MigratingAuthStorage(primary, file, legacy, "keychain").loadLock,
+    ).toBe(process.platform === "win32" ? "required" : "preferred");
     expect(
-      new MigratingAuthStorage(primary, file, legacy, "file").requiresLoadLock,
-    ).toBe(true);
+      new MigratingAuthStorage(primary, file, legacy, "file").loadLock,
+    ).toBe("required");
   });
 
   it("keychain mode returns from keychain first", async () => {

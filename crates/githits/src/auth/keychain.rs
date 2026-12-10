@@ -172,6 +172,32 @@ mod tests {
         reader.join().unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn reads_keychain_credentials_when_filesystem_permissions_deny_the_lock() {
+        use super::super::{lock::AuthLock, locked_keychain_read};
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let directory = tempfile::tempdir().unwrap();
+        let permissions = fs::metadata(directory.path()).unwrap().permissions();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        let write_lock = AuthLock::acquire(directory.path()).map(drop);
+        let read = locked_keychain_read(directory.path(), || {
+            Ok(decode_token(
+                r#"{"accessToken":"fake-access","refreshToken":"fixture","createdAt":"2026-01-01","expiresAt":null}"#,
+            ))
+        });
+        fs::set_permissions(directory.path(), permissions).unwrap();
+        let error = match write_lock {
+            // A privileged test runner can acquire the lock despite the mode.
+            Ok(_) => return,
+            Err(error) => error,
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(read.unwrap().unwrap().access_token, "fake-access");
+        assert!(!directory.path().join("auth.lock").exists());
+    }
+
     #[test]
     fn reads_typescript_keychain_record_and_rejects_missing_refresh_or_expiry() {
         assert!(
