@@ -9,6 +9,7 @@ import {
 } from "@githits/mcp/smoke-test";
 import exampleDisplayContract from "../packages/core-internal/src/services/fixtures/example-display-contract.json";
 import { runAuthLifecycleSmoke } from "./cli-smoke-auth.ts";
+import { runLoginSmoke } from "./cli-smoke-login.ts";
 import { readMcpContract, withMcpClient } from "./mcp-call.ts";
 import {
   createIsolatedSmokeEnvironment,
@@ -7648,6 +7649,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       "Auth smoke requires a release binary and a built TypeScript comparison",
     );
     await runAuthLifecycleSmoke(options.target, options.compare);
+    await runLoginSmoke(options.target, options.compare);
     return;
   }
   if (options.compare) {

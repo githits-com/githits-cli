@@ -1518,6 +1518,33 @@ fn save_auth_fixture(dir: &std::path::Path, scope: &str, expires: Option<&str>) 
 }
 
 #[test]
+fn login_rejects_incomplete_registration_without_opening_a_browser() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|url| {
+        vec![
+            oauth_metadata(url),
+            ("200 OK", r#"{"client_secret":"fake-secret"}"#.into()),
+        ]
+    });
+    let result = file_auth_cli(home.path(), &scope)
+        .args(["login", "--no-browser", "--port", "8080"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(
+        result.stdout,
+        b"Recovery steps:\n  githits auth status\n  githits login --force\n"
+    );
+    assert_eq!(
+        result.stderr,
+        b"Could not start sign-in: Client registration response missing required fields\n\n"
+    );
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].starts_with("POST /register "));
+}
+
+#[test]
 fn auth_status_reports_environment_without_reading_config_or_printing_the_token() {
     let home = tempfile::tempdir().unwrap();
     let result = file_auth_cli(home.path(), "invalid-env")

@@ -1,7 +1,10 @@
+mod browser;
+mod callback;
 mod commands;
 mod files;
 mod keychain;
 mod lock;
+mod login;
 mod oauth;
 mod session;
 mod storage;
@@ -9,6 +12,7 @@ mod storage;
 use crate::{Failure, auth_failure, configuration, service_url};
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, ApiError, BearerToken, Url};
+pub(crate) use login::{LoginArgs, PORT_REQUIREMENT};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::env;
@@ -194,7 +198,7 @@ struct StoredToken {
     created_at: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ClientRegistration {
     client_id: String,

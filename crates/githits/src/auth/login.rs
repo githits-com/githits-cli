@@ -1,0 +1,313 @@
+use super::callback::{Callback, TIMEOUT_MESSAGE};
+use super::oauth::{self, bounded_line, protocol_error};
+use super::session::blocking;
+use super::{LocalAuth, StoredToken, auth_scope, format_timestamp, is_development};
+use crate::Failure;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use clap::Args;
+use githits_tools::Url;
+use sha2::{Digest, Sha256};
+use std::process::ExitCode;
+use std::sync::Arc;
+use time::OffsetDateTime;
+
+pub(crate) const PORT_REQUIREMENT: &str = "Port must be an integer between 1 and 65535.";
+
+#[derive(Args)]
+#[command(
+    about = "Sign in to your GitHits account",
+    long_about = "Authenticate with your GitHits account via browser.
+
+Opens your browser to complete authentication securely using OAuth.
+OAuth credentials are stored in the system keychain by default. If your
+machine has no usable keychain, use GITHITS_API_TOKEN or explicitly configure
+auth.storage = \"file\". File storage is plaintext on disk.
+
+Use --no-browser to print the sign-in URL instead of launching a browser.
+The callback still listens on this machine. If the browser is on another
+computer, choose a fixed --port and forward that port over SSH.
+For non-interactive automation, use GITHITS_API_TOKEN instead."
+)]
+pub(crate) struct LoginArgs {
+    /// Print sign-in URL and callback forwarding instructions.
+    #[arg(long)]
+    no_browser: bool,
+    /// Port for the local sign-in callback.
+    #[arg(long, value_name = "port", value_parser = parse_port, allow_hyphen_values = true)]
+    port: Option<u16>,
+    /// Re-authenticate even if already logged in.
+    #[arg(long)]
+    force: bool,
+}
+
+fn parse_port(raw: &str) -> Result<u16, &'static str> {
+    let value = raw.trim();
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(PORT_REQUIREMENT);
+    }
+    value
+        .parse()
+        .ok()
+        .filter(|port| *port > 0)
+        .ok_or(PORT_REQUIREMENT)
+}
+
+impl LoginArgs {
+    pub(crate) async fn run(self) -> ExitCode {
+        let store = match blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await {
+            Ok(store) => store,
+            Err(error) => {
+                eprintln!("{}\n", error.message);
+                return ExitCode::FAILURE;
+            }
+        };
+        match self.sign_in(store, |message| println!("{message}")).await {
+            Ok(message) => {
+                println!("{message}\n\nYou're ready to use GitHits.");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{}\n", error.message);
+                recovery(&error.message);
+                ExitCode::FAILURE
+            }
+        }
+    }
+
+    async fn sign_in(
+        &self,
+        store: Arc<LocalAuth>,
+        write: impl Fn(&str),
+    ) -> Result<&'static str, Failure> {
+        let read_store = store.clone();
+        let existing = blocking(move || read_store.load_tokens())
+            .await
+            .map_err(storage_failure)?;
+        if let Some(tokens) = &existing {
+            if self.force {
+                write("Signing in again...\n");
+            } else if tokens
+                .expiry()
+                .is_some_and(|expiry| expiry < OffsetDateTime::now_utc())
+            {
+                write("Starting sign-in...\n");
+            } else {
+                return Ok("Already logged in.");
+            }
+        }
+        let probe_store = store.clone();
+        blocking(move || probe_store.acquire()?.probe_persistence())
+            .await
+            .map_err(storage_failure)?;
+
+        is_development().map_err(start_failure)?;
+        let http = oauth::transport().map_err(start_failure)?;
+        let endpoints = oauth::discover(&http, &store.scope)
+            .await
+            .map_err(|error| start_failure(error.login_failure()))?;
+        let stored_client = if existing.is_some() {
+            let read_store = store.clone();
+            blocking(move || read_store.acquire()?.client())
+                .await
+                .map_err(storage_failure)?
+        } else {
+            None
+        };
+        let default_uri = |port| format!("http://127.0.0.1:{port}/callback");
+        let (port, redirect) = match (self.port, &stored_client) {
+            (Some(port), _) => (port, default_uri(port)),
+            (None, Some(client)) => {
+                let uri = Url::parse(&client.redirect_uri).map_err(|_| {
+                    start_failure(protocol_error("Invalid stored OAuth redirect URI."))
+                })?;
+                let port = match uri.port() {
+                    Some(port) if port != 0 => port,
+                    _ => random_port()?,
+                };
+                (port, client.redirect_uri.clone())
+            }
+            (None, None) => {
+                let port = random_port()?;
+                (port, default_uri(port))
+            }
+        };
+        let mut attributed = Url::parse(&redirect).expect("validated loopback redirect URI");
+        set_query(
+            &mut attributed,
+            &[
+                ("utm_source", "githits-cli"),
+                ("utm_medium", "cli"),
+                ("utm_campaign", "cli-auth"),
+            ],
+        );
+        let reused = stored_client.filter(|client| client.redirect_uri == redirect);
+        let (client, reused) = match reused {
+            Some(client) => (client, true),
+            None => (
+                endpoints
+                    .register(&http, &redirect, attributed.as_str())
+                    .await
+                    .map_err(start_failure)?,
+                false,
+            ),
+        };
+
+        let verifier = URL_SAFE_NO_PAD.encode(random::<32>()?);
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let state = hex::encode(random::<32>()?);
+        let mut authorization = endpoints.authorization.clone();
+        set_query(
+            &mut authorization,
+            &[
+                ("response_type", "code"),
+                ("client_id", &client.client_id),
+                ("redirect_uri", attributed.as_str()),
+                ("state", &state),
+                ("code_challenge", &challenge),
+                ("code_challenge_method", "S256"),
+            ],
+        );
+        let callback = Callback::start(port, state).await?;
+        if self.no_browser {
+            write("Open this URL in your browser:\n");
+        } else {
+            write("Opening browser for GitHits sign-in...\n");
+            let url = authorization.to_string();
+            if let Err(error) = blocking(move || {
+                super::browser::open(&url).map_err(|error| protocol_error(error.to_string()))
+            })
+            .await
+            {
+                write(&format!(
+                    "Could not open browser automatically: {}\n",
+                    error.message
+                ));
+            }
+            write("If the browser did not open, open this URL:\n");
+        }
+        write(&format!("  {authorization}\n"));
+        if self.no_browser {
+            write(&format!(
+                "The sign-in callback is listening on 127.0.0.1:{port} on this machine.\nIf the browser is on another computer, start an SSH tunnel from that computer:\n  ssh -N -L {port}:127.0.0.1:{port} user@remote-host\nKeep the tunnel open while signing in, and replace user@remote-host with your SSH destination.\n"
+            ));
+        }
+        write("Waiting for sign-in to finish...\n");
+        let result = callback.finish().await?;
+        write("Sign-in callback received. Completing authentication...\n");
+        let code = result?;
+        let exchanged = endpoints
+            .exchange(&http, &client, attributed.as_str(), &code, &verifier)
+            .await;
+        let received = match exchanged {
+            Ok(received) => received,
+            Err(error) => {
+                if error.rejected_client
+                    && reused
+                    && let Some(previous) = existing
+                {
+                    let _ = blocking(move || {
+                        store.acquire()?.clear_rejected_client(&previous, &client)
+                    })
+                    .await;
+                }
+                return Err(protocol_error(format!(
+                    "Failed to complete authentication: {}",
+                    error.message
+                )));
+            }
+        };
+        let now = OffsetDateTime::now_utc();
+        let expiry = now
+            .checked_add(received.lifetime)
+            .and_then(format_timestamp)
+            .ok_or_else(|| {
+                protocol_error(
+                    "Failed to complete authentication: Token response missing required fields",
+                )
+            })?;
+        let tokens = StoredToken {
+            access_token: received.access,
+            refresh_token: received.refresh,
+            expires_at: Some(expiry),
+            created_at: format_timestamp(now),
+        };
+        blocking(move || store.acquire()?.save_session(&client, &tokens))
+            .await
+            .map_err(storage_failure)?;
+        Ok("Logged in successfully.")
+    }
+}
+
+fn set_query(url: &mut Url, updates: &[(&str, &str)]) {
+    let mut pairs: Vec<_> = url
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    for (key, value) in updates {
+        let mut found = false;
+        pairs.retain_mut(|(name, current)| {
+            if name != key {
+                return true;
+            }
+            if found {
+                return false;
+            }
+            found = true;
+            *current = (*value).to_owned();
+            true
+        });
+        if !found {
+            pairs.push(((*key).into(), (*value).into()));
+        }
+    }
+    url.query_pairs_mut().clear().extend_pairs(pairs);
+}
+
+fn random<const N: usize>() -> Result<[u8; N], Failure> {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| protocol_error("Could not generate sign-in randomness."))?;
+    Ok(bytes)
+}
+
+fn random_port() -> Result<u16, Failure> {
+    Ok(8000 + u16::from_ne_bytes(random()?) % 2000)
+}
+
+fn storage_failure(error: Failure) -> Failure {
+    protocol_error(format!(
+        "Cannot persist OAuth credentials: {}",
+        bounded_line(&error.message)
+    ))
+}
+
+fn start_failure(error: Failure) -> Failure {
+    match error.code {
+        "TIMEOUT" => protocol_error(
+            "GitHits timed out while starting sign-in. Check your connection and proxy settings, then try again.",
+        ),
+        "NETWORK" => protocol_error(
+            "Could not reach GitHits to start sign-in. Check your connection and proxy settings, then try again.",
+        ),
+        _ => protocol_error(format!(
+            "Could not start sign-in: {}",
+            bounded_line(&error.message)
+        )),
+    }
+}
+
+fn recovery(message: &str) {
+    println!("Recovery steps:");
+    if message == TIMEOUT_MESSAGE {
+        println!(
+            "  Run the same command again to open a fresh sign-in link.\n  githits login --no-browser  # if the browser did not open or you are on SSH\n  githits logout && githits login  # if sign-in keeps failing after a retry"
+        );
+        return;
+    }
+    println!("  githits auth status\n  githits login --force");
+    if message.contains("Cannot persist OAuth credentials") {
+        println!(
+            "If your system keychain is locked or unavailable, unlock it and retry.\nFor CI/automation, set GITHITS_API_TOKEN.\nAs a last resort, set GITHITS_AUTH_STORAGE=file to use plaintext file storage."
+        );
+    }
+}
