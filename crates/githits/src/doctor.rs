@@ -190,6 +190,8 @@ struct Environment {
     https_proxy: Probe,
     no_proxy: Probe,
     node_tls_reject_unauthorized: Probe,
+    ssl_cert_file: Probe,
+    ssl_cert_dir: Probe,
 }
 
 #[derive(Serialize)]
@@ -325,6 +327,8 @@ impl Report {
                 "NODE_TLS_REJECT_UNAUTHORIZED",
                 &env.node_tls_reject_unauthorized,
             ),
+            ("SSL_CERT_FILE", &env.ssl_cert_file),
+            ("SSL_CERT_DIR", &env.ssl_cert_dir),
         ] {
             lines.push(format!("  {name}: {}", probe.text()));
         }
@@ -507,6 +511,8 @@ impl Environment {
             https_proxy: presence_env("HTTPS_PROXY", Some("https_proxy")),
             no_proxy: presence_env("NO_PROXY", Some("no_proxy")),
             node_tls_reject_unauthorized: presence_env("NODE_TLS_REJECT_UNAUTHORIZED", None),
+            ssl_cert_file: Probe::presence(env::var_os("SSL_CERT_FILE").is_some()),
+            ssl_cert_dir: Probe::presence(env::var_os("SSL_CERT_DIR").is_some()),
         }
     }
 }

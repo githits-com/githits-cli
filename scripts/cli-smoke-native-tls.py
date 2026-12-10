@@ -70,7 +70,8 @@ def seed_oauth(home, mcp_url):
 
 def verify(binary, tls, root, roots):
     seen = set()
-    update_received = threading.Event()
+    api_rejected = threading.Event()
+    update_finished = threading.Event()
 
     class Api(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -83,12 +84,12 @@ def verify(binary, tls, root, roots):
                      for kind in ("authorization", "registration", "token")},
                 )
             elif path.startswith("/githits/"):
-                update_received.set()
                 self.respond(200, {"name": "githits"})
+                update_finished.set()
             else:
-                if path == "/v1/packages/npm/express" and check_update:
-                    # Keep the action alive for the concurrent registry lookup.
-                    update_received.wait(timeout=2)
+                if self.server is action:
+                    # Keep the plaintext action alive until the registry handshake completes.
+                    update_finished.wait(timeout=2)
                 self.respond(401, {"message": "Synthetic authentication rejection"})
 
         def do_POST(self):
@@ -107,6 +108,15 @@ def verify(binary, tls, root, roots):
         def log_message(self, *_):
             pass
 
+    class HttpsApi(ThreadingHTTPServer):
+        def get_request(self):
+            connection, address = super().get_request()
+            try:
+                return tls.wrap_socket(connection, server_side=True), address
+            except ssl.SSLError:
+                api_rejected.set()
+                raise
+
     class RegistryProxy(socketserver.StreamRequestHandler):
         def handle(self):
             # Handle only npm's CONNECT request. TLS terminates inside this fixture.
@@ -120,8 +130,10 @@ def verify(binary, tls, root, roots):
                 self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 with tls.wrap_socket(self.request, server_side=True) as tunnel:
                     Api(tunnel, self.client_address, self.server)
+            except ssl.SSLError:
+                update_finished.set()
             except OSError:
-                # An untrusted client can close the tunnel during the handshake.
+                # The CLI can close a timed-out connection.
                 pass
 
     class ProxyServer(socketserver.ThreadingTCPServer):
@@ -139,25 +151,31 @@ def verify(binary, tls, root, roots):
         ("Accounts API", ["settings", "--json"], "/functions/v1/settings/me"),
         ("OAuth refresh", ["auth", "status"], "/token"),
     ]
-    with ThreadingHTTPServer(("127.0.0.1", 0), Api) as api, ProxyServer(
-        ("127.0.0.1", 0), RegistryProxy,
-    ) as proxy:
-        api.socket = tls.wrap_socket(api.socket, server_side=True)
-        for endpoint in (api, proxy):
+    with (
+        HttpsApi(("127.0.0.1", 0), Api) as api,
+        ThreadingHTTPServer(("127.0.0.1", 0), Api) as action,
+        ProxyServer(("127.0.0.1", 0), RegistryProxy) as proxy,
+    ):
+        for endpoint in (api, action, proxy):
             threading.Thread(target=endpoint.serve_forever, daemon=True).start()
         try:
             for label, host, trust, expected in modes:
                 origin = f"https://{host}:{api.server_port}"
-                for client, args, path in commands:
+                cases = list(commands)
+                if host == "localhost":
+                    cases.append(("npm update", ["pkg", "info", "npm:express", "--json"], None))
+                for client, args, path in cases:
                     seen.clear()
-                    update_received.clear()
-                    check_update = client == "public API" and host == "localhost"
+                    api_rejected.clear()
+                    update_finished.clear()
+                    check_update = client == "npm update"
+                    public_api = f"http://127.0.0.1:{action.server_port}" if check_update else origin
                     with tempfile.TemporaryDirectory(prefix="githits-tls-home-") as home:
                         mcp = f"{origin}/mcp"
                         environment = {
                             "HOME": home, "XDG_CONFIG_HOME": home, "NO_COLOR": "1",
                             "GITHITS_AUTH_STORAGE": "file",
-                            "GITHITS_PUBLIC_API_URL": origin,
+                            "GITHITS_PUBLIC_API_URL": public_api,
                             "GITHITS_ACCOUNTS_URL": origin, "GITHITS_MCP_URL": mcp,
                             "HTTPS_PROXY": f"http://127.0.0.1:{proxy.server_address[1]}",
                             "NO_PROXY": "localhost,127.0.0.1", **trust,
@@ -173,15 +191,19 @@ def verify(binary, tls, root, roots):
                         result = subprocess.run(
                             [binary, *args], env=environment, capture_output=True, timeout=8,
                         )
-                    assert (path in seen) == expected, f"{label}: {client} TLS result"
+                    if check_update:
+                        assert update_finished.is_set(), f"{label}: no npm TLS outcome"
+                        reached = any(request.startswith("/githits/") for request in seen)
+                    else:
+                        reached = path in seen
+                        assert api_rejected.is_set() != expected, f"{label}: {client} TLS rejection"
+                    assert reached == expected, f"{label}: {client} TLS request"
                     if client == "OAuth refresh" and expected:
                         assert result.stdout.startswith(b"Authenticated (token refreshed).")
-                    if check_update:
-                        assert update_received.is_set() == expected, f"{label}: npm update TLS result"
                 print(f"{label}: native HTTPS checks passed")
         finally:
-            api.shutdown()
-            proxy.shutdown()
+            for endpoint in (api, action, proxy):
+                endpoint.shutdown()
 
 
 if __name__ == "__main__":

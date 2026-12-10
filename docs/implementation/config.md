@@ -80,7 +80,8 @@ Set the variables in the environment that starts the native CLI or stdio MCP
 server. Native macOS and Windows builds use their OS stores and ignore these
 two variables. To migrate a custom CA supplied through `NODE_EXTRA_CA_CERTS`
 to the native CLI, install it in the platform store or use the Linux PEM
-configuration above.
+configuration above. Native `githits doctor` reports only the presence
+of the certificate file and directory environment variables.
 
 ## Environment adoption evidence
 

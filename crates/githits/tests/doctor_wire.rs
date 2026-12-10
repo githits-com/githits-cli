@@ -83,6 +83,23 @@ fn doctor_reports_an_invalid_environment_and_keeps_local_probes_available() {
 }
 
 #[test]
+fn doctor_reports_native_ca_overrides_without_exposing_paths() {
+    let home = tempfile::tempdir().unwrap();
+    let mut cli = command(home.path());
+    cli.env("SSL_CERT_FILE", SENTINEL);
+    let text = output(&mut cli);
+    assert!(text.lines().any(|line| line == "  SSL_CERT_FILE: set"));
+    assert!(
+        text.lines()
+            .any(|line| line == "  SSL_CERT_DIR: unset/missing")
+    );
+    cli.env("SSL_CERT_DIR", SENTINEL);
+    let report: Value = serde_json::from_str(&output(cli.arg("--json"))).unwrap();
+    assert_eq!(report["environment"]["sslCertFile"]["value"], "set");
+    assert_eq!(report["environment"]["sslCertDir"]["value"], "set");
+}
+
+#[test]
 fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
     let home = tempfile::tempdir().unwrap();
     let config_dir = home.path().join("githits");
