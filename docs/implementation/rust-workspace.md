@@ -434,8 +434,9 @@ Example generation can consume credits and save a result, even when delivery
 fails. After a timeout, the CLI points to Agent sessions in the selected web
 app and tells users to allow 5-10 minutes for the example to appear before
 running again. MCP tells the agent to avoid automatic resubmission and ask the
-user to check Agent sessions in the same app. Both JSON envelopes mark the
-timeout as non-retryable. The Rust hosts also use this guidance for other
+user to check Agent sessions in the same app. It also says the example can take
+5-10 minutes to appear. Both JSON envelopes mark the timeout as non-retryable.
+The Rust hosts also use this guidance for other
 failures where the example may have been saved. `--explain` exits before sending
 a request while the public API lacks that option. Public results carry source
 URLs rather than native read actions. Live stage updates and language

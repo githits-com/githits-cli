@@ -218,7 +218,7 @@ describe("getExampleTool", () => {
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0]?.text ?? "{}")).toEqual({
       error:
-        "Failed to get example: The request timed out. A result may already have been saved. Do not resubmit automatically. Ask the user to check Agent sessions at https://app.githits.com/ for the example.",
+        "Failed to get example: The request timed out. A result may already have been saved. Do not resubmit automatically. Ask the user to check Agent sessions at https://app.githits.com/; the example can take 5-10 minutes to appear.",
       code: "TIMEOUT",
       retryable: false,
       details: { timeoutMs: 2_500 },
@@ -238,7 +238,7 @@ describe("getExampleTool", () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text.replace(/\s+/g, " ")).toContain(
-      "Do not resubmit automatically. Ask the user to check Agent sessions at https://dev.githits.com/ for the example.",
+      "Do not resubmit automatically. Ask the user to check Agent sessions at https://dev.githits.com/; the example can take 5-10 minutes to appear.",
     );
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });

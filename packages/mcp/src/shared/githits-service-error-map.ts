@@ -61,7 +61,7 @@ export function mapGitHitsServiceError(
     const action =
       exampleSurface === "cli"
         ? `Open Agent sessions at ${appUrl} and allow 5-10 minutes for the example to appear before running again.`
-        : `Do not resubmit automatically. Ask the user to check Agent sessions at ${appUrl} for the example.`;
+        : `Do not resubmit automatically. Ask the user to check Agent sessions at ${appUrl}; the example can take 5-10 minutes to appear.`;
     return {
       code: "TIMEOUT",
       message: `Failed to get example: The request timed out. A result may already have been saved. ${action}`,

@@ -112,7 +112,7 @@ describe("get_example parity", () => {
 
     expect(mcp).toEqual({
       error:
-        "Failed to get example: The request timed out. A result may already have been saved. Do not resubmit automatically. Ask the user to check Agent sessions at https://app.githits.com/ for the example.",
+        "Failed to get example: The request timed out. A result may already have been saved. Do not resubmit automatically. Ask the user to check Agent sessions at https://app.githits.com/; the example can take 5-10 minutes to appear.",
       code: "TIMEOUT",
       retryable: false,
       details: { timeoutMs: 1_234 },

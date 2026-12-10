@@ -84,7 +84,7 @@ async fn generate(input: ExampleInput, surface: Surface) -> Result<ExampleOutcom
             "Open Agent sessions at {app_url} and allow 5-10 minutes for the example to appear before running again."
         ),
         Surface::Mcp => format!(
-            "Do not resubmit automatically. Ask the user to check Agent sessions at {app_url} for the example."
+            "Do not resubmit automatically. Ask the user to check Agent sessions at {app_url}; the example can take 5-10 minutes to appear."
         ),
     };
     input
