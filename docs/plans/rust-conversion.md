@@ -669,8 +669,11 @@ would establish the absence of the link but leave runtime behavior unproven.
    Node 22.15 and excludes Windows.
    [Node process API](https://nodejs.org/download/release/latest-jod/docs/api/process.html#processexecvefile-args-env).
 
-The proposed manually dispatched rehearsal runs the release profile at the
-requested revision and builds x64 and arm64 for macOS, Linux and Windows.
+The proposed rehearsal builds the release profile for macOS, Linux and Windows
+on x64 and arm64. Run it on pull requests that change the staging or rehearsal
+files and record the exact pull request head used for the artifacts. Add manual
+rehearsal at a requested revision once the workflow is on the default branch.
+[GitHub workflow trigger requirements](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 The repository already uses Linux x64, Windows x64 and macOS arm64 runners.
 The full matrix adds native Linux arm64, Windows arm64 and Intel macOS runs.
 Use standard hosted labels, pending coordinator approval of the three extra
