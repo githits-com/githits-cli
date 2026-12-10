@@ -11,10 +11,14 @@ import {
   type ClientRegistration,
   type TokenData,
 } from "./auth-storage.js";
+import { ChunkingKeyringService } from "./chunking-keyring-service.js";
 import { FileSystemServiceImpl } from "./filesystem-service.js";
+import { KeychainAuthStorage } from "./keychain-auth-storage.js";
 import { LockedAuthStorage } from "./locked-auth-storage.js";
+import { MigratingAuthStorage } from "./migrating-auth-storage.js";
 import {
   createMockAuthStorage,
+  createMockKeyringService,
   createValidTokenData,
   withTestEnvVar,
 } from "./test-helpers.js";
@@ -543,6 +547,89 @@ describe("LockedAuthStorage", () => {
     await storage.saveTokens(baseUrl, token);
 
     expect(await storage.loadTokens(baseUrl)).toEqual(token);
+  });
+
+  it("waits for a replacement before reading Windows keychain chunks", async () => {
+    const { fsWithHome } = await createStoragePaths();
+    const values = new Map<string, string>();
+    const account = `v1:tokens:${baseUrl}`;
+    const old = createValidTokenData({
+      accessToken: "fake-old-token".repeat(12),
+    });
+    const updated = createValidTokenData({
+      accessToken: "fake-new-token".repeat(12),
+    });
+    let oldSentinel: string | null = null;
+    const raw = createMockKeyringService({
+      getPassword: mock((_service, key) =>
+        key === account && oldSentinel !== null
+          ? oldSentinel
+          : (values.get(key) ?? null),
+      ),
+      setPassword: mock((_service, key, password) => {
+        values.set(key, password);
+      }),
+      deletePassword: mock((_service, key) => values.delete(key)),
+    });
+    const keychain = new KeychainAuthStorage(
+      new ChunkingKeyringService(raw, 64),
+    );
+    await keychain.saveTokens(baseUrl, old);
+    const previousSentinel = values.get(account);
+    expect(previousSentinel).toMatch(/^CHUNKED:/);
+
+    const contention = createDeferred();
+    const publication = createDeferred();
+    const release = createDeferred();
+    const metadata = {
+      load: mock(() => Promise.resolve(null)),
+      saveFromTokens: mock(() => Promise.resolve()),
+      clear: mock(() => Promise.resolve()),
+    };
+    const storage = new MigratingAuthStorage(
+      keychain,
+      createMockAuthStorage(),
+      createMockAuthStorage(),
+      "keychain",
+      "test-config.toml",
+      () => {},
+      metadata,
+    );
+    const writer = new LockedAuthStorage(storage, fsWithHome, {
+      getProcessStartedAt: testProcessStartedAt,
+    });
+    const reader = new LockedAuthStorage(storage, fsWithHome, {
+      getProcessStartedAt: testProcessStartedAt,
+      isOwnerAlive: async () => {
+        contention.resolve();
+        return true;
+      },
+    });
+    const refresh = writer.withAuthStorageLock(async () => {
+      await keychain.saveTokens(baseUrl, updated);
+      // Emulate a reader that captured the old index before the replacement.
+      // Its chunks are gone until it can read the newly committed main entry.
+      oldSentinel = previousSentinel ?? null;
+      publication.resolve();
+      await release.promise;
+      oldSentinel = null;
+    });
+    await publication.promise;
+    const pending = reader.loadTokens(baseUrl);
+    try {
+      expect(
+        await Promise.race([
+          contention.promise.then(() => "blocked"),
+          pending.then(() => "read"),
+        ]),
+      ).toBe("blocked");
+      expect(metadata.saveFromTokens).not.toHaveBeenCalled();
+    } finally {
+      release.resolve();
+      await refresh;
+    }
+    await expect(pending).resolves.toEqual(updated);
+    expect(metadata.saveFromTokens).toHaveBeenCalledWith(baseUrl, updated);
   });
 
   it("serializes token loads with external writes", async () => {

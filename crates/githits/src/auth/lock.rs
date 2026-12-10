@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const RETRY_DELAY: Duration = Duration::from_millis(25);
+const PROCESS_POLL_DELAY: Duration = Duration::from_millis(1);
 const OWNER_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const ABANDONED_AFTER: Duration = Duration::from_secs(5);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(250);
@@ -346,7 +347,7 @@ fn process_output(mut command: Command) -> Option<(process::ExitStatus, String)>
                 let output = child.wait_with_output().ok()?;
                 return Some((status, String::from_utf8(output.stdout).ok()?));
             }
-            Ok(None) if started.elapsed() < ABANDONED_AFTER => thread::sleep(RETRY_DELAY),
+            Ok(None) if started.elapsed() < ABANDONED_AFTER => thread::sleep(PROCESS_POLL_DELAY),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();

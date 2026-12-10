@@ -26,7 +26,8 @@ interface Candidate<T> {
  */
 export class MigratingAuthStorage implements AuthStorage {
   private warnedAmbiguousPlaintext = false;
-  readonly requiresLoadLock: boolean;
+  // Keychain reads share the lock with chunk replacement and metadata writes.
+  readonly requiresLoadLock = true;
 
   constructor(
     private readonly primary: AuthStorage,
@@ -37,9 +38,7 @@ export class MigratingAuthStorage implements AuthStorage {
     private readonly onWarning: (message: string) => void = () => {},
     private readonly metadata?: AuthSessionMetadataStore,
     private readonly additionalLegacyStores: AuthStorage[] = [],
-  ) {
-    this.requiresLoadLock = mode === "file";
-  }
+  ) {}
 
   async loadTokens(baseUrl: string): Promise<TokenData | null> {
     if (this.mode === "file") {
