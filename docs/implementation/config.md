@@ -22,6 +22,8 @@ GitHits separates its MCP server (which handles OAuth discovery and the MCP prot
 
 > **The URL overrides are independent.** An override changes only its named service and takes precedence over that service's selected preset. `GITHITS_ENV=dev` selects the development default for each service without an override. A custom MCP URL does not infer custom API, accounts, or OSS URLs.
 
+For example timeout guidance, the CLI and local MCP use the web app from the selected preset even with a REST API override. A hosted MCP service configured with only a REST endpoint uses the dev app for `https://api-dev.githits.com` and the production app otherwise.
+
 Environment overrides must use HTTPS. Plain HTTP is accepted only for exact loopback hosts (`localhost`, `127.0.0.1`, and `[::1]`) so local backend development continues to work without permitting bearer tokens or OAuth credentials over remote cleartext connections. Present blank URL overrides are invalid; they do not select a preset default. The same HTTPS/loopback rule applies to OAuth registration/token endpoints returned by discovery.
 
 `PKGSEER_URL` is ignored. Move any existing package/source URL value from that variable to `GITHITS_CODE_NAV_URL`.
