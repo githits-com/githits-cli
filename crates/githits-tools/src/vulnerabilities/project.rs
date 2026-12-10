@@ -27,6 +27,9 @@ impl VulnerabilityOutcome {
         if let Some(affected) = counts.current_version_affected {
             summary["affected"] = json!(affected);
         }
+        if !counts.coverage_gaps.is_empty() {
+            summary["coverageGaps"] = json!(counts.coverage_gaps);
+        }
         if !self.bundled.is_empty() {
             summary["regularAffectedVulnerabilityCount"] =
                 json!(counts.regular_affected_vulnerability_count);

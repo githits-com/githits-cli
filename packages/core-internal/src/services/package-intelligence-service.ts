@@ -79,6 +79,13 @@ import {
   parseVersionRefRecovery,
   type VersionRefRecovery,
 } from "./version-ref-recovery.js";
+import {
+  VULNERABILITY_COVERAGE_GAPS_FIELDS,
+  type VulnerabilityCoverageGap,
+  vulnerabilityCoverageGapSchema,
+} from "./vulnerability-coverage-gap.js";
+
+export type { VulnerabilityCoverageGap } from "./vulnerability-coverage-gap.js";
 
 export interface PackageSummaryTarget {
   registry: PkgseerRegistry;
@@ -200,15 +207,6 @@ export interface VulnerabilityOverview {
   summary?: string;
   severityScore?: number;
   publishedAt?: string;
-}
-
-/** An incomplete advisory check and the available evidence or recovery step. */
-export interface VulnerabilityCoverageGap {
-  check: string;
-  reason: string;
-  message: string;
-  nextStep: string;
-  retryAt?: string;
 }
 
 export interface PackageSecurityOverview {
@@ -340,6 +338,7 @@ export interface BundledAdvisoryGroup {
 export interface VulnerabilitySecurityDetails {
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
+  coverageGaps?: VulnerabilityCoverageGap[];
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
   affectedVulnerabilityCount: number;
@@ -1329,17 +1328,7 @@ const packageInfoSecuritySchema = z.object({
   assessmentStatus: z.string(),
   assessmentComplete: z.boolean(),
   assessmentReasons: z.array(z.string()),
-  coverageGaps: z
-    .array(
-      z.object({
-        check: z.string(),
-        reason: z.string(),
-        message: z.string(),
-        nextStep: z.string(),
-        retryAt: z.string().nullable().optional(),
-      }),
-    )
-    .optional(),
+  coverageGaps: z.array(vulnerabilityCoverageGapSchema).optional(),
   affectedVulnerabilityCount: z.number().int().nonnegative(),
   unknownVulnerabilityCount: z.number().int().nonnegative(),
 });
@@ -1472,7 +1461,7 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      coverageGaps { check reason message nextStep retryAt }
+      ${VULNERABILITY_COVERAGE_GAPS_FIELDS}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1571,7 +1560,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentStatus
         assessmentComplete
         assessmentReasons
-        coverageGaps { check reason message nextStep retryAt }
+        ${VULNERABILITY_COVERAGE_GAPS_FIELDS}
         affectedVulnerabilityCount
         unknownVulnerabilityCount
       }
@@ -3753,12 +3742,7 @@ export class PackageIntelligenceServiceImpl
                     assessmentStatus: assessment.assessmentStatus,
                     assessmentComplete: assessment.assessmentComplete,
                     assessmentReasons: assessment.assessmentReasons,
-                    coverageGaps: assessment.coverageGaps?.map(
-                      ({ retryAt, ...gap }) => ({
-                        ...gap,
-                        ...(retryAt ? { retryAt } : {}),
-                      }),
-                    ),
+                    coverageGaps: assessment.coverageGaps,
                     unknownVulnerabilityCount:
                       assessment.unknownVulnerabilityCount,
                   }

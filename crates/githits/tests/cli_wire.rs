@@ -830,6 +830,18 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
         let target = format!("pypi:{name}@{version}");
         let artifact = format!("{name}-{version}-fixture.whl");
         let commit = "0123456789abcdef0123456789abcdef01234567";
+        let next_step = "Check the publisher's affected releases.";
+        let coverage_gaps: Vec<_> = ["CVE-2025-9230", "CVE-2026-2673"]
+            .into_iter()
+            .filter(|_| name == "cryptography")
+            .map(|id| {
+                json!({
+                    "check":"shipped_components","reason":"diverged_git_fix_boundary",
+                    "message":format!("{id} has a diverged upstream fix boundary."),
+                    "next_step":next_step,"retry_at":null,
+                })
+            })
+            .collect();
         let first = json!({
             "package":{"registry":"pypi","name":name,"version":version},
             "filters":{"advisory_scope":"affected","include_withdrawn":false,"include_bundled_only_findings":false},
@@ -838,7 +850,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     "affected_vulnerability_count":1,"regular_affected_vulnerability_count":0,
                     "bundled_group_count":1,"bundled_advisory_count":1,"non_affecting_vulnerability_count":0,
                     "all_vulnerability_count":1,"unknown_vulnerability_count":0,"current_version_affected":true,
-                    "assessment_status":"affected","assessment_reasons":[],
+                    "assessment_status":"affected","assessment_reasons":[],"coverage_gaps":coverage_gaps,
                 },
                 "advisories":{"entries":[],"page_info":{"total_count":0,"has_next_page":false}},
                 "bundled":{"groups":[{
@@ -922,6 +934,21 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 let mcp: Value = serde_json::from_str(&outputs[1]).unwrap();
                 assert_eq!(cli, mcp);
                 assert_eq!(cli["summary"]["regularAffectedVulnerabilityCount"], 0);
+                if name == "cryptography" {
+                    let gaps = cli["summary"]["coverageGaps"].as_array().unwrap();
+                    assert_eq!(gaps.len(), 2);
+                    for (projected, wire) in gaps.iter().zip(&coverage_gaps) {
+                        assert_eq!(
+                            *projected,
+                            json!({
+                                "check":"shipped_components","reason":"diverged_git_fix_boundary",
+                                "message":wire["message"],"nextStep":next_step,
+                            })
+                        );
+                    }
+                } else {
+                    assert!(cli["summary"].get("coverageGaps").is_none());
+                }
                 assert!(cli.get("advisories").is_none());
                 let group = &cli["bundledAdvisoryGroups"][0];
                 assert_eq!(group["matchBasis"], basis.to_ascii_uppercase());
@@ -936,6 +963,16 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     let flat = output.split_whitespace().collect::<Vec<_>>().join(" ");
                     assert!(flat.contains("0 regular package advisories affect this version"));
                     assert!(flat.contains(&format!("{component} {component_version}")));
+                    assert_eq!(
+                        flat.contains("Advisory coverage gaps"),
+                        name == "cryptography"
+                    );
+                    for gap in &coverage_gaps {
+                        assert!(flat.contains(gap["message"].as_str().unwrap()));
+                    }
+                    if name == "cryptography" {
+                        assert_eq!(flat.matches(next_step).count(), 1);
+                    }
                     assert!(
                         flat.contains(&format!("1 matching file | {proof} | artifact {artifact}"))
                     );

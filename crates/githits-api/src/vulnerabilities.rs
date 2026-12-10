@@ -103,6 +103,20 @@ pub struct VulnerabilitySummary {
     pub current_version_affected: Option<bool>,
     pub assessment_status: String,
     pub assessment_reasons: Vec<String>,
+    #[serde(default)]
+    pub coverage_gaps: Vec<VulnerabilityCoverageGap>,
+}
+
+/// An unresolved advisory check and the available recovery step.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityCoverageGap {
+    pub check: String,
+    pub reason: String,
+    pub message: String,
+    pub next_step: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -34,6 +34,7 @@ import type {
   RegistryRepository,
   TransitiveDependencyVulnerability,
   TransitiveVulnerabilityAuditCounts,
+  VulnerabilityCoverageGap,
   VulnerabilityDetail,
   VulnerabilityEvidence,
   VulnerabilityReport,
@@ -148,6 +149,7 @@ export interface LeanTransitiveVulnerabilityOccurrence {
 export interface LeanVulnerabilitySummary {
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
+  coverageGaps?: VulnerabilityCoverageGap[];
   /** Affected advisories for the inspected version. Kept for compatibility. */
   total: number;
   unknownVulnerabilityCount?: number;
@@ -358,6 +360,8 @@ function buildSummary(
     summary.assessmentStatus = security.assessmentStatus;
     summary.assessmentComplete = security.assessmentComplete;
     summary.assessmentReasons = security.assessmentReasons;
+    if (security.coverageGaps?.length)
+      summary.coverageGaps = security.coverageGaps;
   }
 
   if (typeof security?.currentVersionAffected === "boolean") {
@@ -988,6 +992,7 @@ export function formatPackageVulnerabilitiesTerminal(
       payload.summary.assessmentStatus !== "UNSUPPORTED" ||
       reason !== "UNSUPPORTED_NATIVE_CORPUS",
   );
+  const gaps = payload.summary.coverageGaps ?? [];
   const assessmentNotice = [
     ...(report.paginationComplete === false
       ? [
@@ -995,11 +1000,25 @@ export function formatPackageVulnerabilitiesTerminal(
         ]
       : []),
     ...(payload.summary.assessmentComplete === false &&
-    (reasons.length > 0 || payload.summary.assessmentStatus !== "UNSUPPORTED")
+    (reasons.length > 0 ||
+      (gaps.length === 0 && payload.summary.assessmentStatus !== "UNSUPPORTED"))
       ? [
           reasons.length
             ? `${reasons.map(formatVulnerabilityAssessmentReason).join("; ")}.`
             : "Some advisory results could not be determined.",
+        ]
+      : []),
+    ...(gaps.length
+      ? [
+          "Advisory coverage gaps",
+          ...gaps.map(({ message }) => sanitizeProse(message)),
+          ...new Set(
+            gaps.map(({ nextStep, retryAt }) =>
+              sanitizeProse(
+                retryAt ? `${nextStep} Scheduled retry: ${retryAt}.` : nextStep,
+              ),
+            ),
+          ),
         ]
       : []),
   ]

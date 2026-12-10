@@ -145,6 +145,28 @@ impl VulnerabilityOutcome {
                 options.width,
             ));
         }
+        if !self.summary.coverage_gaps.is_empty() {
+            let mut lines = vec!["Advisory coverage gaps".into()];
+            let mut recovery = Vec::new();
+            for gap in &self.summary.coverage_gaps {
+                lines.push(prose(&gap.message));
+                let next_step = gap.retry_at.as_ref().map_or_else(
+                    || prose(&gap.next_step),
+                    |retry_at| prose(&format!("{} Scheduled retry: {retry_at}.", gap.next_step)),
+                );
+                if !recovery.contains(&next_step) {
+                    recovery.push(next_step);
+                }
+            }
+            lines.extend(recovery);
+            blocks.push(
+                lines
+                    .iter()
+                    .map(|line| wrap_indented(line, options.width))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
         format!("{}\n", blocks.join("\n\n"))
     }
 

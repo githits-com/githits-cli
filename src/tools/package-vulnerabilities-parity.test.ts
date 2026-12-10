@@ -1428,6 +1428,15 @@ describe("unified findings parity and exit status", () => {
         name: fixture.name,
         version: fixture.version,
       };
+      const coverageGaps =
+        fixture.name === "cryptography"
+          ? ["CVE-2025-9230", "CVE-2026-2673"].map((id) => ({
+              check: "shipped_components",
+              reason: "diverged_git_fix_boundary",
+              message: `${id} has a diverged upstream fix boundary.`,
+              nextStep: "Check the publisher's affected releases.",
+            }))
+          : [];
       const replacement = hasReplacement
         ? {
             version: "1.53.0",
@@ -1527,6 +1536,7 @@ describe("unified findings parity and exit status", () => {
         expect(variables).toMatchObject(packageIdentity);
         const drilldown = query.includes("bundledAdvisories: advisories");
         expect(query.includes("includeBundledOnly: false")).toBe(!drilldown);
+        expect(query.includes("coverageGaps {")).toBe(!drilldown);
         if (drilldown) {
           expect(query).toContain("artifactDigest matchBasis uncertaintyFlags");
           expect(query).toContain(
@@ -1576,6 +1586,7 @@ describe("unified findings parity and exit status", () => {
               security: {
                 assessmentStatus: "AFFECTED",
                 assessmentReasons: [],
+                // Bundled scope gaps can accompany a complete package assessment.
                 assessmentComplete: true,
                 unknownVulnerabilityCount: 0,
                 affectedVulnerabilityCount: 1,
@@ -1588,6 +1599,10 @@ describe("unified findings parity and exit status", () => {
                       bundledAdvisories: { entries, pageInfo },
                     }
                   : {
+                      coverageGaps: coverageGaps.map((gap) => ({
+                        ...gap,
+                        retryAt: null,
+                      })),
                       bundledAdvisoryGroups: [
                         {
                           ...group,
@@ -1655,6 +1670,14 @@ describe("unified findings parity and exit status", () => {
             expect(text.includes(`File: ${member.path}`)).toBe(verbose);
           }
           expect(text).not.toContain("package/.libs/other.so");
+          expect(text.includes("Advisory coverage gaps")).toBe(
+            coverageGaps.length > 0,
+          );
+          for (const gap of coverageGaps) expect(text).toContain(gap.message);
+          if (coverageGaps.length)
+            expect(
+              text.match(/Check the publisher's affected releases\./g),
+            ).toHaveLength(1);
           expect(text).not.toMatch(
             /Candidate fix version|fixed in|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
           );
@@ -1668,6 +1691,11 @@ describe("unified findings parity and exit status", () => {
       expect(cli).toMatchObject({
         summary: { total: 1, regularAffectedVulnerabilityCount: 0 },
       });
+      if (coverageGaps.length) {
+        expect(cli).toHaveProperty("summary.coverageGaps", coverageGaps);
+      } else {
+        expect(cli).not.toHaveProperty("summary.coverageGaps");
+      }
       expect(cli).toHaveProperty("bundledAdvisoryGroups", [
         {
           ...group,

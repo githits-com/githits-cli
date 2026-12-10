@@ -171,6 +171,8 @@ counts, group membership and row classification. The client preserves the resolv
 opaque cursor across pages. It reports regular severity separately from
 unrated bundled groups and omits unavailable artifact and assessment evidence.
 The native `pkg vulns` command and `pkg_vulns` MCP tool share this report.
+When the REST summary supplies `coverage_gaps`, both show the unresolved checks
+and recovery steps in text and preserve them under `summary.coverageGaps` in JSON.
 Both offer a typed retry when the API supplies published version alternatives.
 The native report currently covers direct evidence and bundled groups. Full
 advisory source details and transitive assessments are unavailable through the

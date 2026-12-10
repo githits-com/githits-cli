@@ -51,6 +51,7 @@ function page(
         package: { registry: "NPM", name: "example", version: "1" },
         security: {
           bundledAdvisoryGroups: [],
+          coverageGaps: [],
           assessmentStatus: "AFFECTED",
           assessmentReasons: [],
           assessmentComplete: true,
