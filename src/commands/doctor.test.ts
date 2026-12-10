@@ -309,10 +309,16 @@ describe("doctor", () => {
     expect(JSON.stringify(report)).not.toContain("fixture-metadata-secret");
   });
 
-  it.each([false, true])(
-    "keeps secrets out of rendered Doctor output (JSON=%j)",
-    async (json) => {
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])(
+    "keeps secrets out of rendered Doctor output (JSON=%j, storage override=%j)",
+    async (json, storageOverride) => {
       const files: Record<string, string> = {
+        "config.toml": 'auth = ["fixture-in-malformed-toml',
         "auth.json": '{"token":p4SS}',
         "client.json": JSON.stringify({
           version: 1,
@@ -336,7 +342,9 @@ describe("doctor", () => {
       const deps = createDeps({
         env: {
           GITHITS_API_URL: "https://user:fixture-in-url@api.example.test",
-          GITHITS_AUTH_STORAGE: "fixture-in-storage-mode",
+          GITHITS_AUTH_STORAGE: storageOverride
+            ? "fixture-in-storage-mode"
+            : undefined,
         },
         fs: createMockFileSystemService({
           exists: async (path) => getFile(path) !== undefined,
@@ -349,6 +357,7 @@ describe("doctor", () => {
         const report = String(output.mock.calls[0]?.[0]);
         expect(report).toContain("https://api.example.test/");
         expect(report).toContain("Invalid JSON");
+        if (!storageOverride) expect(report).toContain("Invalid TOML");
         expect(report).toContain("Unexpected timestamp data");
         expect(report).toContain("2026-05-27T10:05:00.000Z");
         expect(report).not.toContain("fixture-in-");
