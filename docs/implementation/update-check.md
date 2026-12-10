@@ -138,6 +138,13 @@ notice if the refresh fails. A missing or malformed cache is treated as stale.
 Concurrent writes use atomic write-then-rename with last-writer-wins semantics,
 and redundant fetches from racing processes are acceptable.
 
+Each invocation uses one background update task. It saves the installed-version
+status before checking the `latest` dist-tag when advisory output applies. Both
+records share the same cache, and the installed-version status remains available
+if the advisory lookup is canceled. After the command finishes, the CLI allows
+50 ms for pending work, with a separate 50 ms window for advisory invocations
+to finish the installed-version check. It cancels unfinished work.
+
 ## Eligibility
 
 The CLI decides eligibility from raw argv and process state before Commander
@@ -171,7 +178,7 @@ Key modules:
 | File | Purpose |
 |---|---|
 | `src/services/update-check-service.ts` | Registry fetch, cache handling, eligibility helpers, notice formatting |
-| `src/cli/update-check.ts` | Cancellable background tasks, post-command advisory notice, cached required-update enforcement |
+| `src/cli/update-check.ts` | Cancellable background task, post-command advisory notice, cached required-update enforcement |
 | `src/cli.ts` | Starts and flushes the update-check task around Commander parsing |
 | `src/services/update-check-service.test.ts` | Service and eligibility coverage |
 | `src/cli/update-check.test.ts` | CLI orchestration coverage |
@@ -191,13 +198,8 @@ parsing arguments or starting an MCP server. An invocation blocked by cached
 metadata exits before refreshing npm. Its error includes the package-manager
 command for installing a supported version.
 
-For eligible invocations, a single background task refreshes the installed
-version status and then, when advisory output applies, the `latest` dist-tag.
-Combining those operations lets the task keep both cache records without
-competing writes within an invocation. It uses `reqwest` with a one-second
-deadline through response consumption. After the command finishes, the binary
-allows 50 ms for pending work, with a separate 50 ms window for advisory
-invocations to finish the installed-version check. It cancels unfinished work.
+The native checker uses `reqwest` with a one-second deadline through response
+consumption.
 
 ## Backend Compatibility Signals
 

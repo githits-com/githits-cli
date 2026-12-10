@@ -6,8 +6,7 @@ import { runCliMain } from "./cli/errors.js";
 import {
   enforceCachedRequiredUpdateForInvocation,
   runWithUpdateCheckFlush,
-  startRequiredUpdateRefreshTaskForInvocation,
-  startUpdateCheckTaskForInvocation,
+  startUpdateChecksForInvocation,
 } from "./cli/update-check.js";
 import {
   registerAuthStatusCommand,
@@ -140,7 +139,7 @@ async function main(): Promise<void> {
   registerGrepCommand(program);
   registerVulnsCommand(program);
   const registrationArgv = stripRootRegistrationOptions(argv);
-  const updateCheckTask = startUpdateCheckTaskForInvocation({
+  const updateCheckTask = startUpdateChecksForInvocation({
     args: argv,
     env: process.env,
     stderrIsTTY: process.stderr.isTTY === true,
@@ -148,13 +147,6 @@ async function main(): Promise<void> {
     stdoutIsTTY: process.stdout.isTTY === true,
     createService: createUpdateCheckService,
   });
-  const requiredUpdateRefreshTask = startRequiredUpdateRefreshTaskForInvocation(
-    {
-      args: argv,
-      env: process.env,
-      createService: createUpdateCheckService,
-    },
-  );
 
   await runWithUpdateCheckFlush(
     async () => {
@@ -189,7 +181,7 @@ async function main(): Promise<void> {
       await withTelemetrySpan("cli.parse", () => program.parseAsync());
     },
     updateCheckTask,
-    { stderr: process.stderr, requiredUpdateRefreshTask },
+    { stderr: process.stderr },
   );
 }
 

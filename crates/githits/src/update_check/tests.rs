@@ -106,28 +106,36 @@ fn typescript_cache_fields_keep_independent_freshness_and_notice_formats() {
 
 #[tokio::test]
 async fn registry_refresh_updates_the_shared_cache_and_keeps_stale_latest_on_failure() {
-    verify_registry_refresh(true).await;
+    verify_registry_refresh(Some(("503 Unavailable", "{}")), "0.3.0").await;
+}
+
+#[tokio::test]
+async fn advisory_refresh_keeps_both_records_with_one_installed_version_lookup() {
+    verify_registry_refresh(Some(("200 OK", r#"{"latest":"0.4.0"}"#)), "0.4.0").await;
 }
 
 #[tokio::test]
 async fn required_only_refresh_skips_latest_lookup_and_advisory_output() {
-    verify_registry_refresh(false).await;
+    verify_registry_refresh(None, "0.3.0").await;
 }
 
-async fn verify_registry_refresh(advisory: bool) {
+async fn verify_registry_refresh(
+    latest_response: Option<(&'static str, &'static str)>,
+    latest: &str,
+) {
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
 
     let fixture = TcpListener::bind("127.0.0.1:0").unwrap();
     let registry = Url::parse(&format!("http://{}", fixture.local_addr().unwrap())).unwrap();
     let server_listener = fixture.try_clone().unwrap();
+    let advisory = latest_response.is_some();
     let server = std::thread::spawn(move || {
-        for (path, status, payload) in [
-            ("/githits/0.2.0", "200 OK", r#"{"name":"githits"}"#),
-            ("/-/package/githits/dist-tags", "503 Unavailable", "{}"),
-        ]
-        .into_iter()
-        .take(if advisory { 2 } else { 1 })
+        for (path, status, payload) in
+            std::iter::once(("/githits/0.2.0", "200 OK", r#"{"name":"githits"}"#)).chain(
+                latest_response
+                    .map(|(status, payload)| ("/-/package/githits/dist-tags", status, payload)),
+            )
         {
             let (mut socket, _) = server_listener.accept().unwrap();
             socket
@@ -165,12 +173,16 @@ async fn verify_registry_refresh(advisory: bool) {
     })
     .await;
     assert_eq!(
-        notice.as_deref(),
-        advisory
-            .then_some("Update available: githits 0.2.0 -> 0.3.0\nRun: npm i -g githits@latest")
+        notice,
+        advisory.then(|| format!(
+            "Update available: githits 0.2.0 -> {latest}\nRun: npm i -g githits@latest"
+        ))
     );
     let written = Cache::load(&path);
-    assert_eq!(written.latest_version.as_deref(), Some("0.3.0"));
+    assert_eq!(written.latest_version.as_deref(), Some(latest));
+    let installed = written.current_version_status.as_ref().unwrap();
+    assert_eq!(installed.version, "0.2.0");
+    assert_ne!(installed.checked_at, "2026-01-01T10:00:00.000Z");
     assert!(written.required_notice("0.2.0", NPM_UPDATE, true).is_none());
     server.join().unwrap();
     fixture.set_nonblocking(true).unwrap();

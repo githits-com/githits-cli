@@ -10,13 +10,9 @@ import {
   shouldRunUpdateCheck,
 } from "../services/update-check-service.js";
 
-export interface UpdateCheckTask {
+interface UpdateCheckTask {
   promise: Promise<UpdateCheckNotice | undefined>;
-  abort: () => void;
-}
-
-export interface RequiredUpdateRefreshTask {
-  promise: Promise<void>;
+  installedChecked?: Promise<void>;
   abort: () => void;
 }
 
@@ -24,27 +20,24 @@ export interface UpdateCheckOutput {
   write(chunk: string): unknown;
 }
 
-export function startUpdateCheckTask(
+function startAdvisoryUpdateCheck(
   service: UpdateCheckService,
 ): UpdateCheckTask {
   const controller = new AbortController();
+  let markInstalledChecked!: () => void;
+  const installedChecked = new Promise<void>((resolve) => {
+    markInstalledChecked = resolve;
+  });
   return {
-    promise: service.checkForUpdate(controller.signal),
+    promise: service
+      .checkForUpdate(controller.signal, markInstalledChecked)
+      .finally(markInstalledChecked),
+    installedChecked,
     abort: () => controller.abort(),
   };
 }
 
-export function startRequiredUpdateRefreshTask(
-  service: UpdateCheckService,
-): RequiredUpdateRefreshTask {
-  const controller = new AbortController();
-  return {
-    promise: service.refreshRequiredUpdateStatus(controller.signal),
-    abort: () => controller.abort(),
-  };
-}
-
-export function startUpdateCheckTaskForInvocation(options: {
+export function startUpdateChecksForInvocation(options: {
   args: string[];
   env: Record<string, string | undefined>;
   stderrIsTTY: boolean;
@@ -52,36 +45,21 @@ export function startUpdateCheckTaskForInvocation(options: {
   stdoutIsTTY: boolean;
   createService: () => UpdateCheckService;
 }): UpdateCheckTask | undefined {
-  if (
-    !shouldRunUpdateCheck({
-      args: options.args,
-      env: options.env,
-      stderrIsTTY: options.stderrIsTTY,
-      stdinIsTTY: options.stdinIsTTY,
-      stdoutIsTTY: options.stdoutIsTTY,
-    })
-  ) {
+  if (!shouldRunRequiredUpdateEnforcement(options)) {
     return undefined;
   }
-
-  return startUpdateCheckTask(options.createService());
-}
-
-export function startRequiredUpdateRefreshTaskForInvocation(options: {
-  args: string[];
-  env: Record<string, string | undefined>;
-  createService: () => UpdateCheckService;
-}): RequiredUpdateRefreshTask | undefined {
-  if (
-    !shouldRunRequiredUpdateEnforcement({
-      args: options.args,
-      env: options.env,
-    })
-  ) {
-    return undefined;
+  const service = options.createService();
+  if (shouldRunUpdateCheck(options)) {
+    return startAdvisoryUpdateCheck(service);
   }
 
-  return startRequiredUpdateRefreshTask(options.createService());
+  const controller = new AbortController();
+  return {
+    promise: service
+      .refreshRequiredUpdateStatus(controller.signal)
+      .then(() => undefined),
+    abort: () => controller.abort(),
+  };
 }
 
 export async function enforceCachedRequiredUpdateForInvocation(options: {
@@ -119,42 +97,16 @@ export async function runWithUpdateCheckFlush<T>(
   options: {
     stderr: UpdateCheckOutput;
     timeoutMs?: number;
-    requiredUpdateRefreshTask?: RequiredUpdateRefreshTask;
   },
 ): Promise<T> {
   try {
     return await action();
   } finally {
-    await flushRequiredUpdateRefresh(options.requiredUpdateRefreshTask, {
-      timeoutMs: options.timeoutMs,
-    });
     await flushUpdateCheckNotice(task, options);
   }
 }
 
-export async function flushRequiredUpdateRefresh(
-  task: RequiredUpdateRefreshTask | undefined,
-  options: { timeoutMs?: number } = {},
-): Promise<void> {
-  if (!task) {
-    return;
-  }
-
-  const timeoutMs = options.timeoutMs ?? 50;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<"timeout">((resolve) => {
-    timeout = setTimeout(() => resolve("timeout"), timeoutMs);
-  });
-  const result = await Promise.race([task.promise, timeoutPromise]);
-  if (timeout) {
-    clearTimeout(timeout);
-  }
-  if (result === "timeout") {
-    task.abort();
-  }
-}
-
-export async function flushUpdateCheckNotice(
+async function flushUpdateCheckNotice(
   task: UpdateCheckTask | undefined,
   options: {
     stderr: UpdateCheckOutput;
@@ -166,17 +118,12 @@ export async function flushUpdateCheckNotice(
   }
 
   const timeoutMs = options.timeoutMs ?? 50;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<"timeout">((resolve) => {
-    timeout = setTimeout(() => resolve("timeout"), timeoutMs);
-  });
-
-  const result = await Promise.race([task.promise, timeoutPromise]);
-  if (timeout) {
-    clearTimeout(timeout);
+  // Advisory invocations give the installed-version check its own flush window.
+  if (task.installedChecked) {
+    await waitForUpdateWork(task.installedChecked, timeoutMs);
   }
-
-  if (result === "timeout") {
+  const result = await waitForUpdateWork(task.promise, timeoutMs);
+  if (result === updateTimeout) {
     task.abort();
     return;
   }
@@ -186,6 +133,23 @@ export async function flushUpdateCheckNotice(
   }
 
   options.stderr.write(`${formatUpdateNotice(result)}\n`);
+}
+
+const updateTimeout = Symbol("update timeout");
+
+async function waitForUpdateWork<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<T | typeof updateTimeout> {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<typeof updateTimeout>((resolve) => {
+    timeout = setTimeout(() => resolve(updateTimeout), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function isJsonInvocation(args: string[]): boolean {
