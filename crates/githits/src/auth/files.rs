@@ -64,24 +64,47 @@ fn choose_candidate(
     )
 }
 
+#[derive(Debug)]
+pub(super) enum DocumentError {
+    Missing,
+    InvalidJson,
+    InvalidShape,
+    InvalidData,
+    Unreadable,
+    Unavailable,
+}
+
+impl From<io::Error> for DocumentError {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::NotFound => Self::Missing,
+            io::ErrorKind::InvalidData => Self::InvalidData,
+            io::ErrorKind::PermissionDenied => Self::Unreadable,
+            _ => Self::Unavailable,
+        }
+    }
+}
+
 pub(super) struct Records {
     file: &'static str,
     field: &'static str,
 }
 
 impl Records {
-    fn read_document(&self, dir: &Path) -> Option<Value> {
-        let bytes = fs::read(dir.join(self.file)).ok()?;
-        let document: Value = serde_json::from_slice(&bytes).ok()?;
+    fn read_document(&self, dir: &Path) -> Result<Value, DocumentError> {
+        let bytes = fs::read(dir.join(self.file))?;
+        let document: Value =
+            serde_json::from_slice(&bytes).map_err(|_| DocumentError::InvalidJson)?;
         (document["version"].as_u64() == Some(1) && document[self.field].is_object())
             .then_some(document)
+            .ok_or(DocumentError::InvalidShape)
     }
 
-    fn read(&self, dir: &Path) -> Option<Map<String, Value>> {
+    pub(super) fn read(&self, dir: &Path) -> Result<Map<String, Value>, DocumentError> {
         let mut document = self.read_document(dir)?;
         match document[self.field].take() {
-            Value::Object(records) => Some(records),
-            _ => None,
+            Value::Object(records) => Ok(records),
+            _ => Err(DocumentError::InvalidShape),
         }
     }
 
@@ -95,7 +118,7 @@ impl Records {
         let candidates: Vec<_> = std::iter::once(canonical)
             .chain(legacy.iter().map(PathBuf::as_path))
             .filter_map(|path| {
-                let entry = self.read(path)?.remove(namespace)?;
+                let entry = self.read(path).ok()?.remove(namespace)?;
                 let record = T::deserialize(&entry).ok()?;
                 let timestamp = entry[timestamp_field]
                     .as_str()
@@ -143,7 +166,7 @@ impl Records {
         let path = dir.join(self.file);
         let mut doc = self
             .read_document(dir)
-            .unwrap_or_else(|| json!({"version": 1, self.field: {}}));
+            .unwrap_or_else(|_| json!({"version": 1, self.field: {}}));
         let entries = doc[self.field].as_object_mut().expect("map was validated");
         if let Some(record) = record {
             entries.insert(namespace.to_owned(), record);
@@ -288,7 +311,11 @@ mod tests {
             TOKENS.read(&canonical).unwrap()[NAMESPACE],
             canonical_record
         );
-        assert!(legacy.iter().all(|dir| TOKENS.read(dir).is_none()));
+        assert!(
+            legacy
+                .iter()
+                .all(|dir| matches!(TOKENS.read(dir), Err(DocumentError::Missing)))
+        );
     }
 
     #[cfg(unix)]

@@ -464,11 +464,11 @@ validation from `src/commands/settings-schema.ts`. The auth host owns TOML and
 environment precedence for credentials. Settings writes affect the account and
 the existing OAuth refresh may persist rotated credentials. The command keeps
 the [TypeScript text, JSON and confirmation contract](../implementation/cli-commands.md#githits-settings).
-Port `doctor --json` and its text view using the same redacted
-auth, runtime, services and config data. Verify that doctor works with broken
-config and diagnoses a missing credential after an explicit logout or
-terminal refresh failure. The binary owns config and diagnostics, and doctor
-reads the existing host state without creating a tool-specific config format.
+Native Doctor exposes schema-version-1 JSON and text using the
+[redacted diagnostics contract](../implementation/cli-commands.md#githits-doctor).
+The host owns runtime and service reporting. Auth owns config precedence and
+the read-only snapshot of existing canonical and legacy files. The paired
+config-validation fix remains open in the auth section above.
 
 ### Update check
 

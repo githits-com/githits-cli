@@ -3,6 +3,7 @@ mod auth;
 mod changelog;
 mod code_diff;
 mod dependencies;
+mod doctor;
 mod example;
 mod grep;
 mod list;
@@ -11,6 +12,7 @@ mod package_report;
 mod read;
 mod resolve;
 mod search;
+mod service_url;
 mod settings;
 mod terminal;
 mod update_check;
@@ -66,6 +68,7 @@ legacy auth file storage.")]
     /// Observe the status and results of an earlier search.
     SearchStatus(search::SearchStatusArgs),
     Settings(settings::SettingsArgs),
+    Doctor(doctor::DoctorArgs),
     /// Inspect packages and their releases.
     Pkg {
         #[command(subcommand)]
@@ -145,6 +148,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Command::Search(args) => args.run().await,
         Command::SearchStatus(args) => args.run().await,
         Command::Settings(args) => args.run().await,
+        Command::Doctor(args) => args.run().await,
         Command::Pkg {
             command: PackageCommand::Deps(args),
         } => args.run().await,
@@ -244,6 +248,7 @@ fn parse_cli(argv: &[OsString]) -> Result<Cli, ExitCode> {
     let search = argv.get(1).is_some_and(|arg| arg == "search");
     let search_status = argv.get(1).is_some_and(|arg| arg == "search-status");
     let settings = argv.get(1).is_some_and(|arg| arg == "settings");
+    let doctor = argv.get(1).is_some_and(|arg| arg == "doctor");
     let package_info =
         argv.get(1).is_some_and(|arg| arg == "pkg") && argv.get(2).is_some_and(|arg| arg == "info");
     let json = argv
@@ -251,7 +256,8 @@ fn parse_cli(argv: &[OsString]) -> Result<Cli, ExitCode> {
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "--json");
     if settings
-        || ((example || grep || package_info || read || list || search || search_status) && json)
+        || ((example || grep || package_info || read || list || search || search_status || doctor)
+            && json)
     {
         let message = match error.kind() {
             ErrorKind::MissingRequiredArgument => {
