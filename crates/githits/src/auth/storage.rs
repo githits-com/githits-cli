@@ -64,10 +64,7 @@ impl LocalAuth {
     }
 
     pub(super) fn load_tokens(&self) -> Result<Option<StoredToken>, Failure> {
-        let _lock = match self.mode {
-            StorageMode::Keychain => None,
-            StorageMode::File => Some(AuthLock::acquire(&self.state_dir).map_err(file_error)?),
-        };
+        let _lock = AuthLock::acquire(&self.state_dir).map_err(file_error)?;
         self.read_tokens()
     }
 
@@ -319,6 +316,48 @@ pub(super) mod tests {
             keyring: Box::new(keyring.clone()),
         };
         (home, store, keyring)
+    }
+
+    #[test]
+    fn keychain_reads_wait_for_the_shared_writer() {
+        use std::{sync::mpsc, time::Duration};
+
+        let (_home, mut store, keyring) = set_up();
+        store.mode = StorageMode::Keychain;
+        let store = Arc::new(store);
+        let writer = store.clone().acquire().unwrap();
+        let (attempted, reader_started) = mpsc::channel();
+        let (read, reader_result) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            attempted.send(()).unwrap();
+            read.send(store.load_tokens()).unwrap();
+        });
+        reader_started.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(
+            reader_result.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+
+        let replacement = StoredToken {
+            access_token: "fake-keyring-replacement".into(),
+            refresh_token: Some("fake-refresh".into()),
+            created_at: Some("2025-01-01T00:00:00.000Z".into()),
+            expires_at: None,
+        };
+        writer.save_tokens(&replacement).unwrap();
+        drop(writer);
+        let loaded = reader_result
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+            .unwrap();
+        assert!(loaded == Some(replacement));
+        assert!(
+            keyring
+                .read(&format!("v1:tokens:{OTHER}"))
+                .unwrap()
+                .is_some()
+        );
+        reader.join().unwrap();
     }
 
     pub(in crate::auth) fn session_fixture() -> (tempfile::TempDir, Arc<LocalAuth>) {
