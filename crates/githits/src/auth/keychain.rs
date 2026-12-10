@@ -111,6 +111,94 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keychain_reads_wait_for_the_shared_lock_before_reading_windows_chunks() {
+        use super::super::{lock::AuthLock, locked_keychain_read};
+        use std::{
+            collections::HashMap,
+            sync::{Arc, Mutex, mpsc},
+            time::Duration,
+        };
+
+        const ACCOUNT: &str = "v1:tokens:https://mcp.example.test";
+        const FIRST_CHUNK: &str = "v1:tokens:https://mcp.example.test:chunk:new:0";
+        const SECOND_CHUNK: &str = "v1:tokens:https://mcp.example.test:chunk:new:1";
+
+        let home = tempfile::tempdir().unwrap();
+        let writer = AuthLock::acquire(home.path()).unwrap();
+        let state_dir = home.path().to_owned();
+        // Model the stale sentinel after the writer removed the old chunks.
+        let records = Arc::new(Mutex::new(HashMap::from([(ACCOUNT, "CHUNKED:old:2")])));
+        let reader_records = Arc::clone(&records);
+        let (attempted, reader_started) = mpsc::channel();
+        let (read, reader_result) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            attempted.send(()).unwrap();
+            let result = locked_keychain_read(&state_dir, || {
+                let password = read_chunked(ACCOUNT, |key| {
+                    Ok(reader_records
+                        .lock()
+                        .unwrap()
+                        .get(key)
+                        .map(|value| value.to_string()))
+                })?;
+                Ok(password.as_deref().and_then(decode_token))
+            });
+            read.send(result).unwrap();
+        });
+        reader_started.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(
+            reader_result.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+
+        records.lock().unwrap().extend([
+            (
+                FIRST_CHUNK,
+                r#"{"accessToken":"fake-replacement","refreshToken":"fixture","#,
+            ),
+            (
+                SECOND_CHUNK,
+                r#""createdAt":"2026-01-01","expiresAt":null}"#,
+            ),
+            (ACCOUNT, "CHUNKED:new:2"),
+        ]);
+        drop(writer);
+        let token = reader_result
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(token.access_token, "fake-replacement");
+        reader.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_keychain_credentials_when_filesystem_permissions_deny_the_lock() {
+        use super::super::{lock::AuthLock, locked_keychain_read};
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let directory = tempfile::tempdir().unwrap();
+        let permissions = fs::metadata(directory.path()).unwrap().permissions();
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        let write_lock = AuthLock::acquire(directory.path()).map(drop);
+        let read = locked_keychain_read(directory.path(), || {
+            Ok(decode_token(
+                r#"{"accessToken":"fake-access","refreshToken":"fixture","createdAt":"2026-01-01","expiresAt":null}"#,
+            ))
+        });
+        fs::set_permissions(directory.path(), permissions).unwrap();
+        let error = match write_lock {
+            // A privileged test runner can acquire the lock despite the mode.
+            Ok(_) => return,
+            Err(error) => error,
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(read.unwrap().unwrap().access_token, "fake-access");
+        assert!(!directory.path().join("auth.lock").exists());
+    }
+
+    #[test]
     fn reads_typescript_keychain_record_and_rejects_missing_refresh_or_expiry() {
         assert!(
             decode_token(

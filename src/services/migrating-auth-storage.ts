@@ -26,7 +26,12 @@ interface Candidate<T> {
  */
 export class MigratingAuthStorage implements AuthStorage {
   private warnedAmbiguousPlaintext = false;
-  readonly requiresLoadLock: boolean;
+  get loadLock(): "required" | "preferred" {
+    // File loads can migrate credentials. Windows keychain loads read chunks.
+    return this.mode === "file" || process.platform === "win32"
+      ? "required"
+      : "preferred";
+  }
 
   constructor(
     private readonly primary: AuthStorage,
@@ -37,15 +42,24 @@ export class MigratingAuthStorage implements AuthStorage {
     private readonly onWarning: (message: string) => void = () => {},
     private readonly metadata?: AuthSessionMetadataStore,
     private readonly additionalLegacyStores: AuthStorage[] = [],
-  ) {
-    this.requiresLoadLock = mode === "file";
-  }
+  ) {}
 
-  async loadTokens(baseUrl: string): Promise<TokenData | null> {
+  async loadTokens(
+    baseUrl: string,
+    options?: { readOnly: true },
+  ): Promise<TokenData | null> {
     if (this.mode === "file") {
       return this.loadTokensFileMode(baseUrl);
     }
-    return this.loadTokensKeychainMode(baseUrl);
+    try {
+      const tokens = await this.primary.loadTokens(baseUrl);
+      if (tokens && !options?.readOnly) {
+        await this.saveMetadataBestEffort(baseUrl, tokens);
+      }
+      return tokens;
+    } catch (error) {
+      throw this.toPolicyError(error);
+    }
   }
 
   async saveTokens(baseUrl: string, data: TokenData): Promise<void> {
@@ -231,21 +245,6 @@ export class MigratingAuthStorage implements AuthStorage {
     return this.mode === "file"
       ? this.file.getStorageLocation()
       : this.primary.getStorageLocation();
-  }
-
-  private async loadTokensKeychainMode(
-    baseUrl: string,
-  ): Promise<TokenData | null> {
-    try {
-      const primaryTokens = await this.primary.loadTokens(baseUrl);
-      if (primaryTokens) {
-        await this.saveMetadataBestEffort(baseUrl, primaryTokens);
-        return primaryTokens;
-      }
-    } catch (error) {
-      throw this.toPolicyError(error);
-    }
-    return null;
   }
 
   private async loadTokensFileMode(baseUrl: string): Promise<TokenData | null> {

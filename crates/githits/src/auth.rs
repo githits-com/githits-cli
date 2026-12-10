@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
@@ -175,26 +175,49 @@ fn read_stored_token(namespace: &str) -> Result<Option<StoredToken>, Failure> {
         Some(mode) => StorageMode::parse(&mode, || "Invalid GITHITS_AUTH_STORAGE".into())?,
         None => read_configured_storage_mode()?,
     };
+    let home = env::home_dir()
+        .ok_or_else(|| configuration("Could not locate the GitHits auth directory."))?;
+    let state_dir = home.join(".githits");
     match mode {
-        StorageMode::Keychain => keychain::load_tokens(namespace).map_err(|_| {
-            Failure::new(
-                "UNKNOWN",
-                "System keychain is unavailable. Unlock it, use GITHITS_API_TOKEN, or explicitly configure file storage.",
-                false,
-            )
-        }),
+        StorageMode::Keychain => {
+            locked_keychain_read(&state_dir, || keychain::load_tokens(namespace))
+        }
         StorageMode::File => {
-            let home = env::home_dir().ok_or_else(|| configuration("Could not locate the GitHits auth directory."))?;
-            let canonical = config_dir().ok_or_else(|| configuration("Could not locate the GitHits config directory."))?.join("auth");
-            let state_dir = home.join(".githits");
+            let canonical = config_dir()
+                .ok_or_else(|| configuration("Could not locate the GitHits config directory."))?
+                .join("auth");
             let legacy: Vec<_> = std::iter::once(state_dir.clone())
                 .chain(mac_legacy_config_dir().map(|dir| dir.join("auth")))
                 .collect();
             files::load_tokens(namespace, &canonical, &legacy, &state_dir).map_err(|error| {
-                Failure::new("UNKNOWN", format!("Could not read file auth: {error}"), false)
+                Failure::new(
+                    "UNKNOWN",
+                    format!("Could not read file auth: {error}"),
+                    false,
+                )
             })
         }
     }
+}
+
+fn locked_keychain_read(
+    state_dir: &Path,
+    read: impl FnOnce() -> keyring_core::Result<Option<StoredToken>>,
+) -> Result<Option<StoredToken>, Failure> {
+    let _guard = lock::AuthLock::acquire_keychain_read(state_dir).map_err(|error| {
+        Failure::new(
+            "UNKNOWN",
+            format!("Could not acquire the auth storage lock: {error}"),
+            false,
+        )
+    })?;
+    read().map_err(|_| {
+        Failure::new(
+            "UNKNOWN",
+            "System keychain is unavailable. Unlock it, use GITHITS_API_TOKEN, or explicitly configure file storage.",
+            false,
+        )
+    })
 }
 
 fn timestamp() -> String {

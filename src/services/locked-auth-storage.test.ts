@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, mock } from "bun:test";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getAuthLockDir } from "./app-config-paths.js";
@@ -11,10 +11,14 @@ import {
   type ClientRegistration,
   type TokenData,
 } from "./auth-storage.js";
+import { ChunkingKeyringService } from "./chunking-keyring-service.js";
 import { FileSystemServiceImpl } from "./filesystem-service.js";
+import { KeychainAuthStorage } from "./keychain-auth-storage.js";
 import { LockedAuthStorage } from "./locked-auth-storage.js";
+import { MigratingAuthStorage } from "./migrating-auth-storage.js";
 import {
   createMockAuthStorage,
+  createMockKeyringService,
   createValidTokenData,
   withTestEnvVar,
 } from "./test-helpers.js";
@@ -545,6 +549,183 @@ describe("LockedAuthStorage", () => {
     expect(await storage.loadTokens(baseUrl)).toEqual(token);
   });
 
+  it("waits for a replacement before reading Windows keychain chunks", async () => {
+    const { fsWithHome } = await createStoragePaths();
+    const values = new Map<string, string>();
+    const account = `v1:tokens:${baseUrl}`;
+    const old = createValidTokenData({
+      accessToken: "fake-old-token".repeat(12),
+    });
+    const updated = createValidTokenData({
+      accessToken: "fake-new-token".repeat(12),
+    });
+    let oldSentinel: string | null = null;
+    const raw = createMockKeyringService({
+      getPassword: mock((_service, key) =>
+        key === account && oldSentinel !== null
+          ? oldSentinel
+          : (values.get(key) ?? null),
+      ),
+      setPassword: mock((_service, key, password) => {
+        values.set(key, password);
+      }),
+      deletePassword: mock((_service, key) => values.delete(key)),
+    });
+    const keychain = new KeychainAuthStorage(
+      new ChunkingKeyringService(raw, 64),
+    );
+    await keychain.saveTokens(baseUrl, old);
+    const previousSentinel = values.get(account);
+    expect(previousSentinel).toMatch(/^CHUNKED:/);
+
+    const contention = createDeferred();
+    const publication = createDeferred();
+    const release = createDeferred();
+    const metadata = {
+      load: mock(() => Promise.resolve(null)),
+      saveFromTokens: mock(() => Promise.resolve()),
+      clear: mock(() => Promise.resolve()),
+    };
+    const storage = new MigratingAuthStorage(
+      keychain,
+      createMockAuthStorage(),
+      createMockAuthStorage(),
+      "keychain",
+      "test-config.toml",
+      () => {},
+      metadata,
+    );
+    const writer = new LockedAuthStorage(storage, fsWithHome, {
+      getProcessStartedAt: testProcessStartedAt,
+    });
+    const reader = new LockedAuthStorage(storage, fsWithHome, {
+      getProcessStartedAt: testProcessStartedAt,
+      isOwnerAlive: async () => {
+        contention.resolve();
+        return true;
+      },
+    });
+    const refresh = writer.withAuthStorageLock(async () => {
+      await keychain.saveTokens(baseUrl, updated);
+      // Emulate a reader that captured the old index before the replacement.
+      // Its chunks are gone until it can read the newly committed main entry.
+      oldSentinel = previousSentinel ?? null;
+      publication.resolve();
+      await release.promise;
+      oldSentinel = null;
+    });
+    await publication.promise;
+    const pending = reader.loadTokens(baseUrl);
+    try {
+      expect(
+        await Promise.race([
+          contention.promise.then(() => "blocked"),
+          pending.then(() => "read"),
+        ]),
+      ).toBe("blocked");
+      expect(metadata.saveFromTokens).not.toHaveBeenCalled();
+    } finally {
+      release.resolve();
+      await refresh;
+    }
+    await expect(pending).resolves.toEqual(updated);
+    expect(metadata.saveFromTokens).toHaveBeenCalledWith(baseUrl, updated);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "loads keychain credentials without changing metadata when the sandbox denies the lock",
+    async () => {
+      const { fsWithHome } = await createStoragePaths();
+      const lockParent = getAuthLockDir(fsWithHome);
+      await mkdir(lockParent, { recursive: true });
+      const token = createValidTokenData();
+      const primary = createMockAuthStorage({
+        loadTokens: mock(async () => token),
+      });
+      const metadata = {
+        load: mock(async () => null),
+        saveFromTokens: mock(async () => {}),
+        clear: mock(async () => {}),
+      };
+      const createStorage = (mode: "keychain" | "file"): LockedAuthStorage =>
+        new LockedAuthStorage(
+          new MigratingAuthStorage(
+            primary,
+            createMockAuthStorage(),
+            createMockAuthStorage(),
+            mode,
+            "test-config.toml",
+            () => {},
+            metadata,
+          ),
+          fsWithHome,
+          { getProcessStartedAt: testProcessStartedAt },
+        );
+      const keychain = createStorage("keychain");
+      const file = createStorage("file");
+      await chmod(lockParent, 0o500);
+      try {
+        await expect(keychain.loadTokens(baseUrl)).resolves.toEqual(token);
+        await expect(keychain.saveTokens(baseUrl, token)).rejects.toMatchObject(
+          { code: "EACCES" },
+        );
+        await expect(file.loadTokens(baseUrl)).rejects.toMatchObject({
+          code: "EACCES",
+        });
+      } finally {
+        await chmod(lockParent, 0o700);
+      }
+      expect(metadata.saveFromTokens).not.toHaveBeenCalled();
+      expect(primary.saveTokens).not.toHaveBeenCalled();
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "loads keychain credentials when a dead owner's lock is read-only",
+    async () => {
+      const { fsWithHome } = await createStoragePaths();
+      const path = join(getAuthLockDir(fsWithHome), "auth.lock");
+      const owner = JSON.stringify({
+        id: "dead-owner",
+        pid: 999_999_999,
+        createdAt: new Date().toISOString(),
+        processStartedAt: null,
+      });
+      const ownerPath = join(path, "owner.json");
+      await mkdir(path, { recursive: true });
+      await writeFile(ownerPath, owner);
+      const token = createValidTokenData();
+      const primary = createMockAuthStorage({
+        loadTokens: mock(async () => token),
+      });
+      const reader = new LockedAuthStorage(
+        new MigratingAuthStorage(
+          primary,
+          createMockAuthStorage(),
+          createMockAuthStorage(),
+          "keychain",
+        ),
+        fsWithHome,
+        {
+          getProcessStartedAt: testProcessStartedAt,
+          isOwnerAlive: async () => false,
+          lockTimeoutMs: 200,
+        },
+      );
+      await chmod(path, 0o500);
+      try {
+        await expect(reader.loadTokens(baseUrl)).resolves.toEqual(token);
+        await expect(reader.saveTokens(baseUrl, token)).rejects.toThrow(
+          "Timed out waiting",
+        );
+      } finally {
+        await chmod(path, 0o700);
+      }
+      expect(await Bun.file(ownerPath).text()).toBe(owner);
+      expect(primary.saveTokens).not.toHaveBeenCalled();
+    },
+  );
+
   it("serializes token loads with external writes", async () => {
     const { fsWithHome } = await createStoragePaths();
     let releaseLoad!: () => void;
@@ -561,7 +742,7 @@ describe("LockedAuthStorage", () => {
       saveStarted = () => resolve("save");
     });
     const firstInner = createMockAuthStorage({
-      requiresLoadLock: true,
+      loadLock: "required",
       loadTokens: mock<(_baseUrl: string) => Promise<TokenData | null>>(
         () =>
           new Promise<TokenData | null>((resolve) => {
@@ -614,7 +795,7 @@ describe("LockedAuthStorage", () => {
       saveStarted = () => resolve("save");
     });
     const firstInner = createMockAuthStorage({
-      requiresLoadLock: true,
+      loadLock: "required",
       loadClient: mock<
         (_baseUrl: string) => Promise<ClientRegistration | null>
       >(

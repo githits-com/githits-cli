@@ -28,6 +28,11 @@ const RELEASE_OWNER_READ_ATTEMPTS = 3;
 const CLEANUP_FILE_DELETE_ATTEMPTS = 3;
 const execFileAsync = promisify(execFile);
 
+function isLockPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "EACCES" || code === "EPERM" || code === "EROFS";
+}
+
 interface LockOwner {
   id: string;
   pid: number;
@@ -86,7 +91,6 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
   private currentProcessStartedAtPromise: Promise<string | null> | undefined;
   private readonly lockContext = new AsyncLocalStorage<string>();
   private currentOwner: LockOwner | null = null;
-  private readonly lockLoads: boolean;
 
   constructor(
     private readonly storage: AuthStorage,
@@ -113,7 +117,6 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
             ? () => this.getCurrentProcessStartedAt()
             : this.processStartedAtLookup,
         ));
-    this.lockLoads = storage.requiresLoadLock === true;
     this.lockPath = fileSystemService.joinPath(
       getAuthLockDir(fileSystemService),
       LOCK_DIR,
@@ -121,9 +124,14 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
   }
 
   loadTokens(baseUrl: string): Promise<TokenData | null> {
-    return this.lockLoads
-      ? this.withAuthStorageLock(() => this.storage.loadTokens(baseUrl))
-      : this.storage.loadTokens(baseUrl);
+    const load = () => this.storage.loadTokens(baseUrl);
+    if (!this.storage.loadLock) return load();
+    return this.withLock(
+      load,
+      this.storage.loadLock === "preferred"
+        ? () => this.storage.loadTokens(baseUrl, { readOnly: true })
+        : undefined,
+    );
   }
 
   saveTokens(baseUrl: string, data: TokenData): Promise<void> {
@@ -165,9 +173,12 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
   }
 
   loadClient(baseUrl: string): Promise<ClientRegistration | null> {
-    return this.lockLoads
-      ? this.withAuthStorageLock(() => this.storage.loadClient(baseUrl))
-      : this.storage.loadClient(baseUrl);
+    const load = () => this.storage.loadClient(baseUrl);
+    if (!this.storage.loadLock) return load();
+    return this.withLock(
+      load,
+      this.storage.loadLock === "preferred" ? load : undefined,
+    );
   }
 
   saveClient(baseUrl: string, data: ClientRegistration): Promise<void> {
@@ -206,13 +217,30 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
     return this.storage.getStorageLocation();
   }
 
-  async withAuthStorageLock<T>(fn: () => Promise<T>): Promise<T> {
+  withAuthStorageLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.withLock(fn);
+  }
+
+  private async withLock<T>(
+    fn: () => Promise<T>,
+    readOnlyOnPermissionDenied?: () => Promise<T>,
+  ): Promise<T> {
     const ownerId = this.lockContext.getStore();
     if (ownerId && this.currentOwner?.id === ownerId) {
       return fn();
     }
 
-    const acquiredOwner = await this.acquireLock();
+    let acquiredOwner: LockOwner;
+    try {
+      acquiredOwner = await this.acquireLock(
+        readOnlyOnPermissionDenied !== undefined,
+      );
+    } catch (error) {
+      if (readOnlyOnPermissionDenied && isLockPermissionError(error)) {
+        return readOnlyOnPermissionDenied();
+      }
+      throw error;
+    }
     try {
       return await this.lockContext.run(acquiredOwner.id, fn);
     } finally {
@@ -220,7 +248,7 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
     }
   }
 
-  private async acquireLock(): Promise<LockOwner> {
+  private async acquireLock(allowReadOnly: boolean): Promise<LockOwner> {
     const processStartedAt = await this.getCurrentProcessStartedAt();
     const startedAt = Date.now();
     let nextOwnerCheckAt = 0;
@@ -254,7 +282,7 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         const now = Date.now();
         if (now >= nextOwnerCheckAt) {
-          await this.reclaimStaleLock();
+          await this.reclaimStaleLock(allowReadOnly);
           nextOwnerCheckAt = Date.now() + LOCK_OWNER_RECHECK_MS;
         }
         if (Date.now() - startedAt >= this.lockTimeoutMs) {
@@ -314,7 +342,7 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
     return owner;
   }
 
-  private async reclaimStaleLock(): Promise<void> {
+  private async reclaimStaleLock(allowReadOnly: boolean): Promise<void> {
     const ownerResult = await this.readOwner();
     if (ownerResult.state === "missing") {
       await this.reclaimOldOwnerlessLock();
@@ -328,16 +356,20 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
     ));
     if (!ownerDead) return;
 
-    await this.reclaimProvenDeadOwner(owner);
+    await this.reclaimProvenDeadOwner(owner, allowReadOnly);
   }
 
-  private async reclaimProvenDeadOwner(owner: LockOwner): Promise<void> {
+  private async reclaimProvenDeadOwner(
+    owner: LockOwner,
+    allowReadOnly: boolean,
+  ): Promise<void> {
     const claimPath = this.reclaimPath(owner.id);
     try {
       // Contenders that proved the same owner dead serialize on one stable,
       // owner-scoped claim, even if the lock directory is later reused.
       await this.fileSystemService.writeFileExclusive(claimPath, "", 0o600);
-    } catch {
+    } catch (error) {
+      if (allowReadOnly && isLockPermissionError(error)) throw error;
       // An existing claim or any uncertain filesystem result must retain the
       // lock. The normal acquisition loop remains bounded by its timeout.
       return;

@@ -11,18 +11,17 @@ import {
 describe("MigratingAuthStorage", () => {
   const BASE_URL = "https://mcp.githits.com";
 
-  it("requires load locking only when file-mode migration can mutate", () => {
+  it("requires load locking for both active storage modes", () => {
     const primary = createMockAuthStorage();
     const file = createMockAuthStorage();
     const legacy = createMockAuthStorage();
 
     expect(
-      new MigratingAuthStorage(primary, file, legacy, "keychain")
-        .requiresLoadLock,
-    ).toBe(false);
+      new MigratingAuthStorage(primary, file, legacy, "keychain").loadLock,
+    ).toBe(process.platform === "win32" ? "required" : "preferred");
     expect(
-      new MigratingAuthStorage(primary, file, legacy, "file").requiresLoadLock,
-    ).toBe(true);
+      new MigratingAuthStorage(primary, file, legacy, "file").loadLock,
+    ).toBe("required");
   });
 
   it("keychain mode returns from keychain first", async () => {

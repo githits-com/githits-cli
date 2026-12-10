@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const RETRY_DELAY: Duration = Duration::from_millis(25);
+const PROCESS_POLL_DELAY: Duration = Duration::from_millis(1);
 const OWNER_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const ABANDONED_AFTER: Duration = Duration::from_secs(5);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(250);
@@ -40,10 +41,23 @@ pub(super) struct AuthLock {
 
 impl AuthLock {
     pub(super) fn acquire(state_dir: &Path) -> io::Result<Self> {
-        Self::acquire_with_timeout(state_dir, LOCK_TIMEOUT)
+        Self::acquire_with_timeout(state_dir, LOCK_TIMEOUT, false)
     }
 
-    fn acquire_with_timeout(state_dir: &Path, timeout: Duration) -> io::Result<Self> {
+    pub(super) fn acquire_keychain_read(state_dir: &Path) -> io::Result<Option<Self>> {
+        // Windows chunked records still need the guard to read consistently.
+        let allow_read_only = !cfg!(windows);
+        match Self::acquire_with_timeout(state_dir, LOCK_TIMEOUT, allow_read_only) {
+            Err(error) if allow_read_only && is_permission_error(&error) => Ok(None),
+            result => result.map(Some),
+        }
+    }
+
+    fn acquire_with_timeout(
+        state_dir: &Path,
+        timeout: Duration,
+        allow_read_only: bool,
+    ) -> io::Result<Self> {
         let path = state_dir.join("auth.lock");
         let pid = i32::try_from(process::id()).map_err(io::Error::other)?;
         let process_started_at = current_process_start(pid);
@@ -76,7 +90,12 @@ impl AuthLock {
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     if Instant::now() >= next_check {
-                        reclaim(&path);
+                        if let Err(error) = reclaim(&path)
+                            && allow_read_only
+                            && is_permission_error(&error)
+                        {
+                            return Err(error);
+                        }
                         next_check = Instant::now() + OWNER_CHECK_INTERVAL;
                     }
                 }
@@ -157,25 +176,31 @@ fn read_owner(path: &Path) -> OwnerState {
     }
 }
 
-fn reclaim(path: &Path) {
+fn is_permission_error(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+    )
+}
+
+fn reclaim(path: &Path) -> io::Result<()> {
     match read_owner(path) {
         OwnerState::Present(owner) if owner_is_dead(&owner, inspect_process) => {
-            reclaim_owner(path, &owner);
+            return reclaim_owner(path, &owner);
         }
         OwnerState::Missing => reclaim_ownerless(path),
         _ => {}
     }
+    Ok(())
 }
 
 fn owner_hash(id: &str) -> String {
     hex::encode(Sha256::digest(id.as_bytes()))
 }
 
-fn reclaim_owner(path: &Path, owner: &Owner) {
+fn reclaim_owner(path: &Path, owner: &Owner) -> io::Result<()> {
     let claim = path.join(format!("reclaim-{}", owner_hash(&owner.id)));
-    if write_exclusive(&claim, &[]).is_err() {
-        return;
-    }
+    write_exclusive(&claim, &[])?;
     // A reclaimer delayed between inspection and claiming may now see a
     // successor. Only remove the owner record whose identity we proved dead.
     let removed = matches!(read_owner(path), OwnerState::Present(current) if current.id == owner.id)
@@ -183,6 +208,7 @@ fn reclaim_owner(path: &Path, owner: &Owner) {
     if remove_file(&claim) && removed {
         let _ = fs::remove_dir(path);
     }
+    Ok(())
 }
 
 fn reclaim_ownerless(path: &Path) {
@@ -346,7 +372,7 @@ fn process_output(mut command: Command) -> Option<(process::ExitStatus, String)>
                 let output = child.wait_with_output().ok()?;
                 return Some((status, String::from_utf8(output.stdout).ok()?));
             }
-            Ok(None) if started.elapsed() < ABANDONED_AFTER => thread::sleep(RETRY_DELAY),
+            Ok(None) if started.elapsed() < ABANDONED_AFTER => thread::sleep(PROCESS_POLL_DELAY),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -376,7 +402,7 @@ mod tests {
             assert!(started_at.ends_with(".000Z"));
         }
 
-        let result = AuthLock::acquire_with_timeout(home.path(), RETRY_DELAY);
+        let result = AuthLock::acquire_with_timeout(home.path(), RETRY_DELAY, false);
         assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::TimedOut));
         drop(lock);
         assert!(!path.exists());
@@ -421,9 +447,39 @@ mod tests {
         )
         .unwrap();
 
-        let lock = AuthLock::acquire_with_timeout(home.path(), Duration::from_secs(2)).unwrap();
+        let lock =
+            AuthLock::acquire_with_timeout(home.path(), Duration::from_secs(2), false).unwrap();
         assert_ne!(lock.owner.id, record.id);
         assert_eq!(fs::read_dir(path).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_keychain_can_bypass_a_dead_owners_inaccessible_reclaim_claim() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("auth.lock");
+        secure_dir(&path, false).unwrap();
+        let mut owner = fixture_owner("dead-owner");
+        owner.pid = i32::MAX;
+        set_owner(&path, &owner);
+        let permissions = fs::metadata(&path).unwrap().permissions();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o500)).unwrap();
+        // Privileged runners do not exhibit the permission error.
+        if tempfile::tempfile_in(&path).is_ok() {
+            fs::set_permissions(&path, permissions).unwrap();
+            return;
+        }
+        let read = AuthLock::acquire_with_timeout(home.path(), RETRY_DELAY, true);
+        let write = AuthLock::acquire_with_timeout(home.path(), RETRY_DELAY, false);
+        fs::set_permissions(&path, permissions).unwrap();
+
+        assert!(matches!(read, Err(error) if is_permission_error(&error)));
+        assert!(matches!(write, Err(error) if error.kind() == io::ErrorKind::TimedOut));
+        assert!(
+            matches!(read_owner(&path), OwnerState::Present(current) if current.id == owner.id)
+        );
     }
 
     fn fixture_owner(id: &str) -> Owner {
@@ -462,7 +518,10 @@ mod tests {
         set_owner(&path, &owner);
         write_exclusive(&claim, &[]).unwrap();
 
-        reclaim_owner(&path, &owner);
+        assert_eq!(
+            reclaim_owner(&path, &owner).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
 
         assert!(
             matches!(read_owner(&path), OwnerState::Present(current) if current.id == owner.id)
@@ -479,7 +538,7 @@ mod tests {
         let successor = fixture_owner("successor");
         set_owner(&path, &successor);
 
-        reclaim_owner(&path, &old_owner);
+        reclaim_owner(&path, &old_owner).unwrap();
 
         assert!(
             matches!(read_owner(&path), OwnerState::Present(current) if current.id == successor.id)
@@ -546,7 +605,7 @@ mod tests {
         let malformed = br#"{"id":"fixture","pid":2147483647,"createdAt":"2026-01-01T00:00:00Z"}"#;
         write_exclusive(&path.join(OWNER_FILE), malformed).unwrap();
 
-        let result = AuthLock::acquire_with_timeout(home.path(), RETRY_DELAY);
+        let result = AuthLock::acquire_with_timeout(home.path(), RETRY_DELAY, false);
         assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::TimedOut));
         assert_eq!(fs::read(path.join(OWNER_FILE)).unwrap(), malformed);
     }
