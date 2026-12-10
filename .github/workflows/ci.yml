@@ -87,6 +87,9 @@ jobs:
           test -x "$creation_test"
           bash scripts/linux-keychain-smoke.sh target/release/githits "$creation_test"
 
+      - name: Test TypeScript and native session attribution in POSIX PTYs
+        run: bun scripts/cli-smoke-session.ts --posix --cli-bin target/release/githits
+
   ci:
     name: Build & Checks
     runs-on: ubuntu-latest

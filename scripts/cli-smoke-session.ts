@@ -1,12 +1,15 @@
-// Run on Windows or from a detached shell so the parent and marker cases do
-// not inherit a POSIX controlling terminal.
+// --posix runs the controlling-terminal cases. The default cases need
+// Windows or a detached shell without an inherited POSIX terminal.
 import { deepStrictEqual, ok } from "node:assert";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { shellQuote } from "../packages/mcp/src/shared/shell-quote.ts";
 import { withMcpClient } from "./mcp-call.ts";
 import { createIsolatedSmokeEnvironment } from "./smoke-environment.ts";
 import {
   appendCliArgs,
   type CliLaunchTarget,
+  forwardedCliEntryArgs,
   parseCliLaunchTarget,
   SOURCE_CLI_LAUNCH_TARGET,
 } from "./smoke-launch-target.ts";
@@ -14,9 +17,10 @@ import {
 const { target: native, remainingArgs } = parseCliLaunchTarget(
   process.argv.slice(2),
 );
+const posix = remainingArgs.length === 1 && remainingArgs[0] === "--posix";
 ok(
-  native.kind === "native" && remainingArgs.length === 0,
-  "Expected --cli-bin <native release binary>",
+  native.kind === "native" && (remainingArgs.length === 0 || posix),
+  "Expected --cli-bin <native release binary> [--posix]",
 );
 
 const isolated = createIsolatedSmokeEnvironment("githits-session-smoke-", {
@@ -50,6 +54,9 @@ const env = {
   NO_COLOR: "1",
 };
 
+const cliArgs = ["pkg", "info", "npm:express", "--json"];
+const targets = [SOURCE_CLI_LAUNCH_TARGET, native];
+
 const hash = (value: string): string =>
   createHash("sha256").update(value).digest("hex").slice(0, 16);
 
@@ -57,15 +64,12 @@ async function runCli(
   target: CliLaunchTarget,
   markers: Record<string, string>,
 ): Promise<{ code: string; stderr: string }> {
-  const child = Bun.spawn(
-    appendCliArgs(target, ["pkg", "info", "npm:express", "--json"]),
-    {
-      env: { ...env, ...markers },
-      stdout: "ignore",
-      stderr: "pipe",
-      signal: AbortSignal.timeout(8_000),
-    },
-  );
+  const child = Bun.spawn(appendCliArgs(target, cliArgs), {
+    env: { ...env, ...markers },
+    stdout: "ignore",
+    stderr: "pipe",
+    signal: AbortSignal.timeout(8_000),
+  });
   const [status, stderr] = await Promise.all([
     child.exited,
     new Response(child.stderr).text(),
@@ -75,7 +79,7 @@ async function runCli(
   return { code: result.code, stderr };
 }
 
-try {
+async function checkParentAndMarkers(): Promise<void> {
   const terminal = "windows-terminal-fixture";
   const override = "explicit_fixture-1";
   const cases: Array<[string, Record<string, string>, string]> = [
@@ -100,7 +104,7 @@ try {
       override,
     ],
   ];
-  for (const target of [SOURCE_CLI_LAUNCH_TARGET, native]) {
+  for (const target of targets) {
     for (const [label, markers, session] of cases) {
       requests = [];
       const { code } = await runCli(target, markers);
@@ -141,6 +145,71 @@ try {
       `${target.kind} stdio server Windows Terminal marker`,
     );
   }
+}
+
+async function checkPosixTerminals(): Promise<void> {
+  const commands = targets.map((target) => appendCliArgs(target, cliArgs));
+  const mcpCall = fileURLToPath(new URL("./mcp-call.ts", import.meta.url));
+  const mcp = targets.map((target) => [
+    process.execPath,
+    mcpCall,
+    ...forwardedCliEntryArgs(target),
+    "pkg_info",
+    JSON.stringify({ target: "npm:express" }),
+  ]);
+
+  async function terminalSession(): Promise<string> {
+    requests = [];
+    const invocation = [...commands, ...commands, ...mcp].map((args) => {
+      // Each request gets a fresh shell parent inside the same terminal.
+      const call = args.map(shellQuote).join(" ");
+      const script = `${call} </dev/null >/dev/null 2>&1; test "$?" -eq 1`;
+      return `/bin/sh -c ${shellQuote(script)}`;
+    });
+    const child = Bun.spawn(["/bin/sh", "-ec", invocation.join("\n")], {
+      env: { ...env, VSCODE_PID: "shared-editor-fixture" },
+      terminal: { data() {} },
+      signal: AbortSignal.timeout(30_000),
+    });
+    try {
+      ok((await child.exited) === 0, "CLI and MCP must reach the PTY fixture");
+    } finally {
+      child.terminal?.close();
+    }
+
+    deepStrictEqual(
+      requests.map(({ name }) => name),
+      [
+        "githits-cli",
+        "githits-cli",
+        "githits-cli",
+        "githits-cli",
+        "githits-cli/mcp",
+        "githits-cli/mcp",
+      ],
+    );
+    const session = requests[0]?.session;
+    ok(
+      session && /^[0-9a-f]{16}$/.test(session),
+      "Expected a hashed session ID",
+    );
+    ok(
+      requests.every((request) => request.session === session),
+      "TypeScript and Rust CLI and MCP requests in one PTY must agree",
+    );
+    return session;
+  }
+
+  const first = await terminalSession();
+  ok(
+    (await terminalSession()) !== first,
+    "Separate PTYs with the same editor marker must have distinct sessions",
+  );
+}
+
+try {
+  if (posix) await checkPosixTerminals();
+  else await checkParentAndMarkers();
   console.log("Session attribution CLI and MCP wire checks passed");
 } finally {
   await api.stop(true);

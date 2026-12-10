@@ -117,8 +117,9 @@ If provided, its entire value must match `[A-Za-z0-9_-]{1,64}`:
 other punctuation, Unicode, and longer values are invalid. Values are never
 trimmed or repaired.
 
-With no override, the local CLI and stdio MCP use a Claude Code conversation
-or Codex thread marker when available. They then look up the controlling
+The local CLI and stdio MCP attach the session ID to tool API requests.
+With no override, they use a Claude Code conversation or Codex thread marker
+when available. They then look up the controlling
 terminal on Linux and macOS. This groups shells and subprocesses in one
 terminal session and separates panes that inherit the same emulator marker.
 In Gemini CLI shell tool calls, GitHits looks for the outer terminal so a

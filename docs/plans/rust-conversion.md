@@ -481,7 +481,7 @@ and the [release verification](https://github.com/githits-com/githits-cli/pull/6
 
 ### Terminal-session attribution
 
-The local CLI and stdio MCP group requests by agent session or controlling
+The local CLI and stdio MCP group tool API requests by agent session or controlling
 terminal and preserve the explicit override. TypeScript and Rust share the
 same precedence and hash inputs. Windows uses terminal markers and parent-shell
 fallback. See the [request session contract](../implementation/config.md#request-session-identifiers).
