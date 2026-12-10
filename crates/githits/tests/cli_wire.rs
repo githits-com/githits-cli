@@ -831,18 +831,19 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
         let artifact = format!("{name}-{version}-fixture.whl");
         let commit = "0123456789abcdef0123456789abcdef01234567";
         let next_step = "Check the publisher's affected releases.";
-        let coverage_gaps: Vec<_> = ["CVE-2025-9230", "CVE-2026-2673"]
+        let retry_at = "2026-12-10T18:30:00+02:00";
+        let coverage_gaps: Vec<_> = ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"]
             .into_iter()
             .filter(|_| name == "cryptography")
             .map(|id| {
                 json!({
                     "check":"shipped_components","reason":"diverged_git_fix_boundary",
                     "message":format!("{id} has a diverged upstream fix boundary."),
-                    "next_step":next_step,"retry_at":null,
+                    "next_step":next_step,"retry_at":(id == "CVE-fixture").then_some(retry_at),
                 })
             })
             .collect();
-        let first = json!({
+        let mut first = json!({
             "package":{"registry":"pypi","name":name,"version":version},
             "filters":{"advisory_scope":"affected","include_withdrawn":false,"include_bundled_only_findings":false},
             "vulnerabilities":{
@@ -850,7 +851,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     "affected_vulnerability_count":1,"regular_affected_vulnerability_count":0,
                     "bundled_group_count":1,"bundled_advisory_count":1,"non_affecting_vulnerability_count":0,
                     "all_vulnerability_count":1,"unknown_vulnerability_count":0,"current_version_affected":true,
-                    "assessment_status":"affected","assessment_reasons":[],"coverage_gaps":coverage_gaps,
+                    "assessment_status":"affected","assessment_reasons":[],
                 },
                 "advisories":{"entries":[],"page_info":{"total_count":0,"has_next_page":false}},
                 "bundled":{"groups":[{
@@ -861,6 +862,9 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 }]},
             },
         });
+        if !coverage_gaps.is_empty() {
+            first["vulnerabilities"]["summary"]["coverage_gaps"] = json!(coverage_gaps);
+        }
         let mut combined = first.clone();
         combined["filters"]["include_bundled_only_findings"] = json!(true);
         combined["vulnerabilities"] = json!({
@@ -936,15 +940,16 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 assert_eq!(cli["summary"]["regularAffectedVulnerabilityCount"], 0);
                 if name == "cryptography" {
                     let gaps = cli["summary"]["coverageGaps"].as_array().unwrap();
-                    assert_eq!(gaps.len(), 2);
+                    assert_eq!(gaps.len(), coverage_gaps.len());
                     for (projected, wire) in gaps.iter().zip(&coverage_gaps) {
-                        assert_eq!(
-                            *projected,
-                            json!({
-                                "check":"shipped_components","reason":"diverged_git_fix_boundary",
-                                "message":wire["message"],"nextStep":next_step,
-                            })
-                        );
+                        let mut expected = json!({
+                            "check":"shipped_components","reason":"diverged_git_fix_boundary",
+                            "message":wire["message"],"nextStep":next_step,
+                        });
+                        if !wire["retry_at"].is_null() {
+                            expected["retryAt"] = wire["retry_at"].clone();
+                        }
+                        assert_eq!(*projected, expected);
                     }
                 } else {
                     assert!(cli["summary"].get("coverageGaps").is_none());
@@ -971,7 +976,10 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         assert!(flat.contains(gap["message"].as_str().unwrap()));
                     }
                     if name == "cryptography" {
-                        assert_eq!(flat.matches(next_step).count(), 1);
+                        assert_eq!(flat.matches(next_step).count(), 2);
+                        assert!(
+                            flat.contains(&format!("{next_step} Scheduled retry: {retry_at}."))
+                        );
                     }
                     assert!(
                         flat.contains(&format!("1 matching file | {proof} | artifact {artifact}"))

@@ -1428,13 +1428,16 @@ describe("unified findings parity and exit status", () => {
         name: fixture.name,
         version: fixture.version,
       };
+      const retryAt = "2026-12-10T18:30:00+02:00";
+      const nextStep = "Check the publisher's affected releases.";
       const coverageGaps =
         fixture.name === "cryptography"
-          ? ["CVE-2025-9230", "CVE-2026-2673"].map((id) => ({
+          ? ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"].map((id) => ({
               check: "shipped_components",
               reason: "diverged_git_fix_boundary",
               message: `${id} has a diverged upstream fix boundary.`,
-              nextStep: "Check the publisher's affected releases.",
+              nextStep,
+              ...(id === "CVE-fixture" ? { retryAt } : {}),
             }))
           : [];
       const replacement = hasReplacement
@@ -1601,7 +1604,7 @@ describe("unified findings parity and exit status", () => {
                   : {
                       coverageGaps: coverageGaps.map((gap) => ({
                         ...gap,
-                        retryAt: null,
+                        retryAt: gap.retryAt ?? null,
                       })),
                       bundledAdvisoryGroups: [
                         {
@@ -1674,10 +1677,10 @@ describe("unified findings parity and exit status", () => {
             coverageGaps.length > 0,
           );
           for (const gap of coverageGaps) expect(text).toContain(gap.message);
-          if (coverageGaps.length)
-            expect(
-              text.match(/Check the publisher's affected releases\./g),
-            ).toHaveLength(1);
+          if (coverageGaps.length) {
+            expect(text.split(nextStep)).toHaveLength(3);
+            expect(text).toContain(`${nextStep} Scheduled retry: ${retryAt}.`);
+          }
           expect(text).not.toMatch(
             /Candidate fix version|fixed in|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
           );
