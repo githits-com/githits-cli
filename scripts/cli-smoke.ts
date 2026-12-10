@@ -3586,12 +3586,34 @@ async function assertExampleFixture(
     );
     assert(
       !serverError.retryable &&
-        serverError.error.includes("may already have been saved"),
+        serverError.error.includes("may already have been saved") &&
+        serverError.error.includes(
+          "Open Agent sessions at https://app.githits.com/",
+        ),
       "an example server error must not recommend immediate resubmission",
+    );
+    const mcpUnavailable = await runMcpOutput(
+      EXAMPLE_TOOL,
+      { ...mcp, format: "json" },
+      env,
+      native,
+      1,
+    );
+    const mcpServerError = assertCleanErrorEnvelope(
+      mcpUnavailable,
+      "example MCP uncertain server error",
+    );
+    assert(
+      mcpServerError.code === "BACKEND_ERROR" &&
+        !mcpServerError.retryable &&
+        mcpServerError.error.includes(
+          "Do not resubmit automatically. Ask the user to check Agent sessions at https://app.githits.com/",
+        ),
+      "MCP must ask the user to check Agent sessions after an uncertain server error",
     );
     assertDeepEqual(
       requestCounts,
-      { public: 17, legacy: baseline ? 15 : 0 },
+      { public: 18, legacy: baseline ? 15 : 0 },
       "one fixture submission per example call",
     );
     console.log(

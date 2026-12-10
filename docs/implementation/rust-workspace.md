@@ -435,7 +435,8 @@ fails. After a timeout, the CLI points to Agent sessions in the selected web
 app and tells users to allow 5-10 minutes for the example to appear before
 running again. MCP tells the agent to avoid automatic resubmission and ask the
 user to check Agent sessions in the same app. Both JSON envelopes mark the
-timeout as non-retryable. `--explain` exits before sending a
+timeout as non-retryable. The Rust hosts also use this guidance for other
+failures where the example may have been saved. `--explain` exits before sending a
 request while the public API lacks that option. Public results carry source
 URLs rather than native read actions. Live stage updates and language
 suggestions are also unavailable from the public route. Provider reauthentication

@@ -79,24 +79,17 @@ async fn generate(input: ExampleInput, surface: Surface) -> Result<ExampleOutcom
     let environment = Environment::from_env()?;
     let app_url = environment.app_url;
     let credential = environment.credential().await?;
+    let recovery = match surface {
+        Surface::Cli => format!(
+            "Open Agent sessions at {app_url} and allow 5-10 minutes for the example to appear before running again."
+        ),
+        Surface::Mcp => format!(
+            "Do not resubmit automatically. Ask the user to check Agent sessions at {app_url} for the example."
+        ),
+    };
     input
-        .run(&client(environment, credential)?)
+        .run_with_recovery(&client(environment, credential)?, Some(&recovery))
         .await
-        .map_err(|mut error| {
-            if error.code == "TIMEOUT" {
-                let action = match surface {
-                    Surface::Cli => format!(
-                        "Open Agent sessions at {app_url} and allow 5-10 minutes for the example to appear before running again."
-                    ),
-                    Surface::Mcp => format!(
-                        "Do not resubmit automatically. Ask the user to check Agent sessions at {app_url} for the example."
-                    ),
-                };
-                error.message.push(' ');
-                error.message.push_str(&action);
-            }
-            error
-        })
 }
 
 pub(crate) async fn execute(input: ExampleInput) -> Result<String, Failure> {

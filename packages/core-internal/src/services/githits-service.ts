@@ -10,7 +10,7 @@ import {
   TermsAcceptanceRequiredError,
   throwIfTermsAcceptanceRequired,
 } from "../shared/terms-acceptance.js";
-import { getServiceUrlDefaults, validateServiceUrl } from "./config.js";
+import { getAppUrlForApiUrl, validateServiceUrl } from "./config.js";
 import {
   ApiRateLimitError,
   AuthenticationError,
@@ -290,10 +290,7 @@ export class GitHitsServiceImpl implements GitHitsService {
 
   private exampleAppUrl(): string {
     // The hosted MCP host injects its REST endpoint, without a CLI preset.
-    const dev = getServiceUrlDefaults("dev");
-    const preset =
-      this.apiUrl.replace(/\/+$/, "") === dev.apiUrl ? "dev" : "prod";
-    return this.runtime.appUrl ?? getServiceUrlDefaults(preset).appUrl;
+    return this.runtime.appUrl ?? getAppUrlForApiUrl(this.apiUrl);
   }
 }
 

@@ -70,6 +70,14 @@ export function getServiceUrlDefaults(
   return SERVICE_URL_DEFAULTS[environment];
 }
 
+/** Locate the web app when an embedding host supplies only its REST API URL. */
+export function getAppUrlForApiUrl(apiUrl: string): string {
+  const dev = SERVICE_URL_DEFAULTS.dev;
+  return apiUrl.replace(/\/+$/, "") === dev.apiUrl
+    ? dev.appUrl
+    : DEFAULT_APP_URL;
+}
+
 /**
  * Get the MCP server base URL (for OAuth discovery).
  * Override with GITHITS_MCP_URL environment variable.
