@@ -149,6 +149,24 @@ describe("auth config", () => {
     });
   });
 
+  it.each([
+    ["auth = 2026-01-02", "Expected auth to be a TOML table."],
+    ['auth = "synthetic-config-marker"', "Expected auth to be a TOML table."],
+    ["auth = []", "Expected auth to be a TOML table."],
+    ["[auth]\nstorage = 123", "Expected auth.storage to be a string."],
+  ])("rejects invalid auth configuration types", async (contents, message) => {
+    await withEnv(undefined, async () => {
+      await expect(
+        loadAuthConfig(
+          createMockFileSystemService({
+            exists: mock(() => Promise.resolve(true)),
+            readFile: mock(() => Promise.resolve(contents)),
+          }),
+        ),
+      ).rejects.toThrow(message);
+    });
+  });
+
   it("does not validate the experimental subsection for auth", async () => {
     await withEnv(undefined, async () => {
       const config = await loadAuthConfig(

@@ -790,6 +790,31 @@ describe("doctor", () => {
     ).toBe(false);
   });
 
+  it.each([
+    ["auth = 2026-01-02", "Expected auth to be a TOML table."],
+    ["[auth]\nstorage = 123", "Expected auth.storage to be a string."],
+  ])(
+    "reports an invalid auth config type without quoting the input",
+    async (contents, message) => {
+      const fs = createMockFileSystemService({
+        exists: async (path) => path.endsWith("config.toml"),
+        readFile: async () => contents,
+      });
+      const report = await buildDoctorReport(createDeps({ fs }));
+      expect(report.config.configFile.status).toBe("invalid");
+      expect(report.config.authStorageMode).toEqual({
+        status: "invalid",
+        source: "config",
+        error: { message },
+      });
+      expect(report.auth.storageMode).toEqual(report.config.authStorageMode);
+      expect(report.recommendations).toContain(
+        "Fix the auth storage configuration before logging in again.",
+      );
+      expect(JSON.stringify(report)).not.toContain(contents);
+    },
+  );
+
   it("reports invalid auth config instead of throwing", async () => {
     const fs = createMockFileSystemService({
       exists: mock((path: string) =>

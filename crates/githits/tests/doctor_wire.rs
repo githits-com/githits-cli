@@ -185,6 +185,22 @@ fn doctor_separates_config_presence_and_mode_and_uses_clear_chronology() {
         "invalid"
     );
 
+    for (contents, message) in [
+        ("auth = 2026-01-02", "Expected auth to be a TOML table."),
+        (
+            "[auth]\nstorage = 123",
+            "Expected auth.storage to be a string.",
+        ),
+    ] {
+        fs::write(&config, contents).unwrap();
+        let report: Value =
+            serde_json::from_str(&output(command(home.path()).arg("--json"))).unwrap();
+        assert_eq!(report["config"]["configFile"]["status"], "invalid");
+        let storage = json!({"status":"invalid","source":"config","error":{"message":message}});
+        assert_eq!(report["config"]["authStorageMode"], storage);
+        assert_eq!(report["auth"]["storageMode"], storage);
+    }
+
     fs::write(&config, "[auth]\nstorage = \"file\"").unwrap();
     let namespace = "https://mcp.githits.com";
     write_json(

@@ -3,8 +3,8 @@ use super::LocalAuth;
 use crate::Failure;
 use crate::auth::files::{CLIENTS, DIAGNOSTICS, DocumentError, Records, SESSIONS, TOKENS};
 use crate::auth::{
-    AuthConfigError, AuthConfigFile, ConfigLocation, StorageMode, auth_scope, default_config_path,
-    env_value, parse_auth_storage_mode, read_auth_config_file,
+    AuthConfigError, AuthConfigFile, AuthConfigShape, ConfigLocation, StorageMode, auth_scope,
+    default_config_path, env_value, parse_auth_storage_mode, read_auth_config_file,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -40,6 +40,7 @@ pub(crate) enum InvalidReason {
     Json,
     JsonShape,
     Toml,
+    ConfigShape(AuthConfigShape),
     StorageMode,
     Timestamps,
     LastClear,
@@ -51,6 +52,7 @@ impl InvalidReason {
             Self::Json => "Invalid JSON",
             Self::JsonShape => "Unexpected JSON shape",
             Self::Toml => "Invalid TOML in GitHits config",
+            Self::ConfigShape(shape) => shape.message(),
             Self::StorageMode => "Invalid auth storage mode. Use \"keychain\" or \"file\".",
             Self::Timestamps => "Unexpected timestamp data",
             Self::LastClear => "diagnostics.json has an unrecognized last-clear event",
@@ -191,6 +193,7 @@ fn configured_mode(config: AuthConfigFile) -> StorageConfig {
                 let reason = match error {
                     AuthConfigError::Toml(_) => InvalidReason::Toml,
                     AuthConfigError::Mode(_) => InvalidReason::StorageMode,
+                    AuthConfigError::Shape(shape) => InvalidReason::ConfigShape(shape),
                 };
                 (
                     Probe::Invalid(reason),
@@ -537,7 +540,10 @@ mod tests {
         let path = home.path().join("config.toml");
         fs::write(&path, "[auth]\nstorage = 123").unwrap();
         let malformed = config_for_fixture(&path, "[auth]\nstorage = 123");
-        assert_eq!(malformed.mode, Probe::Invalid(InvalidReason::Toml));
+        assert_eq!(
+            malformed.mode,
+            Probe::Invalid(InvalidReason::ConfigShape(AuthConfigShape::StorageString))
+        );
         assert!(parse_auth_storage_mode("[auth]\nstorage = 123", &path).is_err());
 
         let overridden = environment_mode(path.clone(), "file");

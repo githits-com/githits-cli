@@ -251,16 +251,6 @@ fn expired_credential() -> Failure {
     )
 }
 
-#[derive(Deserialize)]
-struct Config {
-    auth: Option<AuthConfig>,
-}
-
-#[derive(Deserialize)]
-struct AuthConfig {
-    storage: Option<String>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StorageMode {
     Keychain,
@@ -373,7 +363,7 @@ fn parse_auth_storage_mode(
     contents: &str,
     path: &std::path::Path,
 ) -> Result<Option<StorageMode>, AuthConfigError> {
-    let config: Config = toml::from_str(contents).map_err(|error| {
+    let config: toml::Table = toml::from_str(contents).map_err(|error| {
         let mut detail = error.message().to_owned();
         if let Some(span) = error.span() {
             let (mut line, mut column) = (1, 1);
@@ -392,12 +382,24 @@ fn parse_auth_storage_mode(
             path.display(),
         )))
     })?;
-    config
-        .auth
-        .and_then(|auth| auth.storage)
+    let Some(auth) = config.get("auth") else {
+        return Ok(None);
+    };
+    let auth = auth
+        .as_table()
+        .ok_or(AuthConfigError::Shape(AuthConfigShape::AuthTable))?;
+    let storage = auth
+        .get("storage")
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or(AuthConfigError::Shape(AuthConfigShape::StorageString))
+        })
+        .transpose()?;
+    storage
         .filter(|mode| !mode.trim().is_empty())
         .map(|mode| {
-            StorageMode::parse(&mode, || {
+            StorageMode::parse(mode, || {
                 format!("Invalid GitHits config at {}", path.display())
             })
             .map_err(AuthConfigError::Mode)
@@ -408,12 +410,33 @@ fn parse_auth_storage_mode(
 enum AuthConfigError {
     Toml(Failure),
     Mode(Failure),
+    Shape(AuthConfigShape),
 }
 
 impl AuthConfigError {
-    fn into_failure(self) -> Failure {
+    fn into_failure(self, path: &std::path::Path) -> Failure {
         match self {
             Self::Toml(failure) | Self::Mode(failure) => failure,
+            Self::Shape(shape) => configuration(&format!(
+                "Invalid GitHits config at {}: {}",
+                path.display(),
+                shape.message()
+            )),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AuthConfigShape {
+    AuthTable,
+    StorageString,
+}
+
+impl AuthConfigShape {
+    fn message(self) -> &'static str {
+        match self {
+            Self::AuthTable => "Expected auth to be a TOML table.",
+            Self::StorageString => "Expected auth.storage to be a string.",
         }
     }
 }
@@ -423,7 +446,7 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
     match contents {
         Ok(contents) => Ok((
             parse_auth_storage_mode(&contents, &path)
-                .map_err(AuthConfigError::into_failure)?
+                .map_err(|error| error.into_failure(&path))?
                 .unwrap_or(StorageMode::Keychain),
             path,
         )),
@@ -440,6 +463,30 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auth_config_requires_a_table_and_string_storage() {
+        let path = std::path::Path::new("config.toml");
+        for contents in [
+            "auth = 2026-01-02",
+            "auth = \"synthetic-config-marker\"",
+            "auth = []",
+            "[auth]\nstorage = 123",
+        ] {
+            assert!(
+                parse_auth_storage_mode(contents, path).is_err(),
+                "accepted an invalid auth config"
+            );
+        }
+        assert!(matches!(
+            parse_auth_storage_mode("auth = { storage = \"file\" }", path),
+            Ok(Some(StorageMode::File))
+        ));
+        assert!(matches!(
+            parse_auth_storage_mode("[auth]\nstorage = \" \"", path),
+            Ok(None)
+        ));
+    }
 
     #[test]
     fn stored_credential_detects_expiry_and_the_proactive_threshold() {
