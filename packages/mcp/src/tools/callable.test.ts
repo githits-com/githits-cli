@@ -1,10 +1,10 @@
 import { describe, expect, it, mock } from "bun:test";
 import type { GitHitsService } from "@githits/core-internal";
+import { GitHitsRequestTimeoutError } from "@githits/core-internal/browser";
 import { z } from "zod";
 import {
   ApiRateLimitError,
   AuthenticationError,
-  FetchTimeoutError,
   TermsAcceptanceRequiredError,
 } from "../tools.js";
 import { toCallableTool } from "./callable.js";
@@ -129,7 +129,11 @@ describe("toCallableTool", () => {
         },
       },
       {
-        error: new FetchTimeoutError(2_500),
+        error: new GitHitsRequestTimeoutError(
+          2_500,
+          undefined,
+          "https://app.githits.com/",
+        ),
         payload: {
           error:
             "Failed to get example: The request timed out. A result may already have been saved. Do not resubmit automatically. Ask the user to check Agent sessions at https://app.githits.com/; the example can take 5-10 minutes to appear.",

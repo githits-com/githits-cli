@@ -45,6 +45,10 @@ Network URL validation is deferred until a network-capable path resolves or uses
 
 The selected MCP URL is also used as the storage key for tokens and client registrations (trailing slashes are stripped for consistent key matching). Start the CLI or local MCP process with `GITHITS_ENV=dev` to use the separate dev namespace; run `githits login` when no dev credentials exist. Returning to `prod` or leaving the selector unset finds the existing production credentials without migration. An explicit `GITHITS_MCP_URL` selects that service URL and namespace only.
 
+OAuth endpoint discovery appends `/.well-known/oauth-authorization-server` to
+that URL's path and omits its query and fragment. Credential lookup uses the
+configured namespace with the usual trailing-slash handling.
+
 ## Environment adoption evidence
 
 Service presets merged in PR [#426](https://github.com/githits-com/githits-cli/pull/426)
@@ -164,6 +168,11 @@ storage = "keychain"
 | `file` | Store OAuth tokens and DCR client secrets as plaintext JSON under the platform config auth path. |
 
 Invalid `GITHITS_AUTH_STORAGE` or `auth.storage` values fail fast with a message that includes the expected values. Runtime keychain-unavailable errors include the exact config file path and the `[auth] storage = "file"` snippet, plus a plaintext-storage warning.
+
+Both runtimes require `auth` to be a TOML table and `auth.storage` to be a
+string when present. Doctor applies the same shape check and names the field
+without quoting the configured value. The environment storage override takes
+precedence over the file.
 
 Auto-login startup checks use non-secret metadata before touching the credential store. This avoids keychain reads during ordinary command startup when the local metadata was updated recently and says an unexpired session exists. Missing, stale, expired, or malformed metadata falls back to the credential store so existing users recover after the next successful keychain/file read.
 

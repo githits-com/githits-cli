@@ -1,3 +1,4 @@
+export { isTokenRefreshTimeout } from "./auth/token-refresh-error.js";
 export {
   AgenticAskConnectionError,
   AgenticAskHttpError,
@@ -29,7 +30,6 @@ export {
   CodeNavigationVersionNotFoundError,
   MalformedCodeNavigationResponseError,
 } from "./services/code-navigation-service.js";
-export { DEFAULT_APP_URL } from "./services/config.js";
 export type { AuthenticationErrorSource } from "./services/githits-service-errors.js";
 export {
   ApiRateLimitError,

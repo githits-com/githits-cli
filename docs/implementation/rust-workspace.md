@@ -373,9 +373,10 @@ On Linux, the Rust Secret Service client uses the session D-Bus service and
 the existing `githits` service and username attributes. It preserves the
 default collection and updates existing items in place. The host can fall
 back to the kernel keyring when it cannot connect to Secret Service. A failed
-or refused item unlock after connection remains a storage error. The native
-executable builds and runs without the system C libdbus library. Desktop
-Secret Service access still requires a running provider.
+or refused item unlock after connection remains a storage error. D-Bus method
+replies have a two-second deadline. An interactive unlock prompt waits for the
+user. The native executable builds and runs without the system C libdbus library.
+Desktop Secret Service access still requires a running provider.
 
 File mode uses the canonical `auth/auth.json` under the platform configuration
 directory in [Configuration](config.md). It checks legacy TypeScript
@@ -455,14 +456,20 @@ Hosts own credentials and output framing. Embedders can inject `ExampleApi`
 and use `ExampleInput::run` without an MCP dependency.
 
 Example generation can consume credits and save a result, even when delivery
-fails. After a timeout, the CLI points to Agent sessions in the selected web
-app and tells users to allow 5-10 minutes for the example to appear before
-running again. MCP tells the agent to avoid automatic resubmission and ask the
-user to check Agent sessions in the same app. It also says the example can take
-5-10 minutes to appear. Both JSON envelopes mark the timeout as non-retryable.
-The Rust hosts also use this guidance for other
-failures where the example may have been saved. `--explain` exits before sending
-a request while the public API lacks that option. Public results carry source
+fails. When the example request times out, the CLI points to Agent sessions in
+the selected web app and tells users to allow 5-10 minutes for the example to
+appear before running again. MCP tells the agent to avoid automatic resubmission
+and ask the user to check Agent sessions in the same app. It also says the
+example can take 5-10 minutes to appear. Both JSON envelopes mark the example
+timeout as non-retryable. An OAuth client deadline or HTTP 504 from the token
+exchange reports a retryable `TIMEOUT` before an example request can be
+accepted. On the Rust forced-refresh path after a bearer rejection, a refresh
+network failure also reports a retryable `TIMEOUT`. OAuth credential rejection
+and other forced-refresh failures keep the original 401 as `AUTH_REQUIRED`. A
+failed refresh never triggers a second example POST. The Rust hosts also direct
+users to Agent sessions for other failures where the example may have been
+saved. `--explain` exits before sending a request while the public API lacks that
+option. Public results carry source
 URLs rather than native read actions. Live stage updates and language
 suggestions are also unavailable from the public route. Provider reauthentication
 keeps the recovery status and uses GitHits app guidance because the public

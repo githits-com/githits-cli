@@ -83,6 +83,7 @@ export class SettingsServiceImpl implements SettingsService {
         `${accountsUrl}/functions/v1/settings/me${suffix}`,
         {
           method,
+          redirect: "manual",
           headers: {
             Accept: "application/json",
             Authorization: `Bearer ${token}`,

@@ -155,7 +155,6 @@ CI:
 | --- | --- | --- | --- |
 | The public API accepts personal tokens | Existing TypeScript OAuth logins work in production and development. Personal tokens remain unverified. | One authenticated public API call with a personal token | Host features |
 | Rust reads and writes the keychain entries the TypeScript CLI wrote | Release tests exercise isolated Windows Credential Manager and Linux Secret Service. macOS read existing logins during the spike. | [Native auth storage](../implementation/rust-workspace.md#native-auth-storage) | Distribution prerequisites (phase 6) |
-| Config field validation matches TypeScript for incorrectly typed `auth` and `auth.storage` | Decide whether to fix TypeScript accepting a non-table `auth` value, such as a TOML date, before matching its behavior. | Port config parsing and validation. | Host features (phase 5) |
 | The public API path is efficient enough for each tool | Package info and grep measured. Other tools remain unverified. | [Package-info timing](https://github.com/githits-com/githits-cli/pull/599), [batch timing](https://github.com/githits-com/githits-cli/pull/600) and the [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Measure each tool as it is ported. | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read`, `list` and `search`. Other tools remain unverified. | Field contract table per tool | Each tool port |
 | Porting rate and total effort | The spike measured the rate for package info and grep. The later tool mix still determines total effort. | [Spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116) and each tool port | Each tool port |
@@ -431,10 +430,7 @@ Carry the storage invariants into [auth.md](../implementation/auth.md) and
 [config.md](../implementation/config.md) as they land.
 
 Personal-token admission by the public API remains unverified. Resolve that
-with an authorized public API probe before cutover. Whether to reject a
-non-table `auth` value such as a TOML date consistently in both hosts remains
-a config-validation decision. Preserve the existing Rust config policy until
-that decision and use malformed config fixtures for the recovery paths.
+with an authorized public API probe before cutover.
 Decide before cutover whether to carry over `githits auth token` for command
 substitution. Use synthetic credentials in its verification.
 
@@ -459,8 +455,7 @@ the [TypeScript text, JSON and confirmation contract](../implementation/cli-comm
 Native Doctor exposes schema-version-1 JSON and text using the
 [redacted diagnostics contract](../implementation/cli-commands.md#githits-doctor).
 The host owns runtime and service reporting. Auth owns config precedence and
-the read-only snapshot of existing canonical and legacy files. The paired
-config-validation fix remains open in the auth section above.
+the read-only snapshot of existing canonical and legacy files.
 
 ### Update check
 

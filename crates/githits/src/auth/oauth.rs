@@ -5,6 +5,8 @@ use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use std::time::Duration;
 
+pub(super) const OAUTH_TIMEOUT: Duration = Duration::from_secs(120);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Rejection {
     InvalidClient,
@@ -77,16 +79,9 @@ pub(super) async fn refresh(
     client: &ClientRegistration,
     refresh_token: &str,
 ) -> Result<RefreshedToken, RefreshError> {
-    let discovery = oauth_url(
-        &format!(
-            "{}/.well-known/oauth-authorization-server",
-            mcp_url.trim_end_matches('/')
-        ),
-        "Invalid GITHITS_MCP_URL",
-    )
-    .map_err(|error| configuration(&error.message))?;
+    let discovery = discovery_url(mcp_url)?;
     let http = Client::builder()
-        .timeout(Duration::from_secs(120))
+        .timeout(OAUTH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .build()
@@ -124,6 +119,7 @@ pub(super) async fn refresh(
     if !status.is_success() {
         return Err(match classify_rejection(status, &bytes) {
             Some(rejection) => RefreshError::Rejected(rejection),
+            None if status == StatusCode::GATEWAY_TIMEOUT => timeout_error().into(),
             None => http_error("Token refresh failed", status).into(),
         });
     }
@@ -141,6 +137,18 @@ pub(super) async fn refresh(
         refresh: token.refresh_token,
         lifetime,
     })
+}
+
+fn discovery_url(mcp_url: &str) -> Result<Url, Failure> {
+    let mut url = oauth_url(mcp_url, "Invalid GITHITS_MCP_URL")
+        .map_err(|error| configuration(&error.message))?;
+    url.set_path(&format!(
+        "{}/.well-known/oauth-authorization-server",
+        url.path().trim_end_matches('/')
+    ));
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url)
 }
 
 fn oauth_url(value: &str, message: &str) -> Result<Url, Failure> {
@@ -171,7 +179,7 @@ fn http_error(message: &str, status: StatusCode) -> Failure {
 
 fn network_error(error: reqwest::Error) -> Failure {
     if error.is_timeout() {
-        Failure::new("TIMEOUT", "GitHits OAuth request timed out.", true)
+        timeout_error()
     } else {
         Failure::new(
             "NETWORK",
@@ -179,6 +187,10 @@ fn network_error(error: reqwest::Error) -> Failure {
             true,
         )
     }
+}
+
+fn timeout_error() -> Failure {
+    Failure::new("TIMEOUT", "GitHits OAuth request timed out.", true)
 }
 
 fn classify_rejection(status: StatusCode, bytes: &[u8]) -> Option<Rejection> {
@@ -228,6 +240,27 @@ fn classify_rejection(status: StatusCode, bytes: &[u8]) -> Option<Rejection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn oauth_transport_timeout_remains_retryable() {
+        // A bound loopback socket accepts connections at the OS level but
+        // never sends an HTTP response.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/token", listener.local_addr().unwrap());
+        let error = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(100))
+            .build()
+            .unwrap()
+            .post(url)
+            .send()
+            .await
+            .unwrap_err();
+        let failure = network_error(error);
+        assert_eq!(failure.code, "TIMEOUT");
+        assert!(failure.retryable);
+        assert_eq!(failure.message, "GitHits OAuth request timed out.");
+    }
 
     #[test]
     fn terminal_refresh_rejections_follow_provider_codes_and_client_text() {

@@ -168,9 +168,9 @@ The TypeScript and native commands use `GITHITS_ACCOUNTS_URL` or the Accounts
 endpoint for the selected environment. They fetch and update settings on the
 account. The local auth configuration supplies credentials, and the existing
 OAuth store records any rotation after Terms acceptance. Terms acceptance from
-noninteractive sessions requires `--yes`. The native command validates setting
-values and obtains Terms confirmation before loading account credentials. Its
-Accounts client treats redirects as failed requests.
+noninteractive sessions requires `--yes`. Both commands validate setting values
+and obtain any required confirmation before loading account credentials. Their
+Accounts clients treat redirects as failed requests.
 
 Downstream REST and GraphQL clients recognize the structured
 `TERMS_ACCEPTANCE_REQUIRED` response, refresh OAuth at most once, and retry at

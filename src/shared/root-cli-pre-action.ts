@@ -24,13 +24,39 @@ export interface RootCliPreActionDependencies {
   exit?: (code: number) => void;
 }
 
+export function registerRootCliPreAction(
+  program: Command,
+  deps: RootCliPreActionDependencies,
+  registerDeferredCommands: (
+    autoLogin: (command: Command) => Promise<void>,
+  ) => readonly Command[],
+  beforeAction?: (command: Command) => void,
+): void {
+  const preAction = createRootCliPreAction(deps);
+  const deferred = registerDeferredCommands((command) =>
+    preAction(program, command),
+  );
+  program.hook("preAction", async (root, actionCommand) => {
+    const command = actionCommand ?? root;
+    beforeAction?.(command);
+    await preAction(root, command, {
+      deferAutoLogin: deferred.includes(command),
+    });
+  });
+}
+
 export function createRootCliPreAction(
   deps: RootCliPreActionDependencies,
-): (thisCommand: Command, actionCommand?: Command) => Promise<void> {
-  return async (thisCommand: Command, actionCommand?: Command) => {
+): (
+  thisCommand: Command,
+  actionCommand?: Command,
+  options?: { deferAutoLogin?: boolean },
+) => Promise<void> {
+  return async (thisCommand, actionCommand, { deferAutoLogin } = {}) => {
     if (thisCommand.opts().color === false) {
       process.env.NO_COLOR = "1";
     }
+    if (deferAutoLogin) return;
 
     const command = actionCommand ?? thisCommand;
     const authResult = await maybeAutoLoginBeforeCommand(command, {

@@ -20,7 +20,9 @@ import {
   getLegacyMacAuthFileStorageDirForEnv,
 } from "../services/app-config-paths.js";
 import {
+  AuthConfigError,
   type AuthStorageMode,
+  parseAuthConfigStorage,
   parseAuthStorageMode,
 } from "../services/auth-config.js";
 import { isAuthClearReason } from "../services/auth-diagnostics-storage.js";
@@ -385,29 +387,42 @@ function parseConfigStorageMode(
   contents: string,
   source: "config" | "legacy",
 ): ResolvedAuthConfig {
-  let parsed: { auth?: { storage?: unknown } };
+  let parsed: unknown;
   try {
-    parsed = parseToml(contents) as { auth?: { storage?: unknown } };
+    parsed = parseToml(contents);
   } catch {
-    return {
+    return invalidAuthConfig(
       configPath,
-      configFile: { status: "invalid", value: configPath, source },
-      authStorageMode: {
-        status: "invalid",
-        source,
-        error: { message: "Invalid TOML in GitHits config" },
-      },
-    };
+      source,
+      "Invalid TOML in GitHits config",
+    );
   }
-  const storage = parsed.auth?.storage;
-  const authStorageMode: Probe<AuthStorageMode> =
-    typeof storage === "string" && storage.trim() !== ""
-      ? storageModeProbe(storage, source)
-      : { status: "present", value: "keychain", source: "default" };
+  let storage: string | undefined;
+  try {
+    storage = parseAuthConfigStorage(parsed);
+  } catch (error) {
+    if (!(error instanceof AuthConfigError)) throw error;
+    return invalidAuthConfig(configPath, source, error.message);
+  }
+  const authStorageMode: Probe<AuthStorageMode> = storage?.trim()
+    ? storageModeProbe(storage, source)
+    : { status: "present", value: "keychain", source: "default" };
   return {
     configPath,
     configFile: { status: authStorageMode.status, value: configPath, source },
     authStorageMode,
+  };
+}
+
+function invalidAuthConfig(
+  configPath: string,
+  source: "config" | "legacy",
+  message: string,
+): ResolvedAuthConfig {
+  return {
+    configPath,
+    configFile: { status: "invalid", value: configPath, source },
+    authStorageMode: { status: "invalid", source, error: { message } },
   };
 }
 

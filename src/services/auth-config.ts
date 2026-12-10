@@ -7,12 +7,20 @@ export const AUTH_STORAGE_MODES = ["keychain", "file"] as const;
 export type AuthStorageMode = (typeof AUTH_STORAGE_MODES)[number];
 
 const AUTH_STORAGE_MODE_VALUES = new Set<string>(AUTH_STORAGE_MODES);
+const AUTH_TABLE_ERROR = "Expected auth to be a TOML table.";
 const CONFIG_SCHEMA = z
   .object({
     auth: z
-      .object({
-        storage: z.string().optional(),
-      })
+      .custom<Record<string, unknown>>((value) => {
+        if (typeof value !== "object" || value === null) return false;
+        const prototype = Object.getPrototypeOf(value);
+        return prototype === null || prototype === Object.prototype;
+      }, AUTH_TABLE_ERROR)
+      .pipe(
+        z.object({
+          storage: z.string("Expected auth.storage to be a string.").optional(),
+        }),
+      )
       .optional(),
   })
   .passthrough();
@@ -37,6 +45,17 @@ export function parseAuthStorageMode(value: string): AuthStorageMode {
   throw new AuthConfigError(
     `Invalid auth storage mode "${value}". Use "keychain" or "file". File mode stores OAuth credentials unencrypted on disk.`,
   );
+}
+
+/** Validate the auth table in an already parsed GitHits config document. */
+export function parseAuthConfigStorage(data: unknown): string | undefined {
+  const parsed = CONFIG_SCHEMA.safeParse(data);
+  if (!parsed.success) {
+    throw new AuthConfigError(
+      parsed.error.issues[0]?.message ?? AUTH_TABLE_ERROR,
+    );
+  }
+  return parsed.data.auth?.storage;
 }
 
 export async function loadAuthConfig(
@@ -69,21 +88,12 @@ export async function loadAuthConfig(
     throw error;
   }
 
-  const parsed = CONFIG_SCHEMA.safeParse(document.data);
-  if (!parsed.success) {
-    throw new AuthConfigError(
-      `Invalid GitHits config at ${document.configPath}: ${z.prettifyError(parsed.error)}`,
-    );
-  }
-
-  const configuredMode = parsed.data.auth?.storage;
-  if (configuredMode === undefined || configuredMode.trim() === "") {
-    return { storage: "keychain", configPath: document.configPath };
-  }
-
   try {
+    const configuredMode = parseAuthConfigStorage(document.data);
     return {
-      storage: parseAuthStorageMode(configuredMode),
+      storage: configuredMode?.trim()
+        ? parseAuthStorageMode(configuredMode)
+        : "keychain",
       configPath: document.configPath,
     };
   } catch (error) {
