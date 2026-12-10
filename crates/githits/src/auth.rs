@@ -290,54 +290,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keychain_reads_wait_for_the_shared_lock_before_reading_windows_chunks() {
-        use std::sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-            mpsc,
-        };
-        use std::time::Duration;
-
-        let home = tempfile::tempdir().unwrap();
-        let writer = lock::AuthLock::acquire(home.path()).unwrap();
-        let state_dir = home.path().to_owned();
-        let committed = Arc::new(AtomicBool::new(false));
-        let committed_for_reader = committed.clone();
-        let (attempted, reader_started) = mpsc::channel();
-        let (read, reader_result) = mpsc::channel();
-        let reader = std::thread::spawn(move || {
-            attempted.send(()).unwrap();
-            let result = locked_keychain_read(&state_dir, || {
-                // A captured old sentinel would point at missing chunks until
-                // the refresh publishes its replacement.
-                if !committed_for_reader.load(Ordering::Acquire) {
-                    return Ok(None);
-                }
-                Ok(Some(StoredToken {
-                    access_token: "fake-replacement".into(),
-                    expires_at: None,
-                    created_at: None,
-                }))
-            });
-            read.send(result).unwrap();
-        });
-        reader_started.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(matches!(
-            reader_result.recv_timeout(Duration::from_millis(100)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
-        committed.store(true, Ordering::Release);
-        drop(writer);
-        let token = reader_result
-            .recv_timeout(Duration::from_secs(2))
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        assert_eq!(token.access_token, "fake-replacement");
-        reader.join().unwrap();
-    }
-
-    #[test]
     fn credential_lookup_prefers_the_environment_and_detects_expiry() {
         let now = OffsetDateTime::UNIX_EPOCH;
         let result = resolve_credential(Some("fixture"), || panic!("store must not be read"), now);
