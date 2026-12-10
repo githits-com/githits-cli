@@ -27,7 +27,7 @@ def probe(token):
         if isinstance(code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", code):
             return status, code
         return status, None
-    except (ValueError, OSError, http.client.HTTPException):
+    except (OSError, http.client.HTTPException):
         return None, None
     finally:
         connection.close()
@@ -38,7 +38,9 @@ def main():
     status, code = None, None
     if not token:
         exit_code = 2
-    elif not token.startswith(("ghi-", "sk-githits-")) or token.startswith("sk-githits-proj-"):
+    elif token.startswith("sk-githits-proj-") or not re.fullmatch(
+        r"(?:ghi-|sk-githits-)[\x21-\x7e]+", token
+    ):
         exit_code = 3
     else:
         status, code = probe(token)
