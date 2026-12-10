@@ -81,7 +81,7 @@ export async function exampleAction(
       }
       throw error;
     }
-    const mapped = mapGitHitsServiceError("get example", error);
+    const mapped = mapGitHitsServiceError("get example", error, "cli");
     if (options.json) {
       console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
     } else {

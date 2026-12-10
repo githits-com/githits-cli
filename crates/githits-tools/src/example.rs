@@ -77,7 +77,7 @@ fn example_error(failure: ExampleError) -> ToolError {
         ExampleError::Api(ApiError::RateLimited {
             retry_after_seconds,
         }) => rate_limit(retry_after_seconds),
-        ExampleError::Api(ApiError::Timeout) => uncertainty("TIMEOUT", "The request timed out."),
+        ExampleError::Api(ApiError::Timeout) => timeout(),
         ExampleError::Api(ApiError::Network) => {
             uncertainty("NETWORK", "The connection could not be completed.")
         }
@@ -113,7 +113,7 @@ fn example_problem(problem: &PublicProblem) -> ToolError {
         (403, "TERMS_ACCEPTANCE_REQUIRED") => error::source_terms(problem, false),
         (403, _) => ToolError::new("ACCESS_DENIED", "Access denied.", false),
         (429, _) => rate_limit(problem.retry_after_seconds),
-        (504, _) => uncertainty("TIMEOUT", "The request timed out."),
+        (504, _) => timeout(),
         (500..=599, _) => uncertainty("BACKEND_ERROR", &problem.detail),
         (400, _) => ToolError {
             details: Some(json!({"apiCode":problem.code})),
@@ -132,6 +132,14 @@ fn rate_limit(retry_after_seconds: Option<u64>) -> ToolError {
         details: Some(details),
         ..ToolError::new("RATE_LIMITED", "Request rate limited.", true)
     }
+}
+
+fn timeout() -> ToolError {
+    ToolError::new(
+        "TIMEOUT",
+        "Failed to get example: The request timed out. A result may already have been saved.",
+        false,
+    )
 }
 
 fn uncertainty(code: &'static str, message: &str) -> ToolError {
@@ -179,7 +187,11 @@ mod tests {
             let error = example_error(failure);
             assert_eq!(error.code, code);
             assert!(!error.retryable);
-            assert!(error.message.contains("Check your saved examples"));
+            assert!(
+                error
+                    .message
+                    .contains("A result may already have been saved.")
+            );
         }
     }
 

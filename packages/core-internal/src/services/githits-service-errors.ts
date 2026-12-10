@@ -1,3 +1,5 @@
+import { FetchTimeoutError } from "../shared/fetch-timeout.js";
+
 /** Stable message used for service authentication failures. */
 export const AUTHENTICATION_REQUIRED_MESSAGE = "Authentication required.";
 export const LOCAL_AUTHENTICATION_MISSING_MESSAGE =
@@ -47,8 +49,21 @@ export class ApiRateLimitError extends Error {
 
 /** The example service returned an HTTP timeout after a possible submission. */
 export class ExampleResponseTimeoutError extends Error {
-  constructor() {
+  constructor(readonly appUrl: string) {
     super("The request timed out.");
     this.name = "ExampleResponseTimeoutError";
+  }
+}
+
+/** The local deadline expired after a possible submission. */
+export class GitHitsRequestTimeoutError extends FetchTimeoutError {
+  constructor(
+    timeoutMs: number,
+    cause: unknown,
+    readonly appUrl: string,
+  ) {
+    super(timeoutMs, { cause });
+    this.name = "GitHitsRequestTimeoutError";
+    this.message = "Request to GitHits timed out. Try again.";
   }
 }

@@ -20,6 +20,7 @@ import {
   getGitHitsEnvironment,
   getMcpStorageKeyUrl,
   getMcpUrl,
+  getServiceUrlDefaults,
   type ListService,
   ListServiceImpl,
   type PackageIntelligenceService,
@@ -369,6 +370,7 @@ export async function createContainer(
       debug: debugLog,
     };
     const serviceRuntime = {
+      appUrl: getServiceUrlDefaults(getGitHitsEnvironment()).appUrl,
       clientHeaders,
       userAgent: USER_AGENT,
       clientVersion: version,

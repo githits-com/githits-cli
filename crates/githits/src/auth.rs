@@ -33,14 +33,15 @@ pub(crate) fn add_terms_action(error: &mut Failure) {
 pub struct Environment {
     pub api_url: Url,
     pub mcp_namespace: String,
+    pub app_url: &'static str,
 }
 
 impl Environment {
     pub fn from_env() -> Result<Self, Failure> {
-        let api = if is_development()? {
-            "https://api-dev.githits.dev"
+        let (api, app_url) = if is_development()? {
+            ("https://api-dev.githits.dev", "https://dev.githits.com/")
         } else {
-            "https://api.githits.dev"
+            ("https://api.githits.dev", "https://app.githits.com/")
         };
         let api_url = env::var_os("GITHITS_PUBLIC_API_URL").unwrap_or_else(|| api.into());
         let api_url = api_url
@@ -54,6 +55,7 @@ impl Environment {
         Ok(Self {
             api_url,
             mcp_namespace,
+            app_url,
         })
     }
 

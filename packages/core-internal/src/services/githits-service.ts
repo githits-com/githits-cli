@@ -1,6 +1,5 @@
 import {
   DEFAULT_FETCH_TIMEOUT_MS,
-  FetchTimeoutError,
   fetchTextWithDiagnostics,
   isFetchTimeoutError,
 } from "../shared/fetch-timeout.js";
@@ -11,11 +10,12 @@ import {
   TermsAcceptanceRequiredError,
   throwIfTermsAcceptanceRequired,
 } from "../shared/terms-acceptance.js";
-import { validateServiceUrl } from "./config.js";
+import { getServiceUrlDefaults, validateServiceUrl } from "./config.js";
 import {
   ApiRateLimitError,
   AuthenticationError,
   ExampleResponseTimeoutError,
+  GitHitsRequestTimeoutError,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
 } from "./githits-service-errors.js";
 import {
@@ -121,6 +121,8 @@ export interface GitHitsServiceRuntimeOptions {
   clientHeaders?: ClientHeaderBuilder;
   userAgent?: string;
   exampleRequestTimeoutMs?: number;
+  /** Web app for the selected preset when the API URL may be overridden. */
+  appUrl?: string;
   diagnostics?: ServiceDiagnostics;
 }
 
@@ -231,7 +233,11 @@ export class GitHitsServiceImpl implements GitHitsService {
     } catch (cause) {
       if (isCallerAbort(cause, init.signal)) throw cause;
       if (isFetchTimeoutError(cause) || isAbortError(cause)) {
-        throw new GitHitsRequestTimeoutError(fetchOptions.timeoutMs, cause);
+        throw new GitHitsRequestTimeoutError(
+          fetchOptions.timeoutMs,
+          cause,
+          this.exampleAppUrl(),
+        );
       }
       if (cause instanceof TypeError) {
         throw new Error(
@@ -268,7 +274,7 @@ export class GitHitsServiceImpl implements GitHitsService {
           ),
         );
       case 504:
-        return new ExampleResponseTimeoutError();
+        return new ExampleResponseTimeoutError(this.exampleAppUrl());
       default: {
         if (status >= 500) {
           return new Error(
@@ -281,13 +287,13 @@ export class GitHitsServiceImpl implements GitHitsService {
       }
     }
   }
-}
 
-class GitHitsRequestTimeoutError extends FetchTimeoutError {
-  constructor(timeoutMs: number, cause: unknown) {
-    super(timeoutMs, { cause });
-    this.name = "GitHitsRequestTimeoutError";
-    this.message = "Request to GitHits timed out. Try again.";
+  private exampleAppUrl(): string {
+    // The hosted MCP host injects its REST endpoint, without a CLI preset.
+    const dev = getServiceUrlDefaults("dev");
+    const preset =
+      this.apiUrl.replace(/\/+$/, "") === dev.apiUrl ? "dev" : "prod";
+    return this.runtime.appUrl ?? getServiceUrlDefaults(preset).appUrl;
   }
 }
 

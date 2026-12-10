@@ -3500,34 +3500,61 @@ async function assertExampleFixture(
         "example terms recovery lost the acceptance action",
       );
       failure = { status: 504, code: "TIMEOUT" };
-      const timeout = await runCliWithEnv([...cli, "--json"], env, target);
-      assertJsonErrorCode(timeout, "example CLI uncertain timeout", "TIMEOUT");
-      const timeoutEnvelope = {
-        error:
-          "Failed to get example: The request timed out. A result may already have been saved. Check your saved examples before submitting again.",
-        code: "TIMEOUT",
-        retryable: false,
-      };
-      assertDeepEqual(
-        assertCleanErrorEnvelope(
-          timeout.stderr,
-          "example CLI uncertain timeout",
-        ),
-        timeoutEnvelope,
-        "example CLI uncertain timeout",
-      );
-      const mcpTimeout = await runMcpOutput(
-        EXAMPLE_TOOL,
-        { ...mcp, format: "json" },
-        env,
-        target,
-        1,
-      );
-      assertDeepEqual(
-        assertCleanErrorEnvelope(mcpTimeout, "example MCP uncertain timeout"),
-        timeoutEnvelope,
-        "example MCP uncertain timeout",
-      );
+      for (const [preset, appUrl] of [
+        ["prod", "https://app.githits.com/"],
+        ["dev", "https://dev.githits.com/"],
+      ] as const) {
+        const presetEnv = { ...env, GITHITS_ENV: preset, NO_COLOR: "1" };
+        const summary =
+          "Failed to get example: The request timed out. A result may already have been saved.";
+        const cliMessage = `${summary} Open Agent sessions at ${appUrl} and allow 5-10 minutes for the example to appear before running again.`;
+        const mcpMessage = `${summary} Do not resubmit automatically. Ask the user to check Agent sessions at ${appUrl} for the example.`;
+        const cliContext = `example CLI ${preset} uncertain timeout`;
+        const mcpContext = `example MCP ${preset} uncertain timeout`;
+
+        const cliText = await runCliWithEnv(cli, presetEnv, target);
+        assert(cliText.exitCode === 1, `${cliContext}: expected failure`);
+        assertDeepEqual(
+          cliText.stderr.trim().replace(/\s+/g, " "),
+          cliMessage,
+          cliContext,
+        );
+        const cliJson = await runCliWithEnv(
+          [...cli, "--json"],
+          presetEnv,
+          target,
+        );
+        assertJsonErrorCode(cliJson, cliContext, "TIMEOUT");
+        assertDeepEqual(
+          assertCleanErrorEnvelope(cliJson.stderr, cliContext),
+          { error: cliMessage, code: "TIMEOUT", retryable: false },
+          cliContext,
+        );
+        const mcpText = await runMcpOutput(
+          EXAMPLE_TOOL,
+          mcp,
+          presetEnv,
+          target,
+          1,
+        );
+        assertDeepEqual(
+          mcpText.trim().replace(/\s+/g, " "),
+          mcpMessage,
+          mcpContext,
+        );
+        const mcpJson = await runMcpOutput(
+          EXAMPLE_TOOL,
+          { ...mcp, format: "json" },
+          presetEnv,
+          target,
+          1,
+        );
+        assertDeepEqual(
+          assertCleanErrorEnvelope(mcpJson, mcpContext),
+          { error: mcpMessage, code: "TIMEOUT", retryable: false },
+          mcpContext,
+        );
+      }
       failure = undefined;
     }
     failure = { status: 400, code: "VALIDATION_ERROR" };
@@ -3564,7 +3591,7 @@ async function assertExampleFixture(
     );
     assertDeepEqual(
       requestCounts,
-      { public: 11, legacy: baseline ? 9 : 0 },
+      { public: 17, legacy: baseline ? 15 : 0 },
       "one fixture submission per example call",
     );
     console.log(

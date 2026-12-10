@@ -12,6 +12,7 @@ import { z } from "zod";
 export const DEFAULT_MCP_URL = "https://mcp.githits.com";
 export const DEFAULT_API_URL = "https://api.githits.com";
 export const DEFAULT_CODE_NAV_URL = "https://oss.githits.dev";
+export const DEFAULT_APP_URL = "https://app.githits.com/";
 
 export type GitHitsEnvironment = "prod" | "dev";
 const ENVIRONMENT_SCHEMA: z.ZodType<GitHitsEnvironment> = z.enum([
@@ -23,6 +24,7 @@ export interface ServiceUrlDefaults {
   readonly mcpUrl: string;
   readonly apiUrl: string;
   readonly codeNavigationUrl: string;
+  readonly appUrl: string;
 }
 
 const SERVICE_URL_DEFAULTS: Record<GitHitsEnvironment, ServiceUrlDefaults> = {
@@ -30,11 +32,13 @@ const SERVICE_URL_DEFAULTS: Record<GitHitsEnvironment, ServiceUrlDefaults> = {
     mcpUrl: DEFAULT_MCP_URL,
     apiUrl: DEFAULT_API_URL,
     codeNavigationUrl: DEFAULT_CODE_NAV_URL,
+    appUrl: DEFAULT_APP_URL,
   },
   dev: {
     mcpUrl: "https://mcp-dev.githits.com",
     apiUrl: "https://api-dev.githits.com",
     codeNavigationUrl: "https://oss-dev.githits.dev",
+    appUrl: "https://dev.githits.com/",
   },
 };
 

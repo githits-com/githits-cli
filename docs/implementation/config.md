@@ -14,6 +14,7 @@ GitHits separates its MCP server (which handles OAuth discovery and the MCP prot
 |---|---|---|---|---|
 | **MCP URL / OAuth namespace** | `https://mcp.githits.com` | `https://mcp-dev.githits.com` | `GITHITS_MCP_URL` | OAuth discovery (`.well-known`), DCR registration, auth flow, token and client storage key |
 | **REST API** | `https://api.githits.com` | `https://api-dev.githits.com` | `GITHITS_API_URL` | REST example search (`/search`) |
+| **Web app** | `https://app.githits.com/` | `https://dev.githits.com/` | None | Agent sessions link in example timeout guidance |
 | **Accounts API (CLI only)** | `https://accounts.githits.com` | `https://zcwquvryvmjuwckxdevg.supabase.co` | `GITHITS_ACCOUNTS_URL` | Self-scoped settings and Terms of Service acceptance |
 | **OSS package/source service** | `https://oss.githits.dev` | `https://oss-dev.githits.dev` | `GITHITS_CODE_NAV_URL` | Package/source service endpoint used by indexed `search` / `pkg` / `docs` / `code` tooling |
 

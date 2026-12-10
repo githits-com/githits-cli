@@ -1,8 +1,10 @@
 import {
   ApiRateLimitError,
   AuthenticationError,
+  DEFAULT_APP_URL,
   ExampleResponseTimeoutError,
   FetchTimeoutError,
+  GitHitsRequestTimeoutError,
 } from "@githits/core-internal/browser";
 import type { MappedError } from "./mapped-error.js";
 import { mapProviderReauthenticationError } from "./provider-reauthentication-error-map.js";
@@ -16,6 +18,7 @@ import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
 export function mapGitHitsServiceError(
   operation: string,
   error: unknown,
+  exampleSurface: "cli" | "mcp" = "mcp",
 ): MappedError {
   const providerError = mapProviderReauthenticationError(error);
   if (providerError) return providerError;
@@ -50,10 +53,18 @@ export function mapGitHitsServiceError(
     error instanceof ExampleResponseTimeoutError ||
     (operation === "get example" && error instanceof FetchTimeoutError)
   ) {
+    const appUrl =
+      error instanceof ExampleResponseTimeoutError ||
+      error instanceof GitHitsRequestTimeoutError
+        ? error.appUrl
+        : DEFAULT_APP_URL;
+    const action =
+      exampleSurface === "cli"
+        ? `Open Agent sessions at ${appUrl} and allow 5-10 minutes for the example to appear before running again.`
+        : `Do not resubmit automatically. Ask the user to check Agent sessions at ${appUrl} for the example.`;
     return {
       code: "TIMEOUT",
-      message:
-        "Failed to get example: The request timed out. A result may already have been saved. Check your saved examples before submitting again.",
+      message: `Failed to get example: The request timed out. A result may already have been saved. ${action}`,
       retryable: false,
       ...(error instanceof FetchTimeoutError && {
         details: { timeoutMs: error.timeoutMs },
