@@ -243,7 +243,8 @@ jobs:
 
       - name: Test Windows auth lock identity and MCP skill upkeep
         if: runner.os == 'Windows'
-        run: cargo test --locked --release -p githits --bin githits -- auth::lock::tests::windows_process_ mcp_skill::
+        run: |
+          cargo test --locked --release -p githits --bin githits -- auth::lock::tests::windows_process_ mcp_skill::
 
   compat:
     name: Compat / ${{ matrix.runtime }}
