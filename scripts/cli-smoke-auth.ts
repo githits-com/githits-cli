@@ -29,11 +29,12 @@ class FixtureFileSystem extends FileSystemServiceImpl {
   }
 }
 
-async function status(
+export async function runAuthSmokeCommand(
   target: CliLaunchTarget,
   env: Record<string, string>,
+  args = ["auth", "status"],
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const proc = Bun.spawn(appendCliArgs(target, ["auth", "status"]), {
+  const proc = Bun.spawn(appendCliArgs(target, args), {
     cwd: env.HOME,
     env,
     stdout: "pipe",
@@ -120,30 +121,36 @@ export async function runAuthLifecycleSmoke(
   }
 
   try {
-    deepStrictEqual(await status(native, env), await status(typescript, env));
+    deepStrictEqual(
+      await runAuthSmokeCommand(native, env),
+      await runAuthSmokeCommand(typescript, env),
+    );
     const envToken = {
       ...env,
       GITHITS_API_TOKEN: "fake-env-secret",
       GITHITS_AUTH_STORAGE: "invalid",
     };
     deepStrictEqual(
-      await status(native, envToken),
-      await status(typescript, envToken),
+      await runAuthSmokeCommand(native, envToken),
+      await runAuthSmokeCommand(typescript, envToken),
     );
     await seed(false);
-    deepStrictEqual(await status(native, env), await status(typescript, env));
+    deepStrictEqual(
+      await runAuthSmokeCommand(native, env),
+      await runAuthSmokeCommand(typescript, env),
+    );
     await seed(true);
-    const baseline = await status(typescript, env);
+    const baseline = await runAuthSmokeCommand(typescript, env);
     await seed(true);
-    deepStrictEqual(await status(native, env), baseline);
+    deepStrictEqual(await runAuthSmokeCommand(native, env), baseline);
 
     unavailable = true;
     for (const locale of ["en_US.UTF-8", "en_GB.UTF-8", "fi_FI.UTF-8"]) {
       await seed(true);
       const local = { ...env, LC_ALL: locale, TZ: "UTC" };
       deepStrictEqual(
-        await status(native, local),
-        await status(typescript, local),
+        await runAuthSmokeCommand(native, local),
+        await runAuthSmokeCommand(typescript, local),
       );
     }
     if (process.platform !== "win32") {
@@ -159,8 +166,8 @@ export async function runAuthLifecycleSmoke(
         if (allLocales === undefined) delete local.LC_ALL;
         else local.LC_ALL = allLocales;
         deepStrictEqual(
-          await status(native, local),
-          await status(typescript, local),
+          await runAuthSmokeCommand(native, local),
+          await runAuthSmokeCommand(typescript, local),
         );
       }
     }
@@ -170,7 +177,7 @@ export async function runAuthLifecycleSmoke(
     // a write to the same credential file through its actual auth lock.
     await seed(true);
     pending = gateRefresh();
-    const rust = status(native, env);
+    const rust = runAuthSmokeCommand(native, env);
     const waiting = await Promise.race([
       pending.entered.promise.then(() => true),
       rust.then(() => false),

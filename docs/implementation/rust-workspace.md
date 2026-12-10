@@ -358,16 +358,47 @@ The public API URL defaults to `https://api.githits.dev`.
 `GITHITS_PUBLIC_API_URL` overrides either preset and accepts HTTPS and HTTP
 loopback URLs. `GITHITS_MCP_URL` changes the credential namespace.
 
-For authenticated requests, the binary uses `GITHITS_API_TOKEN` when set.
-Otherwise it reads the OAuth session for the selected MCP URL. Use
+### Native auth storage
+
+The binary first uses `GITHITS_API_TOKEN` when set. Otherwise it reads the
+existing TypeScript CLI credential in that MCP URL's namespace. Use
 `target/release/githits login` to sign in through the browser and save a session,
-or set `GITHITS_ENV=dev` with that command to sign in to development. Native
-login and refresh write to the same credential store as TypeScript. The system
-keychain is the default, with file storage available through
-`GITHITS_AUTH_STORAGE=file` or `[auth].storage` in `config.toml`.
-macOS may request Keychain access the first time a locally rebuilt binary
-reads an existing session. See [Storage](auth.md#storage) for file locations
-and [Rust host compatibility](auth.md#rust-host-compatibility) for interoperability.
+or set `GITHITS_ENV=dev` with that command to sign in to development. The native
+host owns the storage adapter and refresh lifecycle. `GITHITS_AUTH_STORAGE`
+takes precedence over `[auth].storage` in `config.toml`. Keychain mode uses
+macOS Keychain, Windows Credential Manager, or Linux Secret Service by
+default. A locally rebuilt macOS binary may prompt for Keychain access. On
+Windows, the host reads and writes the TypeScript chunk format and removes
+retired chunks after replacing or clearing a record. The shared auth lock uses
+the Windows process handle to derive the creation timestamp at the same
+precision and in the same UTC format as TypeScript's PowerShell lookup.
+
+On Linux, the Rust Secret Service client uses the session D-Bus service and
+the existing `githits` service and username attributes. It preserves the
+default collection and updates existing items in place. The host can fall
+back to the kernel keyring when it cannot connect to Secret Service. A failed
+or refused item unlock after connection remains a storage error. D-Bus method
+replies have a two-second deadline. An interactive unlock prompt waits for the
+user. The native executable builds and runs without the system C libdbus library.
+Desktop Secret Service access still requires a running provider.
+
+File mode uses the canonical `auth/auth.json` under the platform configuration
+directory in [Configuration](config.md). It checks legacy TypeScript
+locations and prefers the newest creation time or the canonical entry when
+timestamps are ambiguous. Native auth refreshes an expired session when its
+client registration and refresh token are usable. See [Storage](auth.md#storage)
+for file locations and [Rust host compatibility](auth.md#rust-host-compatibility)
+for interoperability.
+
+The Linux Rust CI job runs `scripts/linux-keychain-smoke.sh` with the release
+CLI and its release-mode test binary. The wrapper starts an unlocked disposable
+Secret Service on a private session bus. The native CLI reads a TypeScript
+fixture, refreshes it against loopback OAuth, and logs out after TypeScript
+checks the rotated record. A release-mode test also creates a native item for
+the TypeScript reader. The Windows Test job runs the same fixture in the fresh
+hosted runner's Credential Manager and checks replacement across the chunk
+limit in both directions. The no-libdbus check inspects the Linux release ELF
+and runs help, version and a loopback API request in a pinned stock image.
 
 ## Local checks
 

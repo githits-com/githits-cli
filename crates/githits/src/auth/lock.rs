@@ -3,13 +3,16 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
+use std::process;
+#[cfg(unix)]
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const RETRY_DELAY: Duration = Duration::from_millis(25);
+#[cfg(unix)]
 const PROCESS_POLL_DELAY: Duration = Duration::from_millis(1);
 const OWNER_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const ABANDONED_AFTER: Duration = Duration::from_secs(5);
@@ -335,22 +338,28 @@ fn unambiguous_start_time(
 
 #[cfg(windows)]
 fn inspect_process(pid: i32) -> (bool, Option<String>) {
-    use std::os::windows::process::CommandExt;
-
-    let query = format!(
-        "try {{ (Get-Process -Id {pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o') }} catch {{ if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*') {{ exit 3 }}; exit 1 }}"
-    );
-    let mut command = Command::new("powershell.exe");
-    command
-        .creation_flags(0x0800_0000)
-        .args(["-NoProfile", "-NonInteractive", "-Command", &query]);
-    match process_output(command) {
-        Some((status, _)) if status.code() == Some(3) => (true, None),
-        Some((status, start)) if status.success() && !start.trim().is_empty() => {
-            (false, Some(start.trim().to_owned()))
+    match processkit::process_info(pid as u32) {
+        // A handle can outlive its process. ProcessKit leaves the parent field
+        // absent when the PID is missing from its Windows process snapshot.
+        Ok(Some(process)) if process.ppid().is_some() => {
+            (false, process.start_time().and_then(windows_process_start))
         }
-        _ => (false, None),
+        Ok(_) => (true, None),
+        Err(_) => (false, None),
     }
+}
+
+#[cfg(any(windows, test))]
+fn windows_process_start(ticks: u64) -> Option<String> {
+    const UNIX_EPOCH_TICKS: i128 = 116_444_736_000_000_000;
+    let nanos = (i128::from(ticks) - UNIX_EPOCH_TICKS) * 100;
+    let start = time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()?;
+    // TypeScript compares the UTC PowerShell `o` format byte for byte.
+    start
+        .format(time::macros::format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:7]Z"
+        ))
+        .ok()
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -358,6 +367,7 @@ fn inspect_process(_pid: i32) -> (bool, Option<String>) {
     (false, None)
 }
 
+#[cfg(unix)]
 fn process_output(mut command: Command) -> Option<(process::ExitStatus, String)> {
     let mut child = command
         .stdin(Stdio::null())
@@ -385,6 +395,33 @@ fn process_output(mut command: Command) -> Option<(process::ExitStatus, String)>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_process_start_matches_typescript_lock_timestamp() {
+        assert_eq!(
+            windows_process_start(116_444_736_012_345_671).as_deref(),
+            Some("1970-01-01T00:00:01.2345671Z")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_process_inspection_recognizes_an_exited_child_with_an_open_handle() {
+        use std::process::Command;
+
+        let current = i32::try_from(process::id()).unwrap();
+        assert!(matches!(inspect_process(current), (false, Some(_))));
+
+        let mut child = Command::new("cmd.exe")
+            .args(["/d", "/c", "exit", "0"])
+            .spawn()
+            .unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        assert!(child.wait().unwrap().success());
+        // The child's process handle remains open until Child is dropped.
+        assert_eq!(inspect_process(pid), (true, None));
+        drop(child);
+    }
 
     #[test]
     fn contenders_wait_for_the_shared_owner_and_release_its_directory() {

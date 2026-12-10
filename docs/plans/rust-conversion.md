@@ -154,14 +154,14 @@ CI:
 | Item | Status | Resolved by | Latest phase |
 | --- | --- | --- | --- |
 | The public API accepts personal tokens | Existing TypeScript OAuth logins work in production and development. Personal tokens remain unverified. | One authenticated public API call with a personal token | Host features |
-| Rust reads the keychain entries the TypeScript CLI wrote | macOS was verified with existing logins during the spike. The Windows chunk reader and Linux adapter are implemented. Their OS credential-store interoperability remains unverified. | Before publishing, run the release binary against TypeScript-written fixture entries in isolated Windows Credential Manager and Linux Secret Service stores. | Distribution (phase 6) |
+| Rust reads and writes the keychain entries the TypeScript CLI wrote | Release tests exercise isolated Windows Credential Manager and Linux Secret Service. macOS read existing logins during the spike. | [Native auth storage](../implementation/rust-workspace.md#native-auth-storage) | Distribution prerequisites (phase 6) |
 | The public API path is efficient enough for each tool | Package info and grep measured. Other tools remain unverified. | [Package-info timing](https://github.com/githits-com/githits-cli/pull/599), [batch timing](https://github.com/githits-com/githits-cli/pull/600) and the [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Measure each tool as it is ported. | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read`, `list` and `search`. Other tools remain unverified. | Field contract table per tool | Each tool port |
 | Porting rate and total effort | The spike measured the rate for package info and grep. The later tool mix still determines total effort. | [Spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116) and each tool port | Each tool port |
 | An external host can embed `githits-tools` without depending on the binary | Verified by the spike part 1 embedding test. | `crates/githits-tools/tests/embedding.rs` | Spike part 1 |
 | The pinned Rust MCP SDK can match TypeScript's oldest legacy negotiation | Verified. The supported-revisions override echoes `2024-10-07`. | [TypeScript and Rust legacy and modern wire comparison](https://github.com/githits-com/githits-cli/pull/641) | Host features (phase 5) |
-| The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
-| Linux distribution without a preinstalled D-Bus library | The host development build uses the system libdbus runtime, even for help and environment-token invocations. The TypeScript binding vendors libdbus. | Choose and verify a Linux distribution approach in an image without libdbus. Review the license obligations before choosing to bundle or statically link it. | Distribution (phase 6) |
+| The native binary and npm package must report one version from a single source | Root `package.json` already owns the npm release version and generated plugin versions. The native CLI currently repeats it in `crates/githits/Cargo.toml`. | Derive the native Cargo and platform-package versions from the root version and check the packed artifact. | [Cutover](#cutover-phase-7-distribution) |
+| Linux distribution without a preinstalled D-Bus library | The native host uses the Rust Secret Service client. The release fixture checks startup and API access in a stock image without libdbus. | [Native auth storage](../implementation/rust-workspace.md#native-auth-storage) | Distribution prerequisites (phase 6) |
 
 ## Cross-cutting considerations
 
@@ -206,20 +206,12 @@ CI:
 | 3 | Shared tool definitions | Tool names, descriptions, input schemas, annotations, and the stable guide have one authored source. Comparison covers the descriptors and output of every ported tool. | 2 (go) |
 | 4 | Tool port | All tools ported in vertical slices, each matching TypeScript output; public API gaps closed; research progress decided | 3; public API additions |
 | 5 | Host features | Login, refresh, logout, status, settings, doctor, [npm update policy](../implementation/update-check.md#native-cli), init and setup work in Rust. Stdio matches TypeScript protocol negotiation, bundled Skills delivery, deadlines and attribution. | 3 |
-| 6 | Distribution | npm package launches per-platform native binaries (macOS, Linux, Windows); release pipeline rehearsed without publishing | 4, 5 |
-| 7 | Cutover | Short TypeScript freeze; the Rust release replaces the TypeScript CLI, expected as a major version; TypeScript CLI code removed | 6; public API generally available |
+| 6 | Distribution prerequisites | The native release reads and writes existing credentials, preserves terminal session grouping and adopts system TLS trust | Stable native auth and attribution to start. |
+| 7 | Cutover | Rehearse native npm distribution, then switch the published CLI to Rust after a short TypeScript freeze. Remove the TypeScript CLI after the switch. | 4, 5, 6 and generally available public API |
 | 8 | Library consumers | `@githits/mcp` consumers can move to the Rust libraries. The authored tool contract moves before any `@githits/mcp` deprecation. | 7 |
 
 Rust `pkg info` moves to the approved batch operation and selected evidence when
 the public API deploys them. Both are Phase 4 dependencies for closing its gaps.
-
-Phase 6 preserves parent-process session grouping across the npm launcher.
-Verify that two `githits` invocations from the same shell without explicit or
-automatic session environment markers send the same session ID. An npm wrapper
-that becomes the native child's direct parent can otherwise produce a different
-ID on each invocation. The release rehearsal also verifies that the npm and
-native versions agree, including the native API client header and the version
-used for npm deprecation lookup and update-cache selection.
 
 Cutover requires output that backs every Rust tool descriptor claim. Close the public API gaps or revise the shared descriptors before shipping.
 
@@ -437,8 +429,7 @@ Port the invocation policy and bounded notice flush from
 `src/services/update-check-service.ts`. Preserve the XDG update-check file,
 success and failure windows, required-update behavior, and suppression paths
 from [update-check.md](../implementation/update-check.md). Compare fresh,
-cached, stale and offline paths using a fake clock and registry. Version-source
-changes for distribution remain Phase 6 work.
+cached, stale and offline paths using a fake clock and registry. Distribution version-source changes belong to the cutover rehearsal.
 
 ### Init and setup
 
@@ -466,14 +457,104 @@ through body consumption. The binary resolves local session headers. The
 and [wire verification](https://github.com/githits-com/githits-cli/pull/643#issuecomment-7569286940)
 cover attribution, cancellation and the delayed-body deadline.
 
-- Run the native Windows parent-PID fallback when Phase 6 builds Windows
-  binaries, or earlier if Rust CI adds a Windows job. The helper has
-  cross-compiled for Windows.
+- Run the native Windows attribution fallback in the terminal-session proof.
+  The existing parent helper has cross-compiled for Windows.
 - Port installed-skill auto-upgrade at `githits mcp` startup with init and
   setup. The general native registration smoke still stops at its
   installed-skill upgrade assertion.
 - Run the agent eval launcher against the native binary during Distribution
   or Cutover (Phases 6 and 7). The local launcher currently starts TypeScript.
+
+## Distribution (Phase 6)
+
+Complete the native host prerequisites while the published CLI remains
+TypeScript. The release-binary credential proof comes first, followed by
+terminal-session attribution and TLS trust in separate PRs. The packaging and
+signing rehearsal belongs to [Cutover](#cutover-phase-7-distribution). Native
+init and setup follows the TypeScript setup decisions in Phase 5.
+
+### Linux and Windows credential interoperability
+
+The native Linux host uses the maintained Secret Service 6 client behind
+the existing host keyring interface. See
+[Native auth storage](../implementation/rust-workspace.md#native-auth-storage)
+for backend selection, compatibility and the fixture procedure. The existing
+Linux Rust and Windows Test jobs require release-profile interoperability with
+TypeScript-written credentials in isolated system keyrings. Linux also requires
+the release CLI to load and send a loopback request in a pinned stock image
+without libdbus. Windows covers the TypeScript chunk format in both directions.
+No version or npm packaging changes are needed for this proof.
+
+### Terminal-session attribution
+
+Use the terminal session as the fallback source for inferred identity. Calls
+from one terminal session send the same ID. Preserve the existing
+`GITHITS_SESSION_ID` validation and precedence, and keep hashing inferred
+identities before they reach the wire. Retain the agent and terminal markers
+that already identify a session. Keep raw identities out of diagnostics.
+
+Before implementation, capture the exposed identities for a persistent Unix
+terminal session, separate sessions, and a real Windows console or terminal
+session. Check what BSD and Linux session or controlling-terminal information
+and Windows console information remain visible across fresh shells. Run the
+same comparison with agent hosts that create a new shell for each command.
+Some unattended hosts have neither a controlling terminal nor a shared marker.
+Document the observed fallback for each tested host.
+
+Implement the verified behavior in the canonical TypeScript session resolver
+and the native host's attribution code in one paired PR. Use loopback API
+headers to verify shared sessions, distinct sessions, explicit precedence and
+redaction, including MCP launch shapes that change shell parents. The user's
+merge decision applies to the published TypeScript change. Keep the launcher
+out of this increment.
+
+### Native TLS trust
+
+Use platform system roots for native TLS. Document how to trust an organization
+CA through the operating system and verify which certificate file and
+directory overrides the installed Rust client supports on each platform.
+The Linux release fixture with no default CA bundle rejected HTTPS when only
+`NODE_EXTRA_CA_CERTS` was set and reached the handler when the test CA was
+supplied through `SSL_CERT_FILE`. Verify `SSL_CERT_DIR` before documenting it.
+Use a private CA fixture to cover accepted trust and rejection of an untrusted
+peer. Check the clients that make public API, account, OAuth, and update
+requests since those clients also use the native TLS stack. Preserve the
+ordinary certificate and hostname verification policy.
+
+Deliver the native TLS changes and configuration documentation in a separate
+Rust-only PR after attribution. The cutover release notes must tell users
+how to migrate custom CAs from `NODE_EXTRA_CA_CERTS` to the supported system
+root configuration. The TypeScript CLI retains its Node TLS behavior through
+cutover.
+
+## Cutover (Phase 7 distribution)
+
+Rehearse npm packaging when the native host and tool parity gates are ready
+for the switch. Keep root `package.json` as the authored CLI version, and
+derive the native Cargo version and exact platform package versions from it.
+At the rehearsal, verify one version across the tarballs, CLI version, MCP
+server identity, API attribution, npm deprecation lookup and update cache.
+Stage the launcher and platform packages with exact optional dependencies so
+`npx githits@latest` still loads the correct binary. The local fixture has
+proved that a cold npm cache can resolve `latest` from staged tarballs and
+request only the matching platform tarball. Review the
+[Aigrep release workflow](https://github.com/githits-com/aigrep/blob/main/.github/workflows/release.yml)
+for the early version guard and artifact collection pattern.
+
+Decide the supported platform matrix, Linux artifact baseline, and signing
+configuration when the cutover work starts. A static musl ARM64 prototype
+ran on Alpine, and the same loopback package batch had comparable timings
+on the GNU and musl prototypes. Verify the final portable artifacts against
+the maintained Secret Service adapter and the selected TLS trust policy.
+The launcher preserves stdio, exit status, supported signals and the settled
+terminal-session attribution across actual npm launch paths.
+
+Rehearse pinned artifacts in CI before the switch. Validate the intended
+Developer ID signing and notarization path on macOS and the approved
+Authenticode and timestamping path on Windows. The unsigned rehearsal uses
+local tarballs and Actions artifacts. Signing services, publishing, tags,
+and registry changes require their own approval. Linux can use the existing
+npm integrity and provenance path.
 
 ## Phase-boundary reorientation
 
