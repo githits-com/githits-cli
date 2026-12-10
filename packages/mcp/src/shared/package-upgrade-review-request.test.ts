@@ -20,6 +20,30 @@ function batchPackage(index: number): UpgradeReviewPackageInput {
 }
 
 describe("buildPackageUpgradeReviewRequest", () => {
+  it.each([
+    ["pypi:httpx@0.28.1", "targetVersion", "target_version"],
+    ["pypi:httpx", "targetVersion", "target_version"],
+    ["httpx@0.28.1", "targetVersion", "target_version"],
+    ["0.27.2..0.28.1", "targetVersion", "target_version"],
+    ["pypi:httpx@0.27.2", "currentVersion", "current_version"],
+  ] as const)(
+    "rejects %s in %s for single reviews and batches",
+    (value, field, label) => {
+      const pair = {
+        registry: "pypi",
+        packageName: "httpx",
+        currentVersion: "0.27.2",
+        targetVersion: "0.28.1",
+        [field]: value,
+      };
+      for (const input of [pair, { packages: [pair] }]) {
+        expect(() => buildPackageUpgradeReviewRequest(input)).toThrow(
+          `Invalid ${label}. Pass a bare version`,
+        );
+      }
+    },
+  );
+
   const changelogViewCases: Array<{
     name: string;
     input: PackageUpgradeReviewRequestInput;

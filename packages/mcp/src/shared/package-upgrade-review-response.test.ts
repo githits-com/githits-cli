@@ -251,6 +251,82 @@ function formatterResponse(
 }
 
 describe("package upgrade review response", () => {
+  it("shows two confirmed target advisories and one attributed link per finding in compact text", () => {
+    const review = formatterReview();
+    const url = "https://example.com/security/target-original";
+    const publication = {
+      advisoryId: "TARGET-HIGH",
+      originalId: "TARGET-HIGH",
+      sourcePublisher: "OSV",
+    };
+    review.security.current = {
+      ...review.security.current!,
+      assessmentStatus: "UNKNOWN",
+      unknownVulnerabilityCount: 1,
+    };
+    review.security.target = {
+      ...review.security.target!,
+      affectedCount: 4,
+      advisories: [
+        { id: "TARGET-A-LOW", severity: 3, severityLabel: "low" },
+        { id: "TARGET-C-MEDIUM", severity: 6.9, severityLabel: "medium" },
+        {
+          id: "TARGET-HIGH",
+          severityLabel: "high",
+          advisoryPublications: [
+            {
+              ...publication,
+              advisoryId: "OTHER",
+              url: "https://example.com/other",
+            },
+            { ...publication, url: "ftp://example.com/unsupported" },
+            { ...publication, url },
+            {
+              ...publication,
+              url: "https://example.com/security/extra-original",
+            },
+          ],
+        },
+        { id: "TARGET-MALICIOUS", isMalicious: true },
+      ],
+    };
+    review.security.notAddressed = [
+      { id: "UNVERIFIED-ON-TARGET", severity: 10 },
+    ];
+    const partial = formatterReview({ targetVersion: "5.0.0" });
+    partial.security.target = {
+      ...partial.security.target!,
+      affectedCount: 0,
+      assessmentStatus: "UNKNOWN",
+      advisories: [],
+    };
+    const batch = formatterResponse([review, partial]);
+    const output = formatPackageUpgradeReviewTerminal(batch, {
+      terminalWidth: 72,
+    });
+    const words = output.replace(/\s+/gu, " ");
+    expect(words).toContain(
+      "Open on target: TARGET-MALICIOUS malicious, TARGET-HIGH high [1] (+2 more confirmed)",
+    );
+    expect(words).toContain("1 without a verified fix / 1 ->");
+    expect(words).toContain("target: assessment incomplete");
+    expect(output.split("Open on target:")).toHaveLength(2);
+    expect(output.split(url)).toHaveLength(2);
+    for (const omitted of [
+      "UNVERIFIED-ON-TARGET",
+      "TARGET-C-MEDIUM",
+      "TARGET-A-LOW",
+      "example.com/other",
+      "unsupported",
+      "extra-original",
+    ]) {
+      expect(output).not.toContain(omitted);
+    }
+    expect(
+      formatPackageUpgradeReviewTerminal(batch, { verbose: true }),
+    ).not.toContain("Open on target:");
+  });
+
   it("keeps the fixed release and repeated transitive advisory tied to one publication", async () => {
     const backend = structuredClone(backendResponse);
     const security = backend.reviews[0]!.security;

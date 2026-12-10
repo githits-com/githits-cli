@@ -252,6 +252,11 @@ function normaliseVersion(
   if (version === undefined) {
     throw new InvalidPackageSpecError(`${fieldName} is required.`);
   }
+  if (/[:@]|\.\./u.test(version)) {
+    throw new InvalidPackageSpecError(
+      `Invalid ${fieldName}. Pass a bare version, for example '1.2.3'.`,
+    );
+  }
   return version;
 }
 

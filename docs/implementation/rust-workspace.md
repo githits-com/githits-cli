@@ -209,7 +209,9 @@ the batch. The CLI command is `pkg upgrade-review` and the stdio tool uses
 `pkg_upgrade_review`. Both use the same formatter, with caller width, color,
 verbosity and follow-up syntax supplied by the host. Text shows available
 security, compatibility and dependency evidence. It marks classification
-coverage and ranking unavailable and keeps batches in caller order.
+coverage and ranking unavailable and keeps batches in caller order. Compact
+batches show up to two confirmed direct target advisory IDs and severity per
+review using the [shared output rules](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules).
 
 The aggregate currently lacks latest-version metadata, statement selection and
 coverage, migration guides, and per-advisory publications, assessment status and reasons. The projection keeps

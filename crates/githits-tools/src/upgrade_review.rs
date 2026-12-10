@@ -149,6 +149,11 @@ fn prepare_version(registry: &str, field: &str, version: &str) -> Result<String,
     if version.is_empty() {
         return Err(ToolError::argument(format!("{field} is required.")));
     }
+    if version.contains([':', '@']) || version.contains("..") {
+        return Err(ToolError::argument(format!(
+            "Invalid {field}. Pass a bare version, for example '1.2.3'."
+        )));
+    }
     normalise_report_version(registry, field, version)
 }
 

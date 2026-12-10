@@ -28,6 +28,10 @@ import type {
   UpgradeChangelogSelection,
   UpgradeReviewPackageRequest,
 } from "./package-upgrade-review-request.js";
+import {
+  SEVERITY_LABEL_TO_CVSS,
+  type SeverityLabel,
+} from "./package-vulnerabilities-request.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import {
@@ -536,7 +540,7 @@ export function formatPackageUpgradeReviewTerminal(
         )
       : response.reviews;
   if (reviews.length > 1) {
-    appendSection(lines, formatBatchTriage(reviews, options));
+    appendSection(lines, formatBatchTriage(reviews, options, publicationLinks));
     if (response.filter)
       appendWrappedText(
         lines,
@@ -545,7 +549,10 @@ export function formatPackageUpgradeReviewTerminal(
         width,
         "  ",
       );
-    if (!options.verbose) return `${lines.join("\n").trimEnd()}\n`;
+    if (!options.verbose) {
+      appendSection(lines, publicationLinks.format(width));
+      return `${lines.join("\n").trimEnd()}\n`;
+    }
   }
   for (const review of reviews) {
     lines.push("");
@@ -1225,6 +1232,7 @@ function formatMigrationGuides(
 function formatBatchTriage(
   reviews: UpgradeReview[],
   options: FormatPackageUpgradeReviewTerminalOptions,
+  publicationLinks: AdvisoryPublicationLinks,
 ): string[] {
   const lines = [
     sectionTitle("Batch triage - statement totals", options.useColors === true),
@@ -1268,7 +1276,7 @@ function formatBatchTriage(
       })
       .filter(Boolean)
       .join(" / ");
-    const security = `direct vulnerabilities: ${review.security.added.length} added / ${review.security.notAddressed.length} still present${uncertainty}${assessmentText ? ` / ${assessmentText}` : ""}`;
+    const security = `direct vulnerabilities: ${review.security.added.length} added / ${review.security.notAddressed.length} without a verified fix${uncertainty}${assessmentText ? ` / ${assessmentText}` : ""}${target ? "" : " / target assessment unavailable"}`;
     const transitiveText = transitive
       ? `transitive: ${transitive.introducedPackageDetailsTotalCount} added / ${transitive.stillAffectedPackageDetailsTotalCount} still affected`
       : "transitive: not checked";
@@ -1290,8 +1298,15 @@ function formatBatchTriage(
     lines.push(
       `  ${safeRiskText(`${review.registry}:${review.name} ${review.currentVersion} -> ${review.targetVersion} (${review.versionDelta})`)} | ${formatRiskTierCount(c, "must_act", "act")} | ${formatRiskTierCount(c, "should_know", "know")} | ${c.riskCoverage.itemsUnclassified} too long to classify | versions: ${riskCoverageText(c)} | ${c.riskCoverage.unitsNoImpact} labeled no impact | ${deprecation} | ${security} | ${transitiveText} | ${review.compatibility?.peerDependencyChanges.length ?? "not checked"} peer dependency changes | ${review.compatibility?.notes.length ?? "not checked"} compatibility notes | ${dependencyCount ?? "not checked"} direct dependency changes | ${issueCount ?? "not checked"} dependency issues | ${review.unknowns.length} unknowns`,
     );
-    if (!options.verbose)
+    if (!options.verbose) {
+      appendCompactTargetAdvisories(
+        lines,
+        target?.advisories ?? [],
+        width,
+        publicationLinks,
+      );
       lines.push(...formatMigrationGuides(review, options, "    "));
+    }
     if (!options.verbose && c.riskCoverage.versionsNotAssessed > 0) {
       const retry = buildChangelogRetry(
         `${review.registry}:${review.name}@${review.targetVersion}`,
@@ -1331,6 +1346,46 @@ function formatBatchTriage(
     "  ",
   );
   return lines;
+}
+
+function appendCompactTargetAdvisories(
+  lines: string[],
+  advisories: UpgradeAdvisorySummary[],
+  width: number,
+  publicationLinks: AdvisoryPublicationLinks,
+): void {
+  if (advisories.length === 0) return;
+  const preview = [...advisories]
+    .sort(
+      (a, b) =>
+        Number(b.isMalicious === true) - Number(a.isMalicious === true) ||
+        advisorySortScore(b) - advisorySortScore(a),
+    )
+    .slice(0, 2)
+    .map((advisory) => {
+      const source = publicationLinks.references(
+        advisory.id,
+        advisory.advisoryPublications,
+        1,
+      );
+      return safeRiskText(formatAdvisoryPrefix(advisory)) + source;
+    });
+  const more = advisories.length - preview.length;
+  appendWrappedText(
+    lines,
+    "    Open on target: ",
+    `${preview.join(", ")}${more > 0 ? ` (+${more} more confirmed)` : ""}`,
+    width,
+    "      ",
+  );
+}
+
+function advisorySortScore(advisory: UpgradeAdvisorySummary): number {
+  if (advisory.severity !== undefined) return advisory.severity;
+  const label = advisory.severityLabel;
+  return label && Object.hasOwn(SEVERITY_LABEL_TO_CVSS, label)
+    ? SEVERITY_LABEL_TO_CVSS[label as SeverityLabel]
+    : -1;
 }
 
 function formatCompatibilitySection(

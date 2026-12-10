@@ -266,6 +266,70 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
 }
 
 #[tokio::test]
+async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
+    let mut confirmed = review("pypi", "sample", "1", "2");
+    confirmed["security"]["target"] = json!({
+        "version": "2", "assessment_status": "affected", "affected_count": 3,
+        "unknown_count": 0, "non_affecting_count": 0, "all_count": 3,
+        "advisories": [
+            {"id": "MEDIUM-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": []},
+            {"id": "HIGH-ON-TARGET", "aliases": [], "severity_label": "high", "fixed_in": []},
+            {"id": "MALICIOUS-ON-TARGET", "aliases": [], "is_malicious": true, "fixed_in": []}
+        ]
+    });
+    confirmed["security"]["unchanged"] =
+        json!([{"id": "UNVERIFIED-ON-TARGET", "aliases": [], "severity": 10, "fixed_in": []}]);
+    let mut partial = review("pypi", "sample", "1", "3");
+    partial["security"]["target"] = json!({
+        "version": "3", "assessment_status": "unknown", "affected_count": 0,
+        "unknown_count": 0, "non_affecting_count": 0, "all_count": 0, "advisories": []
+    });
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total": 2, "reviews": [confirmed, partial]}),
+        expected_pairs: vec![("pypi", "sample", "1", "2"), ("pypi", "sample", "1", "3")],
+        expected_fields: &[
+            DirectSecurity,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+            TransitiveSecurity,
+        ],
+        expected_severity: None,
+    };
+    let outcome = input(json!({"packages": [
+        {"registry": "pypi", "package_name": "sample", "current_version": "1", "target_version": "2"},
+        {"registry": "pypi", "package_name": "sample", "current_version": "1", "target_version": "3"}
+    ]})).prepare().unwrap().run(&api).await.unwrap();
+    let options = UpgradeReviewTextOptions {
+        syntax: UpgradeReviewSyntax::Mcp,
+        width: 72,
+        color: false,
+        verbose: false,
+        changelog_action: false,
+    };
+    let text = outcome.text(options);
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains(
+        "Open on target: MALICIOUS-ON-TARGET malicious, HIGH-ON-TARGET high (+1 more confirmed)"
+    ));
+    assert!(words.contains("1 without a verified fix"));
+    assert!(words.contains("target: assessment incomplete"));
+    assert_eq!(text.matches("Open on target:").count(), 1);
+    assert!(!text.contains("MEDIUM-ON-TARGET"));
+    assert!(!text.contains("UNVERIFIED-ON-TARGET"));
+    assert!(
+        !outcome
+            .text(UpgradeReviewTextOptions {
+                verbose: true,
+                ..options
+            })
+            .contains("Open on target:")
+    );
+}
+
+#[tokio::test]
 async fn text_mode_omits_bodies_and_respects_optional_groups() {
     let api = Fixture {
         calls: AtomicUsize::new(0),
@@ -369,12 +433,24 @@ fn rejects_invalid_addressing_before_request() {
             "Pass either packages[] or registry/package_name/current_version/target_version, not both.",
         ),
         (
-            json!({"packages":vec![row;31]}),
+            json!({"packages":vec![row.clone();31]}),
             "packages[] must contain at most 30 upgrades.",
         ),
         (
             json!({"registry":"npm","package_name":"example","current_version":"1","target_version":"v2"}),
             "Invalid target_version 'v2': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '2').",
+        ),
+        (
+            override_row("current_version", "npm:@fixture/example@1"),
+            "Invalid current_version. Pass a bare version, for example '1.2.3'.",
+        ),
+        (
+            override_row("target_version", "npm:@fixture/example"),
+            "Invalid target_version. Pass a bare version, for example '1.2.3'.",
+        ),
+        (
+            json!({"packages":[override_row("target_version","npm:@fixture/example@2")]}),
+            "Invalid target_version. Pass a bare version, for example '1.2.3'.",
         ),
         (
             json!({"registry":"pub","package_name":"http","current_version":"1.1.0","target_version":"v1.2.0"}),

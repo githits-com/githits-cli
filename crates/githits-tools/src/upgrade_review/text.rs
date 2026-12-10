@@ -207,12 +207,15 @@ impl Text {
             .collect::<Vec<_>>()
             .join(" / ");
         let mut direct = format!(
-            "direct vulnerabilities: {} added / {} still present{uncertainty}",
+            "direct vulnerabilities: {} added / {} without a verified fix{uncertainty}",
             display_count(security.and_then(|value| count(&value.introduced)), "?"),
             display_count(security.and_then(|value| count(&value.unchanged)), "?"),
         );
         if !assessment_text.is_empty() {
             direct.push_str(&format!(" / {assessment_text}"));
+        }
+        if target.is_none() {
+            direct.push_str(" / target assessment unavailable");
         }
         let transitive = security
             .and_then(|value| value.transitive.as_ref())
@@ -253,6 +256,9 @@ impl Text {
             review.unknown_details.len(),
         ), "");
         if !self.options.verbose {
+            if let Some(summary) = target {
+                self.compact_target_advisories(&summary.advisories);
+            }
             for detail in &review.unknown_details {
                 self.wrapped("    Unknown: ", &unknown(detail), "      ", "");
             }
@@ -433,6 +439,28 @@ impl Text {
         self.wrapped(&format!("  {label}: "), &explanation, "    ", "");
     }
 
+    fn compact_target_advisories(&mut self, advisories: &[UpgradeAdvisory]) {
+        if advisories.is_empty() {
+            return;
+        }
+        let mut ranked: Vec<_> = advisories.iter().collect();
+        ranked.sort_by(|a, b| {
+            (b.is_malicious == Some(true))
+                .cmp(&(a.is_malicious == Some(true)))
+                .then_with(|| advisory_sort_score(b).total_cmp(&advisory_sort_score(a)))
+        });
+        let mut preview = ranked
+            .iter()
+            .take(2)
+            .map(|advisory| advisory_label(advisory))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if ranked.len() > 2 {
+            preview.push_str(&format!(" (+{} more confirmed)", ranked.len() - 2));
+        }
+        self.wrapped("    Open on target: ", &preview, "      ", "");
+    }
+
     fn advisories(&mut self, label: &str, advisories: &[UpgradeAdvisory], style: &str) {
         if advisories.is_empty() {
             return;
@@ -440,18 +468,7 @@ impl Text {
         self.line(&format!("  {label}"), style);
         let limit = self.limit(5);
         for advisory in advisories.iter().take(limit) {
-            let id = advisory
-                .id
-                .as_deref()
-                .or_else(|| advisory.aliases.first().map(String::as_str))
-                .unwrap_or("unknown-id");
-            let severity = severity(advisory.severity_label.as_deref(), advisory.severity);
-            let malicious = if advisory.is_malicious == Some(true) {
-                " malicious"
-            } else {
-                ""
-            };
-            let prefix = format!("    - {id}{severity}{malicious}");
+            let prefix = format!("    - {}", advisory_label(advisory));
             let prose = match (
                 advisory.summary.as_deref().filter(|text| !text.is_empty()),
                 advisory.fixed_in.is_empty(),
@@ -694,6 +711,33 @@ fn severity(label: Option<&str>, score: Option<f64>) -> String {
         Some(score) => format!(" {label}({score})"),
         None => format!(" {label}"),
     })
+}
+
+fn advisory_label(advisory: &UpgradeAdvisory) -> String {
+    let id = advisory
+        .id
+        .as_deref()
+        .or_else(|| advisory.aliases.first().map(String::as_str))
+        .unwrap_or("unknown-id");
+    let severity = severity(advisory.severity_label.as_deref(), advisory.severity);
+    let malicious = if advisory.is_malicious == Some(true) {
+        " malicious"
+    } else {
+        ""
+    };
+    format!("{id}{severity}{malicious}")
+}
+
+fn advisory_sort_score(advisory: &UpgradeAdvisory) -> f64 {
+    advisory
+        .severity
+        .unwrap_or_else(|| match advisory.severity_label.as_deref() {
+            Some("critical") => 9.0,
+            Some("high") => 7.0,
+            Some("medium") => 4.0,
+            Some("low") => 0.1,
+            _ => -1.0,
+        })
 }
 
 fn change_item(item: &UpgradeChange) -> String {
