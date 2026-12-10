@@ -4,6 +4,7 @@ use crate::auth::{StorageMode, diagnostics as auth};
 use crate::settings::default_accounts_url;
 use crate::{Failure, configuration, service_url};
 use clap::Args;
+use githits_tools::ApiClient;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::env;
@@ -587,11 +588,16 @@ impl ServiceProbe {
 
 fn redact_url(value: &str, name: &str) -> Result<String, String> {
     let mut url = service_url::parse(value, name)?;
-    if !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
+    let has_userinfo = !url.username().is_empty() || url.password().is_some();
+    if name == "GITHITS_PUBLIC_API_URL" && ApiClient::validate_base_url(&url).is_err() {
+        return Err(format!(
+            "Invalid {name}: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1]."
+        ));
+    }
+    if name == "GITHITS_MCP_URL" && has_userinfo {
+        return Err(format!("Invalid {name}: use HTTPS or a loopback HTTP URL."));
+    }
+    if has_userinfo || url.query().is_some() || url.fragment().is_some() {
         // A parsed HTTP(S) URL supports userinfo removal. Never display the original on failure.
         url.set_password(None)
             .map_err(|_| service_url::invalid_url(name))?;

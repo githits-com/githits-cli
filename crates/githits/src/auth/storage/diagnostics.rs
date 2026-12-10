@@ -29,9 +29,8 @@ impl From<DocumentError> for Probe<()> {
             DocumentError::Missing => Self::Missing,
             DocumentError::InvalidJson => Self::Invalid(InvalidReason::Json),
             DocumentError::InvalidShape => Self::Invalid(InvalidReason::JsonShape),
-            DocumentError::InvalidData => Self::Invalid(InvalidReason::Toml),
             DocumentError::Unreadable => Self::Unreadable,
-            DocumentError::Unavailable => Self::Unavailable,
+            DocumentError::InvalidData | DocumentError::Unavailable => Self::Unavailable,
         }
     }
 }
@@ -202,6 +201,12 @@ fn configured_mode(config: AuthConfigFile) -> StorageConfig {
             }
         },
         Err(error) => match DocumentError::from(error) {
+            DocumentError::InvalidData => (
+                Probe::Invalid(InvalidReason::Toml),
+                Probe::Invalid(InvalidReason::Toml),
+                location,
+                file_location,
+            ),
             DocumentError::Missing => (
                 Probe::Missing,
                 Probe::Present(StorageMode::Keychain),

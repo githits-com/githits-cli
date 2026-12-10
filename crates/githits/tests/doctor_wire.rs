@@ -90,7 +90,7 @@ fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
         );
     let text = output(&mut cli);
     assert!(text.contains("Runtime: rust"));
-    assert!(text.contains("API URL: overridden: https://host.example.test/api"));
+    assert!(text.contains("API URL: Invalid GITHITS_PUBLIC_API_URL:"));
     assert!(text.contains("auth.json: invalid: Invalid JSON"));
     assert!(text.contains("client.json: invalid: Unexpected JSON shape"));
     assert!(text.contains(&format!("updatedAt={NEWER}")));
@@ -115,7 +115,7 @@ fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
     assert_eq!(report["environment"]["httpsProxy"]["value"], "set");
     assert_eq!(
         report["services"]["apiUrl"],
-        json!({"source":"env","value":"https://host.example.test/api"})
+        json!({"source":"env","error":{"message":"Invalid GITHITS_PUBLIC_API_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1]."}})
     );
     assert_eq!(report["config"]["authStorageMode"]["value"], "file");
     assert_eq!(
@@ -164,6 +164,18 @@ fn doctor_separates_config_presence_and_mode_and_uses_clear_chronology() {
     assert_eq!(override_mode["config"]["authStorageMode"]["source"], "env");
     assert_eq!(override_mode["config"]["authStorageMode"]["value"], "file");
 
+    fs::write(&config, b"# Invalid UTF-8 byte here: \xff").unwrap();
+    let invalid_encoding: Value =
+        serde_json::from_str(&output(command(home.path()).arg("--json"))).unwrap();
+    assert_eq!(
+        invalid_encoding["config"]["configFile"]["status"],
+        "invalid"
+    );
+    assert_eq!(
+        invalid_encoding["config"]["authStorageMode"]["status"],
+        "invalid"
+    );
+
     fs::write(&config, "[auth]\nstorage = \"file\"").unwrap();
     let namespace = "https://mcp.githits.com";
     write_json(
@@ -182,4 +194,61 @@ fn doctor_separates_config_presence_and_mode_and_uses_clear_chronology() {
     assert!(
         active_session.contains("File auth token is missing but client/session metadata remains.")
     );
+}
+
+#[test]
+fn doctor_rejects_mcp_userinfo_and_preserves_a_valid_native_api_override() {
+    let home = tempfile::tempdir().unwrap();
+    let report: Value = serde_json::from_str(&output(
+        command(home.path())
+            .arg("--json")
+            .env(
+                "GITHITS_MCP_URL",
+                format!("https://user:{SENTINEL}@mcp.example.test/mcp"),
+            )
+            .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:8080/api"),
+    ))
+    .unwrap();
+    assert_eq!(
+        report["services"]["mcpUrl"],
+        json!({"source":"env","error":{"message":"Invalid GITHITS_MCP_URL: use HTTPS or a loopback HTTP URL."}})
+    );
+    assert_eq!(
+        report["services"]["apiUrl"],
+        json!({"source":"env","value":"http://127.0.0.1:8080/api"})
+    );
+}
+
+#[test]
+fn doctor_reports_the_native_api_validation_error_without_the_rejected_value() {
+    let home = tempfile::tempdir().unwrap();
+    for url in [
+        format!("https://user:{SENTINEL}@api.example.test/api"),
+        format!("https://api.example.test/api?token={SENTINEL}"),
+        format!("https://api.example.test/api#{SENTINEL}"),
+    ] {
+        let report: Value = serde_json::from_str(&output(
+            command(home.path())
+                .arg("--json")
+                .env("GITHITS_PUBLIC_API_URL", &url),
+        ))
+        .unwrap();
+        let api = &report["services"]["apiUrl"];
+        assert!(api.get("value").is_none());
+        let rejected = Command::new(env!("CARGO_BIN_EXE_githits"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("APPDATA", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .env("GITHITS_AUTH_STORAGE", "file")
+            .env("npm_lifecycle_event", "npx")
+            .env("GITHITS_PUBLIC_API_URL", &url)
+            .args(["pkg", "info", "npm:express", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(rejected.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&rejected.stderr).unwrap();
+        assert_eq!(api["error"]["message"], error["error"]);
+    }
 }
