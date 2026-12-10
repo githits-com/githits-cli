@@ -49,6 +49,7 @@ impl ResolveArgs {
             syntax: ResolveTargetSyntax::Cli,
             verbose: self.verbose,
             color: terminal::stdout_color(),
+            width: terminal::stdout_width(80),
         };
         let result = async {
             let api = resolve_client().await?;
@@ -125,6 +126,7 @@ pub(crate) async fn execute(input: ResolveTargetInput) -> Result<String, Failure
         syntax: ResolveTargetSyntax::Mcp,
         verbose: input.verbose,
         color: false,
+        width: 80,
     };
     let query = input.prepare(ResolveTargetSyntax::Mcp)?;
     let outcome = query.run(&resolve_client().await?).await?;

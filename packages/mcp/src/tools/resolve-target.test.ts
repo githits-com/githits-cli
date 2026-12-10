@@ -301,11 +301,13 @@ describe("resolve_target MCP adapter", () => {
     expect(text.indexOf("npm:lodash-es")).toBeLessThan(
       text.indexOf("npm:lodash ["),
     );
-    expect(text).toContain(
+    expect(text.replace(/\s+/g, " ")).toContain(
       "Name similarity is coarse lexical support; candidate order follows broader backend policy.",
     );
     expect(text).not.toContain("readiness");
-    expect(text).toContain("never auto-select the best match");
+    expect(text.replace(/\s+/g, " ")).toContain(
+      "never auto-select the best match",
+    );
     expect(text).not.toContain(
       'pass the returned target "npm:lodash-es" to the next MCP tool',
     );
@@ -357,7 +359,7 @@ describe("resolve_target MCP adapter", () => {
       "Targets:\n  1. site:expressjs.com [exact; site] · docs 128 pages\n     Related targets:",
     );
     expect(text).toContain("npm:express [related; package]");
-    expect(text).toContain(
+    expect(text.replace(/\s+/g, " ")).toContain(
       "Warning: Malicious-content status is uncertain. Verify the advisory details before using this version.",
     );
     expect(text).toContain(
@@ -366,7 +368,7 @@ describe("resolve_target MCP adapter", () => {
     expect(text).toContain(
       "Note: Additional related targets were omitted; direct matches are complete.",
     );
-    expect(text).toContain(
+    expect(text.replace(/\s+/g, " ")).toContain(
       'Next: call search with target "site:expressjs.com" and source "docs", then call read for relevant results.',
     );
     expect(text).not.toContain("Some candidates are not actionable");
@@ -420,7 +422,7 @@ describe("resolve_target MCP adapter", () => {
       { name: "Express docs" },
     );
 
-    expect(text).toContain(
+    expect(text.replace(/\s+/g, " ")).toContain(
       'Next: call search with target "site:expressjs.com" and source "docs", then call read for relevant results.',
     );
     expect(text).not.toContain("pass the returned target");
@@ -494,7 +496,7 @@ describe("resolve_target MCP adapter", () => {
         { name: "express" },
       );
 
-      expect(text).toContain(evidence);
+      expect(text.replace(/\s+/g, " ")).toContain(evidence);
       expect(text).toContain("Warning:");
       expect(text).toContain("Targets:\n  1. npm:express");
       expect(text).not.toContain("Next:");
@@ -537,7 +539,7 @@ describe("resolve_target MCP adapter", () => {
       { name: "lookalike" },
     );
 
-    expect(text).toContain(
+    expect(text.replace(/\s+/g, " ")).toContain(
       "Warning: Malicious-content status is uncertain — MAL-2026-1234 (latest version missing): https://osv.dev/vulnerability/MAL-2026-1234. Verify the advisory details before using this version.",
     );
     expect(text).not.toContain("Next:");
@@ -631,7 +633,9 @@ describe("resolve_target MCP adapter", () => {
       expect(text).not.toContain("Unconfirmed ranked candidates:");
       expect(text).toContain("Next: narrow the name or filters");
       expect(text).toContain("explicitly choose a candidate");
-      expect(text).toContain("never auto-select the best match");
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "never auto-select the best match",
+      );
     }
   });
 
@@ -758,7 +762,7 @@ describe("resolve_target MCP adapter", () => {
     expect(response.content[0]?.text).toContain(
       "Next: check spelling or registry filters",
     );
-    expect(response.content[0]?.text).toContain(
+    expect(response.content[0]?.text?.replace(/\s+/g, " ")).toContain(
       "query, preferred kind, and intent hints only rank existing candidates",
     );
     expect(response.content[0]?.text).not.toContain("include more context");
@@ -892,7 +896,7 @@ describe("resolve_target MCP adapter", () => {
     expect(text).not.toContain("\u001b");
     expect(text).not.toContain("\u0007");
     expect(text).toContain("npm:x [exact; package]");
-    expect(text).toContain("firstx");
+    expect(text.replace(/\s+/g, " ")).toContain("first x");
     expect(text.length).toBeLessThan(700);
   });
 });

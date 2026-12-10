@@ -1,13 +1,15 @@
 use super::{ResolveTargetOutcome, ResolveTargetSyntax, confident, status_actionable};
-use crate::format::{compact_number, repository_name, sanitize, shell_quote};
+use crate::format::{compact_number, repository_name, sanitize, shell_quote, wrap};
 use githits_api::{ResolveTargetCandidate, ResolveTargetMaliciousEvidence};
 use std::collections::HashSet;
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy)]
 pub struct ResolveTargetTextOptions {
     pub syntax: ResolveTargetSyntax,
     pub verbose: bool,
     pub color: bool,
+    pub width: usize,
 }
 
 impl ResolveTargetOutcome {
@@ -20,9 +22,9 @@ impl ResolveTargetOutcome {
         let name = sanitize(self.name());
         let cli = options.syntax == ResolveTargetSyntax::Cli;
         if cli && self.best().is_none() {
-            return format!(
-                "No targets found for '{name}'.\nCheck the spelling or adjust --registry filters; --query, --prefer-kind, and --intent-hint only rank existing candidates.\n"
-            );
+            output.prose(&format!("No targets found for '{name}'."), "", "");
+            output.prose("Check the spelling or adjust --registry filters; --query, --prefer-kind, and --intent-hint only rank existing candidates.", "", "");
+            return format!("{}\n", output.lines.join("\n"));
         }
 
         let next = self.next_target();
@@ -30,9 +32,11 @@ impl ResolveTargetOutcome {
             .best_candidate()
             .filter(|candidate| !response.ambiguous && confident(candidate));
         if response.ambiguous {
-            output
-                .lines
-                .push(ambiguity(&response.ambiguous_reason, options.syntax));
+            output.prose(
+                &ambiguity(&response.ambiguous_reason, options.syntax),
+                "",
+                "",
+            );
         } else if !cli {
             if let Some(target) = next.or(confident_best) {
                 let label = if next.is_some() {
@@ -53,9 +57,7 @@ impl ResolveTargetOutcome {
                     sanitize(&target.kind),
                 ));
             } else if self.best().is_none() {
-                output
-                    .lines
-                    .push(format!("No targets found for \"{name}\"."));
+                output.prose(&format!("No targets found for \"{name}\"."), "", "");
             }
         }
 
@@ -111,24 +113,26 @@ impl ResolveTargetOutcome {
             );
         } else if cli {
             let query = shell_quote(&sanitize(self.query().unwrap_or("<query>")));
-            let action = if response.ambiguous {
-                format!("Next after choosing: githits search {query} --in '<target>'")
+            let (lead, target, source) = if response.ambiguous {
+                ("Next after choosing:", "'<target>'".to_owned(), "")
             } else if let Some(target) = next {
                 let source = if target.kind == "site" {
                     " --source docs"
                 } else {
                     ""
                 };
-                format!(
-                    "Next: githits search {query} --in {}{source}",
-                    shell_quote(&sanitize(&target.target))
-                )
+                ("Next:", shell_quote(&sanitize(&target.target)), source)
             } else {
-                format!(
-                    "Next: narrow the name or filters, or explicitly choose a candidate before running githits search {query} --in '<target>'"
+                (
+                    "Next: narrow the name or filters, or explicitly choose a candidate before running",
+                    "'<target>'".to_owned(),
+                    "",
                 )
             };
-            output.note(&action, false);
+            output.command(
+                lead,
+                &format!("githits search {query} --in {target}{source}"),
+            );
         } else {
             let action = if response.ambiguous {
                 "Next: narrow the name or filters, or explicitly choose a candidate; pass its exact returned target to the next MCP tool, never auto-select.".to_owned()
@@ -146,7 +150,7 @@ impl ResolveTargetOutcome {
             } else {
                 "Next: check spelling or registry filters; query, preferred kind, and intent hints only rank existing candidates.".to_owned()
             };
-            output.lines.push(action);
+            output.prose(&action, "", "");
         }
         format!("{}\n", output.lines.join("\n"))
     }
@@ -159,10 +163,19 @@ struct Text {
 
 impl Text {
     fn styled(&self, text: &str, code: &str) -> String {
-        if self.options.syntax == ResolveTargetSyntax::Cli && self.options.color {
+        if self.options.syntax == ResolveTargetSyntax::Cli && self.options.color && !code.is_empty()
+        {
             format!("\x1b[{code}m{text}\x1b[0m")
         } else {
             text.to_owned()
+        }
+    }
+
+    fn prose(&mut self, message: &str, indent: &str, style: &str) {
+        let width = self.options.width.max(20).saturating_sub(indent.len());
+        for line in wrap(message, width, false).lines() {
+            self.lines
+                .push(self.styled(&format!("{indent}{line}"), style));
         }
     }
 
@@ -170,20 +183,25 @@ impl Text {
         if self.options.syntax == ResolveTargetSyntax::Cli {
             self.lines.push(String::new());
         }
-        self.lines.push(if dim {
-            self.styled(message, "2")
-        } else {
-            message.to_owned()
-        });
+        self.prose(message, "", if dim { "2" } else { "" });
     }
 
     fn warning(&mut self, message: &str) {
-        let warning = self.warning_text(message);
-        self.note(&warning, false);
+        if self.options.syntax == ResolveTargetSyntax::Cli {
+            self.lines.push(String::new());
+        }
+        self.prose(&format!("Warning: {message}"), "", "31");
     }
 
-    fn warning_text(&self, message: &str) -> String {
-        self.styled(&format!("Warning: {message}"), "31")
+    fn command(&mut self, lead: &str, command: &str) {
+        self.lines.push(String::new());
+        let line = format!("{lead} {command}");
+        if line.width() <= self.options.width.max(20) {
+            self.lines.push(line);
+        } else {
+            self.prose(lead, "", "");
+            self.lines.push(format!("  {command}"));
+        }
     }
 
     fn group(&mut self, group: &[ResolveTargetCandidate], index: usize, protected: &HashSet<&str>) {
@@ -239,15 +257,11 @@ impl Text {
                 self.lines.push(format!("       {line}"));
                 "         "
             };
-            if let Some(description) =
-                description(candidate.description.as_deref(), self.options.syntax)
-            {
-                self.lines
-                    .push(format!("{indent}{}", self.styled(&description, "2")));
+            if let Some(description) = description(candidate.description.as_deref()) {
+                self.prose(&description, indent, "2");
             }
             if let Some(warning) = malicious_warning(candidate) {
-                self.lines
-                    .push(format!("{indent}{}", self.warning_text(&warning)));
+                self.prose(&format!("Warning: {warning}"), indent, "31");
             }
         }
     }
@@ -324,14 +338,8 @@ impl GroupEvidence {
     }
 }
 
-fn description(value: Option<&str>, syntax: ResolveTargetSyntax) -> Option<String> {
-    let value = value?;
-    let normalized = match syntax {
-        ResolveTargetSyntax::Cli => {
-            sanitize(&value.split_whitespace().collect::<Vec<_>>().join(" "))
-        }
-        ResolveTargetSyntax::Mcp => sanitize(value),
-    };
+fn description(value: Option<&str>) -> Option<String> {
+    let normalized = sanitize(&value?.split_whitespace().collect::<Vec<_>>().join(" "));
     let normalized = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
     if normalized.is_empty() {
         return None;

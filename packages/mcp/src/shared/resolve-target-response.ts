@@ -7,7 +7,8 @@ import { colorize, dim, highlight } from "./colors.js";
 import { formatCompactNumber } from "./format-number.js";
 import { formatRepositoryTarget } from "./repository-target.js";
 import { shellQuote } from "./shell-quote.js";
-import { sanitizeTerminalText } from "./terminal-text.js";
+import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
+import { terminalWidth } from "./terminal-width.js";
 
 export interface ResolveTargetCandidatePayload {
   target: string;
@@ -141,6 +142,7 @@ export interface FormatResolveTargetTerminalOptions {
   query?: string;
   verbose?: boolean;
   useColors?: boolean;
+  width?: number;
 }
 
 export interface ResolveTargetGroup {
@@ -270,8 +272,18 @@ export function formatResolveTargetTerminal(
   result: ResolveTargetResult,
   options: FormatResolveTargetTerminalOptions,
 ): string {
+  const width = Math.max(20, options.width ?? 80);
   if (!result.best) {
-    return `No targets found for '${sanitizeTerminalText(options.name)}'.\nCheck the spelling or adjust --registry filters; --query, --prefer-kind, and --intent-hint only rank existing candidates.\n`;
+    return `${[
+      ...wrapTerminalProse(
+        `No targets found for '${sanitizeTerminalText(options.name)}'.`,
+        width,
+      ),
+      ...wrapTerminalProse(
+        "Check the spelling or adjust --registry filters; --query, --prefer-kind, and --intent-hint only rank existing candidates.",
+        width,
+      ),
+    ].join("\n")}\n`;
   }
   const useColors = options.useColors ?? false;
   const actionable = isResolveTargetActionable(result);
@@ -279,7 +291,11 @@ export function formatResolveTargetTerminal(
   const bestTarget = findResolveTargetBestTarget(result);
   const blockedBest = identityActionable && !actionable;
   const lines: string[] = [];
-  if (result.ambiguous) lines.push(ambiguityMessage(result.ambiguousReason));
+  if (result.ambiguous) {
+    lines.push(
+      ...wrapTerminalProse(ambiguityMessage(result.ambiguousReason), width),
+    );
+  }
   const hasBlockedDirectTarget = result.targets.some(
     (target) =>
       target.match !== undefined &&
@@ -290,48 +306,42 @@ export function formatResolveTargetTerminal(
   lines.push(formatResolveTargetCandidates(result, options).trimEnd());
 
   const query = sanitizeTerminalText(options.query?.trim() || "<query>");
+  const warning = (message: string): void => {
+    lines.push(
+      "",
+      ...wrapTerminalProse(`Warning: ${message}`, width).map((line) =>
+        colorize(line, "red", useColors),
+      ),
+    );
+  };
   if (blockedBest) {
     if (!bestTarget) {
-      lines.push(
-        "",
-        formatTerminalWarning(
-          "Malicious-content status is unavailable for the best match. Do not use this target.",
-          useColors,
-        ),
+      warning(
+        "Malicious-content status is unavailable for the best match. Do not use this target.",
       );
     }
-  } else if (result.ambiguous && hasBlockedDirectTarget) {
-    lines.push(
-      "",
-      formatTerminalWarning(
-        "Some candidates are not actionable. Narrow the result before continuing.",
-        useColors,
-      ),
-    );
-  } else if (result.ambiguous) {
-    lines.push(
-      "",
-      `Next after choosing: githits search ${shellQuote(query)} --in ${shellQuote("<target>")}`,
-    );
-  } else if (actionable) {
-    const sourceOption = result.best.kind === "SITE" ? " --source docs" : "";
-    lines.push(
-      "",
-      `Next: githits search ${shellQuote(query)} --in ${shellQuote(sanitizeTerminalText(result.best.searchTarget))}${sourceOption}`,
-    );
-  } else if (hasBlockedDirectTarget) {
-    lines.push(
-      "",
-      formatTerminalWarning(
-        "Some candidates are not actionable. Narrow the result before continuing.",
-        useColors,
-      ),
+  } else if ((result.ambiguous || !actionable) && hasBlockedDirectTarget) {
+    warning(
+      "Some candidates are not actionable. Narrow the result before continuing.",
     );
   } else {
-    lines.push(
-      "",
-      `Next: narrow the name or filters, or explicitly choose a candidate before running githits search ${shellQuote(query)} --in ${shellQuote("<target>")}`,
-    );
+    const source =
+      actionable && result.best.kind === "SITE" ? " --source docs" : "";
+    const target = actionable
+      ? sanitizeTerminalText(result.best.searchTarget)
+      : "<target>";
+    const command = `githits search ${shellQuote(query)} --in ${shellQuote(target)}${source}`;
+    const lead = result.ambiguous
+      ? "Next after choosing:"
+      : actionable
+        ? "Next:"
+        : "Next: narrow the name or filters, or explicitly choose a candidate before running";
+    lines.push("");
+    if (terminalWidth(`${lead} ${command}`) <= width) {
+      lines.push(`${lead} ${command}`);
+    } else {
+      lines.push(...wrapTerminalProse(lead, width), `  ${command}`);
+    }
   }
   return `${lines.join("\n")}\n`;
 }
@@ -341,11 +351,12 @@ export function formatResolveTargetCandidates(
   result: ResolveTargetResult,
   options: Pick<
     FormatResolveTargetTerminalOptions,
-    "useColors" | "verbose"
+    "useColors" | "verbose" | "width"
   > = {},
 ): string {
   if (result.targets.length === 0) return "";
   const useColors = options.useColors ?? false;
+  const width = Math.max(20, options.width ?? 80);
   const protectedKeys = new Set(result.protectedMatches.map(targetKey));
   const groups = groupResolveTargets(result.targets);
   const lines: string[] = ["Targets:"];
@@ -357,23 +368,28 @@ export function formatResolveTargetCandidates(
         protectedKeys,
         useColors,
         options.verbose === true,
+        width,
       ),
     ),
   );
   if (result.targetsTruncated) {
     lines.push(
       "",
-      dim(
+      ...wrapTerminalProse(
         "Note: Additional related targets were omitted; direct matches are complete.",
-        useColors,
-      ),
+        width,
+      ).map((line) => dim(line, useColors)),
     );
   }
   const evidenceNotes = formatResolveTargetEvidenceNotes(
     result.targets,
     options.verbose === true,
   );
-  if (evidenceNotes.length > 0) lines.push("", ...evidenceNotes);
+  if (evidenceNotes.length > 0)
+    lines.push(
+      "",
+      ...evidenceNotes.flatMap((note) => wrapTerminalProse(note, width)),
+    );
 
   return `${lines.join("\n")}\n`;
 }
@@ -403,6 +419,7 @@ function formatTerminalGroup(
   protectedKeys: ReadonlySet<string>,
   useColors: boolean,
   includeNameSimilarity: boolean,
+  width: number,
 ): string[] {
   const [lead, ...members] = group.targets;
   if (!lead) return [];
@@ -412,13 +429,13 @@ function formatTerminalGroup(
   );
   const lines = [
     `  ${groupNumber}. ${formatTerminalTargetLine(lead, evidencePlan(lead), protectedKeys, useColors)}`,
-    ...formatTerminalTargetDetails(lead, "     ", useColors),
+    ...formatTerminalTargetDetails(lead, "     ", useColors, width),
   ];
   if (members.length > 0) lines.push("     Related targets:");
   for (const member of members) {
     lines.push(
       `       ${formatTerminalTargetLine(member, evidencePlan(member), protectedKeys, useColors)}`,
-      ...formatTerminalTargetDetails(member, "         ", useColors),
+      ...formatTerminalTargetDetails(member, "         ", useColors, width),
     );
   }
   return lines;
@@ -447,17 +464,28 @@ function formatTerminalTargetDetails(
   target: ResolveTargetTarget,
   indent: string,
   useColors: boolean,
+  width: number,
 ): string[] {
   const lines: string[] = [];
-  const description = compactDescription(target.description);
-  if (description) lines.push(`${indent}${dim(description, useColors)}`);
+  const description = compactResolveTargetDescription(target.description);
+  if (description) {
+    lines.push(
+      ...wrapTerminalProse(`${indent}${description}`, width, indent).map(
+        (line) => dim(line, useColors),
+      ),
+    );
+  }
   const maliciousWarning = formatLatestVersionMaliciousStatus(
     target.latestVersionMaliciousStatus,
     target.latestVersionMaliciousEvidence,
   );
   if (maliciousWarning) {
     lines.push(
-      `${indent}${formatTerminalWarning(maliciousWarning, useColors)}`,
+      ...wrapTerminalProse(
+        `${indent}Warning: ${maliciousWarning}`,
+        width,
+        indent,
+      ).map((line) => colorize(line, "red", useColors)),
     );
   }
   return lines;
@@ -645,10 +673,6 @@ function formatMaliciousClassificationReasons(
     .join(", ");
 }
 
-function formatTerminalWarning(message: string, useColors: boolean): string {
-  return colorize(`Warning: ${message}`, "red", useColors);
-}
-
 export function isResolveTargetIdentityActionable(
   result: Pick<ResolveTargetResult, "ambiguous" | "best">,
 ): boolean {
@@ -693,7 +717,9 @@ function ambiguityMessage(reason: string): string {
   }
 }
 
-function compactDescription(value: string | undefined): string | undefined {
+export function compactResolveTargetDescription(
+  value: string | undefined,
+): string | undefined {
   const normalized = sanitizeTerminalText((value ?? "").replace(/\s+/g, " "))
     .replace(/\s+/g, " ")
     .trim();
