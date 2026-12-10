@@ -200,8 +200,7 @@ invocation policy, stderr notices, and post-command flush windows with the
 TypeScript CLI. It enforces cached deprecation before parsing arguments or
 starting MCP. A blocked invocation exits before refreshing npm. The native
 checker uses `reqwest` with a one-second deadline through response consumption.
-Native stdio starts with `githits mcp start`. The bare `githits mcp` setup
-entry point is part of native setup parity.
+Native stdio starts with `githits mcp start`.
 
 ## Backend Compatibility Signals
 

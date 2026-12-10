@@ -444,6 +444,7 @@ definitions. Match interactive and `--yes` setup, project and user scope,
 fixtures to compare setup, repeated runs, and recovery with TypeScript,
 including file changes and the CLI/MCP route selected for each supported
 agent. Reorient against the TypeScript setup PRs before detailing this slice.
+Match the bare `githits mcp` entry point as part of setup parity.
 
 ### Native MCP host parity
 
