@@ -7,11 +7,7 @@ import re
 import sys
 
 
-def probe():
-    token = os.environ.get("GITHITS_DEV_PERSONAL_TOKEN", "")
-    if not token.startswith(("ghi-", "sk-githits-")) or token.startswith("sk-githits-proj-"):
-        return None, None
-
+def probe(token):
     connection = http.client.HTTPSConnection("api-dev.githits.dev", timeout=10)
     try:
         # Use the fixed HTTPS host directly, with no redirect or proxy forwarding.
@@ -37,7 +33,19 @@ def probe():
         connection.close()
 
 
-if __name__ == "__main__":
-    status, code = probe()
+def main():
+    token = os.environ.get("GITHITS_DEV_PERSONAL_TOKEN", "")
+    status, code = None, None
+    if not token:
+        exit_code = 2
+    elif not token.startswith(("ghi-", "sk-githits-")) or token.startswith("sk-githits-proj-"):
+        exit_code = 3
+    else:
+        status, code = probe(token)
+        exit_code = 4 if status is None else int(not 200 <= status < 300)
     print(json.dumps({"status": status, "code": code}))
-    sys.exit(2 if status is None else int(not 200 <= status < 300))
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
