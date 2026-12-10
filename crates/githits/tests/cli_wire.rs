@@ -1578,6 +1578,38 @@ fn auth_status_refreshes_expired_tokens_and_preserves_a_second_namespace() {
 }
 
 #[test]
+fn auth_refresh_discovers_metadata_without_query_or_fragment_in_the_request() {
+    let home = tempfile::tempdir().unwrap();
+    let (origin, server) = oauth_test_server(|url| {
+        vec![
+            oauth_metadata(url),
+            ("200 OK", r#"{"access_token":"fake-fresh-access"}"#.into()),
+        ]
+    });
+    let scope = format!("{origin}/tenant%2Fname/mcp///?fixture=value#fragment");
+    let store = home.path().join("githits/auth");
+    save_auth_fixture(&store, &scope, Some("2025-01-01T01:00:00.000Z"));
+    let result = file_auth_cli(home.path(), &scope)
+        .args(["auth", "status"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert!(
+        result
+            .stdout
+            .starts_with(b"Authenticated (token refreshed).")
+    );
+    let requests = server.join().unwrap();
+    assert!(
+        requests[0].starts_with("GET /tenant%2Fname/mcp/.well-known/oauth-authorization-server ")
+    );
+    assert!(requests[1].starts_with("POST /token "));
+    let stored: Value =
+        serde_json::from_slice(&std::fs::read(store.join("auth.json")).unwrap()).unwrap();
+    assert_eq!(stored["tokens"][scope]["accessToken"], "fake-fresh-access");
+}
+
+#[test]
 fn retry_preserves_all_attribution_on_both_attempts() {
     let home = tempfile::tempdir().unwrap();
     let (scope, server) = oauth_test_server(|url| {

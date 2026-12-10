@@ -172,9 +172,11 @@ export class AuthServiceImpl implements AuthService {
   ) {}
 
   async discoverEndpoints(mcpBaseUrl: string): Promise<OAuthMetadata> {
-    const validatedBaseUrl = validateServiceUrl(mcpBaseUrl, "GITHITS_MCP_URL");
-    const url = `${validatedBaseUrl.replace(/\/+$/, "")}/.well-known/oauth-authorization-server`;
-    const response = await fetchWithTimeout(url, {}, this.fetchOptions());
+    const url = new URL(validateServiceUrl(mcpBaseUrl, "GITHITS_MCP_URL"));
+    url.pathname = `${url.pathname.replace(/\/+$/, "")}/.well-known/oauth-authorization-server`;
+    url.search = "";
+    url.hash = "";
+    const response = await fetchWithTimeout(url.href, {}, this.fetchOptions());
 
     if (!response.ok) {
       throw new Error(

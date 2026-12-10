@@ -149,6 +149,29 @@ describe("AuthServiceImpl", () => {
       });
     });
 
+    it.each([
+      ["http://127.0.0.1:8080/?fixture=value", "http://127.0.0.1:8080"],
+      ["https://mcp.example.com/mcp#fragment", "https://mcp.example.com/mcp"],
+      [
+        "https://mcp.example.com/tenant%2Fname/mcp///?fixture=value#fragment",
+        "https://mcp.example.com/tenant%2Fname/mcp",
+      ],
+    ])("discovers OAuth metadata from the path in %s", async (mcpUrl, base) => {
+      const fetchFn = mock((_url: string) =>
+        Promise.resolve(
+          jsonResponse({
+            authorization_endpoint: "https://auth.example.com/authorize",
+            token_endpoint: "https://auth.example.com/token",
+            registration_endpoint: "https://auth.example.com/register",
+          }),
+        ),
+      );
+      await new AuthServiceImpl(asFetchFn(fetchFn)).discoverEndpoints(mcpUrl);
+      expect(fetchFn.mock.calls[0]?.[0]).toBe(
+        `${base}/.well-known/oauth-authorization-server`,
+      );
+    });
+
     it("rejects insecure discovered endpoints", async () => {
       const fetchFn = mock(() =>
         Promise.resolve(

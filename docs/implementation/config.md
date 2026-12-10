@@ -45,6 +45,10 @@ Network URL validation is deferred until a network-capable path resolves or uses
 
 The selected MCP URL is also used as the storage key for tokens and client registrations (trailing slashes are stripped for consistent key matching). Start the CLI or local MCP process with `GITHITS_ENV=dev` to use the separate dev namespace; run `githits login` when no dev credentials exist. Returning to `prod` or leaving the selector unset finds the existing production credentials without migration. An explicit `GITHITS_MCP_URL` selects that service URL and namespace only.
 
+OAuth endpoint discovery appends `/.well-known/oauth-authorization-server` to
+that URL's path and omits its query and fragment. Credential lookup uses the
+configured namespace with the usual trailing-slash handling.
+
 ## Environment adoption evidence
 
 Service presets merged in PR [#426](https://github.com/githits-com/githits-cli/pull/426)

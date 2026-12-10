@@ -79,14 +79,7 @@ pub(super) async fn refresh(
     client: &ClientRegistration,
     refresh_token: &str,
 ) -> Result<RefreshedToken, RefreshError> {
-    let discovery = oauth_url(
-        &format!(
-            "{}/.well-known/oauth-authorization-server",
-            mcp_url.trim_end_matches('/')
-        ),
-        "Invalid GITHITS_MCP_URL",
-    )
-    .map_err(|error| configuration(&error.message))?;
+    let discovery = discovery_url(mcp_url)?;
     let http = Client::builder()
         .timeout(OAUTH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
@@ -144,6 +137,18 @@ pub(super) async fn refresh(
         refresh: token.refresh_token,
         lifetime,
     })
+}
+
+fn discovery_url(mcp_url: &str) -> Result<Url, Failure> {
+    let mut url = oauth_url(mcp_url, "Invalid GITHITS_MCP_URL")
+        .map_err(|error| configuration(&error.message))?;
+    url.set_path(&format!(
+        "{}/.well-known/oauth-authorization-server",
+        url.path().trim_end_matches('/')
+    ));
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url)
 }
 
 fn oauth_url(value: &str, message: &str) -> Result<Url, Failure> {
