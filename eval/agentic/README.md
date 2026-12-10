@@ -57,9 +57,10 @@ run. Use `githits.exe` on Windows. The MCP surface starts the selected
 binary with `mcp start`. The skills surface puts a shim for the same binary on
 the isolated workspace's `PATH` and installs skills from the target checkout.
 Relative binary paths resolve from the measurement checkout. Select a binary
-built from the intended target revision. The run records its path in
-`run.json`. Published mode and the TypeScript-only `--experimental-tools`
-flag are incompatible with `--cli-bin`.
+built from the intended target revision. The run records the binary path
+and SHA-256 at launch in `run.json`. Its Git metadata describes the target
+checkout. Published mode and the TypeScript-only `--experimental-tools` flag
+are incompatible with `--cli-bin`.
 
 Run the same workload with and without `--cli-bin` into separate output
 directories. Use `agent:e2e:report --compare` to compare calls and final

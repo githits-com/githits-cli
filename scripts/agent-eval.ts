@@ -2844,6 +2844,7 @@ export async function runAgentEval(
   dependencies: AgentEvalDependencies = DEFAULT_AGENT_EVAL_DEPENDENCIES,
 ): Promise<void> {
   validateCliBinaryScope(options);
+  let cliBinSha256: string | undefined;
   if (options.cliBin !== undefined) {
     assert(
       isAbsolute(options.cliBin) &&
@@ -2855,6 +2856,9 @@ export async function runAgentEval(
     } catch {
       throw new Error("--cli-bin must point to an executable file");
     }
+    cliBinSha256 = createHash("sha256")
+      .update(readFileSync(options.cliBin))
+      .digest("hex");
   }
   if (options.codexConfigPath) {
     options = {
@@ -2996,7 +3000,10 @@ export async function runAgentEval(
     surface: options.surface,
     server: options.server,
     ...(options.cliBin !== undefined
-      ? { cliBin: redactText(options.cliBin, runtimeConfigRedactionValues) }
+      ? {
+          cliBin: redactText(options.cliBin, runtimeConfigRedactionValues),
+          cliBinSha256,
+        }
       : {}),
     ...(options.mcpProtocol ? { mcpProtocol: options.mcpProtocol } : {}),
     guidanceProfile: options.guidanceProfile,

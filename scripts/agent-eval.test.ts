@@ -569,14 +569,16 @@ describe("agent eval harness", () => {
     ]);
   });
 
-  it("records the selected binary in a native run artifact", async () => {
+  it("records the selected binary path and bytes in a native run artifact", async () => {
     const outDir = mkdtempSync(join(tmpdir(), "agent-eval-native-run-"));
     try {
+      const binary = join(outDir, "githits-fixture.exe");
+      writeFileSync(binary, "fixture binary\n", { mode: 0o755 });
       const options = parseArgs([
         "--surface",
         "skills",
         "--cli-bin",
-        process.execPath,
+        binary,
         "--out",
         outDir,
         "--dry-run",
@@ -590,7 +592,9 @@ describe("agent eval harness", () => {
       expect(run).toMatchObject({
         server: "local",
         surface: "skills",
-        cliBin: process.execPath,
+        cliBin: binary,
+        cliBinSha256:
+          "64ebca93757ec4c6995c8b2e690dbd80ba04ad2126139f82568e7e7adb02b092",
       });
     } finally {
       rmSync(outDir, { recursive: true, force: true });
