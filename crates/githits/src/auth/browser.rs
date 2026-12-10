@@ -43,14 +43,6 @@ const POWERSHELL: &str = "System32/WindowsPowerShell/v1.0/powershell.exe";
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn open_with_powershell(shell: &std::path::Path, url: &str) -> io::Result<()> {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
-
-    // Pass a single literal URL even when it contains PowerShell syntax or query separators.
-    let script = format!(
-        "$ErrorActionPreference = 'Stop'; Start-Process '{}'",
-        url.replace('\'', "''")
-    );
-    let utf16: Vec<_> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let status = quiet(shell)
         .current_dir(shell.parent().expect("PowerShell directory"))
         .args([
@@ -59,7 +51,7 @@ fn open_with_powershell(shell: &std::path::Path, url: &str) -> io::Result<()> {
             "-NonInteractive",
             "-EncodedCommand",
         ])
-        .arg(STANDARD.encode(utf16))
+        .arg(powershell_command(url))
         .status()?;
     if status.success() {
         Ok(())
@@ -68,6 +60,19 @@ fn open_with_powershell(shell: &std::path::Path, url: &str) -> io::Result<()> {
             "PowerShell browser launcher returned {status}"
         )))
     }
+}
+
+#[cfg(any(test, target_os = "windows", target_os = "linux"))]
+fn powershell_command(url: &str) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    // Pass a single literal URL even when it contains PowerShell syntax or query separators.
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'; Start-Process '{}'",
+        url.replace('\'', "''")
+    );
+    let utf16: Vec<_> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    STANDARD.encode(utf16)
 }
 
 #[cfg(target_os = "linux")]
@@ -87,6 +92,14 @@ fn wsl_powershell() -> Option<std::path::PathBuf> {
         return None;
     }
     let config = fs::read_to_string("/etc/wsl.conf").unwrap_or_default();
+    let shell = Path::new(wsl_mount_root(&config))
+        .join("c/Windows")
+        .join(POWERSHELL);
+    shell.is_file().then_some(shell)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn wsl_mount_root(config: &str) -> &str {
     let mut section = "";
     let mut mount = "/mnt";
     for line in config.lines().map(str::trim) {
@@ -100,6 +113,34 @@ fn wsl_powershell() -> Option<std::path::PathBuf> {
             mount = value.trim_matches(['\'', '"']);
         }
     }
-    let shell = Path::new(mount).join("c/Windows").join(POWERSHELL);
-    shell.is_file().then_some(shell)
+    mount
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn powershell_receives_one_encoded_literal_url() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let encoded = powershell_command("https://example.test/authorize?next=a'b&keep=$value");
+        let bytes = STANDARD.decode(encoded).unwrap();
+        let (words, remainder) = bytes.as_chunks::<2>();
+        assert!(remainder.is_empty());
+        let utf16: Vec<_> = words.iter().copied().map(u16::from_le_bytes).collect();
+        assert_eq!(
+            String::from_utf16(&utf16).unwrap(),
+            "$ErrorActionPreference = 'Stop'; Start-Process 'https://example.test/authorize?next=a''b&keep=$value'"
+        );
+    }
+
+    #[test]
+    fn wsl_reads_the_mount_root_from_the_automount_section() {
+        assert_eq!(wsl_mount_root("[network]\nroot=/ignored"), "/mnt");
+        assert_eq!(
+            wsl_mount_root("[automount]\nroot = '/mount/'\n[network]\nroot=/ignored"),
+            "/mount/"
+        );
+    }
 }

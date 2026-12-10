@@ -7,6 +7,7 @@ use hyper::server::conn::http1;
 use hyper::{Request, Response, StatusCode, service::service_fn};
 use hyper_util::rt::TokioIo;
 use std::convert::Infallible;
+use std::io::ErrorKind;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,7 +17,9 @@ use tokio::task::{JoinHandle, JoinSet};
 pub(super) const TIMEOUT_MESSAGE: &str = "Authentication timed out after 5 minutes. The browser link has expired, so it will not work anymore. Run the same command again to try signing in again.";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-pub(super) struct Callback(JoinHandle<Result<String, Failure>>);
+type Outcome = Result<String, Failure>;
+
+pub(super) struct Callback(JoinHandle<Result<Outcome, Failure>>);
 
 impl Callback {
     pub(super) async fn start(port: u16, state: String) -> Result<Self, Failure> {
@@ -26,9 +29,9 @@ impl Callback {
         Ok(Self(tokio::spawn(serve(listener, state))))
     }
 
-    pub(super) async fn finish(mut self) -> Result<Result<String, Failure>, Failure> {
+    pub(super) async fn finish(mut self) -> Result<Outcome, Failure> {
         match tokio::time::timeout(CALLBACK_TIMEOUT, &mut self.0).await {
-            Ok(result) => result.map_err(|_| protocol_error("Authentication callback failed.")),
+            Ok(result) => result.map_err(|_| protocol_error("Authentication callback failed."))?,
             Err(_) => {
                 self.0.abort();
                 // Wait for the listener task to release its socket, without waiting on connections.
@@ -45,7 +48,7 @@ impl Drop for Callback {
     }
 }
 
-async fn serve(listener: TcpListener, state: String) -> Result<String, Failure> {
+async fn serve(listener: TcpListener, state: String) -> Result<Outcome, Failure> {
     let state: Arc<str> = state.into();
     let handled = Arc::new(AtomicBool::new(false));
     let mut connections = JoinSet::new();
@@ -53,11 +56,16 @@ async fn serve(listener: TcpListener, state: String) -> Result<String, Failure> 
         tokio::select! {
             completed = connections.join_next(), if !connections.is_empty() => {
                 if let Some(Ok(Some(outcome))) = completed {
-                    return outcome;
+                    return Ok(outcome);
                 }
             }
             accepted = listener.accept() => {
-                let (stream, _) = accepted.map_err(|_| protocol_error("Authentication callback failed."))?;
+                let (stream, _) = match accepted {
+                    Ok(connection) => connection,
+                    // A client that vanished before accept has no bearing on the pending callback.
+                    Err(error) if matches!(error.kind(), ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset) => continue,
+                    Err(_) => return Err(protocol_error("Authentication callback failed.")),
+                };
                 let handled = handled.clone();
                 let state = state.clone();
                 connections.spawn(async move {
@@ -80,7 +88,7 @@ fn response(
     request: Request<Incoming>,
     expected_state: &str,
     handled: &AtomicBool,
-    outcome: &Mutex<Option<Result<String, Failure>>>,
+    outcome: &Mutex<Option<Outcome>>,
 ) -> Response<Full<Bytes>> {
     let uri = request.uri();
     let (status, body) = match uri.path() {
@@ -112,10 +120,7 @@ fn response(
         .expect("callback response")
 }
 
-fn evaluate(
-    query: Option<&str>,
-    expected_state: &str,
-) -> (StatusCode, String, Result<String, Failure>) {
+fn evaluate(query: Option<&str>, expected_state: &str) -> (StatusCode, String, Outcome) {
     let mut url = Url::parse("http://127.0.0.1/callback").expect("callback base URL");
     url.set_query(query);
     let first = |name| {
