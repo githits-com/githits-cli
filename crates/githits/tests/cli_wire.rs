@@ -753,11 +753,30 @@ fn code_diff_cli_replays_the_typed_missing_version_action() {
 #[test]
 fn code_diff_mcp_renders_a_typed_missing_version_action() {
     let (url, server) = api_fixture_server("404 Not Found", CODE_DIFF_MISSING_VERSION);
-    let mut child = without_npm_update_check()
+    let result = call_mcp_tool(
+        without_npm_update_check()
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture"),
+        "code_diff",
+        serde_json::json!({"target":"npm:@fixture/example","from":"1.0","to":"9.0.0"}),
+    );
+    assert!(
+        server
+            .join()
+            .unwrap()
+            .starts_with("POST /v1/code/diff?fields=files ")
+    );
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        result["content"][0]["text"],
+        "The requested release is unavailable.\nComparison side: to\n\nRetry code_diff with to=\"2.0.0\"."
+    );
+}
+
+fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
+    let mut child = command
         .args(["mcp", "start"])
-        .env("GITHITS_ENV", "prod")
-        .env("GITHITS_PUBLIC_API_URL", url)
-        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -772,22 +791,12 @@ fn code_diff_mcp_renders_a_typed_missing_version_action() {
         r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
     )
     .unwrap();
-    writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"code_diff","arguments":{"target":"npm:@fixture/example","from":"1.0","to":"9.0.0"}}})).unwrap();
+    writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
     let response: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
     drop(input);
     assert!(child.wait().unwrap().success());
-    assert!(
-        server
-            .join()
-            .unwrap()
-            .starts_with("POST /v1/code/diff?fields=files ")
-    );
     assert_eq!(response["id"], 2);
-    assert_eq!(response["result"]["isError"], true);
-    assert_eq!(
-        response["result"]["content"][0]["text"],
-        "The requested release is unavailable.\nComparison side: to\n\nRetry code_diff with to=\"2.0.0\"."
-    );
+    response["result"].clone()
 }
 
 #[test]
@@ -1358,6 +1367,97 @@ fn oauth_metadata(url: &str) -> (&'static str, String) {
         })
         .to_string(),
     )
+}
+
+#[test]
+fn example_hosts_distinguish_oauth_and_generation_timeouts() {
+    const GATEWAY_TIMEOUT: &str = "504 Gateway Timeout";
+    for mcp in [false, true] {
+        for stage in ["proactive", "forced", "generation"] {
+            let home = tempfile::tempdir().unwrap();
+            let (scope, server) = oauth_test_server(|url| {
+                let refresh_timeout = (GATEWAY_TIMEOUT, "{}".into());
+                match stage {
+                    "proactive" => vec![oauth_metadata(url), refresh_timeout],
+                    "forced" => vec![
+                        (
+                            "401 Unauthorized",
+                            r#"{"code":"AUTHENTICATION_REQUIRED"}"#.into(),
+                        ),
+                        oauth_metadata(url),
+                        refresh_timeout,
+                    ],
+                    _ => vec![(
+                        GATEWAY_TIMEOUT,
+                        r#"{"code":"TIMEOUT","detail":"Example fixture timed out."}"#.into(),
+                    )],
+                }
+            });
+            let expiry = (stage == "proactive").then_some("2025-01-02T03:04:05.000Z");
+            save_auth_fixture(&home.path().join("githits/auth"), &scope, expiry);
+            let mut command = file_auth_cli(home.path(), &scope);
+            command
+                .env("GITHITS_PUBLIC_API_URL", &scope)
+                .env("GITHITS_DISABLE_UPDATE_CHECK", "1");
+            let error: Value = if mcp {
+                let result = call_mcp_tool(
+                    &mut command,
+                    "get_example",
+                    serde_json::json!({"query":"fixed-probe","format":"json"}),
+                );
+                assert_eq!(result["isError"], true);
+                serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+            } else {
+                let output = command
+                    .args(["example", "fixed-probe", "--json"])
+                    .output()
+                    .unwrap();
+                assert_eq!(output.status.code(), Some(1));
+                assert!(output.stdout.is_empty());
+                serde_json::from_slice(&output.stderr).unwrap()
+            };
+            let requests = server.join().unwrap();
+            let routes: Vec<_> = requests
+                .iter()
+                .map(|request| request.lines().next().unwrap())
+                .collect();
+            let message = error["error"].as_str().unwrap();
+            match stage {
+                "proactive" => {
+                    assert_eq!(
+                        routes,
+                        [
+                            "GET /.well-known/oauth-authorization-server HTTP/1.1",
+                            "POST /token HTTP/1.1",
+                        ]
+                    );
+                    assert_eq!(error["code"], "BACKEND_ERROR");
+                    assert_eq!(error["retryable"], true);
+                    assert_eq!(message, "Token refresh failed with HTTP 504.");
+                }
+                "forced" => {
+                    assert_eq!(
+                        routes,
+                        [
+                            "POST /v1/examples/search HTTP/1.1",
+                            "GET /.well-known/oauth-authorization-server HTTP/1.1",
+                            "POST /token HTTP/1.1",
+                        ]
+                    );
+                    assert_eq!(error["code"], "AUTH_REQUIRED");
+                    assert_eq!(error["details"]["authSource"], "server");
+                    assert!(!message.contains("may already have been saved"));
+                }
+                _ => {
+                    assert_eq!(routes, ["POST /v1/examples/search HTTP/1.1"]);
+                    assert_eq!(error["code"], "TIMEOUT");
+                    assert_eq!(error["retryable"], false);
+                    assert!(message.contains("may already have been saved"));
+                    assert!(message.contains("Agent sessions at https://app.githits.com/"));
+                }
+            }
+        }
+    }
 }
 
 fn save_auth_fixture(dir: &std::path::Path, scope: &str, expires: Option<&str>) {

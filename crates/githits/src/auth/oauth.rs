@@ -229,6 +229,27 @@ fn classify_rejection(status: StatusCode, bytes: &[u8]) -> Option<Rejection> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn oauth_transport_timeout_remains_retryable() {
+        // A bound loopback socket accepts connections at the OS level but
+        // never sends an HTTP response.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/token", listener.local_addr().unwrap());
+        let error = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(100))
+            .build()
+            .unwrap()
+            .post(url)
+            .send()
+            .await
+            .unwrap_err();
+        let failure = network_error(error);
+        assert_eq!(failure.code, "TIMEOUT");
+        assert!(failure.retryable);
+        assert_eq!(failure.message, "GitHits OAuth request timed out.");
+    }
+
     #[test]
     fn terminal_refresh_rejections_follow_provider_codes_and_client_text() {
         for body in [

@@ -2,9 +2,9 @@ import { describe, expect, it, mock } from "bun:test";
 import {
   ApiRateLimitError,
   AuthenticationError,
-  FetchTimeoutError,
   GitHitsServiceImpl,
 } from "@githits/core-internal";
+import { GitHitsRequestTimeoutError } from "@githits/core-internal/browser";
 import { createMockGitHitsService } from "../services/test-helpers.js";
 import { createGetExampleTool } from "./get-example.js";
 
@@ -209,7 +209,15 @@ describe("getExampleTool", () => {
 
   it("returns uncertainty guidance and local timeout metadata", async () => {
     const service = createMockGitHitsService({
-      search: mock(() => Promise.reject(new FetchTimeoutError(2_500))),
+      search: mock(() =>
+        Promise.reject(
+          new GitHitsRequestTimeoutError(
+            2_500,
+            undefined,
+            "https://app.githits.com/",
+          ),
+        ),
+      ),
     });
     const tool = createGetExampleTool(service);
 
