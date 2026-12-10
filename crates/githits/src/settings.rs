@@ -174,6 +174,32 @@ impl SettingsArgs {
     }
 
     async fn execute(&self, key: Option<Key>) -> Result<(), Failure> {
+        let patch = match (&self.command, key) {
+            (Some(Command::Set { key: name, values }), Some(key)) => Some(key.patch(name, values)?),
+            (Some(Command::Clear { .. }), Some(Key::DefaultLanguageId)) => {
+                Some(json!({"default_language_id": null}))
+            }
+            (Some(Command::Clear { .. }), Some(Key::BlockedLicenseIds)) => {
+                Some(json!({"blocked_license_ids": []}))
+            }
+            _ => None,
+        };
+        if matches!(
+            &self.command,
+            Some(Command::Terms {
+                command: Some(TermsCommand::Accept { yes: false }),
+            })
+        ) && !tokio::task::spawn_blocking(confirm)
+            .await
+            .map_err(|_| unknown("Could not read the confirmation."))??
+        {
+            if self.json {
+                println!("{}", json!({"accepted": false}));
+            } else {
+                println!("Terms were not accepted.");
+            }
+            return Ok(());
+        }
         let base = accounts_url()?;
         let credential = auth::credential_for_request(&auth::auth_scope()).await?;
         let accounts = Accounts::new(base, credential.bearer())?;
@@ -196,17 +222,12 @@ impl SettingsArgs {
                     }
                 }
             }
-            Some(Command::Set { key: name, values }) => {
-                let patch = key.expect("validated set key").patch(name, values)?;
-                self.print_settings(&accounts.patch(patch).await?);
-            }
-            Some(Command::Clear { .. }) => {
-                let patch = match key {
-                    Some(Key::DefaultLanguageId) => json!({"default_language_id": null}),
-                    Some(Key::BlockedLicenseIds) => json!({"blocked_license_ids": []}),
-                    _ => unreachable!("validated clear key"),
-                };
-                self.print_settings(&accounts.patch(patch).await?);
+            Some(Command::Set { .. } | Command::Clear { .. }) => {
+                self.print_settings(
+                    &accounts
+                        .patch(patch.expect("validated settings patch"))
+                        .await?,
+                );
             }
             Some(Command::Terms { command: None }) => {
                 let settings = accounts.get().await?;
@@ -220,20 +241,8 @@ impl SettingsArgs {
                 }
             }
             Some(Command::Terms {
-                command: Some(TermsCommand::Accept { yes }),
+                command: Some(TermsCommand::Accept { .. }),
             }) => {
-                if !*yes
-                    && !tokio::task::spawn_blocking(confirm)
-                        .await
-                        .map_err(|_| unknown("Could not read the confirmation."))??
-                {
-                    if self.json {
-                        println!("{}", json!({"accepted": false}));
-                    } else {
-                        println!("Terms were not accepted.");
-                    }
-                    return Ok(());
-                }
                 let settings = accounts.accept_terms().await?;
                 let refreshed = if credential.is_environment_override() {
                     None
@@ -431,6 +440,7 @@ impl<'a> Accounts<'a> {
     fn new(base: String, bearer: &'a BearerToken) -> Result<Self, Failure> {
         let client = Client::builder()
             .timeout(Duration::from_secs(120))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| unknown(CONNECTION_ERROR))?;
         Ok(Self {
