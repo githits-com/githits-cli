@@ -358,17 +358,16 @@ The public API URL defaults to `https://api.githits.dev`.
 `GITHITS_PUBLIC_API_URL` overrides either preset and accepts HTTPS and HTTP
 loopback URLs. `GITHITS_MCP_URL` changes the credential namespace.
 
-The binary first uses `GITHITS_API_TOKEN` when set. Otherwise it reads the
-existing TypeScript CLI credential in that MCP URL's namespace, using the
-macOS Keychain by default or the canonical `auth/auth.json` file in explicit
-file mode. `GITHITS_AUTH_STORAGE` takes precedence over `[auth].storage`
-in `config.toml`. File mode uses the platform GitHits configuration directory
-documented in [Configuration](config.md). It also checks the legacy TypeScript
-locations, preferring the newest entry by creation time or the canonical entry
-when timestamps are ambiguous. The spike reads these files in place. Renew an
-expired login with `npx githits@latest login` in the corresponding environment.
-macOS may request Keychain access when a locally rebuilt binary first reads an
-existing login.
+For authenticated requests, the binary uses `GITHITS_API_TOKEN` when set.
+Otherwise it reads the OAuth session for the selected MCP URL. Use
+`target/release/githits login` to sign in through the browser and save a session,
+or set `GITHITS_ENV=dev` with that command to sign in to development. Native
+login and refresh write to the same credential store as TypeScript. The system
+keychain is the default, with file storage available through
+`GITHITS_AUTH_STORAGE=file` or `[auth].storage` in `config.toml`.
+macOS may request Keychain access the first time a locally rebuilt binary
+reads an existing session. See [Rust host compatibility](auth.md#rust-host-compatibility)
+for storage paths and interoperability.
 
 ## Local checks
 
