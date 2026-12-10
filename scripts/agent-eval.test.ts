@@ -511,6 +511,174 @@ describe("agent eval harness", () => {
     }
   });
 
+  it("resolves and restricts the native binary option to supported local runs", () => {
+    const root = resolve("harness");
+    const native = ["--cli-bin", "release build/githits"];
+    expect(
+      parseArgs([...native, "--target-root", "../target"], root).cliBin,
+    ).toBe(join(root, "release build", "githits"));
+    expect(() => parseArgs(["--cli-bin", "--dry-run"], root)).toThrow(
+      "--cli-bin requires a path",
+    );
+    expect(() => parseArgs([...native, "--server", "published"], root)).toThrow(
+      "--cli-bin requires --server local",
+    );
+    expect(() => parseArgs([...native, "--experimental-tools"], root)).toThrow(
+      "--experimental-tools requires the TypeScript launcher",
+    );
+  });
+
+  it("rejects invalid binary paths before creating run artifacts", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agent-eval-native-"));
+    try {
+      const missingFile = "--cli-bin must point to an existing executable file";
+      const cases: Array<[string, string]> = [
+        [join(root, "missing"), missingFile],
+        [root, missingFile],
+      ];
+      if (process.platform !== "win32") {
+        const nonExecutable = join(root, "non-executable");
+        writeFileSync(nonExecutable, "fixture binary\n", { mode: 0o644 });
+        cases.push([
+          nonExecutable,
+          "--cli-bin must point to an executable file",
+        ]);
+      }
+      for (const [binary, message] of cases) {
+        const options = parseArgs(
+          ["--cli-bin", binary, "--out", "run", "--dry-run"],
+          root,
+        );
+        await expect(runAgentEval(options)).rejects.toThrow(message);
+        expect(existsSync(options.outDir)).toBe(false);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the native executable for Claude, Codex, and OpenCode MCP launches", () => {
+    const cliBin = resolve("release build", "githits");
+    const options = parseArgs(["--cli-bin", cliBin]);
+    const env = buildEvalEnv({
+      GITHITS_PUBLIC_API_URL: "http://localhost:7070",
+    });
+    const launch = buildMcpConfig(options, env).mcpServers.githits;
+    expect(launch.command).toBe(cliBin);
+    expect(launch.args).toEqual(["mcp", "start"]);
+    expect(launch.env?.GITHITS_PUBLIC_API_URL).toBe("http://localhost:7070");
+    expect(buildCodexConfig(options, env)).toContain(
+      `command = ${JSON.stringify(cliBin)}`,
+    );
+    expect(buildCodexConfigArgs(options, env)).toContain(
+      `mcp_servers.githits.command=${JSON.stringify(cliBin)}`,
+    );
+    expect(buildOpenCodeConfig(options, env).mcp?.githits?.command).toEqual([
+      cliBin,
+      "mcp",
+      "start",
+    ]);
+  });
+
+  it("records native binary identity and redacts service URLs in artifacts", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "agent-eval-native-run-"));
+    try {
+      const binary = join(outDir, "githits-fixture.exe");
+      writeFileSync(binary, "fixture binary\n", { mode: 0o755 });
+      const options = parseArgs([
+        "--surface",
+        "mcp",
+        "--cli-bin",
+        binary,
+        "--out",
+        outDir,
+        "--dry-run",
+      ]);
+      await runAgentEval(options, {
+        baseEnv: {
+          GITHITS_API_URL: "fixture:scheme-less-password@example.test",
+          GITHITS_PUBLIC_API_URL:
+            "https://fixture:fixture-password@example.test/private?key=fixture-query",
+        },
+        assertAgentAvailable: async () => {},
+        collectAgentVersions: async () => [undefined, undefined, undefined],
+      });
+      const run = JSON.parse(readFileSync(join(outDir, "run.json"), "utf8"));
+      expect(run).toMatchObject({
+        server: "local",
+        surface: "mcp",
+        cliBin: binary,
+        cliBinSha256:
+          "64ebca93757ec4c6995c8b2e690dbd80ba04ad2126139f82568e7e7adb02b092",
+        env: {
+          GITHITS_API_URL: "invalid",
+          GITHITS_PUBLIC_API_URL: "https://example.test",
+        },
+        backend: { preset: "prod", apiOrigin: "https://example.test" },
+      });
+      for (const artifact of [
+        "run.json",
+        "report.json",
+        "workloads/express-router/mcp.json",
+        "workloads/express-router/codex-config.toml",
+        "workloads/express-router/opencode.json",
+      ]) {
+        const content = readFileSync(join(outDir, artifact), "utf8");
+        expect(content).not.toContain("fixture-password");
+        expect(content).not.toContain("fixture-query");
+        expect(content).not.toContain("scheme-less-password");
+      }
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps checkout skills and forwards CLI arguments through the native shim", async () => {
+    const targetRoot = createTargetFixture();
+    const workspaceDir = mkdtempSync(join(tmpdir(), "agent-eval-native-work-"));
+    try {
+      const cliBin = join(targetRoot, "release's 100% build");
+      writeFileSync(cliBin, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 23\n", {
+        mode: 0o755,
+      });
+      const options = parseArgs([
+        "--surface",
+        "skills",
+        "--target-root",
+        targetRoot,
+        "--cli-bin",
+        cliBin,
+      ]);
+      const { sourceDir, cliShim } = prepareSkillsWorkspace(
+        options,
+        workspaceDir,
+      );
+      expect(sourceDir).toBe(join(targetRoot, "skills"));
+      if (process.platform === "win32") {
+        expect(readFileSync(cliShim, "utf8")).toContain(
+          `"${cliBin.replaceAll("%", "%%")}" %*`,
+        );
+        expect(
+          readFileSync(join(dirname(cliShim), "githits.ps1"), "utf8"),
+        ).toContain(`& '${cliBin.replaceAll("'", "''")}' @args`);
+      } else {
+        const child = Bun.spawnSync([
+          cliShim,
+          "pkg",
+          "info",
+          "package with spaces",
+        ]);
+        expect(child.stdout.toString()).toBe(
+          "pkg\ninfo\npackage with spaces\n",
+        );
+        expect(child.exitCode).toBe(23);
+      }
+    } finally {
+      rmSync(targetRoot, { recursive: true, force: true });
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
   it("uses target root guidance and keeps descriptor roots harness-owned", async () => {
     const targetRoot = createTargetFixture("Target guidance A");
     const targetRootB = createTargetFixture("Target guidance B");
@@ -5798,6 +5966,94 @@ describe("agent eval harness", () => {
     expect(formatCompareReport(comparison)).toContain(
       "agentVersion=codex 0.151.0",
     );
+  });
+
+  it("compares TypeScript and Rust launch sources and exposes native build identity", () => {
+    const shared = {
+      agent: "codex",
+      server: "local",
+      env: { GITHITS_ENV: "dev" },
+    };
+    const before = buildRunReportFromMetadata("/typescript", shared);
+    const native = {
+      ...shared,
+      cliBin: "/release/githits",
+      cliBinSha256: "a".repeat(64),
+    };
+    const after = buildRunReportFromMetadata("/rust", native);
+    expect(after).toMatchObject({
+      cliBin: native.cliBin,
+      cliBinSha256: native.cliBinSha256,
+    });
+    const comparison = compareReports(before, after);
+    const formatted = formatCompareReport(comparison);
+    expect(formatted).toContain(
+      "githits=typescript backend=dev (api=https://api-dev.githits.com, codeNavigation=https://oss-dev.githits.dev)",
+    );
+    expect(formatted).toContain(
+      `githits=rust@sha256:${native.cliBinSha256} backend=dev (api=https://api-dev.githits.dev, codeNavigation=n/a)`,
+    );
+    expect(comparison.warnings).toEqual([
+      `GitHits executable differs: typescript -> rust@sha256:${native.cliBinSha256}`,
+      "GitHits API configuration differs: dev (api=https://api-dev.githits.com, codeNavigation=https://oss-dev.githits.dev) -> dev (api=https://api-dev.githits.dev, codeNavigation=n/a)",
+    ]);
+
+    const anotherBuild = buildRunReportFromMetadata("/other-rust", {
+      ...native,
+      cliBinSha256: "b".repeat(64),
+    });
+    expect(compareReports(after, anotherBuild).warnings).toHaveLength(1);
+
+    const prod = { ...shared, env: {} };
+    expect(
+      buildRunReportFromMetadata("/typescript-prod", prod).backend?.apiOrigin,
+    ).toBe("https://api.githits.com");
+    expect(
+      buildRunReportFromMetadata("/rust-prod", { ...native, env: {} }).backend
+        ?.apiOrigin,
+    ).toBe("https://api.githits.dev");
+  });
+
+  it("reports active backend presets and API override origins without URL credentials", () => {
+    const env = {
+      GITHITS_ENV: "dev",
+      GITHITS_API_URL:
+        "https://fixture:fixture-password@example.test/hidden-path?fixture=value",
+      GITHITS_CODE_NAV_URL: "https://code.example.test",
+    };
+    const common = { agent: "codex", server: "local" };
+    const before = buildRunReportFromMetadata("/typescript", {
+      ...common,
+      env,
+    });
+    const after = buildRunReportFromMetadata("/rust", {
+      ...common,
+      cliBin: "/release/githits",
+      env,
+    });
+    expect(after.backend).toEqual({
+      preset: "dev",
+      apiOrigin: "https://api-dev.githits.dev",
+    });
+    const comparison = compareReports(before, after);
+    expect(comparison.warnings).toContain(
+      "GitHits API configuration differs: dev (api=https://example.test, codeNavigation=https://code.example.test) -> dev (api=https://api-dev.githits.dev, codeNavigation=n/a)",
+    );
+    expect(JSON.stringify(before)).not.toContain("fixture-password");
+    expect(formatRunReport(before)).not.toContain("hidden-path");
+
+    const nativeOverride = buildRunReportFromMetadata("/rust-override", {
+      ...common,
+      cliBin: "/release/githits",
+      env: { ...env, GITHITS_PUBLIC_API_URL: "http://localhost:7070/api" },
+    });
+    expect(nativeOverride.backend).toEqual({
+      preset: "dev",
+      apiOrigin: "http://localhost:7070",
+    });
+    expect(compareReports(after, nativeOverride).warnings).toEqual([
+      "GitHits API configuration differs: dev (api=https://api-dev.githits.dev, codeNavigation=n/a) -> dev (api=http://localhost:7070, codeNavigation=n/a)",
+    ]);
   });
 
   it("degrades cross-agent comparisons to tool-name presence", () => {
