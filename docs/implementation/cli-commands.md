@@ -164,6 +164,12 @@ state is re-evaluated server-side without token refresh. If acceptance succeeds 
 OAuth refresh fails, output reports the saved acceptance and instructs the user
 to run `githits login --force`.
 
+The TypeScript and native commands use `GITHITS_ACCOUNTS_URL` or the Accounts
+endpoint for the selected environment. They fetch and update settings on the
+account. The local auth configuration supplies credentials, and the existing
+OAuth store records any rotation after Terms acceptance. Terms acceptance from
+noninteractive sessions requires `--yes`.
+
 Downstream REST and GraphQL clients recognize the structured
 `TERMS_ACCEPTANCE_REQUIRED` response, refresh OAuth at most once, and retry at
 most once. A still-gated request returns the stable

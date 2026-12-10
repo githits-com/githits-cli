@@ -11,6 +11,7 @@ mod package_report;
 mod read;
 mod resolve;
 mod search;
+mod settings;
 mod terminal;
 mod update_check;
 mod upgrade_review;
@@ -64,6 +65,7 @@ legacy auth file storage.")]
     Search(Box<search::SearchArgs>),
     /// Observe the status and results of an earlier search.
     SearchStatus(search::SearchStatusArgs),
+    Settings(settings::SettingsArgs),
     /// Inspect packages and their releases.
     Pkg {
         #[command(subcommand)]
@@ -142,6 +144,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Command::Resolve(args) => args.run().await,
         Command::Search(args) => args.run().await,
         Command::SearchStatus(args) => args.run().await,
+        Command::Settings(args) => args.run().await,
         Command::Pkg {
             command: PackageCommand::Deps(args),
         } => args.run().await,
@@ -240,13 +243,16 @@ fn parse_cli(argv: &[OsString]) -> Result<Cli, ExitCode> {
     let list = argv.get(1).is_some_and(|arg| arg == "list");
     let search = argv.get(1).is_some_and(|arg| arg == "search");
     let search_status = argv.get(1).is_some_and(|arg| arg == "search-status");
+    let settings = argv.get(1).is_some_and(|arg| arg == "settings");
     let package_info =
         argv.get(1).is_some_and(|arg| arg == "pkg") && argv.get(2).is_some_and(|arg| arg == "info");
     let json = argv
         .iter()
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "--json");
-    if (example || grep || package_info || read || list || search || search_status) && json {
+    if (example || grep || package_info || read || list || search || search_status || settings)
+        && json
+    {
         let message = match error.kind() {
             ErrorKind::MissingRequiredArgument => {
                 let name = if example {
@@ -257,6 +263,15 @@ fn parse_cli(argv: &[OsString]) -> Result<Cli, ExitCode> {
                     "target"
                 } else if search_status {
                     "search-ref"
+                } else if settings {
+                    if error
+                        .get(ContextKind::InvalidArg)
+                        .is_some_and(|args| args.to_string().contains("<values>"))
+                    {
+                        "values"
+                    } else {
+                        "key"
+                    }
                 } else if search {
                     if error
                         .get(ContextKind::InvalidArg)
