@@ -3,7 +3,7 @@ declare module "*.html.tmpl" {
   export default template;
 }
 
-declare module "*.css" {
+declare module "*/callback-pages/copy-controls.css" {
   const stylesheet: string;
   export default stylesheet;
 }

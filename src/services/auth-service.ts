@@ -10,12 +10,11 @@ import {
   validateServiceUrl,
 } from "@githits/core-internal";
 import { z } from "zod";
+import { errorHtml, RETRY_CTA, successHtml } from "./auth-callback-pages.js";
 
 /**
  * OAuth Authorization Server metadata from .well-known endpoint.
  */
-import { errorHtml, RETRY_CTA, successHtml } from "./auth-callback-pages.js";
-
 export interface OAuthMetadata {
   authorizationEndpoint: string;
   tokenEndpoint: string;
