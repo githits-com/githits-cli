@@ -49,7 +49,9 @@ interface UnknownLockOwner {
 }
 
 type LockOwnerReadResult =
-  PresentLockOwner | MissingLockOwner | UnknownLockOwner;
+  | PresentLockOwner
+  | MissingLockOwner
+  | UnknownLockOwner;
 
 export class AuthStorageLockTimeoutError extends Error {
   constructor(message: string) {
