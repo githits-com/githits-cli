@@ -5947,6 +5947,79 @@ describe("agent eval harness", () => {
     );
   });
 
+  it("compares TypeScript and Rust launch sources and exposes native build identity", () => {
+    const shared = {
+      agent: "codex",
+      server: "local",
+      env: { GITHITS_ENV: "dev" },
+    };
+    const before = buildRunReportFromMetadata("/typescript", shared);
+    const native = {
+      ...shared,
+      cliBin: "/release/githits",
+      cliBinSha256: "a".repeat(64),
+    };
+    const after = buildRunReportFromMetadata("/rust", native);
+    expect(after).toMatchObject({
+      cliBin: native.cliBin,
+      cliBinSha256: native.cliBinSha256,
+    });
+    const comparison = compareReports(before, after);
+    const formatted = formatCompareReport(comparison);
+    expect(formatted).toContain("githits=typescript backend=dev");
+    expect(formatted).toContain(
+      `githits=rust@sha256:${native.cliBinSha256} backend=dev`,
+    );
+    expect(comparison.warnings).toEqual([
+      `GitHits executable differs: typescript -> rust@sha256:${native.cliBinSha256}`,
+    ]);
+
+    const anotherBuild = buildRunReportFromMetadata("/other-rust", {
+      ...native,
+      cliBinSha256: "b".repeat(64),
+    });
+    expect(compareReports(after, anotherBuild).warnings).toHaveLength(1);
+  });
+
+  it("reports active backend presets and API override origins without URL credentials", () => {
+    const env = {
+      GITHITS_ENV: "dev",
+      GITHITS_API_URL:
+        "https://fixture:fixture-password@example.test/hidden-path?fixture=value",
+      GITHITS_CODE_NAV_URL: "https://code.example.test",
+    };
+    const common = { agent: "codex", server: "local" };
+    const before = buildRunReportFromMetadata("/typescript", {
+      ...common,
+      env,
+    });
+    const after = buildRunReportFromMetadata("/rust", {
+      ...common,
+      cliBin: "/release/githits",
+      env,
+    });
+    expect(after.backend).toEqual({ preset: "dev", apiOverrides: {} });
+    const comparison = compareReports(before, after);
+    expect(comparison.warnings).toContain(
+      "GitHits API configuration differs: dev (GITHITS_API_URL=https://example.test,GITHITS_CODE_NAV_URL=https://code.example.test) -> dev",
+    );
+    expect(JSON.stringify(before)).not.toContain("fixture-password");
+    expect(formatRunReport(before)).not.toContain("hidden-path");
+
+    const nativeOverride = buildRunReportFromMetadata("/rust-override", {
+      ...common,
+      cliBin: "/release/githits",
+      env: { ...env, GITHITS_PUBLIC_API_URL: "http://localhost:7070/api" },
+    });
+    expect(nativeOverride.backend).toEqual({
+      preset: "dev",
+      apiOverrides: { GITHITS_PUBLIC_API_URL: "http://localhost:7070" },
+    });
+    expect(compareReports(after, nativeOverride).warnings).toEqual([
+      "GitHits API configuration differs: dev -> dev (GITHITS_PUBLIC_API_URL=http://localhost:7070)",
+    ]);
+  });
+
   it("degrades cross-agent comparisons to tool-name presence", () => {
     const before = buildRunReportFromMetadata("/before", {
       agent: "claude",

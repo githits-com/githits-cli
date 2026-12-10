@@ -40,6 +40,9 @@ export interface AgentEvalRunMetadata {
   reasoningEffort?: string;
   surface?: string;
   server?: string;
+  cliBin?: string;
+  cliBinSha256?: string;
+  env?: Record<string, string>;
   guidanceProfile?: string;
   scenario?: string | null;
   intentProfile?: string;
@@ -156,6 +159,11 @@ export interface WorkloadReport {
   warnings: string[];
 }
 
+interface AgentEvalBackend {
+  preset: "dev" | "prod" | "invalid";
+  apiOverrides: Record<string, string>;
+}
+
 export interface AgentEvalReport {
   schemaVersion: 1;
   status: string;
@@ -165,6 +173,9 @@ export interface AgentEvalReport {
   reasoningEffort?: string;
   surface?: string;
   server?: string;
+  cliBin?: string;
+  cliBinSha256?: string;
+  backend?: AgentEvalBackend;
   guidanceProfile?: string;
   scenario?: string | null;
   intentProfile?: string;
@@ -809,6 +820,30 @@ function selectedAgentVersion(
   }
 }
 
+function describeBackend(
+  metadata: AgentEvalRunMetadata,
+): AgentEvalBackend | undefined {
+  const env = metadata.env;
+  if (!env || metadata.server !== "local") return undefined;
+  const selector = env.GITHITS_ENV?.trim() ? env.GITHITS_ENV : "prod";
+  const preset =
+    selector === "dev" || selector === "prod" ? selector : "invalid";
+  const keys = metadata.cliBin
+    ? ["GITHITS_PUBLIC_API_URL"]
+    : ["GITHITS_API_URL", "GITHITS_CODE_NAV_URL"];
+  const apiOverrides: Record<string, string> = {};
+  for (const key of keys) {
+    const value = env[key];
+    if (value === undefined) continue;
+    const url = URL.parse(value);
+    apiOverrides[key] =
+      url && (url.protocol === "https:" || url.protocol === "http:")
+        ? url.origin
+        : "invalid";
+  }
+  return { preset, apiOverrides };
+}
+
 export function buildRunReportFromMetadata(
   runDir: string,
   metadata: AgentEvalRunMetadata,
@@ -901,6 +936,9 @@ export function buildRunReportFromMetadata(
     reasoningEffort: metadata.reasoningEffort,
     surface: metadata.surface,
     server: metadata.server,
+    cliBin: metadata.cliBin,
+    cliBinSha256: metadata.cliBinSha256,
+    backend: describeBackend(metadata),
     guidanceProfile: metadata.guidanceProfile,
     scenario: identity.scenario,
     intentProfile: identity.intentProfile,
@@ -981,12 +1019,8 @@ function formatAggregateMetrics(
 }
 
 export function formatRunReport(report: AgentEvalReport): string {
-  const profile =
-    report.surface === "skills"
-      ? "n/a"
-      : (report.guidanceProfile ?? "descriptors");
   const lines = [
-    `Agent eval: ${report.status} (${report.agent ?? "unknown"}${report.model ? `:${report.model}` : ""}/${report.surface ?? "mcp"}/${report.server ?? "unknown"}) agentVersion=${report.agentVersion ?? "unknown"} profile=${profile}${report.reasoningEffort ? ` effort=${report.reasoningEffort}` : ""} intent=${report.intentProfile ?? "neutral"} scenario=${report.scenario ?? "n/a"} intentHash=${report.intentFragmentHash ?? "null"} ${report.runDir}`,
+    `Agent eval: ${report.status} (${formatRunLabel(report)}) ${formatRunContext(report)} ${report.runDir}`,
   ];
   for (const workload of report.workloads) {
     const final = workload.finalReport;
@@ -1171,12 +1205,28 @@ function compareCallsByTool(
   });
 }
 
+function formatCliSource(report: AgentEvalReport): string {
+  if (report.cliBin) {
+    return report.cliBinSha256 ? `rust@sha256:${report.cliBinSha256}` : "rust";
+  }
+  return report.server === "local"
+    ? "typescript"
+    : (report.server ?? "unknown");
+}
+
+function formatBackend(backend: AgentEvalBackend): string {
+  const overrides = Object.entries(backend.apiOverrides)
+    .map(([key, origin]) => `${key}=${origin}`)
+    .join(",");
+  return `${backend.preset}${overrides ? ` (${overrides})` : ""}`;
+}
+
 function formatRunContext(report: AgentEvalReport): string {
   const profile =
     report.surface === "skills"
       ? "n/a"
       : (report.guidanceProfile ?? "descriptors");
-  return `agentVersion=${report.agentVersion ?? "unknown"} profile=${profile}${report.reasoningEffort ? ` effort=${report.reasoningEffort}` : ""} intent=${report.intentProfile ?? "neutral"} scenario=${report.scenario ?? "n/a"} intentHash=${report.intentFragmentHash ?? "null"}`;
+  return `agentVersion=${report.agentVersion ?? "unknown"} profile=${profile}${report.reasoningEffort ? ` effort=${report.reasoningEffort}` : ""} intent=${report.intentProfile ?? "neutral"} scenario=${report.scenario ?? "n/a"} intentHash=${report.intentFragmentHash ?? "null"}${report.server === "local" ? ` githits=${formatCliSource(report)}` : ""}${report.backend ? ` backend=${formatBackend(report.backend)}` : ""}`;
 }
 
 function effectiveGuidanceProfile(report: AgentEvalReport): string | undefined {
@@ -1214,6 +1264,20 @@ function compareMetadataWarnings(
     warnings.push(
       `reasoning effort differs: ${before.reasoningEffort ?? "unspecified"} -> ${after.reasoningEffort ?? "unspecified"}`,
     );
+  }
+  const beforeCli = formatCliSource(before);
+  const afterCli = formatCliSource(after);
+  if ((before.cliBin || after.cliBin) && beforeCli !== afterCli) {
+    warnings.push(`GitHits executable differs: ${beforeCli} -> ${afterCli}`);
+  }
+  if (before.backend && after.backend) {
+    const beforeBackend = formatBackend(before.backend);
+    const afterBackend = formatBackend(after.backend);
+    if (beforeBackend !== afterBackend) {
+      warnings.push(
+        `GitHits API configuration differs: ${beforeBackend} -> ${afterBackend}`,
+      );
+    }
   }
   return warnings;
 }
