@@ -528,17 +528,28 @@ describe("agent eval harness", () => {
     );
   });
 
-  it("rejects a missing binary or directory before creating run artifacts", async () => {
+  it("rejects invalid binary paths before creating run artifacts", async () => {
     const root = mkdtempSync(join(tmpdir(), "agent-eval-native-"));
     try {
-      for (const binary of [join(root, "missing"), root]) {
+      const missingFile = "--cli-bin must point to an existing executable file";
+      const cases: Array<[string, string]> = [
+        [join(root, "missing"), missingFile],
+        [root, missingFile],
+      ];
+      if (process.platform !== "win32") {
+        const nonExecutable = join(root, "non-executable");
+        writeFileSync(nonExecutable, "fixture binary\n", { mode: 0o644 });
+        cases.push([
+          nonExecutable,
+          "--cli-bin must point to an executable file",
+        ]);
+      }
+      for (const [binary, message] of cases) {
         const options = parseArgs(
           ["--cli-bin", binary, "--out", "run", "--dry-run"],
           root,
         );
-        await expect(runAgentEval(options)).rejects.toThrow(
-          "--cli-bin must point to an existing executable file",
-        );
+        await expect(runAgentEval(options)).rejects.toThrow(message);
         expect(existsSync(options.outDir)).toBe(false);
       }
     } finally {
