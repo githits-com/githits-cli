@@ -420,7 +420,14 @@ export interface CreateClientHeaderBuilderOptions {
 export function createClientHeaderBuilder(
   options: CreateClientHeaderBuilderOptions,
 ): ClientHeaderBuilder {
-  return () => buildClientHeadersWithContext(options);
+  return () =>
+    buildClientHeadersWithContext({
+      clientName: options.clientName,
+      clientVersion: options.clientVersion,
+      agentProvider: options.agentProvider,
+      env: options.env,
+      ppid: options.ppid,
+    });
 }
 
 /** Local CLI and stdio hosts supply their own operating-system probe. */
