@@ -1,4 +1,4 @@
-import type { GitHitsService } from "@githits/core-internal";
+import { FetchTimeoutError, type GitHitsService } from "@githits/core-internal";
 import {
   AuthRequiredError,
   buildAuthRequiredErrorPayload,
@@ -81,18 +81,22 @@ export async function exampleAction(
       }
       throw error;
     }
-    const mapped = mapGitHitsServiceError("get example", error, "cli");
-    if (options.json) {
-      console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
-    } else {
-      console.error(
-        mapped.code === "TIMEOUT"
-          ? formatMappedErrorText(mapped, { width: process.stderr.columns })
-          : formatMappedErrorForTerminal(mapped),
-      );
-    }
-    process.exit(1);
+    printExampleFailure(error, options);
   }
+}
+
+function printExampleFailure(error: unknown, options: ExampleOptions): never {
+  const mapped = mapGitHitsServiceError("get example", error, "cli");
+  if (options.json) {
+    console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
+  } else {
+    console.error(
+      mapped.code === "TIMEOUT"
+        ? formatMappedErrorText(mapped, { width: process.stderr.columns })
+        : formatMappedErrorForTerminal(mapped),
+    );
+  }
+  process.exit(1);
 }
 
 const EXAMPLE_DESCRIPTION = `Find source-cited examples from real open-source projects.
@@ -106,7 +110,10 @@ Examples:
   githits example "react hooks patterns" -l typescript --explain
   githits example "react hooks patterns" -l typescript --json`;
 
-export function registerExampleCommand(program: Command) {
+export function registerExampleCommand(
+  program: Command,
+  loadDependencies: typeof loadContainer = loadContainer,
+): void {
   program
     .command("example")
     .summary("Find real-world implementations from open-source code")
@@ -127,7 +134,11 @@ export function registerExampleCommand(program: Command) {
     .option("--explain", "Include AI-generated explanation")
     .option("--json", "Output as JSON for piping")
     .action(async (query: string, options: ExampleOptions) => {
-      const deps = await loadContainer(options);
+      const deps = await loadDependencies(options).catch((error: unknown) => {
+        if (error instanceof FetchTimeoutError)
+          printExampleFailure(error, options);
+        throw error;
+      });
       const progress = options.json ? undefined : createCommandProgress(deps);
       try {
         await exampleAction(query, options, { ...deps, progress });
