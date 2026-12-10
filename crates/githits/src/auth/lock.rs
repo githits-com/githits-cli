@@ -60,7 +60,17 @@ impl AuthLock {
     ) -> io::Result<Self> {
         let path = state_dir.join("auth.lock");
         let pid = i32::try_from(process::id()).map_err(io::Error::other)?;
+        #[cfg(all(test, windows))]
+        fixture_trace(format_args!(
+            "starting process lookup, lock exists {}",
+            path.exists()
+        ));
         let process_started_at = current_process_start(pid);
+        #[cfg(all(test, windows))]
+        fixture_trace(format_args!(
+            "process lookup finished, identity found {}",
+            process_started_at.is_some()
+        ));
         secure_dir(state_dir, true)?;
         let start = Instant::now();
         let mut next_check = start;
@@ -68,6 +78,8 @@ impl AuthLock {
         loop {
             match secure_dir(&path, false) {
                 Ok(()) => {
+                    #[cfg(all(test, windows))]
+                    fixture_trace(format_args!("created lock directory"));
                     let owner = Owner {
                         id: Uuid::new_v4().to_string(),
                         pid,
@@ -90,6 +102,11 @@ impl AuthLock {
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     if Instant::now() >= next_check {
+                        #[cfg(all(test, windows))]
+                        fixture_trace(format_args!(
+                            "existing lock with owner {}",
+                            path.join(OWNER_FILE).exists()
+                        ));
                         if let Err(error) = reclaim(&path)
                             && allow_read_only
                             && is_permission_error(&error)
@@ -126,9 +143,13 @@ impl Drop for AuthLock {
             state = read_owner(&self.path);
         }
         let OwnerState::Present(owner) = state else {
+            #[cfg(all(test, windows))]
+            fixture_trace(format_args!("unlock could not read owner"));
             return;
         };
         if owner.id != self.owner.id || !remove_file(&self.path.join(OWNER_FILE)) {
+            #[cfg(all(test, windows))]
+            fixture_trace(format_args!("unlock could not remove owner"));
             return;
         }
 
@@ -137,9 +158,22 @@ impl Drop for AuthLock {
         let release = self
             .path
             .with_file_name(format!("auth.lock.release-{}", owner_hash(&owner.id)));
-        if fs::rename(&self.path, &release).is_ok() {
+        let rename = fs::rename(&self.path, &release);
+        #[cfg(all(test, windows))]
+        fixture_trace(format_args!(
+            "unlock rename error {:?}",
+            rename.as_ref().err().and_then(io::Error::raw_os_error)
+        ));
+        if rename.is_ok() {
             let _ = fs::remove_dir(release);
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+fn fixture_trace(message: std::fmt::Arguments<'_>) {
+    if std::env::var("GITHITS_KEYCHAIN_SMOKE").as_deref() == Ok("windows") {
+        eprintln!("fixture trace: {message}");
     }
 }
 

@@ -226,7 +226,9 @@ async function main(): Promise<void> {
           { ...env, GITHITS_KEYCHAIN_SMOKE: "windows" },
           ["--exact", WINDOWS_TRACE, "--ignored", "--nocapture"],
         );
-        const labels = trace.stderr.match(/^fixture trace: [a-zA-Z ]+/gm);
+        const labels = trace.stderr.match(
+          /^fixture trace: [a-zA-Z0-9 ,()-]+/gm,
+        );
         console.error(
           `Windows auth trace (exit ${trace.exitCode}): ${labels?.join("; ") ?? "no stages"}`,
         );
