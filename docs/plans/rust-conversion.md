@@ -488,22 +488,25 @@ paired PR. The user merges the published CLI change. Local CLI and stdio MCP
 own operating-system terminal discovery. The published MCP header builder
 keeps its existing behavior and does not probe the host's terminal.
 
-A valid `GITHITS_SESSION_ID` takes precedence. Preserve conversation and pane
-markers that reliably identify a session, including `WT_SESSION`. On Linux,
-read the session and controlling device from `/proc/self/stat`. On macOS,
-use the controlling PTY's device name and inode. Both distinguish sessions
-when device names are reused. After terminal discovery, use the inherited
-Codex thread marker for detached commands, then the existing broader markers,
-parent PID and random fallback. Markerless Windows consoles keep parent-shell
+A valid `GITHITS_SESSION_ID` takes precedence. Next consider
+`CLAUDE_CODE_SESSION_ID`, `TERM_SESSION_ID`, `ITERM_SESSION_ID`, `WEZTERM_PANE`,
+`WT_SESSION` and `SUPERSET_PANE_ID` in that order. On Linux, read the session
+and controlling device from `/proc/self/stat`. On macOS, use the controlling
+PTY's device name and inode. Both distinguish sessions when device names are
+reused. After terminal discovery, consider `CODEX_THREAD_ID`, then
+`KITTY_PID`, `ALACRITTY_SOCKET`, `VSCODE_PID`, `SUPERSET_WORKSPACE_ID`,
+`STARSHIP_SESSION_KEY`, `SSH_CONNECTION`, parent PID and random fallback.
+Markerless Windows consoles keep parent-shell
 grouping and can use the explicit override to group across shell processes.
 The probe runs lazily on the local host. Automatic identities are hashed before
 the header is sent, and diagnostics exclude raw identifiers.
 
 Verify loopback headers for shared and separate real POSIX sessions, including
-fresh shells and redirected stdio, and the detached and explicit override
-cases. Test `WT_SESSION` precedence and real parent fallback on the Windows
-runner. Compare the CLI and local MCP behavior across hosts. No open product
-decisions remain for this increment.
+fresh shells, redirected stdio, and a broader marker shared by two terminals.
+Cover detached and explicit override cases. Test `WT_SESSION` precedence and
+real parent fallback on the Windows runner. Compare the CLI and local MCP
+behavior across hosts, and verify in one process that the public MCP builder
+keeps its own session resolution. No open product decisions remain.
 
 ### Native TLS trust
 
