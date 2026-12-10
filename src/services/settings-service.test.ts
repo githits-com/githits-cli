@@ -64,10 +64,32 @@ describe("SettingsServiceImpl", () => {
 
     const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
     expect(init.method).toBe("PATCH");
+    expect(init.redirect).toBe("manual");
     expect(JSON.parse(init.body as string)).toEqual({
       blocked_license_ids: [],
       marketing_email_opted_out: false,
     });
+  });
+
+  it("reports an Accounts redirect as a failed write", async () => {
+    const fetchFn = mock(() =>
+      Promise.resolve(
+        new Response(null, {
+          status: 307,
+          headers: { Location: "/redirected" },
+        }),
+      ),
+    );
+    const service = new SettingsServiceImpl(
+      DEFAULT_ACCOUNTS_URL,
+      createMockTokenProvider(),
+      fetchFn as unknown as typeof fetch,
+    );
+
+    await expect(service.acceptTerms()).rejects.toThrow(
+      "Account settings request failed with status 307.",
+    );
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
   it("posts an empty object to the terms acceptance route", async () => {

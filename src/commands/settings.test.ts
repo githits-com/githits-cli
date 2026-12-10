@@ -11,6 +11,8 @@ import {
 import {
   registerSettingsCommand,
   type SettingsCommandDependencies,
+  type SettingsTermsAcceptOptions,
+  type SettingsTermsConfirmation,
   settingsAction,
   settingsClearAction,
   settingsGetAction,
@@ -42,9 +44,11 @@ function createSettingsService(
   };
 }
 
+type TestDependencies = SettingsCommandDependencies & SettingsTermsConfirmation;
+
 function createDeps(
-  overrides: Partial<SettingsCommandDependencies> = {},
-): SettingsCommandDependencies {
+  overrides: Partial<TestDependencies> = {},
+): TestDependencies {
   return {
     settingsService: createSettingsService(),
     tokenProvider: createMockTokenProvider(),
@@ -56,6 +60,13 @@ function createDeps(
     stdoutIsTTY: true,
     ...overrides,
   };
+}
+
+function runTermsAcceptance(
+  options: SettingsTermsAcceptOptions,
+  deps: TestDependencies,
+): Promise<void> {
+  return settingsTermsAcceptAction(options, async () => deps, deps);
 }
 
 describe("settings commands", () => {
@@ -89,9 +100,10 @@ describe("settings commands", () => {
       "marketing-emails",
       ["enabled"],
       { json: true },
-      createDeps({
-        settingsService: createSettingsService({ updateSettings }),
-      }),
+      async () =>
+        createDeps({
+          settingsService: createSettingsService({ updateSettings }),
+        }),
     );
 
     expect(updateSettings).toHaveBeenCalledWith({
@@ -171,6 +183,37 @@ describe("settings commands", () => {
     output.mockRestore();
   });
 
+  it("rejects an invalid set value before creating account dependencies", async () => {
+    const program = new Command();
+    const load = mock(async () => createDeps({ hasValidToken: false }));
+    registerSettingsCommand(program, load);
+
+    await expect(
+      program.parseAsync([
+        "node",
+        "githits",
+        "settings",
+        "set",
+        "default-language-id",
+        "invalid",
+        "--json",
+      ]),
+    ).rejects.toThrow("Expected a UUID.");
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("requires noninteractive confirmation before creating account dependencies", async () => {
+    const deps = createDeps({ stdinIsTTY: false, stdoutIsTTY: false });
+    const load = mock(async () => {
+      throw new Error("Invalid GITHITS_ACCOUNTS_URL");
+    });
+
+    await expect(
+      settingsTermsAcceptAction({ json: true }, load, deps),
+    ).rejects.toThrow("Confirmation required.");
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it("guards every settings operation before account API access", async () => {
     const getSettings = mock(() => Promise.resolve(SETTINGS));
     const updateSettings = mock(() => Promise.resolve(SETTINGS));
@@ -187,10 +230,16 @@ describe("settings commands", () => {
     const operations = [
       () => settingsAction({ json: true }, deps),
       () => settingsGetAction("license-mode", { json: true }, deps),
-      () => settingsSetAction("license-mode", ["safe"], { json: true }, deps),
+      () =>
+        settingsSetAction(
+          "license-mode",
+          ["safe"],
+          { json: true },
+          async () => deps,
+        ),
       () => settingsClearAction("blocked-license-ids", { json: true }, deps),
       () => settingsTermsAction({ json: true }, deps),
-      () => settingsTermsAcceptAction({ yes: true, json: true }, deps),
+      () => runTermsAcceptance({ yes: true, json: true }, deps),
     ];
 
     for (const operation of operations) {
@@ -215,24 +264,24 @@ describe("settings commands", () => {
   });
 
   it("confirms acceptance and force-refreshes an OAuth JWT", async () => {
-    const acceptTerms = mock(() =>
+    const saveTerms = mock(() =>
       Promise.resolve({ ...SETTINGS, terms_required: false }),
     );
     const forceRefresh = mock(() => Promise.resolve("refreshed-jwt"));
     const confirm = mock(() => Promise.resolve(true));
     const output = spyOn(console, "log").mockImplementation(() => {});
 
-    await settingsTermsAcceptAction(
+    await runTermsAcceptance(
       { json: true },
       createDeps({
-        settingsService: createSettingsService({ acceptTerms }),
+        settingsService: createSettingsService({ acceptTerms: saveTerms }),
         tokenProvider: createMockTokenProvider({ forceRefresh }),
         promptService: createMockPromptService({ confirm }),
       }),
     );
 
     expect(confirm).toHaveBeenCalled();
-    expect(acceptTerms).toHaveBeenCalledTimes(1);
+    expect(saveTerms).toHaveBeenCalledTimes(1);
     expect(forceRefresh).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toEqual({
       accepted: true,
@@ -246,7 +295,7 @@ describe("settings commands", () => {
     const confirm = mock(() => Promise.resolve(false));
     const output = spyOn(console, "log").mockImplementation(() => {});
 
-    await settingsTermsAcceptAction(
+    await runTermsAcceptance(
       { yes: true },
       createDeps({ promptService: createMockPromptService({ confirm }) }),
     );
@@ -259,7 +308,7 @@ describe("settings commands", () => {
     const forceRefresh = mock(() => Promise.resolve(undefined));
     const output = spyOn(console, "log").mockImplementation(() => {});
 
-    await settingsTermsAcceptAction(
+    await runTermsAcceptance(
       { yes: true, json: true },
       createDeps({
         staticApiToken: true,
@@ -278,7 +327,7 @@ describe("settings commands", () => {
   it("reports saved acceptance when OAuth refresh fails", async () => {
     const output = spyOn(console, "log").mockImplementation(() => {});
 
-    await settingsTermsAcceptAction(
+    await runTermsAcceptance(
       { yes: true, json: true },
       createDeps({
         tokenProvider: createMockTokenProvider({

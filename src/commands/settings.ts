@@ -38,10 +38,13 @@ export interface SettingsTermsAcceptOptions extends SettingsOptions {
 export interface SettingsCommandDependencies {
   settingsService: SettingsService;
   tokenProvider: TokenProvider;
-  promptService: PromptService;
   hasValidToken: boolean;
   mcpUrl: string;
   staticApiToken: boolean;
+}
+
+export interface SettingsTermsConfirmation {
+  promptService: PromptService;
   stdinIsTTY: boolean;
   stdoutIsTTY: boolean;
 }
@@ -62,12 +65,12 @@ export async function settingsSetAction(
   key: SettingsKey,
   values: string[],
   options: SettingsOptions,
-  deps: SettingsCommandDependencies,
+  dependenciesFactory: SettingsDependenciesFactory,
 ): Promise<void> {
+  const patch = buildSettingsPatch(key, values);
+  const deps = await dependenciesFactory();
   requireAuth(deps);
-  const settings = await deps.settingsService.updateSettings(
-    buildSettingsPatch(key, values),
-  );
+  const settings = await deps.settingsService.updateSettings(patch);
   printSettings(settings, options.json ?? false);
 }
 
@@ -108,16 +111,20 @@ export async function settingsTermsAction(
 
 export async function settingsTermsAcceptAction(
   options: SettingsTermsAcceptOptions,
-  deps: SettingsCommandDependencies,
+  dependenciesFactory: SettingsDependenciesFactory,
+  { promptService, stdinIsTTY, stdoutIsTTY }: SettingsTermsConfirmation = {
+    promptService: new PromptServiceImpl(),
+    stdinIsTTY: process.stdin.isTTY === true,
+    stdoutIsTTY: process.stdout.isTTY === true,
+  },
 ): Promise<void> {
-  requireAuth(deps);
   if (!options.yes) {
-    if (!deps.stdinIsTTY || !deps.stdoutIsTTY) {
+    if (!stdinIsTTY || !stdoutIsTTY) {
       throw new Error(
         "Confirmation required. Review the Terms of Service, then run `githits settings terms accept --yes`.",
       );
     }
-    const accepted = await deps.promptService.confirm(
+    const accepted = await promptService.confirm(
       `Accept the GitHits Terms of Service at ${TERMS_URL}?`,
       false,
     );
@@ -131,6 +138,8 @@ export async function settingsTermsAcceptAction(
     }
   }
 
+  const deps = await dependenciesFactory();
+  requireAuth(deps);
   const settings = await deps.settingsService.acceptTerms();
   let tokenRefreshed: boolean | null = null;
   let warning: string | undefined;
@@ -248,7 +257,7 @@ export function registerSettingsCommand(
           key,
           values,
           settingsOptions(command),
-          await dependenciesFactory(),
+          dependenciesFactory,
         );
       },
     );
@@ -300,7 +309,7 @@ export function registerSettingsCommand(
     .action(async (_options: SettingsTermsAcceptOptions, command: Command) => {
       await settingsTermsAcceptAction(
         settingsTermsAcceptOptions(command),
-        await dependenciesFactory(),
+        dependenciesFactory,
       );
     });
 }
@@ -367,19 +376,17 @@ function formatList(values: string[] | null): string {
 }
 
 async function createSettingsDependencies(): Promise<SettingsCommandDependencies> {
+  const accountsUrl = getAccountsUrl();
   const container = await createContainer();
   return {
     settingsService: new SettingsServiceImpl(
-      getAccountsUrl(),
+      accountsUrl,
       container.tokenProvider,
       createCliFetch(),
     ),
     tokenProvider: container.tokenProvider,
-    promptService: new PromptServiceImpl(),
     hasValidToken: container.hasValidToken,
     mcpUrl: container.mcpUrl,
     staticApiToken: container.envApiToken !== undefined,
-    stdinIsTTY: process.stdin.isTTY === true,
-    stdoutIsTTY: process.stdout.isTTY === true,
   };
 }
