@@ -95,23 +95,7 @@ pub(crate) struct ClearEvent {
 pub(crate) fn read() -> Result<AuthSnapshot, Failure> {
     let paths = LocalAuth::open(auth_scope(), StorageMode::File)?;
     let config = match env_value("GITHITS_AUTH_STORAGE") {
-        Some(override_mode) => {
-            let path = default_config_path()?;
-            let file = match fs::metadata(&path) {
-                Ok(_) => Probe::Present(()),
-                Err(error) => Probe::from(DocumentError::from(error)),
-            };
-            let mode = match StorageMode::parse(&override_mode, String::new) {
-                Ok(mode) => Probe::Present(mode),
-                Err(_) => Probe::Invalid,
-            };
-            StorageConfig {
-                path,
-                file,
-                mode,
-                source: ModeSource::Environment,
-            }
-        }
+        Some(override_mode) => environment_mode(default_config_path()?, &override_mode),
         None => configured_mode(read_auth_config_file()?),
     };
     Ok(snapshot(
@@ -119,6 +103,23 @@ pub(crate) fn read() -> Result<AuthSnapshot, Failure> {
         config,
         env_value("GITHITS_API_TOKEN").is_some(),
     ))
+}
+
+fn environment_mode(path: PathBuf, value: &str) -> StorageConfig {
+    let file = match fs::metadata(&path) {
+        Ok(_) => Probe::Present(()),
+        Err(error) => Probe::from(DocumentError::from(error)),
+    };
+    let mode = match StorageMode::parse(value, String::new) {
+        Ok(mode) => Probe::Present(mode),
+        Err(_) => Probe::Invalid,
+    };
+    StorageConfig {
+        path,
+        file,
+        mode,
+        source: ModeSource::Environment,
+    }
 }
 
 fn configured_mode(config: AuthConfigFile) -> StorageConfig {
@@ -404,6 +405,24 @@ mod tests {
         assert_eq!(directory.metadata.record, Probe::Invalid);
         assert_eq!(directory.diagnostics.record, Probe::Invalid);
         assert!(!format!("{report:?}").contains(SECRET_MARKER));
+    }
+
+    #[test]
+    fn auth_diagnostics_match_effective_native_config_policy() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("config.toml");
+        fs::write(&path, "[auth]\nstorage = 123").unwrap();
+        let malformed = config_for_fixture(&path, "[auth]\nstorage = 123");
+        assert_eq!(malformed.mode, Probe::Invalid);
+        assert!(parse_auth_storage_mode("[auth]\nstorage = 123", &path).is_err());
+
+        let overridden = environment_mode(path.clone(), "file");
+        assert_eq!(overridden.file, Probe::Present(()));
+        assert_eq!(overridden.mode, Probe::Present(StorageMode::File));
+        assert_eq!(overridden.source, ModeSource::Environment);
+        let invalid_override = environment_mode(path, SECRET_MARKER);
+        assert_eq!(invalid_override.mode, Probe::Invalid);
+        assert!(!format!("{invalid_override:?}").contains(SECRET_MARKER));
     }
 
     #[test]
