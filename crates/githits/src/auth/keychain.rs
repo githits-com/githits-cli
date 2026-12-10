@@ -1,5 +1,8 @@
 use super::{ClientRegistration, StoredToken};
-use keyring_core::{Entry, Error};
+#[cfg(not(target_os = "linux"))]
+use keyring_core::Entry;
+#[cfg(any(not(target_os = "linux"), test))]
+use keyring_core::Error;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -13,6 +16,10 @@ pub(super) trait Keyring: Send + Sync {
 
 pub(super) struct SystemKeyring;
 
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(not(target_os = "linux"))]
 impl Keyring for SystemKeyring {
     fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
         match entry(account).and_then(|entry| entry.get_password()) {
@@ -124,21 +131,6 @@ fn decode_token(raw: &str) -> Option<StoredToken> {
 fn entry(account: &str) -> keyring_core::Result<Entry> {
     use apple_native_keyring_store::keychain::{Cred, MacKeychainDomain};
     Cred::build(MacKeychainDomain::User, SERVICE, account)
-}
-
-#[cfg(target_os = "linux")]
-fn entry(account: &str) -> keyring_core::Result<Entry> {
-    use keyring_core::api::CredentialStoreApi;
-    use std::collections::HashMap;
-
-    let config = HashMap::new();
-    // The installed TypeScript binding selects the kernel store only when
-    // Secret Service construction fails. An error reading an item stays an error.
-    match dbus_secret_service_keyring_store::Store::new_with_configuration(&config) {
-        Ok(store) => store.build(SERVICE, account, None),
-        Err(_) => linux_keyutils_keyring_store::Store::new_with_configuration(&config)?
-            .build(SERVICE, account, None),
-    }
 }
 
 #[cfg(windows)]

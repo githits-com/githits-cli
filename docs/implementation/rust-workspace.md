@@ -358,17 +358,41 @@ The public API URL defaults to `https://api.githits.dev`.
 `GITHITS_PUBLIC_API_URL` overrides either preset and accepts HTTPS and HTTP
 loopback URLs. `GITHITS_MCP_URL` changes the credential namespace.
 
+### Native auth storage
+
 The binary first uses `GITHITS_API_TOKEN` when set. Otherwise it reads the
-existing TypeScript CLI credential in that MCP URL's namespace, using the
-macOS Keychain by default or the canonical `auth/auth.json` file in explicit
-file mode. `GITHITS_AUTH_STORAGE` takes precedence over `[auth].storage`
-in `config.toml`. File mode uses the platform GitHits configuration directory
-documented in [Configuration](config.md). It also checks the legacy TypeScript
-locations, preferring the newest entry by creation time or the canonical entry
-when timestamps are ambiguous. The spike reads these files in place. Renew an
-expired login with `npx githits@latest login` in the corresponding environment.
-macOS may request Keychain access when a locally rebuilt binary first reads an
-existing login.
+existing TypeScript CLI credential in that MCP URL's namespace. The native
+host owns the storage adapter and refresh lifecycle. `GITHITS_AUTH_STORAGE`
+takes precedence over `[auth].storage` in `config.toml`. Keychain mode uses
+macOS Keychain, Windows Credential Manager, or Linux Secret Service by
+default. A locally rebuilt macOS binary may prompt for Keychain access. On
+Windows, the host reads and writes the TypeScript chunk format and removes
+retired chunks after replacing or clearing a record.
+
+On Linux, the Rust Secret Service client uses the session D-Bus service and
+the existing `githits` service and username attributes. It preserves the
+default collection and updates existing items in place. The host can fall
+back to the kernel keyring when it cannot connect to Secret Service. A failed
+or refused item unlock after connection remains a storage error. The native
+executable builds and runs without the system C libdbus library. Desktop
+Secret Service access still requires a running provider.
+
+File mode uses the canonical `auth/auth.json` under the platform configuration
+directory in [Configuration](config.md). It checks legacy TypeScript
+locations and prefers the newest creation time or the canonical entry when
+timestamps are ambiguous. Native auth refreshes an expired session when its
+client registration and refresh token are usable. Use `npx githits@latest login`
+in the corresponding environment when you need to sign in again.
+
+The Linux Rust CI job runs `scripts/linux-keychain-smoke.sh` with the release
+CLI and its release-mode test binary. The wrapper starts an unlocked disposable
+Secret Service on a private session bus. The native CLI reads a TypeScript
+fixture, refreshes it against loopback OAuth, and logs out after TypeScript
+checks the rotated record. A release-mode test also creates a native item for
+the TypeScript reader. The Windows Test job runs the same fixture in the fresh
+hosted runner's Credential Manager and checks replacement across the chunk
+limit in both directions. The no-libdbus check inspects the Linux release ELF
+and runs help, version and a loopback API request in a pinned stock image.
 
 ## Local checks
 

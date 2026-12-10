@@ -35,8 +35,8 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 nix = { version = "0.31", features = ["signal"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 linux-keyutils-keyring-store = "1"
+secret-service = { version = "6", default-features = false, features = ["rt-tokio", "crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
 sys-locale = "0.3"

@@ -20,11 +20,6 @@ jobs:
       - name: Set up Rust
         run: rustup toolchain install
 
-      - name: Install Linux Secret Service build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libdbus-1-dev
-
       - name: Cache Cargo dependencies and build outputs
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -49,6 +44,48 @@ jobs:
 
       - name: Check dependencies
         run: cargo deny --locked check
+
+      - name: Build release CLI and Linux keychain test
+        shell: bash
+        run: |
+          cargo build --locked --release -p githits
+          git rev-parse HEAD
+          sha256sum target/release/githits
+          cargo test --locked --release -p githits --bin githits --no-run --message-format=json > "$RUNNER_TEMP/keychain-test-artifacts.json"
+
+      - name: Setup Bun for keychain smoke
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      - name: Test release CLI without libdbus
+        shell: bash
+        run: |
+          readelf -d target/release/githits > "$RUNNER_TEMP/githits-elf-dependencies.txt"
+          if grep -F 'libdbus-1.so' "$RUNNER_TEMP/githits-elf-dependencies.txt"; then
+            echo 'The release CLI still links libdbus' >&2
+            exit 1
+          fi
+          docker run --rm --network none \
+            --mount "type=bind,source=$PWD/target/release/githits,target=/opt/githits,readonly" \
+            --mount "type=bind,source=$PWD/scripts/cli-smoke-no-libdbus.ts,target=/opt/smoke.ts,readonly" \
+            --mount "type=bind,source=$(command -v bun),target=/opt/bun,readonly" \
+            --mount type=bind,source=/etc/ssl/certs/ca-certificates.crt,target=/etc/ssl/certs/ca-certificates.crt,readonly \
+            ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 \
+            /bin/sh -eu -c 'if ldconfig -p | grep -q libdbus; then exit 1; fi; /opt/bun /opt/smoke.ts /opt/githits'
+
+      - name: Install Linux Secret Service smoke dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libglib2.0-bin
+
+      - name: Test release CLI against isolated Linux Secret Service
+        shell: bash
+        run: |
+          bun install --frozen-lockfile
+          creation_test=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "githits" and .profile.test) | .executable' "$RUNNER_TEMP/keychain-test-artifacts.json")
+          test -x "$creation_test"
+          bash scripts/linux-keychain-smoke.sh target/release/githits "$creation_test"
 
   ci:
     name: Build & Checks
@@ -176,6 +213,22 @@ jobs:
           https_proxy: ""
           no_proxy: ""
         run: bun test
+
+      - name: Set up Rust for Windows keychain smoke
+        if: runner.os == 'Windows'
+        run: rustup toolchain install
+
+      - name: Build Windows release CLI
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --locked --release -p githits
+          git rev-parse HEAD
+          Get-FileHash -Algorithm SHA256 target/release/githits.exe
+
+      - name: Test release CLI against Windows Credential Manager
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        run: bun scripts/cli-smoke-keychain.ts target/release/githits.exe
 
   compat:
     name: Compat / ${{ matrix.runtime }}
