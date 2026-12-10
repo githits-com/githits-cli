@@ -575,6 +575,8 @@ next proof uses the candidate adapter and the repository's CI runners.
    fallback to Linux keyutils only when Secret Service construction fails.
    Preserve unlocking locked search matches and unlocking the collection before
    item creation. The headless fixture uses an already-unlocked collection.
+   Cover both unlock operations with focused adapter tests, including a refused
+   unlock that stays an access error and never triggers keyutils fallback.
    Keep the credential record and storage layout unchanged. Prove the same
    live round trip with this adapter and verify `readelf -d`, help, version
    and an environment-bearer loopback request without system libdbus headers
@@ -635,8 +637,9 @@ would establish the absence of the link but leave runtime behavior unproven.
    the installed binary relative to itself, reports the platform and package
    when missing or unsupported, passes arguments without shell expansion, and
    preserves stdio and exit status. Test interrupt and stdio MCP shutdown on
-   each OS. On POSIX, test `SIGINT`, `SIGTERM` and `SIGHUP` forwarding and
-   preserve signal termination so callers receive the native shutdown result.
+   each OS. On POSIX, test `SIGINT`, `SIGTERM` and `SIGHUP` sent to the
+   launcher, plus Ctrl-C from a terminal. Preserve signal termination and
+   check that the native child exits in both cases.
    Keep the parent package's normal metadata and npm entry names.
    Build and pack with the existing Aigrep Rust pipeline's early version check,
    native target build and artifact collection. [Aigrep release workflow](https://github.com/githits-com/aigrep/blob/main/.github/workflows/release.yml).
@@ -662,8 +665,12 @@ would establish the absence of the link but leave runtime behavior unproven.
    calls for direct, installed and `npx` invocations to group together on the
    wire. Confirm that contract with the coordinator. The smaller option is to
    carry only the launcher's immediate parent, matching TypeScript's existing
-   launch-by-launch result and leaving `npx` sessions separate. Test distinct
-   shells, explicit overrides and terminal markers in either case. Include a
+   launch-by-launch result and leaving `npx` sessions separate. Prefer this
+   for parity unless the coordinator approves a TypeScript-first change for
+   same-shell `npx` grouping. That change would depend on npm ancestry that
+   differs by platform. Other package runners would need their own evidence.
+   Test distinct shells, explicit overrides and terminal markers in either
+   case. Include a
    Windows native direct-binary case for the existing parent helper. Use a
    child process on the supported Node range. `process.execve()` arrived in
    Node 22.15 and excludes Windows.
