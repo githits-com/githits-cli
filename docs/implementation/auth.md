@@ -243,10 +243,10 @@ accounts as the TypeScript CLI. It reads and writes Windows chunked entries
 and uses the Secret Service entry attributes on Linux. On Linux, credential
 lookup uses the kernel keyring when Secret Service initialization fails, as
 the TypeScript keyring binding does. A failed keychain read does not switch
-the app to plaintext file storage. To build the Linux binary, install the
-D-Bus development package (`libdbus-1-dev` on Ubuntu). The binary needs
-`libdbus-1.so.3` at startup, including for `--help` and environment-token
-invocations.
+the app to plaintext file storage. The Linux binary builds and starts without
+the C libdbus library. Desktop credential access still uses a running Secret
+Service provider. See [Native auth storage](rust-workspace.md#native-auth-storage)
+for the Linux and Windows release checks.
 
 In explicit file mode, Rust reconciles legacy token records and updates
 the non-secret session metadata under the same per-user `auth.lock` as
