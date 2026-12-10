@@ -85,12 +85,17 @@ fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
             format!("https://proxy:{SENTINEL}@proxy.example.test"),
         )
         .env(
+            "GITHITS_ACCOUNTS_URL",
+            format!("https://user:{SENTINEL}@accounts.example.test/x?t={SENTINEL}#{SENTINEL}"),
+        )
+        .env(
             "GITHITS_PUBLIC_API_URL",
             format!("https://user:{SENTINEL}@host.example.test/api?token={SENTINEL}#{SENTINEL}"),
         );
     let text = output(&mut cli);
     assert!(text.contains("Runtime: rust"));
     assert!(text.contains("API URL: Invalid GITHITS_PUBLIC_API_URL:"));
+    assert!(text.contains("Accounts URL: overridden: https://accounts.example.test/x"));
     assert!(text.contains("auth.json: invalid: Invalid JSON"));
     assert!(text.contains("client.json: invalid: Unexpected JSON shape"));
     assert!(text.contains(&format!("updatedAt={NEWER}")));
@@ -113,6 +118,10 @@ fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
         json!({"status":"present","value":"set","source":"env"})
     );
     assert_eq!(report["environment"]["httpsProxy"]["value"], "set");
+    assert_eq!(
+        report["services"]["accountsUrl"],
+        json!({"source":"env","value":"https://accounts.example.test/x"})
+    );
     assert_eq!(
         report["services"]["apiUrl"],
         json!({"source":"env","error":{"message":"Invalid GITHITS_PUBLIC_API_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1]."}})
@@ -222,11 +231,20 @@ fn doctor_rejects_mcp_userinfo_and_preserves_a_valid_native_api_override() {
 #[test]
 fn doctor_reports_the_native_api_validation_error_without_the_rejected_value() {
     let home = tempfile::tempdir().unwrap();
-    for url in [
+    let urls = [
         format!("https://user:{SENTINEL}@api.example.test/api"),
         format!("https://api.example.test/api?token={SENTINEL}"),
         format!("https://api.example.test/api#{SENTINEL}"),
-    ] {
+    ]
+    .map(std::ffi::OsString::from);
+    #[cfg(unix)]
+    let urls = {
+        use std::os::unix::ffi::OsStringExt;
+        urls.into_iter().chain([std::ffi::OsString::from_vec(
+            b"https://api.example.test/\xff".into(),
+        )])
+    };
+    for url in urls {
         let report: Value = serde_json::from_str(&output(
             command(home.path())
                 .arg("--json")

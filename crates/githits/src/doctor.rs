@@ -549,8 +549,15 @@ impl Services {
 
 impl ServiceProbe {
     fn read(name: &str, development_url: &str, backend: &Probe) -> Self {
-        if let Ok(value) = env::var(name) {
-            return match redact_url(&value, name) {
+        let configured = match env::var(name) {
+            Ok(value) => Some(redact_url(&value, name)),
+            Err(env::VarError::NotUnicode(_)) if name == "GITHITS_PUBLIC_API_URL" => {
+                Some(Err(service_url::invalid_url(name)))
+            }
+            _ => None,
+        };
+        if let Some(configured) = configured {
+            return match configured {
                 Ok(value) => Self {
                     source: "env",
                     value: Some(value),
