@@ -132,8 +132,25 @@ impl Key {
 
 impl SettingsArgs {
     pub(crate) async fn run(self) -> ExitCode {
-        let result = self.execute().await;
-        match result {
+        let key = match &self.command {
+            Some(Command::Get { key } | Command::Set { key, .. }) => {
+                Key::parse(key, false).map(Some)
+            }
+            Some(Command::Clear { key }) => Key::parse(key, true).map(Some),
+            _ => Ok(None),
+        };
+        let key = match key {
+            Ok(key) => key,
+            Err(error) => {
+                if self.json {
+                    eprintln!("{}", error.json());
+                } else {
+                    eprintln!("{error}");
+                }
+                return ExitCode::FAILURE;
+            }
+        };
+        match self.execute(key).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 if self.json {
@@ -144,10 +161,7 @@ impl SettingsArgs {
                         crate::error_text(&error, crate::terminal::stderr_width(80))
                     );
                 } else if error.code == "INVALID_ARGUMENT" {
-                    eprintln!("{}", error.message);
-                    if !error.message.starts_with("error: ") {
-                        eprintln!();
-                    }
+                    eprintln!("{error}\n");
                 } else {
                     eprintln!(
                         "{}\nRun 'githits doctor' to diagnose, or report this at https://github.com/githits-com/githits-cli/issues",
@@ -159,12 +173,7 @@ impl SettingsArgs {
         }
     }
 
-    async fn execute(&self) -> Result<(), Failure> {
-        let key = match &self.command {
-            Some(Command::Get { key } | Command::Set { key, .. }) => Some(Key::parse(key, false)?),
-            Some(Command::Clear { key }) => Some(Key::parse(key, true)?),
-            _ => None,
-        };
+    async fn execute(&self, key: Option<Key>) -> Result<(), Failure> {
         let base = accounts_url()?;
         let credential = auth::credential_for_request(&auth::auth_scope()).await?;
         let accounts = Accounts::new(base, credential.bearer())?;
@@ -301,14 +310,22 @@ fn confirm() -> Result<bool, Failure> {
         let read = io::stdin()
             .read_line(&mut input)
             .map_err(|_| unknown("Could not read the confirmation."))?;
-        match (read, input.trim().to_ascii_lowercase().as_str()) {
-            (0, _) | (_, "" | "n" | "no") => return Ok(false),
-            (_, "y" | "ye" | "yes") => return Ok(true),
-            _ => {
-                println!("You must answer with \"Yes\" or \"No\"");
-                input.clear();
-            }
+        if read == 0 {
+            return Ok(false);
         }
+        if let Some(answer) = confirmation_answer(&input) {
+            return Ok(answer);
+        }
+        println!("You must answer with \"Yes\" or \"No\"");
+        input.clear();
+    }
+}
+
+fn confirmation_answer(input: &str) -> Option<bool> {
+    match input.trim().to_ascii_lowercase().as_str() {
+        "" | "n" | "no" => Some(false),
+        "y" | "ye" | "yes" => Some(true),
+        _ => None,
     }
 }
 
@@ -527,5 +544,23 @@ fn normalize_error_detail(detail: &str) -> String {
         "Unexpected error.".into()
     } else {
         safe
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirmation_answer;
+
+    #[test]
+    fn confirmation_matches_default_no_and_partial_english_answers() {
+        for yes in ["y", "ye", "YeS\n"] {
+            assert_eq!(confirmation_answer(yes), Some(true));
+        }
+        for no in ["", "n", " No \n"] {
+            assert_eq!(confirmation_answer(no), Some(false));
+        }
+        for invalid in ["yess", "maybe"] {
+            assert_eq!(confirmation_answer(invalid), None);
+        }
     }
 }
