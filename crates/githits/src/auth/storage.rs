@@ -1,9 +1,11 @@
+pub(crate) mod diagnostics;
+
 use super::files::{self, CLIENTS, DIAGNOSTICS, SESSIONS, TOKENS};
 use super::keychain::{self, Account, Keyring, SystemKeyring};
 use super::lock::AuthLock;
 use super::{ClientRegistration, StorageMode, StoredToken, timestamp};
 use crate::{Failure, configuration};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::env;
 use std::io;
@@ -118,9 +120,9 @@ impl LocalAuth {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum ClearReason {
+pub(crate) enum ClearReason {
     Logout,
     TerminalInvalidClient,
     TerminalInvalidRefreshToken,

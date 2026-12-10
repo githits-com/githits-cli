@@ -16,6 +16,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use storage::LocalAuth;
+pub(crate) use storage::diagnostics;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
@@ -260,8 +261,8 @@ struct AuthConfig {
     storage: Option<String>,
 }
 
-#[derive(Clone, Copy)]
-enum StorageMode {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StorageMode {
     Keychain,
     File,
 }
@@ -328,51 +329,96 @@ fn default_config_path() -> Result<PathBuf, Failure> {
         .ok_or_else(|| configuration("Could not locate the GitHits config directory."))
 }
 
-fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
-    for dir in config_dir().into_iter().chain(mac_legacy_config_dir()) {
+#[derive(Clone, Copy)]
+enum ConfigLocation {
+    Canonical,
+    Legacy,
+}
+
+struct AuthConfigFile {
+    path: PathBuf,
+    location: ConfigLocation,
+    contents: std::io::Result<String>,
+}
+
+fn read_auth_config_file() -> Result<AuthConfigFile, Failure> {
+    let canonical = default_config_path()?;
+    let contents = fs::read_to_string(&canonical);
+    if contents
+        .as_ref()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        && let Some(dir) = mac_legacy_config_dir()
+    {
         let path = dir.join("config.toml");
-        match fs::read_to_string(&path) {
-            Ok(contents) => {
-                let config: Config = toml::from_str(&contents).map_err(|error| {
-                    let mut detail = error.message().to_owned();
-                    if let Some(span) = error.span() {
-                        let (mut line, mut column) = (1, 1);
-                        for (_, character) in
-                            contents.char_indices().take_while(|(i, _)| *i < span.start)
-                        {
-                            if character == '\n' {
-                                line += 1;
-                                column = 1;
-                            } else {
-                                column += 1;
-                            }
-                        }
-                        detail = format!("{detail} at line {line}, column {column}");
-                    }
-                    configuration(&format!(
-                        "Cannot parse GitHits config at {}: {detail}",
-                        path.display(),
-                    ))
-                })?;
-                let mode = config
-                    .auth
-                    .and_then(|auth| auth.storage)
-                    .unwrap_or_default();
-                let mode = StorageMode::parse(&mode, || {
-                    format!("Invalid GitHits config at {}", path.display())
-                })?;
-                return Ok((mode, path));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(configuration(&format!(
-                    "Cannot parse GitHits config at {}: {error}",
-                    path.display(),
-                )));
-            }
+        let legacy = fs::read_to_string(&path);
+        if !legacy
+            .as_ref()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(AuthConfigFile {
+                path,
+                location: ConfigLocation::Legacy,
+                contents: legacy,
+            });
         }
     }
-    Ok((StorageMode::Keychain, default_config_path()?))
+    Ok(AuthConfigFile {
+        path: canonical,
+        location: ConfigLocation::Canonical,
+        contents,
+    })
+}
+
+fn parse_auth_storage_mode(
+    contents: &str,
+    path: &std::path::Path,
+) -> Result<Option<StorageMode>, Failure> {
+    let config: Config = toml::from_str(contents).map_err(|error| {
+        let mut detail = error.message().to_owned();
+        if let Some(span) = error.span() {
+            let (mut line, mut column) = (1, 1);
+            for (_, character) in contents.char_indices().take_while(|(i, _)| *i < span.start) {
+                if character == '\n' {
+                    line += 1;
+                    column = 1;
+                } else {
+                    column += 1;
+                }
+            }
+            detail = format!("{detail} at line {line}, column {column}");
+        }
+        configuration(&format!(
+            "Cannot parse GitHits config at {}: {detail}",
+            path.display(),
+        ))
+    })?;
+    config
+        .auth
+        .and_then(|auth| auth.storage)
+        .filter(|mode| !mode.trim().is_empty())
+        .map(|mode| {
+            StorageMode::parse(&mode, || {
+                format!("Invalid GitHits config at {}", path.display())
+            })
+        })
+        .transpose()
+}
+
+fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
+    let AuthConfigFile { path, contents, .. } = read_auth_config_file()?;
+    match contents {
+        Ok(contents) => Ok((
+            parse_auth_storage_mode(&contents, &path)?.unwrap_or(StorageMode::Keychain),
+            path,
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok((StorageMode::Keychain, path))
+        }
+        Err(error) => Err(configuration(&format!(
+            "Cannot parse GitHits config at {}: {error}",
+            path.display(),
+        ))),
+    }
 }
 
 #[cfg(test)]
