@@ -16,7 +16,7 @@ const CODE_DIFF_MISSING_VERSION: &str = r#"{"code":"VERSION_NOT_FOUND","detail":
 #[test]
 fn requires_https_for_non_loopback_overrides_before_loading_credentials() {
     for url in ["", "http://example.test"] {
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(["pkg", "info", "npm:express", "--json"])
             .env("GITHITS_ENV", "prod")
             .env("GITHITS_PUBLIC_API_URL", url)
@@ -36,6 +36,12 @@ fn requires_https_for_non_loopback_overrides_before_loading_credentials() {
     }
 }
 
+fn without_npm_update_check() -> Command {
+    let mut command = Command::new(CLI);
+    command.env("npm_lifecycle_event", "npx");
+    command
+}
+
 #[test]
 fn malformed_package_info_commands_keep_the_json_error_contract() {
     for (args, message) in [
@@ -48,7 +54,7 @@ fn malformed_package_info_commands_keep_the_json_error_contract() {
             "error: unknown option '--unknown-option'",
         ),
     ] {
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(args)
             .env("GITHITS_ENV", "invalid")
             .output()
@@ -74,7 +80,7 @@ fn example_parser_failures_use_the_json_error_envelope() {
             "error: option '--license <mode>' argument 'bad-mode' is invalid. Allowed choices are strict, yolo, custom.",
         ),
     ] {
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(args)
             .env("GITHITS_ENV", "invalid")
             .output()
@@ -110,7 +116,7 @@ fn grep_cli_parser_failures_keep_the_json_error_contract() {
             "error: unknown option '--unknown-option'",
         ),
     ] {
-        let output = Command::new(CLI).args(args).output().unwrap();
+        let output = without_npm_update_check().args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
@@ -123,7 +129,7 @@ fn grep_cli_parser_failures_keep_the_json_error_contract() {
 #[test]
 fn grep_cli_rejects_wait_outside_the_advertised_range() {
     for wait in ["-1", "210001"] {
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(["grep", "router", "npm:express", "--wait", wait, "--json"])
             .env("GITHITS_ENV", "prod")
             .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
@@ -157,7 +163,7 @@ fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
             "--limit must be a safe integer from 1 to 1000.",
         ),
     ] {
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(["grep", "router", "npm:express", flag, value, "--json"])
             .env("GITHITS_ENV", "prod")
             .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
@@ -179,7 +185,7 @@ fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
             .as_nanos(),
     ));
     std::fs::create_dir(&config_root).unwrap();
-    let output = Command::new(CLI)
+    let output = without_npm_update_check()
         .args([
             "grep",
             "router",
@@ -249,7 +255,7 @@ fn auth_storage_errors_identify_the_source_and_invalid_setting() {
     ];
     let outputs = cases.map(|(mode, raw_toml, expected)| {
         std::fs::write(&config_file, raw_toml).unwrap();
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(["pkg", "info", "npm:express", "--json"])
             .env("GITHITS_ENV", "prod")
             .env_remove("GITHITS_PUBLIC_API_URL")
@@ -321,10 +327,11 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
             }
         });
 
-        let mut command = Command::new(CLI);
+        let mut command = without_npm_update_check();
         command
             .args(["mcp", "start"])
             .env_clear()
+            .env("npm_lifecycle_event", "npx")
             .env("GITHITS_ENV", "prod")
             .env("GITHITS_PUBLIC_API_URL", url)
             .env("GITHITS_API_TOKEN", "local-mcp-wire-fixture")
@@ -459,9 +466,10 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
 
 #[test]
 fn invalid_session_configuration_is_redacted_at_stdio_startup() {
-    let output = Command::new(CLI)
+    let output = without_npm_update_check()
         .args(["mcp", "start"])
         .env_clear()
+        .env("npm_lifecycle_event", "npx")
         .env("GITHITS_SESSION_ID", "invalid/session-fixture")
         .output()
         .unwrap();
@@ -558,7 +566,7 @@ fn api_fixture_server(
 #[test]
 fn example_explain_rejects_before_submitting_a_request() {
     let (url, server) = api_fixture_server("500 Internal Server Error", "");
-    let mut command = Command::new(CLI);
+    let mut command = without_npm_update_check();
     command
         .args(["example", "fixed-probe", "--explain", "--json"])
         .env("GITHITS_ENV", "prod")
@@ -596,7 +604,7 @@ fn example_cli_preserves_provider_reconnect_guidance() {
         "401 Unauthorized",
         r#"{"code":"REAUTH_REQUIRED","detail":"The caller must reconnect their source provider account."}"#,
     );
-    let output = Command::new(CLI)
+    let output = without_npm_update_check()
         .args(["example", "fixed-probe"])
         .env("GITHITS_ENV", "prod")
         .env("GITHITS_PUBLIC_API_URL", url)
@@ -623,7 +631,7 @@ fn example_cli_preserves_uncertainty_after_a_server_failure() {
         "503 Service Unavailable",
         r#"{"code":"UPSTREAM_UNAVAILABLE","detail":"The example service is temporarily unavailable."}"#,
     );
-    let output = Command::new(CLI)
+    let output = without_npm_update_check()
         .args(["example", "fixed-probe", "--json"])
         .env("GITHITS_ENV", "prod")
         .env("GITHITS_PUBLIC_API_URL", url)
@@ -658,7 +666,7 @@ fn code_diff_cli_suppresses_patch_with_implicit_inventory_limit() {
     patch["files"].as_array_mut().unwrap().truncate(1);
     for explicit_max_files in [false, true] {
         let (url, server) = api_fixture_server("200 OK", patch.to_string());
-        let mut command = Command::new(CLI);
+        let mut command = without_npm_update_check();
         command
             .args(["code", "diff", "npm:@fixture/example", "1.0..2.0.0"])
             .env("GITHITS_ENV", "prod")
@@ -690,7 +698,7 @@ fn code_diff_cli_suppresses_patch_with_implicit_inventory_limit() {
 fn code_diff_cli_replays_the_typed_missing_version_action() {
     let run = |status, body, args: &[&str]| {
         let (url, server) = api_fixture_server(status, body);
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(args)
             .env("GITHITS_ENV", "prod")
             .env("GITHITS_PUBLIC_API_URL", url)
@@ -745,7 +753,7 @@ fn code_diff_cli_replays_the_typed_missing_version_action() {
 #[test]
 fn code_diff_mcp_renders_a_typed_missing_version_action() {
     let (url, server) = api_fixture_server("404 Not Found", CODE_DIFF_MISSING_VERSION);
-    let mut child = Command::new(CLI)
+    let mut child = without_npm_update_check()
         .args(["mcp", "start"])
         .env("GITHITS_ENV", "prod")
         .env("GITHITS_PUBLIC_API_URL", url)
@@ -806,7 +814,7 @@ fn cli_reports_terms_acceptance_in_text_and_json() {
                 "403 Forbidden",
                 r#"{"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Terms acceptance required.","terms_url":"https://example.test/terms","acceptance_url":"https://example.test/accept"}"#,
             );
-            let mut command = Command::new(CLI);
+            let mut command = without_npm_update_check();
             command
                 .args(args)
                 .env("GITHITS_ENV", "prod")
@@ -884,7 +892,7 @@ fn pkg_info_batch_bounds_parallel_requests_and_preserves_every_position() {
         }
         peak
     });
-    let output = Command::new(CLI)
+    let output = without_npm_update_check()
         .args(["pkg", "info", "--json"])
         .args(targets.into_iter().flat_map(|target| ["--package", target]))
         .env("GITHITS_ENV", "prod")
@@ -940,7 +948,7 @@ fn pkg_info_batch_reports_auth_and_access_failures_for_the_whole_call() {
                 }
             }
         });
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args([
                 "pkg",
                 "info",
@@ -978,7 +986,7 @@ fn pkg_info_batch_rejects_mixed_inputs_and_over_limit_batches_before_requests() 
         ),
         (&batch, "Package info batches accept 1 to 30 targets."),
     ] {
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(["pkg", "info", "--json"])
             .args(args)
             .env("GITHITS_ENV", "prod")
@@ -998,9 +1006,10 @@ fn pkg_info_batch_rejects_mixed_inputs_and_over_limit_batches_before_requests() 
 #[test]
 fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     let (url, server) = api_fixture_server("200 OK", EXPRESS);
-    let output = Command::new(CLI)
+    let output = without_npm_update_check()
         .args(["pkg", "info", "npm:express@4.21.2", "--json"])
         .env_clear()
+        .env("npm_lifecycle_event", "npx")
         .env("GITHITS_ENV", "dev")
         .env("GITHITS_PUBLIC_API_URL", url)
         .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
@@ -1073,7 +1082,7 @@ fn pkg_info_json_reports_a_lookup_failure_in_stdout_with_exit_status_one() {
         ("502 Bad Gateway", "", "BACKEND_ERROR", false),
     ] {
         let (url, server) = api_fixture_server(status, body);
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(["pkg", "info", "npm:missing-fixture", "--json"])
             .env("GITHITS_ENV", "prod")
             .env("GITHITS_PUBLIC_API_URL", url)
@@ -1114,7 +1123,7 @@ fn help_and_version_are_available_with_invalid_network_configuration() {
         vec!["--version"],
         vec!["pkg", "info", "--help"],
     ] {
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(args)
             .env("GITHITS_ENV", "wrong")
             .env("GITHITS_PUBLIC_API_URL", "wrong")
@@ -1139,7 +1148,7 @@ fn list_cli_reports_invalid_operands_before_malformed_numeric_flags() {
             "--wait must be an integer from 0 to 210000.",
         ),
     ] {
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(["list", "--json"])
             .args(args)
             .env("GITHITS_ENV", "prod")
@@ -1185,7 +1194,7 @@ fn search_cli_preserves_order_and_polls_the_exact_reference() {
         respond(&mut client, "200 OK", &pending.to_string());
     });
     let run = |args: &[&str]| {
-        let output = Command::new(CLI)
+        let output = without_npm_update_check()
             .args(args)
             .env("GITHITS_ENV", "prod")
             .env("GITHITS_PUBLIC_API_URL", &url)
@@ -1235,7 +1244,7 @@ fn search_cli_preserves_order_and_polls_the_exact_reference() {
 
 #[test]
 fn search_cli_explains_the_missing_scope_in_json() {
-    let output = Command::new(CLI)
+    let output = without_npm_update_check()
         .args(["search", "router", "--json"])
         .output()
         .unwrap();
@@ -1263,7 +1272,7 @@ fn dependency_cli_uses_typed_suggestions_and_replays_the_flags() {
             r#"{"code":"VERSION_NOT_FOUND","detail":"The requested release is unavailable.","available_package_versions":["1.2.3"]}"#,
         );
     });
-    let output = Command::new(CLI)
+    let output = without_npm_update_check()
         .args([
             "pkg",
             "deps",

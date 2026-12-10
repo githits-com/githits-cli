@@ -12,6 +12,7 @@ mod read;
 mod resolve;
 mod search;
 mod terminal;
+mod update_check;
 mod upgrade_review;
 mod vulnerabilities;
 
@@ -25,6 +26,7 @@ use githits_tools::{
 };
 use serde_json::json;
 use std::env;
+use std::ffi::OsString;
 use std::io::{Write, stdout};
 use std::process::ExitCode;
 
@@ -105,7 +107,12 @@ enum McpCommand {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let cli = match parse_cli() {
+    let args: Vec<_> = env::args_os().collect();
+    update_check::run(&args[1..], run_cli(&args)).await
+}
+
+async fn run_cli(argv: &[OsString]) -> ExitCode {
+    let cli = match parse_cli(argv) {
         Ok(cli) => cli,
         Err(exit) => return exit,
     };
@@ -191,9 +198,8 @@ async fn main() -> ExitCode {
     }
 }
 
-fn parse_cli() -> Result<Cli, ExitCode> {
-    let argv: Vec<_> = env::args_os().collect();
-    let error = match Cli::command().try_get_matches_from(&argv) {
+fn parse_cli(argv: &[OsString]) -> Result<Cli, ExitCode> {
+    let error = match Cli::command().try_get_matches_from(argv) {
         Ok(matches) => {
             let mut cli = Cli::from_arg_matches(&matches).expect("parsed command");
             if let Command::Grep(args) = &mut cli.command {
