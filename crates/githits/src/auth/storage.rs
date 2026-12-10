@@ -64,11 +64,15 @@ impl LocalAuth {
     }
 
     pub(super) fn load_tokens(&self) -> Result<Option<StoredToken>, Failure> {
-        let _lock = AuthLock::acquire(&self.state_dir).map_err(file_error)?;
-        self.read_tokens()
+        let lock = match self.mode {
+            StorageMode::Keychain => AuthLock::acquire_keychain_read(&self.state_dir),
+            StorageMode::File => AuthLock::acquire(&self.state_dir).map(Some),
+        }
+        .map_err(file_error)?;
+        self.read_tokens(lock.is_some())
     }
 
-    fn read_tokens(&self) -> Result<Option<StoredToken>, Failure> {
+    fn read_tokens(&self, save_metadata: bool) -> Result<Option<StoredToken>, Failure> {
         let tokens = match self.mode {
             StorageMode::Keychain => keychain::load_tokens(self.keyring.as_ref(), &self.namespace)
                 .map_err(|_| self.keychain_error())?,
@@ -76,7 +80,7 @@ impl LocalAuth {
                 .migrate(&self.namespace, &self.canonical, &self.legacy, "createdAt")
                 .map_err(file_error)?,
         };
-        if let Some(tokens) = &tokens {
+        if save_metadata && let Some(tokens) = &tokens {
             files::save_metadata(&self.canonical, &self.namespace, tokens);
         }
         Ok(tokens)
@@ -129,7 +133,7 @@ pub(super) struct LockedAuth {
 
 impl LockedAuth {
     pub(super) fn tokens(&self) -> Result<Option<StoredToken>, Failure> {
-        self.store.read_tokens()
+        self.store.read_tokens(true)
     }
 
     pub(super) fn client(&self) -> Result<Option<ClientRegistration>, Failure> {
@@ -339,12 +343,20 @@ pub(super) mod tests {
         ));
 
         let replacement = StoredToken {
-            access_token: "fake-keyring-replacement".into(),
+            access_token: "fake-keyring-replacement".repeat(80),
             refresh_token: Some("fake-refresh".into()),
             created_at: Some("2025-01-01T00:00:00.000Z".into()),
             expires_at: None,
         };
         writer.save_tokens(&replacement).unwrap();
+        #[cfg(windows)]
+        assert!(
+            keyring
+                .read(&format!("v1:tokens:{SCOPE}"))
+                .unwrap()
+                .unwrap()
+                .starts_with("CHUNKED:")
+        );
         drop(writer);
         let loaded = reader_result
             .recv_timeout(Duration::from_secs(2))
@@ -358,6 +370,37 @@ pub(super) mod tests {
                 .is_some()
         );
         reader.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_keychain_access_skips_session_metadata() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let (_home, mut store, keyring) = set_up();
+        let tokens = json!({
+            "accessToken": "fake-keyring-access",
+            "refreshToken": "fake-keyring-refresh",
+            "createdAt": "2026-01-02T03:04:05.000Z",
+            "expiresAt": null,
+        });
+        keyring
+            .write(&format!("v1:tokens:{SCOPE}"), &tokens.to_string())
+            .unwrap();
+        store.mode = StorageMode::Keychain;
+        let metadata_path = store.canonical.join("metadata.json");
+        let before = fs::read(&metadata_path).unwrap();
+        let permissions = fs::metadata(&store.state_dir).unwrap().permissions();
+        fs::set_permissions(&store.state_dir, fs::Permissions::from_mode(0o500)).unwrap();
+        // Privileged runners can take the guard despite the fixture permissions.
+        if tempfile::tempfile_in(&store.state_dir).is_ok() {
+            fs::set_permissions(&store.state_dir, permissions).unwrap();
+            return;
+        }
+        let loaded = store.load_tokens();
+        fs::set_permissions(&store.state_dir, permissions).unwrap();
+        assert_eq!(loaded.unwrap().unwrap().access_token, "fake-keyring-access");
+        assert_eq!(fs::read(metadata_path).unwrap(), before);
     }
 
     pub(in crate::auth) fn session_fixture() -> (tempfile::TempDir, Arc<LocalAuth>) {
