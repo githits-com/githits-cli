@@ -49,6 +49,39 @@ OAuth endpoint discovery appends `/.well-known/oauth-authorization-server` to
 that URL's path and omits its query and fragment. Credential lookup uses the
 configured namespace with the usual trailing-slash handling.
 
+## Native TLS trust
+
+The native Rust CLI uses the platform trust store for HTTPS, including local
+MCP tool calls, the public API, account settings, OAuth, and the npm update
+check. Certificates and server hostnames are verified. The published
+TypeScript CLI uses Node's TLS settings.
+
+Use your organization's trusted root CA in the platform store.
+
+- On Linux, follow your distribution's CA installation procedure. On Ubuntu
+  and Debian, add the PEM root as a `.crt` under
+  `/usr/local/share/ca-certificates/` and run `sudo update-ca-certificates`.
+  [Ubuntu root CA documentation](https://ubuntu.com/server/docs/how-to/security/install-a-root-ca-certificate-in-the-trust-store/).
+- On macOS, import the root into the login or System keychain and enable trust
+  for TLS in Keychain Access. An organization can distribute it through device
+  management. [Apple certificate management](https://support.apple.com/en-gb/guide/deployment/depb5eff8914/web).
+- On Windows, import the root into **Trusted Root Certification Authorities**
+  for the user running GitHits or deploy it to the Local Computer store for all
+  users. [Microsoft certificate stores](https://learn.microsoft.com/en-us/windows-server/identity/ad-cs/inspect-certificates-manage-certificate-stores).
+
+For process-specific trust on Linux, `SSL_CERT_FILE` points to a PEM CA
+bundle. `SSL_CERT_DIR` is a colon-separated list of directories containing
+PEM CA files. The directories are read without recursion. With either
+location configured, GitHits loads the specified locations in place of
+automatic system CA discovery. When both are configured, it loads the file
+and the directories. Include every root your GitHits requests need.
+
+Set the variables in the environment that starts the native CLI or stdio MCP
+server. Native macOS and Windows builds use their OS stores and ignore these
+two variables. To migrate a custom CA supplied through `NODE_EXTRA_CA_CERTS`
+to the native CLI, install it in the platform store or use the Linux PEM
+configuration above.
+
 ## Environment adoption evidence
 
 Service presets merged in PR [#426](https://github.com/githits-com/githits-cli/pull/426)
