@@ -427,12 +427,12 @@ the read-only snapshot of existing canonical and legacy files.
 
 ### Update check
 
-Port the invocation policy and bounded notice flush from
-`src/cli/update-check.ts` and the npm registry cache from
-`src/services/update-check-service.ts`. Preserve the XDG update-check file,
-success and failure windows, required-update behavior, and suppression paths
-from [update-check.md](../implementation/update-check.md). Compare fresh,
-cached, stale and offline paths using a fake clock and registry. Distribution version-source changes belong to the cutover rehearsal.
+The Rust CLI uses the shared XDG npm cache, invocation policy, and bounded
+notice flush. A cached deprecation blocks the next eligible command. A failed
+refresh preserves the previous cache record and notice.
+See the [update check contract](../implementation/update-check.md#native-cli)
+and [#645](https://github.com/githits-com/githits-cli/pull/645).
+Distribution version-source changes belong to the cutover rehearsal.
 
 ### Init and setup
 
@@ -444,6 +444,7 @@ definitions. Match interactive and `--yes` setup, project and user scope,
 fixtures to compare setup, repeated runs, and recovery with TypeScript,
 including file changes and the CLI/MCP route selected for each supported
 agent. Reorient against the TypeScript setup PRs before detailing this slice.
+Match the bare `githits mcp` entry point as part of setup parity.
 
 ### Native MCP host parity
 
