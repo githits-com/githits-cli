@@ -12,6 +12,7 @@ mod list;
 mod pkg_info;
 mod read;
 mod repository_target;
+mod research;
 mod resolve_target;
 mod search;
 mod upgrade_review;
@@ -34,7 +35,7 @@ pub use dependencies::{
     DependencyInput, DependencyLifecycleInput, DependencyOutcome, DependencyQuery,
     DependencySyntax, DependencyTextOptions,
 };
-pub use error::ToolError;
+pub use error::{ToolError, has_retry_guidance};
 pub use example::{ExampleInput, ExampleOutcome};
 pub use format::{
     TextOptions, format_json, format_pkg_info_batch, format_pkg_info_json, format_text,
@@ -107,4 +108,9 @@ pub use githits_api::{
 pub use upgrade_review::{
     MAX_UPGRADE_REVIEWS, UpgradePairInput, UpgradeReviewInput, UpgradeReviewOutcome,
     UpgradeReviewQuery, UpgradeReviewSyntax, UpgradeReviewTextOptions,
+};
+
+pub use research::{
+    ResearchDisplay, ResearchFailure, ResearchInput, ResearchProgress, ResearchRequest,
+    ResearchSourceFormat, research_output, run_research, sanitize_research_text,
 };

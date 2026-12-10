@@ -10,6 +10,7 @@ mod list;
 mod mcp;
 mod package_report;
 mod read;
+mod research;
 mod resolve;
 mod search;
 mod service_url;
@@ -64,6 +65,7 @@ legacy auth file storage.")]
     /// Read an indexed file, code symbol, or docs section.
     Read(Box<read::ReadArgs>),
     Resolve(resolve::ResolveArgs),
+    Research(research::ResearchArgs),
     /// Explore code, documentation and symbols across known public targets.
     Search(Box<search::SearchArgs>),
     /// Observe the status and results of an earlier search.
@@ -147,6 +149,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Command::List(args) => args.run().await,
         Command::Read(args) => args.run().await,
         Command::Resolve(args) => args.run().await,
+        Command::Research(args) => args.run().await,
         Command::Search(args) => args.run().await,
         Command::SearchStatus(args) => args.run().await,
         Command::Settings(args) => args.run().await,
@@ -268,6 +271,7 @@ fn parse_cli(argv: &[OsString]) -> Result<Cli, ExitCode> {
     let grep = argv.get(1).is_some_and(|arg| arg == "grep");
     let read = argv.get(1).is_some_and(|arg| arg == "read");
     let list = argv.get(1).is_some_and(|arg| arg == "list");
+    let research = argv.get(1).is_some_and(|arg| arg == "research");
     let search = argv.get(1).is_some_and(|arg| arg == "search");
     let search_status = argv.get(1).is_some_and(|arg| arg == "search-status");
     let settings = argv.get(1).is_some_and(|arg| arg == "settings");
@@ -279,7 +283,15 @@ fn parse_cli(argv: &[OsString]) -> Result<Cli, ExitCode> {
         .take_while(|arg| *arg != "--")
         .any(|arg| arg == "--json");
     if settings
-        || ((example || grep || package_info || read || list || search || search_status || doctor)
+        || ((example
+            || grep
+            || package_info
+            || read
+            || list
+            || research
+            || search
+            || search_status
+            || doctor)
             && json)
     {
         let message = match error.kind() {
@@ -336,6 +348,21 @@ fn parse_cli(argv: &[OsString]) -> Result<Cli, ExitCode> {
                     .unwrap_or_default();
                 format!(
                     "error: option '--license <mode>' argument '{value}' is invalid. Allowed choices are strict, yolo, custom."
+                )
+            }
+            ErrorKind::InvalidValue | ErrorKind::ValueValidation
+                if research
+                    && error
+                        .get(ContextKind::InvalidArg)
+                        .is_some_and(|arg| arg.to_string().starts_with("--source-format "))
+                    && error.get(ContextKind::InvalidValue).is_some() =>
+            {
+                let value = error
+                    .get(ContextKind::InvalidValue)
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+                format!(
+                    "error: option '--source-format <format>' argument '{value}' is invalid. Allowed choices are cli, url."
                 )
             }
             ErrorKind::InvalidSubcommand if settings => {

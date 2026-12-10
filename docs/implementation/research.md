@@ -116,3 +116,37 @@ only the inventory, guide and request validation, so it requests no answers.
 
 The hosted MCP (`https://mcp.githits.com`) and plugin installs receive Research
 after the hosted server adopts a released `@githits/mcp` that includes it.
+
+## Native CLI and MCP
+
+The Rust CLI supports `githits research [target] <question>` and
+`githits research --thread <UUID> <question>`. The MCP server exposes the
+`research` tool. Omit the target and thread to let Research identify the
+project or ask for clarification. Supply only the returned thread ID and a
+question for a follow-up. Questions and compact targets pass through to the
+service, which owns Research execution and answer rendering.
+
+Both clients submit an authenticated POST to
+`/v1/experimental/research/stream`. The CLI requests `source_format: "cli"`
+for native read commands. MCP requests `"mcp"` for read tool calls. Both
+accept `"url"` when upstream links are preferred. Text mode prints the complete
+authored Markdown. The CLI strips terminal controls while preserving indentation
+and line breaks. JSON mode preserves `display_markdown` and any returned
+`tool_call_id` and `thread_id`. Clarification can return Markdown without IDs.
+
+An interactive CLI renders the narrowing animation on stderr. Piping output
+and `--json` suppress it. MCP sends request-scoped progress notifications only
+when the caller supplies a progress token. The live sequence becomes the
+notification's progress value. Animation frames between steps have values
+below the next integer. Both presenters finish with the operation or
+cancellation. Progress can be absent, and the renderer can skip intermediate
+updates to keep up. Only a terminal event carries the result or failure.
+
+When the public API explicitly reports that the stream route or method is
+unavailable, the client tries the blocking Research route with the same
+display request. That route must support the display representation. A missing
+thread, timeout, interruption or in-band failure never triggers fallback.
+An interrupted stream leaves the execution outcome unknown. The CLI and MCP
+surface typed target guidance, retry delays, quota scope and any run locators
+provided by the API. A daily quota indicates a reset at 00:00 UTC and is
+non-retryable.

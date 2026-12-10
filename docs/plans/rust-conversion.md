@@ -38,7 +38,7 @@ Users see no change until cutover. No Rust artifact is released before then.
 | TypeScript tools call the package/source GraphQL service and backend REST directly, with OAuth access tokens or personal API tokens | `docs/implementation/config.md`, `docs/implementation/auth.md` |
 | The public API has a route for every CLI/MCP tool. `research` and target resolution are experimental routes; `quick_start` is local guidance | Public API reference (v1) |
 | Existing TypeScript OAuth logins work through the public API in production and development. Personal tokens remain unverified. | Authenticated comparisons in [#599](https://github.com/githits-com/githits-cli/pull/599) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
-| Public `research` is one blocking request (210-second deadline) without progress. The TypeScript CLI shows live progress by sending progress-correlation headers to the backend `/ask` endpoint | Public API reference; `packages/core-internal/src/services/agentic-ask-service.ts`, `progress-request.ts` |
+| Native Research targets the approved public stream and authored display contracts. The deployed public route remains blocking until rollout. | [Native Research](../implementation/research.md#native-cli-and-mcp) |
 | The [public API parity work](#public-api-parity) owns the remaining `pkg info` gaps and the approved batch operation. | Field contract and comparisons in [#597](https://github.com/githits-com/githits-cli/pull/597) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
 | TypeScript and Rust grep enforce the same 210000 ms wait cap, and TypeScript list uses that cap. | [TypeScript wait cap](https://github.com/githits-com/githits-cli/pull/601) and [Rust grep adapter](https://github.com/githits-com/githits-cli/pull/603) |
 | `npx githits@latest` is the documented run path in `init`, skills and the MCP registry entry | `src/commands/init/init.ts` (`AGENT_SAFE_CLI`), `server.json` `runtimeHint: "npx"` |
@@ -71,9 +71,9 @@ Non-goals:
    emit the same shapes as TypeScript, and text output follows the same
    formatters. Running both CLIs with the same parameters must produce the
    same output, so equality is the parity test.
-2. **Research progress.** Either the public API gains a progress mechanism
-   (addition or v2), or the Rust CLI keeps calling the backend directly for
-   research, as the TypeScript CLI does today. Chosen when research is ported.
+2. **Research progress.** Rust uses the opt-in public Research event stream with
+   the blocking public route for explicit stream unavailability. Both routes
+   use the authored display representation. See [Native Research](../implementation/research.md#native-cli-and-mcp).
 3. **Cutover is expected to be a major version.** It is confirmed at the
    cutover phase.
 4. **Development is trunk-based** in this repository. Small PRs go to `main`,
@@ -369,8 +369,11 @@ locators, the explanation flag, language suggestions and live progress. An
 explicit `--explain` is rejected before generation. See the
 [generated examples contract](../implementation/rust-workspace.md#generated-examples).
 
-Later tool ordering and research progress stay at outcome level until
-reorientation.
+Rust `research` uses the public event stream and authored display through the
+CLI and stdio MCP. Both preserve thread continuation and typed recovery. The
+blocking display route handles explicit stream unavailability. Loopback fakes
+cover these paths. Live development verification follows public API rollout.
+See [Native Research](../implementation/research.md#native-cli-and-mcp).
 
 ## Phase 5: Host features
 

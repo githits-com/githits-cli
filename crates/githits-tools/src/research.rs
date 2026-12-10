@@ -1,0 +1,286 @@
+use crate::repository_target::{RepositoryTargetError, parse_repository_target};
+use crate::{ApiClient, ApiError, Format, ToolError, error, format};
+use githits_api::{RESEARCH_TIMEOUT, ResearchError, ResearchProblem, normalize_research_id};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+pub use githits_api::{ResearchDisplay, ResearchProgress, ResearchRequest, ResearchSourceFormat};
+
+const DAILY_LIMIT: &str = "Research daily request limit reached for this account or project. Try again after 00:00 UTC; do not retry before then. Reuse existing results or use a direct package/code/docs lookup for a specific remaining gap. Report required facts that remain unavailable. If this persists, contact support@githits.com.";
+const REQUEST_LIMIT: &str = "Research request rate limit reached. Wait the returned delay, or pause briefly if none is given, before any Research call, including other targets, questions, or threads. Use direct lookups only for a specific missing fact.";
+const PROVIDER_LIMIT: &str = "Research reached a repository provider rate limit. Respect any returned retry delay. Use a direct lookup for a specific missing fact.";
+const MALFORMED_RESPONSE: &str = "GitHits returned an invalid Research response.";
+
+#[derive(Debug, Deserialize)]
+pub struct ResearchInput {
+    pub target: Option<String>,
+    pub thread_id: Option<String>,
+    pub question: String,
+    pub source_format: Option<ResearchSourceFormat>,
+    #[serde(default)]
+    pub format: Format,
+}
+
+impl ResearchInput {
+    /// Validate local syntax before looking up credentials or starting progress.
+    pub fn prepare(self, surface: ResearchSourceFormat) -> Result<ResearchRequest, ToolError> {
+        let cli = surface == ResearchSourceFormat::Cli;
+        if self.question.trim().is_empty() {
+            return Err(ToolError::argument("Provide a non-empty question."));
+        }
+        if self.target.is_some() && self.thread_id.is_some() {
+            return Err(ToolError::argument(if cli {
+                "Do not provide a target together with --thread."
+            } else {
+                "Provide at most one of target or thread_id."
+            }));
+        }
+        if let Some(target) = self.target.as_deref()
+            && let Some(Err(RepositoryTargetError::LegacyRef(error))) =
+                parse_repository_target(target)
+        {
+            return Err(error);
+        }
+        let thread_id = self
+            .thread_id
+            .map(|thread| {
+                normalize_research_id(&thread).ok_or_else(|| {
+                    ToolError::argument(if cli {
+                        "--thread must be one valid thread UUID."
+                    } else {
+                        "thread_id must be one valid thread UUID."
+                    })
+                })
+            })
+            .transpose()?;
+        Ok(ResearchRequest {
+            target: self.target,
+            thread_id,
+            question: self.question,
+            source_format: self.source_format.unwrap_or(surface),
+        })
+    }
+}
+
+/// Execute Research and retain server locators when mapping an HTTP or stream failure.
+pub async fn run_research(
+    client: &ApiClient,
+    request: &ResearchRequest,
+    on_progress: impl FnMut(ResearchProgress) + Send,
+    cli: bool,
+) -> Result<ResearchDisplay, ResearchFailure> {
+    client
+        .research(request, on_progress)
+        .await
+        .map_err(|error| {
+            let problem = match error {
+                ResearchError::Http(problem) | ResearchError::Stream(problem) => problem,
+                ResearchError::Api(ApiError::Timeout) => {
+                    return ToolError {
+                    details: Some(json!({"timeoutMs": RESEARCH_TIMEOUT.as_millis()})),
+                    ..ToolError::new(
+                        "TIMEOUT",
+                        "Research timed out. Reuse existing results or a direct lookup where sufficient; retry only if still needed and the caller allows enough execution time.",
+                        true,
+                    )
+                }.into();
+            }
+            ResearchError::Api(ApiError::Network) => {
+                return ToolError::new("NETWORK", "Could not connect to GitHits. Check your connection and try again.", true).into();
+                }
+                ResearchError::Api(error) => {
+                    return error::source_transport(error, MALFORMED_RESPONSE).into();
+                }
+            };
+            ResearchFailure {
+                error: Box::new(map_problem(&problem, request, cli)),
+                tool_call_id: problem.tool_call_id,
+                thread_id: problem.thread_id,
+            }
+        })
+}
+
+/// The public display is already formatted for this surface.
+pub fn research_output(display: &ResearchDisplay, format: Format, cli: bool) -> String {
+    match format {
+        Format::Json => serde_json::to_string(display).expect("serializable Research display"),
+        Format::Text if cli => sanitize_research_text(&display.display_markdown),
+        Format::Text => display.display_markdown.clone(),
+    }
+}
+
+/// Strip terminal controls without reflowing authored Markdown or removing indentation.
+pub fn sanitize_research_text(value: &str) -> String {
+    value
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .split('\n')
+        .map(|line| {
+            line.split('\t')
+                .map(format::sanitize)
+                .collect::<Vec<_>>()
+                .join("\t")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Shared machine-readable Research failure with optional public run locators.
+#[derive(Debug, Serialize)]
+pub struct ResearchFailure {
+    #[serde(flatten)]
+    pub error: Box<ToolError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_call_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+}
+
+impl From<ToolError> for ResearchFailure {
+    fn from(error: ToolError) -> Self {
+        Self {
+            error: Box::new(error),
+            tool_call_id: None,
+            thread_id: None,
+        }
+    }
+}
+
+impl ResearchFailure {
+    pub fn json(&self) -> String {
+        serde_json::to_string(self).expect("serializable Research failure")
+    }
+
+    /// Append the locator labels used on the selected host.
+    pub fn text(&self, mut diagnostic: String, cli: bool) -> String {
+        if self.tool_call_id.is_none() && self.thread_id.is_none() {
+            return diagnostic;
+        }
+        let (first, second) = if cli {
+            (
+                ("Research run ID", &self.tool_call_id),
+                ("Thread ID", &self.thread_id),
+            )
+        } else {
+            diagnostic.push('\n');
+            (
+                ("Thread", &self.thread_id),
+                ("Tool call", &self.tool_call_id),
+            )
+        };
+        for (label, id) in [first, second] {
+            if let Some(id) = id {
+                diagnostic.push_str(&format!("\n{label}: {id}"));
+            }
+        }
+        diagnostic
+    }
+}
+
+fn map_problem(problem: &ResearchProblem, request: &ResearchRequest, cli: bool) -> ToolError {
+    let common = &problem.common;
+    if common.code == "TERMS_ACCEPTANCE_REQUIRED" {
+        return error::source_terms(common, cli);
+    }
+    let scope = problem.rate_limit_scope.as_deref();
+    let (code, message, retryable) = match common.code.as_str() {
+        "VALIDATION_ERROR" | "INVALID_SESSION_ID" => {
+            ("INVALID_ARGUMENT", common.detail.as_str(), false)
+        }
+        "THREAD_CONFLICT" => (
+            "INVALID_ARGUMENT",
+            "This Research thread cannot accept another follow-up.",
+            false,
+        ),
+        "THREAD_NOT_FOUND" => ("NOT_FOUND", "Research thread was not found.", false),
+        "AUTHENTICATION_REQUIRED" => (
+            "AUTH_REQUIRED",
+            "GitHits could not accept the authentication token.",
+            false,
+        ),
+        "REAUTH_REQUIRED" => ("REAUTH_REQUIRED", common.detail.as_str(), false),
+        "FORBIDDEN" => ("ACCESS_DENIED", "Access to Research is denied.", false),
+        "RATE_LIMITED" => (
+            "RATE_LIMITED",
+            match scope {
+                Some("daily") => DAILY_LIMIT,
+                Some("repository_provider") => PROVIDER_LIMIT,
+                _ => REQUEST_LIMIT,
+            },
+            scope != Some("daily") && common.retryable.unwrap_or(true),
+        ),
+        "QUOTA_EXCEEDED" => ("RATE_LIMITED", common.detail.as_str(), false),
+        "QUOTA_UNAVAILABLE" => ("BACKEND_ERROR", common.detail.as_str(), true),
+        "TIMEOUT" => ("TIMEOUT", "Research timed out.", true),
+        "UPSTREAM_UNAVAILABLE" => (
+            "BACKEND_ERROR",
+            "Research is temporarily unavailable.",
+            true,
+        ),
+        "UPSTREAM_ERROR" => ("BACKEND_ERROR", "Research failed.", false),
+        _ => (
+            "BACKEND_ERROR",
+            common.detail.as_str(),
+            common.retryable.unwrap_or(false),
+        ),
+    };
+    let mut details = Map::new();
+    details.insert("status".into(), json!(common.status));
+    for (name, value) in [
+        ("targetErrorCode", &problem.target_error_code),
+        ("reason", &problem.target_resolution_reason),
+        ("hint", &problem.hint),
+        ("rateLimitScope", &problem.rate_limit_scope),
+    ] {
+        if let Some(value) = value {
+            details.insert(name.into(), json!(value));
+        }
+    }
+    if common.code == "QUOTA_EXCEEDED" {
+        for (name, value) in [
+            ("pool", json!(common.pool)),
+            ("limit", json!(common.limit)),
+            ("resetsAt", json!(common.resets_at)),
+        ] {
+            if !value.is_null() {
+                details.insert(name.into(), value);
+            }
+        }
+    }
+    if let Some(delay) = common.retry_after_seconds {
+        details.insert("retryAfterSeconds".into(), json!(delay));
+    }
+    match code {
+        "AUTH_REQUIRED" => {
+            details.insert("authSource".into(), json!("server"));
+        }
+        "REAUTH_REQUIRED" => {
+            details.insert(
+                "action".into(),
+                json!("Sign in again in the GitHits app, then retry your request."),
+            );
+        }
+        _ => {}
+    }
+    if cli
+        && code == "RATE_LIMITED"
+        && scope == Some("daily")
+        && let Some(target) = request.target.as_deref()
+        && crate::search::parse_search_target(target).is_ok()
+    {
+        let target = format::shell_quote(target);
+        details.insert(
+            "example".into(),
+            json!(format!("githits search --in {target} -- 'your query'")),
+        );
+    }
+    let message = problem
+        .hint
+        .as_deref()
+        .filter(|hint| problem.target_error_code.is_some() && !message.contains(hint))
+        .map_or_else(|| message.to_owned(), |hint| format!("{message} {hint}"));
+    ToolError {
+        details: Some(Value::Object(details)),
+        ..ToolError::new(code, message, retryable)
+    }
+}
