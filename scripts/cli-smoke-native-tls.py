@@ -196,7 +196,9 @@ def verify(binary, tls, root, roots):
                         reached = any(request.startswith("/githits/") for request in seen)
                     else:
                         reached = path in seen
-                        assert api_rejected.is_set() != expected, f"{label}: {client} TLS rejection"
+                        # The server may process the last handshake record after the CLI exits.
+                        rejected = api_rejected.is_set() if expected else api_rejected.wait(timeout=2)
+                        assert rejected != expected, f"{label}: {client} TLS rejection"
                     assert reached == expected, f"{label}: {client} TLS request"
                     if client == "OAuth refresh" and expected:
                         assert result.stdout.startswith(b"Authenticated (token refreshed).")
