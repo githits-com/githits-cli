@@ -1630,10 +1630,17 @@ fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
     assert!(requests[2].starts_with("POST /token "));
     assert!(requests[2].contains("grant_type=authorization_code"));
 
-    let prior: Value = serde_json::from_slice(&std::fs::read(prior_auth).unwrap()).unwrap();
+    assert!(auth_path.is_dir());
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let contents = std::fs::read_to_string(path).unwrap();
+            assert!(!contents.contains("fake-new-access"));
+            assert!(!contents.contains("fake-new-refresh"));
+        }
+    }
     let clients: Value =
         serde_json::from_slice(&std::fs::read(dir.join("client.json")).unwrap()).unwrap();
-    assert_eq!(prior["tokens"][&scope]["accessToken"], "fake-oauth-access");
     assert_eq!(clients["clients"][&scope]["clientId"], "fake-new-client");
 }
 

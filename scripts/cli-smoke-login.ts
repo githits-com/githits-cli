@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmdirSync,
@@ -459,6 +460,12 @@ async function runLogin(
       ]);
       ok(!stdout.includes("Recovery steps:"));
       rmdirSync(tokenPath);
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const contents = readFileSync(join(dir, entry.name), "utf8");
+        ok(!contents.includes("fixture-new-access"));
+        ok(!contents.includes("fixture-new-refresh"));
+      }
       renameSync(priorTokenPath, tokenPath);
     }
     if (
