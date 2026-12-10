@@ -164,12 +164,15 @@ describe("ordinary package and Related output", () => {
     const report = fixture();
     const security = report.security!;
     security.regularAffectedVulnerabilityCount = 1;
+    const proof = { matchBasis: "LINKED_CODE" as const, uncertaintyFlags: [] };
     const group = {
       component: "Go standard library",
       componentVersion: "1.22.10",
       platform: "linux-x64",
       artifactPath: "/example.tgz",
       artifactDigest: "sha512:example",
+      ...proof,
+      upstreamCommit: null,
       memberPaths: ["package/bin/first"],
       advisoryCount: 1,
       advisoryIds: ["GHSA-package"],
@@ -196,6 +199,8 @@ describe("ordinary package and Related output", () => {
               bundledArtifact: {
                 path: group.artifactPath,
                 sha512: "example",
+                artifactDigest: group.artifactDigest,
+                ...proof,
                 component: group.component,
                 platform: group.platform,
                 members: [
@@ -203,11 +208,13 @@ describe("ordinary package and Related output", () => {
                     path: "package/bin/first",
                     version: "1.22.10",
                     symbols: ["net/http.First"],
+                    upstreamCommit: null,
                   },
                   {
                     path: "package/bin/second",
                     version: "1.23.5",
                     symbols: ["net/http.Second"],
+                    upstreamCommit: null,
                   },
                 ],
                 replacement: null,
@@ -233,12 +240,14 @@ describe("ordinary package and Related output", () => {
       [
         {
           sourceId: "GO-original",
+          ...proof,
           members: [{ path: "package/bin/first", symbols: ["net/http.First"] }],
         },
       ],
       [
         {
           sourceId: "GO-original",
+          ...proof,
           members: [
             { path: "package/bin/second", symbols: ["net/http.Second"] },
           ],

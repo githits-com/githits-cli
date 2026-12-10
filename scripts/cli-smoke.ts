@@ -4047,13 +4047,10 @@ export function compareVulnerabilityText(
       .replace(/^([^\n]+?\S) \[\d+(?:,\d+)*\](?= {2}\[)/gm, "$1")
       .replace(/^( {4}\S+) \[\d+(?:,\d+)*\](?= \S|$)/gm, "$1");
   }
-  if (
-    !actual.includes("      Executable:") &&
-    expected.includes("      Executable:")
-  ) {
+  if (!actual.includes("      File:") && expected.includes("      File:")) {
     known.push("individual bundled file matches and verified fixes");
     expected = expected.replace(
-      /\n {6}(?:Executable:|Verified fix for this advisory)[^\n]*(?:\n {6}[^\n]*)*/g,
+      /\n {6}(?:File:|Verified fix for this advisory)[^\n]*(?:\n {6}[^\n]*)*/g,
       "",
     );
   }

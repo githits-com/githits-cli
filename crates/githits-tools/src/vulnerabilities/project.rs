@@ -69,12 +69,16 @@ impl VulnerabilityOutcome {
                         "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
                     }))
                 }).collect();
-                json!({
+                omit_nulls(json!({
                     "component":group.component,"componentVersion":group.component_version,
                     "platform":group.platform,"artifactPath":group.artifact_path,
+                    "artifactDigest":group.artifact_digest,
+                    "matchBasis":group.match_basis.as_ref().map(|basis| basis.to_ascii_uppercase()),
+                    "uncertaintyFlags":group.uncertainty_flags.as_ref().map(|flags| flags.iter().map(|flag| flag.to_ascii_uppercase()).collect::<Vec<_>>()),
+                    "upstreamCommit":group.upstream_commit,
                     "memberPaths":group.member_paths,"advisoryCount":group.advisory_count,
                     "advisories":Value::Array(grouped_advisories),
-                })
+                }))
             }).collect());
         }
         if !self.upgrade_paths.is_empty() {

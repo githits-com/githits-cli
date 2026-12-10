@@ -163,6 +163,8 @@ export interface LeanVulnerabilitySummary {
 export interface LeanBundledAdvisoryMatch {
   /** Original advisory ID when the backend chose a different representative. */
   sourceId?: string;
+  matchBasis: BundledAdvisoryGroup["matchBasis"];
+  uncertaintyFlags: BundledAdvisoryGroup["uncertaintyFlags"];
   members: { path: string; symbols: string[] }[];
   replacement?: { version: string; path: string; sha512: string };
 }
@@ -751,15 +753,26 @@ function buildBundledAdvisory(
       artifact.platform !== group.platform ||
       artifact.component !== group.component ||
       artifact.path !== group.artifactPath ||
-      `sha512:${artifact.sha512}` !== group.artifactDigest
+      artifact.artifactDigest !== group.artifactDigest ||
+      artifact.matchBasis !== group.matchBasis ||
+      artifact.uncertaintyFlags.length !== group.uncertaintyFlags.length ||
+      !artifact.uncertaintyFlags.every(
+        (flag, index) => flag === group.uncertaintyFlags[index],
+      )
     )
       continue;
     const members = artifact.members
-      .filter((member) => member.version === group.componentVersion)
+      .filter(
+        (member) =>
+          member.version === group.componentVersion &&
+          member.upstreamCommit === group.upstreamCommit,
+      )
       .map(({ path, symbols }) => ({ path, symbols }));
     if (!members.length) continue;
     matches.push({
       ...(evidence.sourceId !== id && { sourceId: evidence.sourceId }),
+      matchBasis: artifact.matchBasis,
+      uncertaintyFlags: artifact.uncertaintyFlags,
       members,
       ...(artifact.replacement && { replacement: artifact.replacement }),
     });
@@ -1067,7 +1080,23 @@ export function formatPackageVulnerabilitiesTerminal(
   return `${blocks.join("\n\n")}\n`;
 }
 
-/** Use the backend's memberships and show only evidence for the group's artifact and component version. */
+const BUNDLED_MATCH_LABELS: Record<BundledAdvisoryGroup["matchBasis"], string> =
+  {
+    LINKED_CODE: "linked code",
+    VERIFIED_NESTED_PACKAGE: "verified nested package",
+    DECLARED_SOURCE_RELEASE: "declared source release",
+    VERIFIED_NATIVE_IDENTITY: "verified native identity",
+  };
+
+const BUNDLED_UNCERTAINTY_LABELS: Record<
+  BundledAdvisoryGroup["uncertaintyFlags"][number],
+  string
+> = {
+  DOWNSTREAM_PATCH_STATE: "downstream patch state unverified",
+  OPTIONAL_FEATURE_APPLICABILITY: "optional feature applicability unverified",
+};
+
+/** Render each backend group with the evidence that supports its applicability. */
 function formatBundledGroups(
   payload: LeanVulnerabilityReport,
   verbose: boolean,
@@ -1084,14 +1113,20 @@ function formatBundledGroups(
         ? "Linux x64"
         : sanitizeIdentity(group.platform);
     const count = group.advisoryCount;
-    const executables = group.memberPaths.length;
+    const members = group.memberPaths.length;
+    const proof = [
+      BUNDLED_MATCH_LABELS[group.matchBasis],
+      ...(group.upstreamCommit
+        ? [
+            `upstream commit ${sanitizeIdentity(group.upstreamCommit.slice(0, 12))}`,
+          ]
+        : []),
+      ...group.uncertaintyFlags.map((flag) => BUNDLED_UNCERTAINTY_LABELS[flag]),
+    ];
     lines.push(
-      `  unrated  ${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platform})`,
-      `    ${executables} matching ${executables === 1 ? "executable" : "executables"}, ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}`,
+      `  unrated  ${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platform}) - ${sanitizeIdentity(group.artifactPath)} - ${proof.join(", ")} - ${members} matching ${members === 1 ? "file" : "files"}, ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}`,
     );
     if (!verbose) continue;
-    if (group.artifactPath)
-      lines.push(`    Archive: ${sanitizeIdentity(group.artifactPath)}`);
     for (const advisory of group.advisories ?? []) {
       const { id } = advisory;
       const reference = publications.references(
@@ -1106,7 +1141,7 @@ function formatBundledGroups(
         for (const member of match.members) {
           const symbols = member.symbols.length;
           lines.push(
-            `      Executable: ${sanitizeIdentity(member.path)} (Go ${sanitizeIdentity(group.componentVersion)}, ${symbols} matching ${symbols === 1 ? "symbol" : "symbols"})`,
+            `      File: ${sanitizeIdentity(member.path)}${symbols ? ` (${symbols} matching ${symbols === 1 ? "symbol" : "symbols"})` : ""}`,
           );
         }
         if (match.replacement)

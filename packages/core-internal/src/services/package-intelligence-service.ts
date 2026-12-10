@@ -64,6 +64,8 @@ import {
   packageLifecycleSchema,
 } from "./package-lifecycle.js";
 import {
+  type BundledMatchBasis,
+  type BundledUncertaintyFlag,
   fetchPackageVulnerabilityReport,
   type VulnerabilityEvidence,
 } from "./package-vulnerability-report.js";
@@ -329,7 +331,10 @@ export interface BundledAdvisoryGroup {
   platform: string;
   memberPaths: string[];
   advisoryCount: number;
-  artifactPath?: string;
+  artifactPath: string;
+  matchBasis: BundledMatchBasis;
+  uncertaintyFlags: BundledUncertaintyFlag[];
+  upstreamCommit: string | null;
   artifactDigest?: string;
   advisoryIds?: string[];
 }

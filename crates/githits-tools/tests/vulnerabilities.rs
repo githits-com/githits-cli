@@ -264,32 +264,30 @@ async fn keeps_typed_missing_version_alternatives() {
 }
 
 #[tokio::test]
-async fn non_npm_omits_the_npm_group_projection() {
-    let mut first = page(&[row("finding")], 1, None, false);
-    summary(&mut first, 1, &[]);
-    first["filters"]
-        .as_object_mut()
-        .unwrap()
-        .remove("include_bundled_only_findings");
-    first["package"]["registry"] = json!("pypi");
-    first["vulnerabilities"]
-        .as_object_mut()
-        .unwrap()
-        .remove("bundled");
-    let api = Fixture::new([Ok(first)]);
-    let output = input("pypi:fixture@2.0.0", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
-    assert_eq!(output["advisories"].as_array().unwrap().len(), 1);
-    assert!(output.get("bundledAdvisoryGroups").is_none());
-    let calls = api.calls.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].fields, [Summary, Advisories, UpgradePaths]);
-    assert_eq!(calls[0].bundled_only, None);
+async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
+    for (registry, version) in [("pypi", "2.0.0"), ("pub", "2.0.0"), ("vcpkg", "2.0.0#2")] {
+        let mut first = page(&[row("finding")], 1, None, false);
+        summary(&mut first, 1, &[]);
+        first["package"] = json!({"registry":registry,"name":"fixture","version":version});
+        let api = Fixture::new([Ok(first)]);
+        let output = input(&format!("{registry}:fixture@{version}"), Format::Json)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap()
+            .json();
+        assert_eq!(output["advisories"].as_array().unwrap().len(), 1);
+        assert!(output.get("bundledAdvisoryGroups").is_none());
+        let calls = api.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].version.as_deref(), Some(version));
+        assert_eq!(
+            calls[0].fields,
+            [Summary, Advisories, UpgradePaths, Bundled]
+        );
+        assert_eq!(calls[0].bundled_only, Some(false));
+    }
 }
 
 #[tokio::test]
@@ -375,12 +373,6 @@ async fn normalizes_scope_and_blank_severity_without_requesting_unselected_evide
 
 #[test]
 fn rejects_unknown_filters_and_unavailable_report_evidence() {
-    for spec in ["pub:fixture", "vcpkg:fixture", "zig:fixture"] {
-        assert_eq!(
-            input(spec, Format::Text).prepare().err().unwrap().code,
-            "INVALID_ARGUMENT"
-        );
-    }
     let mut base = input("npm:fixture", Format::Text);
     base.min_severity = Some("urgent".into());
     assert!(
@@ -445,8 +437,8 @@ async fn compact_text_separates_the_unrated_component_from_regular_findings() {
             "fixture @ 2.0.0 | npm\n",
             "0 regular package advisories affect this version\n\n",
             "Potentially applicable advisories for bundled components\n",
-            "  unrated Go standard library 1.22.10 (Linux x64)\n",
-            "    1 matching executable, 1 potentially applicable advisory\n",
+            "  unrated Go standard library 1.22.10 (Linux x64) - /fixture.tgz - 1 matching\n",
+            "  file, 1 potentially applicable advisory\n",
             "Use --verbose for bundled advisory evidence.\n",
         )
     );
@@ -613,10 +605,6 @@ async fn compact_text_wraps_pypi_advisory_summaries_and_identifies_withdrawn_row
     let mut first = page(&[withdrawn, active], 2, None, false);
     summary(&mut first, 2, &[]);
     first["package"] = json!({"registry":"pypi","name":"requests","version":"2.31.0"});
-    first["filters"]
-        .as_object_mut()
-        .unwrap()
-        .remove("include_bundled_only_findings");
     let api = Fixture::new([Ok(first)]);
     let report = input("pypi:requests@2.31.0", Format::Text)
         .prepare()

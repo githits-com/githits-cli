@@ -50,12 +50,6 @@ pub struct VulnerabilityOutcome {
 impl VulnerabilityInput {
     pub fn prepare(self) -> Result<VulnerabilityQuery, ToolError> {
         let target = Target::parse_report(&self.target)?;
-        if matches!(target.registry, "pub" | "vcpkg" | "zig") {
-            return Err(ToolError::argument(format!(
-                "The public vulnerability API does not support the {} registry.",
-                target.registry
-            )));
-        }
         let min_severity = self
             .min_severity
             .as_deref()
@@ -100,20 +94,15 @@ impl VulnerabilityInput {
 
 impl VulnerabilityQuery {
     pub async fn run(self, api: &impl VulnerabilityApi) -> Result<VulnerabilityOutcome, ToolError> {
-        let mut fields = vec![Summary, Advisories, UpgradePaths];
-        let grouped = self.target.registry == "npm";
-        if grouped {
-            fields.push(Bundled);
-        }
         let mut request = VulnerabilityRequest {
             registry: self.target.registry,
             name: &self.target.name,
             version: self.target.version.as_deref(),
-            fields: &fields,
+            fields: &[Summary, Advisories, UpgradePaths, Bundled],
             scope: self.scope,
             min_severity: self.min_severity,
             include_withdrawn: self.include_withdrawn,
-            include_bundled_only_findings: grouped.then_some(false),
+            include_bundled_only_findings: Some(false),
             limit: None,
             after: None,
         };
@@ -123,11 +112,7 @@ impl VulnerabilityQuery {
             mut vulnerabilities,
         } = self.fetch(api, &request).await?;
         let summary = vulnerabilities.summary.take().ok_or_else(malformed)?;
-        let bundled = match vulnerabilities.bundled {
-            Some(bundled) => bundled.groups,
-            None if summary.bundled_group_count == 0 && self.target.registry != "npm" => Vec::new(),
-            None => return Err(malformed()),
-        };
+        let bundled = vulnerabilities.bundled.ok_or_else(malformed)?.groups;
         let bundled_ids: HashSet<_> = bundled
             .iter()
             .flat_map(|group| group.advisory_ids.iter().map(String::as_str))

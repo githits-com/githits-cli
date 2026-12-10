@@ -1354,14 +1354,71 @@ it.each([undefined, true])(
 );
 
 describe("unified findings parity and exit status", () => {
-  it.each([true, false])(
-    "shows the same bundled finding on CLI and MCP with replacement=%s",
-    async (hasReplacement) => {
-      const target = "npm:@bufbuild/buf-linux-x64@1.49.0";
+  const go = {
+    registry: "NPM",
+    name: "@bufbuild/buf-linux-x64",
+    version: "1.49.0",
+    component: "Go standard library",
+    componentVersion: "1.22.10",
+    platform: "linux-x64",
+    path: "/buf-linux-x64-1.49.0.tgz",
+    artifactDigest: "sha512:fixture-affected",
+    summary: "Proxy handling in net/http",
+    matchBasis: "LINKED_CODE",
+    uncertaintyFlags: [],
+    upstreamCommit: null,
+    proof: "linked code",
+  };
+  const openssl = {
+    registry: "PYPI",
+    name: "cryptography",
+    version: "50.0.0",
+    component: "OpenSSL",
+    componentVersion: "4.0.1",
+    platform: "manylinux_2_28_x86_64",
+    path: "cryptography-50.0.0-cp311-abi3-manylinux_2_28_x86_64.whl",
+    artifactDigest: "sha256:fixture-affected",
+    summary: "OpenSSL source release advisory",
+    matchBasis: "DECLARED_SOURCE_RELEASE",
+    uncertaintyFlags: ["DOWNSTREAM_PATCH_STATE"],
+    upstreamCommit: "0123456789abcdef0123456789abcdef01234567",
+    proof:
+      "declared source release, upstream commit 0123456789ab, downstream patch state unverified",
+  };
+  const sqlite = {
+    ...openssl,
+    name: "sqlite-wheel-fixture",
+    version: "1.0.0",
+    component: "SQLite",
+    componentVersion: "3.51.0",
+    path: "sqlite_wheel_fixture-1.0.0-cp311-abi3-manylinux_x86_64.whl",
+    summary: "SQLite optional extension advisory",
+    matchBasis: "VERIFIED_NATIVE_IDENTITY",
+    uncertaintyFlags: ["OPTIONAL_FEATURE_APPLICABILITY"],
+    upstreamCommit: "fedcba9876543210fedcba9876543210fedcba98",
+    proof:
+      "verified native identity, upstream commit fedcba987654, optional feature applicability unverified",
+  };
+  it.each([
+    { ...go, hasReplacement: true },
+    { ...go, hasReplacement: false },
+    { ...openssl, hasReplacement: false },
+    { ...sqlite, hasReplacement: false },
+  ])(
+    "shows $component bundled findings in CLI and MCP with replacement=$hasReplacement",
+    async (fixture) => {
+      const {
+        hasReplacement,
+        componentVersion,
+        upstreamCommit,
+        matchBasis,
+        uncertaintyFlags,
+      } = fixture;
+      const target = `${fixture.registry.toLowerCase()}:${fixture.name}@${fixture.version}`;
       const packageIdentity = {
-        registry: "NPM",
-        name: "@bufbuild/buf-linux-x64",
-        version: "1.49.0",
+        registry: fixture.registry,
+        name: fixture.name,
+        version: fixture.version,
       };
       const replacement = hasReplacement
         ? {
@@ -1370,30 +1427,58 @@ describe("unified findings parity and exit status", () => {
             sha512: "fixture-fixed",
           }
         : null;
+      const members =
+        fixture.component === go.component
+          ? [
+              {
+                path: "package/bin/buf",
+                version: componentVersion,
+                symbols: ["net/http.ProxyFromEnvironment"],
+                upstreamCommit,
+              },
+              {
+                path: "package/bin/protoc-gen-buf-breaking",
+                version: componentVersion,
+                symbols: [
+                  "net/http.ProxyFromEnvironment",
+                  "net/http.envProxyFunc",
+                ],
+                upstreamCommit,
+              },
+            ]
+          : [
+              {
+                path: "package/.libs/component.so",
+                version: componentVersion,
+                symbols: [],
+                upstreamCommit,
+              },
+            ];
       const artifact = {
-        platform: "linux-x64",
-        component: "Go standard library",
-        path: "/buf-linux-x64-1.49.0.tgz",
+        platform: fixture.platform,
+        component: fixture.component,
+        path: fixture.path,
         sha512: "fixture-affected",
-        members: [
-          {
-            path: "package/bin/buf",
-            version: "1.22.10",
-            symbols: ["net/http.ProxyFromEnvironment"],
-          },
-          {
-            path: "package/bin/protoc-gen-buf-breaking",
-            version: "1.22.10",
-            symbols: ["net/http.ProxyFromEnvironment", "net/http.envProxyFunc"],
-          },
-        ],
+        artifactDigest: fixture.artifactDigest,
+        matchBasis,
+        uncertaintyFlags,
+        members: upstreamCommit
+          ? [
+              ...members,
+              {
+                ...members[0],
+                path: "package/.libs/other.so",
+                upstreamCommit: "other-commit",
+              },
+            ]
+          : members,
         replacement,
       };
       const evidence = {
         kind: "BUNDLED_COMPONENT",
         bundledArtifact: artifact,
         relationship: "PACKAGE",
-        sourceId: "GO-2025-3503",
+        sourceId: "OSV-fixture",
         assessmentStatus: "AFFECTED",
         complete: true,
         reasons: [],
@@ -1411,14 +1496,17 @@ describe("unified findings parity and exit status", () => {
       };
       const group = {
         component: artifact.component,
-        componentVersion: "1.22.10",
+        componentVersion,
         platform: artifact.platform,
-        memberPaths: artifact.members.map((member) => member.path),
+        artifactPath: artifact.path,
+        matchBasis,
+        uncertaintyFlags,
+        upstreamCommit,
+        memberPaths: members.map((member) => member.path),
         advisoryCount: 1,
       };
       const groupDetails = {
-        artifactPath: artifact.path,
-        artifactDigest: `sha512:${artifact.sha512}`,
+        artifactDigest: artifact.artifactDigest,
         advisoryIds: [evidence.sourceId],
       };
       const pageInfo = { hasNextPage: false, endCursor: null, totalCount: 1 };
@@ -1432,13 +1520,23 @@ describe("unified findings parity and exit status", () => {
         const drilldown = query.includes("bundledAdvisories: advisories");
         expect(query.includes("includeBundledOnly: false")).toBe(!drilldown);
         if (drilldown) {
-          expect(query).toContain("members { path version symbols }");
+          expect(query).toContain("artifactDigest matchBasis uncertaintyFlags");
+          expect(query).toContain(
+            "members { path version symbols upstreamCommit }",
+          );
           expect(query).toContain("replacement { version path sha512 }");
+        } else {
+          expect(query).toContain(
+            "artifactPath matchBasis uncertaintyFlags upstreamCommit",
+          );
+          expect(query.split("related: advisories")[1]).not.toContain(
+            "bundledArtifact",
+          );
         }
         const entries = [
           {
             osvId: evidence.sourceId,
-            summary: "Proxy handling in net/http",
+            summary: fixture.summary,
             relationship: "PACKAGE",
             assessmentComplete: true,
             affectsInspectedVersion: true,
@@ -1531,26 +1629,24 @@ describe("unified findings parity and exit status", () => {
             "Potentially applicable advisories for bundled components",
           );
           expect(text).not.toContain("1 vulnerability affects this version");
-          expect(text.includes("GO-2025-3503")).toBe(verbose);
+          expect(text.includes(evidence.sourceId)).toBe(verbose);
           expect(text).toContain(
-            "unrated Go standard library 1.22.10 (Linux x64)",
+            `unrated ${fixture.component} ${componentVersion}`,
           );
+          expect(text).toContain(fixture.path);
+          expect(text).toContain(fixture.proof);
           expect(text).toContain(
-            "2 matching executables, 1 potentially applicable advisory",
+            `${members.length} matching ${members.length === 1 ? "file" : "files"}, 1 potentially applicable advisory`,
           );
           expect(
             text.includes(
               "Verified fix for this advisory on Linux x64: 1.53.0.",
             ),
           ).toBe(hasReplacement && verbose);
-          expect(
-            text.includes("package/bin/buf (Go 1.22.10, 1 matching symbol)"),
-          ).toBe(verbose);
-          expect(
-            text.includes(
-              "package/bin/protoc-gen-buf-breaking (Go 1.22.10, 2 matching symbols)",
-            ),
-          ).toBe(verbose);
+          for (const member of members) {
+            expect(text.includes(`File: ${member.path}`)).toBe(verbose);
+          }
+          expect(text).not.toContain("package/.libs/other.so");
           expect(text).not.toMatch(
             /Candidate fix version|fixed in|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
           );
@@ -1567,15 +1663,16 @@ describe("unified findings parity and exit status", () => {
       expect(cli).toHaveProperty("bundledAdvisoryGroups", [
         {
           ...group,
-          artifactPath: groupDetails.artifactPath,
           artifactDigest: groupDetails.artifactDigest,
           advisories: [
             {
               id: evidence.sourceId,
-              summary: "Proxy handling in net/http",
+              summary: fixture.summary,
               matches: [
                 {
-                  members: artifact.members.map(({ path, symbols }) => ({
+                  matchBasis,
+                  uncertaintyFlags,
+                  members: members.map(({ path, symbols }) => ({
                     path,
                     symbols,
                   })),

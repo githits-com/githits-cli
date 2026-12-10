@@ -800,6 +800,147 @@ fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn pypi_bundled_evidence_reaches_cli_and_mcp() {
+    use serde_json::json;
+
+    for (name, version, component, component_version, basis, flag, proof) in [
+        (
+            "cryptography",
+            "50.0.0",
+            "OpenSSL",
+            "4.0.1",
+            "declared_source_release",
+            "downstream_patch_state",
+            "declared source release, upstream commit 0123456789ab, downstream patch state unverified",
+        ),
+        (
+            "sqlite-wheel-fixture",
+            "1.0.0",
+            "SQLite",
+            "3.51.0",
+            "verified_native_identity",
+            "optional_feature_applicability",
+            "verified native identity, upstream commit 0123456789ab, optional feature applicability unverified",
+        ),
+    ] {
+        let target = format!("pypi:{name}@{version}");
+        let artifact = format!("{name}-{version}-fixture.whl");
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let first = json!({
+            "package":{"registry":"pypi","name":name,"version":version},
+            "filters":{"advisory_scope":"affected","include_withdrawn":false,"include_bundled_only_findings":false},
+            "vulnerabilities":{
+                "summary":{
+                    "affected_vulnerability_count":1,"regular_affected_vulnerability_count":0,
+                    "bundled_group_count":1,"bundled_advisory_count":1,"non_affecting_vulnerability_count":0,
+                    "all_vulnerability_count":1,"unknown_vulnerability_count":0,"current_version_affected":true,
+                    "assessment_status":"affected","assessment_reasons":[],
+                },
+                "advisories":{"entries":[],"page_info":{"total_count":0,"has_next_page":false}},
+                "bundled":{"groups":[{
+                    "component":component,"component_version":component_version,"platform":"linux-x64",
+                    "artifact_path":artifact,"artifact_digest":"sha256:fixture","match_basis":basis,
+                    "uncertainty_flags":[flag],"upstream_commit":commit,
+                    "member_paths":["package/.libs/component.so"],"advisory_count":1,"advisory_ids":["OSV-fixture"],
+                }]},
+            },
+        });
+        let mut combined = first.clone();
+        combined["filters"]["include_bundled_only_findings"] = json!(true);
+        combined["vulnerabilities"] = json!({
+            "advisories":{
+                "entries":[{
+                    "osv_id":"OSV-fixture","affects_inspected_version":true,"assessment_status":"affected",
+                    "assessment_reasons":[],"matched_affected_version_ranges":[],"duplicate_ids":[],
+                }],
+                "page_info":{"total_count":1,"has_next_page":false},
+            },
+        });
+        for as_json in [false, true] {
+            let mut outputs = Vec::new();
+            for mcp in [false, true] {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let url = format!("http://{}", listener.local_addr().unwrap());
+                let first = first.to_string();
+                let combined = combined.to_string();
+                let request_prefix = format!("GET /v1/packages/pypi/{name}/vulnerabilities?");
+                let server = std::thread::spawn(move || {
+                    let (mut client, _) = listener.accept().unwrap();
+                    let request = read_request(&mut client);
+                    assert!(request.starts_with(&request_prefix));
+                    assert!(request.contains("vulnerabilities.bundled"));
+                    assert!(request.contains("include_bundled_only_findings=false"));
+                    respond(&mut client, "200 OK", &first);
+                    if as_json {
+                        let (mut client, _) = listener.accept().unwrap();
+                        let request = read_request(&mut client);
+                        assert!(request.starts_with(&request_prefix));
+                        assert!(request.contains("include_bundled_only_findings=true"));
+                        respond(&mut client, "200 OK", &combined);
+                    }
+                });
+                let mut command = without_npm_update_check();
+                command
+                    .env("GITHITS_ENV", "prod")
+                    .env("GITHITS_PUBLIC_API_URL", url)
+                    .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+                    .env("NO_COLOR", "1")
+                    .env("COLUMNS", "72");
+                let output = if mcp {
+                    let format = if as_json { "json" } else { "text" };
+                    let result = call_mcp_tool(
+                        &mut command,
+                        "pkg_vulns",
+                        json!({
+                            "target":target,"format":format,
+                        }),
+                    );
+                    assert_ne!(result["isError"], true, "{result}");
+                    result["content"][0]["text"].as_str().unwrap().to_owned()
+                } else {
+                    command.args(["pkg", "vulns", &target]);
+                    if as_json {
+                        command.arg("--json");
+                    }
+                    let output = command.output().unwrap();
+                    assert!(
+                        output.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    String::from_utf8(output.stdout).unwrap()
+                };
+                server.join().unwrap();
+                outputs.push(output);
+            }
+            if as_json {
+                let cli: Value = serde_json::from_str(&outputs[0]).unwrap();
+                let mcp: Value = serde_json::from_str(&outputs[1]).unwrap();
+                assert_eq!(cli, mcp);
+                assert_eq!(cli["summary"]["regularAffectedVulnerabilityCount"], 0);
+                assert!(cli.get("advisories").is_none());
+                let group = &cli["bundledAdvisoryGroups"][0];
+                assert_eq!(group["matchBasis"], basis.to_ascii_uppercase());
+                assert_eq!(
+                    group["uncertaintyFlags"],
+                    json!([flag.to_ascii_uppercase()])
+                );
+                assert_eq!(group["upstreamCommit"], commit);
+                assert_eq!(group["artifactDigest"], "sha256:fixture");
+            } else {
+                for output in outputs {
+                    let flat = output.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(flat.contains("0 regular package advisories affect this version"));
+                    assert!(flat.contains(&format!("{component} {component_version}")));
+                    assert!(flat.contains(&artifact));
+                    assert!(flat.contains(proof));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn cli_reports_terms_acceptance_in_text_and_json() {
     let message = "Terms acceptance required. Run `githits settings terms accept`, then retry.";
     let cases: [(&[&str], &str); 4] = [

@@ -225,20 +225,34 @@ impl VulnerabilityOutcome {
             };
             let members = group.member_paths.len() as u64;
             let count = group.advisory_count;
-            lines.push(format!(
-                "  unrated {} {} ({platform})",
+            let mut proof = Vec::new();
+            if let Some(basis) = &group.match_basis {
+                proof.push(prose(basis).to_ascii_lowercase().replace('_', " "));
+            }
+            if let Some(commit) = &group.upstream_commit {
+                let short: String = sanitize(commit).chars().take(12).collect();
+                proof.push(format!("upstream commit {short}"));
+            }
+            for flag in group.uncertainty_flags.iter().flatten() {
+                let label = prose(flag).to_ascii_lowercase().replace('_', " ");
+                proof.push(format!("{label} unverified"));
+            }
+            let mut line = format!(
+                "  unrated {} {} ({platform}) - {}",
                 prose(&group.component),
-                sanitize(&group.component_version)
-            ));
+                sanitize(&group.component_version),
+                sanitize(&group.artifact_path)
+            );
+            if !proof.is_empty() {
+                line.push_str(" - ");
+                line.push_str(&proof.join(", "));
+            }
             lines.push(format!(
-                "    {members} matching {}, {count} potentially applicable {}",
-                plural(members, "executable", "executables"),
+                "{line} - {members} matching {}, {count} potentially applicable {}",
+                plural(members, "file", "files"),
                 plural(count, "advisory", "advisories")
             ));
             if options.verbose {
-                if !group.artifact_path.is_empty() {
-                    lines.push(format!("    Archive: {}", sanitize(&group.artifact_path)));
-                }
                 for id in &group.advisory_ids {
                     let summary = self
                         .bundled_advisories

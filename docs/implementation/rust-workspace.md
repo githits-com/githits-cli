@@ -161,18 +161,20 @@ names without expanding all group rows.
 
 `VulnerabilityApi` reads package advisories through
 `GET /v1/packages/{registry}/{name}/vulnerabilities`. The shared tool requests
-the regular-only page. For npm it also selects the bundled component groups.
-Compact reports use the group summaries directly. JSON and verbose reports
-can select advisory metadata from the combined affected page and join it by
-group member ID. The public API owns the distinct counts, group membership and
-row classification. The client preserves the resolved version, filter and
+the regular-only page and bundled component groups for every supported registry.
+Compact reports name the group artifact and display the match basis, uncertainty
+flags, and abbreviated upstream commit when the public API supplies them.
+JSON preserves the corresponding fields, including the full commit. JSON and
+verbose reports can select advisory metadata from the combined affected page
+and join it by group member ID. The public API owns registry admission, distinct
+counts, group membership and row classification. The client preserves the resolved version, filter and
 opaque cursor across pages. It reports regular severity separately from
 unrated bundled groups and omits unavailable artifact and assessment evidence.
 The native `pkg vulns` command and `pkg_vulns` MCP tool share this report.
 Both offer a typed retry when the API supplies published version alternatives.
 The native report currently covers direct evidence and bundled groups. Full
 advisory source details and transitive assessments are unavailable through the
-native adapters. Native vulnerability reports reject Pub and vcpkg targets.
+native adapters.
 
 Use the `pkg_changelog` definition and deserialize tool arguments as
 `ChangelogInput`. Call `prepare()` and run the resulting query with the host's
