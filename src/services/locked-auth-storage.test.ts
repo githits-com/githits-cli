@@ -680,6 +680,52 @@ describe("LockedAuthStorage", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "loads keychain credentials when a dead owner's lock is read-only",
+    async () => {
+      const { fsWithHome } = await createStoragePaths();
+      const path = join(getAuthLockDir(fsWithHome), "auth.lock");
+      const owner = JSON.stringify({
+        id: "dead-owner",
+        pid: 999_999_999,
+        createdAt: new Date().toISOString(),
+        processStartedAt: null,
+      });
+      const ownerPath = join(path, "owner.json");
+      await mkdir(path, { recursive: true });
+      await writeFile(ownerPath, owner);
+      const token = createValidTokenData();
+      const primary = createMockAuthStorage({
+        loadTokens: mock(async () => token),
+      });
+      const reader = new LockedAuthStorage(
+        new MigratingAuthStorage(
+          primary,
+          createMockAuthStorage(),
+          createMockAuthStorage(),
+          "keychain",
+        ),
+        fsWithHome,
+        {
+          getProcessStartedAt: testProcessStartedAt,
+          isOwnerAlive: async () => false,
+          lockTimeoutMs: 200,
+        },
+      );
+      await chmod(path, 0o500);
+      try {
+        await expect(reader.loadTokens(baseUrl)).resolves.toEqual(token);
+        await expect(reader.saveTokens(baseUrl, token)).rejects.toThrow(
+          "Timed out waiting",
+        );
+      } finally {
+        await chmod(path, 0o700);
+      }
+      expect(await Bun.file(ownerPath).text()).toBe(owner);
+      expect(primary.saveTokens).not.toHaveBeenCalled();
+    },
+  );
+
   it("serializes token loads with external writes", async () => {
     const { fsWithHome } = await createStoragePaths();
     let releaseLoad!: () => void;
