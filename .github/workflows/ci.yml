@@ -230,6 +230,10 @@ jobs:
         timeout-minutes: 2
         run: bun scripts/cli-smoke-keychain.ts target/release/githits.exe
 
+      - name: Test Windows auth lock process identity
+        if: runner.os == 'Windows'
+        run: cargo test --locked --release -p githits --bin githits auth::lock::tests::windows_process_
+
   compat:
     name: Compat / ${{ matrix.runtime }}
     needs: ci

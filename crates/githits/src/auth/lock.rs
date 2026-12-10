@@ -339,8 +339,12 @@ fn unambiguous_start_time(
 #[cfg(windows)]
 fn inspect_process(pid: i32) -> (bool, Option<String>) {
     match processkit::process_info(pid as u32) {
-        Ok(Some(process)) => (false, process.start_time().and_then(windows_process_start)),
-        Ok(None) => (true, None),
+        // A handle can outlive its process. ProcessKit leaves the parent field
+        // absent when the PID is missing from its Windows process snapshot.
+        Ok(Some(process)) if process.ppid().is_some() => {
+            (false, process.start_time().and_then(windows_process_start))
+        }
+        Ok(_) => (true, None),
         Err(_) => (false, None),
     }
 }
@@ -398,6 +402,25 @@ mod tests {
             windows_process_start(116_444_736_012_345_671).as_deref(),
             Some("1970-01-01T00:00:01.2345671Z")
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_process_inspection_recognizes_an_exited_child_with_an_open_handle() {
+        use std::process::Command;
+
+        let current = i32::try_from(process::id()).unwrap();
+        assert!(matches!(inspect_process(current), (false, Some(_))));
+
+        let mut child = Command::new("cmd.exe")
+            .args(["/d", "/c", "exit", "0"])
+            .spawn()
+            .unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        assert!(child.wait().unwrap().success());
+        // The child's process handle remains open until Child is dropped.
+        assert_eq!(inspect_process(pid), (true, None));
+        drop(child);
     }
 
     #[test]
