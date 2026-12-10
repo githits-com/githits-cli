@@ -38,16 +38,24 @@ export interface SettingsTermsAcceptOptions extends SettingsOptions {
 export interface SettingsCommandDependencies {
   settingsService: SettingsService;
   tokenProvider: TokenProvider;
-  promptService: PromptService;
   hasValidToken: boolean;
   mcpUrl: string;
   staticApiToken: boolean;
+}
+
+export interface SettingsTermsConfirmation {
+  promptService: PromptService;
   stdinIsTTY: boolean;
   stdoutIsTTY: boolean;
 }
 
 export type SettingsDependenciesFactory =
   () => Promise<SettingsCommandDependencies>;
+
+interface SettingsRegistrationOptions {
+  autoLogin?: (command: Command) => Promise<void>;
+  termsConfirmation?: SettingsTermsConfirmation;
+}
 
 export async function settingsAction(
   options: SettingsOptions,
@@ -62,12 +70,12 @@ export async function settingsSetAction(
   key: SettingsKey,
   values: string[],
   options: SettingsOptions,
-  deps: SettingsCommandDependencies,
+  dependenciesFactory: SettingsDependenciesFactory,
 ): Promise<void> {
+  const patch = buildSettingsPatch(key, values);
+  const deps = await dependenciesFactory();
   requireAuth(deps);
-  const settings = await deps.settingsService.updateSettings(
-    buildSettingsPatch(key, values),
-  );
+  const settings = await deps.settingsService.updateSettings(patch);
   printSettings(settings, options.json ?? false);
 }
 
@@ -108,16 +116,20 @@ export async function settingsTermsAction(
 
 export async function settingsTermsAcceptAction(
   options: SettingsTermsAcceptOptions,
-  deps: SettingsCommandDependencies,
+  dependenciesFactory: SettingsDependenciesFactory,
+  { promptService, stdinIsTTY, stdoutIsTTY }: SettingsTermsConfirmation = {
+    promptService: new PromptServiceImpl(),
+    stdinIsTTY: process.stdin.isTTY === true,
+    stdoutIsTTY: process.stdout.isTTY === true,
+  },
 ): Promise<void> {
-  requireAuth(deps);
   if (!options.yes) {
-    if (!deps.stdinIsTTY || !deps.stdoutIsTTY) {
+    if (!stdinIsTTY || !stdoutIsTTY) {
       throw new Error(
         "Confirmation required. Review the Terms of Service, then run `githits settings terms accept --yes`.",
       );
     }
-    const accepted = await deps.promptService.confirm(
+    const accepted = await promptService.confirm(
       `Accept the GitHits Terms of Service at ${TERMS_URL}?`,
       false,
     );
@@ -131,6 +143,8 @@ export async function settingsTermsAcceptAction(
     }
   }
 
+  const deps = await dependenciesFactory();
+  requireAuth(deps);
   const settings = await deps.settingsService.acceptTerms();
   let tokenRefreshed: boolean | null = null;
   let warning: string | undefined;
@@ -163,10 +177,18 @@ export async function settingsTermsAcceptAction(
   if (warning) console.error(warning);
 }
 
+/** Registers settings and returns the commands that defer auto-login until after local checks. */
 export function registerSettingsCommand(
   program: Command,
   dependenciesFactory: SettingsDependenciesFactory = createSettingsDependencies,
-): void {
+  { autoLogin, termsConfirmation }: SettingsRegistrationOptions = {},
+): readonly Command[] {
+  const loadAfterLocalChecks =
+    (command: Command): SettingsDependenciesFactory =>
+    async () => {
+      await autoLogin?.(command);
+      return dependenciesFactory();
+    };
   const settings = program
     .command("settings")
     .summary("View and update account settings")
@@ -213,7 +235,7 @@ export function registerSettingsCommand(
       },
     );
 
-  settings
+  const set = settings
     .command("set")
     .summary("Set one account setting")
     .description("Set one writable account setting using its public name.")
@@ -248,7 +270,7 @@ export function registerSettingsCommand(
           key,
           values,
           settingsOptions(command),
-          await dependenciesFactory(),
+          loadAfterLocalChecks(command),
         );
       },
     );
@@ -291,7 +313,7 @@ export function registerSettingsCommand(
       );
     });
 
-  terms
+  const accept = terms
     .command("accept")
     .summary("Accept the current Terms of Service")
     .description(`Accept the current Terms of Service at ${TERMS_URL}.`)
@@ -300,9 +322,12 @@ export function registerSettingsCommand(
     .action(async (_options: SettingsTermsAcceptOptions, command: Command) => {
       await settingsTermsAcceptAction(
         settingsTermsAcceptOptions(command),
-        await dependenciesFactory(),
+        loadAfterLocalChecks(command),
+        termsConfirmation,
       );
     });
+
+  return [set, accept];
 }
 
 function settingsOptions(command: Command): SettingsOptions {
@@ -367,19 +392,17 @@ function formatList(values: string[] | null): string {
 }
 
 async function createSettingsDependencies(): Promise<SettingsCommandDependencies> {
+  const accountsUrl = getAccountsUrl();
   const container = await createContainer();
   return {
     settingsService: new SettingsServiceImpl(
-      getAccountsUrl(),
+      accountsUrl,
       container.tokenProvider,
       createCliFetch(),
     ),
     tokenProvider: container.tokenProvider,
-    promptService: new PromptServiceImpl(),
     hasValidToken: container.hasValidToken,
     mcpUrl: container.mcpUrl,
     staticApiToken: container.envApiToken !== undefined,
-    stdinIsTTY: process.stdin.isTTY === true,
-    stdoutIsTTY: process.stdout.isTTY === true,
   };
 }

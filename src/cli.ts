@@ -38,7 +38,7 @@ import {
 import { FileSystemServiceImpl } from "./services/filesystem-service.js";
 import { createLazyCliFetch } from "./services/proxy-fetch.js";
 import { NpmRegistryUpdateCheckService } from "./services/update-check-service.js";
-import { createRootCliPreAction } from "./shared/root-cli-pre-action.js";
+import { registerRootCliPreAction } from "./shared/root-cli-pre-action.js";
 import {
   endTelemetrySpan,
   flushTelemetry,
@@ -87,13 +87,6 @@ async function main(): Promise<void> {
     exit: process.exit as (code: number) => never,
   });
 
-  const rootCliPreAction = createRootCliPreAction({
-    createContainer,
-    loadAuthSessionMetadata: loadAutoLoginAuthSessionMetadata,
-    clearAuthSessionMetadata: clearAutoLoginAuthSessionMetadata,
-    loginFlow: (options, deps) => loginFlow(options, deps, stderrLoginOutput),
-  });
-
   program
     .name("githits")
     .description(productDescription)
@@ -102,16 +95,6 @@ async function main(): Promise<void> {
     .configureHelp({
       styleTitle: (title: string) =>
         colorizeBrand(title, "primary", useColors, { bold: true }),
-    })
-    .hook("preAction", async (thisCommand, actionCommand) => {
-      const command = actionCommand ?? thisCommand;
-      validateResearchCommandBeforeAction(command);
-      commandSpans.set(
-        command,
-        startTelemetrySpan(getTelemetryCommandName(command)),
-      );
-
-      await rootCliPreAction(thisCommand, actionCommand);
     })
     .hook("postAction", (_thisCommand, actionCommand) => {
       endTelemetrySpan(commandSpans.get(actionCommand));
@@ -133,7 +116,23 @@ async function main(): Promise<void> {
   registerDoctorCommand(program);
   registerResearchCommand(program);
   registerResolveCommand(program);
-  registerSettingsCommand(program);
+  registerRootCliPreAction(
+    program,
+    {
+      createContainer,
+      loadAuthSessionMetadata: loadAutoLoginAuthSessionMetadata,
+      clearAuthSessionMetadata: clearAutoLoginAuthSessionMetadata,
+      loginFlow: (options, deps) => loginFlow(options, deps, stderrLoginOutput),
+    },
+    (autoLogin) => registerSettingsCommand(program, undefined, { autoLogin }),
+    (command) => {
+      validateResearchCommandBeforeAction(command);
+      commandSpans.set(
+        command,
+        startTelemetrySpan(getTelemetryCommandName(command)),
+      );
+    },
+  );
   registerReadCommand(program);
   registerListCommand(program);
   registerGrepCommand(program);

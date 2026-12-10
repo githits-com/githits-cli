@@ -7,6 +7,7 @@ import {
   registerGrepCommand,
   registerListCommand,
   registerPkgCommandGroup,
+  registerSettingsCommand,
   registerUnifiedSearchCommands,
 } from "./commands/index.js";
 import type { LoginDependencies } from "./commands/login.js";
@@ -14,8 +15,12 @@ import {
   createMockAuthService,
   createMockAuthStorage,
   createMockBrowserService,
+  createMockPromptService,
 } from "./services/test-helpers.js";
-import { createRootCliPreAction } from "./shared/root-cli-pre-action.js";
+import {
+  createRootCliPreAction,
+  registerRootCliPreAction,
+} from "./shared/root-cli-pre-action.js";
 
 describe("--no-color flag", () => {
   const origNoColor = process.env.NO_COLOR;
@@ -120,6 +125,82 @@ async function createProgramForHelpSurface(): Promise<Command> {
 }
 
 describe("root CLI preAction", () => {
+  it.each([
+    {
+      label: "an invalid setting value",
+      args: ["settings", "set", "default-language-id", "invalid", "--json"],
+      confirmed: false,
+      error: "Expected a UUID.",
+      expectedOrder: [],
+    },
+    {
+      label: "declined Terms",
+      args: ["settings", "terms", "accept", "--json"],
+      confirmed: false,
+      expectedOrder: ["confirm"],
+    },
+    {
+      label: "confirmed Terms",
+      args: ["settings", "terms", "accept", "--json"],
+      confirmed: true,
+      error: "Account action reached",
+      expectedOrder: ["confirm", "auth", "login", "account"],
+    },
+  ])(
+    "orders local settings checks and interactive login for $label",
+    async ({ args, confirmed, error, expectedOrder }) => {
+      const calls: string[] = [];
+      const program = new Command().name("githits");
+      registerRootCliPreAction(
+        program,
+        {
+          stdinIsTTY: true,
+          stdoutIsTTY: true,
+          createContainer: async () => {
+            calls.push("auth");
+            return createLoginDeps();
+          },
+          loginFlow: async () => {
+            calls.push("login");
+            return { status: "success", message: "Logged in successfully." };
+          },
+        },
+        (autoLogin) =>
+          registerSettingsCommand(
+            program,
+            async () => {
+              calls.push("account");
+              throw new Error("Account action reached");
+            },
+            {
+              autoLogin,
+              termsConfirmation: {
+                stdinIsTTY: true,
+                stdoutIsTTY: true,
+                promptService: createMockPromptService({
+                  confirm: async () => {
+                    calls.push("confirm");
+                    return confirmed;
+                  },
+                }),
+              },
+            },
+          ),
+      );
+      const stdout = spyOn(console, "log").mockImplementation(() => {});
+      const stderr = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const invocation = program.parseAsync(["node", "githits", ...args]);
+        if (error) await expect(invocation).rejects.toThrow(error);
+        else await invocation;
+        expect(calls).toEqual([...expectedOrder]);
+      } finally {
+        stdout.mockRestore();
+        stderr.mockRestore();
+      }
+    },
+  );
+
   it("does not trigger auto-login for exempt commands", async () => {
     const createContainer = mock(() => Promise.resolve(createLoginDeps()));
     const loginFlow = mock(() =>
