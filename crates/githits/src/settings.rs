@@ -1,0 +1,566 @@
+//! The Accounts API owns account settings. The CLI owns validation and output.
+
+use crate::{Failure, auth, configuration};
+use clap::{Args, Subcommand};
+use githits_tools::{BearerToken, Url};
+use reqwest::{Client, Method, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::io::{self, IsTerminal, Write};
+use std::process::ExitCode;
+use std::time::Duration;
+use uuid::Uuid;
+
+const PATH: &str = "/functions/v1/settings/me";
+const TERMS_URL: &str = "https://githits.com/legal/terms-of-service/";
+const REFRESH_WARNING: &str = "Terms acceptance was saved, but authentication refresh failed. Run `githits login --force` before retrying other commands.";
+const KEYS: &str = "default-language-id, license-mode, blocked-license-ids, marketing-emails";
+const CLEARABLE_KEYS: &str = "default-language-id, blocked-license-ids";
+const INVALID_RESPONSE: &str = "GitHits returned an invalid settings response.";
+const CONNECTION_ERROR: &str = "Could not reach GitHits account settings. Check your connection and GITHITS_ACCOUNTS_URL, then try again.";
+
+#[derive(Args)]
+#[command(about = "View and update GitHits preferences, privacy, terms, and account limits.")]
+pub(crate) struct SettingsArgs {
+    /// Output the result as JSON.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show preferences, privacy, terms, and account limits.
+    Show,
+    /// Get one writable account setting by its public name.
+    Get {
+        #[arg(value_name = "key", help = format!("Setting name: {KEYS}"))]
+        key: String,
+    },
+    /// Set one writable account setting using its public name.
+    #[command(
+        after_help = "Values:\n  default-language-id <uuid>\n  license-mode <safe|yolo|custom>\n  blocked-license-ids <uuid> [uuid...]\n  marketing-emails <enabled|disabled>\n\nUse `githits settings clear <key>` for an empty or unset value."
+    )]
+    Set {
+        #[arg(value_name = "key", help = format!("Setting name: {KEYS}"))]
+        key: String,
+        /// Typed setting value or list of values.
+        #[arg(value_name = "values", required = true, num_args = 1..)]
+        values: Vec<String>,
+    },
+    /// Clear a language setting or replace blocked license IDs with an empty list.
+    Clear {
+        #[arg(value_name = "key", help = format!("Setting name: {CLEARABLE_KEYS}"))]
+        key: String,
+    },
+    /// Show the current Terms of Service acceptance requirement.
+    Terms {
+        #[command(subcommand)]
+        command: Option<TermsCommand>,
+    },
+}
+
+#[derive(Subcommand)]
+enum TermsCommand {
+    /// Accept the current Terms of Service.
+    Accept {
+        /// Accept without an interactive confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum Key {
+    DefaultLanguageId,
+    LicenseMode,
+    BlockedLicenseIds,
+    MarketingEmails,
+}
+
+impl Key {
+    fn parse(value: &str, clear: bool) -> Result<Self, Failure> {
+        let key = match value {
+            "default-language-id" => Some(Self::DefaultLanguageId),
+            "license-mode" if !clear => Some(Self::LicenseMode),
+            "blocked-license-ids" => Some(Self::BlockedLicenseIds),
+            "marketing-emails" if !clear => Some(Self::MarketingEmails),
+            _ => None,
+        };
+        key.ok_or_else(|| {
+            let reason = if clear {
+                format!("Setting '{value}' cannot be cleared. Expected one of: {CLEARABLE_KEYS}.")
+            } else {
+                format!("Unknown setting '{value}'. Expected one of: {KEYS}.")
+            };
+            configuration(&format!(
+                "error: command-argument value '{value}' is invalid for argument 'key'. {reason}"
+            ))
+        })
+    }
+
+    fn patch(self, key: &str, values: &[String]) -> Result<Value, Failure> {
+        if matches!(self, Self::BlockedLicenseIds) {
+            if !values.iter().all(|value| valid_uuid(value)) {
+                return Err(configuration("Expected one or more UUIDs."));
+            }
+            return Ok(json!({"blocked_license_ids": values}));
+        }
+        let [value] = values else {
+            return Err(configuration(&format!(
+                "Setting '{key}' expects exactly one value."
+            )));
+        };
+        match self {
+            Self::DefaultLanguageId if valid_uuid(value) => {
+                Ok(json!({"default_language_id": value}))
+            }
+            Self::DefaultLanguageId => Err(configuration("Expected a UUID.")),
+            Self::LicenseMode if matches!(value.as_str(), "safe" | "yolo" | "custom") => {
+                Ok(json!({"license_mode": value}))
+            }
+            Self::LicenseMode => Err(configuration("Expected 'safe', 'yolo', or 'custom'.")),
+            Self::MarketingEmails if matches!(value.as_str(), "enabled" | "disabled") => {
+                Ok(json!({"marketing_email_opted_out": value == "disabled"}))
+            }
+            Self::MarketingEmails => Err(configuration("Expected 'enabled' or 'disabled'.")),
+            Self::BlockedLicenseIds => unreachable!("list handled above"),
+        }
+    }
+}
+
+impl SettingsArgs {
+    pub(crate) async fn run(self) -> ExitCode {
+        let key = match &self.command {
+            Some(Command::Get { key } | Command::Set { key, .. }) => {
+                Key::parse(key, false).map(Some)
+            }
+            Some(Command::Clear { key }) => Key::parse(key, true).map(Some),
+            _ => Ok(None),
+        };
+        let key = match key {
+            Ok(key) => key,
+            Err(error) => {
+                if self.json {
+                    eprintln!("{}", error.json());
+                } else {
+                    eprintln!("{error}");
+                }
+                return ExitCode::FAILURE;
+            }
+        };
+        match self.execute(key).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                if self.json {
+                    eprintln!("{}", error.json());
+                } else if matches!(error.code, "AUTH_REQUIRED" | "REAUTH_REQUIRED") {
+                    eprintln!(
+                        "{}",
+                        crate::error_text(&error, crate::terminal::stderr_width(80))
+                    );
+                } else if error.code == "INVALID_ARGUMENT" {
+                    eprintln!("{error}\n");
+                } else {
+                    eprintln!(
+                        "{}\nRun 'githits doctor' to diagnose, or report this at https://github.com/githits-com/githits-cli/issues",
+                        error.message
+                    );
+                }
+                ExitCode::FAILURE
+            }
+        }
+    }
+
+    async fn execute(&self, key: Option<Key>) -> Result<(), Failure> {
+        let base = accounts_url()?;
+        let credential = auth::credential_for_request(&auth::auth_scope()).await?;
+        let accounts = Accounts::new(base, credential.bearer())?;
+        match &self.command {
+            None | Some(Command::Show) => self.print_settings(&accounts.get().await?),
+            Some(Command::Get { key: name }) => {
+                let settings = accounts.get().await?;
+                let value = settings.setting(key.expect("validated get key"));
+                if self.json {
+                    println!("{}", json!({"key": name, "value": value}));
+                } else {
+                    match value {
+                        Value::String(value) => println!("{value}"),
+                        Value::Array(values) if !values.is_empty() => {
+                            for value in values {
+                                println!("{}", value.as_str().expect("validated license ID"));
+                            }
+                        }
+                        _ => println!("None"),
+                    }
+                }
+            }
+            Some(Command::Set { key: name, values }) => {
+                let patch = key.expect("validated set key").patch(name, values)?;
+                self.print_settings(&accounts.patch(patch).await?);
+            }
+            Some(Command::Clear { .. }) => {
+                let patch = match key {
+                    Some(Key::DefaultLanguageId) => json!({"default_language_id": null}),
+                    Some(Key::BlockedLicenseIds) => json!({"blocked_license_ids": []}),
+                    _ => unreachable!("validated clear key"),
+                };
+                self.print_settings(&accounts.patch(patch).await?);
+            }
+            Some(Command::Terms { command: None }) => {
+                let settings = accounts.get().await?;
+                if self.json {
+                    println!("{}", json!({"terms_required": settings.terms_required}));
+                } else {
+                    println!(
+                        "Terms of Service\n  Status: {}\n  URL: {TERMS_URL}",
+                        settings.terms_status()
+                    );
+                }
+            }
+            Some(Command::Terms {
+                command: Some(TermsCommand::Accept { yes }),
+            }) => {
+                if !*yes
+                    && !tokio::task::spawn_blocking(confirm)
+                        .await
+                        .map_err(|_| unknown("Could not read the confirmation."))??
+                {
+                    if self.json {
+                        println!("{}", json!({"accepted": false}));
+                    } else {
+                        println!("Terms were not accepted.");
+                    }
+                    return Ok(());
+                }
+                let settings = accounts.accept_terms().await?;
+                let refreshed = if credential.is_environment_override() {
+                    None
+                } else {
+                    Some(matches!(credential.force_refresh().await, Ok(Some(_))))
+                };
+                if self.json {
+                    let mut output = json!({
+                        "accepted": !settings.terms_required,
+                        "token_refreshed": refreshed,
+                        "settings": settings,
+                    });
+                    if refreshed == Some(false) {
+                        output["warning"] = json!(REFRESH_WARNING);
+                    }
+                    println!("{output}");
+                } else {
+                    if settings.terms_required {
+                        println!("The account still requires Terms of Service acceptance.");
+                    } else {
+                        println!("Terms of Service accepted.");
+                    }
+                    if refreshed == Some(false) {
+                        eprintln!("{REFRESH_WARNING}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn print_settings(&self, settings: &Settings) {
+        if self.json {
+            println!(
+                "{}",
+                serde_json::to_string(settings).expect("serializable settings")
+            );
+        } else {
+            let ids = settings
+                .blocked_license_ids
+                .as_deref()
+                .filter(|ids| !ids.is_empty());
+            let limit = settings
+                .example_generation_limit
+                .map_or_else(|| "Default".into(), |limit| limit.to_string());
+            println!(
+                "Preferences\n  Default language ID: {}\n  License mode: {}\n  Blocked license IDs: {}\n\nPrivacy and terms\n  Marketing emails: {}\n  Terms: {}\n  Terms URL: {TERMS_URL}\n\nAccount limits\n  Example generation limit: {limit}",
+                settings.default_language_id.as_deref().unwrap_or("Not set"),
+                settings.license_mode,
+                ids.map_or_else(|| "None".into(), |ids| ids.join(", ")),
+                if settings.marketing_email_opted_out {
+                    "Disabled"
+                } else {
+                    "Enabled"
+                },
+                settings.terms_status(),
+            );
+        }
+    }
+}
+
+fn confirm() -> Result<bool, Failure> {
+    if !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
+        return Err(unknown(
+            "Confirmation required. Review the Terms of Service, then run `githits settings terms accept --yes`.",
+        ));
+    }
+    let mut input = String::new();
+    loop {
+        print!("? Accept the GitHits Terms of Service at {TERMS_URL}? (y/N) ");
+        io::stdout()
+            .flush()
+            .map_err(|_| unknown("Could not show the confirmation prompt."))?;
+        let read = io::stdin()
+            .read_line(&mut input)
+            .map_err(|_| unknown("Could not read the confirmation."))?;
+        if read == 0 {
+            return Ok(false);
+        }
+        if let Some(answer) = confirmation_answer(&input) {
+            return Ok(answer);
+        }
+        println!("You must answer with \"Yes\" or \"No\"");
+        input.clear();
+    }
+}
+
+fn confirmation_answer(input: &str) -> Option<bool> {
+    match input.trim().to_ascii_lowercase().as_str() {
+        "" | "n" | "no" => Some(false),
+        "y" | "ye" | "yes" => Some(true),
+        _ => None,
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct Settings {
+    user_id: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    default_language_id: Option<String>,
+    license_mode: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    blocked_license_ids: Option<Vec<String>>,
+    marketing_email_opted_out: bool,
+    #[serde(deserialize_with = "account_limit")]
+    example_generation_limit: Option<u64>,
+    terms_required: bool,
+}
+
+impl Settings {
+    fn valid(&self) -> bool {
+        valid_uuid(&self.user_id)
+            && self.default_language_id.as_deref().is_none_or(valid_uuid)
+            && matches!(self.license_mode.as_str(), "safe" | "yolo" | "custom")
+            && self
+                .blocked_license_ids
+                .as_deref()
+                .is_none_or(|ids| ids.iter().all(|id| valid_uuid(id)))
+    }
+
+    fn setting(&self, key: Key) -> Value {
+        match key {
+            Key::DefaultLanguageId => json!(self.default_language_id),
+            Key::LicenseMode => json!(self.license_mode),
+            Key::BlockedLicenseIds => json!(self.blocked_license_ids),
+            Key::MarketingEmails if self.marketing_email_opted_out => json!("disabled"),
+            Key::MarketingEmails => json!("enabled"),
+        }
+    }
+
+    fn terms_status(&self) -> &'static str {
+        if self.terms_required {
+            "Acceptance required"
+        } else {
+            "Accepted"
+        }
+    }
+}
+
+fn account_limit<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    let value = Option::<f64>::deserialize(deserializer)?;
+    value
+        .map(|limit| {
+            if limit.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&limit) {
+                Ok(limit as u64)
+            } else {
+                Err(serde::de::Error::custom(
+                    "expected a nonnegative safe integer",
+                ))
+            }
+        })
+        .transpose()
+}
+
+fn valid_uuid(value: &str) -> bool {
+    value.len() == 36
+        && Uuid::try_parse(value).is_ok_and(|id| {
+            id.is_nil()
+                || id.is_max()
+                || (id.get_variant() == uuid::Variant::RFC4122
+                    && (1..=8).contains(&id.get_version_num()))
+        })
+}
+
+pub(crate) fn default_accounts_url(development: bool) -> &'static str {
+    if development {
+        "https://zcwquvryvmjuwckxdevg.supabase.co"
+    } else {
+        "https://accounts.githits.com"
+    }
+}
+
+struct Accounts<'a> {
+    client: Client,
+    base: String,
+    bearer: &'a BearerToken,
+}
+
+fn accounts_url() -> Result<String, Failure> {
+    let development = match std::env::var("GITHITS_ENV").as_deref() {
+        Ok("dev") => true,
+        Ok("prod") | Err(_) => false,
+        Ok(value) if value.trim().is_empty() => false,
+        Ok(_) => return Err(unknown("Invalid GITHITS_ENV: use prod or dev.")),
+    };
+    let base = std::env::var("GITHITS_ACCOUNTS_URL")
+        .unwrap_or_else(|_| default_accounts_url(development).into());
+    let url = Url::parse(&base).map_err(|_| {
+        unknown("Invalid GITHITS_ACCOUNTS_URL: expected an HTTPS URL or an HTTP loopback URL.")
+    })?;
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if !(url.scheme() == "https" || url.scheme() == "http" && loopback) {
+        return Err(unknown(
+            "Invalid GITHITS_ACCOUNTS_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1].",
+        ));
+    }
+    Ok(base)
+}
+
+impl<'a> Accounts<'a> {
+    fn new(base: String, bearer: &'a BearerToken) -> Result<Self, Failure> {
+        let client = Client::builder()
+            .timeout(Duration::from_secs(120))
+            .build()
+            .map_err(|_| unknown(CONNECTION_ERROR))?;
+        Ok(Self {
+            client,
+            base,
+            bearer,
+        })
+    }
+
+    async fn get(&self) -> Result<Settings, Failure> {
+        self.request(Method::GET, "", None).await
+    }
+
+    async fn patch(&self, body: Value) -> Result<Settings, Failure> {
+        self.request(Method::PATCH, "", Some(body)).await
+    }
+
+    async fn accept_terms(&self) -> Result<Settings, Failure> {
+        self.request(Method::POST, "/terms/accept", Some(json!({})))
+            .await
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        suffix: &str,
+        body: Option<Value>,
+    ) -> Result<Settings, Failure> {
+        let endpoint = format!("{}{PATH}{suffix}", self.base.trim_end_matches('/'));
+        let url = Url::parse(&endpoint).map_err(|_| unknown(CONNECTION_ERROR))?;
+        // Fetch rejects service URLs with embedded credentials before sending.
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(unknown(CONNECTION_ERROR));
+        }
+        let mut request = self
+            .client
+            .request(method, url)
+            .header(reqwest::header::ACCEPT, "application/json");
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = self
+            .bearer
+            .authorize_request(request)
+            .send()
+            .await
+            .map_err(|error| {
+                if error.is_timeout() {
+                    unknown("GitHits account settings request timed out.")
+                } else {
+                    unknown(CONNECTION_ERROR)
+                }
+            })?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(unknown(
+                "GitHits could not accept the authentication token.",
+            ));
+        }
+        if !status.is_success() {
+            let value = response.json::<Value>().await.unwrap_or_default();
+            let detail = [&value["error"], &value["message"], &value["reason"]]
+                .into_iter()
+                .find(|value| !value.is_null())
+                .and_then(Value::as_str);
+            return Err(unknown(
+                detail
+                    .filter(|detail| !detail.trim().is_empty())
+                    .map_or_else(
+                        || {
+                            format!(
+                                "Account settings request failed with status {}.",
+                                status.as_u16()
+                            )
+                        },
+                        normalize_error_detail,
+                    ),
+            ));
+        }
+        let settings: Settings = response
+            .json()
+            .await
+            .map_err(|_| unknown(INVALID_RESPONSE))?;
+        if settings.valid() {
+            Ok(settings)
+        } else {
+            Err(unknown(INVALID_RESPONSE))
+        }
+    }
+}
+
+fn unknown(message: impl Into<String>) -> Failure {
+    Failure::new("UNKNOWN", message, false)
+}
+
+fn normalize_error_detail(detail: &str) -> String {
+    let safe = detail
+        .split(|c: char| c.is_ascii_control() || c.is_whitespace() || c == '\u{feff}')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if safe.is_empty() {
+        "Unexpected error.".into()
+    } else {
+        safe
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirmation_answer;
+
+    #[test]
+    fn confirmation_matches_default_no_and_partial_english_answers() {
+        for yes in ["y", "ye", "YeS\n"] {
+            assert_eq!(confirmation_answer(yes), Some(true));
+        }
+        for no in ["", "n", " No \n"] {
+            assert_eq!(confirmation_answer(no), Some(false));
+        }
+        for invalid in ["yess", "maybe"] {
+            assert_eq!(confirmation_answer(invalid), None);
+        }
+    }
+}

@@ -459,12 +459,12 @@ browser startup on help and paths that need no login.
 
 ### Settings and doctor
 
-Port the authored setting names and type validation from
-`src/commands/settings-schema.ts`. Preserve the existing TOML and env
-precedence, `settings show/get/set/clear` text and JSON, project-independent
-defaults, and the settings terms status and confirmation flow. Compare outputs
-and resulting config against TypeScript for CLI writes, clear, bad values and
-missing auth. Port `doctor --json` and its text view using the same redacted
+Native Settings uses the self-scoped Accounts API with the setting names and
+validation from `src/commands/settings-schema.ts`. The auth host owns TOML and
+environment precedence for credentials. Settings writes affect the account and
+the existing OAuth refresh may persist rotated credentials. The command keeps
+the [TypeScript text, JSON and confirmation contract](../implementation/cli-commands.md#githits-settings).
+Port `doctor --json` and its text view using the same redacted
 auth, runtime, services and config data. Verify that doctor works with broken
 config and diagnoses a missing credential after an explicit logout or
 terminal refresh failure. The binary owns config and diagnostics, and doctor
@@ -482,7 +482,7 @@ changes for distribution remain Phase 6 work.
 
 ### Init and setup
 
-After browser login and local settings, port the setup flows from
+After browser login and account settings, port the setup flows from
 `src/commands/init/` using the canonical guidance assets and current agent
 definitions. Match interactive and `--yes` setup, project and user scope,
 `--skip-login`, guidance opt-in and opt-out, and machine-readable
