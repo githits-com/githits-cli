@@ -55,8 +55,27 @@ const SESSION_ENV_VARS = [
   "SSH_CONNECTION",
 ] as const;
 
-/** Cached session ID — computed once per process. */
+// Some terminal markers survive into a different PTY. Local hosts check the
+// controlling terminal first. The public builder retains its existing order.
+const LOCAL_SESSION_ENV_VARS = [
+  "TERM_SESSION_ID",
+  "ITERM_SESSION_ID",
+  "WEZTERM_PANE",
+  "WT_SESSION",
+  "SUPERSET_PANE_ID",
+  "KITTY_PID",
+  "ALACRITTY_SOCKET",
+  "VSCODE_PID",
+  "SUPERSET_WORKSPACE_ID",
+  "STARSHIP_SESSION_KEY",
+  "SSH_CONNECTION",
+] as const;
+
+type TerminalSessionProbe = () => string | undefined;
+
+/** Host and public builder caches are independent. */
 let cachedSessionId: string | undefined;
+let cachedLocalSessionId: string | undefined;
 
 const SESSION_ID_SCHEMA: z.ZodType<string> = z
   .string()
@@ -92,10 +111,25 @@ export function getEnvSessionId(
 export function resolveRawSessionId(
   env: Record<string, string | undefined> = process.env,
   ppid: number = process.ppid,
+  terminalSession?: TerminalSessionProbe,
 ): string {
   const explicit = getEnvSessionId(env);
   if (explicit !== undefined) return explicit;
-  for (const key of SESSION_ENV_VARS) {
+  if (terminalSession) {
+    const claude = env.CLAUDE_CODE_SESSION_ID?.trim();
+    if (claude) return claude;
+    const codex = env.CODEX_THREAD_ID?.trim();
+    if (codex) return `codex:${codex}`;
+
+    try {
+      const terminal = terminalSession();
+      if (terminal) return terminal;
+    } catch {
+      // The terminal can disappear while the host is inspecting it.
+    }
+  }
+  const markers = terminalSession ? LOCAL_SESSION_ENV_VARS : SESSION_ENV_VARS;
+  for (const key of markers) {
     const value = env[key];
     if (value && value.trim().length > 0) {
       return value.trim();
@@ -120,19 +154,18 @@ export function resolveRawSessionId(
 export function getSessionId(
   env?: Record<string, string | undefined>,
   ppid?: number,
+  terminalSession?: TerminalSessionProbe,
 ): string {
   const explicit = getEnvSessionId(env);
-  if (
-    cachedSessionId !== undefined &&
-    env === undefined &&
-    ppid === undefined
-  ) {
-    return cachedSessionId;
-  }
-  const sessionId = explicit ?? hashValue(resolveRawSessionId(env, ppid));
+  const cached = terminalSession ? cachedLocalSessionId : cachedSessionId;
+  const useCache = env === undefined && ppid === undefined;
+  if (useCache && cached !== undefined) return cached;
+  const sessionId =
+    explicit ?? hashValue(resolveRawSessionId(env, ppid, terminalSession));
   // Only cache when called with default (process) values
-  if (env === undefined && ppid === undefined) {
-    cachedSessionId = sessionId;
+  if (useCache) {
+    if (terminalSession) cachedLocalSessionId = sessionId;
+    else cachedSessionId = sessionId;
   }
   return sessionId;
 }
@@ -387,14 +420,15 @@ export interface CreateClientHeaderBuilderOptions {
 export function createClientHeaderBuilder(
   options: CreateClientHeaderBuilderOptions,
 ): ClientHeaderBuilder {
-  return () =>
-    buildClientHeadersWithContext({
-      clientName: options.clientName,
-      clientVersion: options.clientVersion,
-      agentProvider: options.agentProvider,
-      env: options.env,
-      ppid: options.ppid,
-    });
+  return () => buildClientHeadersWithContext(options);
+}
+
+/** Local CLI and stdio hosts supply their own operating-system probe. */
+export function createLocalClientHeaderBuilder(
+  options: CreateClientHeaderBuilderOptions,
+  terminalSession: TerminalSessionProbe,
+): ClientHeaderBuilder {
+  return () => buildClientHeadersWithContext({ ...options, terminalSession });
 }
 
 // ---------------------------------------------------------------------------
@@ -432,13 +466,18 @@ interface BuildClientHeadersContext {
   agentProvider?: () => AgentInfo | undefined;
   env?: Record<string, string | undefined>;
   ppid?: number;
+  terminalSession?: TerminalSessionProbe;
 }
 
 function buildClientHeadersWithContext(
   context: BuildClientHeadersContext,
 ): Record<string, string> {
   try {
-    const sessionId = getSessionId(context.env, context.ppid);
+    const sessionId = getSessionId(
+      context.env,
+      context.ppid,
+      context.terminalSession,
+    );
     const headers: Record<string, string> = {};
 
     const name = sanitizeHeaderValue(context.clientName);
@@ -479,6 +518,7 @@ function buildClientHeadersWithContext(
  */
 export function resetRequestHeadersState(): void {
   cachedSessionId = undefined;
+  cachedLocalSessionId = undefined;
   currentAgentInfo = undefined;
   agentInfoInitialized = false;
   agentInfoExplicitlySet = false;

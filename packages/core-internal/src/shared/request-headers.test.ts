@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   buildClientHeaders,
   createClientHeaderBuilder,
+  createLocalClientHeaderBuilder,
   getEnvSessionId,
   getSessionId,
   parseAgentString,
@@ -24,6 +25,86 @@ function sha256Prefix(input: string): string {
 
 afterEach(() => {
   resetRequestHeadersState();
+});
+
+describe("local session attribution", () => {
+  it.each([
+    ["terminal:linux:42:34816", "9a8a5a2acb2a3ac7"],
+    ["terminal:darwin:ttys089:15963", "e4b4541f108b4773"],
+  ])("hashes %s ahead of inherited terminal markers", (raw, expected) => {
+    const build = createLocalClientHeaderBuilder(
+      { clientName: "local", env: { ITERM_SESSION_ID: "inherited" } },
+      () => raw,
+    );
+    expect(build()["x-githits-session-id"]).toBe(expected);
+  });
+
+  it("keeps explicit, Claude and Codex identities ahead of the terminal probe", () => {
+    let probes = 0;
+    const probe = () => {
+      probes++;
+      return "terminal:linux:42:34816";
+    };
+    const codex = { CODEX_THREAD_ID: " thread-fixture " };
+    const claude = { ...codex, CLAUDE_CODE_SESSION_ID: " claude-fixture " };
+    expect(getSessionId(codex, 42, probe)).toBe("7550eda45179162b");
+    expect(getSessionId(claude, 42, probe)).toBe("39f4cddb0617cfd6");
+    expect(
+      getSessionId({ ...claude, GITHITS_SESSION_ID: "override" }, 42, probe),
+    ).toBe("override");
+    expect(probes).toBe(0);
+  });
+
+  it("retains attribution when terminal discovery fails", () => {
+    const build = createLocalClientHeaderBuilder(
+      { clientName: "local", ppid: 42, env: {} },
+      () => {
+        throw new Error("ps failure");
+      },
+    );
+    expect(build()).toEqual({
+      "x-githits-client-name": "local",
+      "x-githits-session-id": "73475cb40a568e8d",
+    });
+  });
+
+  it("caches local terminal discovery separately from the public builder", () => {
+    const keys = [
+      "GITHITS_SESSION_ID",
+      "CLAUDE_CODE_SESSION_ID",
+      "CODEX_THREAD_ID",
+      "TERM_SESSION_ID",
+    ];
+    const original = keys.map((key) => process.env[key]);
+    try {
+      for (const key of keys) delete process.env[key];
+      process.env.TERM_SESSION_ID = "shared-emulator";
+      let probes = 0;
+      const local = createLocalClientHeaderBuilder(
+        { clientName: "local" },
+        () => {
+          probes++;
+          return "terminal:linux:42:34816";
+        },
+      );
+      const publicBuilder = createClientHeaderBuilder({ clientName: "public" });
+      expect(publicBuilder()["x-githits-session-id"]).toBe(
+        sha256Prefix("shared-emulator"),
+      );
+      expect(local()["x-githits-session-id"]).toBe("9a8a5a2acb2a3ac7");
+      expect(local()["x-githits-session-id"]).toBe("9a8a5a2acb2a3ac7");
+      expect(publicBuilder()["x-githits-session-id"]).toBe(
+        sha256Prefix("shared-emulator"),
+      );
+      expect(probes).toBe(1);
+    } finally {
+      keys.forEach((key, index) => {
+        const value = original[index];
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      });
+    }
+  });
 });
 
 describe("getEnvSessionId", () => {

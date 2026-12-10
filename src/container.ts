@@ -8,7 +8,7 @@ import {
   type CodeDiffService,
   type CodeNavigationService,
   CodeNavigationServiceImpl,
-  createClientHeaderBuilder,
+  createLocalClientHeaderBuilder,
   createStaticTokenProvider,
   type GitHitsService,
   GitHitsServiceImpl,
@@ -76,6 +76,7 @@ import { MigratingAuthStorage } from "./services/migrating-auth-storage.js";
 import { ModeAwareFileAuthStorage } from "./services/mode-aware-file-auth-storage.js";
 import { createProviderRecoveryHandler } from "./services/provider-reauthentication.js";
 import { createCliFetch, createLazyCliFetch } from "./services/proxy-fetch.js";
+import { getTerminalSession } from "./services/terminal-session.js";
 import {
   TokenManager,
   type TokenManagerDeps,
@@ -359,11 +360,14 @@ export async function createContainer(
       browserService,
       options.openProviderRecovery ?? false,
     );
-    const clientHeaders = createClientHeaderBuilder({
-      clientName: options.clientName ?? BASE_CLIENT_NAME,
-      clientVersion: version,
-      agentProvider: options.agentProvider,
-    });
+    const clientHeaders = createLocalClientHeaderBuilder(
+      {
+        clientName: options.clientName ?? BASE_CLIENT_NAME,
+        clientVersion: version,
+        agentProvider: options.agentProvider,
+      },
+      getTerminalSession,
+    );
     const diagnostics: ServiceDiagnostics = {
       withOperation: withTelemetrySpan,
       isEnabled: isDebugAreaEnabled,

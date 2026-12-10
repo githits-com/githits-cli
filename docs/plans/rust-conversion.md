@@ -488,23 +488,26 @@ paired PR. The user merges the published CLI change. Local CLI and stdio MCP
 own operating-system terminal discovery. The published MCP header builder
 keeps its existing behavior and does not probe the host's terminal.
 
-A valid `GITHITS_SESSION_ID` takes precedence. The Claude conversation marker
-and the Codex thread marker come next, including for agent calls that allocate
+A valid `GITHITS_SESSION_ID` takes precedence. Check the Claude conversation
+marker, then the Codex thread marker, including for agent calls that allocate
 a fresh PTY each time. Use the trimmed Claude marker as before and prefix the
 trimmed Codex thread with `codex:`. On Linux, read the session and controlling
-device from `/proc/self/stat` and use `terminal:linux:<session>:<tty_nr>`.
-On macOS, use the controlling PTY's device name and inode as
+device from `/proc/self/stat` and use `terminal:linux:<session>:<tty_nr>` with
+decimal fields. A zero device means the process has no controlling terminal.
+On macOS, use the bare controlling PTY name and decimal inode as
 `terminal:darwin:<tty>:<inode>`. Both distinguish sessions when device names
 are reused. Terminal discovery precedes inherited emulator markers because
 tmux can give separate panes one inherited iTerm session marker. An unavailable
-or failed probe continues through `TERM_SESSION_ID`, `ITERM_SESSION_ID`,
-`WEZTERM_PANE`, `WT_SESSION`, `SUPERSET_PANE_ID`, `KITTY_PID`,
+or failed probe continues through the terminal markers `TERM_SESSION_ID`,
+`ITERM_SESSION_ID`, `WEZTERM_PANE`, `WT_SESSION` and `SUPERSET_PANE_ID`, then
+the broader `KITTY_PID`,
 `ALACRITTY_SOCKET`, `VSCODE_PID`, `SUPERSET_WORKSPACE_ID`,
 `STARSHIP_SESSION_KEY`, `SSH_CONNECTION`, parent PID and random fallback.
 Markerless Windows consoles keep parent-shell grouping and can use the explicit
-override to group across shell processes. The probe runs lazily on the local
-host. The wire uses the first 16 hex digits of SHA-256 for automatic identities,
-and diagnostics exclude raw identifiers.
+override to group across shell processes. The probe runs lazily once per local
+process, cached separately from the public builder. The wire uses the first
+16 hex digits of SHA-256 for automatic identities, and diagnostics exclude raw
+identifiers.
 
 Verify loopback headers for shared and separate real POSIX sessions, including
 fresh shells, redirected stdio and an emulator marker inherited by two PTYs.
