@@ -437,8 +437,8 @@ async fn compact_text_separates_the_unrated_component_from_regular_findings() {
             "fixture @ 2.0.0 | npm\n",
             "0 regular package advisories affect this version\n\n",
             "Potentially applicable advisories for bundled components\n",
-            "  unrated Go standard library 1.22.10 (Linux x64) - /fixture.tgz - 1 matching\n",
-            "  file, 1 potentially applicable advisory\n",
+            "  unrated Go standard library 1.22.10 (Linux x64) | 1 potentially applicable\n",
+            "  advisory, 1 matching file | artifact /fixture.tgz\n",
             "Use --verbose for bundled advisory evidence.\n",
         )
     );

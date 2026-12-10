@@ -238,19 +238,19 @@ impl VulnerabilityOutcome {
                 proof.push(format!("{label} unverified"));
             }
             let mut line = format!(
-                "  unrated {} {} ({platform}) - {}",
+                "  unrated {} {} ({platform}) | {count} potentially applicable {}, {members} matching {}",
                 prose(&group.component),
                 sanitize(&group.component_version),
-                sanitize(&group.artifact_path)
+                plural(count, "advisory", "advisories"),
+                plural(members, "file", "files")
             );
             if !proof.is_empty() {
-                line.push_str(" - ");
+                line.push_str(" | ");
                 line.push_str(&proof.join(", "));
             }
             lines.push(format!(
-                "{line} - {members} matching {}, {count} potentially applicable {}",
-                plural(members, "file", "files"),
-                plural(count, "advisory", "advisories")
+                "{line} | artifact {}",
+                sanitize(&group.artifact_path)
             ));
             if options.verbose {
                 for id in &group.advisory_ids {

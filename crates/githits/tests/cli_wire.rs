@@ -936,8 +936,9 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     let flat = output.split_whitespace().collect::<Vec<_>>().join(" ");
                     assert!(flat.contains("0 regular package advisories affect this version"));
                     assert!(flat.contains(&format!("{component} {component_version}")));
-                    assert!(flat.contains(&artifact));
-                    assert!(flat.contains(proof));
+                    assert!(
+                        flat.contains(&format!("1 matching file | {proof} | artifact {artifact}"))
+                    );
                 }
             }
         }

@@ -1404,6 +1404,14 @@ describe("unified findings parity and exit status", () => {
     { ...go, hasReplacement: false },
     { ...openssl, hasReplacement: false },
     { ...sqlite, hasReplacement: false },
+    {
+      ...sqlite,
+      matchBasis: "NEW_BACKEND_PROOF",
+      uncertaintyFlags: ["NEW_EVIDENCE_LIMIT"],
+      proof:
+        "new backend proof, upstream commit fedcba987654, new evidence limit unverified",
+      hasReplacement: false,
+    },
   ])(
     "shows $component bundled findings in CLI and MCP with replacement=$hasReplacement",
     async (fixture) => {
@@ -1633,10 +1641,10 @@ describe("unified findings parity and exit status", () => {
           expect(text).toContain(
             `unrated ${fixture.component} ${componentVersion}`,
           );
-          expect(text).toContain(fixture.path);
-          expect(text).toContain(fixture.proof);
+          expect(text).toContain(`artifact ${fixture.path}`);
+          expect(text).toContain(`${fixture.proof} | artifact`);
           expect(text).toContain(
-            `${members.length} matching ${members.length === 1 ? "file" : "files"}, 1 potentially applicable advisory`,
+            `1 potentially applicable advisory, ${members.length} matching ${members.length === 1 ? "file" : "files"} | ${fixture.proof}`,
           );
           expect(
             text.includes(

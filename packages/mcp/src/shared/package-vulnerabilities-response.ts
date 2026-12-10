@@ -1080,22 +1080,6 @@ export function formatPackageVulnerabilitiesTerminal(
   return `${blocks.join("\n\n")}\n`;
 }
 
-const BUNDLED_MATCH_LABELS: Record<BundledAdvisoryGroup["matchBasis"], string> =
-  {
-    LINKED_CODE: "linked code",
-    VERIFIED_NESTED_PACKAGE: "verified nested package",
-    DECLARED_SOURCE_RELEASE: "declared source release",
-    VERIFIED_NATIVE_IDENTITY: "verified native identity",
-  };
-
-const BUNDLED_UNCERTAINTY_LABELS: Record<
-  BundledAdvisoryGroup["uncertaintyFlags"][number],
-  string
-> = {
-  DOWNSTREAM_PATCH_STATE: "downstream patch state unverified",
-  OPTIONAL_FEATURE_APPLICABILITY: "optional feature applicability unverified",
-};
-
 /** Render each backend group with the evidence that supports its applicability. */
 function formatBundledGroups(
   payload: LeanVulnerabilityReport,
@@ -1106,6 +1090,8 @@ function formatBundledGroups(
 ): string | undefined {
   const groups = payload.bundledAdvisoryGroups;
   if (!groups?.length) return undefined;
+  const wording = (value: string): string =>
+    sanitizeProse(value.replaceAll("_", " ").toLowerCase());
   const lines = ["Potentially applicable advisories for bundled components"];
   for (const group of groups) {
     const platform =
@@ -1115,16 +1101,16 @@ function formatBundledGroups(
     const count = group.advisoryCount;
     const members = group.memberPaths.length;
     const proof = [
-      BUNDLED_MATCH_LABELS[group.matchBasis],
+      wording(group.matchBasis),
       ...(group.upstreamCommit
         ? [
             `upstream commit ${sanitizeIdentity(group.upstreamCommit.slice(0, 12))}`,
           ]
         : []),
-      ...group.uncertaintyFlags.map((flag) => BUNDLED_UNCERTAINTY_LABELS[flag]),
+      ...group.uncertaintyFlags.map((flag) => `${wording(flag)} unverified`),
     ];
     lines.push(
-      `  unrated  ${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platform}) - ${sanitizeIdentity(group.artifactPath)} - ${proof.join(", ")} - ${members} matching ${members === 1 ? "file" : "files"}, ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}`,
+      `  unrated  ${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platform}) | ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}, ${members} matching ${members === 1 ? "file" : "files"} | ${proof.join(", ")} | artifact ${sanitizeIdentity(group.artifactPath)}`,
     );
     if (!verbose) continue;
     for (const advisory of group.advisories ?? []) {
