@@ -154,15 +154,15 @@ CI:
 | Item | Status | Resolved by | Latest phase |
 | --- | --- | --- | --- |
 | The public API accepts personal tokens | Existing TypeScript OAuth logins work in production and development. Personal tokens remain unverified. | One authenticated public API call with a personal token | Host features |
-| Rust reads the keychain entries the TypeScript CLI wrote | macOS was verified with existing logins during the spike. The Windows chunk reader and Linux adapter are implemented. Their OS credential-store interoperability remains unverified. | Before publishing, run the release binary against TypeScript-written fixture entries in isolated Windows Credential Manager and Linux Secret Service stores. | Distribution (phase 6) |
+| Rust reads and writes the keychain entries the TypeScript CLI wrote | macOS read existing logins during the spike. A Linux ARM64 release build with the current adapter completed a private Secret Service round trip. Windows native interoperability is open. | Run the proposed release binary in isolated Windows Credential Manager and Linux Secret Service stores and verify refresh writes and logout in both. | [Linux and Windows credential interoperability](#linux-and-windows-credential-interoperability) |
 | Config field validation matches TypeScript for incorrectly typed `auth` and `auth.storage` | Decide whether to fix TypeScript accepting a non-table `auth` value, such as a TOML date, before matching its behavior. | Port config parsing and validation. | Host features (phase 5) |
 | The public API path is efficient enough for each tool | Package info and grep measured. Other tools remain unverified. | [Package-info timing](https://github.com/githits-com/githits-cli/pull/599), [batch timing](https://github.com/githits-com/githits-cli/pull/600) and the [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Measure each tool as it is ported. | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read`, `list` and `search`. Other tools remain unverified. | Field contract table per tool | Each tool port |
 | Porting rate and total effort | The spike measured the rate for package info and grep. The later tool mix still determines total effort. | [Spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116) and each tool port | Each tool port |
 | An external host can embed `githits-tools` without depending on the binary | Verified by the spike part 1 embedding test. | `crates/githits-tools/tests/embedding.rs` | Spike part 1 |
 | The pinned Rust MCP SDK can match TypeScript's oldest legacy negotiation | Verified. The supported-revisions override echoes `2024-10-07`. | [TypeScript and Rust legacy and modern wire comparison](https://github.com/githits-com/githits-cli/pull/641) | Host features (phase 5) |
-| The native binary and npm package must report one version from a single source | Version source undecided | Distribution design | Distribution (phase 6) |
-| Linux distribution without a preinstalled D-Bus library | The host development build uses the system libdbus runtime, even for help and environment-token invocations. The TypeScript binding vendors libdbus. | Choose and verify a Linux distribution approach in an image without libdbus. Review the license obligations before choosing to bundle or statically link it. | Distribution (phase 6) |
+| The native binary and npm package must report one version from a single source | Root `package.json` already owns the npm release version and generated plugin versions. The native CLI currently repeats it in `crates/githits/Cargo.toml`. | Derive the native Cargo and platform-package versions from the root version and check the packed artifact. | [Distribution](#distribution-phase-6) |
+| Linux distribution without a preinstalled D-Bus library | The current native release build requires `libdbus-1.so.3`. A Rust D-Bus proof preserved interoperability and removed the shared library dependency. Its existing keyring adapter uses the deprecated zbus 5 crate family. | Choose a maintained Rust adapter, then repeat the release keyring and no-libdbus tests without any new dependency-policy exceptions. | [Linux and Windows credential interoperability](#linux-and-windows-credential-interoperability) |
 
 ## Cross-cutting considerations
 
@@ -207,20 +207,12 @@ CI:
 | 3 | Shared tool definitions | Tool names, descriptions, input schemas, annotations, and the stable guide have one authored source. Comparison covers the descriptors and output of every ported tool. | 2 (go) |
 | 4 | Tool port | All tools ported in vertical slices, each matching TypeScript output; public API gaps closed; research progress decided | 3; public API additions |
 | 5 | Host features | Login, refresh, logout, status, settings, doctor, [npm update policy](../implementation/update-check.md#native-cli), init and setup work in Rust. Stdio matches TypeScript protocol negotiation, bundled Skills delivery, deadlines and attribution. | 3 |
-| 6 | Distribution | npm package launches per-platform native binaries (macOS, Linux, Windows); release pipeline rehearsed without publishing | 4, 5 |
+| 6 | Distribution | npm package launches per-platform native binaries (macOS, Linux, Windows); release pipeline rehearsed without publishing | Stable native auth and attribution to start. Phases 4 and 5 complete before cutover. |
 | 7 | Cutover | Short TypeScript freeze; the Rust release replaces the TypeScript CLI, expected as a major version; TypeScript CLI code removed | 6; public API generally available |
 | 8 | Library consumers | `@githits/mcp` consumers can move to the Rust libraries. The authored tool contract moves before any `@githits/mcp` deprecation. | 7 |
 
 Rust `pkg info` moves to the approved batch operation and selected evidence when
 the public API deploys them. Both are Phase 4 dependencies for closing its gaps.
-
-Phase 6 preserves parent-process session grouping across the npm launcher.
-Verify that two `githits` invocations from the same shell without explicit or
-automatic session environment markers send the same session ID. An npm wrapper
-that becomes the native child's direct parent can otherwise produce a different
-ID on each invocation. The release rehearsal also verifies that the npm and
-native versions agree, including the native API client header and the version
-used for npm deprecation lookup and update-cache selection.
 
 Cutover requires output that backs every Rust tool descriptor claim. Close the public API gaps or revise the shared descriptors before shipping.
 
@@ -514,6 +506,185 @@ cover attribution, cancellation and the delayed-body deadline.
   installed-skill upgrade assertion.
 - Run the agent eval launcher against the native binary during Distribution
   or Cutover (Phases 6 and 7). The local launcher currently starts TypeScript.
+
+## Distribution (Phase 6)
+
+Rehearse the native npm distribution while the published CLI remains TypeScript.
+The host owns storage and attribution. Release tooling owns a single release
+version, the platform matrix, the artifact manifest and packaging. The npm
+launcher resolves its installed binary and forwards the invocation. The
+credential and launcher proofs can proceed while TypeScript init changes and
+the native setup port are in flight. Cutover still requires both host and tool
+parity. The rehearsal delivers only local tarballs and Actions artifacts.
+
+### Linux and Windows credential interoperability
+
+Run the release-profile Rust CLI against credentials created by the production
+TypeScript storage adapter. `scripts/cli-smoke-auth.ts` already exercises a
+loopback OAuth stub and file storage from the CLI entry points. Reuse its
+invocation and refresh fixtures where they fit. A disposable Linux ARM64 run
+confirmed that the current release binary reads TypeScript entries, saves a
+rotation TypeScript can read, and clears both entries on logout. The same
+binary failed before `--version` in an image without `libdbus-1.so.3`. The
+next proof uses the candidate adapter and the repository's CI runners.
+
+1. Use the existing `ci / Test / windows-latest` runner as the isolation boundary
+   for Windows Credential Manager. Its disposable Windows logon profile and a
+   unique fixture namespace isolate credentials. Redirecting `HOME`,
+   `USERPROFILE` and `APPDATA` only isolates GitHits files. Install the pinned
+   Rust toolchain in that matrix leg and build `githits` in release mode. Seed a
+   short record and a record over the Windows limit using `KeychainAuthStorage`
+   and `ChunkingKeyringService`. Assert through the real keyring entry that the
+   long value uses the chunk format. Include a chunked client registration to
+   prove refresh can read both record types.
+2. Use the existing `ci / Rust` Ubuntu runner for Linux. Start a private
+   `dbus-run-session` inside fresh home and XDG directories. Start and unlock a
+   Secret Service daemon in that session using a fixture password. Assert the
+   `org.freedesktop.secrets` service is reachable. Check the fixture entries and
+   their removal by lookup in that service, independent of GitHits, so the
+   kernel keyring fallback cannot produce a pass. Missing, locked or stalled
+   stores fail the proof. Keep the fixture bounded and clean up its session and
+   daemon on either outcome. Both credential proofs fit in these existing jobs
+   with the pinned Rust toolchain, Node/Bun and standard OS packages. Expect
+   additional cold release-build time on each job. Measure the Windows cost
+   before changing caching or the job layout.
+3. Use a fresh loopback MCP URL as the storage namespace in each fixture. Read a
+   current TypeScript token with native `auth status`, then let an expired token
+   reach the loopback refresh endpoint with the TypeScript-written client and
+   refresh token. Verify that TypeScript reads the rotated fields the native
+   binary wrote. Exercise both directions across the Windows chunk threshold
+   and verify retired chunk entries are gone after replacement and logout.
+   Report equality checks and store transitions without printing record data.
+4. Keep Linux on Secret Service while removing the C D-Bus dependency.
+   A disposable release build using `zbus-secret-service-keyring-store 1.0.1`
+   repeated the TypeScript round trip. Help, version and an environment-bearer
+   loopback request ran in a clean image with no libdbus. Licence checking
+   passed, but the crate pulls in three zbus 5 packages marked unmaintained
+   after their consolidation into zbus 6. The existing maintenance-advisory
+   gate rejects that graph. [Upstream transition](https://github.com/z-galaxy/zbus/issues/2043).
+5. Prefer a small Linux adapter behind the host's existing `Keyring` trait,
+   using the maintained [Secret Service 6 client](https://docs.rs/secret-service/6.0.0/secret_service/).
+   Its resolved graph passes the existing advisory, licence, source and ban
+   checks. Use its blocking encrypted Secret Service API from the host's
+   existing blocking calls. Preserve the service and username search, default
+   collection write, existing item updates, duplicate-entry handling, and
+   fallback to Linux keyutils only when Secret Service construction fails.
+   Keep the credential record and storage layout unchanged. Prove the same
+   live round trip with this adapter and verify `readelf -d`, help, version
+   and an environment-bearer loopback request without system libdbus headers
+   or runtime. Include notices for distributed dependencies.
+
+Using the published keyring adapter after its zbus 6 migration would avoid
+maintaining a GitHits adapter. Its published release and upstream main still
+use zbus 5, with no verified release date for the switch. Accepting a temporary
+exception for its three informational maintenance advisories is a smaller
+patch but adds policy exceptions and an upgrade obligation. Prefer the Secret
+Service 6 adapter unless a compatible upstream release is available first.
+
+Keeping the current dynamically linked adapter requires users to install
+libdbus even for help. Shipping the shared library or statically linking
+vendored libdbus keeps the current adapter but distributes C D-Bus code under
+its own [dual licence](https://dbus.freedesktop.org/doc/COPYING), distinct from
+the Rust binding. Neither AFL-2.1 nor GPL-2.0-or-later appears in the workspace
+licence allowlist. The AFL route needs review of notice and attribution,
+source availability and its recipient assent clause before it can be selected.
+The GPL route requires a compatible distribution model and corresponding
+source. A C D-Bus distribution would need an approved licence decision in
+addition to the package and interoperability work.
+
+Acceptance is two successful same-head keyring round trips against the release
+binary and a Linux artifact that boots and sends a request without libdbus.
+Record the job and release binary identity, fixture assertions, dependency
+check and runtime dependency inspection on the PR. Estimate 100–250 lines of
+native implementation and 300–550 lines of fixture and CI wiring. Host auth
+continues to own the credential format and storage config.
+
+### Version and npm launcher rehearsal
+
+1. Keep root `package.json` as the authored CLI version. The current release
+   job, generated plugin manifests, root MCP registry entry and npm update
+   check already follow it. Generate the native crate version and its lockfile
+   record during release preparation. Make the rehearsal reject a mismatch
+   before building. Keep Cargo metadata and `CARGO_PKG_VERSION` aligned with
+   the executable. Verify the packed npm version, platform package version,
+   `--version`, MCP server version, API attribution, npm deprecation lookup
+   and update-cache version. Preserve the existing package-runner markers and
+   update eligibility. Cargo as the source would require changing the existing
+   npm and plugin release entry points. Reading npm metadata solely into a
+   build-time override would leave Cargo metadata with a second version.
+2. Stage a `githits` tarball with a Node `bin` launcher and exact-version
+   `optionalDependencies` on the platform tarballs. Existing `@napi-rs/keyring`
+   uses this pattern. Each package declares npm `os` and `cpu`, and `libc` if
+   Linux targets actually require separate libc packages. The launcher selects
+   the installed binary relative to itself, reports the platform and package
+   when missing or unsupported, passes arguments without shell expansion, and
+   preserves stdio and exit status. Test interrupt and stdio MCP shutdown on
+   each OS. Keep the parent package's normal metadata and npm entry names.
+   Build and pack with the existing Aigrep Rust pipeline's early version check,
+   native target build and artifact collection. [Aigrep release workflow](https://github.com/githits-com/aigrep/blob/main/.github/workflows/release.yml).
+   Rehearse normal npm install and `npx githits@latest`
+   resolution via ephemeral loopback package metadata and these exact tarballs.
+   The test fixture serves metadata and artifacts only. It needs no registry
+   deployment, publishing credentials or npm publish operation.
+3. Keep session precedence in `crates/githits/src/attribution.rs`. An explicit
+   `GITHITS_SESSION_ID` override and existing inferred environment markers
+   still win. A bare binary still uses its native parent. The launcher carries
+   only internal context for selecting the original invoking shell in the
+   parent-PID fallback. The host chooses and hashes that identity using the
+   current rules. Never expose raw IDs. An offline packed-launcher probe on
+   macOS (Node 26.15, npm 11.21) observed direct launchers parented by the shell
+   and two `npx` launches parented by separate `npm exec` processes, each one
+   hop from the same shell. Linux ARM64 (Node 22.16, npm 10.9) adds a `sh` hop
+   underneath npm. Capture the native Windows shape before choosing its
+   ancestry check. Keep traversal bounded to the launcher path seen in
+   supported npm runs. Verify direct,
+   installed and `npx` calls from one shell match on the loopback API wire;
+   different shells differ. Include a Windows native direct-binary case for
+   the existing parent-PID helper. Use a child process on the supported Node
+   range. `process.execve()` arrived in Node 22.15 and excludes Windows.
+   [Node process API](https://nodejs.org/download/release/latest-jod/docs/api/process.html#processexecvefile-args-env).
+
+The proposed rehearsal matrix builds x64 and arm64 for macOS, Linux and Windows.
+The repository already uses Linux x64, Windows x64 and macOS arm64 runners.
+The full matrix adds native Linux arm64, Windows arm64 and Intel macOS runs.
+Use standard hosted labels, pending coordinator approval of the three extra
+build and smoke jobs. A three-package rehearsal on the existing runner types
+is cheaper but leaves those architectures outside the tested cutover set.
+[GitHub runner labels](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+Prefer one static musl Linux artifact per architecture if it passes the Secret
+Service and runtime checks in glibc and musl images. The zbus 5 ARM64 probe
+produced a static ELF that ran help and version on Alpine 3.23. Repeat the
+build and runtime checks for the maintained adapter. A GNU pair plus a musl
+pair adds two outputs and requires a measured glibc floor. A GNU build on the
+newest Ubuntu runner sets no verified compatibility floor for older systems.
+Confirm the supported platforms at cutover. The current TypeScript dependency
+also carries FreeBSD and additional architectures, and the conversion plan
+does not yet state whether those are product-supported.
+
+The rehearsal runs unsigned. Before public cutover, propose signing the macOS
+executable with Developer ID, hardened runtime and timestamp, then notarizing
+the exact distributable and verifying Gatekeeper on a clean Mac. Validate a
+supported container if stapling is required for offline verification.
+[Apple's notarization procedure](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+covers the distribution conditions. Recommend timestamped Authenticode on
+Windows and test the actual download and npm install on a clean Windows host.
+Signed artifacts identify the publisher, while SmartScreen can still warn for
+a new binary with little reputation and managed policies can block execution.
+[Microsoft's SmartScreen guidance](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)
+describes the distinction. Linux uses npm integrity and the project's existing
+provenance path. The alternatives are npm-only unsigned distribution with
+different OS trust prompts, or platform signing with a certificate, signing
+operation and OS verification. Approve signing ownership and costs before
+introducing a signing service or new credentials.
+
+Acceptance is a staged install and `npx` run of the right artifact on every
+agreed target, one reported version and stable session grouping, valid CLI and
+MCP startup, and a pass in the Linux no-libdbus environment. User-facing
+documentation records tested targets and the release process. The release
+workflow continues to publish TypeScript until cutover approval. Estimate
+700–1,200 lines of implementation and workflow changes, plus fixtures. Split
+version and package generation from the launcher and ancestry proof if actual
+implementation approaches 1,500 lines.
 
 ## Phase-boundary reorientation
 
