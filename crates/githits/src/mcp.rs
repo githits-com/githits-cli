@@ -2,9 +2,10 @@ use crate::{Failure, PackageOutput, Surface, attribution, execute};
 use githits_tools::{
     CodeDiffMcpInput, CodeDiffSide, ExampleInput, Format, GrepInput, GrepSyntax, GrepTextOptions,
     ListInput, ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions,
-    ResolveTargetInput, SearchInput, SearchStatusInput, SearchTextOptions, TextOptions,
-    code_diff_retry, definitions, format_code_diff_error, format_grep_error, format_list_error,
-    mcp_session_prerequisite, mcp_skill, quick_start_guide, search_definition, tool_definition,
+    ResearchInput, ResolveTargetInput, SearchInput, SearchStatusInput, SearchTextOptions,
+    TextOptions, code_diff_retry, definitions, format_code_diff_error, format_grep_error,
+    format_list_error, mcp_session_prerequisite, mcp_skill, quick_start_guide, search_definition,
+    tool_definition,
 };
 use rmcp::model::{
     self as model, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
@@ -255,7 +256,7 @@ where
         let agent = context
             .client_info()
             .and_then(|client| attribution::agent_identity(&client.name, &client.version));
-        let run = attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request));
+        let run = attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request, &context));
         // rmcp drops the response to a cancelled request. Dropping this
         // future also releases work waiting on the upstream HTTP body.
         context
@@ -274,6 +275,7 @@ where
     async fn dispatch_tool(
         &self,
         request: CallToolRequestParams,
+        context: &RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         if request.name == "quick_start" {
             return Ok(
@@ -300,6 +302,14 @@ where
                     .await
                     .into(),
             );
+        }
+        if request.name == "research" {
+            return Ok(call_research(
+                Value::Object(request.arguments.unwrap_or_default()),
+                context,
+            )
+            .await
+            .into());
         }
         if matches!(request.name.as_ref(), "search" | "search_status") {
             return Ok(call_search(
@@ -453,6 +463,34 @@ async fn call_grep(mut arguments: Value) -> CallToolResult {
             let output = match format {
                 Format::Json => error.json(),
                 Format::Text => format_grep_error(&error, target.as_deref(), options),
+            };
+            CallToolResult::error(vec![ContentBlock::text(output)])
+        }
+    }
+}
+
+async fn call_research(
+    mut arguments: Value,
+    context: &RequestContext<RoleServer>,
+) -> CallToolResult {
+    let descriptor = tool_definition("research").expect("Research descriptor");
+    let mut issues = Vec::new();
+    schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
+    if !issues.is_empty() {
+        return invalid_tool_input("research", &issues.join(", "));
+    }
+    let input = match ResearchInput::deserialize(&arguments) {
+        Ok(input) => input,
+        Err(error) => return invalid_tool_input("research", &error.to_string()),
+    };
+    let format = input.format;
+    match crate::research::execute(input, context).await {
+        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
+        Err(mut failure) => {
+            add_access_recovery(&mut failure.error);
+            let output = match format {
+                Format::Json => failure.json(),
+                Format::Text => failure.text(failure.error.text(80, None), false),
             };
             CallToolResult::error(vec![ContentBlock::text(output)])
         }
@@ -1324,13 +1362,21 @@ mod tests {
                         upgrade,
                         resolve,
                         example,
+                        research,
                     ] = tools.as_slice()
                     else {
-                        panic!("expected fourteen registered tools");
+                        panic!("expected fifteen registered tools");
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
                     assert_eq!(grep["name"], "grep");
+                    let descriptor = tool_definition("research").unwrap();
+                    assert_eq!(research["name"], "research");
+                    assert_eq!(research["inputSchema"], descriptor.input_schema);
+                    assert_eq!(
+                        research["annotations"],
+                        json!({"readOnlyHint":false,"destructiveHint":false,"idempotentHint":false,"openWorldHint":true})
+                    );
                     let descriptor = tool_definition("get_example").unwrap();
                     assert_eq!(example["name"], "get_example");
                     assert_eq!(example["inputSchema"], descriptor.input_schema);
