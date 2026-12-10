@@ -1,8 +1,9 @@
-use super::ClientRegistration;
+use super::{ClientRegistration, timestamp};
 use crate::{Failure, configuration};
 use githits_tools::Url;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 pub(super) const OAUTH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -74,35 +75,102 @@ pub(super) struct RefreshedToken {
     pub(super) lifetime: time::Duration,
 }
 
+pub(super) struct Endpoints {
+    pub(super) authorization: Url,
+    registration: Url,
+    token: Url,
+}
+
+pub(super) fn transport() -> Result<Client, Failure> {
+    Client::builder()
+        .timeout(OAUTH_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .build()
+        .map_err(|_| configuration("Could not configure OAuth transport."))
+}
+
+pub(super) enum DiscoveryError {
+    Failed(Failure),
+    Status(StatusCode),
+    InvalidJson,
+    MissingEndpoints,
+}
+
+impl DiscoveryError {
+    pub(super) fn login_failure(self) -> Failure {
+        match self {
+            Self::Failed(error) => error,
+            Self::Status(status) => protocol_error(format!(
+                "Failed to discover OAuth endpoints: {} {}",
+                status.as_u16(),
+                status.canonical_reason().unwrap_or_default(),
+            )),
+            Self::InvalidJson => protocol_error("OAuth metadata response was not valid JSON."),
+            Self::MissingEndpoints => protocol_error("OAuth metadata missing required endpoints"),
+        }
+    }
+
+    fn refresh_failure(self) -> Failure {
+        match self {
+            Self::Failed(error) => error,
+            Self::Status(status) => http_error("Failed to discover OAuth endpoints", status),
+            Self::InvalidJson | Self::MissingEndpoints => {
+                protocol_error("OAuth metadata missing required endpoints.")
+            }
+        }
+    }
+}
+
+pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, DiscoveryError> {
+    let discovery = discovery_url(mcp_url).map_err(DiscoveryError::Failed)?;
+    let request_error = |error| DiscoveryError::Failed(network_error(error));
+    let response = http.get(discovery).send().await.map_err(request_error)?;
+    if !response.status().is_success() {
+        return Err(DiscoveryError::Status(response.status()));
+    }
+    let bytes = response.bytes().await.map_err(request_error)?;
+    let metadata: Metadata = serde_json::from_slice(&bytes).map_err(|error| {
+        if error.is_data() {
+            DiscoveryError::MissingEndpoints
+        } else {
+            DiscoveryError::InvalidJson
+        }
+    })?;
+    if [
+        &metadata.authorization_endpoint,
+        &metadata.registration_endpoint,
+        &metadata.token_endpoint,
+    ]
+    .iter()
+    .any(|endpoint| endpoint.is_empty())
+    {
+        return Err(DiscoveryError::MissingEndpoints);
+    }
+    let endpoint = |value, name| oauth_url(value, name).map_err(DiscoveryError::Failed);
+    Ok(Endpoints {
+        authorization: endpoint(
+            &metadata.authorization_endpoint,
+            "Invalid OAuth authorization endpoint",
+        )?,
+        registration: endpoint(
+            &metadata.registration_endpoint,
+            "Invalid OAuth registration endpoint",
+        )?,
+        token: endpoint(&metadata.token_endpoint, "Invalid OAuth token endpoint")?,
+    })
+}
+
 pub(super) async fn refresh(
     mcp_url: &str,
     client: &ClientRegistration,
     refresh_token: &str,
 ) -> Result<RefreshedToken, RefreshError> {
-    let discovery = discovery_url(mcp_url)?;
-    let http = Client::builder()
-        .timeout(OAUTH_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .retry(reqwest::retry::never())
-        .build()
-        .map_err(|_| configuration("Could not configure OAuth transport."))?;
-    let response = http.get(discovery).send().await.map_err(network_error)?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(http_error("Failed to discover OAuth endpoints", status).into());
-    }
-    let bytes = response.bytes().await.map_err(network_error)?;
-    let metadata: Metadata = serde_json::from_slice(&bytes)
-        .map_err(|_| protocol_error("OAuth metadata missing required endpoints."))?;
-    oauth_url(
-        &metadata.authorization_endpoint,
-        "Invalid OAuth authorization endpoint",
-    )?;
-    oauth_url(
-        &metadata.registration_endpoint,
-        "Invalid OAuth registration endpoint",
-    )?;
-    let endpoint = oauth_url(&metadata.token_endpoint, "Invalid OAuth token endpoint")?;
+    let http = transport()?;
+    let endpoint = discover(&http, mcp_url)
+        .await
+        .map_err(DiscoveryError::refresh_failure)?
+        .token;
     let response = http
         .post(endpoint)
         .form(&[
@@ -124,9 +192,144 @@ pub(super) async fn refresh(
         });
     }
     let invalid = || protocol_error("Token response missing required fields.");
-    let token: TokenResponse = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-    if token.access_token.is_empty() || token.refresh_token.as_deref() == Some("") {
-        return Err(invalid().into());
+    decode_tokens(
+        serde_json::from_slice(&bytes).map_err(|_| invalid())?,
+        false,
+        invalid,
+    )
+    .map_err(Into::into)
+}
+
+#[derive(Deserialize)]
+struct Registration {
+    client_id: String,
+    client_secret: String,
+}
+
+pub(super) struct ExchangeError {
+    pub(super) message: String,
+    pub(super) rejected_client: bool,
+}
+
+impl From<Failure> for ExchangeError {
+    fn from(error: Failure) -> Self {
+        Self {
+            message: error.message,
+            rejected_client: false,
+        }
+    }
+}
+
+impl Endpoints {
+    pub(super) async fn register(
+        &self,
+        http: &Client,
+        redirect: &str,
+        attributed: &str,
+    ) -> Result<ClientRegistration, Failure> {
+        let response = http
+            .post(self.registration.clone())
+            .json(&json!({
+                "client_name": "GitHits CLI",
+                "redirect_uris": [redirect, attributed],
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+                "token_endpoint_auth_method": "client_secret_post",
+            }))
+            .send()
+            .await
+            .map_err(network_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            let bytes = response.bytes().await.unwrap_or_default();
+            return Err(login_http_error(
+                "Client registration failed",
+                status,
+                &bytes,
+                &[],
+            ));
+        }
+        let data =
+            json_response(response, "Client registration response was not valid JSON.").await?;
+        let missing = || protocol_error("Client registration response missing required fields");
+        let registration: Registration = serde_json::from_value(data).map_err(|_| missing())?;
+        if registration.client_id.is_empty() || registration.client_secret.is_empty() {
+            return Err(missing());
+        }
+        Ok(ClientRegistration {
+            client_id: registration.client_id,
+            client_secret: registration.client_secret,
+            redirect_uri: redirect.into(),
+            registered_at: timestamp(),
+        })
+    }
+
+    pub(super) async fn exchange(
+        &self,
+        http: &Client,
+        client: &ClientRegistration,
+        redirect: &str,
+        code: &str,
+        verifier: &str,
+    ) -> Result<RefreshedToken, ExchangeError> {
+        let response = http
+            .post(self.token.clone())
+            .form(&[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client.client_id),
+                ("client_secret", &client.client_secret),
+                ("code", code),
+                ("code_verifier", verifier),
+                ("redirect_uri", redirect),
+            ])
+            .send()
+            .await
+            .map_err(network_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            let bytes = response.bytes().await.unwrap_or_default();
+            let rejected_client =
+                classify_rejection(status, &bytes) == Some(Rejection::InvalidClient);
+            let error = login_http_error(
+                "Token exchange failed",
+                status,
+                &bytes,
+                &[&client.client_secret, code, verifier],
+            );
+            return Err(ExchangeError {
+                message: error.message,
+                rejected_client,
+            });
+        }
+        let data = json_response(response, "Token exchange response was not valid JSON.").await?;
+        let missing = || protocol_error("Token response missing required fields");
+        if data.get("expires_in").is_some_and(Value::is_null) {
+            return Err(missing().into());
+        }
+        decode_tokens(
+            serde_json::from_value(data).map_err(|_| missing())?,
+            true,
+            missing,
+        )
+        .map_err(Into::into)
+    }
+}
+
+async fn json_response(response: reqwest::Response, invalid: &str) -> Result<Value, Failure> {
+    let bytes = response.bytes().await.map_err(network_error)?;
+    serde_json::from_slice(&bytes).map_err(|_| protocol_error(invalid))
+}
+
+fn decode_tokens(
+    token: TokenResponse,
+    require_refresh: bool,
+    invalid: impl Fn() -> Failure,
+) -> Result<RefreshedToken, Failure> {
+    if token.access_token.is_empty()
+        || token.refresh_token.as_deref() == Some("")
+        || (require_refresh && token.refresh_token.is_none())
+    {
+        return Err(invalid());
     }
     let lifetime = match token.expires_in {
         Some(expires_in) => expires_in.duration().ok_or_else(invalid)?,
@@ -149,6 +352,44 @@ fn discovery_url(mcp_url: &str) -> Result<Url, Failure> {
     url.set_query(None);
     url.set_fragment(None);
     Ok(url)
+}
+
+fn login_http_error(
+    message: &str,
+    status: StatusCode,
+    bytes: &[u8],
+    sensitive: &[&str],
+) -> Failure {
+    let mut error = http_error(message, status);
+    let body = serde_json::from_slice::<Value>(bytes).unwrap_or_default();
+    let detail = ["detail", "error_description", "message", "msg", "error"]
+        .into_iter()
+        .filter_map(|field| body[field].as_str())
+        .map(|value| bounded_line(&redact(value.to_owned(), sensitive)))
+        .find(|value| !value.is_empty());
+    if let Some(detail) = detail {
+        error.message.push(' ');
+        error.message.push_str(&detail);
+    }
+    error
+}
+
+pub(super) fn redact(mut message: String, sensitive: &[&str]) -> String {
+    for value in sensitive.iter().copied().filter(|value| !value.is_empty()) {
+        message = message.replace(value, "[redacted]");
+    }
+    message
+}
+
+pub(super) fn bounded_line(value: &str) -> String {
+    let line = value.replace(char::is_control, " ");
+    let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.encode_utf16().count() <= 500 {
+        return normalized;
+    }
+    let mut units = normalized.encode_utf16().take(497).collect::<Vec<_>>();
+    units.extend([46; 3]);
+    String::from_utf16_lossy(&units)
 }
 
 fn oauth_url(value: &str, message: &str) -> Result<Url, Failure> {
@@ -240,6 +481,21 @@ fn classify_rejection(status: StatusCode, bytes: &[u8]) -> Option<Rejection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oauth_error_detail_replaces_terminal_controls() {
+        let body = r#"{"detail":"One\u001bTwo\u007fThree\u0084Four\u009bFive café"}"#;
+        let error = login_http_error(
+            "OAuth request failed",
+            StatusCode::BAD_REQUEST,
+            body.as_bytes(),
+            &[],
+        );
+        assert_eq!(
+            error.message,
+            "OAuth request failed with HTTP 400. One Two Three Four Five café"
+        );
+    }
 
     #[tokio::test]
     async fn oauth_transport_timeout_remains_retryable() {

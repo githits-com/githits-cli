@@ -1,6 +1,6 @@
 use super::{ClientRegistration, StoredToken};
 use keyring_core::{Entry, Error};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const SERVICE: &str = "githits";
@@ -72,8 +72,25 @@ pub(super) fn save_tokens(
     namespace: &str,
     tokens: &StoredToken,
 ) -> keyring_core::Result<()> {
-    let account = Account::Tokens.name(namespace);
-    let value = serde_json::to_string(tokens).expect("stored token fields serialize to JSON");
+    write_record(storage, namespace, Account::Tokens, tokens)
+}
+
+pub(super) fn save_client(
+    storage: &dyn Keyring,
+    namespace: &str,
+    client: &ClientRegistration,
+) -> keyring_core::Result<()> {
+    write_record(storage, namespace, Account::Client, client)
+}
+
+fn write_record(
+    storage: &dyn Keyring,
+    namespace: &str,
+    kind: Account,
+    record: &impl Serialize,
+) -> keyring_core::Result<()> {
+    let account = kind.name(namespace);
+    let value = serde_json::to_string(record).expect("credential record serializes to JSON");
     #[cfg(windows)]
     {
         write_chunked(storage, &account, &value)
