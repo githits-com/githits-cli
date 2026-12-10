@@ -43,10 +43,11 @@ not fallback paths for compact reads or lists.
 
 Network URL validation is deferred until a network-capable path resolves or uses the endpoint. Local-only recovery paths such as help, version output, `doctor`, uninstall, auth metadata cleanup, and `logout` remain available when an endpoint override or `GITHITS_ENV` is malformed. `doctor` reports an invalid selector; auth composition rejects it before discovery, registration, exchange, or refresh requests. Storage-only local inspection and cleanup do not validate the selector or URLs. If the selector is invalid and no `GITHITS_MCP_URL` override is set, those recovery paths use the production MCP storage namespace; this fallback cannot route a network request. A bad network setting must not prevent diagnostics or credential removal.
 
-The selected MCP URL is also used as the storage key for tokens and client registrations (trailing slashes are stripped for consistent key matching). Start the CLI or local MCP process with `GITHITS_ENV=dev` to use the separate dev namespace; run `githits login` when no dev credentials exist. Returning to `prod` or leaving the selector unset finds the existing production credentials without migration. An explicit `GITHITS_MCP_URL` selects that service URL and namespace only. OAuth
-endpoint discovery appends `/.well-known/oauth-authorization-server` to the
-configured URL's path and omits its query and fragment. Credential lookup uses
-the configured namespace with the usual trailing-slash handling.
+The selected MCP URL is also used as the storage key for tokens and client registrations (trailing slashes are stripped for consistent key matching). Start the CLI or local MCP process with `GITHITS_ENV=dev` to use the separate dev namespace; run `githits login` when no dev credentials exist. Returning to `prod` or leaving the selector unset finds the existing production credentials without migration. An explicit `GITHITS_MCP_URL` selects that service URL and namespace only.
+
+OAuth endpoint discovery appends `/.well-known/oauth-authorization-server` to
+that URL's path and omits its query and fragment. Credential lookup uses the
+configured namespace with the usual trailing-slash handling.
 
 ## Environment adoption evidence
 
