@@ -48,6 +48,11 @@ impl BearerToken {
         value.set_sensitive(true);
         Ok(Self(value))
     }
+
+    /// Attaches this credential as a sensitive authorization header.
+    pub fn authorize_request(&self, request: RequestBuilder) -> RequestBuilder {
+        request.header(header::AUTHORIZATION, self.0.clone())
+    }
 }
 
 /// One completed request, including failures before an HTTP response arrives.
@@ -364,6 +369,10 @@ impl ApiClient {
         Ok(response)
     }
 
+    fn authorized_request(&self, request: RequestBuilder, token: &BearerToken) -> RequestBuilder {
+        token.authorize_request(request.headers(self.client_headers.clone()))
+    }
+
     async fn send_attempt(
         &self,
         request: RequestBuilder,
@@ -372,11 +381,7 @@ impl ApiClient {
         token: BearerToken,
     ) -> Result<ApiResponse, ApiError> {
         let start = Instant::now();
-        let response = request
-            .headers(self.client_headers.clone())
-            .header(header::AUTHORIZATION, token.0)
-            .send()
-            .await;
+        let response = self.authorized_request(request, &token).send().await;
         let mut status = None;
         let mut retry_after_seconds = None;
         let mut bytes = Vec::new();
@@ -504,6 +509,39 @@ impl PackageApi for ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_attempts_preserve_sensitive_attribution_and_bearer_headers() {
+        let url = Url::parse("https://api.example.test/").unwrap();
+        let api = ApiClient::new(
+            url.clone(),
+            || BearerToken::new("fixture-initial-bearer"),
+            |_| {},
+        )
+        .unwrap()
+        .with_attribution(ClientAttribution {
+            client_name: "githits-fixture",
+            client_version: "0.0.0",
+            session_id: "fixture-session",
+            agent: Some("fixture-agent"),
+        })
+        .unwrap();
+        let first = api.http.get(url);
+        let retry = first.try_clone().unwrap();
+        for (request, bearer) in [
+            (first, "fixture-initial-bearer"),
+            (retry, "fixture-renewed-bearer"),
+        ] {
+            let bearer = BearerToken::new(bearer).unwrap();
+            let built = api.authorized_request(request, &bearer).build().unwrap();
+            let headers = built.headers();
+            assert!(headers[header::AUTHORIZATION].is_sensitive());
+            assert!(headers["x-githits-session-id"].is_sensitive());
+            assert!(headers["x-githits-agent"].is_sensitive());
+            assert!(!headers["x-githits-client-name"].is_sensitive());
+            assert!(!headers["x-githits-client-version"].is_sensitive());
+        }
+    }
 
     #[test]
     fn only_a_public_bearer_rejection_can_trigger_refresh() {

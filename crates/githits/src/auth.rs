@@ -58,24 +58,27 @@ impl Environment {
     }
 
     pub async fn credential(&self) -> Result<Credential, Failure> {
-        if let Some(token) = env_value("GITHITS_API_TOKEN") {
-            let bearer = BearerToken::new(&token)
-                .map_err(|_| oauth_failure("The supplied authentication credential is invalid."))?;
-            return Ok(Credential {
-                bearer,
-                store: None,
-            });
-        }
-        let namespace = self.mcp_namespace.clone();
-        let store =
-            session::blocking(move || LocalAuth::configured(namespace).map(Arc::new)).await?;
-        let tokens = session::resolve(store.clone()).await?;
-        let bearer = BearerToken::new(&tokens.access_token).map_err(|_| missing_credential())?;
-        Ok(Credential {
-            bearer,
-            store: Some(store),
-        })
+        credential_for_request(&self.mcp_namespace).await
     }
+}
+
+pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Failure> {
+    if let Some(token) = env_value("GITHITS_API_TOKEN") {
+        let bearer = BearerToken::new(&token)
+            .map_err(|_| oauth_failure("The supplied authentication credential is invalid."))?;
+        return Ok(Credential {
+            bearer,
+            store: None,
+        });
+    }
+    let scope = scope.to_owned();
+    let store = session::blocking(move || LocalAuth::configured(scope).map(Arc::new)).await?;
+    let tokens = session::resolve(store.clone()).await?;
+    let bearer = BearerToken::new(&tokens.access_token).map_err(|_| missing_credential())?;
+    Ok(Credential {
+        bearer,
+        store: Some(store),
+    })
 }
 
 pub(crate) struct Credential {
@@ -84,17 +87,41 @@ pub(crate) struct Credential {
 }
 
 impl Credential {
+    pub(crate) fn bearer(&self) -> &BearerToken {
+        &self.bearer
+    }
+
+    pub(crate) fn is_environment_override(&self) -> bool {
+        self.store.is_none()
+    }
+
+    pub(crate) async fn force_refresh(&self) -> Result<Option<BearerToken>, Failure> {
+        let Some(store) = &self.store else {
+            return Ok(None);
+        };
+        let fresh = session::refresh(
+            store.clone(),
+            session::RefreshWhen::Rejected(self.bearer().clone()),
+        )
+        .await?;
+        fresh
+            .filter(|tokens| !tokens.is_expired(OffsetDateTime::now_utc()))
+            .map(|tokens| BearerToken::new(&tokens.access_token).map_err(|_| missing_credential()))
+            .transpose()
+    }
+
     pub(crate) fn provide(
         self,
         api_url: Url,
         diagnostics: impl Fn(githits_tools::RequestDiagnostics<'_>) + Send + Sync + 'static,
     ) -> Result<ApiClient, Failure> {
+        let refresh_enabled = !self.is_environment_override();
         let Self { bearer, store } = self;
         let configuration_error = |_| configuration("Invalid GITHITS_PUBLIC_API_URL.");
-        let Some(store) = store else {
+        if !refresh_enabled {
             return ApiClient::new(api_url, move || Ok(bearer.clone()), diagnostics)
                 .map_err(configuration_error);
-        };
+        }
         let bearer = Arc::new(std::sync::Mutex::new(bearer));
         let current = bearer.clone();
         let api = ApiClient::new(
@@ -109,16 +136,13 @@ impl Credential {
         )
         .map_err(configuration_error)?;
         Ok(api.with_authentication_refresh(move |rejected| {
-            let store = store.clone();
+            let credential = Credential {
+                bearer: rejected,
+                store: store.clone(),
+            };
             let bearer = bearer.clone();
             async move {
-                let fresh = session::refresh(store, session::RefreshWhen::Rejected(rejected))
-                    .await
-                    .ok()??;
-                if fresh.is_expired(OffsetDateTime::now_utc()) {
-                    return None;
-                }
-                let fresh = BearerToken::new(&fresh.access_token).ok()?;
+                let fresh = credential.force_refresh().await.ok()??;
                 *bearer
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh.clone();
@@ -128,7 +152,7 @@ impl Credential {
     }
 }
 
-fn auth_scope() -> String {
+pub(crate) fn auth_scope() -> String {
     env::var("GITHITS_MCP_URL").unwrap_or_else(|_| {
         if env::var("GITHITS_ENV").as_deref() == Ok("dev") {
             "https://mcp-dev.githits.com".into()
