@@ -16,7 +16,7 @@ const RANGE_GRAMMAR: &str = "<registry>:<name>@<current>..<target>";
 pub(crate) struct UpgradeReviewArgs {
     /// Package spec with a current version and an inline range or --to.
     spec: Option<String>,
-    /// Target version for single-package mode.
+    /// Target version or matching package spec for single-package mode.
     #[arg(long)]
     to: Option<String>,
     /// Repeat a package upgrade range for a batch of up to 30.
@@ -105,6 +105,10 @@ impl UpgradeReviewArgs {
             input.package_name = Some(pair.package_name);
             input.current_version = Some(pair.current_version);
             input.target_version = Some(pair.target_version);
+        } else if self.to.is_some() {
+            return Err(configuration(
+                "--to requires a positional <registry>:<name>@<current>.",
+            ));
         } else if !self.packages.is_empty() {
             input.packages = Some(
                 self.packages
@@ -132,12 +136,27 @@ fn parse_positional(spec: &str, to: Option<&str>) -> Result<UpgradePairInput, Fa
             "Single-package upgrade review requires <spec>@<current> and --to <target>.",
         ));
     };
-    let Some(to) = to.filter(|to| !to.is_empty()) else {
+    let Some(to) = to.map(str::trim).filter(|to| !to.is_empty()) else {
         return Err(configuration(
             "Single-package upgrade review requires --to <target>.",
         ));
     };
-    Ok(make_pair(&package, current, to))
+    let target = if to.contains(':') {
+        let invalid_target = || {
+            configuration(&format!(
+                "Invalid --to target. Pass a bare version or '{}:{}@<version>'.",
+                package.registry, package.name
+            ))
+        };
+        let target = Target::parse(to).map_err(|_| invalid_target())?;
+        if target.registry != package.registry || target.name != package.name {
+            return Err(invalid_target());
+        }
+        target.version.ok_or_else(invalid_target)?
+    } else {
+        to.into()
+    };
+    Ok(make_pair(&package, current, &target))
 }
 
 #[derive(Clone, Copy)]
@@ -256,6 +275,84 @@ mod tests {
         assert_eq!(pairs[0].package_name, "@fixture/a");
         assert_eq!(pairs[0].target_version, "2.0.0");
         assert_eq!(pairs[1].current_version, "1.0.0");
+    }
+
+    #[test]
+    fn cli_qualified_targets_keep_the_source_identity_and_bare_version() {
+        for (spec, to, registry, name, version) in [
+            (
+                "pypi:httpx@0.27.2",
+                "pypi:httpx@0.28.1",
+                "pypi",
+                "httpx",
+                "0.28.1",
+            ),
+            ("cargo:sample@1", "crates:sample@2", "crates", "sample", "2"),
+            (
+                "npm:@fixture/a@1",
+                "npm:@fixture/a@2",
+                "npm",
+                "@fixture/a",
+                "2",
+            ),
+            (
+                "maven:fixture:lib@1",
+                "maven:fixture:lib@2",
+                "maven",
+                "fixture:lib",
+                "2",
+            ),
+            (
+                "go:example.org/lib@1.0.0",
+                "go:example.org/lib@2.0.0",
+                "go",
+                "example.org/lib",
+                "2.0.0",
+            ),
+        ] {
+            let args = Parsed::try_parse_from(["fixture", spec, "--to", to])
+                .unwrap()
+                .args;
+            let input = args.input(Format::Json).unwrap();
+            assert_eq!(input.registry.as_deref(), Some(registry));
+            assert_eq!(input.package_name.as_deref(), Some(name));
+            assert_eq!(input.target_version.as_deref(), Some(version));
+            assert!(args.prepare(Format::Json).is_ok());
+        }
+    }
+
+    #[test]
+    fn cli_rejects_mismatched_and_malformed_targets() {
+        for to in [
+            "pypi:starlette@0.28.1",
+            "npm:httpx@0.28.1",
+            "pypi:httpx",
+            "pypi:httpx@",
+            "httpx@0.28.1",
+            "pypi:httpx@0.28.1..0.29.0",
+            "0.28.1..0.29.0",
+        ] {
+            let args = Parsed::try_parse_from(["fixture", "pypi:httpx@0.27.2", "--to", to])
+                .unwrap()
+                .args;
+            let error = args.prepare(Format::Json).err().unwrap();
+            assert!(
+                error.message.starts_with("Invalid --to"),
+                "{}",
+                error.message
+            );
+        }
+        let args = Parsed::try_parse_from([
+            "fixture",
+            "--package",
+            "pypi:httpx@0.27.2..0.28.1",
+            "--to",
+            "0.28.1",
+        ])
+        .unwrap()
+        .args;
+        let error = args.prepare(Format::Json).err().unwrap();
+        assert!(error.message.starts_with("--to requires a positional"));
     }
 
     #[test]

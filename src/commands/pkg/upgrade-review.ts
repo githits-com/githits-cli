@@ -118,7 +118,16 @@ function parseSingleSpec(
   currentVersion?: string;
   targetVersion?: string;
 } {
-  if (spec === undefined) return {};
+  if (spec === undefined) {
+    if (options.to !== undefined) {
+      throw new InvalidPackageSpecError(
+        options.package?.length
+          ? "--to requires a positional package spec and cannot be combined with --package entries."
+          : "--to requires a positional package spec, for example pypi:httpx@0.27.2 --to 0.28.1.",
+      );
+    }
+    return {};
+  }
   if (options.package && options.package.length > 0) {
     throw new InvalidPackageSpecError(
       "Pass one of these forms: positional <spec>@<current> --to <target>; positional <spec>@<current>..<target> range; or repeatable --package entries. Choose one form.",
@@ -156,12 +165,41 @@ function parseSingleSpec(
       "Single-package upgrade review requires --to <target>.",
     );
   }
+  const target = options.to.trim();
+  let targetVersion = options.to;
+  if (target.includes(":")) {
+    let qualifiedTarget: ReturnType<typeof parsePackageSpec>;
+    try {
+      qualifiedTarget = parsePackageSpec(target);
+    } catch {
+      throw qualifiedTargetError(options.to, parsed.registry, parsed.name);
+    }
+    if (
+      !qualifiedTarget.version ||
+      qualifiedTarget.registry !== parsed.registry ||
+      qualifiedTarget.name.trim() !== parsed.name.trim()
+    ) {
+      throw qualifiedTargetError(options.to, parsed.registry, parsed.name);
+    }
+    targetVersion = qualifiedTarget.version;
+  }
   return {
     registry: parsed.registry,
     packageName: parsed.name,
     currentVersion: parsed.version,
-    targetVersion: options.to,
+    targetVersion,
   };
+}
+
+function qualifiedTargetError(
+  target: string,
+  registry: string,
+  packageName: string,
+): InvalidPackageSpecError {
+  const packageSpec = `${registry}:${packageName}`;
+  return new InvalidPackageSpecError(
+    `Invalid --to '${target}'. Expected a bare version or a matching package spec such as '${packageSpec}@<target>'.`,
+  );
 }
 
 function hasPackageRangeIntent(value: string): boolean {
@@ -281,7 +319,10 @@ export function registerPkgUpgradeReviewCommand(pkgCommand: Command): Command {
       "[spec]",
       "Package spec with current version; use a .. range for an inline target or --to for a separate target, e.g. npm:zod@4.3.6..4.4.3",
     )
-    .option("--to <version>", "Target version for single-package mode")
+    .option(
+      "--to <version>",
+      "Target version or matching package spec for positional single-package mode",
+    )
     .option(
       "--package <spec>",
       `Repeatable batch entry (maximum ${PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES}): <registry>:<name>@<current>..<target>`,

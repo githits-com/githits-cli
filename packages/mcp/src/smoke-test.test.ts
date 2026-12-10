@@ -1770,7 +1770,7 @@ function smokeResponse(
         "Upgrade review - 1 package\n\n" +
           "npm:express 5.0.0 -> 5.2.1 (patch)\n\n" +
           "Security\n" +
-          "  Direct: 0 affected -> 0 affected | 0 fixed | 0 added | 0 still present\n" +
+          "  Direct: 0 affected -> 0 affected | 0 fixed | 0 added | 0 without a verified fix\n" +
           "  Transitive: not checked\n\n" +
           "Changelog statements\n" +
           "  Repository releases | 1 entry | 1 with release notes\n" +

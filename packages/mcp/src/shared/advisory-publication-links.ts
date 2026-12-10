@@ -11,9 +11,11 @@ export class AdvisoryPublicationLinks {
   references(
     advisoryId: string | undefined,
     publications: readonly AdvisoryPublication[] | undefined,
+    limit: number = Number.POSITIVE_INFINITY,
   ): string {
     const numbers = new Set<number>();
     for (const publication of publications ?? []) {
+      if (numbers.size >= limit) break;
       if (
         publication.advisoryId !== advisoryId ||
         !isPublicationUrl(publication.url)

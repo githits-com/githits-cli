@@ -277,6 +277,127 @@ describe("pkgUpgradeReviewAction", () => {
     );
   });
 
+  it.each([
+    [
+      "matching HTTPX coordinate",
+      "pypi:httpx@0.27.2",
+      "pypi:httpx@0.28.1",
+      {
+        registry: "PYPI",
+        name: "httpx",
+        currentVersion: "0.27.2",
+        targetVersion: "0.28.1",
+      },
+    ],
+    [
+      "Cargo registry alias",
+      "cargo:serde@1.0.0",
+      "crates:serde@1.1.0",
+      {
+        registry: "CRATES",
+        name: "serde",
+        currentVersion: "1.0.0",
+        targetVersion: "1.1.0",
+      },
+    ],
+    [
+      "scoped npm package",
+      "npm:@scope/pkg@1.0.0",
+      "npm:@scope/pkg@2.0.0",
+      {
+        registry: "NPM",
+        name: "@scope/pkg",
+        currentVersion: "1.0.0",
+        targetVersion: "2.0.0",
+      },
+    ],
+    [
+      "Maven group and artifact",
+      "maven:org.example:artifact@1.0.0",
+      "maven:org.example:artifact@1.1.0",
+      {
+        registry: "MAVEN",
+        name: "org.example:artifact",
+        currentVersion: "1.0.0",
+        targetVersion: "1.1.0",
+      },
+    ],
+    [
+      "Go module versions",
+      "go:example.com/mod@1.0.0",
+      "go:example.com/mod@1.1.0",
+      {
+        registry: "GO",
+        name: "example.com/mod",
+        currentVersion: "v1.0.0",
+        targetVersion: "v1.1.0",
+      },
+    ],
+  ] as const)(
+    "normalizes a matching qualified --to for %s",
+    async (_case, spec, to, expectedPackage) => {
+      process.stdout.write = (() => true) as typeof process.stdout.write;
+      const service = createMockPackageIntelligenceService();
+
+      await pkgUpgradeReviewAction(
+        spec,
+        { to, json: true },
+        {
+          packageIntelligenceService: service,
+          codeNavigationUrl: "https://pkgseer.dev",
+          hasValidToken: true,
+          mcpUrl: "https://mcp.githits.com",
+        },
+      );
+
+      expect(service.packageUpgradeReview).toHaveBeenCalledWith(
+        expect.objectContaining({ packages: [expectedPackage] }),
+      );
+    },
+  );
+
+  it.each([
+    ["different package", "pypi:starlette@0.28.1", "pypi:httpx"],
+    ["different registry", "npm:httpx@0.28.1", "pypi:httpx"],
+    ["unknown registry", "unknown:httpx@0.28.1", "pypi:httpx"],
+    ["missing target version", "pypi:httpx", "pypi:httpx"],
+  ])("rejects a qualified --to with %s", async (_case, to, expected) => {
+    const service = createMockPackageIntelligenceService();
+    const output = await expectActionError(
+      "pypi:httpx@0.27.2",
+      { to, json: true },
+      service,
+    );
+
+    expect(service.packageUpgradeReview).not.toHaveBeenCalled();
+    expect(output.code).toBe("INVALID_ARGUMENT");
+    expect(output.error).toContain("Invalid --to");
+    expect(output.error).toContain(`${expected}@<target>`);
+    expect(output.error).toContain("bare version");
+  });
+
+  it.each([
+    ["without a positional package", undefined, {}],
+    [
+      "with a package batch",
+      undefined,
+      { package: ["pypi:httpx@0.27.2..0.28.1"] },
+    ],
+  ] as const)("rejects --to %s", async (_case, spec, options) => {
+    const service = createMockPackageIntelligenceService();
+    const actionOptions: Parameters<typeof pkgUpgradeReviewAction>[1] = {
+      ...options,
+      package: "package" in options ? [...options.package] : undefined,
+      to: "0.28.1",
+      json: true,
+    };
+    const output = await expectActionError(spec, actionOptions, service);
+
+    expect(service.packageUpgradeReview).not.toHaveBeenCalled();
+    expect(output.code).toBe("INVALID_ARGUMENT");
+    expect(output.error).toContain("--to requires a positional package spec");
+  });
+
   it("rejects a positional range combined with --to", async () => {
     const service = createMockPackageIntelligenceService();
     const output = await expectActionError(

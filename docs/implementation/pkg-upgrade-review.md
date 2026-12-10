@@ -33,6 +33,7 @@ Single-package CLI forms:
 ```bash
 githits pkg upgrade-review npm:express@5.0.0..5.2.1
 githits pkg upgrade-review npm:express@5.0.0 --to 5.2.1
+githits pkg upgrade-review npm:express@5.0.0 --to npm:express@5.2.1
 githits pkg upgrade-review npm:express@5.0.0..5.2.1 --changes actionable
 githits pkg upgrade-review npm:express@5.0.0..5.2.1 --changes all --json
 ```
@@ -44,6 +45,11 @@ exclusive. The shared builder removes blank batch rows and rejects more than
 30 upgrades before any service call. Go versions accept either spelling and
 normalize to canonical lowercase `v`; other registries reject tag-style `v`
 except Swift.
+
+A qualified `--to` uses the same registry (including its aliases) and package
+name spelling as the source. The CLI passes the extracted version to the
+review request. Input that names another package fails before the review call.
+MCP version fields and the endpoints within CLI ranges take bare versions.
 
 Ranges exclude the current version and include the target. A positional range
 already supplies its target, so `--to` with that form is invalid. `->`, empty
@@ -294,21 +300,30 @@ on 2026-10-27 (PR #519). Release verification on 2026-10-29 also passed against
 production: a 30-entry Express 4.18.2-to-5.1.0 JSON batch with transitive security
 and dependency-issue evidence returned all 30 reviews with guide metadata.
 
-Direct advisory deltas are backend-provided over logical advisory identity
-(`id` and aliases); introduced/fixed/unchanged aliases remain in JSON while text
-uses added/fixed/still-present wording. Transitive diffs are package/advisory-aware:
-a changed dependency version with the same affected advisory remains still
-present. A package can have both introduced and retained advisories. Security
-pages retain totalCount/truncated metadata; complete changelog pagination does not
-make those bounded security details complete.
+Direct advisory deltas use backend logical advisory identities (`id` and
+aliases). JSON retains the `introduced`, `fixed`, and `unchanged` aliases.
+Text counts retained current advisories as findings without a verified
+fix. Use the confirmed target list for affectedness. Transitive diffs are
+package/advisory-aware. A changed dependency version with the same affected
+advisory remains still present. A package can have both introduced and retained
+advisories. Security pages retain `totalCount` and `truncated` metadata.
+Changelog pagination leaves the security page bounds in place.
 
 Detailed review text and JSON select PkgSeer's `advisoryPublications` on
 findings they expose. Direct pointers belong to the comparison-side advisory
 row. Transitive pointers are associated with the IDs in the package row's
 `advisoryIds`. Text gives each visible finding a reference to its original
-publication and prints each URL once across the review. The counts-only batch
-view omits the publication projection. Backend schema delivery precedes client
-delivery because GraphQL validates the projection against the server schema.
+publication and prints each URL once across the review.
+
+Compact text shows up to two confirmed open direct advisories per target.
+Malicious-package advisories come first, followed by descending severity.
+Severity labels supply the lower threshold when no numeric score is available,
+and producer order breaks ties. The omitted count covers additional confirmed
+target findings. Assessment status and unknown advisory counts describe
+incomplete coverage separately. The compact GraphQL request selects publications
+only on target advisories. Compact TypeScript CLI and MCP text reference one
+original URL per displayed finding when available, with shared URLs printed
+once across the batch.
 
 Undefined target deprecation means unknown, not false. Direct dependency set or
 constraint changes remain install facts. Transitive graph changes provide context;

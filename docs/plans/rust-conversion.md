@@ -347,6 +347,11 @@ and [native hosts and comparisons](https://github.com/githits-com/githits-cli/pu
 Latest version, per-advisory publications and assessment, statement evidence,
 ranking, migration guides and Pub admission remain public API gaps. Standalone
 changelog statements differ from upgrade review's range analysis.
+Compact upgrade reviews already show the two highest-priority confirmed target
+advisories and their severity. When REST carries original publications, add the
+attributed URL references to native compact text and verify the Rack 3.1.23
+finding links to its original publication. Keep the report bounded to the
+displayed findings and preserve the current assessment caveats.
 
 Rust `resolve` and `resolve_target` rank packages, repositories and documentation
 sites through the public target resolution route. Both hosts keep rank and
