@@ -24,6 +24,27 @@ export interface RootCliPreActionDependencies {
   exit?: (code: number) => void;
 }
 
+export function registerRootCliPreAction(
+  program: Command,
+  deps: RootCliPreActionDependencies,
+  registerDeferredCommands: (
+    autoLogin: (command: Command) => Promise<void>,
+  ) => readonly Command[],
+  beforeAction?: (command: Command) => void,
+): void {
+  const preAction = createRootCliPreAction(deps);
+  const deferred = registerDeferredCommands((command) =>
+    preAction(program, command),
+  );
+  program.hook("preAction", async (root, actionCommand) => {
+    const command = actionCommand ?? root;
+    beforeAction?.(command);
+    await preAction(root, command, {
+      deferAutoLogin: deferred.includes(command),
+    });
+  });
+}
+
 export function createRootCliPreAction(
   deps: RootCliPreActionDependencies,
 ): (

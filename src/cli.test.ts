@@ -17,7 +17,10 @@ import {
   createMockBrowserService,
   createMockPromptService,
 } from "./services/test-helpers.js";
-import { createRootCliPreAction } from "./shared/root-cli-pre-action.js";
+import {
+  createRootCliPreAction,
+  registerRootCliPreAction,
+} from "./shared/root-cli-pre-action.js";
 
 describe("--no-color flag", () => {
   const origNoColor = process.env.NO_COLOR;
@@ -148,42 +151,41 @@ describe("root CLI preAction", () => {
     async ({ args, confirmed, error, expectedOrder }) => {
       const calls: string[] = [];
       const program = new Command().name("githits");
-      const rootPreAction = createRootCliPreAction({
-        stdinIsTTY: true,
-        stdoutIsTTY: true,
-        createContainer: async () => {
-          calls.push("auth");
-          return createLoginDeps();
-        },
-        loginFlow: async () => {
-          calls.push("login");
-          return { status: "success", message: "Logged in successfully." };
-        },
-      });
-      const deferred = registerSettingsCommand(
+      registerRootCliPreAction(
         program,
-        async () => {
-          calls.push("account");
-          throw new Error("Account action reached");
-        },
         {
-          autoLogin: (command) => rootPreAction(program, command),
-          termsConfirmation: {
-            stdinIsTTY: true,
-            stdoutIsTTY: true,
-            promptService: createMockPromptService({
-              confirm: async () => {
-                calls.push("confirm");
-                return confirmed;
-              },
-            }),
+          stdinIsTTY: true,
+          stdoutIsTTY: true,
+          createContainer: async () => {
+            calls.push("auth");
+            return createLoginDeps();
+          },
+          loginFlow: async () => {
+            calls.push("login");
+            return { status: "success", message: "Logged in successfully." };
           },
         },
-      );
-      program.hook("preAction", (root, command) =>
-        rootPreAction(root, command, {
-          deferAutoLogin: deferred.includes(command),
-        }),
+        (autoLogin) =>
+          registerSettingsCommand(
+            program,
+            async () => {
+              calls.push("account");
+              throw new Error("Account action reached");
+            },
+            {
+              autoLogin,
+              termsConfirmation: {
+                stdinIsTTY: true,
+                stdoutIsTTY: true,
+                promptService: createMockPromptService({
+                  confirm: async () => {
+                    calls.push("confirm");
+                    return confirmed;
+                  },
+                }),
+              },
+            },
+          ),
       );
       const stdout = spyOn(console, "log").mockImplementation(() => {});
       const stderr = spyOn(console, "error").mockImplementation(() => {});
