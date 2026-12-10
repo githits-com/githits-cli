@@ -24,6 +24,14 @@ pub(super) struct LocalAuth {
     keyring: Box<dyn Keyring>,
 }
 
+fn canonical_auth_dir() -> Option<PathBuf> {
+    crate::app_config::config_dir().map(|dir| dir.join("auth"))
+}
+
+fn session_namespace(scope: &str) -> &str {
+    scope.trim_end_matches('/')
+}
+
 impl LocalAuth {
     pub(super) fn configured(scope: String) -> Result<Self, Failure> {
         let (mode, config_path) = super::storage_mode()?;
@@ -35,15 +43,14 @@ impl LocalAuth {
     pub(super) fn open(scope: String, mode: StorageMode) -> Result<Self, Failure> {
         let home = env::home_dir()
             .ok_or_else(|| configuration("Could not locate the GitHits auth directory."))?;
-        let canonical = crate::app_config::config_dir()
-            .ok_or_else(|| configuration("Could not locate the GitHits config directory."))?
-            .join("auth");
+        let canonical = canonical_auth_dir()
+            .ok_or_else(|| configuration("Could not locate the GitHits config directory."))?;
         let state_dir = home.join(".githits");
         let legacy = std::iter::once(state_dir.clone())
             .chain(crate::app_config::mac_legacy_config_dir().map(|dir| dir.join("auth")))
             .collect();
         Ok(Self {
-            namespace: scope.trim_end_matches('/').to_owned(),
+            namespace: session_namespace(&scope).to_owned(),
             scope,
             mode,
             config_path: canonical.with_file_name("config.toml"),
@@ -55,12 +62,8 @@ impl LocalAuth {
     }
 
     pub(super) fn has_recent_session(scope: &str) -> bool {
-        super::config_dir().is_some_and(|dir| {
-            files::has_recent_session(
-                &dir.join("auth"),
-                scope.trim_end_matches('/'),
-                OffsetDateTime::now_utc(),
-            )
+        canonical_auth_dir().is_some_and(|dir| {
+            files::has_recent_session(&dir, session_namespace(scope), OffsetDateTime::now_utc())
         })
     }
 

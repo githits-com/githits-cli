@@ -297,7 +297,8 @@ browser flow. Errors resolving the existing session surface before sign-in.
 The CLI writes browser progress and its continuation message to stderr,
 then runs the original command with the saved session. A failed sign-in
 exits without running the command. With `--json`, stderr ends with a
-non-retryable `AUTH_REQUIRED` object and stdout stays empty. Terms errors
+non-retryable `AUTH_REQUIRED` object. An interactive terms confirmation can
+print its prompt to stdout before sign-in. Terms errors
 returned by the original command keep that command's normal error contract.
 
 ## Key Reference Files

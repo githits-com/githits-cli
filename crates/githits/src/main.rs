@@ -672,3 +672,62 @@ fn error_text(error: &Failure, width: usize) -> String {
     );
     error.text(width, Some(&recovery))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_login_uses_the_cli_command_and_its_json_flag() {
+        let generic = "Authentication complete. Running command...";
+        for (command, continuation) in [
+            (
+                "example query",
+                "Authentication complete. Running example search...",
+            ),
+            (
+                "list npm:express",
+                "Authentication complete. Listing target inventory...",
+            ),
+            (
+                "resolve express",
+                "Authentication complete. Resolving target...",
+            ),
+            ("read npm:express README.md", generic),
+            ("search query --in npm:express", generic),
+            ("search-status fixture-ref", generic),
+            ("pkg info npm:express", generic),
+            ("pkg deps npm:express", generic),
+            ("pkg vulns npm:express", generic),
+            ("pkg changelog npm:express", generic),
+            ("pkg upgrade-review npm:express --to 5.0.0", generic),
+        ] {
+            for json in [false, true] {
+                let argv = ["githits"]
+                    .into_iter()
+                    .chain(command.split_whitespace())
+                    .chain(json.then_some("--json"));
+                let matches = Cli::command().try_get_matches_from(argv).unwrap();
+                let auto_login = cli_auto_login(&matches).expect(command);
+                assert_eq!(auto_login.continuation, continuation, "{command}");
+                assert_eq!(auto_login.json, json, "{command}");
+            }
+        }
+
+        for command in [
+            "grep router npm:express --json",
+            "code diff npm:express 4.18.1..4.18.2 --json",
+            "example query --explain --json",
+            "settings terms accept --json",
+            "auth status",
+            "login",
+            "logout",
+            "doctor --json",
+            "mcp start",
+        ] {
+            let argv = ["githits"].into_iter().chain(command.split_whitespace());
+            let matches = Cli::command().try_get_matches_from(argv).unwrap();
+            assert!(cli_auto_login(&matches).is_none(), "{command}");
+        }
+    }
+}

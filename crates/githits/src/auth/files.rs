@@ -222,6 +222,8 @@ fn write_json(path: &Path, dir: &Path, value: &Value) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn auto_login_trusts_only_recent_metadata_with_a_valid_expiry_shape() {
         let now = OffsetDateTime::parse("2026-01-02T03:04:05.001Z", &Rfc3339).unwrap();
@@ -243,8 +245,6 @@ mod tests {
         let missing_expiry = json!({"createdAt":recent,"updatedAt":recent});
         assert!(!trust_session(&missing_expiry, now));
     }
-
-    use super::*;
 
     const NAMESPACE: &str = "https://mcp.example.test";
     const OTHER_NAMESPACE: &str = "https://other.example.test";
