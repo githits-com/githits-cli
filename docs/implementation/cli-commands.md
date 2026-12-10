@@ -375,6 +375,11 @@ githits doctor --json
 
 Prints redacted diagnostics for comparing GitHits behavior across terminals or agents. The report includes CLI/runtime identity, selected environment variables, service URL sources, config file status, active and legacy auth storage locations, token/client/metadata presence and timestamps, and recommendations. Secret-bearing values such as tokens, client secrets, API tokens, and proxy credentials are never printed; presence is reported as `set` / `present` only. JSON output uses `schemaVersion: 1` for support tooling.
 
+Doctor removes userinfo, query strings, and fragments from displayed service
+URL overrides. Malformed file diagnostics identify the file and error type
+without quoting its content. Auth record output contains only the known event
+reason and validated timestamp fields.
+
 ### `githits resolve`
 
 ```text

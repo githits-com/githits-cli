@@ -225,6 +225,119 @@ describe("doctor", () => {
     expect(report.services.apiUrl).toEqual({ source: "env", value: "   " });
   });
 
+  it("redacts credentials and opaque parameters from service URL overrides", async () => {
+    const deps = createDeps({
+      env: {
+        GITHITS_MCP_URL:
+          "https://fixture-user:fixture-password@mcp.example.test/mcp?token=fixture-query#fixture-fragment",
+        GITHITS_API_URL: "invalid-fixture-url",
+      },
+    });
+    const report = await buildDoctorReport(deps);
+    expect(report.services.mcpUrl).toEqual({
+      source: "env",
+      value: "https://mcp.example.test/mcp",
+    });
+    expect(report.services.apiUrl).toMatchObject({ source: "env", error: {} });
+    for (const secret of [
+      "fixture-user",
+      "fixture-password",
+      "fixture-query",
+      "fixture-fragment",
+      "invalid-fixture-url",
+    ]) {
+      expect(JSON.stringify(report)).not.toContain(secret);
+    }
+  });
+
+  it("does not quote malformed auth JSON in diagnostics", async () => {
+    const fs = createMockFileSystemService({
+      exists: async (path) => path.endsWith("auth.json"),
+      readFile: async () => '{"token":p4SS}',
+    });
+    const report = await buildDoctorReport(createDeps({ fs }));
+    expect(report.auth.files[0]?.authFile).toMatchObject({
+      status: "invalid",
+      error: { message: "Invalid JSON" },
+    });
+    expect(report.auth.files[0]?.token.status).toBe("skipped");
+    expect(JSON.stringify(report)).not.toContain("p4SS");
+  });
+
+  it("projects only the documented session timestamps into diagnostics", async () => {
+    const metadata = {
+      createdAt: "2026-05-27T10:00:00.000Z",
+      expiresAt: null,
+      updatedAt: "2026-05-27T10:05:00.000Z",
+    };
+    const fs = createMockFileSystemService({
+      exists: async (path) => path.endsWith("metadata.json"),
+      readFile: async () =>
+        JSON.stringify({
+          version: 1,
+          sessions: {
+            "https://mcp.githits.com": {
+              ...metadata,
+              clientSecret: "fixture-metadata-secret",
+            },
+          },
+        }),
+    });
+    const report = await buildDoctorReport(createDeps({ fs }));
+    expect(report.auth.files[0]?.metadata.value).toEqual(metadata);
+    expect(JSON.stringify(report)).not.toContain("fixture-metadata-secret");
+  });
+
+  it.each([false, true])(
+    "keeps secrets out of rendered Doctor output (JSON=%j)",
+    async (json) => {
+      const files: Record<string, string> = {
+        "auth.json": '{"token":p4SS}',
+        "client.json": JSON.stringify({
+          version: 1,
+          clients: {
+            "https://mcp.githits.com": { registeredAt: "fixture-in-timestamp" },
+          },
+        }),
+        "metadata.json": JSON.stringify({
+          version: 1,
+          sessions: {
+            "https://mcp.githits.com": {
+              createdAt: "2026-05-27T10:00:00.000Z",
+              expiresAt: null,
+              updatedAt: "2026-05-27T10:05:00.000Z",
+              clientSecret: "fixture-in-metadata",
+            },
+          },
+        }),
+      };
+      const getFile = (path: string) => files[path.split("/").at(-1) ?? ""];
+      const deps = createDeps({
+        env: {
+          GITHITS_API_URL: "https://user:fixture-in-url@api.example.test",
+          GITHITS_AUTH_STORAGE: "fixture-in-storage-mode",
+        },
+        fs: createMockFileSystemService({
+          exists: async (path) => getFile(path) !== undefined,
+          readFile: async (path) => getFile(path) ?? "",
+        }),
+      });
+      const output = spyOn(console, "log").mockImplementation(() => {});
+      try {
+        await doctorAction({ json }, deps);
+        const report = String(output.mock.calls[0]?.[0]);
+        expect(report).toContain("https://api.example.test/");
+        expect(report).toContain("Invalid JSON");
+        expect(report).toContain("Unexpected timestamp data");
+        expect(report).toContain("2026-05-27T10:05:00.000Z");
+        expect(report).not.toContain("fixture-in-");
+        expect(report).not.toContain("p4SS");
+      } finally {
+        output.mockRestore();
+      }
+    },
+  );
+
   it("uses the provided XDG_CONFIG_HOME for diagnostic paths", async () => {
     const report = await buildDoctorReport(
       createDeps({
