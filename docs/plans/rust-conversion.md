@@ -469,23 +469,25 @@ PowerShell argument encoded for the launcher. On macOS and Linux use the
 platform opener. Exercise the launch behind a fake browser and verify the
 manual follow-up when it fails. No live login is required.
 
-The proposed split is an output-neutral callback asset extraction
-(650–850 changed implementation lines), followed by the complete native
-command (1,150–1,480). Hold implementation for the split decision. Recheck
-with the coordinator before coding any slice estimated above about 1,500
-changed implementation lines, excluding tests and docs, or requiring
+Deliver the callback assets first (650–850 changed implementation lines)
+and the complete native command second (1,150–1,480). The extraction
+preserves the published TypeScript build's behavior and needs user merge.
+Recheck with the coordinator before coding a slice estimated above about
+1,500 changed implementation lines, excluding tests and docs, or requiring
 new infrastructure.
 
 A TypeScript fixture pauses an older sign-in at exchange, completes a newer
 login in the same locked file store, and then fails the older exchange. The
 cleanup deletes the newer client registration while leaving its tokens. A
 second fixture reproduces the same client loss on a transient forced-login
-failure with one existing session and no concurrent writer. Cover startup,
-callback and exchange cleanup in a separate paired correction. Compare the
-token and client records under the existing lock before clearing a stale
-registration. A failed attempt preserves a reusable client and tokens. Verify
-the active backend scope, valid terminal client rejection, and both observed
-failure cases in each host. The coordinator decides its delivery order.
+failure with one existing session and no concurrent writer. Fix TypeScript
+in a separate patch before native login. It can land independently of
+the callback asset extraction. Ignore stale registrations when starting a
+fresh login, and compare the token and client records under the existing lock
+before clearing a rejected client. Preserve a reusable client and tokens
+after transient or callback failures. Native login starts with the corrected
+behavior. Its paired fixtures cover both reproduced cases and conditional
+client rejection in the active backend.
 
 ### Interactive automatic sign-in
 
