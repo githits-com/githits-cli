@@ -74,7 +74,9 @@ bundle. `SSL_CERT_DIR` is a colon-separated list of directories containing
 PEM CA files. The directories are read without recursion. With either
 location configured, GitHits loads the specified locations in place of
 automatic system CA discovery. When both are configured, it loads the file
-and the directories. Include every root your GitHits requests need.
+and the directories. Include every root your GitHits requests need. An empty
+`SSL_CERT_FILE` still replaces system discovery. `SSL_CERT_DIR` ignores empty
+directory entries.
 
 Set the variables in the environment that starts the native CLI or stdio MCP
 server. Native macOS and Windows builds use their OS stores and ignore these
