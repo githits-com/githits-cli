@@ -1,9 +1,6 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
-import {
-  ApiRateLimitError,
-  AuthenticationError,
-  FetchTimeoutError,
-} from "@githits/core-internal";
+import { ApiRateLimitError, AuthenticationError } from "@githits/core-internal";
+import { GitHitsRequestTimeoutError } from "@githits/core-internal/browser";
 import { AuthRequiredError } from "@githits/mcp/internal";
 import { createMockGitHitsService } from "../services/test-helpers.js";
 import { type ExampleDependencies, exampleAction } from "./example.js";
@@ -199,7 +196,15 @@ describe("exampleAction", () => {
     });
     const deps = createDeps({
       githitsService: createMockGitHitsService({
-        search: mock(() => Promise.reject(new FetchTimeoutError(1_234))),
+        search: mock(() =>
+          Promise.reject(
+            new GitHitsRequestTimeoutError(
+              1_234,
+              undefined,
+              "https://app.githits.com/",
+            ),
+          ),
+        ),
       }),
     });
 
@@ -226,7 +231,15 @@ describe("exampleAction", () => {
     });
     const deps = createDeps({
       githitsService: createMockGitHitsService({
-        search: mock(() => Promise.reject(new FetchTimeoutError(1_234))),
+        search: mock(() =>
+          Promise.reject(
+            new GitHitsRequestTimeoutError(
+              1_234,
+              undefined,
+              "https://app.githits.com/",
+            ),
+          ),
+        ),
       }),
     });
 

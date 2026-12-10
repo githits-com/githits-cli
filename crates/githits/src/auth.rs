@@ -8,7 +8,7 @@ mod storage;
 
 use crate::{Failure, auth_failure, configuration, service_url};
 pub(crate) use commands::{AuthCommand, logout};
-use githits_tools::{ApiClient, BearerToken, Url};
+use githits_tools::{ApiClient, ApiError, BearerToken, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::env;
@@ -141,11 +141,19 @@ impl Credential {
             };
             let bearer = bearer.clone();
             async move {
-                let fresh = credential.force_refresh().await.ok()??;
+                let fresh = match credential.force_refresh().await {
+                    Ok(Some(fresh)) => fresh,
+                    Err(error) if matches!(error.code, "TIMEOUT" | "NETWORK") => {
+                        return Err(ApiError::AuthenticationRefreshTimeout {
+                            message: error.message,
+                        });
+                    }
+                    Ok(None) | Err(_) => return Ok(None),
+                };
                 *bearer
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh.clone();
-                Some(fresh)
+                Ok(Some(fresh))
             }
         }))
     }
@@ -436,6 +444,120 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn forced_refresh_deadline_is_retryable_without_resubmitting_the_example() {
+        use githits_tools::{ExampleInput, Format};
+        use std::{
+            sync::atomic::{AtomicUsize, Ordering},
+            time::Duration,
+        };
+        use tokio::{io::AsyncWriteExt, net::TcpListener, sync::oneshot, time};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (_home, store) = storage::tests::session_fixture_at_scope(&url);
+        let metadata = json!({
+            "authorization_endpoint": format!("{url}/authorize"),
+            "registration_endpoint": format!("{url}/register"),
+            "token_endpoint": format!("{url}/token")
+        });
+        let (token_started, request_seen) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            for (route, status, body) in [
+                (
+                    "POST /v1/examples/search HTTP/1.1",
+                    "401 Unauthorized",
+                    r#"{"code":"AUTHENTICATION_REQUIRED"}"#.to_owned(),
+                ),
+                (
+                    "GET /.well-known/oauth-authorization-server HTTP/1.1",
+                    "200 OK",
+                    metadata.to_string(),
+                ),
+            ] {
+                let mut socket = read_fixture_request(&listener, route).await;
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            let _stalled_token_request =
+                read_fixture_request(&listener, "POST /token HTTP/1.1").await;
+            token_started.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        let submitted = Arc::new(AtomicUsize::new(0));
+        let observed = submitted.clone();
+        let credential = Credential {
+            bearer: BearerToken::new("fake-access").unwrap(),
+            store: Some(store),
+        };
+        let client = credential
+            .provide(Url::parse(&url).unwrap(), move |_| {
+                observed.fetch_add(1, Ordering::Relaxed);
+            })
+            .unwrap();
+        let generation = tokio::spawn(async move {
+            ExampleInput {
+                query: "fixture".into(),
+                language: None,
+                license_mode: None,
+                format: Format::Json,
+            }
+            .run_with_recovery(&client, Some("Check Agent sessions."))
+            .await
+        });
+
+        let bound = Duration::from_secs(5);
+        time::timeout(bound, request_seen).await.unwrap().unwrap();
+        // Let the real OAuth request reach the endpoint before advancing the
+        // runtime clock across its configured client deadline.
+        time::pause();
+        time::advance(oauth::OAUTH_TIMEOUT + Duration::from_secs(1)).await;
+        time::resume();
+        let error = time::timeout(bound, generation)
+            .await
+            .unwrap()
+            .unwrap()
+            .err()
+            .expect("the OAuth client deadline must stop generation");
+        server.abort();
+
+        assert_eq!(error.code, "TIMEOUT");
+        assert_eq!(error.message, "GitHits OAuth request timed out.");
+        assert!(error.retryable);
+        assert_eq!(submitted.load(Ordering::Relaxed), 1);
+    }
+
+    async fn read_fixture_request(
+        listener: &tokio::net::TcpListener,
+        route: &str,
+    ) -> tokio::net::TcpStream {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = BufReader::new(socket);
+        let mut line = String::new();
+        socket.read_line(&mut line).await.unwrap();
+        assert_eq!(line.trim_end(), route);
+        let mut length = 0;
+        loop {
+            line.clear();
+            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        socket.read_exact(&mut vec![0; length]).await.unwrap();
+        socket.into_inner()
+    }
 
     #[test]
     fn stored_credential_detects_expiry_and_the_proactive_threshold() {

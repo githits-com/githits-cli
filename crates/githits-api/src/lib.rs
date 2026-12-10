@@ -109,6 +109,9 @@ pub enum ApiError {
     RateLimited { retry_after_seconds: Option<u64> },
     #[error("The public API request timed out.")]
     Timeout,
+    /// OAuth could not complete after the public API rejected its bearer token.
+    #[error("{message}")]
+    AuthenticationRefreshTimeout { message: String },
     #[error("The public API request failed.")]
     UpstreamFailure { retryable: bool },
     #[error("The public API request failed.")]
@@ -192,8 +195,9 @@ fn retry_after(value: &header::HeaderValue) -> Option<u64> {
 const REQUEST_ALLOWANCE: Duration = Duration::from_secs(30);
 
 type CredentialProvider = dyn Fn() -> Result<BearerToken, ApiError> + Send + Sync;
-type RefreshFuture =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Option<BearerToken>> + Send>>;
+type RefreshFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Option<BearerToken>, ApiError>> + Send>,
+>;
 type AuthenticationRefresh = dyn Fn(BearerToken) -> RefreshFuture + Send + Sync;
 type DiagnosticsSink = dyn Fn(RequestDiagnostics<'_>) + Send + Sync;
 
@@ -248,11 +252,13 @@ impl ApiClient {
     }
 
     /// Re-authorize once when the public API explicitly rejects the GitHits credential.
-    /// Hosts retain ownership of credential refresh and storage.
+    /// Hosts retain ownership of credential refresh and storage. A declined
+    /// refresh preserves the rejected response. A refresh transport failure is
+    /// returned without retrying the original request.
     pub fn with_authentication_refresh<F, Fut>(mut self, refresh: F) -> Self
     where
         F: Fn(BearerToken) -> Fut + Send + Sync + 'static,
-        Fut: std::future::Future<Output = Option<BearerToken>> + Send + 'static,
+        Fut: std::future::Future<Output = Result<Option<BearerToken>, ApiError>> + Send + 'static,
     {
         self.refresh_authentication = Some(Box::new(move |rejected| Box::pin(refresh(rejected))));
         self
@@ -362,7 +368,7 @@ impl ApiClient {
             .await?;
         if let Some((refresh, request)) = retry
             && response.rejected_bearer()
-            && let Some(token) = refresh(token).await
+            && let Some(token) = refresh(token).await?
         {
             return self.send_attempt(request, method, path, token).await;
         }
