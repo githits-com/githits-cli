@@ -357,7 +357,11 @@ describe("doctor", () => {
         const report = String(output.mock.calls[0]?.[0]);
         expect(report).toContain("https://api.example.test/");
         expect(report).toContain("Invalid JSON");
-        if (!storageOverride) expect(report).toContain("Invalid TOML");
+        if (storageOverride) {
+          expect(report).not.toContain("Invalid TOML");
+        } else {
+          expect(report).toContain("Invalid TOML");
+        }
         expect(report).toContain("Unexpected timestamp data");
         expect(report).toContain("2026-05-27T10:05:00.000Z");
         expect(report).not.toContain("fixture-in-");
