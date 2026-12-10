@@ -382,7 +382,7 @@ pub(super) fn redact(mut message: String, sensitive: &[&str]) -> String {
 }
 
 pub(super) fn bounded_line(value: &str) -> String {
-    let line = value.replace(|c: char| c <= '\u{1f}' || c == '\u{7f}', " ");
+    let line = value.replace(char::is_control, " ");
     let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
     if normalized.encode_utf16().count() <= 500 {
         return normalized;
@@ -481,6 +481,21 @@ fn classify_rejection(status: StatusCode, bytes: &[u8]) -> Option<Rejection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oauth_error_detail_replaces_terminal_controls() {
+        let body = r#"{"detail":"One\u001bTwo\u007fThree\u0084Four\u009bFive café"}"#;
+        let error = login_http_error(
+            "OAuth request failed",
+            StatusCode::BAD_REQUEST,
+            body.as_bytes(),
+            &[],
+        );
+        assert_eq!(
+            error.message,
+            "OAuth request failed with HTTP 400. One Two Three Four Five café"
+        );
+    }
 
     #[tokio::test]
     async fn oauth_transport_timeout_remains_retryable() {
