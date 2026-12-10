@@ -8,6 +8,7 @@ import {
   type CallbackServerHandle,
   classifyTerminalRefreshError,
   evaluateCallback,
+  TokenExchangeError,
   TokenRefreshError,
 } from "./auth-service.js";
 
@@ -414,6 +415,40 @@ describe("AuthServiceImpl", () => {
             params,
           ),
         ).rejects.toThrow("Token response missing required fields");
+      }
+    });
+
+    it("recognizes OAuth and Supabase client rejections only on client errors", async () => {
+      const legacy = {
+        code: 400,
+        error_code: "invalid_credentials",
+        msg: "Invalid client credentials",
+      };
+      const versioned = {
+        code: "invalid_credentials",
+        message: "Invalid client credentials",
+      };
+      for (const [status, payload, rejectedClient] of [
+        [401, { error: "invalid_client" }, true],
+        [400, legacy, true],
+        [400, versioned, true],
+        [
+          400,
+          {
+            error: "invalid_grant",
+            error_description: "Client does not match the grant",
+          },
+          false,
+        ],
+        [503, legacy, false],
+      ] as const) {
+        const fetchFn = mock(async () => jsonResponse(payload, status));
+        const exchange = new AuthServiceImpl(
+          asFetchFn(fetchFn),
+        ).exchangeCodeForTokens(params);
+
+        await expect(exchange).rejects.toBeInstanceOf(TokenExchangeError);
+        await expect(exchange).rejects.toMatchObject({ rejectedClient });
       }
     });
 

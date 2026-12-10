@@ -5792,7 +5792,7 @@ describe("initAction", () => {
       expect(fs.atomicWriteFile).toHaveBeenCalled();
     });
 
-    it("clears stale client before init login when token resolution found no token", async () => {
+    it("registers a fresh client during init when token resolution found no token", async () => {
       const fs = createFsWithDetection([
         "/home/test/.cursor",
         "/home/test/.codeium/windsurf",
@@ -5803,9 +5803,10 @@ describe("initAction", () => {
       const authStorage = createMockAuthStorage({
         loadTokens: mock(() => Promise.resolve(null)),
       });
+      const authService = createMockAuthService();
       const createLoginDeps = mock(() =>
         Promise.resolve({
-          authService: createMockAuthService(),
+          authService,
           authStorage,
           browserService: createMockBrowserService(),
           mcpUrl: "https://mcp.githits.com",
@@ -5823,9 +5824,8 @@ describe("initAction", () => {
         },
       );
 
-      expect(authStorage.clearActiveClient).toHaveBeenCalledWith(
-        "https://mcp.githits.com",
-      );
+      expect(authService.registerClient).toHaveBeenCalledTimes(1);
+      expect(authStorage.clearActiveClient).not.toHaveBeenCalled();
       expect(authStorage.saveAuthSession).toHaveBeenCalledWith(
         "https://mcp.githits.com",
         expect.any(Object),
