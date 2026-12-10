@@ -144,7 +144,10 @@ impl SettingsArgs {
                         crate::error_text(&error, crate::terminal::stderr_width(80))
                     );
                 } else if error.code == "INVALID_ARGUMENT" {
-                    eprintln!("{}\n", error.message);
+                    eprintln!("{}", error.message);
+                    if !error.message.starts_with("error: ") {
+                        eprintln!();
+                    }
                 } else {
                     eprintln!(
                         "{}\nRun 'githits doctor' to diagnose, or report this at https://github.com/githits-com/githits-cli/issues",
@@ -162,8 +165,9 @@ impl SettingsArgs {
             Some(Command::Clear { key }) => Some(Key::parse(key, true)?),
             _ => None,
         };
+        let base = accounts_url()?;
         let credential = auth::credential_for_request(&auth::auth_scope()).await?;
-        let accounts = Accounts::from_env(credential.bearer())?;
+        let accounts = Accounts::new(base, credential.bearer())?;
         match &self.command {
             None | Some(Command::Show) => self.print_settings(&accounts.get().await?),
             Some(Command::Get { key: name }) => {
@@ -299,8 +303,11 @@ fn confirm() -> Result<bool, Failure> {
             .map_err(|_| unknown("Could not read the confirmation."))?;
         match (read, input.trim().to_ascii_lowercase().as_str()) {
             (0, _) | (_, "" | "n" | "no") => return Ok(false),
-            (_, "y" | "yes") => return Ok(true),
-            _ => input.clear(),
+            (_, "y" | "ye" | "yes") => return Ok(true),
+            _ => {
+                println!("You must answer with \"Yes\" or \"No\"");
+                input.clear();
+            }
         }
     }
 }
@@ -390,25 +397,29 @@ struct Accounts<'a> {
     bearer: &'a BearerToken,
 }
 
+fn accounts_url() -> Result<String, Failure> {
+    let development = match std::env::var("GITHITS_ENV").as_deref() {
+        Ok("dev") => true,
+        Ok("prod") | Err(_) => false,
+        Ok(value) if value.trim().is_empty() => false,
+        Ok(_) => return Err(unknown("Invalid GITHITS_ENV: use prod or dev.")),
+    };
+    let base = std::env::var("GITHITS_ACCOUNTS_URL")
+        .unwrap_or_else(|_| default_accounts_url(development).into());
+    let url = Url::parse(&base).map_err(|_| {
+        unknown("Invalid GITHITS_ACCOUNTS_URL: expected an HTTPS URL or an HTTP loopback URL.")
+    })?;
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if !(url.scheme() == "https" || url.scheme() == "http" && loopback) {
+        return Err(unknown(
+            "Invalid GITHITS_ACCOUNTS_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1].",
+        ));
+    }
+    Ok(base)
+}
+
 impl<'a> Accounts<'a> {
-    fn from_env(bearer: &'a BearerToken) -> Result<Self, Failure> {
-        let development = match std::env::var("GITHITS_ENV").as_deref() {
-            Ok("dev") => true,
-            Ok("prod") | Err(_) => false,
-            Ok(value) if value.trim().is_empty() => false,
-            Ok(_) => return Err(unknown("Invalid GITHITS_ENV: use prod or dev.")),
-        };
-        let base = std::env::var("GITHITS_ACCOUNTS_URL")
-            .unwrap_or_else(|_| default_accounts_url(development).into());
-        let url = Url::parse(&base).map_err(|_| {
-            unknown("Invalid GITHITS_ACCOUNTS_URL: expected an HTTPS URL or an HTTP loopback URL.")
-        })?;
-        let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if !(url.scheme() == "https" || url.scheme() == "http" && loopback) {
-            return Err(unknown(
-                "Invalid GITHITS_ACCOUNTS_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1].",
-            ));
-        }
+    fn new(base: String, bearer: &'a BearerToken) -> Result<Self, Failure> {
         let client = Client::builder()
             .timeout(Duration::from_secs(120))
             .build()

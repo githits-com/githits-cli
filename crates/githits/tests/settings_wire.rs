@@ -198,6 +198,21 @@ fn local_settings_failures_keep_public_arguments_and_skip_network() {
             "error: missing required argument 'key'",
         ),
         (
+            vec!["set", "--json"],
+            "INVALID_ARGUMENT",
+            "error: missing required argument 'key'",
+        ),
+        (
+            vec!["unknown", "--json"],
+            "INVALID_ARGUMENT",
+            "error: too many arguments for 'settings'. Expected 0 arguments but got 1.",
+        ),
+        (
+            vec!["terms", "--json", "unknown"],
+            "INVALID_ARGUMENT",
+            "error: too many arguments for 'terms'. Expected 0 arguments but got 1.",
+        ),
+        (
             vec!["set", "license-mode", "--json"],
             "INVALID_ARGUMENT",
             "error: missing required argument 'values'",
@@ -237,6 +252,24 @@ fn local_settings_failures_keep_public_arguments_and_skip_network() {
     assert_eq!(
         json_stderr(&missing),
         json!({"error":"No local GitHits authentication token found.","code":"AUTH_REQUIRED","retryable":false,"details":{"authSource":"local"}})
+    );
+    let bad_origin = command(home.path())
+        .arg("--json")
+        .env("GITHITS_ACCOUNTS_URL", "http://remote.invalid")
+        .output()
+        .unwrap();
+    assert_eq!(
+        json_stderr(&bad_origin)["error"],
+        "Invalid GITHITS_ACCOUNTS_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1]."
+    );
+    let bad_key = command(home.path())
+        .args(["get", "unknown"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_key.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(bad_key.stderr).unwrap().lines().count(),
+        1
     );
     assert!(
         matches!(fixture.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
