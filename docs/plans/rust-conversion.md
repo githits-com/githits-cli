@@ -475,38 +475,35 @@ init and setup follows the TypeScript setup decisions in Phase 5.
 
 ### Linux and Windows credential interoperability
 
-The native Linux host uses the maintained Secret Service 6 client behind
-the existing host keyring interface. See
+The release CLI reads and writes TypeScript credentials in isolated Linux and
+Windows keyrings, including Windows chunked records. The Linux release CLI
+also runs in a pinned stock image without libdbus. See
 [Native auth storage](../implementation/rust-workspace.md#native-auth-storage)
-for backend selection, compatibility and the fixture procedure. The existing
-Linux Rust and Windows Test jobs require release-profile interoperability with
-TypeScript-written credentials in isolated system keyrings. Linux also requires
-the release CLI to load and send a loopback request in a pinned stock image
-without libdbus. Windows covers the TypeScript chunk format in both directions.
-No version or npm packaging changes are needed for this proof.
+and the [release verification](https://github.com/githits-com/githits-cli/pull/661#issuecomment-7584358994).
 
 ### Terminal-session attribution
 
-Use the terminal session as the fallback source for inferred identity. Calls
-from one terminal session send the same ID. Preserve the existing
-`GITHITS_SESSION_ID` validation and precedence, and keep hashing inferred
-identities before they reach the wire. Retain the agent and terminal markers
-that already identify a session. Keep raw identities out of diagnostics.
+Build the TypeScript behavior first and match it in the native host in one
+paired PR. The user merges the published CLI change. Local CLI and stdio MCP
+own operating-system terminal discovery. The published MCP header builder
+keeps its existing behavior and does not probe the host's terminal.
 
-Before implementation, capture the exposed identities for a persistent Unix
-terminal session, separate sessions, and a real Windows console or terminal
-session. Check what BSD and Linux session or controlling-terminal information
-and Windows console information remain visible across fresh shells. Run the
-same comparison with agent hosts that create a new shell for each command.
-Some unattended hosts have neither a controlling terminal nor a shared marker.
-Document the observed fallback for each tested host.
+A valid `GITHITS_SESSION_ID` takes precedence. Preserve conversation and pane
+markers that reliably identify a session, including `WT_SESSION`. On Linux,
+read the session and controlling device from `/proc/self/stat`. On macOS,
+use the controlling PTY's device name and inode. Both distinguish sessions
+when device names are reused. After terminal discovery, use the inherited
+Codex thread marker for detached commands, then the existing broader markers,
+parent PID and random fallback. Markerless Windows consoles keep parent-shell
+grouping and can use the explicit override to group across shell processes.
+The probe runs lazily on the local host. Automatic identities are hashed before
+the header is sent, and diagnostics exclude raw identifiers.
 
-Implement the verified behavior in the canonical TypeScript session resolver
-and the native host's attribution code in one paired PR. Use loopback API
-headers to verify shared sessions, distinct sessions, explicit precedence and
-redaction, including MCP launch shapes that change shell parents. The user's
-merge decision applies to the published TypeScript change. Keep the launcher
-out of this increment.
+Verify loopback headers for shared and separate real POSIX sessions, including
+fresh shells and redirected stdio, and the detached and explicit override
+cases. Test `WT_SESSION` precedence and real parent fallback on the Windows
+runner. Compare the CLI and local MCP behavior across hosts. No open product
+decisions remain for this increment.
 
 ### Native TLS trust
 
