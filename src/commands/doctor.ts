@@ -4,9 +4,12 @@ import {
   getGitHitsEnvironment,
   getMcpStorageKeyUrl,
   getServiceUrlDefaults,
+  ServiceUrlConfigError,
+  validateServiceUrl,
 } from "@githits/core-internal";
 import type { Command } from "commander";
 import { parse as parseToml } from "smol-toml";
+import { z } from "zod";
 import { version } from "../../package.json";
 import {
   getAppConfigDirForEnv,
@@ -228,7 +231,7 @@ export async function buildDoctorReport(
       arch: deps.arch,
     },
     runtime: await buildRuntimeReport(deps),
-    environment: buildEnvironmentReport(deps.env),
+    environment: buildEnvironmentReport(deps.env, config.authStorageMode),
     services: buildServicesReport(deps.env),
     config: {
       appConfigDir: getAppConfigDirForEnv(fs, deps.env, deps.platform),
@@ -249,6 +252,7 @@ export async function buildDoctorReport(
 
 function buildEnvironmentReport(
   env: NodeJS.ProcessEnv,
+  authStorageMode: Probe<AuthStorageMode>,
 ): DoctorReport["environment"] {
   return {
     backendEnvironment: backendEnvironmentProbe(env),
@@ -256,7 +260,10 @@ function buildEnvironmentReport(
     userProfile: envProbe(env.USERPROFILE),
     xdgConfigHome: envProbe(env.XDG_CONFIG_HOME),
     appData: envProbe(env.APPDATA),
-    authStorageOverride: envProbe(env.GITHITS_AUTH_STORAGE),
+    authStorageOverride:
+      authStorageMode.source === "env" && authStorageMode.status === "invalid"
+        ? authStorageMode
+        : envProbe(env.GITHITS_AUTH_STORAGE),
     envApiToken: secretEnvProbe(env.GITHITS_API_TOKEN),
     httpProxy: secretEnvProbe(env.HTTP_PROXY ?? env.http_proxy),
     httpsProxy: secretEnvProbe(env.HTTPS_PROXY ?? env.https_proxy),
@@ -291,15 +298,17 @@ function buildServicesReport(env: NodeJS.ProcessEnv): DoctorReport["services"] {
   const selected = environment.value ?? "prod";
   const defaults = getServiceUrlDefaults(selected);
   return {
-    mcpUrl: serviceProbe(env.GITHITS_MCP_URL, defaults.mcpUrl, environment),
-    apiUrl: serviceProbe(env.GITHITS_API_URL, defaults.apiUrl, environment),
+    mcpUrl: serviceProbe(env, "GITHITS_MCP_URL", defaults.mcpUrl, environment),
+    apiUrl: serviceProbe(env, "GITHITS_API_URL", defaults.apiUrl, environment),
     accountsUrl: serviceProbe(
-      env.GITHITS_ACCOUNTS_URL,
+      env,
+      "GITHITS_ACCOUNTS_URL",
       getAccountsUrl({ GITHITS_ENV: selected }),
       environment,
     ),
     codeNavigationUrl: serviceProbe(
-      env.GITHITS_CODE_NAV_URL,
+      env,
+      "GITHITS_CODE_NAV_URL",
       defaults.codeNavigationUrl,
       environment,
     ),
@@ -314,23 +323,11 @@ async function resolveAuthConfig(
   const configPath = getAuthConfigPathForEnv(fs, env, platform);
   const envMode = env.GITHITS_AUTH_STORAGE;
   if (envMode !== undefined && envMode.trim() !== "") {
-    try {
-      return {
-        configPath,
-        configFile: await filePresenceProbe(fs, configPath),
-        authStorageMode: {
-          status: "present",
-          value: parseAuthStorageMode(envMode),
-          source: "env",
-        },
-      };
-    } catch (error) {
-      return {
-        configPath,
-        configFile: await filePresenceProbe(fs, configPath),
-        authStorageMode: toErrorProbe(error, "env"),
-      };
-    }
+    return {
+      configPath,
+      configFile: await filePresenceProbe(fs, configPath),
+      authStorageMode: storageModeProbe(envMode, "env"),
+    };
   }
 
   const primaryConfig = await readOptionalTextFile(fs, configPath);
@@ -388,34 +385,45 @@ function parseConfigStorageMode(
   contents: string,
   source: "config" | "legacy",
 ): ResolvedAuthConfig {
+  let parsed: { auth?: { storage?: unknown } };
   try {
-    const parsed = parseToml(contents) as { auth?: { storage?: unknown } };
-    const storage = parsed.auth?.storage;
-    if (typeof storage !== "string" || storage.trim() === "") {
-      return {
-        configPath,
-        configFile: { status: "present", value: configPath, source },
-        authStorageMode: {
-          status: "present",
-          value: "keychain",
-          source: "default",
-        },
-      };
-    }
-    return {
-      configPath,
-      configFile: { status: "present", value: configPath, source },
-      authStorageMode: {
-        status: "present",
-        value: parseAuthStorageMode(storage),
-        source,
-      },
-    };
-  } catch (error) {
+    parsed = parseToml(contents) as { auth?: { storage?: unknown } };
+  } catch {
     return {
       configPath,
       configFile: { status: "invalid", value: configPath, source },
-      authStorageMode: toErrorProbe(error, source),
+      authStorageMode: {
+        status: "invalid",
+        source,
+        error: { message: "Invalid TOML in GitHits config" },
+      },
+    };
+  }
+  const storage = parsed.auth?.storage;
+  const authStorageMode: Probe<AuthStorageMode> =
+    typeof storage === "string" && storage.trim() !== ""
+      ? storageModeProbe(storage, source)
+      : { status: "present", value: "keychain", source: "default" };
+  return {
+    configPath,
+    configFile: { status: authStorageMode.status, value: configPath, source },
+    authStorageMode,
+  };
+}
+
+function storageModeProbe(
+  value: string,
+  source: ProbeSource,
+): Probe<AuthStorageMode> {
+  try {
+    return { status: "present", value: parseAuthStorageMode(value), source };
+  } catch {
+    return {
+      status: "invalid",
+      source,
+      error: {
+        message: 'Invalid auth storage mode. Use "keychain" or "file".',
+      },
     };
   }
 }
@@ -513,7 +521,14 @@ async function probeAuthFileDir(
 function tokenProbe(
   token: TokenData | undefined,
 ): Probe<{ createdAt: string; expiresAt: string | null }> {
-  if (!token) return { status: "missing", source: "file" };
+  if (token === undefined) return { status: "missing", source: "file" };
+  if (
+    !isRecord(token) ||
+    !isDiagnosticTime(token.createdAt) ||
+    !(token.expiresAt === null || isDiagnosticTime(token.expiresAt))
+  ) {
+    return invalidTimestamps();
+  }
   return {
     status: "present",
     source: "file",
@@ -524,7 +539,10 @@ function tokenProbe(
 function clientProbe(
   client: ClientRegistration | undefined,
 ): Probe<{ registeredAt: string }> {
-  if (!client) return { status: "missing", source: "file" };
+  if (client === undefined) return { status: "missing", source: "file" };
+  if (!isRecord(client) || !isDiagnosticTime(client.registeredAt)) {
+    return invalidTimestamps();
+  }
   return {
     status: "present",
     source: "file",
@@ -535,15 +553,42 @@ function clientProbe(
 function metadataProbe(
   metadata: StoredMetadataFile["sessions"][string] | undefined,
 ): Probe<{ createdAt: string; expiresAt: string | null; updatedAt: string }> {
-  if (!metadata) return { status: "missing", source: "file" };
-  return { status: "present", source: "file", value: metadata };
+  if (metadata === undefined) return { status: "missing", source: "file" };
+  if (
+    !isRecord(metadata) ||
+    !isDiagnosticTime(metadata.createdAt) ||
+    !isDiagnosticTime(metadata.updatedAt) ||
+    !(metadata.expiresAt === null || isDiagnosticTime(metadata.expiresAt))
+  ) {
+    return invalidTimestamps();
+  }
+  const { createdAt, expiresAt, updatedAt } = metadata;
+  return {
+    status: "present",
+    source: "file",
+    value: { createdAt, expiresAt, updatedAt },
+  };
+}
+
+const DIAGNOSTIC_TIME = z.iso.datetime({ offset: true });
+
+function isDiagnosticTime(value: unknown): value is string {
+  return DIAGNOSTIC_TIME.safeParse(value).success;
+}
+
+function invalidTimestamps<T>(): Probe<T> {
+  return {
+    status: "invalid",
+    source: "file",
+    error: { message: "Unexpected timestamp data" },
+  };
 }
 
 function lastClearProbe(event: unknown): Probe<{ reason: string; at: string }> {
   if (event === undefined) return { status: "missing", source: "file" };
   if (!isRecord(event)) return invalidLastClearProbe();
   const { reason, at } = event as { reason?: unknown; at?: unknown };
-  if (!isAuthClearReason(reason) || typeof at !== "string" || at.length === 0) {
+  if (!isAuthClearReason(reason) || !isDiagnosticTime(at)) {
     return invalidLastClearProbe();
   }
   return { status: "present", source: "file", value: { reason, at } };
@@ -779,7 +824,11 @@ function hasLegacyAuthEvidence(entry: AuthFileProbe): boolean {
 }
 
 function formatServiceProbe(probe: ServiceProbe): string {
-  if (probe.error) return `invalid environment: ${probe.error.message}`;
+  if (probe.error) {
+    return probe.source === "env"
+      ? probe.error.message
+      : `invalid environment: ${probe.error.message}`;
+  }
   if (probe.source === "default" && probe.environment === "dev") {
     return `default development: ${probe.value}`;
   }
@@ -824,11 +873,28 @@ function secretEnvProbe(value: string | undefined): Probe<"set"> {
 }
 
 function serviceProbe(
-  value: string | undefined,
+  env: NodeJS.ProcessEnv,
+  name: string,
   defaultValue: string,
   environment: Probe<GitHitsEnvironment>,
 ): ServiceProbe {
-  if (value !== undefined) return { source: "env", value };
+  const value = env[name];
+  if (value !== undefined) {
+    try {
+      const url = new URL(validateServiceUrl(value, name));
+      if (url.username || url.password || url.search || url.hash) {
+        url.username = "";
+        url.password = "";
+        url.search = "";
+        url.hash = "";
+        return { source: "env", value: url.href };
+      }
+      return { source: "env", value };
+    } catch (error) {
+      if (!(error instanceof ServiceUrlConfigError)) throw error;
+      return { source: "env", error: { message: error.message } };
+    }
+  }
   if (environment.error) return { source: "default", error: environment.error };
   return environment.value === "dev"
     ? { source: "default", environment: "dev", value: defaultValue }
@@ -896,8 +962,12 @@ async function readJsonFile<T>(
       };
     }
     return { status: "present", value: parsed, source: "file" };
-  } catch (error) {
-    return toErrorProbe(error, "file", "invalid");
+  } catch {
+    return {
+      status: "invalid",
+      source: "file",
+      error: { message: "Invalid JSON" },
+    };
   }
 }
 
