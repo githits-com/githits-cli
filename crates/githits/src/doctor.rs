@@ -4,7 +4,6 @@ use crate::auth::{StorageMode, diagnostics as auth};
 use crate::settings::default_accounts_url;
 use crate::{Failure, configuration, service_url};
 use clap::Args;
-use githits_tools::ApiClient;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::env;
@@ -528,11 +527,7 @@ impl Services {
         let dev = backend.as_str() == Some("dev");
         Self {
             mcp_url: ServiceProbe::read("GITHITS_MCP_URL", "https://mcp-dev.githits.com", backend),
-            api_url: ServiceProbe::read(
-                "GITHITS_PUBLIC_API_URL",
-                "https://api-dev.githits.dev",
-                backend,
-            ),
+            api_url: ServiceProbe::api(backend),
             accounts_url: ServiceProbe::read(
                 "GITHITS_ACCOUNTS_URL",
                 default_accounts_url(dev),
@@ -549,13 +544,30 @@ impl Services {
 
 impl ServiceProbe {
     fn read(name: &str, development_url: &str, backend: &Probe) -> Self {
-        let configured = match env::var(name) {
-            Ok(value) => Some(redact_url(&value, name)),
-            Err(env::VarError::NotUnicode(_)) if name == "GITHITS_PUBLIC_API_URL" => {
-                Some(Err(service_url::invalid_url(name)))
-            }
+        let configured = env::var(name).ok().map(|value| redact_url(&value, name));
+        let default = (backend.as_str() == Some("dev")).then_some((development_url, "dev"));
+        Self::resolve(configured, default, backend)
+    }
+
+    fn api(backend: &Probe) -> Self {
+        let configured = env::var_os(service_url::PUBLIC_API_URL_ENV).map(|value| {
+            // The API validator rejects userinfo, queries and fragments. Keep the
+            // original spelling of a valid override, as for other service URLs.
+            service_url::api_url(&value).map(|_| value.to_string_lossy().into_owned())
+        });
+        let default = match backend.as_str() {
+            Some("dev") => Some((service_url::default_api_url(true), "dev")),
+            Some("prod") => Some((service_url::default_api_url(false), "prod")),
             _ => None,
         };
+        Self::resolve(configured, default, backend)
+    }
+
+    fn resolve(
+        configured: Option<Result<String, String>>,
+        default: Option<(&str, &'static str)>,
+        backend: &Probe,
+    ) -> Self {
         if let Some(configured) = configured {
             return match configured {
                 Ok(value) => Self {
@@ -572,11 +584,10 @@ impl ServiceProbe {
                 },
             };
         }
-        let dev = backend.as_str() == Some("dev");
         Self {
             source: "default",
-            value: dev.then(|| development_url.into()),
-            environment: dev.then_some("dev"),
+            value: default.map(|(url, _)| url.into()),
+            environment: default.map(|(_, environment)| environment),
             error: backend.error.clone(),
         }
     }
@@ -588,6 +599,7 @@ impl ServiceProbe {
             (_, Some(error), _) => format!("invalid environment: {}", error.message),
             ("env", None, _) => format!("overridden: {value}"),
             (_, _, Some("dev")) => format!("default development: {value}"),
+            (_, _, Some("prod")) => format!("default production: {value}"),
             _ => "default production".into(),
         }
     }
@@ -596,11 +608,6 @@ impl ServiceProbe {
 fn redact_url(value: &str, name: &str) -> Result<String, String> {
     let mut url = service_url::parse(value, name)?;
     let has_userinfo = !url.username().is_empty() || url.password().is_some();
-    if name == "GITHITS_PUBLIC_API_URL" && ApiClient::validate_base_url(&url).is_err() {
-        return Err(format!(
-            "Invalid {name}: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1]."
-        ));
-    }
     if name == "GITHITS_MCP_URL" && has_userinfo {
         return Err(format!("Invalid {name}: use HTTPS or a loopback HTTP URL."));
     }

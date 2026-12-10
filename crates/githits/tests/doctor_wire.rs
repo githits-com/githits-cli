@@ -42,6 +42,47 @@ fn write_json(path: &Path, contents: Value) {
 }
 
 #[test]
+fn doctor_names_the_selected_native_api_default() {
+    let home = tempfile::tempdir().unwrap();
+    for (preset, label, api) in [
+        ("prod", "production", "https://api.githits.dev"),
+        ("dev", "development", "https://api-dev.githits.dev"),
+    ] {
+        let mut cli = command(home.path());
+        cli.env("GITHITS_ENV", preset);
+        assert!(output(&mut cli).contains(&format!("API URL: default {label}: {api}")));
+        let report: Value = serde_json::from_str(&output(cli.arg("--json"))).unwrap();
+        assert_eq!(
+            report["services"]["apiUrl"],
+            json!({"source":"default","value":api,"environment":preset})
+        );
+    }
+}
+
+#[test]
+fn doctor_reports_an_invalid_environment_and_keeps_local_probes_available() {
+    let home = tempfile::tempdir().unwrap();
+    let mut cli = command(home.path());
+    cli.env("GITHITS_ENV", "staging")
+        .env("GITHITS_AUTH_STORAGE", "file")
+        .env(
+            "HTTPS_PROXY",
+            format!("https://proxy:{SENTINEL}@proxy.example.test"),
+        );
+    let text = output(&mut cli);
+    assert!(text.contains("GITHITS_ENV: invalid:"));
+    assert!(text.contains("HTTPS_PROXY: set"));
+    assert!(text.contains("\nAuth:\n"));
+    let report: Value = serde_json::from_str(&output(cli.arg("--json"))).unwrap();
+    assert_eq!(
+        report["environment"]["backendEnvironment"]["status"],
+        "invalid"
+    );
+    assert_eq!(report["environment"]["httpsProxy"]["value"], "set");
+    assert_eq!(report["auth"]["storageMode"]["value"], "file");
+}
+
+#[test]
 fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
     let home = tempfile::tempdir().unwrap();
     let config_dir = home.path().join("githits");

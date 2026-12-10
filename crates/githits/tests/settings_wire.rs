@@ -253,6 +253,24 @@ fn local_settings_failures_keep_public_arguments_and_skip_network() {
         json_stderr(&missing),
         json!({"error":"No local GitHits authentication token found.","code":"AUTH_REQUIRED","retryable":false,"details":{"authSource":"local"}})
     );
+    let bad_value = command(home.path())
+        .args(["set", "default-language-id", "invalid", "--json"])
+        .env("GITHITS_ACCOUNTS_URL", &base)
+        .output()
+        .unwrap();
+    assert_eq!(
+        json_stderr(&bad_value),
+        json!({"error":"Expected a UUID.","code":"INVALID_ARGUMENT","retryable":false})
+    );
+    let needs_confirmation = command(home.path())
+        .args(["terms", "accept", "--json"])
+        .env("GITHITS_ACCOUNTS_URL", "http://remote.invalid")
+        .output()
+        .unwrap();
+    assert_eq!(
+        json_stderr(&needs_confirmation)["error"],
+        "Confirmation required. Review the Terms of Service, then run `githits settings terms accept --yes`."
+    );
     let bad_origin = command(home.path())
         .arg("--json")
         .env("GITHITS_ACCOUNTS_URL", "http://remote.invalid")
@@ -285,6 +303,32 @@ fn local_settings_failures_keep_public_arguments_and_skip_network() {
             .unwrap()
             .contains("githits settings clear <key>")
     );
+}
+
+#[test]
+fn settings_does_not_follow_account_redirects() {
+    let home = tempfile::tempdir().unwrap();
+    let fixture = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", fixture.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = fixture.accept().unwrap();
+        drop(fixture);
+        request(&mut socket, "PATCH", SETTINGS, true);
+        socket
+            .write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+    });
+    let output = command(home.path())
+        .args(["set", "license-mode", "custom", "--json"])
+        .env("GITHITS_API_TOKEN", BEARER)
+        .env("GITHITS_ACCOUNTS_URL", &base)
+        .output()
+        .unwrap();
+    assert_eq!(
+        json_stderr(&output)["error"],
+        "Account settings request failed with status 307."
+    );
+    server.join().unwrap();
 }
 
 #[test]
