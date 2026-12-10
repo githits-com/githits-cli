@@ -231,7 +231,9 @@ describe("ordinary package and Related output", () => {
     expect(text).toContain("GHSA-package");
     expect(text).toContain("Go standard library 1.22.10 (Linux x64)");
     expect(text).toContain("Go standard library 1.23.5 (Linux x64)");
-    expect(text.match(/1 potentially applicable advisory/g)).toHaveLength(2);
+    expect(text.match(/1 potentially\s+applicable\s+advisory/g)).toHaveLength(
+      2,
+    );
     expect(text).not.toContain("2 vulnerabilities");
     const payload = buildPackageVulnerabilitiesSuccessPayload(report);
     expect(
