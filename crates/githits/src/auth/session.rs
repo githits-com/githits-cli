@@ -161,6 +161,63 @@ mod tests {
     use super::super::storage::tests::session_fixture;
     use super::*;
 
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires the isolated Windows keychain smoke fixture"]
+    async fn trace_windows_keychain_refresh() {
+        use super::super::{Url, auth_scope, keychain};
+
+        let scope = auth_scope();
+        let fixture_url = Url::parse(&scope).expect("invalid smoke URL");
+        assert!(
+            std::env::var("GITHITS_KEYCHAIN_SMOKE").as_deref() == Ok("windows")
+                && fixture_url.scheme() == "http"
+                && fixture_url.host_str() == Some("127.0.0.1")
+                && fixture_url.path().starts_with("/keychain-smoke/")
+        );
+        eprintln!("fixture trace: opening auth store");
+        let Ok(store) = blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await else {
+            panic!("could not open fixture auth store");
+        };
+        let read_scope = scope.clone();
+        eprintln!("fixture trace: reading token directly from Credential Manager");
+        let Ok(true) = tokio::task::spawn_blocking(move || {
+            keychain::load_tokens(&keychain::SystemKeyring, &read_scope)
+                .is_ok_and(|value| value.is_some())
+        })
+        .await
+        else {
+            panic!("could not read fixture token");
+        };
+        eprintln!("fixture trace: reading token through auth lock");
+        let reader = store.clone();
+        let Ok(Some(_)) = blocking(move || reader.load_tokens()).await else {
+            panic!("could not read locked fixture token");
+        };
+        eprintln!("fixture trace: acquiring refresh lock");
+        let Ok(transaction) = blocking(move || store.acquire()).await else {
+            panic!("could not acquire fixture refresh lock");
+        };
+        eprintln!("fixture trace: reading credentials for refresh");
+        let Ok((transaction, Some(token), Some(client))) = blocking(move || {
+            let tokens = transaction.tokens()?;
+            let client = transaction.client()?;
+            Ok((transaction, tokens, client))
+        })
+        .await
+        else {
+            panic!("could not read fixture credentials for refresh");
+        };
+        eprintln!("fixture trace: sending OAuth refresh");
+        let Some(refresh_token) = &token.refresh_token else {
+            panic!("fixture refresh token missing");
+        };
+        let response = oauth::refresh(&scope, &client, refresh_token).await;
+        assert!(response.is_ok(), "fixture refresh exchange failed");
+        eprintln!("fixture trace: OAuth refresh received");
+        drop(transaction);
+    }
+
     #[test]
     fn refresh_settlement_respects_session_replacement_and_removal() {
         for (replacement, expected) in [

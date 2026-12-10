@@ -19,6 +19,7 @@ import type { CliLaunchTarget } from "./smoke-launch-target.js";
 const SERVICE = "githits";
 const CREATED_AT = "2025-01-02T03:04:05.000Z";
 const CREATE_TEST = "auth::keychain::linux::tests::creates_keychain_smoke_item";
+const WINDOWS_TRACE = "auth::session::tests::trace_windows_keychain_refresh";
 const initial: TokenData = {
   accessToken: "fixture-access",
   refreshToken: "fixture-refresh",
@@ -61,8 +62,8 @@ async function main(): Promise<void> {
       "Windows keychain smoke requires a fresh GitHub-hosted runner",
     );
     ok(
-      binary && !creationTest && !extra.length,
-      "Expected the release CLI path",
+      binary && creationTest && !extra.length,
+      "Expected CLI and release test paths",
     );
   } else {
     ok(
@@ -208,6 +209,7 @@ async function main(): Promise<void> {
     const requestsBefore = refreshRequests;
     const start = performance.now();
     const result = await runAuthSmokeCommand(target, env);
+    const elapsed = Math.round(performance.now() - start);
     if (
       result.exitCode !== 0 ||
       !result.stdout.startsWith("Authenticated (token refreshed).")
@@ -217,9 +219,21 @@ async function main(): Promise<void> {
         "Not authenticated.",
         "Authenticated.",
       ].find((headline) => result.stdout.startsWith(headline));
+      const summary = `Native refresh failed (${step}, exit ${result.exitCode}, ${elapsed}ms, status ${observed ?? "unrecognized"}, discovery ${discoveryRequests - discoveryBefore}, token requests ${tokenRequests - tokensBefore}, accepted ${refreshRequests - requestsBefore})`;
+      if (windows && creationTest) {
+        const trace = await runAuthSmokeCommand(
+          { kind: "native", argv: [resolve(creationTest)] },
+          { ...env, GITHITS_KEYCHAIN_SMOKE: "windows" },
+          ["--exact", WINDOWS_TRACE, "--ignored", "--nocapture"],
+        );
+        const labels = trace.stderr.match(/^fixture trace: [a-zA-Z ]+/gm);
+        console.error(
+          `Windows auth trace (exit ${trace.exitCode}): ${labels?.join("; ") ?? "no stages"}`,
+        );
+      }
       // Only report fixture stage and counts. Child output can include URLs.
       throw new AssertionError({
-        message: `Native refresh failed (${step}, exit ${result.exitCode}, ${Math.round(performance.now() - start)}ms, status ${observed ?? "unrecognized"}, discovery ${discoveryRequests - discoveryBefore}, token requests ${tokenRequests - tokensBefore}, accepted ${refreshRequests - requestsBefore})`,
+        message: summary,
       });
     }
     ok(
@@ -238,7 +252,7 @@ async function main(): Promise<void> {
   }
 
   try {
-    if (creationTest) {
+    if (!windows && creationTest) {
       const writer = Bun.spawnSync(
         [resolve(creationTest), "--exact", CREATE_TEST, "--ignored"],
         {
@@ -302,7 +316,7 @@ async function main(): Promise<void> {
   } finally {
     try {
       await storage.clearAuthSession(scope);
-      if (creationTest) await storage.clearTokens(createScope);
+      if (!windows && creationTest) await storage.clearTokens(createScope);
       for (const key of knownChunks) raw.deletePassword(SERVICE, key);
     } finally {
       await oauth.stop(true);
