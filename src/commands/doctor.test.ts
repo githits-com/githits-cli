@@ -791,11 +791,20 @@ describe("doctor", () => {
   });
 
   it.each([
-    ["auth = 2026-01-02", "Expected auth to be a TOML table."],
-    ["[auth]\nstorage = 123", "Expected auth.storage to be a string."],
+    ["auth = 2026-01-02", "Expected auth to be a TOML table.", "2026-01-02"],
+    [
+      'auth = "synthetic-config-marker"',
+      "Expected auth to be a TOML table.",
+      "synthetic-config-marker",
+    ],
+    [
+      "[auth]\nstorage = 739120486",
+      "Expected auth.storage to be a string.",
+      "739120486",
+    ],
   ])(
     "reports an invalid auth config type without quoting the input",
-    async (contents, message) => {
+    async (contents, message, rejectedValue) => {
       const fs = createMockFileSystemService({
         exists: async (path) => path.endsWith("config.toml"),
         readFile: async () => contents,
@@ -811,7 +820,7 @@ describe("doctor", () => {
       expect(report.recommendations).toContain(
         "Fix the auth storage configuration before logging in again.",
       );
-      expect(JSON.stringify(report)).not.toContain(contents);
+      expect(JSON.stringify(report)).not.toContain(rejectedValue);
     },
   );
 
