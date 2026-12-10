@@ -165,8 +165,7 @@ fn status_locale() -> Option<Locale> {
     // Node's ICU locale selection follows the POSIX message locale.
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
-        .filter_map(|key| env::var(key).ok())
-        .find(|value| !value.is_empty())?;
+        .find_map(|key| env::var(key).ok())?;
     let name = locale.split(['.', '@']).next()?;
     Some(match name {
         "C" | "POSIX" => icu_locale::locale!("en-US"),

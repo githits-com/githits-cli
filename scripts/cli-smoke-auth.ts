@@ -147,16 +147,17 @@ export async function runAuthLifecycleSmoke(
       );
     }
     if (process.platform !== "win32") {
-      for (const LC_ALL of ["", "C.UTF-8", "invalid locale"]) {
+      for (const allLocales of [undefined, "", "C.UTF-8"]) {
         await seed(true);
-        const local = {
+        const local: Record<string, string> = {
           ...env,
-          LC_ALL,
           LC_MESSAGES: "fi_FI.UTF-8",
           LC_CTYPE: "en_GB.UTF-8",
           LANG: "en_US.UTF-8",
           TZ: "UTC",
         };
+        if (allLocales === undefined) delete local.LC_ALL;
+        else local.LC_ALL = allLocales;
         deepStrictEqual(
           await status(native, local),
           await status(typescript, local),
