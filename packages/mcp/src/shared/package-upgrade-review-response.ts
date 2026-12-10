@@ -751,7 +751,7 @@ function formatVulnerabilitySection(
   appendWrappedText(
     lines,
     "  Direct: ",
-    `${current} affected -> ${target} affected | ${security.removed.length} fixed | ${security.added.length} added | ${security.notAddressed.length} still present`,
+    `${current} affected -> ${target} affected | ${security.removed.length} fixed | ${security.added.length} added | ${security.notAddressed.length} without a verified fix`,
     width,
     "          ",
     security.added.length > 0 || security.notAddressed.length > 0
@@ -824,7 +824,7 @@ function formatVulnerabilitySection(
   );
   appendAdvisoryLines(
     lines,
-    "Still present direct advisories",
+    "Current direct advisories without a verified fix",
     security.notAddressed,
     limit,
     width,

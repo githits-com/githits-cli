@@ -538,33 +538,24 @@ describe("package upgrade review response", () => {
       request.options,
     );
     const text = formatPackageUpgradeReviewTerminal(response);
+    const words = text.replace(/\s+/gu, " ");
+    const direct =
+      "Direct: 0 affected -> 1 affected | 0 fixed | 1 added | 0 without a verified fix";
+    const transitive =
+      "Transitive: 0 affected packages -> 1 | 0 fixed | 2 added | 0 still affected";
 
     expect(text.startsWith("Upgrade review - 1 package")).toBe(true);
     expect(text).not.toContain("pkg_upgrade_review");
     expect(text).toContain("npm:zod 4.3.6 -> 4.4.3 (minor)");
     expect(text).toContain("Security");
-    expect(text).toContain(
-      "Direct: 0 affected -> 1 affected | 0 fixed | 1 added | 0 still present",
-    );
-    expect(text).toContain(
-      "Transitive: 0 affected packages -> 1 | 0 fixed | 2 added | 0 still affected",
-    );
+    expect(words).toContain(direct);
+    expect(words).toContain(transitive);
     expect(text).toContain("Added direct advisories");
     expect(text).toContain("Added transitive vulnerable packages");
-    expect(
-      text.indexOf(
-        "Direct: 0 affected -> 1 affected | 0 fixed | 1 added | 0 still present",
-      ),
-    ).toBeLessThan(
-      text.indexOf(
-        "Transitive: 0 affected packages -> 1 | 0 fixed | 2 added | 0 still affected",
-      ),
+    expect(words.indexOf(direct)).toBeLessThan(words.indexOf(transitive));
+    expect(words.indexOf(transitive)).toBeLessThan(
+      words.indexOf("Added direct advisories"),
     );
-    expect(
-      text.indexOf(
-        "Transitive: 0 affected packages -> 1 | 0 fixed | 2 added | 0 still affected",
-      ),
-    ).toBeLessThan(text.indexOf("Added direct advisories"));
     expect(text.indexOf("Added direct advisories")).toBeLessThan(
       text.indexOf("Added transitive vulnerable packages"),
     );
@@ -1410,7 +1401,7 @@ describe("round 2 upgrade evidence", () => {
     }
     expect(result.reviews[0]!.unknowns).toEqual(["owned by core"]);
   });
-  it("omits producer NOT_ASSESSED prose on still-present rows while retaining JSON evidence", async () => {
+  it("omits producer NOT_ASSESSED prose on rows without a verified fix while retaining JSON evidence", async () => {
     const backend = structuredClone(backendResponse);
     backend.reviews[0]!.security.notAddressed = [
       {
@@ -1433,7 +1424,7 @@ describe("round 2 upgrade evidence", () => {
       request.options,
     );
     const text = formatPackageUpgradeReviewTerminal(result);
-    expect(text).toContain("Still present");
+    expect(text).toContain("Current direct advisories without a verified fix");
     expect(text).toContain("GHSA-new");
     expect(text).not.toContain("no concrete version assessed");
     expect(result.reviews[0]!.security.notAddressed[0]!.assessmentStatus).toBe(

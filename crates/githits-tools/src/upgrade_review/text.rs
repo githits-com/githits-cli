@@ -344,7 +344,7 @@ impl Text {
         self.wrapped(
             "  Direct: ",
             &format!(
-                "{} affected -> {} affected | {} fixed | {} added | {} still present",
+                "{} affected -> {} affected | {} fixed | {} added | {} without a verified fix",
                 display_count(current, "unknown"),
                 display_count(target, "unknown"),
                 display_count(fixed, "unknown"),
@@ -376,7 +376,11 @@ impl Text {
         for (label, findings, style) in [
             ("Added direct advisories", &evidence.introduced, "33"),
             ("Fixed direct advisories", &evidence.fixed, ""),
-            ("Still present direct advisories", &evidence.unchanged, "33"),
+            (
+                "Current direct advisories without a verified fix",
+                &evidence.unchanged,
+                "33",
+            ),
         ] {
             if let Some(findings) = findings {
                 self.advisories(label, findings, style);

@@ -302,13 +302,12 @@ and dependency-issue evidence returned all 30 reviews with guide metadata.
 
 Direct advisory deltas use backend logical advisory identities (`id` and
 aliases). JSON retains the `introduced`, `fixed`, and `unchanged` aliases.
-Compact text counts retained current advisories as findings without a verified
+Text counts retained current advisories as findings without a verified
 fix. Use the confirmed target list for affectedness. Transitive diffs are
 package/advisory-aware. A changed dependency version with the same affected
 advisory remains still present. A package can have both introduced and retained
-advisories. Security
-pages retain totalCount/truncated metadata; complete changelog pagination does not
-make those bounded security details complete.
+advisories. Security pages retain `totalCount` and `truncated` metadata.
+Changelog pagination leaves the security page bounds in place.
 
 Detailed review text and JSON select PkgSeer's `advisoryPublications` on
 findings they expose. Direct pointers belong to the comparison-side advisory
