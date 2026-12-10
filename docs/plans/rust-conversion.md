@@ -377,6 +377,12 @@ reorientation.
 
 ## Phase 5: Host features
 
+**Open item after native browser login.** Fix credential pairing in TypeScript
+and Rust file and keychain storage. A failed token write after a successful
+OAuth exchange must leave a usable client and token pair. Use the existing
+storage and lock, and cover the interrupted write in both hosts with fixture
+credentials. See [the login cleanup review](https://github.com/githits-com/githits-cli/pull/651#discussion_r4870471935).
+
 ### Credential storage, status, logout and refresh
 
 A user already signed in with TypeScript can continue using Rust tools and

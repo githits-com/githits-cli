@@ -839,6 +839,11 @@ describe("loginFlow", () => {
       expect(result.message).toContain("Run the same command again");
       expect(close).toHaveBeenCalledTimes(1);
       expect(authStorage.clearActiveClient).not.toHaveBeenCalled();
+      expect(authStorage.saveAuthSession).not.toHaveBeenCalledWith(
+        mcpUrl,
+        expect.anything(),
+        expect.anything(),
+      );
     } finally {
       globalThis.setTimeout = timeout;
     }
