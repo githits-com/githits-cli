@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
   cpSync,
   existsSync,
+  constants as fsConstants,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -95,6 +97,7 @@ export interface AgentEvalOptions {
   codexConfig?: CodexEvalConfig;
   surface: EvalSurface;
   server: ServerMode;
+  cliBin?: string;
   mcpProtocol?: McpProtocol;
   guidanceProfile?: GuidanceProfile;
   intentProfile: IntentProfile;
@@ -225,6 +228,7 @@ export interface AgentEvalMetricsRunInput {
 
 const MCP_CONFIG_ENV_KEYS = [
   "GITHITS_API_URL",
+  "GITHITS_PUBLIC_API_URL",
   "GITHITS_MCP_URL",
   "GITHITS_CODE_NAV_URL",
   "GITHITS_ENV",
@@ -325,6 +329,7 @@ interface ProjectGuidancePlan {
 
 const PASSTHROUGH_ENV_KEYS = [
   "GITHITS_API_URL",
+  "GITHITS_PUBLIC_API_URL",
   "GITHITS_MCP_URL",
   "GITHITS_CODE_NAV_URL",
   "GITHITS_ENV",
@@ -385,6 +390,17 @@ function defaultOutDir(repoRoot: string): string {
 type TargetRootOptions = Pick<AgentEvalOptions, "repoRoot"> & {
   targetRoot?: string;
 };
+
+type CliLaunchOptions = TargetRootOptions &
+  Pick<AgentEvalOptions, "server" | "publishedPackage" | "cliBin">;
+
+type McpLaunchOptions = CliLaunchOptions &
+  Partial<
+    Pick<
+      AgentEvalOptions,
+      "agent" | "experimentalTools" | "guidanceProfile" | "mcpProtocol"
+    >
+  >;
 
 function effectiveTargetRoot(options: TargetRootOptions): string {
   return options.targetRoot ?? options.repoRoot;
@@ -448,6 +464,12 @@ export function parseArgs(
           "--server must be local or published",
         );
         options.server = value;
+        break;
+      }
+      case "--cli-bin": {
+        const value = argv[++i];
+        assert(value && !value.startsWith("--"), "--cli-bin requires a path");
+        options.cliBin = resolve(repoRoot, value);
         break;
       }
       case "--surface": {
@@ -602,6 +624,7 @@ export function parseArgs(
     );
   }
   validateExperimentalToolsScope(options);
+  validateCliBinaryScope(options);
   assert(
     options.mcpProtocol === undefined ||
       (options.surface === "mcp" &&
@@ -632,6 +655,17 @@ export function parseArgs(
   }
   options.workloads = options.workloads.map((path) => resolve(repoRoot, path));
   return options;
+}
+
+function validateCliBinaryScope(
+  options: Pick<AgentEvalOptions, "cliBin" | "server" | "experimentalTools">,
+): void {
+  if (options.cliBin === undefined) return;
+  assert(options.server === "local", "--cli-bin requires --server local");
+  assert(
+    !options.experimentalTools,
+    "--experimental-tools requires the TypeScript launcher",
+  );
 }
 
 export function validateExperimentalToolsScope(
@@ -690,6 +724,7 @@ Options:
   --reasoning-effort minimal|low|medium|high|xhigh|max|ultra  Codex reasoning effort
   --surface mcp|skills            GitHits access surface under test (default: mcp)
   --server local|published        GitHits source mode: local checkout or published package (default: local)
+  --cli-bin <path>                Use a release-built Rust binary in local mode
   --mcp-protocol legacy|modern    Select the local MCP protocol for Claude or Codex
   --workload <path>               Workload markdown path, repeatable
   --concurrency <positive integer> Maximum workloads to run concurrently (default: 1)
@@ -705,16 +740,7 @@ Options:
 }
 
 export function buildMcpConfig(
-  options: Pick<
-    AgentEvalOptions,
-    "server" | "repoRoot" | "publishedPackage"
-  > & {
-    targetRoot?: string;
-    experimentalTools?: boolean;
-    guidanceProfile?: GuidanceProfile;
-    agent?: AgentName;
-    mcpProtocol?: McpProtocol;
-  },
+  options: McpLaunchOptions,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): McpServerConfig {
   const command = buildMcpCommand(options, baseEnv);
@@ -725,43 +751,41 @@ export function buildMcpConfig(
   };
 }
 
+function buildGitHitsLaunch(options: CliLaunchOptions): Omit<McpLaunch, "env"> {
+  if (options.server === "published") {
+    return { command: "npx", args: ["-y", options.publishedPackage] };
+  }
+  if (options.cliBin !== undefined)
+    return { command: options.cliBin, args: [] };
+  return {
+    command: "bun",
+    args: ["run", "--cwd", effectiveTargetRoot(options), "dev"],
+  };
+}
+
 function buildMcpCommand(
-  options: Pick<
-    AgentEvalOptions,
-    "server" | "repoRoot" | "publishedPackage"
-  > & {
-    targetRoot?: string;
-    experimentalTools?: boolean;
-    guidanceProfile?: GuidanceProfile;
-    agent?: AgentName;
-    mcpProtocol?: McpProtocol;
-  },
+  options: McpLaunchOptions,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): McpServerConfig["mcpServers"]["githits"] {
   const env = { ...(buildMcpServerEnv(baseEnv) ?? {}) };
-  if (options.server === "local") {
-    if (options.agent === "codex" && options.mcpProtocol === "modern") {
-      env.CODEX_MCP_PROTOCOL_VERSION = "2026-07-28";
-    }
-    const targetRoot = effectiveTargetRoot(options);
-    return {
-      command: "bun",
-      args: [
-        "run",
-        "--cwd",
-        targetRoot,
-        "dev",
-        "mcp",
-        "start",
-        ...(options.experimentalTools ? ["--experimental-tools"] : []),
-      ],
-      ...(Object.keys(env).length > 0 ? { env } : {}),
-    };
+  if (
+    options.server === "local" &&
+    options.agent === "codex" &&
+    options.mcpProtocol === "modern"
+  ) {
+    env.CODEX_MCP_PROTOCOL_VERSION = "2026-07-28";
   }
-
+  const { command, args } = buildGitHitsLaunch(options);
   return {
-    command: "npx",
-    args: ["-y", options.publishedPackage, "mcp", "start"],
+    command,
+    args: [
+      ...args,
+      "mcp",
+      "start",
+      ...(options.server === "local" && options.experimentalTools
+        ? ["--experimental-tools"]
+        : []),
+    ],
     ...(Object.keys(env).length > 0 ? { env } : {}),
   };
 }
@@ -808,16 +832,7 @@ function buildCodexMcpEnvVars(
 }
 
 export function buildCodexConfig(
-  options: Pick<
-    AgentEvalOptions,
-    "server" | "repoRoot" | "publishedPackage"
-  > & {
-    targetRoot?: string;
-    experimentalTools?: boolean;
-    guidanceProfile?: GuidanceProfile;
-    reasoningEffort?: CodexReasoningEffort;
-    mcpProtocol?: McpProtocol;
-  },
+  options: McpLaunchOptions & Pick<AgentEvalOptions, "reasoningEffort">,
   baseEnv: NodeJS.ProcessEnv = process.env,
   command: McpLaunch = buildMcpCommand({ ...options, agent: "codex" }, baseEnv),
 ): string {
@@ -854,16 +869,7 @@ export function buildCodexConfig(
 }
 
 export function buildCodexConfigArgs(
-  options: Pick<
-    AgentEvalOptions,
-    "server" | "repoRoot" | "publishedPackage"
-  > & {
-    targetRoot?: string;
-    experimentalTools?: boolean;
-    guidanceProfile?: GuidanceProfile;
-    reasoningEffort?: CodexReasoningEffort;
-    mcpProtocol?: McpProtocol;
-  },
+  options: McpLaunchOptions & Pick<AgentEvalOptions, "reasoningEffort">,
   baseEnv: NodeJS.ProcessEnv = process.env,
   command: McpLaunch = buildMcpCommand({ ...options, agent: "codex" }, baseEnv),
 ): string[] {
@@ -907,14 +913,7 @@ export function buildCodexConfigArgs(
 }
 
 export function buildOpenCodeConfig(
-  options: Pick<
-    AgentEvalOptions,
-    "server" | "repoRoot" | "publishedPackage"
-  > & {
-    targetRoot?: string;
-    experimentalTools?: boolean;
-    guidanceProfile?: GuidanceProfile;
-  },
+  options: McpLaunchOptions,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): OpenCodeConfig {
   const command = buildMcpCommand(options, baseEnv);
@@ -946,41 +945,27 @@ function shQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-function writeGitHitsShim(
-  options: Pick<
-    AgentEvalOptions,
-    "server" | "repoRoot" | "publishedPackage"
-  > & { targetRoot?: string },
-  binDir: string,
-): string {
+function writeGitHitsShim(options: CliLaunchOptions, binDir: string): string {
   mkdirSync(binDir, { recursive: true });
   const isWindows = process.platform === "win32";
   const shimPath = join(binDir, isWindows ? "githits.cmd" : "githits");
-  const targetRoot = effectiveTargetRoot(options);
+  const { command, args } = buildGitHitsLaunch(options);
   if (isWindows) {
-    const command =
-      options.server === "local"
-        ? `bun run --cwd "${targetRoot}" dev %*`
-        : `npx -y "${options.publishedPackage}" %*`;
-    writeFileSync(shimPath, `@echo off\r\n${command}\r\n`);
+    const cmdQuote = (value: string): string =>
+      `"${value.replaceAll("%", "%%")}"`;
+    const cmdLaunch = [command, ...args].map(cmdQuote).join(" ");
+    writeFileSync(shimPath, `@echo off\r\n${cmdLaunch} %*\r\n`);
     const psQuote = (value: string): string =>
       `'${value.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
-    const psLauncher = options.server === "local" ? "bun" : "npx";
-    const psCommand =
-      options.server === "local"
-        ? `& bun run --cwd ${psQuote(targetRoot)} dev @args`
-        : `& npx -y ${psQuote(options.publishedPackage)} @args`;
+    const psLaunch = [command, ...args].map(psQuote).join(" ");
     writeFileSync(
       join(binDir, "githits.ps1"),
-      `\uFEFFif (-not (Get-Command ${psLauncher} -ErrorAction SilentlyContinue)) { exit 127 }\r\n${psCommand}\r\nexit $LASTEXITCODE\r\n`,
+      `\uFEFFif (-not (Get-Command ${psQuote(command)} -ErrorAction SilentlyContinue)) { exit 127 }\r\n& ${psLaunch} @args\r\nexit $LASTEXITCODE\r\n`,
     );
     return shimPath;
   }
-  const command =
-    options.server === "local"
-      ? `exec bun run --cwd ${shQuote(targetRoot)} dev "$@"`
-      : `exec npx -y ${shQuote(options.publishedPackage)} "$@"`;
-  writeFileSync(shimPath, `#!/bin/sh\n${command}\n`);
+  const shLaunch = [command, ...args].map(shQuote).join(" ");
+  writeFileSync(shimPath, `#!/bin/sh\nexec ${shLaunch} "$@"\n`);
   chmodSync(shimPath, 0o755);
   return shimPath;
 }
@@ -1009,10 +994,7 @@ function assertMissing(path: string, description: string): void {
 }
 
 function planSkillsWorkspace(
-  options: Pick<
-    AgentEvalOptions,
-    "server" | "repoRoot" | "publishedPackage"
-  > & { targetRoot?: string },
+  options: CliLaunchOptions,
   workspaceDir: string,
   requestedSourceChildren?: string[],
   includeCliShim = true,
@@ -1068,10 +1050,7 @@ function planSkillsWorkspace(
 }
 
 function applySkillWorkspacePlan(
-  options: Pick<
-    AgentEvalOptions,
-    "server" | "repoRoot" | "publishedPackage"
-  > & { targetRoot?: string },
+  options: CliLaunchOptions,
   plan: SkillWorkspacePlan,
 ): SkillInstallationMetadataBase {
   for (const installedDir of plan.installedDirs) {
@@ -1094,10 +1073,7 @@ function applySkillWorkspacePlan(
 }
 
 export function prepareSkillsWorkspace(
-  options: Pick<
-    AgentEvalOptions,
-    "server" | "repoRoot" | "publishedPackage"
-  > & { targetRoot?: string },
+  options: CliLaunchOptions,
   workspaceDir: string,
 ): SkillInstallationMetadata {
   const installation = applySkillWorkspacePlan(
@@ -2315,18 +2291,11 @@ export function buildCodexCommand(
   workspaceDir: string,
   finalMessagePath: string,
   schemaPath: string,
-  options: Pick<
-    AgentEvalOptions,
-    | "server"
-    | "repoRoot"
-    | "publishedPackage"
-    | "model"
-    | "reasoningEffort"
-    | "guidanceProfile"
-    | "codexConfig"
-    | "codexReportFormat"
-    | "mcpProtocol"
-  > & { surface?: EvalSurface; targetRoot?: string },
+  options: McpLaunchOptions &
+    Pick<
+      AgentEvalOptions,
+      "model" | "reasoningEffort" | "codexConfig" | "codexReportFormat"
+    > & { surface?: EvalSurface },
   baseEnv: NodeJS.ProcessEnv = process.env,
   mcpLaunch?: McpLaunch,
 ): string[] {
@@ -2874,6 +2843,19 @@ export async function runAgentEval(
   options: AgentEvalOptions,
   dependencies: AgentEvalDependencies = DEFAULT_AGENT_EVAL_DEPENDENCIES,
 ): Promise<void> {
+  validateCliBinaryScope(options);
+  if (options.cliBin !== undefined) {
+    assert(
+      isAbsolute(options.cliBin) &&
+        statSync(options.cliBin, { throwIfNoEntry: false })?.isFile(),
+      "--cli-bin must point to an existing executable file",
+    );
+    try {
+      accessSync(options.cliBin, fsConstants.X_OK);
+    } catch {
+      throw new Error("--cli-bin must point to an executable file");
+    }
+  }
   if (options.codexConfigPath) {
     options = {
       ...options,
@@ -3013,6 +2995,9 @@ export async function runAgentEval(
       : {}),
     surface: options.surface,
     server: options.server,
+    ...(options.cliBin !== undefined
+      ? { cliBin: redactText(options.cliBin, runtimeConfigRedactionValues) }
+      : {}),
     ...(options.mcpProtocol ? { mcpProtocol: options.mcpProtocol } : {}),
     guidanceProfile: options.guidanceProfile,
     scenario: validateScenarioScope(options),

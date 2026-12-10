@@ -29,6 +29,7 @@ const claudeRunSchema = z.object({
   model: z.string().min(1).optional(),
   surface: z.literal("skills"),
   server: z.literal("local"),
+  cliBin: z.undefined().optional(),
   dryRun: z.literal(false),
   experimentalTools: z.literal(false),
   scenario: z.null(),

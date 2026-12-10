@@ -29,7 +29,7 @@ judge answer quality.
 ## What Is Under Test
 
 - MCP local mode starts the MCP server from this checkout with
-  `bun run --cwd <repo> dev mcp start`.
+  `bun run --cwd <repo> dev mcp start` by default.
 - MCP published mode starts the MCP server with `npx -y githits@latest mcp start`
   by default.
 - Skills mode copies this checkout's `skills/` directory into the isolated
@@ -48,6 +48,27 @@ judge answer quality.
 - To evaluate `quick_start` or MCP description changes, change branch/source
   and run local mode.
 - To evaluate skill instruction changes, use `--surface skills --server local`.
+
+### Native Rust comparisons
+
+Build the binary with `cargo build --locked --workspace --release` and pass
+`--cli-bin target/release/githits` to a one-off `agent:e2e --server local`
+run. Use `githits.exe` on Windows. The MCP surface starts the selected
+binary with `mcp start`. The skills surface puts a shim for the same binary on
+the isolated workspace's `PATH` and installs skills from the target checkout.
+Relative binary paths resolve from the measurement checkout. Select a binary
+built from the intended target revision. The run records its path in
+`run.json`. Published mode and the TypeScript-only `--experimental-tools`
+flag are incompatible with `--cli-bin`.
+
+Run the same workload with and without `--cli-bin` into separate output
+directories. Use `agent:e2e:report --compare` to compare calls and final
+reports locally. The MCP child uses the caller's existing GitHits auth
+configuration. On the skills surface, use the existing `GITHITS_API_TOKEN`
+environment input if the disposable home cannot access a login. Supply the
+credential from a secure store. The harness redacts its value from artifacts.
+
+### TypeScript CLI comparisons in CI
 
 The `Agent Evals` workflow also supports a manual `cli-comparison` mode. Supply
 full `baseline_sha` and `candidate_sha` commit IDs. It runs the same stable
@@ -909,6 +930,7 @@ Useful options:
 --out <dir>                     Output directory, default `.agent-eval/runs/<timestamp>`
 --timeout <seconds>             Per-workload timeout, default 300
 --published-package <spec>      Published package spec, default `githits@latest`
+--cli-bin <path>                Release-built Rust binary for one-off local MCP or skills evals
 --workload <path>               Repeatable workload path
 --experimental-tools            Enable local experimental MCP tools for this eval/session
 --mcp-protocol <legacy|modern>   Select the wire mode for Claude/Codex local MCP workload evals
@@ -940,6 +962,7 @@ GitHits backend selection and URL overrides are passed through when set:
 
 - `GITHITS_ENV`
 - `GITHITS_API_URL`
+- `GITHITS_PUBLIC_API_URL` (native CLI and MCP)
 - `GITHITS_MCP_URL`
 - `GITHITS_CODE_NAV_URL`
 - `GITHITS_API_TOKEN`

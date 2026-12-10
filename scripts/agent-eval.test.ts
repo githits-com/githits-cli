@@ -511,6 +511,138 @@ describe("agent eval harness", () => {
     }
   });
 
+  it("resolves and restricts the native binary option to supported local runs", () => {
+    const root = resolve("harness");
+    const native = ["--cli-bin", "release build/githits"];
+    expect(
+      parseArgs([...native, "--target-root", "../target"], root).cliBin,
+    ).toBe(join(root, "release build", "githits"));
+    expect(() => parseArgs(["--cli-bin", "--dry-run"], root)).toThrow(
+      "--cli-bin requires a path",
+    );
+    expect(() => parseArgs([...native, "--server", "published"], root)).toThrow(
+      "--cli-bin requires --server local",
+    );
+    expect(() => parseArgs([...native, "--experimental-tools"], root)).toThrow(
+      "--experimental-tools requires the TypeScript launcher",
+    );
+  });
+
+  it("rejects a missing binary or directory before creating run artifacts", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agent-eval-native-"));
+    try {
+      for (const binary of [join(root, "missing"), root]) {
+        const options = parseArgs(
+          ["--cli-bin", binary, "--out", "run", "--dry-run"],
+          root,
+        );
+        await expect(runAgentEval(options)).rejects.toThrow(
+          "--cli-bin must point to an existing executable file",
+        );
+        expect(existsSync(options.outDir)).toBe(false);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("uses the native executable for Claude, Codex, and OpenCode MCP launches", () => {
+    const cliBin = resolve("release build", "githits");
+    const options = parseArgs(["--cli-bin", cliBin]);
+    const env = buildEvalEnv({
+      GITHITS_PUBLIC_API_URL: "http://localhost:7070",
+    });
+    const launch = buildMcpConfig(options, env).mcpServers.githits;
+    expect(launch.command).toBe(cliBin);
+    expect(launch.args).toEqual(["mcp", "start"]);
+    expect(launch.env?.GITHITS_PUBLIC_API_URL).toBe("http://localhost:7070");
+    expect(buildCodexConfig(options, env)).toContain(
+      `command = ${JSON.stringify(cliBin)}`,
+    );
+    expect(buildCodexConfigArgs(options, env)).toContain(
+      `mcp_servers.githits.command=${JSON.stringify(cliBin)}`,
+    );
+    expect(buildOpenCodeConfig(options, env).mcp?.githits?.command).toEqual([
+      cliBin,
+      "mcp",
+      "start",
+    ]);
+  });
+
+  it("records the selected binary in a native run artifact", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "agent-eval-native-run-"));
+    try {
+      const options = parseArgs([
+        "--surface",
+        "skills",
+        "--cli-bin",
+        process.execPath,
+        "--out",
+        outDir,
+        "--dry-run",
+      ]);
+      await runAgentEval(options, {
+        baseEnv: {},
+        assertAgentAvailable: async () => {},
+        collectAgentVersions: async () => [undefined, undefined, undefined],
+      });
+      const run = JSON.parse(readFileSync(join(outDir, "run.json"), "utf8"));
+      expect(run).toMatchObject({
+        server: "local",
+        surface: "skills",
+        cliBin: process.execPath,
+      });
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps checkout skills and forwards CLI arguments through the native shim", async () => {
+    const targetRoot = createTargetFixture();
+    const workspaceDir = mkdtempSync(join(tmpdir(), "agent-eval-native-work-"));
+    try {
+      const cliBin = join(targetRoot, "release's 100% build");
+      writeFileSync(cliBin, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 23\n", {
+        mode: 0o755,
+      });
+      const options = parseArgs([
+        "--surface",
+        "skills",
+        "--target-root",
+        targetRoot,
+        "--cli-bin",
+        cliBin,
+      ]);
+      const { sourceDir, cliShim } = prepareSkillsWorkspace(
+        options,
+        workspaceDir,
+      );
+      expect(sourceDir).toBe(join(targetRoot, "skills"));
+      if (process.platform === "win32") {
+        expect(readFileSync(cliShim, "utf8")).toContain(
+          `"${cliBin.replaceAll("%", "%%")}" %*`,
+        );
+        expect(
+          readFileSync(join(dirname(cliShim), "githits.ps1"), "utf8"),
+        ).toContain(`& '${cliBin.replaceAll("'", "''")}' @args`);
+      } else {
+        const child = Bun.spawnSync([
+          cliShim,
+          "pkg",
+          "info",
+          "package with spaces",
+        ]);
+        expect(child.stdout.toString()).toBe(
+          "pkg\ninfo\npackage with spaces\n",
+        );
+        expect(child.exitCode).toBe(23);
+      }
+    } finally {
+      rmSync(targetRoot, { recursive: true, force: true });
+      rmSync(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
   it("uses target root guidance and keeps descriptor roots harness-owned", async () => {
     const targetRoot = createTargetFixture("Target guidance A");
     const targetRootB = createTargetFixture("Target guidance B");

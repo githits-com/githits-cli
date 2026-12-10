@@ -206,7 +206,7 @@ CI:
 | 3 | Shared tool definitions | Tool names, descriptions, input schemas, annotations, and the stable guide have one authored source. Comparison covers the descriptors and output of every ported tool. | 2 (go) |
 | 4 | Tool port | All tools ported in vertical slices, each matching TypeScript output; public API gaps closed; research progress decided | 3; public API additions |
 | 5 | Host features | Login, refresh, logout, status, settings, doctor, [npm update policy](../implementation/update-check.md#native-cli), init and setup work in Rust. Stdio matches TypeScript protocol negotiation, bundled Skills delivery, deadlines and attribution. | 3 |
-| 6 | Distribution prerequisites | The native release reads and writes existing credentials, preserves terminal session grouping and adopts system TLS trust | Stable native auth and attribution to start. |
+| 6 | Distribution prerequisites | The native release reads and writes existing credentials, preserves terminal session grouping, adopts system TLS trust, and runs in isolated agent evals | Stable native auth and attribution to start. |
 | 7 | Cutover | Rehearse native npm distribution, then switch the published CLI to Rust after a short TypeScript freeze. Remove the TypeScript CLI after the switch. | 4, 5, 6 and generally available public API |
 | 8 | Library consumers | `@githits/mcp` consumers can move to the Rust libraries. The authored tool contract moves before any `@githits/mcp` deprecation. | 7 |
 
@@ -458,16 +458,13 @@ cover attribution, cancellation and the delayed-body deadline.
 - Port installed-skill auto-upgrade at `githits mcp` startup with init and
   setup. The general native registration smoke still stops at its
   installed-skill upgrade assertion.
-- Run the agent eval launcher against the native binary during Distribution
-  or Cutover (Phases 6 and 7). The local launcher currently starts TypeScript.
 
 ## Distribution (Phase 6)
 
-Complete the native host prerequisites while the published CLI remains
-TypeScript. The release-binary credential proof comes first, followed by
-terminal-session attribution and TLS trust in separate PRs. The packaging and
-signing rehearsal belongs to [Cutover](#cutover-phase-7-distribution). Native
-init and setup follows the TypeScript setup decisions in Phase 5.
+The release-binary credential proof, terminal-session attribution, system TLS
+trust, and isolated agent eval coverage complete this phase. Packaging, version
+generation, and signing belong to [Cutover](#cutover-phase-7-distribution).
+Native init and setup follows the TypeScript setup decisions in Phase 5.
 
 ### Linux and Windows credential interoperability
 
@@ -490,6 +487,12 @@ and parent-shell fallback. See the [request session contract](../implementation/
 The native CLI uses OS roots and retains certificate and hostname verification.
 Linux supports PEM file and directory overrides.
 See the [native TLS contract](../implementation/config.md#native-tls-trust).
+
+### Isolated agent evals
+
+The one-off agent eval harness runs the release-built Rust binary through
+either local MCP or the isolated skills CLI shim. See
+[native Rust comparisons](../../eval/agentic/README.md#native-rust-comparisons).
 
 ## Cutover (Phase 7 distribution)
 
