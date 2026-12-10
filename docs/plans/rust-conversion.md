@@ -387,8 +387,11 @@ and [#642](https://github.com/githits-com/githits-cli/pull/642),
 [#647](https://github.com/githits-com/githits-cli/pull/647) and
 [#646](https://github.com/githits-com/githits-cli/pull/646).
 
-Personal-token admission by the public API remains unverified. Resolve that
-with an authorized public API probe before cutover.
+Personal-token admission by the public API remains open before cutover.
+The synthetic probes in [#671](https://github.com/githits-com/githits-cli/pull/671#issuecomment-7596243087)
+were rejected. Run the [development probe](../../scripts/probe-personal-token.py)
+locally with an approved personal token in `GITHITS_DEV_PERSONAL_TOKEN`.
+Record the HTTP status and problem code on the PR.
 Decide before cutover whether to carry over `githits auth token` for command
 substitution. Use synthetic credentials in its verification.
 
