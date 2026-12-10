@@ -6,7 +6,7 @@ mod oauth;
 mod session;
 mod storage;
 
-use crate::{Failure, auth_failure, configuration};
+use crate::{Failure, auth_failure, configuration, service_url};
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, BearerToken, Url};
 use serde::{Deserialize, Serialize};
@@ -39,19 +39,15 @@ pub struct Environment {
 
 impl Environment {
     pub fn from_env() -> Result<Self, Failure> {
-        let (api, app_url) = if is_development()? {
-            ("https://api-dev.githits.dev", "https://dev.githits.com/")
+        let development = is_development()?;
+        let app_url = if development {
+            "https://dev.githits.com/"
         } else {
-            ("https://api.githits.dev", "https://app.githits.com/")
+            "https://app.githits.com/"
         };
-        let api_url = env::var_os("GITHITS_PUBLIC_API_URL").unwrap_or_else(|| api.into());
-        let api_url = api_url
-            .to_str()
-            .and_then(|value| Url::parse(value).ok())
-            .ok_or_else(|| configuration("Invalid GITHITS_PUBLIC_API_URL: expected an HTTPS URL or an HTTP loopback URL."))?;
-        ApiClient::validate_base_url(&api_url).map_err(|_| configuration(
-                "Invalid GITHITS_PUBLIC_API_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1].",
-            ))?;
+        let api_url = env::var_os(service_url::PUBLIC_API_URL_ENV)
+            .unwrap_or_else(|| service_url::default_api_url(development).into());
+        let api_url = service_url::api_url(&api_url).map_err(|message| configuration(&message))?;
         let mcp_namespace = auth_scope();
         Ok(Self {
             api_url,

@@ -168,7 +168,9 @@ The TypeScript and native commands use `GITHITS_ACCOUNTS_URL` or the Accounts
 endpoint for the selected environment. They fetch and update settings on the
 account. The local auth configuration supplies credentials, and the existing
 OAuth store records any rotation after Terms acceptance. Terms acceptance from
-noninteractive sessions requires `--yes`.
+noninteractive sessions requires `--yes`. The native command validates setting
+values and obtains Terms confirmation before loading account credentials. Its
+Accounts client treats redirects as failed requests.
 
 Downstream REST and GraphQL clients recognize the structured
 `TERMS_ACCEPTANCE_REQUIRED` response, refresh OAuth at most once, and retry at
@@ -391,8 +393,8 @@ Native Doctor reads the same config and plaintext auth records through the
 read-only auth diagnostics interface. That interface leaves the keyring and
 auth records untouched and uses local files only. The runtime section
 identifies the Rust binary, and its API URL probe reports `GITHITS_PUBLIC_API_URL`
-and the native defaults. The separate code navigation probe shows TypeScript
-configuration for comparing environments.
+or the selected native default URL in both text and JSON. The separate code
+navigation probe shows TypeScript configuration for comparing environments.
 
 ### `githits resolve`
 
