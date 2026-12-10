@@ -3,3 +3,8 @@ export {
   generateCodeVerifier,
   generateState,
 } from "./pkce.js";
+export {
+  isTokenRefreshTimeout,
+  OAUTH_ERROR_DETAIL_FIELDS,
+  TokenRefreshError,
+} from "./token-refresh-error.js";

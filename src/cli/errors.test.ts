@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   FetchTimeoutError,
   SessionIdConfigError,
+  TokenRefreshError,
 } from "@githits/core-internal";
 import { AuthRequiredError } from "@githits/mcp/internal";
 import { CommanderError, InvalidArgumentError } from "commander";
@@ -103,6 +104,21 @@ describe("handleCliError", () => {
       code: "TIMEOUT",
       retryable: true,
       details: { timeoutMs: 1_234 },
+    });
+  });
+
+  it("reports an OAuth HTTP 504 during startup as a retryable timeout", () => {
+    const timeout = new TokenRefreshError(
+      504,
+      '{"detail":"fixture gateway timeout"}',
+    );
+    expect(captureCliError(timeout).output).toBe(
+      "GitHits OAuth request timed out.\n\nTry again.\n",
+    );
+    expect(JSON.parse(captureCliError(timeout, true).output)).toEqual({
+      error: "GitHits OAuth request timed out.",
+      code: "TIMEOUT",
+      retryable: true,
     });
   });
 

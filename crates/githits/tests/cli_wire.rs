@@ -1373,20 +1373,35 @@ fn oauth_metadata(url: &str) -> (&'static str, String) {
 fn example_hosts_distinguish_oauth_and_generation_timeouts() {
     const GATEWAY_TIMEOUT: &str = "504 Gateway Timeout";
     for mcp in [false, true] {
-        for stage in ["proactive", "forced", "generation"] {
+        for stage in [
+            "proactive",
+            "forced-rejection",
+            "forced-gateway",
+            "forced-network",
+            "generation",
+        ] {
             let home = tempfile::tempdir().unwrap();
             let (scope, server) = oauth_test_server(|url| {
                 let refresh_timeout = (GATEWAY_TIMEOUT, "{}".into());
                 match stage {
                     "proactive" => vec![oauth_metadata(url), refresh_timeout],
-                    "forced" => vec![
-                        (
-                            "401 Unauthorized",
-                            r#"{"code":"AUTHENTICATION_REQUIRED"}"#.into(),
-                        ),
-                        oauth_metadata(url),
-                        refresh_timeout,
-                    ],
+                    "forced-rejection" | "forced-gateway" | "forced-network" => {
+                        let mut responses = vec![
+                            (
+                                "401 Unauthorized",
+                                r#"{"code":"AUTHENTICATION_REQUIRED"}"#.into(),
+                            ),
+                            oauth_metadata(url),
+                        ];
+                        match stage {
+                            "forced-rejection" => responses
+                                .push(("400 Bad Request", r#"{"error":"invalid_grant"}"#.into())),
+                            "forced-gateway" => responses.push(refresh_timeout),
+                            // Closing the listener after discovery makes /token unreachable.
+                            _ => {}
+                        }
+                        responses
+                    }
                     _ => vec![(
                         GATEWAY_TIMEOUT,
                         r#"{"code":"TIMEOUT","detail":"Example fixture timed out."}"#.into(),
@@ -1431,22 +1446,35 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                             "POST /token HTTP/1.1",
                         ]
                     );
-                    assert_eq!(error["code"], "BACKEND_ERROR");
+                    assert_eq!(error["code"], "TIMEOUT");
                     assert_eq!(error["retryable"], true);
-                    assert_eq!(message, "Token refresh failed with HTTP 504.");
+                    assert_eq!(message, "GitHits OAuth request timed out.");
                 }
-                "forced" => {
-                    assert_eq!(
-                        routes,
-                        [
-                            "POST /v1/examples/search HTTP/1.1",
-                            "GET /.well-known/oauth-authorization-server HTTP/1.1",
-                            "POST /token HTTP/1.1",
-                        ]
-                    );
-                    assert_eq!(error["code"], "AUTH_REQUIRED");
-                    assert_eq!(error["details"]["authSource"], "server");
-                    assert!(!message.contains("may already have been saved"));
+                "forced-rejection" | "forced-gateway" | "forced-network" => {
+                    let mut expected_routes = vec![
+                        "POST /v1/examples/search HTTP/1.1",
+                        "GET /.well-known/oauth-authorization-server HTTP/1.1",
+                    ];
+                    if stage != "forced-network" {
+                        expected_routes.push("POST /token HTTP/1.1");
+                    }
+                    assert_eq!(routes, expected_routes);
+                    if stage == "forced-rejection" {
+                        assert_eq!(error["code"], "AUTH_REQUIRED");
+                        assert_eq!(error["details"]["authSource"], "server");
+                        assert!(!message.contains("may already have been saved"));
+                    } else {
+                        assert_eq!(error["code"], "TIMEOUT");
+                        assert_eq!(error["retryable"], true);
+                        assert_eq!(
+                            message,
+                            if stage == "forced-network" {
+                                "Could not reach the GitHits OAuth endpoint."
+                            } else {
+                                "GitHits OAuth request timed out."
+                            }
+                        );
+                    }
                 }
                 _ => {
                     assert_eq!(routes, ["POST /v1/examples/search HTTP/1.1"]);

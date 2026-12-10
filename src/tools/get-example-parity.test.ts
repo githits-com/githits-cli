@@ -8,6 +8,7 @@ import {
   type GitHitsService,
   GitHitsServiceImpl,
   RefreshingGitHitsService,
+  TokenRefreshError,
 } from "@githits/core-internal";
 import { exampleAction } from "../commands/example.js";
 import { createMockGitHitsService } from "../services/test-helpers.js";
@@ -138,11 +139,19 @@ describe("get_example parity", () => {
     expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["proactive", "forced"] as const)(
-    "reports a retryable timeout when %s OAuth refresh times out",
-    async (stage) => {
+  it.each([
+    ["proactive", "client deadline"],
+    ["forced", "client deadline"],
+    ["proactive", "HTTP 504"],
+    ["forced", "HTTP 504"],
+  ] as const)(
+    "reports a retryable timeout for %s OAuth refresh with a %s",
+    async (stage, failure) => {
+      const gatewayTimeout = failure === "HTTP 504";
       const timeout = async (): Promise<never> => {
-        throw new FetchTimeoutError(1_234);
+        throw gatewayTimeout
+          ? new TokenRefreshError(504, '{"detail":"fixture gateway timeout"}')
+          : new FetchTimeoutError(1_234);
       };
       const forceRefresh = mock(timeout);
       const search = mock(async (): Promise<never> => {
@@ -158,10 +167,12 @@ describe("get_example parity", () => {
         () => createMockGitHitsService({ search }),
       );
       const expected = {
-        error: "Failed to get example: Request timed out after 1234ms.",
+        error: gatewayTimeout
+          ? "GitHits OAuth request timed out."
+          : "Failed to get example: Request timed out after 1234ms.",
         code: "TIMEOUT",
         retryable: true,
-        details: { timeoutMs: 1_234 },
+        ...(gatewayTimeout ? {} : { details: { timeoutMs: 1_234 } }),
       };
 
       expect(await cliJsonError(service)).toEqual(expected);

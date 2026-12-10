@@ -6,10 +6,14 @@ import {
   generateCodeChallenge,
   generateCodeVerifier,
   generateState,
+  OAUTH_ERROR_DETAIL_FIELDS,
   parseHttpErrorDetail,
+  TokenRefreshError,
   validateServiceUrl,
 } from "@githits/core-internal";
 import { z } from "zod";
+
+export { TokenRefreshError };
 
 /**
  * OAuth Authorization Server metadata from .well-known endpoint.
@@ -113,28 +117,6 @@ export interface RefreshTokenResponse {
 export type TerminalRefreshFailureReason =
   | "invalid_client"
   | "invalid_refresh_token";
-
-export class TokenRefreshError extends Error {
-  readonly status: number;
-  readonly body: string;
-  readonly oauthError: string | undefined;
-  readonly oauthErrorDescription: string | undefined;
-
-  constructor(status: number, body: string) {
-    const details = parseOAuthErrorBody(body);
-    const description = parseHttpErrorDetail(body, OAUTH_ERROR_DETAIL_FIELDS);
-    super(
-      description
-        ? `Token refresh failed with HTTP ${status}: ${description}`
-        : `Token refresh failed with HTTP ${status}`,
-    );
-    this.name = "TokenRefreshError";
-    this.status = status;
-    this.body = body;
-    this.oauthError = details.oauthError;
-    this.oauthErrorDescription = details.oauthErrorDescription;
-  }
-}
 
 /**
  * Parameters for DCR registration.
@@ -519,45 +501,6 @@ export function classifyTerminalRefreshError(
 
   return undefined;
 }
-
-function parseOAuthErrorBody(body: string): {
-  oauthError: string | undefined;
-  oauthErrorDescription: string | undefined;
-} {
-  try {
-    const parsed = JSON.parse(body) as Record<string, unknown>;
-    return {
-      // OAuth uses error; Supabase's legacy and versioned HTTP envelopes use
-      // error_code and code respectively. Numeric code values are HTTP status.
-      oauthError:
-        stringField(parsed.error) ??
-        stringField(parsed.error_code) ??
-        stringField(parsed.code),
-      oauthErrorDescription:
-        stringField(parsed.error_description) ??
-        stringField(parsed.errorDescription) ??
-        stringField(parsed.message) ??
-        stringField(parsed.msg),
-    };
-  } catch {
-    return {
-      oauthError: undefined,
-      oauthErrorDescription: undefined,
-    };
-  }
-}
-
-function stringField(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value : undefined;
-}
-
-const OAUTH_ERROR_DETAIL_FIELDS = [
-  "detail",
-  "error_description",
-  "message",
-  "msg",
-  "error",
-] as const;
 
 const OAUTH_METADATA_SCHEMA = z.object({
   authorization_endpoint: z.string().min(1),

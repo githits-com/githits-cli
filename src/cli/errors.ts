@@ -1,5 +1,6 @@
 import {
   FetchTimeoutError,
+  isTokenRefreshTimeout,
   normalizeSingleLineText,
   SessionIdConfigError,
 } from "@githits/core-internal";
@@ -44,7 +45,7 @@ export function handleCliError(
     deps.exit(0);
   }
 
-  if (error instanceof FetchTimeoutError) {
+  if (error instanceof FetchTimeoutError || isTokenRefreshTimeout(error)) {
     const mapped = mapGitHitsServiceError("run command", error, "cli");
     const output = deps.json
       ? JSON.stringify(buildCliMappedErrorPayload(mapped))

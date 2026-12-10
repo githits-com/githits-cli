@@ -4,6 +4,7 @@ import {
   ExampleResponseTimeoutError,
   FetchTimeoutError,
   GitHitsRequestTimeoutError,
+  isTokenRefreshTimeout,
 } from "@githits/core-internal/browser";
 import type { MappedError } from "./mapped-error.js";
 import { mapProviderReauthenticationError } from "./provider-reauthentication-error-map.js";
@@ -73,6 +74,14 @@ export function mapGitHitsServiceError(
       message: operationFailureMessage(operation, error.message),
       retryable: true,
       details: { timeoutMs: error.timeoutMs },
+    };
+  }
+
+  if (isTokenRefreshTimeout(error)) {
+    return {
+      code: "TIMEOUT",
+      message: "GitHits OAuth request timed out.",
+      retryable: true,
     };
   }
 

@@ -262,13 +262,17 @@ pub(super) mod tests {
     }
 
     fn set_up() -> (tempfile::TempDir, LocalAuth, FakeKeyring) {
+        set_up_at_scope(SCOPE)
+    }
+
+    fn set_up_at_scope(scope: &str) -> (tempfile::TempDir, LocalAuth, FakeKeyring) {
         let home = tempfile::tempdir().unwrap();
         let state_dir = home.path().join(".githits");
         let canonical = home.path().join("config/auth");
         let legacy = vec![state_dir.clone(), home.path().join("legacy/app/auth")];
         let keyring = FakeKeyring::default();
         for directory in std::iter::once(&canonical).chain(&legacy) {
-            for namespace in [SCOPE, OTHER] {
+            for namespace in [scope, OTHER] {
                 TOKENS
                     .update(
                         directory,
@@ -312,8 +316,8 @@ pub(super) mod tests {
             }
         }
         let store = LocalAuth {
-            scope: format!("{SCOPE}/"),
-            namespace: SCOPE.into(),
+            scope: format!("{scope}/"),
+            namespace: scope.into(),
             mode: StorageMode::File,
             config_path: canonical.with_file_name("config.toml"),
             canonical,
@@ -407,6 +411,13 @@ pub(super) mod tests {
 
     pub(in crate::auth) fn session_fixture() -> (tempfile::TempDir, Arc<LocalAuth>) {
         let (home, store, _) = set_up();
+        (home, Arc::new(store))
+    }
+
+    pub(in crate::auth) fn session_fixture_at_scope(
+        scope: &str,
+    ) -> (tempfile::TempDir, Arc<LocalAuth>) {
+        let (home, store, _) = set_up_at_scope(scope);
         (home, Arc::new(store))
     }
 

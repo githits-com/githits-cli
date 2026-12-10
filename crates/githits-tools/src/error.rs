@@ -227,7 +227,9 @@ impl ToolError {
                 details: retry_after_seconds.map(|seconds| json!({"retryAfterSeconds": seconds})),
                 ..Self::new("RATE_LIMITED", message, true)
             },
-            ApiError::Timeout => Self::new("TIMEOUT", message, true),
+            ApiError::Timeout | ApiError::AuthenticationRefreshTimeout { .. } => {
+                Self::new("TIMEOUT", message, true)
+            }
             ApiError::Network => Self::new("NETWORK", message, true),
             ApiError::UpstreamFailure { retryable } => {
                 Self::new("BACKEND_ERROR", message, retryable)
@@ -306,7 +308,9 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
         ),
         ApiError::Forbidden => ToolError::new("ACCESS_DENIED", message, false),
         ApiError::TermsAcceptanceRequired(problem) => source_terms(&problem, false),
-        ApiError::Timeout => ToolError::new("TIMEOUT", message, true),
+        ApiError::Timeout | ApiError::AuthenticationRefreshTimeout { .. } => {
+            ToolError::new("TIMEOUT", message, true)
+        }
         ApiError::Network => ToolError::new("NETWORK", message, true),
         ApiError::MalformedResponse => ToolError::new("PROTOCOL_ERROR", malformed, false),
         ApiError::InvalidRequest { code, detail } => ToolError {
