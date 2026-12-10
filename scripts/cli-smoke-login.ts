@@ -4,6 +4,8 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
+  rmdirSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -49,6 +51,13 @@ const CASES = [
   { name: "bad metadata JSON", seed: "none", outcome: "metadata" },
   { name: "bind failure", seed: "none", outcome: "bind" },
   { name: "storage failure", seed: "none", outcome: "storage" },
+  {
+    name: "token write failure after exchange",
+    seed: "valid",
+    outcome: "final-save",
+    force: true,
+    changePort: true,
+  },
   { name: "invalid callback port", seed: "none", outcome: "port" },
   { name: "browser launcher", seed: "none", outcome: "browser" },
   {
@@ -138,6 +147,8 @@ async function runLogin(
     process.platform === "win32" ? env.APPDATA : env.XDG_CONFIG_HOME;
   ok(configRoot);
   const dir = join(configRoot, "githits", "auth");
+  const tokenPath = join(dir, "auth.json");
+  const priorTokenPath = join(dir, "auth.fixture-backup.json");
   const reservation = reservePort();
   const port = reservation.port;
   ok(port);
@@ -181,6 +192,12 @@ async function runLogin(
         case "/token": {
           const form = new URLSearchParams(await request.text());
           exchanges.push(form);
+          if (outcome === "final-save") {
+            // Preflight has passed. Block only the token write without
+            // preventing the separate client registration write.
+            renameSync(tokenPath, priorTokenPath);
+            mkdirSync(tokenPath);
+          }
           if (outcome === "overlap" && form.get("code") === "fixture-code") {
             exchangeStarted.resolve();
             await gate.promise;
@@ -242,7 +259,7 @@ async function runLogin(
     );
     if (seed !== "stale")
       writeFileSync(
-        join(dir, "auth.json"),
+        tokenPath,
         JSON.stringify({ version: 1, tokens: { [scope]: oldToken } }),
       );
   }
@@ -434,6 +451,20 @@ async function runLogin(
         : 1,
       `${scenario.name} exit status`,
     );
+    if (outcome === "final-save") {
+      deepStrictEqual(requests, [
+        "GET /.well-known/oauth-authorization-server",
+        "POST /register",
+        "POST /token",
+      ]);
+      deepStrictEqual(
+        stderr.replaceAll("\r\n", "\n"),
+        "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run 'githits login --force'.\n\n",
+      );
+      ok(!stdout.includes("Recovery steps:"));
+      rmdirSync(tokenPath);
+      renameSync(priorTokenPath, tokenPath);
+    }
     if (
       [
         "fresh",
@@ -489,6 +520,10 @@ async function runLogin(
     if (outcome === "transient" || outcome === "denied") {
       deepStrictEqual(stored, oldToken);
       deepStrictEqual(client, oldClient);
+    } else if (outcome === "final-save") {
+      deepStrictEqual(stored, oldToken);
+      deepStrictEqual(client.clientId, "fixture-new-client");
+      deepStrictEqual(client.redirectUri, baseCallback);
     } else if (outcome === "rejected") {
       deepStrictEqual(stored, oldToken);
       deepStrictEqual(client, null);

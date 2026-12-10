@@ -633,7 +633,7 @@ describe("loginFlow", () => {
     expect(authStorage.clearActiveClient).not.toHaveBeenCalledWith(mcpUrl);
   });
 
-  it("returns a storage failure when final auth-session persistence fails", async () => {
+  it("tells the user to force login when the exchanged credentials cannot be saved", async () => {
     const saveAuthSession = mock((baseUrl: string) =>
       baseUrl.includes("__githits_storage_probe__")
         ? Promise.resolve()
@@ -654,7 +654,8 @@ describe("loginFlow", () => {
 
     expect(result).toEqual({
       status: "failed",
-      message: "Cannot persist OAuth credentials: keychain write failed",
+      message:
+        "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run 'githits login --force'.",
     });
     expect(saveAuthSession).toHaveBeenCalledTimes(2);
   });

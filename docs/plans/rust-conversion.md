@@ -369,12 +369,6 @@ reorientation.
 
 ## Phase 5: Host features
 
-**Open item after native browser login.** Fix credential pairing in TypeScript
-and Rust file and keychain storage. A failed token write after a successful
-OAuth exchange must leave a usable client and token pair. Use the existing
-storage and lock, and cover the interrupted write in both hosts with fixture
-credentials. See [the login cleanup review](https://github.com/githits-com/githits-cli/pull/651#discussion_r4870471935).
-
 ### Credential storage, status, logout and refresh
 
 The Rust binary reads the existing TypeScript credential records, uses the
@@ -398,6 +392,10 @@ OAuth session with TypeScript. Both CLI hosts embed the same
 Callback and transient exchange failures preserve the current session. The
 CLI clears a rejected reusable client only when its saved token and client
 records still match, as described in [#651](https://github.com/githits-com/githits-cli/pull/651).
+Both hosts keep the existing credential format. If the OAuth exchange succeeds
+and saving fails, users can complete sign-in with `githits login --force` once
+storage is writable. If the failed write leaves a mismatched client and token,
+the next rejected refresh follows the normal sign-in recovery.
 See the [OAuth flow](../implementation/auth.md#oauth-pkce-flow) for the shared contract.
 
 ### Interactive automatic sign-in

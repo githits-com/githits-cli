@@ -12,6 +12,7 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 
 pub(crate) const PORT_REQUIREMENT: &str = "Port must be an integer between 1 and 65535.";
+const FINAL_SAVE_FAILURE_MESSAGE: &str = "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run 'githits login --force'.";
 
 #[derive(Args)]
 #[command(
@@ -233,7 +234,7 @@ impl LoginArgs {
         };
         blocking(move || store.acquire()?.save_session(&client, &tokens))
             .await
-            .map_err(storage_failure)?;
+            .map_err(|_| protocol_error(FINAL_SAVE_FAILURE_MESSAGE))?;
         Ok("Logged in successfully.")
     }
 }
@@ -297,6 +298,9 @@ fn start_failure(error: Failure) -> Failure {
 }
 
 fn recovery(message: &str) {
+    if message == FINAL_SAVE_FAILURE_MESSAGE {
+        return;
+    }
     println!("Recovery steps:");
     if message == TIMEOUT_MESSAGE {
         println!(
