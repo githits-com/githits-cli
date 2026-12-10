@@ -518,17 +518,18 @@ fn client(environment: Environment, credential: Credential) -> Result<ApiClient,
 }
 
 fn print_diagnostics(request: RequestDiagnostics<'_>) {
-    eprintln!(
-        "{}",
-        json!({
-            "area": "http-request",
-            "method": request.method,
-            "path": request.path,
-            "status": request.status,
-            "durationMs": request.duration.as_secs_f64() * 1000.0,
-            "responseBytes": request.bytes,
-        })
-    );
+    let mut message = json!({
+        "area": "http-request",
+        "method": request.method,
+        "path": request.path,
+        "status": request.status,
+        "durationMs": request.duration.as_secs_f64() * 1000.0,
+        "responseBytes": request.bytes,
+    });
+    if request.ignored_trailing_research_bytes != 0 {
+        message["ignoredTrailingResearchBytes"] = json!(request.ignored_trailing_research_bytes);
+    }
+    eprintln!("{message}");
 }
 
 type Failure = ToolError;

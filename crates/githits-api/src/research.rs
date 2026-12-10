@@ -152,7 +152,7 @@ impl ApiClient {
             return Err(ApiError::MalformedResponse.into());
         }
         if stream {
-            read_stream(&mut response, on_progress, &mut diagnostics.bytes).await
+            read_stream(&mut response, on_progress, &mut diagnostics).await
         } else {
             let body = read_body(&mut response, MAX_FRAME, &mut diagnostics.bytes)
                 .await
@@ -171,6 +171,7 @@ struct ResearchDiagnostics<'a> {
     start: Instant,
     status: Option<u16>,
     bytes: usize,
+    ignored_trailing_bytes: usize,
 }
 
 impl<'a> ResearchDiagnostics<'a> {
@@ -181,6 +182,7 @@ impl<'a> ResearchDiagnostics<'a> {
             start: Instant::now(),
             status: None,
             bytes: 0,
+            ignored_trailing_bytes: 0,
         }
     }
 }
@@ -193,6 +195,7 @@ impl Drop for ResearchDiagnostics<'_> {
             status: self.status,
             duration: self.start.elapsed(),
             bytes: self.bytes,
+            ignored_trailing_research_bytes: self.ignored_trailing_bytes,
         });
     }
 }
@@ -290,7 +293,7 @@ fn network(error: reqwest::Error) -> ApiError {
 async fn read_stream(
     response: &mut Response,
     on_progress: &mut impl FnMut(ResearchProgress),
-    seen: &mut usize,
+    diagnostics: &mut ResearchDiagnostics<'_>,
 ) -> Result<ResearchDisplay, ResearchError> {
     let mut parser = Sse::default();
     let mut line = Vec::new();
@@ -303,8 +306,15 @@ async fn read_stream(
             Err(error) if error.is_timeout() => return Err(ApiError::Timeout.into()),
             Err(_) => return Err(ResearchError::Interrupted),
         };
-        *seen = seen.saturating_add(chunk.len());
-        for part in chunk.split_inclusive(|byte| *byte == b'\n') {
+        diagnostics.bytes = diagnostics.bytes.saturating_add(chunk.len());
+        let mut remaining = chunk.as_ref();
+        while parser.terminal.is_none() && !remaining.is_empty() {
+            let end = remaining
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(remaining.len(), |index| index + 1);
+            let (part, rest) = remaining.split_at(end);
+            remaining = rest;
             if parser.data.len() + line.len() + part.len() > MAX_FRAME {
                 return Err(ApiError::MalformedResponse.into());
             }
@@ -314,9 +324,10 @@ async fn read_stream(
                 line.clear();
             }
         }
-    }
-    if !line.is_empty() || parser.event.is_some() || !parser.data.is_empty() {
-        return Err(ResearchError::Interrupted);
+        // Drain through EOF once the first terminal is validated.
+        diagnostics.ignored_trailing_bytes = diagnostics
+            .ignored_trailing_bytes
+            .saturating_add(remaining.len());
     }
     parser.terminal.ok_or(ResearchError::Interrupted)?
 }
@@ -384,9 +395,6 @@ impl Sse {
         let event = self.event.take();
         if event.is_none() && self.data.is_empty() {
             return Ok(());
-        }
-        if self.terminal.is_some() {
-            return Err(ApiError::MalformedResponse);
         }
         let data = self.data.strip_suffix(b"\n").unwrap_or(&self.data);
         let event = event.unwrap_or(Event::Other);
@@ -484,16 +492,5 @@ mod tests {
         let result = frames.terminal.unwrap().unwrap();
         assert_eq!(result.display_markdown, "Answer.");
         assert_eq!(result.tool_call_id.as_deref(), Some(tool_call_id));
-    }
-
-    #[test]
-    fn research_stream_rejects_duplicate_terminals() {
-        let mut frames = Sse::default();
-        for duplicate in [false, true] {
-            for line in ["event: result", r#"data: {"display_markdown":"Answer."}"#] {
-                frames.line(line.as_bytes(), &mut |_| {}).unwrap();
-            }
-            assert_eq!(frames.line(b"", &mut |_| {}).is_err(), duplicate);
-        }
     }
 }

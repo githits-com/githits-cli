@@ -141,8 +141,10 @@ notification's progress value. Animation frames between steps have values
 below the next integer. Both presenters finish with the operation or
 cancellation. Progress can be absent, and the renderer can skip intermediate
 updates to keep up. Malformed progress payloads and invalid sequence numbers
-are ignored. Only a terminal event carries the result or failure. A complete
-terminal frame remains usable if the connection fails during close.
+are ignored. The client keeps the first complete result or error and drains
+the response through EOF. Trailing bytes are discarded and counted in the
+`GITHITS_DEBUG=http-request` diagnostic. A complete terminal also survives a
+transport failure during close.
 
 Each native HTTP attempt allows 215 seconds, including delivery after the
 service's 210-second deadline. Cancelling the MCP request drops the HTTP

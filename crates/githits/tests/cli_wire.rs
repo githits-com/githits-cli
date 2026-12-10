@@ -2154,6 +2154,105 @@ mod research {
     }
 
     #[test]
+    fn cli_research_ignores_trailing_progress_and_drains_the_body() {
+        let (url, listener) = listen();
+        let result =
+            json!({"display_markdown":"Inspect the router entry point.","tool_call_id":RUN});
+        let terminal = event("result", result.clone());
+        let progress = event(
+            "progress",
+            json!({
+                "sequence":1,"stage":"reading","message":"fixture-private-progress"
+            }),
+        );
+        let trailing_bytes = progress.len();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            check(
+                &read_request(&mut client),
+                true,
+                json!({
+                    "question":"Where is routing defined?","source_format":"cli"
+                }),
+            );
+            reply(&mut client, STREAM, &terminal, &progress);
+        });
+        let output = command(&url)
+            .env("GITHITS_DEBUG", "http-request")
+            .args(["research", "Where is routing defined?", "--json"])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+
+        assert!(output.status.success());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            result
+        );
+        let debug = String::from_utf8(output.stderr).unwrap();
+        assert!(!debug.contains("fixture-private-progress"));
+        let debug = serde_json::from_str::<Value>(&debug).unwrap();
+        assert_eq!(debug["ignoredTrailingResearchBytes"], trailing_bytes);
+    }
+
+    #[test]
+    fn cli_research_keeps_first_terminal_when_a_second_arrives() {
+        for first in ["result", "error"] {
+            let (url, listener) = listen();
+            let server = std::thread::spawn(move || {
+                let (mut client, _) = listener.accept().unwrap();
+                check(
+                    &read_request(&mut client),
+                    true,
+                    json!({
+                        "question":"Where is routing defined?","source_format":"cli"
+                    }),
+                );
+                let result = event(
+                    "result",
+                    json!({
+                        "display_markdown":"Inspect the router entry point.","tool_call_id":RUN
+                    }),
+                );
+                let error = event(
+                    "error",
+                    json!({
+                        "status":504,"code":"TIMEOUT","detail":"Research timed out.","tool_call_id":RUN
+                    }),
+                );
+                let (before, after) = if first == "result" {
+                    (result, error)
+                } else {
+                    (error, result)
+                };
+                reply(&mut client, STREAM, &before, &after);
+            });
+            let output = command(&url)
+                .args(["research", "Where is routing defined?", "--json"])
+                .output()
+                .unwrap();
+            server.join().unwrap();
+
+            if first == "result" {
+                assert!(output.status.success());
+                assert!(output.stderr.is_empty());
+                let result = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+                assert_eq!(
+                    result["display_markdown"],
+                    "Inspect the router entry point."
+                );
+                assert_eq!(result["tool_call_id"], RUN);
+            } else {
+                assert_eq!(output.status.code(), Some(1));
+                assert!(output.stdout.is_empty());
+                let error = serde_json::from_slice::<Value>(&output.stderr).unwrap();
+                assert_eq!(error["code"], "TIMEOUT");
+                assert_eq!(error["tool_call_id"], RUN);
+            }
+        }
+    }
+
+    #[test]
     fn cli_research_keeps_daily_limit_recovery_and_locators() {
         let (url, listener) = listen();
         let server = std::thread::spawn(move || {

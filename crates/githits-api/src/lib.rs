@@ -65,6 +65,8 @@ pub struct RequestDiagnostics<'a> {
     pub status: Option<u16>,
     pub duration: Duration,
     pub bytes: usize,
+    /// Response bytes discarded after a complete Research terminal event.
+    pub ignored_trailing_research_bytes: usize,
 }
 
 /// Local client identity supplied by the host for public API requests.
@@ -414,6 +416,7 @@ impl ApiClient {
             status: status.map(|value| value.as_u16()),
             duration: start.elapsed(),
             bytes: bytes.len(),
+            ignored_trailing_research_bytes: 0,
         });
         match response {
             Ok(status) => Ok(ApiResponse {
