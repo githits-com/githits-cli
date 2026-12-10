@@ -1,0 +1,62 @@
+
+  .wordmark {
+    margin: 16px 0;
+  }
+  .cli-cta {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    margin: 16px 0 0;
+  }
+  .wordmark + .cli-cta {
+    margin-top: 0;
+  }
+  .tip {
+    font-family: 'Inter', sans-serif;
+    font-weight: 400;
+    font-size: 14px;
+    line-height: 20px;
+    color: #d5d9df;
+    margin: 0;
+    text-align: center;
+    text-wrap: pretty;
+  }
+  .githits-cli-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    background-color: rgba(255, 255, 255, 0.08);
+    border: none;
+    border-radius: 0.5rem;
+    padding: 1rem 1.25rem;
+    font-family: Consolas, ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    font-size: 14px;
+    font-weight: 500;
+    color: #abb2bf;
+    cursor: pointer;
+    line-height: 1;
+    transition: background-color 0.2s ease, transform 0.1s ease, color 0.2s ease;
+  }
+  .githits-cli-btn:hover {
+    color: #d5d9df;
+  }
+  .githits-cli-btn:active {
+    transform: scale(0.98);
+  }
+  .githits-cli-btn:focus-visible {
+    outline: 2px solid #abb2bf;
+    outline-offset: 2px;
+  }
+  .githits-cli-cmd {
+    white-space: nowrap;
+  }
+  .githits-cli-icon {
+    width: 14px;
+    height: 14px;
+    color: #abb2bf;
+    flex-shrink: 0;
+  }
+  .githits-cli-btn.copied .githits-cli-icon-copy { display: none; }
+  .githits-cli-btn:not(.copied) .githits-cli-icon-check { display: none; }
+  .githits-cli-btn.copied .githits-cli-icon { color: #abb2bf; }

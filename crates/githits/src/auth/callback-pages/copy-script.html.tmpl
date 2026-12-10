@@ -1,0 +1,22 @@
+<script>
+(function() {
+  var timers = new WeakMap();
+  var buttons = document.querySelectorAll('.githits-cli-btn');
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].addEventListener('click', function(e) {
+      var target = e.currentTarget;
+      var text = target.getAttribute('data-copy');
+      if (!text || !navigator.clipboard) return;
+      navigator.clipboard.writeText(text).then(function() {
+        target.classList.add('copied');
+        var existing = timers.get(target);
+        if (existing) clearTimeout(existing);
+        timers.set(target, setTimeout(function() {
+          target.classList.remove('copied');
+          timers.delete(target);
+        }, 1500));
+      });
+    });
+  }
+})();
+</script>

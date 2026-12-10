@@ -430,8 +430,8 @@ Leave the public API client and MCP package outside this increment.
    existing favicon, invalid-path, consent-denied, invalid-state and accepted
    callback responses. Match the already-signed-in response for a follow-up
    request already accepted during shutdown. Settle when the browser response
-   body finishes or its connection closes. Stop accepting requests immediately and start
-   closing remaining connections, including on timeout. Exchange and error
+   body finishes or its connection closes. Stop accepting requests immediately
+   and start closing remaining connections, including on timeout. Exchange and error
    reporting proceed independently of shutdown completion.
 4. Preserve CLI progress, manual URL and SSH forwarding guidance, success
    and recovery output, and the five-minute limit. `--help` and an existing
