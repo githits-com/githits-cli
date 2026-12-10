@@ -418,15 +418,31 @@ describe("AuthServiceImpl", () => {
       }
     });
 
-    it("classifies an explicit client rejection only on a client error", async () => {
-      for (const [status, code, rejectedClient] of [
-        [401, "invalid_client", true],
-        [400, "invalid_grant", false],
-        [503, "invalid_client", false],
+    it("recognizes OAuth and Supabase client rejections only on client errors", async () => {
+      const legacy = {
+        code: 400,
+        error_code: "invalid_credentials",
+        msg: "Invalid client credentials",
+      };
+      const versioned = {
+        code: "invalid_credentials",
+        message: "Invalid client credentials",
+      };
+      for (const [status, payload, rejectedClient] of [
+        [401, { error: "invalid_client" }, true],
+        [400, legacy, true],
+        [400, versioned, true],
+        [
+          400,
+          {
+            error: "invalid_grant",
+            error_description: "Client does not match the grant",
+          },
+          false,
+        ],
+        [503, legacy, false],
       ] as const) {
-        const fetchFn = mock(async () =>
-          jsonResponse({ error_code: code }, status),
-        );
+        const fetchFn = mock(async () => jsonResponse(payload, status));
         const exchange = new AuthServiceImpl(
           asFetchFn(fetchFn),
         ).exchangeCodeForTokens(params);

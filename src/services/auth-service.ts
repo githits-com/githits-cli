@@ -128,10 +128,16 @@ export class TokenExchangeError extends Error {
       `Token exchange failed with HTTP ${status}.${detail ? ` ${detail}` : ""}`,
     );
     this.name = "TokenExchangeError";
+    const { oauthError, oauthErrorDescription } = parseOAuthErrorBody(body);
     this.rejectedClient =
       status >= 400 &&
       status < 500 &&
-      parseOAuthErrorBody(body).oauthError?.toLowerCase() === "invalid_client";
+      isRejectedOAuthClient(
+        oauthError?.toLowerCase(),
+        oauthErrorDescription,
+        body,
+        detail,
+      );
   }
 }
 
@@ -492,17 +498,27 @@ export function classifyTerminalRefreshError(
       return "invalid_refresh_token";
   }
 
-  const text = [
-    error.oauthError,
+  return isRejectedOAuthClient(
+    oauthError,
     error.oauthErrorDescription,
     error.body,
     error.message,
-  ]
+  )
+    ? "invalid_client"
+    : undefined;
+}
+
+function isRejectedOAuthClient(
+  oauthError: string | undefined,
+  ...descriptions: (string | undefined)[]
+): boolean {
+  if (oauthError === "invalid_grant") return false;
+  const text = [oauthError, ...descriptions]
     .filter((part): part is string => typeof part === "string")
     .join(" ")
     .toLowerCase();
 
-  if (
+  return (
     oauthError === "invalid_client" ||
     text.includes("client not found") ||
     text.includes("client id not found") ||
@@ -511,11 +527,7 @@ export function classifyTerminalRefreshError(
     text.includes("client does not match") ||
     text.includes("client authentication required") ||
     text.includes("invalid client credentials")
-  ) {
-    return "invalid_client";
-  }
-
-  return undefined;
+  );
 }
 
 const OAUTH_METADATA_SCHEMA = z.object({
