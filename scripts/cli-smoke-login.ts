@@ -457,10 +457,6 @@ async function runLogin(
         "POST /register",
         "POST /token",
       ]);
-      deepStrictEqual(
-        stderr.replaceAll("\r\n", "\n"),
-        "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run 'githits login --force'.\n\n",
-      );
       ok(!stdout.includes("Recovery steps:"));
       rmdirSync(tokenPath);
       renameSync(priorTokenPath, tokenPath);
@@ -600,6 +596,21 @@ export async function runLoginSmoke(
       continue;
     const expected = await runLogin(typescript, native, scenario);
     const actual = await runLogin(native, typescript, scenario);
+    if (scenario.outcome === "final-save") {
+      for (const result of [actual, expected]) {
+        const [guidance, cause, ...end] = result.stderr.split("\n");
+        deepStrictEqual(
+          guidance,
+          "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`.",
+        );
+        ok(
+          cause?.trim(),
+          "Final save failure should explain the storage error",
+        );
+        deepStrictEqual(end, ["", ""]);
+        result.stderr = `${guidance}\n<platform error>\n\n`;
+      }
+    }
     if (scenario.outcome === "bind" || scenario.outcome === "storage") {
       const detail =
         scenario.outcome === "bind"

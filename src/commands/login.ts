@@ -62,7 +62,7 @@ const TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const AUTH_TIMEOUT_MESSAGE =
   "Authentication timed out after 5 minutes. The browser link has expired, so it will not work anymore. Run the same command again to try signing in again.";
 const FINAL_SAVE_FAILURE_MESSAGE =
-  "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run 'githits login --force'.";
+  "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`.";
 
 function randomPort(): number {
   return Math.floor(Math.random() * 2000) + 8000; // 8000-9999
@@ -336,8 +336,11 @@ export async function loginFlow(
       expiresAt,
       createdAt: new Date().toISOString(),
     });
-  } catch {
-    return { status: "failed", message: FINAL_SAVE_FAILURE_MESSAGE };
+  } catch (error) {
+    return {
+      status: "failed",
+      message: `${FINAL_SAVE_FAILURE_MESSAGE}\n${errorMessage(error)}`,
+    };
   }
 
   return {
@@ -435,7 +438,7 @@ export async function loginAction(
 }
 
 function printLoginRecoveryHint(message: string): void {
-  if (message === FINAL_SAVE_FAILURE_MESSAGE) return;
+  if (message.startsWith(FINAL_SAVE_FAILURE_MESSAGE)) return;
   console.log("Recovery steps:");
   if (message.includes("Authentication timed out")) {
     console.log("  Run the same command again to open a fresh sign-in link.");
@@ -461,7 +464,7 @@ function printLoginRecoveryHint(message: string): void {
 }
 
 export function printAutoLoginRecoveryHint(message: string): void {
-  if (message === FINAL_SAVE_FAILURE_MESSAGE) return;
+  if (message.startsWith(FINAL_SAVE_FAILURE_MESSAGE)) return;
   if (message.includes("Authentication timed out")) {
     console.error("Run the same command again to open a fresh sign-in link.");
     console.error(
