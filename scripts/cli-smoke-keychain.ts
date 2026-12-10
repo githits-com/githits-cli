@@ -102,6 +102,8 @@ async function main(): Promise<void> {
   };
   const sessionPath = `/keychain-smoke/${randomUUID()}`;
   let nextAccess = "fixture-rotated-access";
+  let discoveryRequests = 0;
+  let tokenRequests = 0;
   let refreshRequests = 0;
   const oauth = Bun.serve({
     hostname: "127.0.0.1",
@@ -112,6 +114,7 @@ async function main(): Promise<void> {
         current.pathname ===
         `${sessionPath}/.well-known/oauth-authorization-server`
       ) {
+        discoveryRequests++;
         return Response.json({
           authorization_endpoint: new URL("/authorize", current),
           registration_endpoint: new URL("/register", current),
@@ -119,6 +122,7 @@ async function main(): Promise<void> {
         });
       }
       if (current.pathname === "/token" && request.method === "POST") {
+        tokenRequests++;
         const form = await request.formData();
         if (
           form.get("grant_type") !== "refresh_token" ||
@@ -187,7 +191,11 @@ async function main(): Promise<void> {
     }
   }
 
-  async function rotate(before: string, after: string): Promise<void> {
+  async function rotate(
+    step: string,
+    before: string,
+    after: string,
+  ): Promise<void> {
     await storage.saveTokens(scope, {
       ...initial,
       accessToken: before,
@@ -195,13 +203,25 @@ async function main(): Promise<void> {
     });
     const previous = windows ? chunks(tokensAccount, before === long) : [];
     nextAccess = after;
+    const discoveryBefore = discoveryRequests;
+    const tokensBefore = tokenRequests;
     const requestsBefore = refreshRequests;
+    const start = performance.now();
     const result = await runAuthSmokeCommand(target, env);
-    ok(
-      result.exitCode === 0 &&
-        result.stdout.startsWith("Authenticated (token refreshed)."),
-      "Native CLI could not refresh the TypeScript-written credential",
-    );
+    if (
+      result.exitCode !== 0 ||
+      !result.stdout.startsWith("Authenticated (token refreshed).")
+    ) {
+      const observed = [
+        "Token expired.",
+        "Not authenticated.",
+        "Authenticated.",
+      ].find((headline) => result.stdout.startsWith(headline));
+      // Only report fixture stage and counts. Child output can include URLs.
+      throw new AssertionError({
+        message: `Native refresh failed (${step}, exit ${result.exitCode}, ${Math.round(performance.now() - start)}ms, status ${observed ?? "unrecognized"}, discovery ${discoveryRequests - discoveryBefore}, token requests ${tokenRequests - tokensBefore}, accepted ${refreshRequests - requestsBefore})`,
+      });
+    }
     ok(
       refreshRequests === requestsBefore + 1,
       "Native refresh did not use the fixture client and token",
@@ -252,10 +272,14 @@ async function main(): Promise<void> {
     ok(refreshRequests === 0, "A current token must not refresh");
 
     if (windows) {
-      await rotate(long, "fixture-rotated-access");
-      await rotate(initial.accessToken, long);
+      await rotate("chunked to short", long, "fixture-rotated-access");
+      await rotate("short to chunked", initial.accessToken, long);
     } else {
-      await rotate(initial.accessToken, "fixture-rotated-access");
+      await rotate(
+        "Secret Service",
+        initial.accessToken,
+        "fixture-rotated-access",
+      );
     }
 
     const logout = await runAuthSmokeCommand(target, env, ["logout"]);
