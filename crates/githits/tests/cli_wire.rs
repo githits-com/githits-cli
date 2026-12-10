@@ -1545,6 +1545,106 @@ fn login_rejects_incomplete_registration_without_opening_a_browser() {
 }
 
 #[test]
+fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|url| {
+        vec![
+            oauth_metadata(url),
+            (
+                "200 OK",
+                r#"{"client_id":"fake-new-client","client_secret":"fake-new-secret"}"#.into(),
+            ),
+            (
+                "200 OK",
+                r#"{"access_token":"fake-new-access","refresh_token":"fake-new-refresh","expires_in":3600}"#.into(),
+            ),
+        ]
+    });
+    let dir = home.path().join("githits/auth");
+    save_auth_fixture(&dir, &scope, None);
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = reservation.local_addr().unwrap();
+    drop(reservation);
+    let mut child = file_auth_cli(home.path(), &scope)
+        .args(["login", "--force", "--no-browser", "--port"])
+        .arg(address.port().to_string())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let authorize_path = format!("{scope}/authorize?");
+    let authorization = stdout
+        .by_ref()
+        .lines()
+        .map(Result::unwrap)
+        .find(|line| line.trim_start().starts_with(&authorize_path))
+        .expect("login prints its authorization URL after storage preflight");
+    let authorization = githits_tools::Url::parse(authorization.trim()).unwrap();
+    let state = authorization
+        .query_pairs()
+        .find_map(|(name, value)| (name == "state").then_some(value))
+        .unwrap();
+
+    // Block the token file after preflight while allowing the client write.
+    let auth_path = dir.join("auth.json");
+    let prior_auth = dir.join("auth.fixture-backup.json");
+    std::fs::rename(&auth_path, &prior_auth).unwrap();
+    std::fs::create_dir(&auth_path).unwrap();
+
+    let mut callback = TcpStream::connect_timeout(&address, Duration::from_secs(5)).unwrap();
+    write!(
+        callback,
+        "GET /callback?code=fixture-code&state={state} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    callback
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut page = String::new();
+    callback.read_to_string(&mut page).unwrap();
+    assert!(page.starts_with("HTTP/1.1 200 OK"));
+
+    let mut terminal = String::new();
+    stdout.read_to_string(&mut terminal).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(terminal.contains("Sign-in callback received."));
+    assert!(!terminal.contains("Recovery steps:"));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let mut lines = stderr.lines();
+    assert_eq!(
+        lines.next(),
+        Some(
+            "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`."
+        ),
+    );
+    assert!(
+        lines
+            .next()
+            .unwrap()
+            .starts_with("Could not access file auth:")
+    );
+    assert_eq!(lines.collect::<Vec<_>>(), [""]);
+    let requests = server.join().unwrap();
+    assert!(requests[2].starts_with("POST /token "));
+    assert!(requests[2].contains("grant_type=authorization_code"));
+
+    assert!(auth_path.is_dir());
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let contents = std::fs::read_to_string(path).unwrap();
+            assert!(!contents.contains("fake-new-access"));
+            assert!(!contents.contains("fake-new-refresh"));
+        }
+    }
+    let clients: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("client.json")).unwrap()).unwrap();
+    assert_eq!(clients["clients"][&scope]["clientId"], "fake-new-client");
+}
+
+#[test]
 fn auth_status_reports_environment_without_reading_config_or_printing_the_token() {
     let home = tempfile::tempdir().unwrap();
     let result = file_auth_cli(home.path(), "invalid-env")

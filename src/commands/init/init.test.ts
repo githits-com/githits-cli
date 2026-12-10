@@ -6038,7 +6038,7 @@ describe("initAction", () => {
       expect(fs.atomicWriteFile).toHaveBeenCalled();
     });
 
-    it("prompts to continue when login fails", async () => {
+    it("indents the storage error and prompts to continue when login cannot save credentials", async () => {
       const fs = createFsWithDetection([
         "/home/test/.cursor",
         "/home/test/.codeium/windsurf",
@@ -6053,12 +6053,14 @@ describe("initAction", () => {
       });
       const createLoginDeps = mock(() =>
         Promise.resolve({
-          authService: createMockAuthService({
-            discoverEndpoints: mock(() =>
-              Promise.reject(new Error("Network error")),
+          authService: createMockAuthService(),
+          authStorage: createMockAuthStorage({
+            saveAuthSession: mock((baseUrl: string) =>
+              baseUrl.includes("__githits_storage_probe__")
+                ? Promise.resolve()
+                : Promise.reject(new Error("keychain write failed")),
             ),
           }),
-          authStorage: createMockAuthStorage(),
           browserService: createMockBrowserService(),
           mcpUrl: "https://mcp.githits.com",
         }),
@@ -6075,7 +6077,9 @@ describe("initAction", () => {
       );
 
       const logCalls = getLogOutput();
-      expect(logCalls.some((msg) => msg.includes("Login failed"))).toBe(true);
+      expect(
+        logCalls.find((msg) => msg.includes("Login failed: Sign-in completed")),
+      ).toContain("\n    keychain write failed\n");
       expect(
         logCalls.some((msg) =>
           msg.includes("Continuing without authentication"),

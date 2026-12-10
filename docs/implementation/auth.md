@@ -60,6 +60,12 @@ A transient exchange failure preserves the previous session. If the endpoint
 rejects a reused client, login clears that client only when the saved token and
 client records still match the attempted session.
 
+If the OAuth exchange succeeds and saving the credentials fails, make the
+configured store writable and run `githits login --force`. The message includes
+the storage error. A previous access token may still look valid locally.
+`--force` starts a new exchange even when plain login would report an existing
+session.
+
 ## Token Lifecycle
 
 Tokens are JWTs with a configurable expiration (typically 1 hour). The CLI handles expiration through a `TokenManager` (see `src/services/token-manager.ts`):

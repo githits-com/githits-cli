@@ -13,7 +13,12 @@ import {
   createMockBrowserService,
   createValidTokenData,
 } from "../services/test-helpers.js";
-import { loginAction, loginFlow, silentLoginOutput } from "./login.js";
+import {
+  loginAction,
+  loginFlow,
+  printAutoLoginRecoveryHint,
+  silentLoginOutput,
+} from "./login.js";
 
 const existingClient = {
   clientId: "fixture-client",
@@ -633,7 +638,7 @@ describe("loginFlow", () => {
     expect(authStorage.clearActiveClient).not.toHaveBeenCalledWith(mcpUrl);
   });
 
-  it("returns a storage failure when final auth-session persistence fails", async () => {
+  it("tells the user to force login when the exchanged credentials cannot be saved", async () => {
     const saveAuthSession = mock((baseUrl: string) =>
       baseUrl.includes("__githits_storage_probe__")
         ? Promise.resolve()
@@ -654,9 +659,18 @@ describe("loginFlow", () => {
 
     expect(result).toEqual({
       status: "failed",
-      message: "Cannot persist OAuth credentials: keychain write failed",
+      message:
+        "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`.\nkeychain write failed",
     });
     expect(saveAuthSession).toHaveBeenCalledTimes(2);
+
+    const consoleSpy = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      printAutoLoginRecoveryHint(result.message);
+      expect(consoleSpy).not.toHaveBeenCalled();
+    } finally {
+      consoleSpy.mockRestore();
+    }
   });
 
   it("routes progress through the provided reporter instead of stdout", async () => {
