@@ -15,6 +15,7 @@ import type {
   UnifiedSearchSymbolContext,
 } from "@githits/core-internal";
 import { MalformedCodeNavigationResponseError } from "@githits/core-internal";
+import { parsePkgseerRegistryArg } from "@githits/core-internal/browser";
 import { DEFAULT_WAIT_TIMEOUT_MS } from "./code-navigation-defaults.js";
 import { mapCodeNavigationError } from "./code-navigation-error-map.js";
 import { discoveryIndexingWaitMs } from "./discovery-indexing-wait.js";
@@ -1036,12 +1037,14 @@ function parsePackageVersionLabel(
 ): { registry: string; packageName: string; version: string } | undefined {
   const registryEnd = label.indexOf(":");
   if (registryEnd <= 0) return undefined;
+  const registry = label.slice(0, registryEnd);
+  if (!parsePkgseerRegistryArg(registry)) return undefined;
   const versionStart = label.lastIndexOf("@");
   if (versionStart <= registryEnd + 1) return undefined;
   const version = label.slice(versionStart + 1);
   if (!version) return undefined;
   return {
-    registry: label.slice(0, registryEnd),
+    registry,
     packageName: label.slice(registryEnd + 1, versionStart),
     version,
   };
