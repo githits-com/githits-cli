@@ -575,8 +575,9 @@ next proof uses the candidate adapter and the repository's CI runners.
    fallback to Linux keyutils only when Secret Service construction fails.
    Preserve unlocking locked search matches and unlocking the collection before
    item creation. The headless fixture uses an already-unlocked collection.
-   Cover both unlock operations with focused adapter tests, including a refused
-   unlock that stays an access error and never triggers keyutils fallback.
+   Cover both unlock operations in a focused adapter test using a fake prompt
+   result at the Secret Service operation boundary. A refused unlock stays an
+   access error and never triggers keyutils fallback.
    Keep the credential record and storage layout unchanged. Prove the same
    live round trip with this adapter and verify `readelf -d`, help, version
    and an environment-bearer loopback request without system libdbus headers
@@ -651,27 +652,22 @@ would establish the absence of the link but leave runtime behavior unproven.
    platform package on macOS ARM64.
 3. Keep session precedence in `crates/githits/src/attribution.rs`. An explicit
    `GITHITS_SESSION_ID` override and existing inferred environment markers
-   still win. A bare binary still uses its native parent. The launcher carries
-   only internal context for selecting the original invoking shell in the
-   parent-PID fallback. The host chooses and hashes that identity using the
-   current rules. Never expose raw IDs. An offline packed-launcher probe on
-   macOS (Node 26.15, npm 11.21) observed direct launchers parented by the shell
-   and two `npx` launches parented by separate `npm exec` processes, each one
-   hop from the same shell. Linux ARM64 (Node 22.16, npm 10.9) adds a `sh` hop
-   underneath npm. Capture the native Windows shape before choosing its
-   ancestry check. Keep traversal bounded to the launcher path seen in
-   supported npm runs. TypeScript hashes `process.ppid`, so separate `npx`
-   runs currently get separate IDs. The governing plan's same-shell contract
-   calls for direct, installed and `npx` invocations to group together on the
-   wire. Confirm that contract with the coordinator. The smaller option is to
-   carry only the launcher's immediate parent, matching TypeScript's existing
-   launch-by-launch result and leaving `npx` sessions separate. Prefer this
-   for parity unless the coordinator approves a TypeScript-first change for
-   same-shell `npx` grouping. That change would depend on npm ancestry that
-   differs by platform. Other package runners would need their own evidence.
-   Test distinct shells, explicit overrides and terminal markers in either
-   case. Include a
-   Windows native direct-binary case for the existing parent helper. Use a
+   still win. A bare binary still uses its native parent. For parity, the
+   launcher carries its own `process.ppid` in internal launch context. The
+   host validates and hashes it only in the parent-PID fallback. Never expose
+   raw IDs. Verify on the API wire that direct and installed launches from one
+   shell share a session, distinct shells differ, and explicit overrides and
+   terminal markers still win. Include a Windows native direct-binary case
+   for the existing parent helper. TypeScript hashes `process.ppid`, so two
+   `npx` runs currently get separate IDs. An offline packed-launcher probe on
+   macOS (Node 26.15, npm 11.21) observed one npm hop to the same shell. Linux
+   ARM64 (Node 22.16, npm 10.9) adds a `sh` hop underneath npm.
+
+   If the coordinator wants direct, installed and `npx` launches from the
+   same shell to share a session, implement that behavior in TypeScript first.
+   For that option, capture the Windows process shape and limit ancestry
+   traversal to observed npm launcher paths. Other package runners need their
+   own evidence. The immediate-parent design needs no traversal. Use a
    child process on the supported Node range. `process.execve()` arrived in
    Node 22.15 and excludes Windows.
    [Node process API](https://nodejs.org/download/release/latest-jod/docs/api/process.html#processexecvefile-args-env).
@@ -734,7 +730,7 @@ MCP startup, and a pass in the Linux no-libdbus environment. User-facing
 documentation records tested targets and the release process. The release
 workflow continues to publish TypeScript until cutover approval. Estimate
 700–1,200 lines of implementation and workflow changes, plus fixtures. Split
-version and package generation from the launcher and ancestry proof if actual
+version and package generation from the launcher proof if actual
 implementation approaches 1,500 lines.
 
 ## Phase-boundary reorientation
