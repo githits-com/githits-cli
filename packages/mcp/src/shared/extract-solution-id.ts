@@ -1,17 +1,12 @@
-/**
- * GitHits' /search REST endpoint returns a markdown body whose footer
- * links to the canonical solution page on app.githits.com. The
- * `solution_id` is the UUID at the end of that URL. Until the backend
- * exposes it as a structured field, surfaces extract it client-side so
- * agents and JSON consumers can identify a result without parsing markdown.
- *
- * TODO(backend): have /search return `{ markdown, solution_id }` as
- * a structured payload so this regex can go away.
- */
+const FOOTER_SEPARATOR = "\n\n---\n\n";
+const SOLUTION_FOOTER_RE =
+  /^\[Open in GitHits Web App\]\(https?:\/\/[^\s)]+\/solutions\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)$/i;
 
-const SOLUTION_URL_RE = /solutions\/([0-9a-fA-F-]{36})/;
-
+/** Read the saved solution ID from the generated Markdown's final footer. */
 export function extractSolutionId(markdown: string): string | undefined {
-  const match = SOLUTION_URL_RE.exec(markdown);
-  return match?.[1];
+  const trimmed = markdown.trimEnd();
+  const separator = trimmed.lastIndexOf(FOOTER_SEPARATOR);
+  if (separator === -1) return undefined;
+  const footer = trimmed.slice(separator + FOOTER_SEPARATOR.length);
+  return SOLUTION_FOOTER_RE.exec(footer)?.[1];
 }

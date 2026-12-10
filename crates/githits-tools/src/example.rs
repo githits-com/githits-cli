@@ -21,6 +21,15 @@ pub struct ExampleOutcome(pub ExampleResponse);
 impl ExampleInput {
     /// A generation can save a result and charge credits. Submit once.
     pub async fn run(self, api: &impl ExampleApi) -> Result<ExampleOutcome, ToolError> {
+        self.run_with_recovery(api, None).await
+    }
+
+    /// Include host-specific recovery when a failed call may already have saved a result.
+    pub async fn run_with_recovery(
+        self,
+        api: &impl ExampleApi,
+        recovery: Option<&str>,
+    ) -> Result<ExampleOutcome, ToolError> {
         api.generate_example(&ExampleRequest {
             query: self.query,
             language: self.language,
@@ -28,7 +37,7 @@ impl ExampleInput {
         })
         .await
         .map(ExampleOutcome)
-        .map_err(example_error)
+        .map_err(|error| example_error(error, recovery))
     }
 }
 
@@ -71,30 +80,35 @@ impl ExampleOutcome {
     }
 }
 
-fn example_error(failure: ExampleError) -> ToolError {
+fn example_error(failure: ExampleError, recovery: Option<&str>) -> ToolError {
     match failure {
-        ExampleError::Problem(problem) => example_problem(&problem),
+        ExampleError::Problem(problem) => example_problem(&problem, recovery),
         ExampleError::Api(ApiError::RateLimited {
             retry_after_seconds,
         }) => rate_limit(retry_after_seconds),
-        ExampleError::Api(ApiError::Timeout) => uncertainty("TIMEOUT", "The request timed out."),
-        ExampleError::Api(ApiError::Network) => {
-            uncertainty("NETWORK", "The connection could not be completed.")
+        ExampleError::Api(ApiError::Timeout) => {
+            uncertainty("TIMEOUT", "The request timed out.", recovery)
         }
+        ExampleError::Api(ApiError::Network) => uncertainty(
+            "NETWORK",
+            "The connection could not be completed.",
+            recovery,
+        ),
         ExampleError::Api(ApiError::MalformedResponse) => uncertainty(
             "PROTOCOL_ERROR",
             "GitHits returned an invalid example response.",
+            recovery,
         ),
         ExampleError::Api(
             failure @ (ApiError::UpstreamFailure { .. } | ApiError::TargetUpstreamFailure { .. }),
-        ) => uncertainty("BACKEND_ERROR", &failure.to_string()),
+        ) => uncertainty("BACKEND_ERROR", &failure.to_string(), recovery),
         ExampleError::Api(failure) => {
             error::source_transport(failure, "GitHits returned an invalid example response.")
         }
     }
 }
 
-fn example_problem(problem: &PublicProblem) -> ToolError {
+fn example_problem(problem: &PublicProblem, recovery: Option<&str>) -> ToolError {
     match (problem.status, problem.code.as_str()) {
         (401, "REAUTH_REQUIRED") => ToolError {
             details: Some(
@@ -113,8 +127,8 @@ fn example_problem(problem: &PublicProblem) -> ToolError {
         (403, "TERMS_ACCEPTANCE_REQUIRED") => error::source_terms(problem, false),
         (403, _) => ToolError::new("ACCESS_DENIED", "Access denied.", false),
         (429, _) => rate_limit(problem.retry_after_seconds),
-        (504, _) => uncertainty("TIMEOUT", "The request timed out."),
-        (500..=599, _) => uncertainty("BACKEND_ERROR", &problem.detail),
+        (504, _) => uncertainty("TIMEOUT", "The request timed out.", recovery),
+        (500..=599, _) => uncertainty("BACKEND_ERROR", &problem.detail, recovery),
         (400, _) => ToolError {
             details: Some(json!({"apiCode":problem.code})),
             ..ToolError::argument(&problem.detail)
@@ -134,14 +148,14 @@ fn rate_limit(retry_after_seconds: Option<u64>) -> ToolError {
     }
 }
 
-fn uncertainty(code: &'static str, message: &str) -> ToolError {
-    ToolError::new(
-        code,
-        format!(
-            "Failed to get example: {message} A result may already have been saved. Check your saved examples before submitting again."
-        ),
-        false,
-    )
+fn uncertainty(code: &'static str, message: &str, recovery: Option<&str>) -> ToolError {
+    let mut message =
+        format!("Failed to get example: {message} A result may already have been saved.");
+    if let Some(recovery) = recovery {
+        message.push(' ');
+        message.push_str(recovery);
+    }
+    ToolError::new(code, message, false)
 }
 
 #[cfg(test)]
@@ -161,7 +175,8 @@ mod tests {
     }
 
     #[test]
-    fn uncertain_generation_failures_do_not_recommend_resubmission() {
+    fn uncertain_generation_failures_include_host_recovery_without_recommending_retry() {
+        let recovery = "Find this request in the host's session history.";
         for (failure, code) in [
             (ApiError::Network.into(), "NETWORK"),
             (ApiError::Timeout.into(), "TIMEOUT"),
@@ -176,10 +191,15 @@ mod tests {
             ),
             (public_problem(504, "TIMEOUT", None), "TIMEOUT"),
         ] {
-            let error = example_error(failure);
+            let error = example_error(failure, Some(recovery));
             assert_eq!(error.code, code);
             assert!(!error.retryable);
-            assert!(error.message.contains("Check your saved examples"));
+            assert!(
+                error
+                    .message
+                    .contains("A result may already have been saved.")
+            );
+            assert!(error.message.ends_with(recovery));
         }
     }
 
@@ -205,11 +225,22 @@ mod tests {
                 json!({"action":"Sign in again in the GitHits app, then retry your request."}),
             ),
         ] {
-            let error = example_error(problem);
+            let error = example_error(problem, Some("Host recovery for uncertain failures."));
             assert_eq!(error.code, code);
             assert_eq!(error.retryable, retryable);
             assert_eq!(error.details, Some(details));
+            assert!(!error.message.contains("Host recovery"));
         }
+    }
+
+    #[test]
+    fn a_definite_backend_rejection_keeps_its_original_message() {
+        let error = example_error(
+            public_problem(404, "NOT_FOUND", None),
+            Some("Host recovery for uncertain failures."),
+        );
+        assert_eq!(error.code, "BACKEND_ERROR");
+        assert_eq!(error.message, "The example request failed.");
     }
 
     #[test]

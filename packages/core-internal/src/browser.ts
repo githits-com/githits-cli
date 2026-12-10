@@ -29,11 +29,14 @@ export {
   CodeNavigationVersionNotFoundError,
   MalformedCodeNavigationResponseError,
 } from "./services/code-navigation-service.js";
+export { DEFAULT_APP_URL } from "./services/config.js";
 export type { AuthenticationErrorSource } from "./services/githits-service-errors.js";
 export {
   ApiRateLimitError,
   AUTHENTICATION_REQUIRED_MESSAGE,
   AuthenticationError,
+  ExampleResponseTimeoutError,
+  GitHitsRequestTimeoutError,
   LOCAL_AUTHENTICATION_MISSING_MESSAGE,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
 } from "./services/githits-service-errors.js";

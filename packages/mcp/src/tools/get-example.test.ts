@@ -3,6 +3,7 @@ import {
   ApiRateLimitError,
   AuthenticationError,
   FetchTimeoutError,
+  GitHitsServiceImpl,
 } from "@githits/core-internal";
 import { createMockGitHitsService } from "../services/test-helpers.js";
 import { createGetExampleTool } from "./get-example.js";
@@ -206,7 +207,7 @@ describe("getExampleTool", () => {
     });
   });
 
-  it("returns a retryable timeout envelope with timeout metadata", async () => {
+  it("returns uncertainty guidance and local timeout metadata", async () => {
     const service = createMockGitHitsService({
       search: mock(() => Promise.reject(new FetchTimeoutError(2_500))),
     });
@@ -216,10 +217,29 @@ describe("getExampleTool", () => {
 
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0]?.text ?? "{}")).toEqual({
-      error: "Failed to get example: Request timed out after 2500ms.",
+      error:
+        "Failed to get example: The request timed out. A result may already have been saved. Do not resubmit automatically. Ask the user to check Agent sessions at https://app.githits.com/; the example can take 5-10 minutes to appear.",
       code: "TIMEOUT",
-      retryable: true,
+      retryable: false,
       details: { timeoutMs: 2_500 },
     });
+  });
+
+  it("uses the dev app for timeouts from the hosted dev API", async () => {
+    const fetchFn = mock(async () => new Response(null, { status: 504 }));
+    const service = new GitHitsServiceImpl(
+      "https://api-dev.githits.com/",
+      "test-token",
+      fetchFn as unknown as typeof fetch,
+    );
+    const result = await createGetExampleTool(service).handler({
+      query: "test",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text.replace(/\s+/g, " ")).toContain(
+      "Do not resubmit automatically. Ask the user to check Agent sessions at https://dev.githits.com/; the example can take 5-10 minutes to appear.",
+    );
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 });

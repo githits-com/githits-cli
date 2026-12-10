@@ -3,6 +3,7 @@ import {
   AuthRequiredError,
   buildAuthRequiredErrorPayload,
   extractSolutionId,
+  formatMappedErrorText,
   type McpProgressHook,
   mapGitHitsServiceError,
   requireAuth,
@@ -80,11 +81,15 @@ export async function exampleAction(
       }
       throw error;
     }
-    const mapped = mapGitHitsServiceError("get example", error);
+    const mapped = mapGitHitsServiceError("get example", error, "cli");
     if (options.json) {
       console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
     } else {
-      console.error(formatMappedErrorForTerminal(mapped));
+      console.error(
+        mapped.code === "TIMEOUT"
+          ? formatMappedErrorText(mapped, { width: process.stderr.columns })
+          : formatMappedErrorForTerminal(mapped),
+      );
     }
     process.exit(1);
   }

@@ -186,7 +186,7 @@ describe("GitHitsServiceImpl", () => {
       expect(headers.Authorization).toBe("Bearer test-token");
     });
 
-    it("classifies a stalled example body using the typed timeout error", async () => {
+    it("keeps the configured web app in a stalled example body timeout", async () => {
       const fetchFn = mock(() =>
         Promise.resolve(
           new Response(
@@ -203,10 +203,12 @@ describe("GitHitsServiceImpl", () => {
         "test-token",
         fetchFn as unknown as typeof fetch,
         5,
+        { appUrl: "https://dev.githits.com/" },
       );
       await expect(client.search({ query: "fixture" })).rejects.toMatchObject({
         name: "GitHitsRequestTimeoutError",
         timeoutMs: 5,
+        appUrl: "https://dev.githits.com/",
       });
     });
 

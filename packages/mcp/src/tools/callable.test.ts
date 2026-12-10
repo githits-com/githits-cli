@@ -131,9 +131,10 @@ describe("toCallableTool", () => {
       {
         error: new FetchTimeoutError(2_500),
         payload: {
-          error: "Failed to get example: Request timed out after 2500ms.",
+          error:
+            "Failed to get example: The request timed out. A result may already have been saved. Do not resubmit automatically. Ask the user to check Agent sessions at https://app.githits.com/; the example can take 5-10 minutes to appear.",
           code: "TIMEOUT",
-          retryable: true,
+          retryable: false,
           details: { timeoutMs: 2_500 },
         },
       },

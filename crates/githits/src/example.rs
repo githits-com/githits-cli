@@ -1,4 +1,4 @@
-use crate::{Environment, Failure, client, error_text, terminal};
+use crate::{Environment, Failure, Surface, client, error_text, terminal};
 use clap::Args;
 use githits_tools::{ExampleInput, ExampleLicenseMode, ExampleOutcome, Format};
 use std::{
@@ -48,7 +48,7 @@ impl ExampleArgs {
                 false,
             ))
         } else {
-            generate(input).await
+            generate(input, Surface::Cli).await
         };
         match result {
             Ok(outcome) => {
@@ -75,15 +75,26 @@ impl ExampleArgs {
     }
 }
 
-async fn generate(input: ExampleInput) -> Result<ExampleOutcome, Failure> {
+async fn generate(input: ExampleInput, surface: Surface) -> Result<ExampleOutcome, Failure> {
     let environment = Environment::from_env()?;
+    let app_url = environment.app_url;
     let credential = environment.credential().await?;
-    input.run(&client(environment, credential)?).await
+    let recovery = match surface {
+        Surface::Cli => format!(
+            "Open Agent sessions at {app_url} and allow 5-10 minutes for the example to appear before running again."
+        ),
+        Surface::Mcp => format!(
+            "Do not resubmit automatically. Ask the user to check Agent sessions at {app_url}; the example can take 5-10 minutes to appear."
+        ),
+    };
+    input
+        .run_with_recovery(&client(environment, credential)?, Some(&recovery))
+        .await
 }
 
 pub(crate) async fn execute(input: ExampleInput) -> Result<String, Failure> {
     let format = input.format;
-    let outcome = generate(input).await?;
+    let outcome = generate(input, Surface::Mcp).await?;
     Ok(match format {
         Format::Json => outcome.json(),
         Format::Text => outcome.mcp_text(),

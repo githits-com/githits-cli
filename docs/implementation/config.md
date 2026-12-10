@@ -14,12 +14,15 @@ GitHits separates its MCP server (which handles OAuth discovery and the MCP prot
 |---|---|---|---|---|
 | **MCP URL / OAuth namespace** | `https://mcp.githits.com` | `https://mcp-dev.githits.com` | `GITHITS_MCP_URL` | OAuth discovery (`.well-known`), DCR registration, auth flow, token and client storage key |
 | **REST API** | `https://api.githits.com` | `https://api-dev.githits.com` | `GITHITS_API_URL` | REST example search (`/search`) |
+| **Web app** | `https://app.githits.com/` | `https://dev.githits.com/` | None | Agent sessions link in example timeout guidance |
 | **Accounts API (CLI only)** | `https://accounts.githits.com` | `https://zcwquvryvmjuwckxdevg.supabase.co` | `GITHITS_ACCOUNTS_URL` | Self-scoped settings and Terms of Service acceptance |
 | **OSS package/source service** | `https://oss.githits.dev` | `https://oss-dev.githits.dev` | `GITHITS_CODE_NAV_URL` | Package/source service endpoint used by indexed `search` / `pkg` / `docs` / `code` tooling |
 
 `GITHITS_ENV` accepts exactly `prod` or `dev`. If unset, blank, or whitespace-only, it selects `prod`. Any other nonblank value is invalid when a network operation resolves configuration. The CLI and local MCP runtime plus the public `@githits/mcp/client` URL getters use these presets; a hosted MCP server and persistent remote plugin endpoints have their own configuration and are not changed by a local selector.
 
 > **The URL overrides are independent.** An override changes only its named service and takes precedence over that service's selected preset. `GITHITS_ENV=dev` selects the development default for each service without an override. A custom MCP URL does not infer custom API, accounts, or OSS URLs.
+
+For example timeout guidance, the CLI and local MCP use the web app from the selected preset even with a REST API override. A hosted MCP service configured with only a REST endpoint uses the dev app for `https://api-dev.githits.com` and the production app otherwise.
 
 Environment overrides must use HTTPS. Plain HTTP is accepted only for exact loopback hosts (`localhost`, `127.0.0.1`, and `[::1]`) so local backend development continues to work without permitting bearer tokens or OAuth credentials over remote cleartext connections. Present blank URL overrides are invalid; they do not select a preset default. The same HTTPS/loopback rule applies to OAuth registration/token endpoints returned by discovery.
 

@@ -192,7 +192,7 @@ describe("exampleAction", () => {
     exitSpy.mockRestore();
   });
 
-  it("prints retryable timeout metadata in JSON", async () => {
+  it("prints uncertain timeout metadata in JSON", async () => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
     const exitSpy = spyOn(process, "exit").mockImplementation(() => {
       throw new Error("process.exit");
@@ -208,9 +208,10 @@ describe("exampleAction", () => {
     );
 
     expect(JSON.parse(errorSpy.mock.calls[0]?.[0] as string)).toEqual({
-      error: "Failed to get example: Request timed out after 1234ms.",
+      error:
+        "Failed to get example: The request timed out. A result may already have been saved. Open Agent sessions at https://app.githits.com/ and allow 5-10 minutes for the example to appear before running again.",
       code: "TIMEOUT",
-      retryable: true,
+      retryable: false,
       details: { timeoutMs: 1_234 },
     });
     expect(exitSpy).toHaveBeenCalledWith(1);
@@ -218,7 +219,7 @@ describe("exampleAction", () => {
     exitSpy.mockRestore();
   });
 
-  it("prints provider-neutral timeout guidance in terminal output", async () => {
+  it("prints Agent sessions timeout guidance in terminal output", async () => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
     const exitSpy = spyOn(process, "exit").mockImplementation(() => {
       throw new Error("process.exit");
@@ -233,8 +234,8 @@ describe("exampleAction", () => {
       "process.exit",
     );
 
-    expect(errorSpy.mock.calls[0]?.[0]).toBe(
-      "Failed to get example: Request timed out after 1234ms. Try again.",
+    expect(String(errorSpy.mock.calls[0]?.[0]).replace(/\s+/g, " ")).toBe(
+      "Failed to get example: The request timed out. A result may already have been saved. Open Agent sessions at https://app.githits.com/ and allow 5-10 minutes for the example to appear before running again.",
     );
     expect(exitSpy).toHaveBeenCalledWith(1);
     errorSpy.mockRestore();

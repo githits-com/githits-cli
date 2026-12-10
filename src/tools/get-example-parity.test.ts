@@ -106,15 +106,22 @@ describe("get_example parity", () => {
     });
   });
 
-  it("PARITY-ERROR-ENVELOPE: TIMEOUT CLI === MCP", async () => {
+  it("preserves timeout metadata with surface-specific recovery guidance", async () => {
     const cli = await cliJsonError(new FetchTimeoutError(1_234));
     const mcp = await mcpJsonError(new FetchTimeoutError(1_234));
 
-    expect(cli).toEqual(mcp);
-    expect(cli).toEqual({
-      error: "Failed to get example: Request timed out after 1234ms.",
+    expect(mcp).toEqual({
+      error:
+        "Failed to get example: The request timed out. A result may already have been saved. Do not resubmit automatically. Ask the user to check Agent sessions at https://app.githits.com/; the example can take 5-10 minutes to appear.",
       code: "TIMEOUT",
-      retryable: true,
+      retryable: false,
+      details: { timeoutMs: 1_234 },
+    });
+    expect(cli).toEqual({
+      error:
+        "Failed to get example: The request timed out. A result may already have been saved. Open Agent sessions at https://app.githits.com/ and allow 5-10 minutes for the example to appear before running again.",
+      code: "TIMEOUT",
+      retryable: false,
       details: { timeoutMs: 1_234 },
     });
   });

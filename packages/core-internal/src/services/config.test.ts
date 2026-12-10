@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import {
   DEFAULT_MCP_URL,
   getApiUrl,
+  getAppUrlForApiUrl,
   getCodeNavigationUrl,
   getGitHitsEnvironment,
   getMcpStorageKeyUrl,
@@ -108,6 +109,15 @@ function restoreEnv(name: string, value: string | undefined): void {
 }
 
 describe("service environment presets", () => {
+  it.each([
+    ["https://api-dev.githits.com", "https://dev.githits.com/"],
+    ["https://api-dev.githits.com/", "https://dev.githits.com/"],
+    ["https://api.githits.com", "https://app.githits.com/"],
+    ["http://localhost:4000", "https://app.githits.com/"],
+  ] as const)("maps the embedding host's API URL %s to its app", (api, app) => {
+    expect(getAppUrlForApiUrl(api)).toBe(app);
+  });
+
   it("selects branded production defaults for unset, blank, and prod selectors", () => {
     for (const selector of [undefined, "", "   ", "prod"]) {
       const env = { GITHITS_ENV: selector };

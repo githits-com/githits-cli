@@ -3285,11 +3285,14 @@ async function assertExampleFixture(
   isolatedEnv: Record<string, string>,
 ): Promise<void> {
   const solutionId = "01900000-0000-7000-8000-000000000012";
-  const markdown = exampleDisplayContract.url.replace(
+  const earlier =
+    "[Earlier example](https://app.githits.com/solutions/01900000-0000-7000-8000-000000000001)\n\n";
+  const source = earlier + exampleDisplayContract.url;
+  const markdown = source.replace(
     'print("example")',
     '\tprint("\u001b[31mexample\u001b[0m")\r\n\t# comment',
   );
-  const clean = exampleDisplayContract.url.replace(
+  const clean = source.replace(
     'print("example")',
     '\tprint("example")\n\t# comment',
   );
@@ -3496,6 +3499,62 @@ async function assertExampleFixture(
           termsError.details?.action === "githits settings terms accept",
         "example terms recovery lost the acceptance action",
       );
+      failure = { status: 504, code: "TIMEOUT" };
+      for (const [preset, appUrl] of [
+        ["prod", "https://app.githits.com/"],
+        ["dev", "https://dev.githits.com/"],
+      ] as const) {
+        const presetEnv = { ...env, GITHITS_ENV: preset, NO_COLOR: "1" };
+        const summary =
+          "Failed to get example: The request timed out. A result may already have been saved.";
+        const cliMessage = `${summary} Open Agent sessions at ${appUrl} and allow 5-10 minutes for the example to appear before running again.`;
+        const mcpMessage = `${summary} Do not resubmit automatically. Ask the user to check Agent sessions at ${appUrl}; the example can take 5-10 minutes to appear.`;
+        const cliContext = `example CLI ${preset} uncertain timeout`;
+        const mcpContext = `example MCP ${preset} uncertain timeout`;
+
+        const cliText = await runCliWithEnv(cli, presetEnv, target);
+        assert(cliText.exitCode === 1, `${cliContext}: expected failure`);
+        assertDeepEqual(
+          cliText.stderr.trim().replace(/\s+/g, " "),
+          cliMessage,
+          cliContext,
+        );
+        const cliJson = await runCliWithEnv(
+          [...cli, "--json"],
+          presetEnv,
+          target,
+        );
+        assertJsonErrorCode(cliJson, cliContext, "TIMEOUT");
+        assertDeepEqual(
+          assertCleanErrorEnvelope(cliJson.stderr, cliContext),
+          { error: cliMessage, code: "TIMEOUT", retryable: false },
+          cliContext,
+        );
+        const mcpText = await runMcpOutput(
+          EXAMPLE_TOOL,
+          mcp,
+          presetEnv,
+          target,
+          1,
+        );
+        assertDeepEqual(
+          mcpText.trim().replace(/\s+/g, " "),
+          mcpMessage,
+          mcpContext,
+        );
+        const mcpJson = await runMcpOutput(
+          EXAMPLE_TOOL,
+          { ...mcp, format: "json" },
+          presetEnv,
+          target,
+          1,
+        );
+        assertDeepEqual(
+          assertCleanErrorEnvelope(mcpJson, mcpContext),
+          { error: mcpMessage, code: "TIMEOUT", retryable: false },
+          mcpContext,
+        );
+      }
       failure = undefined;
     }
     failure = { status: 400, code: "VALIDATION_ERROR" };
@@ -3514,17 +3573,6 @@ async function assertExampleFixture(
         validationError.details?.apiCode === "VALIDATION_ERROR",
       "example validation lost the public error code",
     );
-    failure = { status: 504, code: "TIMEOUT" };
-    const timeout = await runCliWithEnv([...cli, "--json"], env, native);
-    assertJsonErrorCode(timeout, "example CLI uncertain timeout", "TIMEOUT");
-    const parsed = assertCleanErrorEnvelope(
-      timeout.stderr,
-      "example CLI uncertain timeout",
-    );
-    assert(
-      !parsed.retryable && parsed.error.includes("may already have been saved"),
-      "example timeout must not recommend immediate resubmission",
-    );
     failure = { status: 503, code: "UPSTREAM_UNAVAILABLE" };
     const unavailable = await runCliWithEnv([...cli, "--json"], env, native);
     assertJsonErrorCode(
@@ -3538,12 +3586,34 @@ async function assertExampleFixture(
     );
     assert(
       !serverError.retryable &&
-        serverError.error.includes("may already have been saved"),
+        serverError.error.includes("may already have been saved") &&
+        serverError.error.includes(
+          "Open Agent sessions at https://app.githits.com/",
+        ),
       "an example server error must not recommend immediate resubmission",
+    );
+    const mcpUnavailable = await runMcpOutput(
+      EXAMPLE_TOOL,
+      { ...mcp, format: "json" },
+      env,
+      native,
+      1,
+    );
+    const mcpServerError = assertCleanErrorEnvelope(
+      mcpUnavailable,
+      "example MCP uncertain server error",
+    );
+    assert(
+      mcpServerError.code === "BACKEND_ERROR" &&
+        !mcpServerError.retryable &&
+        mcpServerError.error.includes(
+          "Do not resubmit automatically. Ask the user to check Agent sessions at https://app.githits.com/; the example can take 5-10 minutes to appear.",
+        ),
+      "MCP must ask the user to check Agent sessions after an uncertain server error",
     );
     assertDeepEqual(
       requestCounts,
-      { public: 10, legacy: baseline ? 7 : 0 },
+      { public: 18, legacy: baseline ? 15 : 0 },
       "one fixture submission per example call",
     );
     console.log(

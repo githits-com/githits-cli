@@ -653,7 +653,7 @@ fn example_cli_preserves_uncertainty_after_a_server_failure() {
         error["error"]
             .as_str()
             .unwrap()
-            .contains("Check your saved examples")
+            .contains("Open Agent sessions at https://app.githits.com/")
     );
 }
 

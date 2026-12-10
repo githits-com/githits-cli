@@ -192,7 +192,7 @@ githits example "react hooks patterns" -l typescript --explain
 githits example "react hooks patterns" -l typescript --json
 ```
 
-Default output is markdown with source provenance. `--lang` is optional; omit it to infer the language. If GitHits cannot match `--lang`, the error lists languages to retry with. With `--explain`, an AI-generated explanation is included alongside the code example. With `--json`, output is `{ "result": "<markdown>", "solution_id": "<uuid>" }` (`solution_id` is omitted only if the markdown lacks a solution URL). The MCP `get_example` tool always sends `include_explanation: false` since LLMs don't need the extra context.
+Default output is markdown with source provenance. `--lang` is optional; omit it to infer the language. If GitHits cannot match `--lang`, the error lists languages to retry with. With `--explain`, an AI-generated explanation is included alongside the code example. With `--json`, output is `{ "result": "<markdown>", "solution_id": "<uuid>" }` (`solution_id` is included when the markdown ends with the saved-example footer). The MCP `get_example` tool always sends `include_explanation: false` since LLMs don't need the extra context.
 
 The command requests CLI source syntax from the backend in both text and JSON
 modes. Supported code references include copyable `npx githits@latest read ...`
@@ -205,8 +205,8 @@ API rate-limit and timeout responses use the shared structured error envelope.
 Example requests use a longer client deadline than shorter metadata operations.
 When the API supplies `Retry-After`, JSON output preserves it as
 `details.retryAfterSeconds`; terminal output provides the same retry timing in
-plain language. The client returns the error immediately and does not retry it
-automatically.
+plain language. A timed-out generation may already be saved. Check saved
+examples before submitting another request.
 
 ### `githits search`
 
