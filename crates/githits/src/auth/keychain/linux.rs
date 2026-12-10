@@ -7,8 +7,10 @@ use secret_service::{
     blocking::{Item, SecretService},
 };
 use std::collections::HashMap;
+use std::time::Duration;
 
 const PASSWORD_CONTENT_TYPE: &str = "text/plain";
+const METHOD_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl Keyring for SystemKeyring {
     fn read(&self, account: &str) -> Result<Option<String>> {
@@ -78,13 +80,27 @@ fn use_store<T>(
     keyutils: impl FnOnce(Entry) -> Result<T>,
 ) -> Result<T> {
     after_connection(
-        SecretService::connect(EncryptionType::Dh),
+        session_connection()
+            .map_err(ServiceError::from)
+            .and_then(|connection| {
+                SecretService::connect_with_existing(EncryptionType::Dh, connection)
+            }),
         secret_service,
         || {
             let store =
                 linux_keyutils_keyring_store::Store::new_with_configuration(&HashMap::new())?;
             keyutils(store.build(SERVICE, account, None)?)
         },
+    )
+}
+
+fn session_connection() -> zbus::Result<zbus::Connection> {
+    // Keep the previous adapter's per-method deadline. Waiting for the user
+    // to answer an unlock prompt is a separate signal subscription.
+    tokio::runtime::Handle::current().block_on(
+        zbus::connection::Builder::session()
+            .method_timeout(METHOD_TIMEOUT)
+            .build(),
     )
 }
 
@@ -198,6 +214,7 @@ mod tests {
         assert!(url.path().starts_with("/keychain-smoke-create/"));
         let account = super::super::Account::Tokens.name(&namespace);
         tokio::task::spawn_blocking(move || {
+            assert_eq!(session_connection().unwrap().method_timeout(), Some(METHOD_TIMEOUT));
             assert!(SystemKeyring.read(&account).unwrap().is_none());
             SystemKeyring
                 .write(
