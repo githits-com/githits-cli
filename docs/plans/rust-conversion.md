@@ -510,24 +510,15 @@ out of this increment.
 
 ### Native TLS trust
 
-Use platform system roots for native TLS. Document how to trust an organization
-CA through the operating system and verify which certificate file and
-directory overrides the installed Rust client supports on each platform.
-The Linux release fixture with no default CA bundle rejected HTTPS when only
-`NODE_EXTRA_CA_CERTS` was set and reached the handler when the test CA was
-supplied through `SSL_CERT_FILE`. Verify `SSL_CERT_DIR` before documenting it.
-Use a private CA fixture to cover accepted trust and rejection of an untrusted
-peer. Check the clients that make public API, account, OAuth, and update
-requests since those clients also use the native TLS stack. Preserve the
-ordinary certificate and hostname verification policy.
-
-Deliver the native TLS changes and configuration documentation in a separate
-Rust-only PR after attribution. The cutover release notes must tell users
-how to migrate custom CAs from `NODE_EXTRA_CA_CERTS` to the supported system
-root configuration. The TypeScript CLI retains its Node TLS behavior through
-cutover.
+The native CLI uses OS roots and retains certificate and hostname verification.
+Linux supports PEM file and directory overrides.
+See the [native TLS contract](../implementation/config.md#native-tls-trust).
 
 ## Cutover (Phase 7 distribution)
+
+The cutover release notes must tell users how to migrate custom CAs from
+`NODE_EXTRA_CA_CERTS` to the [native TLS configuration](../implementation/config.md#native-tls-trust).
+The TypeScript CLI retains its Node TLS behavior through cutover.
 
 Rehearse npm packaging when the native host and tool parity gates are ready
 for the switch. Keep root `package.json` as the authored CLI version, and

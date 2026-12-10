@@ -33,6 +33,11 @@ canonical `githits-mcp` skill, and read its Markdown at
 directory expose the same file. These methods are served directly from the
 embedded contract and require no credentials.
 
+Native HTTPS clients use the platform verifier selected by `reqwest`'s
+`rustls` feature. The verifier owns root loading and certificate and hostname
+checks for the public API, account settings, OAuth, and npm update clients.
+See [native TLS trust](config.md#native-tls-trust) for platform configuration.
+
 ## Shared MCP contract
 
 The TypeScript tool factories own stable names, descriptions, Zod inputs and
