@@ -366,8 +366,8 @@ login and refresh write to the same credential store as TypeScript. The system
 keychain is the default, with file storage available through
 `GITHITS_AUTH_STORAGE=file` or `[auth].storage` in `config.toml`.
 macOS may request Keychain access the first time a locally rebuilt binary
-reads an existing session. See [Rust host compatibility](auth.md#rust-host-compatibility)
-for storage paths and interoperability.
+reads an existing session. See [Storage](auth.md#storage) for file locations
+and [Rust host compatibility](auth.md#rust-host-compatibility) for interoperability.
 
 ## Local checks
 
