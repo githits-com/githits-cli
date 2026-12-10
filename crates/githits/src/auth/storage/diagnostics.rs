@@ -1,9 +1,10 @@
-use super::{ClearReason, LocalAuth};
+pub(crate) use super::ClearReason;
+use super::LocalAuth;
 use crate::Failure;
 use crate::auth::files::{CLIENTS, DIAGNOSTICS, DocumentError, Records, SESSIONS, TOKENS};
 use crate::auth::{
-    AuthConfigFile, ConfigLocation, StorageMode, auth_scope, default_config_path, env_value,
-    parse_auth_storage_mode, read_auth_config_file,
+    AuthConfigError, AuthConfigFile, ConfigLocation, StorageMode, auth_scope, default_config_path,
+    env_value, parse_auth_storage_mode, read_auth_config_file,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -16,7 +17,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 pub(crate) enum Probe<T> {
     Present(T),
     Missing,
-    Invalid,
+    Invalid(InvalidReason),
     Unreadable,
     Unavailable,
     Skipped,
@@ -26,9 +27,34 @@ impl From<DocumentError> for Probe<()> {
     fn from(error: DocumentError) -> Self {
         match error {
             DocumentError::Missing => Self::Missing,
-            DocumentError::Invalid => Self::Invalid,
+            DocumentError::InvalidJson => Self::Invalid(InvalidReason::Json),
+            DocumentError::InvalidShape => Self::Invalid(InvalidReason::JsonShape),
+            DocumentError::InvalidData => Self::Invalid(InvalidReason::Toml),
             DocumentError::Unreadable => Self::Unreadable,
             DocumentError::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InvalidReason {
+    Json,
+    JsonShape,
+    Toml,
+    StorageMode,
+    Timestamps,
+    LastClear,
+}
+
+impl InvalidReason {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::Json => "Invalid JSON",
+            Self::JsonShape => "Unexpected JSON shape",
+            Self::Toml => "Invalid TOML in GitHits config",
+            Self::StorageMode => "Invalid auth storage mode. Use \"keychain\" or \"file\".",
+            Self::Timestamps => "Unexpected timestamp data",
+            Self::LastClear => "diagnostics.json has an unrecognized last-clear event",
         }
     }
 }
@@ -41,10 +67,18 @@ pub(crate) enum ModeSource {
     Legacy,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileSource {
+    File,
+    Config,
+    Legacy,
+}
+
 #[derive(Debug)]
 pub(crate) struct StorageConfig {
     pub(crate) path: PathBuf,
     pub(crate) file: Probe<()>,
+    pub(crate) file_source: FileSource,
     pub(crate) mode: Probe<StorageMode>,
     pub(crate) source: ModeSource,
 }
@@ -61,7 +95,7 @@ pub(crate) struct AuthDirectory {
     pub(crate) path: PathBuf,
     pub(crate) legacy: bool,
     pub(crate) auth: AuthFile<TokenTimes>,
-    pub(crate) client: AuthFile<OffsetDateTime>,
+    pub(crate) client: AuthFile<DiagnosticTime>,
     pub(crate) metadata: AuthFile<SessionTimes>,
     pub(crate) diagnostics: AuthFile<ClearEvent>,
 }
@@ -74,20 +108,27 @@ pub(crate) struct AuthFile<T> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct TokenTimes {
-    pub(crate) created_at: OffsetDateTime,
-    pub(crate) expires_at: Option<OffsetDateTime>,
+    pub(crate) created_at: DiagnosticTime,
+    pub(crate) expires_at: Option<DiagnosticTime>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct SessionTimes {
     pub(crate) token: TokenTimes,
-    pub(crate) updated_at: OffsetDateTime,
+    pub(crate) updated_at: DiagnosticTime,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClearEvent {
     pub(crate) reason: ClearReason,
-    pub(crate) at: OffsetDateTime,
+    pub(crate) at: DiagnosticTime,
+}
+
+/// A checked ISO timestamp. Preserve the stored spelling when displaying it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DiagnosticTime {
+    pub(crate) parsed: OffsetDateTime,
+    pub(crate) text: String,
 }
 
 /// Inspect the selected namespace in existing plaintext files without accessing
@@ -112,11 +153,12 @@ fn environment_mode(path: PathBuf, value: &str) -> StorageConfig {
     };
     let mode = match StorageMode::parse(value, String::new) {
         Ok(mode) => Probe::Present(mode),
-        Err(_) => Probe::Invalid,
+        Err(_) => Probe::Invalid(InvalidReason::StorageMode),
     };
     StorageConfig {
         path,
         file,
+        file_source: FileSource::File,
         mode,
         source: ModeSource::Environment,
     }
@@ -128,32 +170,56 @@ fn configured_mode(config: AuthConfigFile) -> StorageConfig {
         location,
         contents,
     } = config;
-    let location = match location {
-        ConfigLocation::Canonical => ModeSource::Config,
-        ConfigLocation::Legacy => ModeSource::Legacy,
+    let (location, file_location) = match location {
+        ConfigLocation::Canonical => (ModeSource::Config, FileSource::Config),
+        ConfigLocation::Legacy => (ModeSource::Legacy, FileSource::Legacy),
     };
-    let (file, mode, source) = match contents {
+    let (file, mode, source, file_source) = match contents {
         Ok(contents) => match parse_auth_storage_mode(&contents, &path) {
-            Ok(Some(mode)) => (Probe::Present(()), Probe::Present(mode), location),
+            Ok(Some(mode)) => (
+                Probe::Present(()),
+                Probe::Present(mode),
+                location,
+                file_location,
+            ),
             Ok(None) => (
                 Probe::Present(()),
                 Probe::Present(StorageMode::Keychain),
                 ModeSource::Default,
+                file_location,
             ),
-            Err(_) => (Probe::Invalid, Probe::Invalid, location),
+            Err(error) => {
+                let reason = match error {
+                    AuthConfigError::Toml(_) => InvalidReason::Toml,
+                    AuthConfigError::Mode(_) => InvalidReason::StorageMode,
+                };
+                (
+                    Probe::Invalid(reason),
+                    Probe::Invalid(reason),
+                    location,
+                    file_location,
+                )
+            }
         },
         Err(error) => match DocumentError::from(error) {
             DocumentError::Missing => (
                 Probe::Missing,
                 Probe::Present(StorageMode::Keychain),
                 ModeSource::Default,
+                FileSource::File,
             ),
-            error => (Probe::from(error), Probe::Skipped, location),
+            error => (
+                Probe::from(error),
+                Probe::Skipped,
+                location,
+                FileSource::File,
+            ),
         },
     };
     StorageConfig {
         path,
         file,
+        file_source,
         mode,
         source,
     }
@@ -161,8 +227,8 @@ fn configured_mode(config: AuthConfigFile) -> StorageConfig {
 
 fn snapshot(paths: &LocalAuth, config: StorageConfig, env_token_present: bool) -> AuthSnapshot {
     let mut seen = HashSet::new();
-    let directories = paths
-        .file_dirs()
+    let directories = std::iter::once(&paths.canonical)
+        .chain(paths.legacy.iter().rev())
         .filter(|path| seen.insert(path.as_path()))
         .map(|path| probe_directory(path, &paths.namespace, path != &paths.canonical))
         .collect();
@@ -177,22 +243,44 @@ fn probe_directory(path: &Path, namespace: &str, legacy: bool) -> AuthDirectory 
     AuthDirectory {
         path: path.to_owned(),
         legacy,
-        auth: probe_file(&TOKENS, path, namespace, token_times),
-        client: probe_file(&CLIENTS, path, namespace, |value| {
-            timestamp(&value["registeredAt"])
-        }),
-        metadata: probe_file(&SESSIONS, path, namespace, |value| {
-            Some(SessionTimes {
-                token: token_times(value)?,
-                updated_at: timestamp(&value["updatedAt"])?,
-            })
-        }),
-        diagnostics: probe_file(&DIAGNOSTICS, path, namespace, |value| {
-            Some(ClearEvent {
-                reason: ClearReason::deserialize(&value["reason"]).ok()?,
-                at: timestamp(&value["at"])?,
-            })
-        }),
+        auth: probe_file(
+            &TOKENS,
+            path,
+            namespace,
+            InvalidReason::Timestamps,
+            token_times,
+        ),
+        client: probe_file(
+            &CLIENTS,
+            path,
+            namespace,
+            InvalidReason::Timestamps,
+            |value| timestamp(&value["registeredAt"]),
+        ),
+        metadata: probe_file(
+            &SESSIONS,
+            path,
+            namespace,
+            InvalidReason::Timestamps,
+            |value| {
+                Some(SessionTimes {
+                    token: token_times(value)?,
+                    updated_at: timestamp(&value["updatedAt"])?,
+                })
+            },
+        ),
+        diagnostics: probe_file(
+            &DIAGNOSTICS,
+            path,
+            namespace,
+            InvalidReason::LastClear,
+            |value| {
+                Some(ClearEvent {
+                    reason: ClearReason::deserialize(&value["reason"]).ok()?,
+                    at: timestamp(&value["at"])?,
+                })
+            },
+        ),
     }
 }
 
@@ -200,13 +288,16 @@ fn probe_file<T>(
     records: &Records,
     path: &Path,
     namespace: &str,
+    invalid_record: InvalidReason,
     project: impl FnOnce(&Value) -> Option<T>,
 ) -> AuthFile<T> {
     let (file, record) = match records.read(path) {
         Ok(records) => (
             Probe::Present(()),
             match records.get(namespace) {
-                Some(record) => project(record).map_or(Probe::Invalid, Probe::Present),
+                Some(record) => {
+                    project(record).map_or(Probe::Invalid(invalid_record), Probe::Present)
+                }
                 None => Probe::Missing,
             },
         ),
@@ -228,8 +319,20 @@ fn token_times(value: &Value) -> Option<TokenTimes> {
     })
 }
 
-fn timestamp(value: &Value) -> Option<OffsetDateTime> {
-    OffsetDateTime::parse(value.as_str()?, &Rfc3339).ok()
+fn timestamp(value: &Value) -> Option<DiagnosticTime> {
+    let text = value.as_str()?;
+    // The TypeScript ISO schema requires uppercase separators and seconds below 60.
+    if text.as_bytes().get(10) != Some(&b'T')
+        || text.ends_with('z')
+        || text.as_bytes().get(17..19) == Some(b"60")
+    {
+        return None;
+    }
+    let parsed = OffsetDateTime::parse(text, &Rfc3339).ok()?;
+    Some(DiagnosticTime {
+        parsed,
+        text: text.into(),
+    })
 }
 
 #[cfg(test)]
@@ -307,6 +410,7 @@ mod tests {
         assert_eq!(report.config.path, paths.config_path);
         assert_eq!(report.config.mode, Probe::Present(StorageMode::File));
         assert_eq!(report.config.source, ModeSource::Config);
+        assert_eq!(report.config.file_source, FileSource::Config);
         assert!(report.env_token_present);
         assert_eq!(directory.path, paths.canonical);
         assert!(!directory.legacy);
@@ -320,19 +424,19 @@ mod tests {
         assert_eq!(
             directory.auth.record,
             Probe::Present(TokenTimes {
-                created_at: date,
+                created_at: date.clone(),
                 expires_at: None
             })
         );
-        assert_eq!(directory.client.record, Probe::Present(date));
+        assert_eq!(directory.client.record, Probe::Present(date.clone()));
         assert_eq!(
             directory.metadata.record,
             Probe::Present(SessionTimes {
                 token: TokenTimes {
-                    created_at: date,
-                    expires_at: Some(date)
+                    created_at: date.clone(),
+                    expires_at: Some(date.clone())
                 },
-                updated_at: date,
+                updated_at: date.clone(),
             })
         );
         assert_eq!(
@@ -396,14 +500,29 @@ mod tests {
         );
         let report = snapshot(&paths, config, false);
         let directory = &report.directories[0];
-        assert_eq!(report.config.file, Probe::Invalid);
-        assert_eq!(report.config.mode, Probe::Invalid);
+        assert_eq!(
+            report.config.file,
+            Probe::Invalid(InvalidReason::StorageMode)
+        );
+        assert_eq!(
+            report.config.mode,
+            Probe::Invalid(InvalidReason::StorageMode)
+        );
         assert!(!report.env_token_present);
-        assert_eq!(directory.auth.file, Probe::Invalid);
+        assert_eq!(directory.auth.file, Probe::Invalid(InvalidReason::Json));
         assert_eq!(directory.auth.record, Probe::Skipped);
-        assert_eq!(directory.client.record, Probe::Invalid);
-        assert_eq!(directory.metadata.record, Probe::Invalid);
-        assert_eq!(directory.diagnostics.record, Probe::Invalid);
+        assert_eq!(
+            directory.client.record,
+            Probe::Invalid(InvalidReason::Timestamps)
+        );
+        assert_eq!(
+            directory.metadata.record,
+            Probe::Invalid(InvalidReason::Timestamps)
+        );
+        assert_eq!(
+            directory.diagnostics.record,
+            Probe::Invalid(InvalidReason::LastClear)
+        );
         assert!(!format!("{report:?}").contains(SECRET_MARKER));
     }
 
@@ -413,15 +532,19 @@ mod tests {
         let path = home.path().join("config.toml");
         fs::write(&path, "[auth]\nstorage = 123").unwrap();
         let malformed = config_for_fixture(&path, "[auth]\nstorage = 123");
-        assert_eq!(malformed.mode, Probe::Invalid);
+        assert_eq!(malformed.mode, Probe::Invalid(InvalidReason::Toml));
         assert!(parse_auth_storage_mode("[auth]\nstorage = 123", &path).is_err());
 
         let overridden = environment_mode(path.clone(), "file");
         assert_eq!(overridden.file, Probe::Present(()));
         assert_eq!(overridden.mode, Probe::Present(StorageMode::File));
         assert_eq!(overridden.source, ModeSource::Environment);
+        assert_eq!(overridden.file_source, FileSource::File);
         let invalid_override = environment_mode(path, SECRET_MARKER);
-        assert_eq!(invalid_override.mode, Probe::Invalid);
+        assert_eq!(
+            invalid_override.mode,
+            Probe::Invalid(InvalidReason::StorageMode)
+        );
         assert!(!format!("{invalid_override:?}").contains(SECRET_MARKER));
     }
 

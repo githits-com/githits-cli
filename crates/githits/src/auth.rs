@@ -372,7 +372,7 @@ fn read_auth_config_file() -> Result<AuthConfigFile, Failure> {
 fn parse_auth_storage_mode(
     contents: &str,
     path: &std::path::Path,
-) -> Result<Option<StorageMode>, Failure> {
+) -> Result<Option<StorageMode>, AuthConfigError> {
     let config: Config = toml::from_str(contents).map_err(|error| {
         let mut detail = error.message().to_owned();
         if let Some(span) = error.span() {
@@ -387,10 +387,10 @@ fn parse_auth_storage_mode(
             }
             detail = format!("{detail} at line {line}, column {column}");
         }
-        configuration(&format!(
+        AuthConfigError::Toml(configuration(&format!(
             "Cannot parse GitHits config at {}: {detail}",
             path.display(),
-        ))
+        )))
     })?;
     config
         .auth
@@ -400,15 +400,31 @@ fn parse_auth_storage_mode(
             StorageMode::parse(&mode, || {
                 format!("Invalid GitHits config at {}", path.display())
             })
+            .map_err(AuthConfigError::Mode)
         })
         .transpose()
+}
+
+enum AuthConfigError {
+    Toml(Failure),
+    Mode(Failure),
+}
+
+impl AuthConfigError {
+    fn into_failure(self) -> Failure {
+        match self {
+            Self::Toml(failure) | Self::Mode(failure) => failure,
+        }
+    }
 }
 
 fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
     let AuthConfigFile { path, contents, .. } = read_auth_config_file()?;
     match contents {
         Ok(contents) => Ok((
-            parse_auth_storage_mode(&contents, &path)?.unwrap_or(StorageMode::Keychain),
+            parse_auth_storage_mode(&contents, &path)
+                .map_err(AuthConfigError::into_failure)?
+                .unwrap_or(StorageMode::Keychain),
             path,
         )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

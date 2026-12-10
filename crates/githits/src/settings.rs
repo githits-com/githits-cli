@@ -1,6 +1,6 @@
 //! The Accounts API owns account settings. The CLI owns validation and output.
 
-use crate::{Failure, auth, configuration};
+use crate::{Failure, auth, configuration, service_url};
 use clap::{Args, Subcommand};
 use githits_tools::{BearerToken, Url};
 use reqwest::{Client, Method, StatusCode};
@@ -423,15 +423,7 @@ fn accounts_url() -> Result<String, Failure> {
     };
     let base = std::env::var("GITHITS_ACCOUNTS_URL")
         .unwrap_or_else(|_| default_accounts_url(development).into());
-    let url = Url::parse(&base).map_err(|_| {
-        unknown("Invalid GITHITS_ACCOUNTS_URL: expected an HTTPS URL or an HTTP loopback URL.")
-    })?;
-    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if !(url.scheme() == "https" || url.scheme() == "http" && loopback) {
-        return Err(unknown(
-            "Invalid GITHITS_ACCOUNTS_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1].",
-        ));
-    }
+    service_url::parse(&base, "GITHITS_ACCOUNTS_URL").map_err(unknown)?;
     Ok(base)
 }
 

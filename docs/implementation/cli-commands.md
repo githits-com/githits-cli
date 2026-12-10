@@ -387,6 +387,13 @@ variables without displaying their values. Malformed file diagnostics identify
 the file and error type without quoting its content. Auth record output contains
 only the known event reason and validated timestamp fields.
 
+Native Doctor reads the same config and plaintext auth records through the
+read-only auth diagnostics interface. That interface leaves the keyring and
+auth records untouched and uses local files only. The runtime section
+identifies the Rust binary, and its API URL probe reports `GITHITS_PUBLIC_API_URL`
+and the native defaults. The separate code navigation probe shows TypeScript
+configuration for comparing environments.
+
 ### `githits resolve`
 
 ```text

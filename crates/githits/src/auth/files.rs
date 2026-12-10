@@ -67,7 +67,9 @@ fn choose_candidate(
 #[derive(Debug)]
 pub(super) enum DocumentError {
     Missing,
-    Invalid,
+    InvalidJson,
+    InvalidShape,
+    InvalidData,
     Unreadable,
     Unavailable,
 }
@@ -76,7 +78,7 @@ impl From<io::Error> for DocumentError {
     fn from(error: io::Error) -> Self {
         match error.kind() {
             io::ErrorKind::NotFound => Self::Missing,
-            io::ErrorKind::InvalidData => Self::Invalid,
+            io::ErrorKind::InvalidData => Self::InvalidData,
             io::ErrorKind::PermissionDenied => Self::Unreadable,
             _ => Self::Unavailable,
         }
@@ -91,17 +93,18 @@ pub(super) struct Records {
 impl Records {
     fn read_document(&self, dir: &Path) -> Result<Value, DocumentError> {
         let bytes = fs::read(dir.join(self.file))?;
-        let document: Value = serde_json::from_slice(&bytes).map_err(|_| DocumentError::Invalid)?;
+        let document: Value =
+            serde_json::from_slice(&bytes).map_err(|_| DocumentError::InvalidJson)?;
         (document["version"].as_u64() == Some(1) && document[self.field].is_object())
             .then_some(document)
-            .ok_or(DocumentError::Invalid)
+            .ok_or(DocumentError::InvalidShape)
     }
 
     pub(super) fn read(&self, dir: &Path) -> Result<Map<String, Value>, DocumentError> {
         let mut document = self.read_document(dir)?;
         match document[self.field].take() {
             Value::Object(records) => Ok(records),
-            _ => Err(DocumentError::Invalid),
+            _ => Err(DocumentError::InvalidShape),
         }
     }
 
