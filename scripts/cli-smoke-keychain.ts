@@ -1,6 +1,7 @@
 import { AssertionError, ok } from "node:assert";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import {
   normalizeBaseUrl,
   type TokenData,
@@ -19,7 +20,6 @@ import type { CliLaunchTarget } from "./smoke-launch-target.js";
 const SERVICE = "githits";
 const CREATED_AT = "2025-01-02T03:04:05.000Z";
 const CREATE_TEST = "auth::keychain::linux::tests::creates_keychain_smoke_item";
-const WINDOWS_TRACE = "auth::session::tests::trace_windows_keychain_refresh";
 const initial: TokenData = {
   accessToken: "fixture-access",
   refreshToken: "fixture-refresh",
@@ -62,8 +62,8 @@ async function main(): Promise<void> {
       "Windows keychain smoke requires a fresh GitHub-hosted runner",
     );
     ok(
-      binary && creationTest && !extra.length,
-      "Expected CLI and release test paths",
+      binary && !creationTest && !extra.length,
+      "Expected the release CLI path",
     );
   } else {
     ok(
@@ -106,6 +106,7 @@ async function main(): Promise<void> {
   let discoveryRequests = 0;
   let tokenRequests = 0;
   let refreshRequests = 0;
+  let processStartedAt: unknown;
   const oauth = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -132,6 +133,15 @@ async function main(): Promise<void> {
           form.get("refresh_token") !== initial.refreshToken
         ) {
           return new Response(null, { status: 400 });
+        }
+        if (windows) {
+          const owner: { processStartedAt?: unknown } = JSON.parse(
+            readFileSync(
+              join(isolated.root, ".githits", "auth.lock", "owner.json"),
+              "utf8",
+            ),
+          );
+          processStartedAt = owner.processStartedAt;
         }
         refreshRequests++;
         return Response.json({
@@ -209,7 +219,6 @@ async function main(): Promise<void> {
     const requestsBefore = refreshRequests;
     const start = performance.now();
     const result = await runAuthSmokeCommand(target, env);
-    const elapsed = Math.round(performance.now() - start);
     if (
       result.exitCode !== 0 ||
       !result.stdout.startsWith("Authenticated (token refreshed).")
@@ -219,23 +228,9 @@ async function main(): Promise<void> {
         "Not authenticated.",
         "Authenticated.",
       ].find((headline) => result.stdout.startsWith(headline));
-      const summary = `Native refresh failed (${step}, exit ${result.exitCode}, ${elapsed}ms, status ${observed ?? "unrecognized"}, discovery ${discoveryRequests - discoveryBefore}, token requests ${tokenRequests - tokensBefore}, accepted ${refreshRequests - requestsBefore})`;
-      if (windows && creationTest) {
-        const trace = await runAuthSmokeCommand(
-          { kind: "native", argv: [resolve(creationTest)] },
-          { ...env, GITHITS_KEYCHAIN_SMOKE: "windows" },
-          ["--exact", WINDOWS_TRACE, "--ignored", "--nocapture"],
-        );
-        const labels = trace.stderr.match(
-          /^fixture trace: [a-zA-Z0-9 ,()-]+/gm,
-        );
-        console.error(
-          `Windows auth trace (exit ${trace.exitCode}): ${labels?.join("; ") ?? "no stages"}`,
-        );
-      }
       // Only report fixture stage and counts. Child output can include URLs.
       throw new AssertionError({
-        message: summary,
+        message: `Native refresh failed (${step}, exit ${result.exitCode}, ${Math.round(performance.now() - start)}ms, status ${observed ?? "unrecognized"}, discovery ${discoveryRequests - discoveryBefore}, token requests ${tokenRequests - tokensBefore}, accepted ${refreshRequests - requestsBefore})`,
       });
     }
     ok(
@@ -248,13 +243,21 @@ async function main(): Promise<void> {
         tokens.refreshToken === "fixture-rotated-refresh",
       "TypeScript could not read the native rotation",
     );
-    if (windows) chunks(tokensAccount, after === long);
-    else verifySecretServiceItem(tokensAccount, true);
+    if (windows) {
+      ok(
+        typeof processStartedAt === "string" &&
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z$/.test(
+            processStartedAt,
+          ),
+        "Native Windows auth lock did not record a TypeScript-compatible process timestamp",
+      );
+      chunks(tokensAccount, after === long);
+    } else verifySecretServiceItem(tokensAccount, true);
     verifyRemoved(previous);
   }
 
   try {
-    if (!windows && creationTest) {
+    if (creationTest) {
       const writer = Bun.spawnSync(
         [resolve(creationTest), "--exact", CREATE_TEST, "--ignored"],
         {
@@ -318,7 +321,7 @@ async function main(): Promise<void> {
   } finally {
     try {
       await storage.clearAuthSession(scope);
-      if (!windows && creationTest) await storage.clearTokens(createScope);
+      if (creationTest) await storage.clearTokens(createScope);
       for (const key of knownChunks) raw.deletePassword(SERVICE, key);
     } finally {
       await oauth.stop(true);

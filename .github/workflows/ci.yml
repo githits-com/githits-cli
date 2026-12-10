@@ -220,21 +220,15 @@ jobs:
 
       - name: Build Windows release CLI
         if: runner.os == 'Windows'
-        shell: pwsh
         run: |
           cargo build --locked --release -p githits
           git rev-parse HEAD
           Get-FileHash -Algorithm SHA256 target/release/githits.exe
-          cargo test --locked --release -p githits --bin githits --no-run --message-format=json > "$env:RUNNER_TEMP\keychain-test-artifacts.json"
 
       - name: Test release CLI against Windows Credential Manager
         if: runner.os == 'Windows'
-        shell: pwsh
         timeout-minutes: 2
-        run: |
-          $test = Get-Content "$env:RUNNER_TEMP\keychain-test-artifacts.json" | ForEach-Object { ConvertFrom-Json $_ } | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'githits' -and $_.profile.test } | Select-Object -ExpandProperty executable
-          if (-not (Test-Path $test -PathType Leaf)) { throw 'Missing release test executable' }
-          bun scripts/cli-smoke-keychain.ts target/release/githits.exe $test
+        run: bun scripts/cli-smoke-keychain.ts target/release/githits.exe
 
   compat:
     name: Compat / ${{ matrix.runtime }}

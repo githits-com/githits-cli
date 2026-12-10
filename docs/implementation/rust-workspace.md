@@ -367,7 +367,9 @@ takes precedence over `[auth].storage` in `config.toml`. Keychain mode uses
 macOS Keychain, Windows Credential Manager, or Linux Secret Service by
 default. A locally rebuilt macOS binary may prompt for Keychain access. On
 Windows, the host reads and writes the TypeScript chunk format and removes
-retired chunks after replacing or clearing a record.
+retired chunks after replacing or clearing a record. The shared auth lock uses
+the Windows process handle to derive the creation timestamp at the same
+precision and in the same UTC format as TypeScript's PowerShell lookup.
 
 On Linux, the Rust Secret Service client uses the session D-Bus service and
 the existing `githits` service and username attributes. It preserves the

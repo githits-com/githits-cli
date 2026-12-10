@@ -3,13 +3,16 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
+use std::process;
+#[cfg(unix)]
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const RETRY_DELAY: Duration = Duration::from_millis(25);
+#[cfg(unix)]
 const PROCESS_POLL_DELAY: Duration = Duration::from_millis(1);
 const OWNER_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const ABANDONED_AFTER: Duration = Duration::from_secs(5);
@@ -60,17 +63,7 @@ impl AuthLock {
     ) -> io::Result<Self> {
         let path = state_dir.join("auth.lock");
         let pid = i32::try_from(process::id()).map_err(io::Error::other)?;
-        #[cfg(all(test, windows))]
-        fixture_trace(format_args!(
-            "starting process lookup, lock exists {}",
-            path.exists()
-        ));
         let process_started_at = current_process_start(pid);
-        #[cfg(all(test, windows))]
-        fixture_trace(format_args!(
-            "process lookup finished, identity found {}",
-            process_started_at.is_some()
-        ));
         secure_dir(state_dir, true)?;
         let start = Instant::now();
         let mut next_check = start;
@@ -78,8 +71,6 @@ impl AuthLock {
         loop {
             match secure_dir(&path, false) {
                 Ok(()) => {
-                    #[cfg(all(test, windows))]
-                    fixture_trace(format_args!("created lock directory"));
                     let owner = Owner {
                         id: Uuid::new_v4().to_string(),
                         pid,
@@ -102,11 +93,6 @@ impl AuthLock {
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     if Instant::now() >= next_check {
-                        #[cfg(all(test, windows))]
-                        fixture_trace(format_args!(
-                            "existing lock with owner {}",
-                            path.join(OWNER_FILE).exists()
-                        ));
                         if let Err(error) = reclaim(&path)
                             && allow_read_only
                             && is_permission_error(&error)
@@ -143,13 +129,9 @@ impl Drop for AuthLock {
             state = read_owner(&self.path);
         }
         let OwnerState::Present(owner) = state else {
-            #[cfg(all(test, windows))]
-            fixture_trace(format_args!("unlock could not read owner"));
             return;
         };
         if owner.id != self.owner.id || !remove_file(&self.path.join(OWNER_FILE)) {
-            #[cfg(all(test, windows))]
-            fixture_trace(format_args!("unlock could not remove owner"));
             return;
         }
 
@@ -158,22 +140,9 @@ impl Drop for AuthLock {
         let release = self
             .path
             .with_file_name(format!("auth.lock.release-{}", owner_hash(&owner.id)));
-        let rename = fs::rename(&self.path, &release);
-        #[cfg(all(test, windows))]
-        fixture_trace(format_args!(
-            "unlock rename error {:?}",
-            rename.as_ref().err().and_then(io::Error::raw_os_error)
-        ));
-        if rename.is_ok() {
+        if fs::rename(&self.path, &release).is_ok() {
             let _ = fs::remove_dir(release);
         }
-    }
-}
-
-#[cfg(all(test, windows))]
-fn fixture_trace(message: std::fmt::Arguments<'_>) {
-    if std::env::var("GITHITS_KEYCHAIN_SMOKE").as_deref() == Ok("windows") {
-        eprintln!("fixture trace: {message}");
     }
 }
 
@@ -369,22 +338,67 @@ fn unambiguous_start_time(
 
 #[cfg(windows)]
 fn inspect_process(pid: i32) -> (bool, Option<String>) {
-    use std::os::windows::process::CommandExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::{
+        ERROR_INVALID_PARAMETER, FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        WaitForSingleObject,
+    };
 
-    let query = format!(
-        "try {{ (Get-Process -Id {pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o') }} catch {{ if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*') {{ exit 3 }}; exit 1 }}"
-    );
-    let mut command = Command::new("powershell.exe");
-    command
-        .creation_flags(0x0800_0000)
-        .args(["-NoProfile", "-NonInteractive", "-Command", &query]);
-    match process_output(command) {
-        Some((status, _)) if status.code() == Some(3) => (true, None),
-        Some((status, start)) if status.success() && !start.trim().is_empty() => {
-            (false, Some(start.trim().to_owned()))
-        }
-        _ => (false, None),
+    // Both callers supply a positive process ID. Permission failures leave the
+    // owner in place. A process handle avoids launching PowerShell on each lock.
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid as u32,
+        )
+    };
+    if handle.is_null() {
+        return (
+            io::Error::last_os_error().raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32),
+            None,
+        );
     }
+    // SAFETY: OpenProcess returned an owned, non-null handle.
+    let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+    // SAFETY: The handle remains open throughout the zero-time process wait.
+    match unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } {
+        WAIT_OBJECT_0 => return (true, None),
+        WAIT_TIMEOUT => {}
+        _ => return (false, None),
+    }
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: The handle is live and each output points to a distinct FILETIME.
+    let result = unsafe {
+        GetProcessTimes(
+            handle.as_raw_handle(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if result == 0 {
+        return (false, None);
+    }
+    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    (false, windows_process_start(ticks))
+}
+
+#[cfg(any(windows, test))]
+fn windows_process_start(ticks: u64) -> Option<String> {
+    const UNIX_EPOCH_TICKS: i128 = 116_444_736_000_000_000;
+    let nanos = (i128::from(ticks) - UNIX_EPOCH_TICKS) * 100;
+    let start = time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()?;
+    // TypeScript compares the UTC PowerShell `o` format byte for byte.
+    start
+        .format(time::macros::format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:7]Z"
+        ))
+        .ok()
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -392,6 +406,7 @@ fn inspect_process(_pid: i32) -> (bool, Option<String>) {
     (false, None)
 }
 
+#[cfg(unix)]
 fn process_output(mut command: Command) -> Option<(process::ExitStatus, String)> {
     let mut child = command
         .stdin(Stdio::null())
@@ -419,6 +434,14 @@ fn process_output(mut command: Command) -> Option<(process::ExitStatus, String)>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_process_start_matches_typescript_lock_timestamp() {
+        assert_eq!(
+            windows_process_start(116_444_736_012_345_671).as_deref(),
+            Some("1970-01-01T00:00:01.2345671Z")
+        );
+    }
 
     #[test]
     fn contenders_wait_for_the_shared_owner_and_release_its_directory() {

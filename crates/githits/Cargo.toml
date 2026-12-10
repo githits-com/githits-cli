@@ -45,6 +45,7 @@ zbus = { version = "6", default-features = false, features = ["tokio"] }
 [target.'cfg(windows)'.dependencies]
 sys-locale = "0.3"
 windows-native-keyring-store = { version = "1", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [lints]
