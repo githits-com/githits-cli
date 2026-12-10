@@ -5,10 +5,11 @@ import {
   type AgentInfo,
   type AgenticAskService,
   AgenticAskServiceImpl,
+  type ClientHeaderBuilder,
   type CodeDiffService,
   type CodeNavigationService,
   CodeNavigationServiceImpl,
-  createClientHeaderBuilder,
+  createLocalClientHeaderBuilder,
   createStaticTokenProvider,
   type GitHitsService,
   GitHitsServiceImpl,
@@ -76,6 +77,7 @@ import { MigratingAuthStorage } from "./services/migrating-auth-storage.js";
 import { ModeAwareFileAuthStorage } from "./services/mode-aware-file-auth-storage.js";
 import { createProviderRecoveryHandler } from "./services/provider-reauthentication.js";
 import { createCliFetch, createLazyCliFetch } from "./services/proxy-fetch.js";
+import { getTerminalSession } from "./services/terminal-session.js";
 import {
   TokenManager,
   type TokenManagerDeps,
@@ -322,6 +324,8 @@ export interface Dependencies {
   agenticAskService: AgenticAskService;
   /** GitHits REST API service */
   githitsService: GitHitsService;
+  /** Request attribution shared by tool services and local progress relays. */
+  clientHeaders: ClientHeaderBuilder;
   /** Active credential provider shared by CLI-only account services. */
   tokenProvider: TokenProvider;
 }
@@ -359,11 +363,14 @@ export async function createContainer(
       browserService,
       options.openProviderRecovery ?? false,
     );
-    const clientHeaders = createClientHeaderBuilder({
-      clientName: options.clientName ?? BASE_CLIENT_NAME,
-      clientVersion: version,
-      agentProvider: options.agentProvider,
-    });
+    const clientHeaders = createLocalClientHeaderBuilder(
+      {
+        clientName: options.clientName ?? BASE_CLIENT_NAME,
+        clientVersion: version,
+        agentProvider: options.agentProvider,
+      },
+      getTerminalSession,
+    );
     const diagnostics: ServiceDiagnostics = {
       withOperation: withTelemetrySpan,
       isEnabled: isDebugAreaEnabled,
@@ -466,6 +473,7 @@ export async function createContainer(
           search: (...args) =>
             githitsService.search(...args).catch(recoverProvider),
         },
+        clientHeaders,
         tokenProvider,
       };
     }
@@ -575,6 +583,7 @@ export async function createContainer(
         search: (...args) =>
           githitsService.search(...args).catch(recoverProvider),
       },
+      clientHeaders,
       tokenProvider: tokenManager,
     };
   });

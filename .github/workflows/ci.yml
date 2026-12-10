@@ -90,6 +90,9 @@ jobs:
           test -x "$creation_test"
           bash scripts/linux-keychain-smoke.sh target/release/githits "$creation_test"
 
+      - name: Test TypeScript and native session attribution in POSIX PTYs
+        run: bun scripts/cli-smoke-session.ts --posix --cli-bin target/release/githits
+
   ci:
     name: Build & Checks
     runs-on: ubuntu-latest
@@ -232,6 +235,11 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 2
         run: bun scripts/cli-smoke-keychain.ts target/release/githits.exe
+
+      - name: Test TypeScript and native session attribution on Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        run: bun scripts/cli-smoke-session.ts --cli-bin target/release/githits.exe
 
       - name: Test Windows auth lock process identity
         if: runner.os == 'Windows'

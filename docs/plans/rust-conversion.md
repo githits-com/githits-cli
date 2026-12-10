@@ -455,8 +455,6 @@ through body consumption. The binary resolves local session headers. The
 and [wire verification](https://github.com/githits-com/githits-cli/pull/643#issuecomment-7569286940)
 cover attribution, cancellation and the delayed-body deadline.
 
-- Run the native Windows attribution fallback in the terminal-session proof.
-  The existing parent helper has cross-compiled for Windows.
 - Port installed-skill auto-upgrade at `githits mcp` startup with init and
   setup. The general native registration smoke still stops at its
   installed-skill upgrade assertion.
@@ -473,38 +471,19 @@ init and setup follows the TypeScript setup decisions in Phase 5.
 
 ### Linux and Windows credential interoperability
 
-The native Linux host uses the maintained Secret Service 6 client behind
-the existing host keyring interface. See
+The release CLI reads and writes TypeScript credentials in isolated Linux and
+Windows keyrings, including Windows chunked records. The Linux release CLI
+also runs in a pinned stock image without libdbus. See
 [Native auth storage](../implementation/rust-workspace.md#native-auth-storage)
-for backend selection, compatibility and the fixture procedure. The existing
-Linux Rust and Windows Test jobs require release-profile interoperability with
-TypeScript-written credentials in isolated system keyrings. Linux also requires
-the release CLI to load and send a loopback request in a pinned stock image
-without libdbus. Windows covers the TypeScript chunk format in both directions.
-No version or npm packaging changes are needed for this proof.
+and the [release verification](https://github.com/githits-com/githits-cli/pull/661#issuecomment-7584358994).
 
 ### Terminal-session attribution
 
-Use the terminal session as the fallback source for inferred identity. Calls
-from one terminal session send the same ID. Preserve the existing
-`GITHITS_SESSION_ID` validation and precedence, and keep hashing inferred
-identities before they reach the wire. Retain the agent and terminal markers
-that already identify a session. Keep raw identities out of diagnostics.
-
-Before implementation, capture the exposed identities for a persistent Unix
-terminal session, separate sessions, and a real Windows console or terminal
-session. Check what BSD and Linux session or controlling-terminal information
-and Windows console information remain visible across fresh shells. Run the
-same comparison with agent hosts that create a new shell for each command.
-Some unattended hosts have neither a controlling terminal nor a shared marker.
-Document the observed fallback for each tested host.
-
-Implement the verified behavior in the canonical TypeScript session resolver
-and the native host's attribution code in one paired PR. Use loopback API
-headers to verify shared sessions, distinct sessions, explicit precedence and
-redaction, including MCP launch shapes that change shell parents. The user's
-merge decision applies to the published TypeScript change. Keep the launcher
-out of this increment.
+The local CLI and stdio MCP group tool API requests by agent session or
+controlling terminal and preserve the explicit override. The TypeScript host
+shares that attribution with local progress relay requests. TypeScript and
+Rust use the same precedence and hash inputs. Windows uses terminal markers
+and parent-shell fallback. See the [request session contract](../implementation/config.md#request-session-identifiers).
 
 ### Native TLS trust
 

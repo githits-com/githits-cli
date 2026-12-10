@@ -148,26 +148,38 @@ request fields for its public API calls. See [Rust workspace](rust-workspace.md)
 
 ### Request session identifiers
 
-`packages/core-internal/src/shared/request-headers.ts` owns session resolution
-for the CLI, local stdio MCP, and the public `@githits/mcp/client` header builder.
 `GITHITS_SESSION_ID` takes precedence over automatically detected identifiers.
 If provided, its entire value must match `[A-Za-z0-9_-]{1,64}`:
 1-64 ASCII letters, digits, underscores, or hyphens. Empty values, whitespace,
 other punctuation, Unicode, and longer values are invalid. Values are never
-trimmed or repaired. When the override is unset, a nonblank
-`CLAUDE_CODE_SESSION_ID` takes precedence over terminal, IDE, shell, and SSH
-identifiers. The remaining fallbacks are the parent PID and then a random UUID
-when no valid parent PID is available.
+trimmed or repaired.
+
+The local CLI and stdio MCP use the same session ID for tool API calls and
+progress relay setup and renewal.
+With no override, they use a Claude Code conversation or Codex thread marker
+when available. They then look up the controlling
+terminal on Linux and macOS. This groups shells and subprocesses in one
+terminal session and separates panes that inherit the same emulator marker.
+In Gemini CLI shell tool calls, GitHits looks for the outer terminal so a
+command-scoped PTY or detached shell can share the stdio MCP server's session.
+When no controlling terminal is available, terminal and pane markers take
+precedence over broader editor, shell and SSH markers. Windows Terminal provides
+`WT_SESSION`. With no recognized marker, the CLI groups requests by parent
+process, or generates a UUID if that parent is unavailable. Set
+`GITHITS_SESSION_ID` to group across shell processes in a Windows console that
+does not provide a session marker.
 
 A valid explicit identifier is sent unchanged as `x-githits-session-id`, without
 hashing, so factories can query analytics by their own session labels.
 GitHits hashes automatically detected identifiers with SHA-256 and sends the
-first 16 hex characters as `x-githits-session-id`. Claude Code supplies the
-conversation ID when it launches a local stdio server. A running server uses
-the ID it inherited at launch.
-`getEnvSessionId()` owns validation and throws `SessionIdConfigError` without
-including the supplied value in the message. Both helpers are also exported
-through `@githits/mcp/client` for runtime hosts.
+first 16 hex characters as `x-githits-session-id`. The local host caches its
+detected ID for the lifetime of the process. The TypeScript core owns
+precedence, validation and hashing. The TypeScript and Rust CLI hosts own
+terminal discovery. The public `@githits/mcp/client`
+header builder continues to use its process environment and parent information.
+`getEnvSessionId()` owns validation and throws `SessionIdConfigError` with a
+fixed message. The validator and error type are exported through
+`@githits/mcp/client` for runtime hosts.
 
 Local MCP command startup validates the override before constructing dependencies
 or connecting stdio; invalid values cause `githits mcp start` and noninteractive
