@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionIdConfigError } from "@githits/core-internal";
+import {
+  FetchTimeoutError,
+  SessionIdConfigError,
+} from "@githits/core-internal";
 import { AuthRequiredError } from "@githits/mcp/internal";
 import { CommanderError, InvalidArgumentError } from "commander";
 import { AuthConfigError } from "../services/auth-config.js";
@@ -89,6 +92,18 @@ describe("handleCliError", () => {
     expect(output).toContain("lock timed out");
     expect(output).not.toContain("AuthStorageLockTimeoutError");
     expect(output).not.toContain("at ");
+  });
+
+  it("reports a startup transport deadline as a retryable timeout", () => {
+    const timeout = new FetchTimeoutError(1_234);
+    const message = "Failed to run command: Request timed out after 1234ms.";
+    expect(captureCliError(timeout).output).toBe(`${message}\n\nTry again.\n`);
+    expect(JSON.parse(captureCliError(timeout, true).output)).toEqual({
+      error: message,
+      code: "TIMEOUT",
+      retryable: true,
+      details: { timeoutMs: 1_234 },
+    });
   });
 
   it("prints experimental config errors as concise user-facing failures", () => {

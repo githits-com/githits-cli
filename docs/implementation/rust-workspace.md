@@ -435,8 +435,8 @@ fails. When the example request times out, the CLI points to Agent sessions in
 the selected web app and tells users to allow 5-10 minutes for the example to
 appear before running again. MCP tells the agent to avoid automatic resubmission
 and ask the user to check Agent sessions in the same app. It also says the
-example can take 5-10 minutes to appear. Both JSON envelopes mark the example timeout as
-non-retryable. OAuth timeouts retain the authentication or retryable timeout
+example can take 5-10 minutes to appear. Both JSON envelopes mark the example
+timeout as non-retryable. OAuth timeouts use authentication or retryable timeout
 guidance. The Rust hosts also direct users to Agent sessions for other failures
 where the example may have been saved. `--explain` exits before sending a request
 while the public API lacks that option. Public results carry source

@@ -1,4 +1,5 @@
 import {
+  FetchTimeoutError,
   normalizeSingleLineText,
   SessionIdConfigError,
 } from "@githits/core-internal";
@@ -6,8 +7,11 @@ import {
   AuthRequiredError,
   buildAuthRequiredErrorPayload,
   formatAuthRequiredForTerminal,
+  formatMappedErrorText,
+  mapGitHitsServiceError,
 } from "@githits/mcp/internal";
 import { CommanderError, InvalidArgumentError } from "commander";
+import { buildCliMappedErrorPayload } from "../commands/format-mapped-error.js";
 import { AuthConfigError } from "../services/auth-config.js";
 import { ExperimentalConfigError } from "../services/experimental-config.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
@@ -38,6 +42,15 @@ export function handleCliError(
   // Commander also throws after successfully printing help or version.
   if (error instanceof CommanderError && error.exitCode === 0) {
     deps.exit(0);
+  }
+
+  if (error instanceof FetchTimeoutError) {
+    const mapped = mapGitHitsServiceError("run command", error, "cli");
+    const output = deps.json
+      ? JSON.stringify(buildCliMappedErrorPayload(mapped))
+      : formatMappedErrorText(mapped);
+    deps.stderr.write(`${output}\n`);
+    deps.exit(1);
   }
 
   if (deps.json) {

@@ -1,58 +1,12 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
-import {
-  ApiRateLimitError,
-  AuthenticationError,
-  FetchTimeoutError,
-} from "@githits/core-internal";
+import { ApiRateLimitError, AuthenticationError } from "@githits/core-internal";
 import { GitHitsRequestTimeoutError } from "@githits/core-internal/browser";
 import { AuthRequiredError } from "@githits/mcp/internal";
-import { Command } from "commander";
 import { createMockGitHitsService } from "../services/test-helpers.js";
-import {
-  type ExampleDependencies,
-  exampleAction,
-  registerExampleCommand,
-} from "./example.js";
+import { type ExampleDependencies, exampleAction } from "./example.js";
 
 describe("exampleAction", () => {
   const mcpUrl = "https://mcp.githits.com";
-
-  it.each([false, true])(
-    "reports a retryable timeout when startup credential refresh times out (json=%s)",
-    async (json) => {
-      const errorSpy = spyOn(console, "error").mockImplementation(() => {});
-      const exitSpy = spyOn(process, "exit").mockImplementation(() => {
-        throw new Error("process.exit");
-      });
-      try {
-        const program = new Command();
-        registerExampleCommand(program, async () => {
-          throw new FetchTimeoutError(1_234);
-        });
-        const args = ["example", "fixed-probe", ...(json ? ["--json"] : [])];
-        await expect(
-          program.parseAsync(args, { from: "user" }),
-        ).rejects.toThrow("process.exit");
-        const output = String(errorSpy.mock.calls[0]?.[0]);
-        const message =
-          "Failed to get example: Request timed out after 1234ms.";
-        if (json) {
-          expect(JSON.parse(output)).toEqual({
-            error: message,
-            code: "TIMEOUT",
-            retryable: true,
-            details: { timeoutMs: 1_234 },
-          });
-        } else {
-          expect(output.replace(/\s+/g, " ")).toBe(`${message} Try again.`);
-        }
-        expect(exitSpy).toHaveBeenCalledWith(1);
-      } finally {
-        exitSpy.mockRestore();
-        errorSpy.mockRestore();
-      }
-    },
-  );
 
   it.each([false, true])(
     "sanitizes terminal controls only outside JSON (json=%s)",
