@@ -309,10 +309,16 @@ describe("doctor", () => {
     expect(JSON.stringify(report)).not.toContain("fixture-metadata-secret");
   });
 
-  it.each([false, true])(
-    "keeps secrets out of rendered Doctor output (JSON=%j)",
-    async (json) => {
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])(
+    "keeps secrets out of rendered Doctor output (JSON=%j, storage override=%j)",
+    async (json, storageOverride) => {
       const files: Record<string, string> = {
+        "config.toml": 'auth = ["fixture-in-malformed-toml',
         "auth.json": '{"token":p4SS}',
         "client.json": JSON.stringify({
           version: 1,
@@ -336,7 +342,9 @@ describe("doctor", () => {
       const deps = createDeps({
         env: {
           GITHITS_API_URL: "https://user:fixture-in-url@api.example.test",
-          GITHITS_AUTH_STORAGE: "fixture-in-storage-mode",
+          GITHITS_AUTH_STORAGE: storageOverride
+            ? "fixture-in-storage-mode"
+            : undefined,
         },
         fs: createMockFileSystemService({
           exists: async (path) => getFile(path) !== undefined,
@@ -349,6 +357,11 @@ describe("doctor", () => {
         const report = String(output.mock.calls[0]?.[0]);
         expect(report).toContain("https://api.example.test/");
         expect(report).toContain("Invalid JSON");
+        if (storageOverride) {
+          expect(report).not.toContain("Invalid TOML");
+        } else {
+          expect(report).toContain("Invalid TOML");
+        }
         expect(report).toContain("Unexpected timestamp data");
         expect(report).toContain("2026-05-27T10:05:00.000Z");
         expect(report).not.toContain("fixture-in-");
@@ -789,6 +802,40 @@ describe("doctor", () => {
       report.recommendations.some((line) => line.includes("last clear")),
     ).toBe(false);
   });
+
+  it.each([
+    ["auth = 2026-01-02", "Expected auth to be a TOML table.", "2026-01-02"],
+    [
+      'auth = "synthetic-config-marker"',
+      "Expected auth to be a TOML table.",
+      "synthetic-config-marker",
+    ],
+    [
+      "[auth]\nstorage = 739120486",
+      "Expected auth.storage to be a string.",
+      "739120486",
+    ],
+  ])(
+    "reports an invalid auth config type without quoting the input",
+    async (contents, message, rejectedValue) => {
+      const fs = createMockFileSystemService({
+        exists: async (path) => path.endsWith("config.toml"),
+        readFile: async () => contents,
+      });
+      const report = await buildDoctorReport(createDeps({ fs }));
+      expect(report.config.configFile.status).toBe("invalid");
+      expect(report.config.authStorageMode).toEqual({
+        status: "invalid",
+        source: "config",
+        error: { message },
+      });
+      expect(report.auth.storageMode).toEqual(report.config.authStorageMode);
+      expect(report.recommendations).toContain(
+        "Fix the auth storage configuration before logging in again.",
+      );
+      expect(JSON.stringify(report)).not.toContain(rejectedValue);
+    },
+  );
 
   it("reports invalid auth config instead of throwing", async () => {
     const fs = createMockFileSystemService({
