@@ -1,17 +1,105 @@
-use super::StoredToken;
+use super::{ClientRegistration, StoredToken};
 use keyring_core::{Entry, Error};
 use serde::Deserialize;
 use serde_json::Value;
 
 const SERVICE: &str = "githits";
 
-pub(super) fn load_tokens(namespace: &str) -> keyring_core::Result<Option<StoredToken>> {
-    let account = format!("v1:tokens:{namespace}");
-    #[cfg(windows)]
-    let value = read_chunked(&account, read_password)?;
-    #[cfg(not(windows))]
-    let value = read_password(&account)?;
+pub(super) trait Keyring: Send + Sync {
+    fn read(&self, account: &str) -> keyring_core::Result<Option<String>>;
+    fn write(&self, account: &str, password: &str) -> keyring_core::Result<()>;
+    fn delete(&self, account: &str) -> keyring_core::Result<()>;
+}
+
+pub(super) struct SystemKeyring;
+
+impl Keyring for SystemKeyring {
+    fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+        match entry(account).and_then(|entry| entry.get_password()) {
+            Ok(password) => Ok(Some(password)),
+            Err(Error::NoEntry) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write(&self, account: &str, password: &str) -> keyring_core::Result<()> {
+        entry(account)?.set_password(password)
+    }
+
+    fn delete(&self, account: &str) -> keyring_core::Result<()> {
+        match entry(account).and_then(|entry| entry.delete_credential()) {
+            Err(Error::NoEntry) => Ok(()),
+            result => result,
+        }
+    }
+}
+
+pub(super) enum Account {
+    Tokens,
+    Client,
+}
+
+impl Account {
+    fn name(self, namespace: &str) -> String {
+        let kind = match self {
+            Self::Tokens => "tokens",
+            Self::Client => "client",
+        };
+        format!("v1:{kind}:{namespace}")
+    }
+}
+
+pub(super) fn load_tokens(
+    storage: &dyn Keyring,
+    namespace: &str,
+) -> keyring_core::Result<Option<StoredToken>> {
+    let value = read_record(storage, &Account::Tokens.name(namespace))?;
     Ok(value.as_deref().and_then(decode_token))
+}
+
+pub(super) fn load_client(
+    storage: &dyn Keyring,
+    namespace: &str,
+) -> keyring_core::Result<Option<ClientRegistration>> {
+    let value = read_record(storage, &Account::Client.name(namespace))?;
+    Ok(value
+        .and_then(|raw| serde_json::from_str::<ClientRegistration>(&raw).ok())
+        .filter(ClientRegistration::is_complete))
+}
+
+pub(super) fn save_tokens(
+    storage: &dyn Keyring,
+    namespace: &str,
+    tokens: &StoredToken,
+) -> keyring_core::Result<()> {
+    let account = Account::Tokens.name(namespace);
+    let value = serde_json::to_string(tokens).expect("stored token fields serialize to JSON");
+    #[cfg(windows)]
+    {
+        write_chunked(storage, &account, &value)
+    }
+    #[cfg(not(windows))]
+    storage.write(&account, &value)
+}
+
+pub(super) fn clear(
+    storage: &dyn Keyring,
+    namespace: &str,
+    kind: Account,
+) -> keyring_core::Result<()> {
+    let account = kind.name(namespace);
+    #[cfg(windows)]
+    clear_chunks(storage, &account, old_sentinel(storage, &account));
+    storage.delete(&account)
+}
+
+fn read_record(storage: &dyn Keyring, account: &str) -> keyring_core::Result<Option<String>> {
+    #[cfg(windows)]
+    {
+        read_chunked(account, |key| storage.read(key))
+    }
+    #[cfg(not(windows))]
+    storage.read(account)
 }
 
 fn decode_token(raw: &str) -> Option<StoredToken> {
@@ -30,14 +118,6 @@ fn decode_token(raw: &str) -> Option<StoredToken> {
         && present("createdAt")
         && (expiry.is_null() || present("expiresAt")))
     .then_some(token)
-}
-
-fn read_password(account: &str) -> keyring_core::Result<Option<String>> {
-    match entry(account).and_then(|entry| entry.get_password()) {
-        Ok(password) => Ok(Some(password)),
-        Err(Error::NoEntry) => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -83,13 +163,11 @@ fn read_chunked(
     let Some(value) = read(account)? else {
         return Ok(None);
     };
-    let Some((write_id, count)) = value
-        .strip_prefix("CHUNKED:")
-        .and_then(|suffix| suffix.split_once(':'))
-        .and_then(|(id, count)| Some((id, count.parse::<usize>().ok()?)))
-        .filter(|(id, count)| !id.is_empty() && (1..=100).contains(count))
-    else {
+    if !value.starts_with("CHUNKED:") {
         return Ok(Some(value));
+    }
+    let Some((write_id, count)) = parse_sentinel(&value) else {
+        return Ok(None);
     };
 
     let mut password = String::new();
@@ -106,97 +184,73 @@ fn read_chunked(
     Ok(Some(password))
 }
 
+#[cfg(any(windows, test))]
+fn parse_sentinel(value: &str) -> Option<(&str, usize)> {
+    let (id, count) = value.strip_prefix("CHUNKED:")?.split_once(':')?;
+    let count = count.parse().ok()?;
+    (!id.is_empty() && (1..=100).contains(&count)).then_some((id, count))
+}
+
+#[cfg(any(windows, test))]
+fn old_sentinel(storage: &dyn Keyring, account: &str) -> Option<(String, usize)> {
+    let raw = storage.read(account).ok()??;
+    let (id, count) = parse_sentinel(&raw)?;
+    Some((id.to_owned(), count))
+}
+
+#[cfg(any(windows, test))]
+fn clear_chunks(storage: &dyn Keyring, account: &str, sentinel: Option<(String, usize)>) {
+    if let Some((id, count)) = sentinel {
+        for index in 0..count {
+            let _ = storage.delete(&format!("{account}:chunk:{id}:{index}"));
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn write_chunked(storage: &dyn Keyring, account: &str, value: &str) -> keyring_core::Result<()> {
+    let old = old_sentinel(storage, account);
+    let chunks = split_chunks(value);
+    if chunks.len() == 1 {
+        storage.write(account, value)?;
+    } else {
+        if chunks.len() > 100 {
+            return Err(Error::Invalid(
+                "credential".into(),
+                "The credential exceeds the Windows keychain chunk limit.".into(),
+            ));
+        }
+        let id = uuid::Uuid::new_v4().simple();
+        for (index, chunk) in chunks.iter().enumerate() {
+            storage.write(&format!("{account}:chunk:{id}:{index}"), chunk)?;
+        }
+        // Keep the old credential readable until all new chunks are present.
+        storage.write(account, &format!("CHUNKED:{id}:{}", chunks.len()))?;
+    }
+    clear_chunks(storage, account, old);
+    Ok(())
+}
+
+#[cfg(any(windows, test))]
+fn split_chunks(value: &str) -> Vec<&str> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut units = 0;
+    for (index, ch) in value.char_indices() {
+        if units + ch.len_utf16() > 1200 {
+            chunks.push(&value[start..index]);
+            start = index;
+            units = 0;
+        }
+        units += ch.len_utf16();
+    }
+    chunks.push(&value[start..]);
+    chunks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn keychain_reads_wait_for_the_shared_lock_before_reading_windows_chunks() {
-        use super::super::{lock::AuthLock, locked_keychain_read};
-        use std::{
-            collections::HashMap,
-            sync::{Arc, Mutex, mpsc},
-            time::Duration,
-        };
-
-        const ACCOUNT: &str = "v1:tokens:https://mcp.example.test";
-        const FIRST_CHUNK: &str = "v1:tokens:https://mcp.example.test:chunk:new:0";
-        const SECOND_CHUNK: &str = "v1:tokens:https://mcp.example.test:chunk:new:1";
-
-        let home = tempfile::tempdir().unwrap();
-        let writer = AuthLock::acquire(home.path()).unwrap();
-        let state_dir = home.path().to_owned();
-        // Model the stale sentinel after the writer removed the old chunks.
-        let records = Arc::new(Mutex::new(HashMap::from([(ACCOUNT, "CHUNKED:old:2")])));
-        let reader_records = Arc::clone(&records);
-        let (attempted, reader_started) = mpsc::channel();
-        let (read, reader_result) = mpsc::channel();
-        let reader = std::thread::spawn(move || {
-            attempted.send(()).unwrap();
-            let result = locked_keychain_read(&state_dir, || {
-                let password = read_chunked(ACCOUNT, |key| {
-                    Ok(reader_records
-                        .lock()
-                        .unwrap()
-                        .get(key)
-                        .map(|value| value.to_string()))
-                })?;
-                Ok(password.as_deref().and_then(decode_token))
-            });
-            read.send(result).unwrap();
-        });
-        reader_started.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(matches!(
-            reader_result.recv_timeout(Duration::from_millis(100)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
-
-        records.lock().unwrap().extend([
-            (
-                FIRST_CHUNK,
-                r#"{"accessToken":"fake-replacement","refreshToken":"fixture","#,
-            ),
-            (
-                SECOND_CHUNK,
-                r#""createdAt":"2026-01-01","expiresAt":null}"#,
-            ),
-            (ACCOUNT, "CHUNKED:new:2"),
-        ]);
-        drop(writer);
-        let token = reader_result
-            .recv_timeout(Duration::from_secs(2))
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        assert_eq!(token.access_token, "fake-replacement");
-        reader.join().unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn reads_keychain_credentials_when_filesystem_permissions_deny_the_lock() {
-        use super::super::{lock::AuthLock, locked_keychain_read};
-        use std::{fs, os::unix::fs::PermissionsExt};
-
-        let directory = tempfile::tempdir().unwrap();
-        let permissions = fs::metadata(directory.path()).unwrap().permissions();
-        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o500)).unwrap();
-        let write_lock = AuthLock::acquire(directory.path()).map(drop);
-        let read = locked_keychain_read(directory.path(), || {
-            Ok(decode_token(
-                r#"{"accessToken":"fake-access","refreshToken":"fixture","createdAt":"2026-01-01","expiresAt":null}"#,
-            ))
-        });
-        fs::set_permissions(directory.path(), permissions).unwrap();
-        let error = match write_lock {
-            // A privileged test runner can acquire the lock despite the mode.
-            Ok(_) => return,
-            Err(error) => error,
-        };
-        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-        assert_eq!(read.unwrap().unwrap().access_token, "fake-access");
-        assert!(!directory.path().join("auth.lock").exists());
-    }
 
     #[test]
     fn reads_typescript_keychain_record_and_rejects_missing_refresh_or_expiry() {
@@ -208,6 +262,104 @@ mod tests {
         );
         assert!(decode_token(r#"{"accessToken":"fake-access","refreshToken":"fake-refresh","createdAt":"2026-01-01"}"#).is_none());
         assert!(decode_token(r#"{"accessToken":"fake-access","refreshToken":"fake-refresh","createdAt":"2026-01-01","expiresAt":null}"#).is_some());
+    }
+
+    #[derive(Default)]
+    struct ChunkFixture {
+        entries: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+        operations: std::sync::Mutex<Vec<String>>,
+        refuse_commit: bool,
+    }
+
+    impl ChunkFixture {
+        fn seeded(refuse_commit: bool) -> Self {
+            Self {
+                entries: std::sync::Mutex::new(std::collections::BTreeMap::from([
+                    ("entry".into(), "CHUNKED:old:2".into()),
+                    ("entry:chunk:old:0".into(), "fake-old-".into()),
+                    ("entry:chunk:old:1".into(), "password".into()),
+                ])),
+                refuse_commit,
+                ..Self::default()
+            }
+        }
+    }
+
+    impl Keyring for ChunkFixture {
+        fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+            Ok(self.entries.lock().unwrap().get(account).cloned())
+        }
+
+        fn write(&self, account: &str, password: &str) -> keyring_core::Result<()> {
+            self.operations
+                .lock()
+                .unwrap()
+                .push(format!("write {account}"));
+            if account == "entry" && self.refuse_commit {
+                return Err(Error::NoStorageAccess("fake publication failure".into()));
+            }
+            self.entries
+                .lock()
+                .unwrap()
+                .insert(account.into(), password.into());
+            Ok(())
+        }
+
+        fn delete(&self, account: &str) -> keyring_core::Result<()> {
+            self.operations
+                .lock()
+                .unwrap()
+                .push(format!("delete {account}"));
+            self.entries.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn windows_chunk_write_commits_last_and_preserves_old_value_on_failure() {
+        let password = "x".repeat(1400);
+        let fixture = ChunkFixture::seeded(false);
+        write_chunked(&fixture, "entry", &password).unwrap();
+        let recovered = read_chunked("entry", |key| fixture.read(key))
+            .unwrap()
+            .unwrap();
+        assert_eq!(recovered, password);
+        let operations = fixture.operations.lock().unwrap();
+        assert!(operations[0].starts_with("write entry:chunk:"));
+        assert!(operations[1].starts_with("write entry:chunk:"));
+        assert_eq!(
+            &operations[2..],
+            [
+                "write entry",
+                "delete entry:chunk:old:0",
+                "delete entry:chunk:old:1"
+            ]
+        );
+
+        let failed = ChunkFixture::seeded(true);
+        assert!(write_chunked(&failed, "entry", &password).is_err());
+        let previous = read_chunked("entry", |key| failed.read(key)).unwrap();
+        assert_eq!(previous.as_deref(), Some("fake-old-password"));
+        assert!(
+            failed
+                .operations
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|op| !op.starts_with("delete"))
+        );
+    }
+
+    #[test]
+    fn windows_chunks_keep_surrogate_pairs_intact() {
+        let value = format!("{}💡end", "x".repeat(1199));
+        let chunks = split_chunks(&value);
+        assert!(
+            chunks
+                .iter()
+                .all(|chunk| chunk.encode_utf16().count() <= 1200)
+        );
+        assert_eq!(chunks.concat(), value);
     }
 
     #[test]

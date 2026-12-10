@@ -1,0 +1,253 @@
+import { deepStrictEqual, ok } from "node:assert";
+import { join } from "node:path";
+import {
+  AuthStorageImpl,
+  type TokenData,
+} from "../src/services/auth-storage.ts";
+import { FileSystemServiceImpl } from "../src/services/filesystem-service.ts";
+import { LockedAuthStorage } from "../src/services/locked-auth-storage.ts";
+import { withMcpClient } from "./mcp-call.ts";
+import { createIsolatedSmokeEnvironment } from "./smoke-environment.ts";
+import { appendCliArgs, type CliLaunchTarget } from "./smoke-launch-target.ts";
+
+const SMOKE_TIMEOUT_MS = 8_000;
+
+const token: TokenData = {
+  accessToken: "fake-access",
+  refreshToken: "fake-refresh",
+  expiresAt: null,
+  createdAt: "2025-01-02T03:04:05.000Z",
+};
+
+class FixtureFileSystem extends FileSystemServiceImpl {
+  constructor(private readonly home: string) {
+    super();
+  }
+
+  override getHomeDir(): string {
+    return this.home;
+  }
+}
+
+async function status(
+  target: CliLaunchTarget,
+  env: Record<string, string>,
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const proc = Bun.spawn(appendCliArgs(target, ["auth", "status"]), {
+    cwd: env.HOME,
+    env,
+    stdout: "pipe",
+    stderr: "pipe",
+    signal: AbortSignal.timeout(SMOKE_TIMEOUT_MS),
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { stdout, stderr, exitCode };
+}
+
+export async function runAuthLifecycleSmoke(
+  native: CliLaunchTarget,
+  typescript: CliLaunchTarget,
+): Promise<void> {
+  const isolated = createIsolatedSmokeEnvironment("githits-auth-interop-");
+  const configRoot =
+    process.platform === "win32"
+      ? isolated.env.APPDATA
+      : isolated.env.XDG_CONFIG_HOME;
+  ok(configRoot, "Expected an isolated config root");
+  const authDir = join(configRoot, "githits", "auth");
+  const fs = new FixtureFileSystem(isolated.root);
+  const storage = new AuthStorageImpl(fs, authDir);
+  const locking = new LockedAuthStorage(storage, fs, {
+    lockTimeoutMs: SMOKE_TIMEOUT_MS,
+  });
+  function gateRefresh() {
+    return {
+      entered: Promise.withResolvers<void>(),
+      released: Promise.withResolvers<void>(),
+    };
+  }
+  let pending: ReturnType<typeof gateRefresh> | undefined;
+  let unavailable = false;
+  const oauth = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request): Promise<Response> {
+      const current = new URL(request.url);
+      if (current.pathname === "/.well-known/oauth-authorization-server") {
+        return Response.json({
+          authorization_endpoint: new URL("/authorize", current),
+          registration_endpoint: new URL("/register", current),
+          token_endpoint: new URL("/token", current),
+        });
+      }
+      if (current.pathname === "/token" && request.method === "POST") {
+        const form = await request.text();
+        ok(form.includes("refresh_token=fake-refresh"));
+        if (unavailable) return new Response(null, { status: 503 });
+        if (pending) {
+          pending.entered.resolve();
+          await pending.released.promise;
+        }
+        return Response.json({
+          access_token: "fake-renewed-access",
+          expires_in: 9000,
+        });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+  const scope = oauth.url.origin;
+  const env = {
+    ...isolated.env,
+    GITHITS_MCP_URL: scope,
+    GITHITS_PUBLIC_API_URL: "http://127.0.0.1:1",
+  };
+  async function seed(expired: boolean): Promise<void> {
+    await storage.saveTokens(scope, {
+      ...token,
+      expiresAt: expired ? token.createdAt : null,
+    });
+    await storage.saveClient(scope, {
+      clientId: "fake-app",
+      clientSecret: "fake-client-secret",
+      redirectUri: "http://127.0.0.1:1",
+      registeredAt: token.createdAt,
+    });
+  }
+
+  try {
+    deepStrictEqual(await status(native, env), await status(typescript, env));
+    const envToken = {
+      ...env,
+      GITHITS_API_TOKEN: "fake-env-secret",
+      GITHITS_AUTH_STORAGE: "invalid",
+    };
+    deepStrictEqual(
+      await status(native, envToken),
+      await status(typescript, envToken),
+    );
+    await seed(false);
+    deepStrictEqual(await status(native, env), await status(typescript, env));
+    await seed(true);
+    const baseline = await status(typescript, env);
+    await seed(true);
+    deepStrictEqual(await status(native, env), baseline);
+
+    unavailable = true;
+    for (const locale of ["en_US.UTF-8", "en_GB.UTF-8", "fi_FI.UTF-8"]) {
+      await seed(true);
+      const local = { ...env, LC_ALL: locale, TZ: "UTC" };
+      deepStrictEqual(
+        await status(native, local),
+        await status(typescript, local),
+      );
+    }
+    if (process.platform !== "win32") {
+      for (const allLocales of [undefined, "", "C.UTF-8"]) {
+        await seed(true);
+        const local: Record<string, string> = {
+          ...env,
+          LC_MESSAGES: "fi_FI.UTF-8",
+          LC_CTYPE: "en_GB.UTF-8",
+          LANG: "en_US.UTF-8",
+          TZ: "UTC",
+        };
+        if (allLocales === undefined) delete local.LC_ALL;
+        else local.LC_ALL = allLocales;
+        deepStrictEqual(
+          await status(native, local),
+          await status(typescript, local),
+        );
+      }
+    }
+    unavailable = false;
+
+    // Keep Rust's normal refresh transaction open while TypeScript attempts
+    // a write to the same credential file through its actual auth lock.
+    await seed(true);
+    pending = gateRefresh();
+    const rust = status(native, env);
+    const waiting = await Promise.race([
+      pending.entered.promise.then(() => true),
+      rust.then(() => false),
+    ]);
+    ok(waiting, "Rust should reach the fake refresh endpoint");
+    let typescriptWrote = false;
+    const typescriptWrite = locking.withAuthStorageLock(async () => {
+      await storage.saveTokens(scope, {
+        ...token,
+        accessToken: "fake-typescript-writer",
+      });
+      typescriptWrote = true;
+    });
+    try {
+      await Bun.sleep(125);
+      ok(!typescriptWrote, "TypeScript must wait for the Rust auth lock");
+    } finally {
+      pending.released.resolve();
+      const [result] = await Promise.all([rust, typescriptWrite]);
+      ok(result.stdout.startsWith("Authenticated (token refreshed)."));
+    }
+    const saved = await storage.loadTokens(scope);
+    ok(
+      saved?.accessToken === "fake-typescript-writer",
+      "The subsequent TypeScript write must win",
+    );
+    await seed(true);
+    const cancellationGate = gateRefresh();
+    pending = cancellationGate;
+    await withMcpClient(native, { env, cwd: isolated.root }, async (client) => {
+      const abort = new AbortController();
+      const request = client
+        .callTool(
+          {
+            name: "pkg_info",
+            arguments: { target: "npm:express" },
+          },
+          undefined,
+          { signal: abort.signal, timeout: SMOKE_TIMEOUT_MS },
+        )
+        .then(
+          () => "completed",
+          () => "cancelled",
+        );
+      const entered = await Promise.race([
+        cancellationGate.entered.promise.then(() => true),
+        request.then(() => false),
+      ]);
+      ok(entered, "The cancelled call must have started the exchange");
+      abort.abort();
+      try {
+        deepStrictEqual(await request, "cancelled");
+        const quickStart = await client.callTool(
+          { name: "quick_start", arguments: {} },
+          undefined,
+          { timeout: SMOKE_TIMEOUT_MS },
+        );
+        ok(!quickStart.isError);
+      } finally {
+        cancellationGate.released.resolve();
+      }
+      const deadline = Date.now() + 2_000;
+      do {
+        const tokens = await storage.loadTokens(scope);
+        if (tokens?.accessToken === "fake-renewed-access") return;
+        await Bun.sleep(20);
+      } while (Date.now() < deadline);
+      throw new Error(
+        "Cancelling the tool must not discard a refreshed credential",
+      );
+    });
+    console.log(
+      "Auth status parity, shared refresh lock, and MCP cancellation passed",
+    );
+  } finally {
+    pending?.released.resolve();
+    await oauth.stop(true);
+    isolated.cleanup();
+  }
+}

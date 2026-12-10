@@ -239,6 +239,26 @@ the non-secret session metadata under the same per-user `auth.lock` as
 TypeScript. Both processes can take turns using one credential directory.
 The host owns storage and passes a bearer token into the public API client.
 
+`githits auth status` reports the existing token source, MCP environment,
+storage location and expiry. It attempts OAuth refresh only for an expired
+stored token. `githits logout` clears the selected MCP URL from the keychain,
+canonical and legacy files, and session metadata, independent of the selected
+storage mode. It leaves a non-secret diagnostic and performs no server
+revocation.
+
+Authenticated native tool calls also refresh at 90 percent of the stored
+token lifetime. The host reloads and updates credentials under the shared
+auth lock during an exchange. If an expired session cannot refresh because
+OAuth transport is unavailable, the call reports a retryable network, timeout,
+or backend error without clearing the stored credentials. A terminal OAuth
+rejection clears the rejected session and asks the user to sign in again.
+After the public API explicitly rejects the
+GitHits credential, a host-supplied callback can refresh and retry the
+request once. The request keeps its client and session attribution.
+Provider reconnect, terms and transport failures follow their own paths.
+A cancelled call stops waiting. An in-flight exchange can finish saving a
+rotated credential under the lock, so another request can use it.
+
 ## Key Reference Files
 
 | File | What it demonstrates |

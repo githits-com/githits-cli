@@ -1,5 +1,6 @@
+use crate::auth::Credential;
 use crate::{Environment, Failure, error_text, retry_package_command};
-use githits_tools::{BearerToken, Format};
+use githits_tools::Format;
 use std::io::{Write, stdout};
 use std::{env, process::ExitCode};
 
@@ -7,7 +8,7 @@ pub(crate) async fn run_cli(
     spec: &str,
     format: Format,
     width: usize,
-    run: impl AsyncFnOnce(Environment, BearerToken) -> Result<String, Failure>,
+    run: impl AsyncFnOnce(Environment, Credential) -> Result<String, Failure>,
 ) -> ExitCode {
     let result = async {
         let environment = Environment::from_env()?;

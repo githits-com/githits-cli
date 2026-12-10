@@ -35,7 +35,7 @@ use thiserror::Error;
 use time::{OffsetDateTime, format_description::well_known::Rfc2822};
 
 /// A bearer credential whose debug output is redacted by its header value.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BearerToken(header::HeaderValue);
 
 impl BearerToken {
@@ -47,6 +47,11 @@ impl BearerToken {
             .map_err(|_| ApiError::InvalidCredential)?;
         value.set_sensitive(true);
         Ok(Self(value))
+    }
+
+    /// Attaches this credential as a sensitive authorization header.
+    pub fn authorize_request(&self, request: RequestBuilder) -> RequestBuilder {
+        request.header(header::AUTHORIZATION, self.0.clone())
     }
 }
 
@@ -187,6 +192,9 @@ fn retry_after(value: &header::HeaderValue) -> Option<u64> {
 const REQUEST_ALLOWANCE: Duration = Duration::from_secs(30);
 
 type CredentialProvider = dyn Fn() -> Result<BearerToken, ApiError> + Send + Sync;
+type RefreshFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<BearerToken>> + Send>>;
+type AuthenticationRefresh = dyn Fn(BearerToken) -> RefreshFuture + Send + Sync;
 type DiagnosticsSink = dyn Fn(RequestDiagnostics<'_>) + Send + Sync;
 
 pub struct ApiClient {
@@ -195,6 +203,7 @@ pub struct ApiClient {
     credentials: Box<CredentialProvider>,
     diagnostics: Box<DiagnosticsSink>,
     client_headers: header::HeaderMap,
+    refresh_authentication: Option<Box<AuthenticationRefresh>>,
 }
 
 impl ApiClient {
@@ -234,7 +243,19 @@ impl ApiClient {
             credentials: Box::new(credentials),
             diagnostics: Box::new(diagnostics),
             client_headers: header::HeaderMap::new(),
+            refresh_authentication: None,
         })
+    }
+
+    /// Re-authorize once when the public API explicitly rejects the GitHits credential.
+    /// Hosts retain ownership of credential refresh and storage.
+    pub fn with_authentication_refresh<F, Fut>(mut self, refresh: F) -> Self
+    where
+        F: Fn(BearerToken) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Option<BearerToken>> + Send + 'static,
+    {
+        self.refresh_authentication = Some(Box::new(move |rejected| Box::pin(refresh(rejected))));
+        self
     }
 
     /// Attach host-supplied identity without exposing it through diagnostics.
@@ -332,12 +353,35 @@ impl ApiClient {
         path: &str,
     ) -> Result<ApiResponse, ApiError> {
         let token = (self.credentials)()?;
+        let retry = self
+            .refresh_authentication
+            .as_ref()
+            .and_then(|refresh| request.try_clone().map(|request| (refresh, request)));
+        let response = self
+            .send_attempt(request, method, path, token.clone())
+            .await?;
+        if let Some((refresh, request)) = retry
+            && response.rejected_bearer()
+            && let Some(token) = refresh(token).await
+        {
+            return self.send_attempt(request, method, path, token).await;
+        }
+        Ok(response)
+    }
+
+    fn authorized_request(&self, request: RequestBuilder, token: &BearerToken) -> RequestBuilder {
+        token.authorize_request(request.headers(self.client_headers.clone()))
+    }
+
+    async fn send_attempt(
+        &self,
+        request: RequestBuilder,
+        method: &'static str,
+        path: &str,
+        token: BearerToken,
+    ) -> Result<ApiResponse, ApiError> {
         let start = Instant::now();
-        let response = request
-            .headers(self.client_headers.clone())
-            .header(header::AUTHORIZATION, token.0)
-            .send()
-            .await;
+        let response = self.authorized_request(request, &token).send().await;
         let mut status = None;
         let mut retry_after_seconds = None;
         let mut bytes = Vec::new();
@@ -382,6 +426,12 @@ struct ApiResponse {
 }
 
 impl ApiResponse {
+    fn rejected_bearer(&self) -> bool {
+        self.status == StatusCode::UNAUTHORIZED
+            && serde_json::from_slice::<serde_json::Value>(&self.bytes)
+                .is_ok_and(|problem| problem["code"] == "AUTHENTICATION_REQUIRED")
+    }
+
     fn into_api_error(self) -> ApiError {
         ApiError::from_response(self.status, &self.bytes, self.retry_after_seconds)
     }
@@ -459,6 +509,68 @@ impl PackageApi for ApiClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_attempts_preserve_sensitive_attribution_and_bearer_headers() {
+        let url = Url::parse("https://api.example.test/").unwrap();
+        let api = ApiClient::new(
+            url.clone(),
+            || BearerToken::new("fixture-initial-bearer"),
+            |_| {},
+        )
+        .unwrap()
+        .with_attribution(ClientAttribution {
+            client_name: "githits-fixture",
+            client_version: "0.0.0",
+            session_id: "fixture-session",
+            agent: Some("fixture-agent"),
+        })
+        .unwrap();
+        let first = api.http.get(url);
+        let retry = first.try_clone().unwrap();
+        for (request, bearer) in [
+            (first, "fixture-initial-bearer"),
+            (retry, "fixture-renewed-bearer"),
+        ] {
+            let bearer = BearerToken::new(bearer).unwrap();
+            let built = api.authorized_request(request, &bearer).build().unwrap();
+            let headers = built.headers();
+            assert!(headers[header::AUTHORIZATION].is_sensitive());
+            assert!(headers["x-githits-session-id"].is_sensitive());
+            assert!(headers["x-githits-agent"].is_sensitive());
+            assert!(!headers["x-githits-client-name"].is_sensitive());
+            assert!(!headers["x-githits-client-version"].is_sensitive());
+        }
+    }
+
+    #[test]
+    fn only_a_public_bearer_rejection_can_trigger_refresh() {
+        for (status, body, rejected) in [
+            (
+                StatusCode::UNAUTHORIZED,
+                br#"{"code":"AUTHENTICATION_REQUIRED"}"#.as_slice(),
+                true,
+            ),
+            (
+                StatusCode::UNAUTHORIZED,
+                br#"{"code":"REAUTH_REQUIRED"}"#.as_slice(),
+                false,
+            ),
+            (StatusCode::UNAUTHORIZED, br#"{}"#.as_slice(), false),
+            (
+                StatusCode::FORBIDDEN,
+                br#"{"code":"AUTHENTICATION_REQUIRED"}"#.as_slice(),
+                false,
+            ),
+        ] {
+            let response = ApiResponse {
+                status,
+                retry_after_seconds: None,
+                bytes: body.to_vec(),
+            };
+            assert_eq!(response.rejected_bearer(), rejected);
+        }
+    }
 
     #[tokio::test]
     async fn request_deadline_stays_active_after_receiving_headers() {

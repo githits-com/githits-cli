@@ -1299,3 +1299,298 @@ fn dependency_cli_uses_typed_suggestions_and_replays_the_flags() {
     );
     server.join().unwrap();
 }
+
+fn file_auth_cli(home: &std::path::Path, scope: &str) -> Command {
+    let mut cli = Command::new(CLI);
+    cli.env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("APPDATA", home)
+        .env("XDG_CONFIG_HOME", home)
+        .env("GITHITS_ENV", "prod")
+        .env("GITHITS_AUTH_STORAGE", "file")
+        .env("GITHITS_MCP_URL", scope)
+        .env_remove("GITHITS_API_TOKEN")
+        .env_remove("GITHITS_PUBLIC_API_URL");
+    cli
+}
+
+fn oauth_test_server(
+    responses: impl FnOnce(&str) -> Vec<(&'static str, String)>,
+) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let responses = responses(&url);
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        responses
+            .into_iter()
+            .map(|(status, body)| {
+                let deadline = Instant::now() + Duration::from_secs(8);
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((socket, _)) => break socket,
+                        Err(error)
+                            if error.kind() == ErrorKind::WouldBlock
+                                && Instant::now() < deadline =>
+                        {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(error) => panic!("missing fake OAuth request: {error}"),
+                    }
+                };
+                socket.set_nonblocking(false).unwrap();
+                let request = read_request(&mut socket);
+                respond(&mut socket, status, &body);
+                request
+            })
+            .collect()
+    });
+    (url, server)
+}
+
+fn oauth_metadata(url: &str) -> (&'static str, String) {
+    (
+        "200 OK",
+        serde_json::json!({
+            "authorization_endpoint": format!("{url}/authorize"),
+            "registration_endpoint": format!("{url}/register"),
+            "token_endpoint": format!("{url}/token"),
+        })
+        .to_string(),
+    )
+}
+
+fn save_auth_fixture(dir: &std::path::Path, scope: &str, expires: Option<&str>) {
+    use serde_json::json;
+    std::fs::create_dir_all(dir).unwrap();
+    let token = json!({
+        "accessToken": "fake-oauth-access",
+        "refreshToken": "fake-oauth-refresh",
+        "expiresAt": expires,
+        "createdAt": "2025-01-01T00:00:00.000Z",
+    });
+    let client = json!({
+        "clientId": "fake-client",
+        "clientSecret": "fake-client-secret",
+        "redirectUri": "http://127.0.0.1:1/callback",
+        "registeredAt": "2025-01-01T00:00:00.000Z",
+    });
+    for (name, value) in [
+        (
+            "auth.json",
+            json!({"version": 1, "tokens": {scope: token, "https://other.example.test": token}}),
+        ),
+        (
+            "client.json",
+            json!({"version": 1, "clients": {scope: client, "https://other.example.test": client}}),
+        ),
+    ] {
+        std::fs::write(dir.join(name), value.to_string()).unwrap();
+    }
+}
+
+#[test]
+fn auth_status_reports_environment_without_reading_config_or_printing_the_token() {
+    let home = tempfile::tempdir().unwrap();
+    let result = file_auth_cli(home.path(), "invalid-env")
+        .env("GITHITS_PUBLIC_API_URL", "invalid-env")
+        .env("GITHITS_AUTH_STORAGE", "invalid-env")
+        .env("GITHITS_API_TOKEN", "fake-environment-credential")
+        .args(["auth", "status"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert!(result.stderr.is_empty());
+    assert_eq!(
+        result.stdout,
+        b"Authenticated via environment variable.\n\n  Source: GITHITS_API_TOKEN\n",
+    );
+}
+
+#[test]
+fn auth_status_refreshes_expired_tokens_and_preserves_a_second_namespace() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|url| {
+        vec![
+        oauth_metadata(url),
+        ("200 OK", r#"{"access_token":"fake-fresh-access","refresh_token":"fake-fresh-refresh","expires_in":"9000"}"#.into()),
+    ]
+    });
+    let dir = home.path().join("githits/auth");
+    save_auth_fixture(&dir, &scope, Some("2025-01-01T01:00:00.000Z"));
+    let result = file_auth_cli(home.path(), &format!("{scope}/"))
+        .env("GITHITS_PUBLIC_API_URL", "invalid-env")
+        .args(["auth", "status"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert!(result.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        format!(
+            "Authenticated (token refreshed).\n\n  Environment: {scope}/\n  Expires: in 3 hours\n\n  Storage: {}\n",
+            dir.display()
+        ),
+    );
+    let requests = server.join().unwrap();
+    assert!(requests[0].starts_with("GET /.well-known/oauth-authorization-server "));
+    assert!(requests[1].starts_with("POST /token "));
+    assert!(requests[1].contains("grant_type=refresh_token&client_id=fake-client&client_secret=fake-client-secret&refresh_token=fake-oauth-refresh"));
+    let stored: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("auth.json")).unwrap()).unwrap();
+    assert_eq!(stored["tokens"][&scope]["accessToken"], "fake-fresh-access");
+    assert_eq!(
+        stored["tokens"][&scope]["refreshToken"],
+        "fake-fresh-refresh"
+    );
+    assert_eq!(
+        stored["tokens"]["https://other.example.test"]["accessToken"],
+        "fake-oauth-access"
+    );
+}
+
+#[test]
+fn retry_preserves_all_attribution_on_both_attempts() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|url| {
+        vec![
+            (
+                "401 Unauthorized",
+                r#"{"code":"AUTHENTICATION_REQUIRED"}"#.into(),
+            ),
+            oauth_metadata(url),
+            ("200 OK", r#"{"access_token":"fake-fresh-access"}"#.into()),
+            ("200 OK", EXPRESS.into()),
+        ]
+    });
+    let dir = home.path().join("githits/auth");
+    save_auth_fixture(&dir, &scope, None);
+    let result = file_auth_cli(home.path(), &scope)
+        .env("GITHITS_PUBLIC_API_URL", &scope)
+        .env("GITHITS_AGENT", "explicit-agent")
+        .env("GITHITS_SESSION_ID", "test-session-id")
+        .args(["pkg", "info", "npm:express@4.21.2", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let requests = server.join().unwrap();
+    assert_eq!(requests[0].lines().next(), requests[3].lines().next());
+    for name in [
+        "x-githits-client-name",
+        "x-githits-client-version",
+        "x-githits-session-id",
+        "x-githits-agent",
+    ] {
+        assert!(request_header(&requests[0], name).is_some());
+        assert_eq!(
+            request_header(&requests[0], name),
+            request_header(&requests[3], name)
+        );
+    }
+    assert_eq!(
+        request_header(&requests[0], "authorization"),
+        Some("Bearer fake-oauth-access")
+    );
+    assert_eq!(
+        request_header(&requests[3], "authorization"),
+        Some("Bearer fake-fresh-access")
+    );
+    let stored: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("auth.json")).unwrap()).unwrap();
+    assert_eq!(
+        stored["tokens"][&scope]["refreshToken"],
+        "fake-oauth-refresh"
+    );
+}
+
+#[test]
+fn auth_status_keeps_transient_failures_and_clears_a_rejected_refresh_token() {
+    for (status, body, terminal) in [
+        (
+            "503 Service Unavailable",
+            r#"{"error":"invalid_grant"}"#,
+            false,
+        ),
+        ("400 Bad Request", r#"{"code":"invalid_grant"}"#, true),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (scope, server) =
+            oauth_test_server(|url| vec![oauth_metadata(url), (status, body.into())]);
+        let dir = home.path().join("githits/auth");
+        save_auth_fixture(&dir, &scope, Some("2025-01-02T03:04:05.000Z"));
+        let result = file_auth_cli(home.path(), &scope)
+            .args(["auth", "status"])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert!(result.stderr.is_empty());
+        let output = String::from_utf8(result.stdout).unwrap();
+        assert!(output.starts_with("Token expired.\n\n"));
+        assert!(!output.contains("invalid_grant"));
+        server.join().unwrap();
+        let data: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("auth.json")).unwrap()).unwrap();
+        assert_eq!(data["tokens"].get(&scope).is_none(), terminal);
+        assert!(data["tokens"].get("https://other.example.test").is_some());
+        assert_eq!(dir.join("diagnostics.json").exists(), terminal);
+    }
+}
+
+#[test]
+fn expired_credential_distinguishes_transient_oauth_failures_from_rejection() {
+    for (response, code, retryable, cleared) in [
+        (None, "NETWORK", true, false),
+        (
+            Some(("503 Service Unavailable", r#"{"error":"invalid_grant"}"#)),
+            "BACKEND_ERROR",
+            true,
+            false,
+        ),
+        (
+            Some(("200 OK", "invalid fixture response")),
+            "PROTOCOL_ERROR",
+            false,
+            false,
+        ),
+        (
+            Some(("400 Bad Request", r#"{"error":"invalid_grant"}"#)),
+            "AUTH_REQUIRED",
+            false,
+            true,
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (scope, server) = oauth_test_server(|url| {
+            // With no token response the listener closes after discovery.
+            let mut responses = vec![oauth_metadata(url)];
+            if let Some((status, body)) = response {
+                responses.push((status, body.into()));
+            }
+            responses
+        });
+        let dir = home.path().join("githits/auth");
+        save_auth_fixture(&dir, &scope, Some("2025-01-02T03:04:05.000Z"));
+        let result = file_auth_cli(home.path(), &scope)
+            .env("GITHITS_PUBLIC_API_URL", &scope)
+            .args(["pkg", "info", "npm:fixture", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&result.stderr).unwrap();
+        assert_eq!(error["code"], code);
+        assert_eq!(error["retryable"], retryable);
+        assert_eq!(error["details"].get("authSource").is_some(), cleared);
+        server.join().unwrap();
+
+        let data: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("auth.json")).unwrap()).unwrap();
+        assert_eq!(data["tokens"].get(&scope).is_none(), cleared);
+        assert!(data["tokens"].get("https://other.example.test").is_some());
+        assert_eq!(dir.join("diagnostics.json").exists(), cleared);
+    }
+}
