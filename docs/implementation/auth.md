@@ -288,11 +288,13 @@ ordinary authentication errors. Settings validates keys and values and
 obtains any required Terms of Service confirmation before offering sign-in.
 
 The bootstrap skips browser sign-in when an environment token is set or
-the current MCP namespace has session metadata updated within ten minutes
-with an unexpired or null expiry. Otherwise it checks the configured
-credential store, including the usual OAuth refresh. If no credential is
-usable, it clears stale metadata for that namespace and runs the standalone
-browser flow. Errors resolving the existing session surface before sign-in.
+the current MCP namespace has session metadata at most ten minutes old
+with an unexpired or null expiry. Both hosts treat future update timestamps
+as recent. Otherwise the bootstrap checks the configured credential store,
+including the usual OAuth refresh. A credential read that finds no stored
+session clears its metadata on a best-effort basis while holding the storage
+lock. When the bootstrap finds no session it runs the standalone browser
+flow. Errors resolving the existing session surface before sign-in.
 
 The CLI writes browser progress and its continuation message to stderr,
 then runs the original command with the saved session. A failed sign-in

@@ -69,7 +69,5 @@ async fn prepare() -> Result<Option<Arc<LocalAuth>>, Failure> {
     if resolve(store.clone()).await?.is_some() {
         return Ok(None);
     }
-    let writer = store.clone();
-    blocking(move || writer.acquire()?.clear_stale_session_metadata()).await?;
     Ok(Some(store))
 }

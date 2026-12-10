@@ -175,7 +175,7 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
         elif seed:
             auth.mkdir(parents=True)
             now = datetime.now(timezone.utc)
-            updated = now - timedelta(minutes=0 if seed == "recent" else 11)
+            updated = now + timedelta(minutes={"recent": 0, "future": 11}.get(seed, -11))
             metadata = {"createdAt": now.isoformat(), "expiresAt": None,
                         "updatedAt": updated.isoformat()}
             (auth / "metadata.json").write_text(json.dumps({
@@ -192,6 +192,8 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
                 }))
         code, output = launch(entry, args, home, env, mode, confirmation, *tty)
         assert not BROWSER_URL.search(output["stdout"].encode()), "OAuth URL on stdout"
+        if seed in ("recent", "future"):
+            assert not (auth / "metadata.json").exists(), "Missing credentials left a session hint"
         if mode in ("cancel", "exchange", "registration"):
             assert not (auth / "auth.json").exists(), "Failed sign-in saved a token"
         if any(path == "/token" for _, path in server.requests) and mode == "success":
@@ -260,9 +262,10 @@ def check(server, entry):
         assert code == 1 and stdout == "" and not calls, tty
         assert json.loads(stderr)["code"] == "AUTH_REQUIRED", tty
 
-    code, stdout, stderr, calls = run(server, entry, eligible, seed="recent")
-    assert code == 1 and stdout == "" and not calls
-    assert json.loads(stderr)["code"] == "AUTH_REQUIRED"
+    for seed in ("recent", "future"):
+        code, stdout, stderr, calls = run(server, entry, eligible, seed=seed)
+        assert code == 1 and stdout == "" and not calls, seed
+        assert json.loads(stderr)["code"] == "AUTH_REQUIRED", seed
 
     for args, expected in [
         (["grep", "router", "npm:express"], "AUTH_REQUIRED"),

@@ -88,7 +88,7 @@ impl LocalAuth {
         self.read_tokens(lock.is_some())
     }
 
-    fn read_tokens(&self, save_metadata: bool) -> Result<Option<StoredToken>, Failure> {
+    fn read_tokens(&self, update_metadata: bool) -> Result<Option<StoredToken>, Failure> {
         let tokens = match self.mode {
             StorageMode::Keychain => keychain::load_tokens(self.keyring.as_ref(), &self.namespace)
                 .map_err(|_| self.keychain_error())?,
@@ -96,8 +96,14 @@ impl LocalAuth {
                 .migrate(&self.namespace, &self.canonical, &self.legacy, "createdAt")
                 .map_err(file_error)?,
         };
-        if save_metadata && let Some(tokens) = &tokens {
-            files::save_metadata(&self.canonical, &self.namespace, tokens);
+        if update_metadata {
+            if let Some(tokens) = &tokens {
+                files::save_metadata(&self.canonical, &self.namespace, tokens);
+            } else {
+                // A missing session invalidates its hint. Keep this best-effort
+                // so a metadata write failure does not mask the auth result.
+                let _ = SESSIONS.update(&self.canonical, &self.namespace, None);
+            }
         }
         Ok(tokens)
     }
@@ -148,21 +154,6 @@ pub(super) struct LockedAuth {
 }
 
 impl LockedAuth {
-    pub(super) fn clear_stale_session_metadata(&self) -> Result<(), Failure> {
-        let store = &self.store;
-        // A concurrent login can finish between the credential probe and this lock.
-        if !files::has_recent_session(
-            &store.canonical,
-            &store.namespace,
-            OffsetDateTime::now_utc(),
-        ) {
-            SESSIONS
-                .update(&store.canonical, &store.namespace, None)
-                .map_err(file_error)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn tokens(&self) -> Result<Option<StoredToken>, Failure> {
         self.store.read_tokens(true)
     }
