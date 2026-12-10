@@ -99,14 +99,11 @@ same agent environment probes as the TypeScript CLI. Caller cancellation drops
 the corresponding tool future and releases its pending HTTP work. The API
 client keeps the `reqwest` request deadline active through body consumption.
 
-A valid `GITHITS_SESSION_ID` override reaches the public API unchanged.
-Otherwise the binary detects the local session once per process, starting
-with `CLAUDE_CODE_SESSION_ID`, then terminal, IDE, shell and network markers,
-parent process ID, and a random UUID when the parent ID is unavailable.
-It sends the first 16 lowercase hex characters of SHA-256 for automatically
-detected sessions.
-MCP startup validates only the explicit override, so local requests do not
-need a session or API client. Request diagnostics omit agent and session IDs.
+The binary follows the [local session attribution contract](config.md#request-session-identifiers).
+The host resolves its session once per process at the first request. Linux
+reads the process session and controlling device from procfs. macOS reads the
+controlling PTY name and inode. MCP startup validates the explicit override
+without discovering the terminal. Request diagnostics omit agent and session IDs.
 
 The `GrepApi` boundary sends a single `POST /v1/grep` per page. The caller
 supplies ordered targets, matching controls and an optional cursor. The public

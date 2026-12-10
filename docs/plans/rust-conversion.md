@@ -457,8 +457,6 @@ through body consumption. The binary resolves local session headers. The
 and [wire verification](https://github.com/githits-com/githits-cli/pull/643#issuecomment-7569286940)
 cover attribution, cancellation and the delayed-body deadline.
 
-- Run the native Windows attribution fallback in the terminal-session proof.
-  The existing parent helper has cross-compiled for Windows.
 - Port installed-skill auto-upgrade at `githits mcp` startup with init and
   setup. The general native registration smoke still stops at its
   installed-skill upgrade assertion.
@@ -483,40 +481,10 @@ and the [release verification](https://github.com/githits-com/githits-cli/pull/6
 
 ### Terminal-session attribution
 
-Build the TypeScript behavior first and match it in the native host in one
-paired PR. The user merges the published CLI change. Local CLI and stdio MCP
-own operating-system terminal discovery. The published MCP header builder
-keeps its existing behavior and does not probe the host's terminal.
-
-A valid `GITHITS_SESSION_ID` takes precedence. Check the Claude conversation
-marker, then the Codex thread marker, including for agent calls that allocate
-a fresh PTY each time. Use the trimmed Claude marker as before and prefix the
-trimmed Codex thread with `codex:`. On Linux, read the session and controlling
-device from `/proc/self/stat` and use `terminal:linux:<session>:<tty_nr>` with
-decimal fields. A zero device means the process has no controlling terminal.
-On macOS, use the bare controlling PTY name and decimal inode as
-`terminal:darwin:<tty>:<inode>`. Both distinguish sessions when device names
-are reused. Terminal discovery precedes inherited emulator markers because
-tmux can give separate panes one inherited iTerm session marker. An unavailable
-or failed probe continues through the terminal markers `TERM_SESSION_ID`,
-`ITERM_SESSION_ID`, `WEZTERM_PANE`, `WT_SESSION` and `SUPERSET_PANE_ID`, then
-the broader `KITTY_PID`,
-`ALACRITTY_SOCKET`, `VSCODE_PID`, `SUPERSET_WORKSPACE_ID`,
-`STARSHIP_SESSION_KEY`, `SSH_CONNECTION`, parent PID and random fallback.
-Markerless Windows consoles keep parent-shell grouping and can use the explicit
-override to group across shell processes. The probe runs lazily once per local
-process, cached separately from the public builder. The wire uses the first
-16 hex digits of SHA-256 for automatic identities, and diagnostics exclude raw
-identifiers.
-
-Verify loopback headers for shared and separate real POSIX sessions, including
-fresh shells, redirected stdio and an emulator marker inherited by two PTYs.
-Cover a failed probe, detached and explicit override cases, and the same known
-hash values in both languages. Test `WT_SESSION` precedence and real parent
-fallback on the Windows runner. Compare the CLI and local MCP behavior across
-hosts, and verify in one process that the public MCP builder keeps its own
-session resolution. Update the CLI configuration and Rust workspace docs and
-add a CLI release fragment. No open product decisions remain.
+The local CLI and stdio MCP group requests by agent session or controlling
+terminal and preserve the explicit override. TypeScript and Rust share the
+same precedence and hash inputs. Windows uses terminal markers and parent-shell
+fallback. See the [request session contract](../implementation/config.md#request-session-identifiers).
 
 ### Native TLS trust
 

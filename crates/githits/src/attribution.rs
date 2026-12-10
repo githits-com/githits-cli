@@ -7,15 +7,14 @@ use uuid::Uuid;
 // Keep the local TypeScript client's precedence. The explicit override is
 // validated separately and preserved, while inferred identities are hashed.
 const SESSION_ENV: &[&str] = &[
-    "CLAUDE_CODE_SESSION_ID",
     "TERM_SESSION_ID",
     "ITERM_SESSION_ID",
     "WEZTERM_PANE",
+    "WT_SESSION",
+    "SUPERSET_PANE_ID",
     "KITTY_PID",
     "ALACRITTY_SOCKET",
-    "WT_SESSION",
     "VSCODE_PID",
-    "SUPERSET_PANE_ID",
     "SUPERSET_WORKSPACE_ID",
     "STARSHIP_SESSION_KEY",
     "SSH_CONNECTION",
@@ -30,8 +29,11 @@ const AGENT_ENV: &[(&str, &str)] = &[
 ];
 const INVALID_SESSION: &str = "Invalid GITHITS_SESSION_ID: expected [A-Za-z0-9_-]{1,64}.";
 
-static LOCAL_SESSION: LazyLock<Result<String, &'static str>> =
-    LazyLock::new(|| resolve_session(read_env, parent_id, || Uuid::new_v4().to_string()));
+static LOCAL_SESSION: LazyLock<Result<String, &'static str>> = LazyLock::new(|| {
+    resolve_session(read_env, terminal_session, parent_id, || {
+        Uuid::new_v4().to_string()
+    })
+});
 
 tokio::task_local! {
     pub(crate) static MCP_AGENT: Option<String>;
@@ -91,6 +93,7 @@ fn trim(value: &str) -> &str {
 
 fn resolve_session(
     read: impl Fn(&str) -> Option<String>,
+    terminal: impl FnOnce() -> Option<String>,
     parent: impl FnOnce() -> u32,
     random_id: impl FnOnce() -> String,
 ) -> Result<String, &'static str> {
@@ -98,13 +101,16 @@ fn resolve_session(
         return Ok(value);
     }
 
-    let raw = SESSION_ENV
-        .iter()
-        .filter_map(|key| read(key))
-        .find_map(|value| {
+    let marker = |key| {
+        read(key).and_then(|value| {
             let value = trim(&value);
             (!value.is_empty()).then(|| value.to_owned())
         })
+    };
+    let raw = marker("CLAUDE_CODE_SESSION_ID")
+        .or_else(|| marker("CODEX_THREAD_ID").map(|thread| format!("codex:{thread}")))
+        .or_else(terminal)
+        .or_else(|| SESSION_ENV.iter().find_map(|key| marker(key)))
         .unwrap_or_else(|| {
             let parent = parent();
             if parent == 0 {
@@ -116,6 +122,47 @@ fn resolve_session(
     let digest = Sha256::digest(raw.as_bytes());
     let prefix = u64::from_be_bytes(*digest.first_chunk().expect("SHA-256 prefix"));
     Ok(format!("{prefix:016x}"))
+}
+
+#[cfg(target_os = "linux")]
+fn terminal_session() -> Option<String> {
+    linux_terminal_session(&std::fs::read_to_string("/proc/self/stat").ok()?)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_terminal_session(stat: &str) -> Option<String> {
+    // The executable name can itself contain a closing parenthesis.
+    let (_, fields) = stat.rsplit_once(')')?;
+    let mut fields = fields.split_ascii_whitespace().skip(3);
+    let session = fields.next()?.parse::<u32>().ok()?;
+    let tty = fields.next()?.parse::<i32>().ok()?;
+    (session != 0 && tty != 0).then(|| format!("terminal:linux:{session}:{tty}"))
+}
+
+#[cfg(target_os = "macos")]
+fn terminal_session() -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    use std::process::{Command, Stdio};
+
+    let output = Command::new("/bin/ps")
+        .args(["-o", "tty=", "-p", &std::process::id().to_string()])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let tty = std::str::from_utf8(&output.stdout).ok()?.trim();
+    let number = tty.strip_prefix("ttys")?;
+    if !output.status.success() || number.is_empty() || !number.bytes().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let metadata = std::fs::metadata(format!("/dev/{tty}")).ok()?;
+    Some(format!("terminal:darwin:{tty}:{}", metadata.ino()))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn terminal_session() -> Option<String> {
+    None
 }
 
 fn explicit_session(value: Option<String>) -> Result<Option<String>, &'static str> {
@@ -188,7 +235,11 @@ mod tests {
 
     #[test]
     fn session_resolution_matches_typescript_precedence_and_hashes() {
-        fn session(pairs: &[(&str, &str)], parent: u32) -> Result<String, &'static str> {
+        fn session(
+            pairs: &[(&str, &str)],
+            terminal: Option<&str>,
+            parent: u32,
+        ) -> Result<String, &'static str> {
             resolve_session(
                 |key| {
                     pairs
@@ -196,22 +247,37 @@ mod tests {
                         .find(|(name, _)| *name == key)
                         .map(|(_, value)| (*value).to_owned())
                 },
+                || terminal.map(str::to_owned),
                 || parent,
                 || "local-random-id".to_owned(),
             )
         }
         let terminal = ("TERM_SESSION_ID", "terminal-fixture");
         let conversation = ("CLAUDE_CODE_SESSION_ID", "\u{feff} claude-fixture \n");
+        let codex = ("CODEX_THREAD_ID", " thread-fixture ");
         assert_eq!(
-            session(&[terminal, conversation], 42).unwrap(),
+            session(&[terminal, conversation, codex], Some("local-pty"), 42).unwrap(),
             "39f4cddb0617cfd6"
         );
         assert_eq!(
-            session(&[("CLAUDE_CODE_SESSION_ID", " \t "), terminal], 42).unwrap(),
+            session(&[terminal, codex], Some("local-pty"), 42).unwrap(),
+            "7550eda45179162b"
+        );
+        assert_eq!(
+            session(&[("CLAUDE_CODE_SESSION_ID", " \t "), terminal], None, 42).unwrap(),
             "98dc287053033ff6"
         );
-        assert_eq!(session(&[], 42).unwrap(), "73475cb40a568e8d");
-        assert_eq!(session(&[], 0).unwrap(), "29d88c5b86ff486f");
+        for (raw, expected) in [
+            ("terminal:linux:42:34816", "9a8a5a2acb2a3ac7"),
+            ("terminal:darwin:ttys089:15963", "e4b4541f108b4773"),
+        ] {
+            assert_eq!(
+                session(&[("ITERM_SESSION_ID", "inherited")], Some(raw), 42).unwrap(),
+                expected
+            );
+        }
+        assert_eq!(session(&[], None, 42).unwrap(), "73475cb40a568e8d");
+        assert_eq!(session(&[], None, 0).unwrap(), "29d88c5b86ff486f");
         assert_eq!(
             session(
                 &[
@@ -219,7 +285,8 @@ mod tests {
                     terminal,
                     ("GITHITS_SESSION_ID", "explicit_fixture-1")
                 ],
-                42
+                Some("local-pty"),
+                42,
             )
             .unwrap(),
             "explicit_fixture-1"
@@ -232,9 +299,24 @@ mod tests {
             &"x".repeat(65),
         ] {
             assert_eq!(
-                session(&[("GITHITS_SESSION_ID", invalid), conversation], 42),
+                session(&[("GITHITS_SESSION_ID", invalid), conversation], None, 42),
                 Err(INVALID_SESSION)
             );
+        }
+    }
+
+    #[test]
+    fn linux_terminal_session_requires_a_controlling_terminal() {
+        assert_eq!(
+            linux_terminal_session("52 (name ) with parens) S 51 9 42 34816 51").as_deref(),
+            Some("terminal:linux:42:34816")
+        );
+        for unusable in [
+            "52 (node) S 51 9 42 0 51",
+            "52 (partially read",
+            "52 (node) S 51",
+        ] {
+            assert_eq!(linux_terminal_session(unusable), None);
         }
     }
 
