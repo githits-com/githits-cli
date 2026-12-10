@@ -188,17 +188,26 @@ fn process_terminal(pid: u32) -> Option<ProcessTerminal> {
     if !output.status.success() {
         return None;
     }
-    let mut fields = std::str::from_utf8(&output.stdout)
-        .ok()?
-        .split_ascii_whitespace();
+    parse_macos_process_terminal(std::str::from_utf8(&output.stdout).ok()?, |tty| {
+        std::fs::metadata(format!("/dev/{tty}"))
+            .ok()
+            .map(|metadata| metadata.ino())
+    })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_macos_process_terminal(
+    output: &str,
+    inode: impl FnOnce(&str) -> Option<u64>,
+) -> Option<ProcessTerminal> {
+    let mut fields = output.split_ascii_whitespace();
     let parent = fields.next()?.parse().ok()?;
     let tty = fields.next()?;
     let terminal = if tty
         .strip_prefix("ttys")
         .is_some_and(|number| !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit()))
     {
-        let metadata = std::fs::metadata(format!("/dev/{tty}")).ok()?;
-        Some(format!("terminal:darwin:{tty}:{}", metadata.ino()))
+        Some(format!("terminal:darwin:{tty}:{}", inode(tty)?))
     } else {
         None
     };
@@ -366,6 +375,44 @@ mod tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn macos_ps_uses_parent_tty_and_exact_inode() {
+        let process = parse_macos_process_terminal("  1234 ttys007  \n", |tty| {
+            assert_eq!(tty, "ttys007");
+            Some(9_007_199_254_740_993)
+        })
+        .unwrap();
+        assert_eq!(process.parent, 1234);
+        assert_eq!(
+            process.terminal.as_deref(),
+            Some("terminal:darwin:ttys007:9007199254740993")
+        );
+        let reused = parse_macos_process_terminal("1234 ttys007", |_| Some(6)).unwrap();
+        assert_eq!(
+            reused.terminal.as_deref(),
+            Some("terminal:darwin:ttys007:6")
+        );
+    }
+
+    #[test]
+    fn macos_ps_does_not_read_an_inode_without_a_valid_pty() {
+        for tty in ["??", "console", "ttys", "ttys12x"] {
+            let process = parse_macos_process_terminal(&format!("1 {tty}"), |_| {
+                panic!("unexpected inode lookup")
+            })
+            .unwrap();
+            assert_eq!(process.parent, 1);
+            assert!(process.terminal.is_none());
+        }
+        for output in ["", "123", "parent ttys001"] {
+            assert!(
+                parse_macos_process_terminal(output, |_| panic!("unexpected inode lookup"))
+                    .is_none()
+            );
+        }
+        assert!(parse_macos_process_terminal("1234 ttys007", |_| None).is_none());
     }
 
     #[test]

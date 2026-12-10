@@ -154,6 +154,7 @@ export async function createMcpCommandStartup(
   // on the first tool call that asks for progress, never at startup.
   const progress = new RelayReceiver({
     apiUrl: services.apiUrl,
+    clientHeaders: services.clientHeaders,
     auth: { kind: "caller", getToken: () => services.tokenProvider.getToken() },
   });
   return {

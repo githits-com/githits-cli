@@ -56,19 +56,28 @@ export function linuxProcessTerminal(
   return { parent: Number(parent), terminal };
 }
 
-function macProcessTerminal(pid: number): ProcessTerminal {
-  const [parent, tty] = execFileSync(
+function macProcessTerminal(pid: number): ProcessTerminal | undefined {
+  const output = execFileSync(
     "/bin/ps",
     ["-o", "ppid=", "-o", "tty=", "-p", String(pid)],
     { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-  )
-    .trim()
-    .split(/\s+/);
-  let terminal: string | undefined;
-  if (tty && /^ttys\d+$/.test(tty)) {
-    // macOS can reuse the PTY name immediately after a session closes.
-    const { ino } = statSync(`/dev/${tty}`, { bigint: true });
-    terminal = `terminal:darwin:${tty}:${ino}`;
-  }
+  );
+  return parseMacProcessTerminal(
+    output,
+    (tty) => statSync(`/dev/${tty}`, { bigint: true }).ino,
+  );
+}
+
+/** Parse macOS ps fields before looking up the controlling PTY inode. */
+export function parseMacProcessTerminal(
+  output: string,
+  inode: (tty: string) => bigint,
+): ProcessTerminal | undefined {
+  const [parent, tty] = output.trim().split(/\s+/);
+  if (!parent || !/^\d+$/.test(parent) || !tty) return undefined;
+  // macOS can reuse the PTY name immediately after a session closes.
+  const terminal = /^ttys\d+$/.test(tty)
+    ? `terminal:darwin:${tty}:${inode(tty)}`
+    : undefined;
   return { parent: Number(parent), terminal };
 }

@@ -5,6 +5,7 @@ import {
   type AgentInfo,
   type AgenticAskService,
   AgenticAskServiceImpl,
+  type ClientHeaderBuilder,
   type CodeDiffService,
   type CodeNavigationService,
   CodeNavigationServiceImpl,
@@ -323,6 +324,8 @@ export interface Dependencies {
   agenticAskService: AgenticAskService;
   /** GitHits REST API service */
   githitsService: GitHitsService;
+  /** Request attribution shared by tool services and local progress relays. */
+  clientHeaders: ClientHeaderBuilder;
   /** Active credential provider shared by CLI-only account services. */
   tokenProvider: TokenProvider;
 }
@@ -470,6 +473,7 @@ export async function createContainer(
           search: (...args) =>
             githitsService.search(...args).catch(recoverProvider),
         },
+        clientHeaders,
         tokenProvider,
       };
     }
@@ -579,6 +583,7 @@ export async function createContainer(
         search: (...args) =>
           githitsService.search(...args).catch(recoverProvider),
       },
+      clientHeaders,
       tokenProvider: tokenManager,
     };
   });

@@ -117,7 +117,8 @@ If provided, its entire value must match `[A-Za-z0-9_-]{1,64}`:
 other punctuation, Unicode, and longer values are invalid. Values are never
 trimmed or repaired.
 
-The local CLI and stdio MCP attach the session ID to tool API requests.
+The local CLI and stdio MCP use the same session ID for tool API calls and
+progress relay setup and renewal.
 With no override, they use a Claude Code conversation or Codex thread marker
 when available. They then look up the controlling
 terminal on Linux and macOS. This groups shells and subprocesses in one

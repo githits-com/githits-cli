@@ -158,7 +158,7 @@ async function checkPosixTerminals(): Promise<void> {
     JSON.stringify({ target: "npm:express" }),
   ]);
 
-  async function terminalSession(): Promise<string> {
+  async function terminalSession(override?: string): Promise<string> {
     requests = [];
     const invocation = [...commands, ...commands, ...mcp].map((args) => {
       // Each request gets a fresh shell parent inside the same terminal.
@@ -167,7 +167,11 @@ async function checkPosixTerminals(): Promise<void> {
       return `/bin/sh -c ${shellQuote(script)}`;
     });
     const child = Bun.spawn(["/bin/sh", "-ec", invocation.join("\n")], {
-      env: { ...env, VSCODE_PID: "shared-editor-fixture" },
+      env: {
+        ...env,
+        VSCODE_PID: "shared-editor-fixture",
+        ...(override ? { GITHITS_SESSION_ID: override } : {}),
+      },
       terminal: { data() {} },
       signal: AbortSignal.timeout(30_000),
     });
@@ -190,8 +194,9 @@ async function checkPosixTerminals(): Promise<void> {
     );
     const session = requests[0]?.session;
     ok(
-      session && /^[0-9a-f]{16}$/.test(session),
-      "Expected a hashed session ID",
+      session &&
+        (override ? session === override : /^[0-9a-f]{16}$/.test(session)),
+      "Expected the explicit or hashed session ID",
     );
     ok(
       requests.every((request) => request.session === session),
@@ -205,6 +210,7 @@ async function checkPosixTerminals(): Promise<void> {
     (await terminalSession()) !== first,
     "Separate PTYs with the same editor marker must have distinct sessions",
   );
+  await terminalSession("posix-explicit-override");
 }
 
 try {
