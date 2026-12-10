@@ -496,8 +496,10 @@ impl<'a> Accounts<'a> {
             })?;
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED {
-            return Err(unknown(
+            return Err(crate::auth_failure(
+                "AUTH_REQUIRED",
                 "GitHits could not accept the authentication token.",
+                "server",
             ));
         }
         if !status.is_success() {

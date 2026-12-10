@@ -1,4 +1,5 @@
 import {
+  AuthenticationError,
   FetchTimeoutError,
   isTokenRefreshTimeout,
   normalizeSingleLineText,
@@ -12,7 +13,10 @@ import {
   mapGitHitsServiceError,
 } from "@githits/mcp/internal";
 import { CommanderError, InvalidArgumentError } from "commander";
-import { buildCliMappedErrorPayload } from "../commands/format-mapped-error.js";
+import {
+  buildCliMappedErrorPayload,
+  formatCliMappedError,
+} from "../commands/format-mapped-error.js";
 import { AuthConfigError } from "../services/auth-config.js";
 import { ExperimentalConfigError } from "../services/experimental-config.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
@@ -51,6 +55,12 @@ export function handleCliError(
       ? JSON.stringify(buildCliMappedErrorPayload(mapped))
       : formatMappedErrorText(mapped);
     deps.stderr.write(`${output}\n`);
+    deps.exit(1);
+  }
+
+  if (error instanceof AuthenticationError && error.source === "server") {
+    const mapped = mapGitHitsServiceError("authenticate", error, "cli");
+    deps.stderr.write(`${formatCliMappedError(mapped, deps.json ?? false)}\n`);
     deps.exit(1);
   }
 

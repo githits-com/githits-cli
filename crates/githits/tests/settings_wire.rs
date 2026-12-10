@@ -333,6 +333,7 @@ fn settings_does_not_follow_account_redirects() {
 
 #[test]
 fn account_failures_validate_the_entire_response_and_do_not_retry_rejected_credentials() {
+    const REJECTED: &str = "GitHits could not accept the authentication token.";
     let home = tempfile::tempdir().unwrap();
     let fixture = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", fixture.local_addr().unwrap());
@@ -349,28 +350,37 @@ fn account_failures_validate_the_entire_response_and_do_not_retry_rejected_crede
                 "503 Unavailable",
                 json!({"error": {"unexpected": true}, "message": "ignored"}),
             ),
+            ("401 Unauthorized", json!({"error": "ignored auth body"})),
         ] {
             let (mut socket, _) = fixture.accept().unwrap();
             assert!(request(&mut socket, "GET", SETTINGS, true).is_empty());
             reply(&mut socket, status, &body);
         }
     });
-    for message in [
-        "GitHits returned an invalid settings response.",
-        "GitHits could not accept the authentication token.",
-        "Account settings request failed with status 503.",
-    ] {
-        let output = command(home.path())
-            .arg("--json")
+    let run = |args: &[&str]| {
+        command(home.path())
+            .args(args)
             .env("GITHITS_API_TOKEN", BEARER)
             .env("GITHITS_ACCOUNTS_URL", &base)
             .output()
-            .unwrap();
-        assert_eq!(
-            json_stderr(&output),
-            json!({"error":message,"code":"UNKNOWN","retryable":false})
-        );
+            .unwrap()
+    };
+    for expected in [
+        json!({"error":"GitHits returned an invalid settings response.","code":"UNKNOWN","retryable":false}),
+        json!({"error":REJECTED,"code":"AUTH_REQUIRED","retryable":false,"details":{"authSource":"server"}}),
+        json!({"error":"Account settings request failed with status 503.","code":"UNKNOWN","retryable":false}),
+    ] {
+        assert_eq!(json_stderr(&run(&["--json"])), expected);
     }
+    let text = run(&[]);
+    assert_eq!(text.status.code(), Some(1));
+    assert!(text.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(text.stderr).unwrap(),
+        format!(
+            "{REJECTED} Re-authenticate with `githits login` or update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.\n"
+        )
+    );
     server.join().unwrap();
 }
 
