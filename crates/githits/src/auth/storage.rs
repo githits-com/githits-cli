@@ -227,7 +227,7 @@ fn file_error(error: io::Error) -> Failure {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::Value;
     use std::collections::BTreeMap;
@@ -319,6 +319,45 @@ mod tests {
             keyring: Box::new(keyring.clone()),
         };
         (home, store, keyring)
+    }
+
+    pub(in crate::auth) fn session_fixture() -> (tempfile::TempDir, Arc<LocalAuth>) {
+        let (home, store, _) = set_up();
+        (home, Arc::new(store))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_invalid_client_preserves_registration_when_token_clear_fails() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let (_home, store, _) = set_up();
+        let transaction = Arc::new(store).acquire().unwrap();
+        let directory = &transaction.store.canonical;
+        let permissions = fs::metadata(directory).unwrap().permissions();
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o500)).unwrap();
+        // Privileged test runners can write despite the fixture permissions.
+        if tempfile::tempfile_in(directory).is_ok() {
+            fs::set_permissions(directory, permissions).unwrap();
+            return;
+        }
+        let result = transaction.clear_terminal(true);
+        fs::set_permissions(directory, permissions).unwrap();
+
+        assert!(result.is_err());
+        assert!(
+            read(directory.join("auth.json"))["tokens"]
+                .get(SCOPE)
+                .is_some()
+        );
+        for directory in transaction.store.file_dirs() {
+            assert!(
+                read(directory.join("client.json"))["clients"]
+                    .get(SCOPE)
+                    .is_some()
+            );
+        }
+        assert!(!directory.join("diagnostics.json").exists());
     }
 
     fn read(path: PathBuf) -> Value {

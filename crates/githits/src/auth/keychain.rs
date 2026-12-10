@@ -191,14 +191,14 @@ fn parse_sentinel(value: &str) -> Option<(&str, usize)> {
     (!id.is_empty() && (1..=100).contains(&count)).then_some((id, count))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn old_sentinel(storage: &dyn Keyring, account: &str) -> Option<(String, usize)> {
     let raw = storage.read(account).ok()??;
     let (id, count) = parse_sentinel(&raw)?;
     Some((id.to_owned(), count))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn clear_chunks(storage: &dyn Keyring, account: &str, sentinel: Option<(String, usize)>) {
     if let Some((id, count)) = sentinel {
         for index in 0..count {
@@ -207,7 +207,7 @@ fn clear_chunks(storage: &dyn Keyring, account: &str, sentinel: Option<(String, 
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn write_chunked(storage: &dyn Keyring, account: &str, value: &str) -> keyring_core::Result<()> {
     let old = old_sentinel(storage, account);
     let chunks = split_chunks(value);
@@ -262,6 +262,92 @@ mod tests {
         );
         assert!(decode_token(r#"{"accessToken":"fake-access","refreshToken":"fake-refresh","createdAt":"2026-01-01"}"#).is_none());
         assert!(decode_token(r#"{"accessToken":"fake-access","refreshToken":"fake-refresh","createdAt":"2026-01-01","expiresAt":null}"#).is_some());
+    }
+
+    #[derive(Default)]
+    struct ChunkFixture {
+        entries: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+        operations: std::sync::Mutex<Vec<String>>,
+        refuse_commit: bool,
+    }
+
+    impl ChunkFixture {
+        fn seeded(refuse_commit: bool) -> Self {
+            Self {
+                entries: std::sync::Mutex::new(std::collections::BTreeMap::from([
+                    ("entry".into(), "CHUNKED:old:2".into()),
+                    ("entry:chunk:old:0".into(), "fake-old-".into()),
+                    ("entry:chunk:old:1".into(), "password".into()),
+                ])),
+                refuse_commit,
+                ..Self::default()
+            }
+        }
+    }
+
+    impl Keyring for ChunkFixture {
+        fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+            Ok(self.entries.lock().unwrap().get(account).cloned())
+        }
+
+        fn write(&self, account: &str, password: &str) -> keyring_core::Result<()> {
+            self.operations
+                .lock()
+                .unwrap()
+                .push(format!("write {account}"));
+            if account == "entry" && self.refuse_commit {
+                return Err(Error::NoStorageAccess("fake publication failure".into()));
+            }
+            self.entries
+                .lock()
+                .unwrap()
+                .insert(account.into(), password.into());
+            Ok(())
+        }
+
+        fn delete(&self, account: &str) -> keyring_core::Result<()> {
+            self.operations
+                .lock()
+                .unwrap()
+                .push(format!("delete {account}"));
+            self.entries.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn windows_chunk_write_commits_last_and_preserves_old_value_on_failure() {
+        let password = "x".repeat(1400);
+        let fixture = ChunkFixture::seeded(false);
+        write_chunked(&fixture, "entry", &password).unwrap();
+        let recovered = read_chunked("entry", |key| fixture.read(key))
+            .unwrap()
+            .unwrap();
+        assert_eq!(recovered, password);
+        let operations = fixture.operations.lock().unwrap();
+        assert!(operations[0].starts_with("write entry:chunk:"));
+        assert!(operations[1].starts_with("write entry:chunk:"));
+        assert_eq!(
+            &operations[2..],
+            [
+                "write entry",
+                "delete entry:chunk:old:0",
+                "delete entry:chunk:old:1"
+            ]
+        );
+
+        let failed = ChunkFixture::seeded(true);
+        assert!(write_chunked(&failed, "entry", &password).is_err());
+        let previous = read_chunked("entry", |key| failed.read(key)).unwrap();
+        assert_eq!(previous.as_deref(), Some("fake-old-password"));
+        assert!(
+            failed
+                .operations
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|op| !op.starts_with("delete"))
+        );
     }
 
     #[test]

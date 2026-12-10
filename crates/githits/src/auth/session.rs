@@ -150,3 +150,49 @@ pub(super) async fn blocking<T: Send + 'static>(
         .await
         .map_err(|_| Failure::new("UNKNOWN", "Could not read the GitHits credential.", false))?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::storage::tests::session_fixture;
+    use super::*;
+
+    #[test]
+    fn refresh_settlement_respects_session_replacement_and_removal() {
+        for (replacement, expected) in [
+            (None, None),
+            (Some("another-session"), Some("fake-other-access")),
+            (Some("fake-refresh"), Some("fake-renewed-access")),
+        ] {
+            let (_home, store) = session_fixture();
+            let transaction = store.clone().acquire().unwrap();
+            let before = transaction.tokens().unwrap().unwrap();
+            if let Some(refresh_token) = replacement {
+                transaction
+                    .save_tokens(&StoredToken {
+                        access_token: "fake-other-access".into(),
+                        refresh_token: Some(refresh_token.into()),
+                        ..before.clone()
+                    })
+                    .unwrap();
+            } else {
+                transaction.logout();
+            }
+
+            let result = settle(
+                transaction,
+                before,
+                Ok(oauth::RefreshedToken {
+                    access: "fake-renewed-access".into(),
+                    refresh: Some("fake-renewed-refresh".into()),
+                    lifetime: time::Duration::hours(1),
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                result.as_ref().map(|value| value.access_token.as_str()),
+                expected
+            );
+            assert!(store.load_tokens().unwrap() == result);
+        }
+    }
+}

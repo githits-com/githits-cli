@@ -213,3 +213,37 @@ fn classify_rejection(status: StatusCode, bytes: &[u8]) -> Option<Rejection> {
         });
     invalid_client.then_some(Rejection::InvalidClient)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_refresh_rejections_follow_provider_codes_and_client_text() {
+        for body in [
+            br#"{"error":"invalid_client"}"#.as_slice(),
+            br#"{"error_code":"invalid_client"}"#.as_slice(),
+            br#"{"code":"unauthorized","message":"Client authentication required"}"#.as_slice(),
+            b"Client ID not found".as_slice(),
+        ] {
+            assert!(
+                classify_rejection(StatusCode::UNAUTHORIZED, body)
+                    == Some(Rejection::InvalidClient)
+            );
+            assert!(classify_rejection(StatusCode::SERVICE_UNAVAILABLE, body).is_none());
+        }
+        for body in [
+            br#"{"code":"invalid_grant"}"#.as_slice(),
+            br#"{"error_code":"refresh_token_already_used"}"#.as_slice(),
+            br#"{"error":"session_expired"}"#.as_slice(),
+        ] {
+            assert!(
+                classify_rejection(StatusCode::BAD_REQUEST, body)
+                    == Some(Rejection::InvalidRefreshToken)
+            );
+        }
+        assert!(
+            classify_rejection(StatusCode::UNAUTHORIZED, br#"{"code":"unauthorized"}"#).is_none()
+        );
+    }
+}
