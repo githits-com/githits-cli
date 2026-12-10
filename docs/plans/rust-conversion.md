@@ -555,6 +555,10 @@ next proof uses the candidate adapter and the repository's CI runners.
    binary wrote. Exercise both directions across the Windows chunk threshold
    and verify retired chunk entries are gone after replacement and logout.
    Report equality checks and store transitions without printing record data.
+   In the Linux private session, run an opt-in release-mode Rust test that
+   creates a native keychain item when the namespace has no entry. Read that
+   item through TypeScript `KeychainAuthStorage`. This covers item creation
+   independently of the browser login port and uses no public test command.
 4. Keep Linux on Secret Service while removing the C D-Bus dependency.
    A disposable release build using `zbus-secret-service-keyring-store 1.0.1`
    repeated the TypeScript round trip. Help, version and an environment-bearer
@@ -569,6 +573,8 @@ next proof uses the candidate adapter and the repository's CI runners.
    existing blocking calls. Preserve the service and username search, default
    collection write, existing item updates, duplicate-entry handling, and
    fallback to Linux keyutils only when Secret Service construction fails.
+   Preserve unlocking locked search matches and unlocking the collection before
+   item creation. The headless fixture uses an already-unlocked collection.
    Keep the credential record and storage layout unchanged. Prove the same
    live round trip with this adapter and verify `readelf -d`, help, version
    and an environment-bearer loopback request without system libdbus headers
@@ -599,6 +605,16 @@ check and runtime dependency inspection on the PR. Estimate 100–250 lines of
 native implementation and 300–550 lines of fixture and CI wiring. Host auth
 continues to own the credential format and storage config.
 
+Run the credential checks on pull requests in the existing Linux Rust and
+Windows test jobs with `cargo build --locked --release -p githits`. When the
+adapter lands, remove the Linux job's `libdbus-1-dev` build dependency and keep
+the Secret Service fixture packages for the storage test. Inspect ELF
+dependencies on Linux. For the process launch proof, use a digest-pinned stock
+Ubuntu 24.04 runtime image, which was verified to have no libdbus. Configure
+its temporary trust store for the loopback fixture as needed. This image runs
+inside the existing job and needs coordinator approval. ELF inspection alone
+would establish the absence of the link but leave runtime behavior unproven.
+
 ### Version and npm launcher rehearsal
 
 1. Keep root `package.json` as the authored CLI version. The current release
@@ -619,13 +635,17 @@ continues to own the credential format and storage config.
    the installed binary relative to itself, reports the platform and package
    when missing or unsupported, passes arguments without shell expansion, and
    preserves stdio and exit status. Test interrupt and stdio MCP shutdown on
-   each OS. Keep the parent package's normal metadata and npm entry names.
+   each OS. On POSIX, test `SIGINT`, `SIGTERM` and `SIGHUP` forwarding and
+   preserve signal termination so callers receive the native shutdown result.
+   Keep the parent package's normal metadata and npm entry names.
    Build and pack with the existing Aigrep Rust pipeline's early version check,
    native target build and artifact collection. [Aigrep release workflow](https://github.com/githits-com/aigrep/blob/main/.github/workflows/release.yml).
    Rehearse normal npm install and `npx githits@latest`
    resolution via ephemeral loopback package metadata and these exact tarballs.
    The test fixture serves metadata and artifacts only. It needs no registry
-   deployment, publishing credentials or npm publish operation.
+   deployment, publishing credentials or npm publish operation. A packed
+   fixture already resolved `npx githits@latest` and downloaded the matching
+   platform package on macOS ARM64.
 3. Keep session precedence in `crates/githits/src/attribution.rs`. An explicit
    `GITHITS_SESSION_ID` override and existing inferred environment markers
    still win. A bare binary still uses its native parent. The launcher carries
@@ -637,14 +657,20 @@ continues to own the credential format and storage config.
    hop from the same shell. Linux ARM64 (Node 22.16, npm 10.9) adds a `sh` hop
    underneath npm. Capture the native Windows shape before choosing its
    ancestry check. Keep traversal bounded to the launcher path seen in
-   supported npm runs. Verify direct,
-   installed and `npx` calls from one shell match on the loopback API wire;
-   different shells differ. Include a Windows native direct-binary case for
-   the existing parent-PID helper. Use a child process on the supported Node
-   range. `process.execve()` arrived in Node 22.15 and excludes Windows.
+   supported npm runs. TypeScript hashes `process.ppid`, so separate `npx`
+   runs currently get separate IDs. The governing plan's same-shell contract
+   calls for direct, installed and `npx` invocations to group together on the
+   wire. Confirm that contract with the coordinator. The smaller option is to
+   carry only the launcher's immediate parent, matching TypeScript's existing
+   launch-by-launch result and leaving `npx` sessions separate. Test distinct
+   shells, explicit overrides and terminal markers in either case. Include a
+   Windows native direct-binary case for the existing parent helper. Use a
+   child process on the supported Node range. `process.execve()` arrived in
+   Node 22.15 and excludes Windows.
    [Node process API](https://nodejs.org/download/release/latest-jod/docs/api/process.html#processexecvefile-args-env).
 
-The proposed rehearsal matrix builds x64 and arm64 for macOS, Linux and Windows.
+The proposed manually dispatched rehearsal runs the release profile at the
+requested revision and builds x64 and arm64 for macOS, Linux and Windows.
 The repository already uses Linux x64, Windows x64 and macOS arm64 runners.
 The full matrix adds native Linux arm64, Windows arm64 and Intel macOS runs.
 Use standard hosted labels, pending coordinator approval of the three extra
@@ -654,12 +680,27 @@ is cheaper but leaves those architectures outside the tested cutover set.
 Prefer one static musl Linux artifact per architecture if it passes the Secret
 Service and runtime checks in glibc and musl images. The zbus 5 ARM64 probe
 produced a static ELF that ran help and version on Alpine 3.23. Repeat the
-build and runtime checks for the maintained adapter. A GNU pair plus a musl
-pair adds two outputs and requires a measured glibc floor. A GNU build on the
-newest Ubuntu runner sets no verified compatibility floor for older systems.
+build and runtime checks for the maintained adapter in digest-pinned stock
+Ubuntu 24.04 and Alpine 3.23. An ARM64 release probe with the same six-package
+loopback fixture found comparable startup and request times for GNU and musl.
+A GNU pair plus a musl pair adds two outputs and requires a measured glibc
+floor. A GNU build on the newest Ubuntu runner sets no verified compatibility
+floor for older systems.
 Confirm the supported platforms at cutover. The current TypeScript dependency
 also carries FreeBSD and additional architectures, and the conversion plan
 does not yet state whether those are product-supported.
+
+Verify HTTPS as well as startup in the Linux images. The stock Ubuntu image
+has an empty system trust store. The Linux probe reached an HTTPS fixture when
+its CA was supplied via `SSL_CERT_FILE`, and failed before the handler when
+using `NODE_EXTRA_CA_CERTS` alone or the empty store. Node supplies a bundled
+set of trusted roots and supports an additional CA file. The native API client owns the
+trust contract. Before cutover, confirm whether to preserve the npm behavior
+with bundled trusted roots where needed and support for the additional CA
+file, or require system roots and document how to migrate custom CAs. Rehearse
+default trust, an additional private CA, and rejection of an untrusted
+certificate on the chosen targets. A broader client change gets its own
+increment if it would otherwise exceed the implementation limit.
 
 The rehearsal runs unsigned. Before public cutover, propose signing the macOS
 executable with Developer ID, hardened runtime and timestamp, then notarizing
