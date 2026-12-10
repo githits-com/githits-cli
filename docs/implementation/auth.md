@@ -46,6 +46,12 @@ OAuth discovery, registration, exchange, and refresh validate endpoint schemes i
 
 `loginFlow()` converts discovery, registration, and credential-persistence failures into its existing failed-result shape. Network, timeout, protocol, and local storage failures have distinct user-facing messages, so standalone login, init login, and interactive auto-login share the same recovery behavior.
 
+The local callback pages are authored in
+`crates/githits/src/auth/callback-pages/`. The TypeScript CLI embeds these
+templates in its bundle and escapes dynamic callback details when rendering
+them. The same assets are available for compile-time embedding by native
+login.
+
 ## Token Lifecycle
 
 Tokens are JWTs with a configurable expiration (typically 1 hour). The CLI handles expiration through a `TokenManager` (see `src/services/token-manager.ts`):

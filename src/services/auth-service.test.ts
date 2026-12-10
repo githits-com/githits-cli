@@ -842,6 +842,22 @@ describe("AuthServiceImpl", () => {
       expect(callback.html).toContain('data-copy="npx githits@latest login"');
     });
 
+    it("escapes OAuth details without treating them as page markers", () => {
+      const callback = evaluateCallback({
+        code: null,
+        state: null,
+        error: "fixture<error>",
+        errorDescription: "Contains <markup> & {{copyScript}} and $&.",
+        expectedState: "state-ok",
+      });
+
+      expect(callback.html).toContain(
+        "Contains &lt;markup&gt; &amp; {{copyScript}} and $&amp;.",
+      );
+      expect(callback.html).toContain("<code>fixture&lt;error&gt;</code>");
+      expect(callback.html).not.toContain("<markup>");
+    });
+
     it("returns invalid callback outcome for missing params", () => {
       const callback = evaluateCallback({
         code: null,

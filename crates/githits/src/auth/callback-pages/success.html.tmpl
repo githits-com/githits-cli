@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html><head>
+<title>GitHits CLI</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Lexend:wght@600&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    width: 100%;
+    padding: 16px;
+    background: #21262d;
+    color: #ffffff;
+    font-family: 'Inter', sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    padding: 0 16px;
+  }
+  .message {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .success-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: 2px solid #57fec9;
+    background: transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .heading {
+    font-family: 'Lexend', sans-serif;
+    font-weight: 600;
+    font-size: 32px;
+    line-height: 40px;
+    color: #ffffff;
+    margin: 0;
+    text-align: center;
+    text-wrap: pretty;
+  }
+  .text {
+    font-family: 'Inter', sans-serif;
+    font-weight: 400;
+    font-size: 16px;
+    line-height: 24px;
+    margin: 0;
+    text-align: center;
+    text-wrap: pretty;
+  }
+  .text-muted {
+    color: #abb2bf;
+  }{{copyStyles}}
+</style>
+</head>
+<body>
+  <div class="content">
+    <div class="success-icon" aria-hidden="true">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#57fec9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="20 6 9 17 4 12" />
+      </svg>
+    </div>
+    <div class="message">
+      <h1 class="heading">{{title}}</h1>
+      <p class="text text-muted">You can close this window and return to your terminal.</p>
+    </div>
+
+    {{wordmark}}
+
+    <div class="cli-cta">
+      <p class="tip">Explore available commands with:</p>
+      <button type="button" class="githits-cli-btn" data-copy="npx githits@latest --help" aria-label="Copy command: npx githits@latest --help"><span class="githits-cli-cmd">npx githits@latest --help</span>{{copyIcons}}</button>
+    </div>
+  </div>
+  {{copyScript}}
+</body></html>

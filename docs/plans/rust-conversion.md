@@ -385,63 +385,13 @@ credentials. See [the login cleanup review](https://github.com/githits-com/githi
 
 ### Credential storage, status, logout and refresh
 
-A user already signed in with TypeScript can continue using Rust tools and
-inspect or clear the same login. The Rust binary owns user credentials and the
-OAuth lifecycle. The public API client and embedding library still receive
-bearer credentials from the host. Native MCP protocol and Skills work proceeds
-independently through the existing tool entry points.
-
-1. Keep the existing credential read path and port the writable file
-   migration it uses. Add the client entry operations and keychain writes
-   with the commands that first call them. Preserve
-   `GITHITS_AUTH_STORAGE` precedence, the canonical and legacy configuration
-   lookup, and the MCP URL namespace, including trailing-slash normalization.
-   Read and update the TypeScript version-1 `auth.json` and `client.json`
-   documents at the same XDG or Windows APPDATA paths. Preserve records for
-   other URLs, adopt the legacy plaintext candidate rules, keep rewrites
-   atomic, and cap POSIX credential permissions at 0600. Reuse keychain service
-   `githits` and accounts `v1:tokens:<url>` and `v1:client:<url>`. Keep the
-   Windows chunk sentinel and chunk accounts and the Linux Secret Service
-   entry attributes compatible with the TypeScript keyring. Missing keychain
-   entries and inaccessible keychains are distinct outcomes.
-2. Share the existing per-user `~/.githits/auth.lock` protocol with
-   TypeScript. File reads that migrate records and all auth mutations use the
-   same lock. Keep token comparisons, load-after-lock, and atomic writes
-   inside that boundary. Test cross-process exclusion, abandoned locks,
-   Windows handoff, and concurrent writes by both hosts to one fake auth
-   directory. Commit the cross-host mutation fixture with refresh and logout
-   so it exercises a real write path. Use fixture keyring adapters and
-   temporary directories.
-3. Add `githits auth status` and `githits logout` through the credential store.
-   Match the exact status text and exit behavior for environment token,
-   missing, current, refreshed and expired credentials. Status with an
-   environment token skips config and local credential access. Logout works
-   with invalid auth config and clears the selected namespace in both active
-   and inactive stores, the legacy files and the session metadata. It
-   preserves other namespaces and records the existing secret-free logout
-   diagnostic. Match TypeScript's best-effort handling of unavailable stores.
-4. Refresh on the same host credential path used by the ported tools. Use
-   OAuth discovery at the MCP URL and exchange the saved client registration
-   and refresh token at the discovered token endpoint. Preserve rotation,
-   timestamps, the 90 percent proactive threshold, and the distinction
-   between retryable failure and terminal invalid grant or client rejection.
-   Reload under the shared lock, preserve concurrent logins, and reuse a
-   still-valid access token after a transient proactive refresh failure.
-   `auth status` refreshes only an expired token. Match TypeScript's single
-   refresh and retry after a rejected OAuth bearer at the authenticated
-   request boundary. Explicit environment tokens skip refresh and local
-   credential access. Keep OAuth validation and I/O lazy for help and
-   local-only paths.
-
-Acceptance uses captured TypeScript output with fake clocks, keyrings and
-stores plus a local OAuth fixture. Verify credential records in both
-directions, exact status/logout stdout, stderr and exit results, rotation and
-recovery, invalid configuration, namespace isolation and no secret in errors
-or diagnostics. Try read-only checks with the user's existing production and
-development logins. Record a stalled credential lookup without substituting a
-different login. Test logout and expired-session refresh with fixtures only.
-Carry the storage invariants into [auth.md](../implementation/auth.md) and
-[config.md](../implementation/config.md) as they land.
+The Rust binary reads the existing TypeScript credential records, uses the
+shared auth lock, and supports status, logout and rotation of stored OAuth
+tokens. The public API client receives credentials from the host. See the
+[Rust authentication contract](../implementation/auth.md#rust-host-compatibility)
+and [#642](https://github.com/githits-com/githits-cli/pull/642),
+[#647](https://github.com/githits-com/githits-cli/pull/647) and
+[#646](https://github.com/githits-com/githits-cli/pull/646).
 
 Personal-token admission by the public API remains unverified. Resolve that
 with an authorized public API probe before cutover.
@@ -450,14 +400,106 @@ substitution. Use synthetic credentials in its verification.
 
 ### Browser login
 
-Port `login` from `src/commands/login.ts` after the credential store and
-refresh. Preserve OAuth discovery, saved client registration and re-registration,
-PKCE state and callback validation, loopback and remote callback options,
-`--force`, and the CLI's noninteractive and browser follow-up behavior.
-Acceptance compares fresh login, an existing login, cancellation and callback
-or registration failure with TypeScript using a local OAuth server and a fake
-browser. Both hosts consume credentials saved by the other. Continue to defer
-browser startup on help and paths that need no login.
+The Rust CLI will let a user sign in through the same accounts service consent
+flow and use that session from either CLI. The existing `--force`,
+`--no-browser` and `--port` options will keep their documented behavior. The
+accounts service owns consent and terms. The CLI will use the discovered OAuth
+authorization endpoint and preserve the existing request parameters.
+
+The native executable owns the browser launch, command output and local auth
+state. It reuses `crates/githits/src/auth/oauth.rs` for OAuth discovery and
+transport, and `auth/storage.rs` for the established namespace and locking.
+The shared callback pages are presentation used by both local CLI hosts.
+Leave the public API client and MCP package outside this increment.
+
+1. Extract the existing local callback page templates into a shared static
+   asset. Keep the rendered markup, escaping, copy actions and error text
+   byte-identical with fixtures. Keep the markup in plain text assets near
+   the native auth host. Bun imports them as text and inlines them in the Node
+   build. Rust embeds those same files at compile time. Pin the auth assets
+   to LF on checkout so the same source renders identically on Windows.
+   Both builds use one authored copy of the pages.
+2. Port login orchestration using the existing auth files, keyring accounts
+   and lock. Check the stored session before discovery, preserve the
+   persistence preflight and its cleanup, and reuse or re-register the client
+   with the same redirect URIs. Lock each storage operation where TypeScript
+   locks it. Commit the client, tokens and metadata within the existing session
+   lock after exchange. The reusable flow returns a result and takes an output
+   writer for future init and automatic sign-in callers.
+3. Use a fresh cryptographic verifier and state, the S256 challenge, and the
+   exact attributed redirect URI in registration, authorization and exchange.
+   Bind the callback to IPv4 loopback before opening the browser. Serve the
+   existing favicon, invalid-path, consent-denied, invalid-state and accepted
+   callback responses. Match the already-signed-in response for a follow-up
+   request already accepted during shutdown. Settle when the browser response
+   body finishes or its connection closes. Stop accepting requests immediately
+   and start closing remaining connections, including on timeout. Exchange and error
+   reporting proceed independently of shutdown completion.
+4. Preserve CLI progress, manual URL and SSH forwarding guidance, success
+   and recovery output, and the five-minute limit. `--help` and an existing
+   valid login stay local. Use the TypeScript messages for unreachable or timed
+   out discovery, invalid JSON and missing fields, registration and exchange
+   errors, storage failures and invalid callbacks. Preserve bounded JSON
+   provider details, the 500-character single-line startup summary, and
+   terminal punctuation handling. OS bind and launcher error details and
+   protocol-dependent HTTP reason phrases can vary by runtime. Credential
+   values stay out of error and diagnostic output.
+
+Extend the OAuth fixtures in `crates/githits/tests/cli_wire.rs` and
+`scripts/cli-smoke-auth.ts`. Compare release-built Rust and TypeScript under
+Node using isolated file storage and a fake browser. Cover existing,
+fresh, forced and changed-port login, manual forwarding, browser and bind
+failure, invalid config, and an environment token alongside an explicit
+login. Cover denied consent, unknown or described OAuth errors, escaped
+markup, missing parameters and invalid state. Verify cancellation and the
+five-minute timeout with in-process time control. Cover registration,
+exchange and persistence failure, and client/keychain writes with fake stores.
+Assert the wire arguments, full callback page and copy actions, terminal
+output and exit status, removal of preflight records, and both hosts reading
+what the other writes. Normalize generated ports, timestamps and PKCE values
+while checking their intended relationships. With a retained browser
+connection, verify that the callback stops accepting requests and exchange
+proceeds while shutdown completion is pending.
+
+The dependencies are the shared auth lifecycle already on main and the
+existing OAuth discovery, registration and exchange contract. The loopback
+listener uses the existing Hyper, Hyper Util, HTTP Body Util and Tokio
+versions with explicit HTTP/1 server and networking features. Use the existing
+Getrandom, Base64 and SHA-256 versions for PKCE. The browser launcher uses
+platform commands. On Windows and eligible WSL sessions, use a literal
+PowerShell argument encoded for the launcher. On macOS and Linux use the
+platform opener. Exercise the launch behind a fake browser and verify the
+manual follow-up when it fails. No live login is required.
+
+Deliver the callback assets first (650–850 changed implementation lines)
+and the complete native command second (1,150–1,480). The extraction
+preserves the published TypeScript build's behavior and needs user merge.
+Recheck with the coordinator before coding a slice estimated above about
+1,500 changed implementation lines, excluding tests and docs, or requiring
+new infrastructure.
+
+A TypeScript fixture pauses an older sign-in at exchange, completes a newer
+login in the same locked file store, and then fails the older exchange. The
+cleanup deletes the newer client registration while leaving its tokens. A
+second fixture reproduces the same client loss on a transient forced-login
+failure with one existing session and no concurrent writer. Fix TypeScript
+in a separate patch before native login. It can land independently of
+the callback asset extraction. Ignore stale registrations when starting a
+fresh login, and compare the token and client records under the existing lock
+before clearing a rejected client. Preserve a reusable client and tokens
+after transient or callback failures. Native login starts with the corrected
+behavior. Its paired fixtures cover both reproduced cases and conditional
+client rejection in the active backend.
+
+### Interactive automatic sign-in
+
+After standalone login, port TypeScript's automatic sign-in for eligible
+interactive commands. Reuse the standalone flow and preserve the metadata
+trust checks, TTY eligibility, stderr progress, continuation and machine
+error behavior from `src/shared/auto-login.ts` and the CLI pre-action.
+Noninteractive requests keep the normal authentication error unless the
+TypeScript entry point explicitly opts in to sign-in. Init reuses the flow
+when the setup slice lands.
 
 ### Settings and doctor
 
