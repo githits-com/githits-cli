@@ -8,6 +8,7 @@ import {
   type CallbackServerHandle,
   classifyTerminalRefreshError,
   evaluateCallback,
+  TokenExchangeError,
   TokenRefreshError,
 } from "./auth-service.js";
 
@@ -414,6 +415,24 @@ describe("AuthServiceImpl", () => {
             params,
           ),
         ).rejects.toThrow("Token response missing required fields");
+      }
+    });
+
+    it("classifies an explicit client rejection only on a client error", async () => {
+      for (const [status, code, rejectedClient] of [
+        [401, "invalid_client", true],
+        [400, "invalid_grant", false],
+        [503, "invalid_client", false],
+      ] as const) {
+        const fetchFn = mock(async () =>
+          jsonResponse({ error_code: code }, status),
+        );
+        const exchange = new AuthServiceImpl(
+          asFetchFn(fetchFn),
+        ).exchangeCodeForTokens(params);
+
+        await expect(exchange).rejects.toBeInstanceOf(TokenExchangeError);
+        await expect(exchange).rejects.toMatchObject({ rejectedClient });
       }
     });
 

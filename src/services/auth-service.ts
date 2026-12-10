@@ -8,6 +8,7 @@ import {
   generateState,
   OAUTH_ERROR_DETAIL_FIELDS,
   parseHttpErrorDetail,
+  parseOAuthErrorBody,
   TokenRefreshError,
   validateServiceUrl,
 } from "@githits/core-internal";
@@ -117,6 +118,22 @@ export interface RefreshTokenResponse {
 export type TerminalRefreshFailureReason =
   | "invalid_client"
   | "invalid_refresh_token";
+
+export class TokenExchangeError extends Error {
+  readonly rejectedClient: boolean;
+
+  constructor(status: number, body: string) {
+    const detail = parseHttpErrorDetail(body, OAUTH_ERROR_DETAIL_FIELDS);
+    super(
+      `Token exchange failed with HTTP ${status}.${detail ? ` ${detail}` : ""}`,
+    );
+    this.name = "TokenExchangeError";
+    this.rejectedClient =
+      status >= 400 &&
+      status < 500 &&
+      parseOAuthErrorBody(body).oauthError?.toLowerCase() === "invalid_client";
+  }
+}
 
 /**
  * Parameters for DCR registration.
@@ -391,10 +408,7 @@ export class AuthServiceImpl implements AuthService {
 
     if (!response.ok) {
       const body = await response.text().catch(() => "");
-      const detail = parseHttpErrorDetail(body, OAUTH_ERROR_DETAIL_FIELDS);
-      throw new Error(
-        `Token exchange failed with HTTP ${response.status}.${detail ? ` ${detail}` : ""}`,
-      );
+      throw new TokenExchangeError(response.status, body);
     }
 
     return parseTokenResponse(

@@ -22,7 +22,7 @@ export class TokenRefreshError extends Error {
   }
 }
 
-function parseOAuthErrorBody(body: string): {
+export function parseOAuthErrorBody(body: string): {
   oauthError: string | undefined;
   oauthErrorDescription: string | undefined;
 } {

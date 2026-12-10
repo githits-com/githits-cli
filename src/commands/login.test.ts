@@ -1,5 +1,12 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { FetchTimeoutError } from "@githits/core-internal";
+import { TokenExchangeError } from "../services/auth-service.js";
+import { AuthStorageImpl } from "../services/auth-storage.js";
+import { FileSystemServiceImpl } from "../services/filesystem-service.js";
+import { LockedAuthStorage } from "../services/locked-auth-storage.js";
 import {
   createMockAuthService,
   createMockAuthStorage,
@@ -7,6 +14,30 @@ import {
   createValidTokenData,
 } from "../services/test-helpers.js";
 import { loginAction, loginFlow, silentLoginOutput } from "./login.js";
+
+const existingClient = {
+  clientId: "fixture-client",
+  clientSecret: "fixture-secret",
+  redirectUri: "http://127.0.0.1:8080/callback",
+  registeredAt: "2025-01-01T00:00:00Z",
+};
+
+async function createFileAuthFixture(): Promise<{
+  storage: () => LockedAuthStorage;
+  cleanup: () => Promise<void>;
+}> {
+  const home = await mkdtemp(join(tmpdir(), "githits-login-fixture-"));
+  const fs = new (class extends FileSystemServiceImpl {
+    override getHomeDir(): string {
+      return home;
+    }
+  })();
+  return {
+    storage: () =>
+      new LockedAuthStorage(new AuthStorageImpl(fs, join(home, "auth")), fs),
+    cleanup: () => rm(home, { recursive: true, force: true }),
+  };
+}
 
 describe("loginAction", () => {
   const mcpUrl = "https://mcp.githits.com";
@@ -140,6 +171,9 @@ describe("loginAction", () => {
   it("reuses existing DCR client registration", async () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
     const authStorage = createMockAuthStorage({
+      loadTokens: mock(async () =>
+        createValidTokenData({ expiresAt: "2025-01-01T00:00:00Z" }),
+      ),
       loadClient: mock(() =>
         Promise.resolve({
           clientId: "existing-client",
@@ -229,9 +263,11 @@ describe("loginAction", () => {
     consoleSpy.mockRestore();
   });
 
-  it("clears stale client registration when tokens are absent", async () => {
+  it("registers a fresh client without disturbing stored records before exchange", async () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
-    const authStorage = createMockAuthStorage();
+    const authStorage = createMockAuthStorage({
+      loadClient: mock(async () => existingClient),
+    });
     const authService = createMockAuthService();
 
     await loginAction(
@@ -244,8 +280,8 @@ describe("loginAction", () => {
       },
     );
 
-    expect(authStorage.clearActiveClient).toHaveBeenCalledWith(mcpUrl);
-    // Re-registration must not wipe the inactive backend's client.
+    expect(authStorage.loadClient).not.toHaveBeenCalled();
+    expect(authStorage.clearActiveClient).not.toHaveBeenCalled();
     expect(authStorage.clearClient).not.toHaveBeenCalled();
     expect(authService.registerClient).toHaveBeenCalled();
     expect(authStorage.saveAuthSession).toHaveBeenCalledWith(
@@ -256,87 +292,63 @@ describe("loginAction", () => {
     consoleSpy.mockRestore();
   });
 
-  it("clears client registration on token exchange failure", async () => {
-    const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
-    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
-    const exitSpy = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("process.exit");
+  it("clears a reused client only when the exchange explicitly rejects it", async () => {
+    const tokens = createValidTokenData();
+    const authStorage = createMockAuthStorage({
+      loadTokens: mock(async () => tokens),
+      loadClient: mock(async () => existingClient),
     });
+    const result = await loginFlow(
+      { force: true, port: 8080 },
+      {
+        authService: createMockAuthService({
+          exchangeCodeForTokens: mock(async () => {
+            throw new TokenExchangeError(
+              401,
+              '{"error_code":"invalid_client"}',
+            );
+          }),
+        }),
+        authStorage,
+        browserService: createMockBrowserService(),
+        mcpUrl,
+      },
+      silentLoginOutput,
+    );
 
-    const authStorage = createMockAuthStorage();
-    const authService = createMockAuthService({
-      exchangeCodeForTokens: mock(() => {
-        throw new Error("invalid_grant");
-      }),
-    });
-
-    try {
-      await loginAction(
-        { port: 8080 },
-        {
-          authService,
-          authStorage,
-          browserService: createMockBrowserService(),
-          mcpUrl,
-        },
-      );
-    } catch {
-      // Expected: process.exit mock throws
-    }
-
+    expect(result.status).toBe("failed");
     expect(authStorage.clearActiveClient).toHaveBeenCalledWith(mcpUrl);
-    expect(exitSpy).toHaveBeenCalledWith(1);
-
-    consoleSpy.mockRestore();
-    errorSpy.mockRestore();
-    exitSpy.mockRestore();
+    expect(authStorage.clearClient).not.toHaveBeenCalled();
   });
 
-  it("still shows error and exits when clearClient fails during token exchange error", async () => {
-    const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
-    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
-    const exitSpy = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("process.exit");
-    });
-
-    let mcpClearClientCallCount = 0;
+  it("keeps the original exchange error if rejected-client cleanup fails", async () => {
+    const tokens = createValidTokenData();
     const authStorage = createMockAuthStorage({
-      clearActiveClient: mock((baseUrl: string) => {
-        if (baseUrl === mcpUrl) {
-          mcpClearClientCallCount++;
-        }
-        if (baseUrl === mcpUrl && mcpClearClientCallCount > 1) {
-          throw new Error("fs error");
-        }
-        return Promise.resolve();
+      loadTokens: mock(async () => tokens),
+      loadClient: mock(async () => existingClient),
+      clearActiveClient: mock(async () => {
+        throw new Error("storage failure");
       }),
     });
-    const authService = createMockAuthService({
-      exchangeCodeForTokens: mock(() => {
-        throw new Error("invalid_grant");
-      }),
-    });
-
-    try {
-      await loginAction(
-        { port: 8080 },
-        {
-          authService,
-          authStorage,
-          browserService: createMockBrowserService(),
-          mcpUrl,
-        },
-      );
-    } catch {
-      // Expected: process.exit mock throws
-    }
-
-    expect(exitSpy).toHaveBeenCalledWith(1);
-    expect(errorSpy).toHaveBeenCalled();
-
-    consoleSpy.mockRestore();
-    errorSpy.mockRestore();
-    exitSpy.mockRestore();
+    const result = await loginFlow(
+      { force: true, port: 8080 },
+      {
+        authService: createMockAuthService({
+          exchangeCodeForTokens: mock(async () => {
+            throw new TokenExchangeError(401, '{"error":"invalid_client"}');
+          }),
+        }),
+        authStorage,
+        browserService: createMockBrowserService(),
+        mcpUrl,
+      },
+      silentLoginOutput,
+    );
+    expect(result.status).toBe("failed");
+    expect(result.message).toBe(
+      "Failed to complete authentication: Token exchange failed with HTTP 401. invalid_client",
+    );
+    expect(authStorage.clearActiveClient).toHaveBeenCalledWith(mcpUrl);
   });
 
   it("does not clear client when tokens are still valid", async () => {
@@ -787,10 +799,10 @@ describe("loginFlow", () => {
     expect(result.status).toBe("failed");
     expect(result.message).toBe("callback failed.");
     expect(close).toHaveBeenCalledTimes(1);
-    expect(authStorage.clearActiveClient).toHaveBeenCalledWith(mcpUrl);
+    expect(authStorage.clearActiveClient).not.toHaveBeenCalled();
   });
 
-  it("returns actionable timeout message and clears fresh client", async () => {
+  it("returns actionable timeout without publishing the fresh client", async () => {
     const close = mock(() => new Promise<void>(() => {}));
     const authStorage = createMockAuthStorage();
     const authService = createMockAuthService({
@@ -826,7 +838,7 @@ describe("loginFlow", () => {
       );
       expect(result.message).toContain("Run the same command again");
       expect(close).toHaveBeenCalledTimes(1);
-      expect(authStorage.clearActiveClient).toHaveBeenCalledWith(mcpUrl);
+      expect(authStorage.clearActiveClient).not.toHaveBeenCalled();
     } finally {
       globalThis.setTimeout = timeout;
     }
@@ -1034,4 +1046,113 @@ describe("loginFlow", () => {
     expect(result.message).toContain("Token exchange failed");
     consoleSpy.mockRestore();
   });
+});
+
+describe("login session recovery", () => {
+  const mcpUrl = "http://127.0.0.1:8080";
+  const forced = { force: true, browser: false, port: 8080 };
+
+  it("preserves the existing session after a transient forced-login failure", async () => {
+    const fixture = await createFileAuthFixture();
+    const storage = fixture.storage();
+    const tokens = createValidTokenData();
+    try {
+      await storage.saveAuthSession(mcpUrl, existingClient, tokens);
+      const result = await loginFlow(
+        forced,
+        {
+          authService: createMockAuthService({
+            exchangeCodeForTokens: mock(async () => {
+              throw new TokenExchangeError(503, '{"error":"invalid_client"}');
+            }),
+          }),
+          authStorage: storage,
+          browserService: createMockBrowserService(),
+          mcpUrl,
+        },
+        silentLoginOutput,
+      );
+
+      expect(result.status).toBe("failed");
+      expect(await storage.loadClient(mcpUrl)).toEqual(existingClient);
+      expect(await storage.loadTokens(mcpUrl)).toEqual(tokens);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  for (const port of [8080, 8081]) {
+    it(`keeps a successful login on port ${port} after an older exchange fails`, async () => {
+      const fixture = await createFileAuthFixture();
+      const older = fixture.storage();
+      const newer = fixture.storage();
+      const entered = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      let earlierAttempt: ReturnType<typeof loginFlow> | undefined;
+      try {
+        await older.saveAuthSession(
+          mcpUrl,
+          existingClient,
+          createValidTokenData(),
+        );
+        earlierAttempt = loginFlow(
+          forced,
+          {
+            authService: createMockAuthService({
+              exchangeCodeForTokens: mock(async () => {
+                entered.resolve();
+                await finish.promise;
+                throw new TokenExchangeError(401, '{"error":"invalid_client"}');
+              }),
+            }),
+            authStorage: older,
+            browserService: createMockBrowserService(),
+            mcpUrl,
+          },
+          silentLoginOutput,
+        );
+        expect(
+          await Promise.race([
+            entered.promise.then(() => true),
+            earlierAttempt.then(() => false),
+          ]),
+        ).toBe(true);
+        const winner = await loginFlow(
+          { ...forced, port },
+          {
+            authService: createMockAuthService({
+              registerClient: mock(async () => ({
+                clientId: "fixture-new-client",
+                clientSecret: "fixture-new-secret",
+              })),
+              exchangeCodeForTokens: mock(async () => ({
+                accessToken: "fixture-new-access",
+                refreshToken: "fixture-new-refresh",
+                expiresIn: 3600,
+              })),
+            }),
+            authStorage: newer,
+            browserService: createMockBrowserService(),
+            mcpUrl,
+          },
+          silentLoginOutput,
+        );
+        expect(winner.status).toBe("success");
+        expect((await newer.loadClient(mcpUrl))?.clientId).toBe(
+          port === forced.port ? existingClient.clientId : "fixture-new-client",
+        );
+        const winningClient = await newer.loadClient(mcpUrl);
+        const winningTokens = await newer.loadTokens(mcpUrl);
+
+        finish.resolve();
+        expect((await earlierAttempt).status).toBe("failed");
+        expect(await newer.loadClient(mcpUrl)).toEqual(winningClient);
+        expect(await newer.loadTokens(mcpUrl)).toEqual(winningTokens);
+      } finally {
+        finish.resolve();
+        await earlierAttempt;
+        await fixture.cleanup();
+      }
+    });
+  }
 });

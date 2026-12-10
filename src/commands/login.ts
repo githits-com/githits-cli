@@ -4,9 +4,21 @@ import {
 } from "@githits/core-internal";
 import type { Command } from "commander";
 import { createAuthCommandDependencies } from "../container.js";
-import type { AuthService } from "../services/auth-service.js";
-import type { AuthStorage } from "../services/auth-storage.js";
+import {
+  type AuthService,
+  TokenExchangeError,
+} from "../services/auth-service.js";
+import {
+  type AuthStorage,
+  type ClientRegistration,
+  sameTokenData,
+  type TokenData,
+} from "../services/auth-storage.js";
 import type { BrowserService } from "../services/browser-service.js";
+import {
+  type LockingAuthStorage,
+  withAuthStorageLock,
+} from "../services/locked-auth-storage.js";
 import { withCliAuthAttribution } from "../shared/oauth-attribution.js";
 import {
   addOAuthCallbackOptions,
@@ -56,7 +68,7 @@ function randomPort(): number {
 
 export interface LoginDependencies {
   authService: AuthService;
-  authStorage: AuthStorage;
+  authStorage: LockingAuthStorage;
   browserService: BrowserService;
   mcpUrl: string;
 }
@@ -128,16 +140,6 @@ export async function loginFlow(
     output.write("Signing in again...\n");
   }
 
-  // If tokens were cleared (expired+refreshFailed or never existed) but a stale
-  // client registration remains, clear it so we get a fresh DCR registration.
-  if (!existing) {
-    try {
-      await authStorage.clearActiveClient(mcpUrl);
-    } catch (error) {
-      return storageFailure(error);
-    }
-  }
-
   const persistenceError = await preflightAuthPersistence(authStorage, mcpUrl);
   if (persistenceError) return persistenceError;
 
@@ -152,12 +154,13 @@ export async function loginFlow(
   // Step 2: Load or register client via DCR
   let client: Awaited<ReturnType<typeof authStorage.loadClient>>;
   try {
-    client = await authStorage.loadClient(mcpUrl);
+    // A client without a session requires fresh registration. Its replacement
+    // stays local to this attempt until the exchange succeeds.
+    client = existing ? await authStorage.loadClient(mcpUrl) : null;
   } catch (error) {
     return storageFailure(error);
   }
-  const hadStoredClient = client !== null;
-  let shouldClearClientOnFailedAttempt = false;
+  const storedClient = client;
   let port: number;
   let redirectUri: string;
 
@@ -185,7 +188,6 @@ export async function loginFlow(
           redirectUri,
           registeredAt: new Date().toISOString(),
         };
-        shouldClearClientOnFailedAttempt = !hadStoredClient;
       }
       port = options.port;
     } else {
@@ -212,7 +214,6 @@ export async function loginFlow(
       redirectUri,
       registeredAt: new Date().toISOString(),
     };
-    shouldClearClientOnFailedAttempt = !hadStoredClient;
   }
 
   const authRedirectUri = withCliAuthAttribution(redirectUri);
@@ -276,9 +277,6 @@ export async function loginFlow(
   } catch (error) {
     if (timeoutId) clearTimeout(timeoutId);
     void callbackServer.close().catch(() => {});
-    if (shouldClearClientOnFailedAttempt) {
-      await authStorage.clearActiveClient(mcpUrl).catch(() => {});
-    }
     const msg =
       error instanceof Error ? error.message : "Authentication failed";
     return { status: "failed", message: ensureTerminalPeriod(msg) };
@@ -288,9 +286,6 @@ export async function loginFlow(
 
   // Step 7: Handle callback outcome
   if (callback.type !== "success") {
-    if (shouldClearClientOnFailedAttempt) {
-      await authStorage.clearActiveClient(mcpUrl).catch(() => {});
-    }
     return {
       status: "failed",
       message: callback.message ?? "Authentication callback failed.",
@@ -311,11 +306,15 @@ export async function loginFlow(
       redirectUri: authRedirectUri,
     });
   } catch (error) {
-    // Best-effort: clear potentially stale client so next login starts fresh.
-    try {
-      await authStorage.clearActiveClient(mcpUrl);
-    } catch {
-      // Ignore -- client cleanup is best-effort
+    if (
+      existing &&
+      client === storedClient &&
+      error instanceof TokenExchangeError &&
+      error.rejectedClient
+    ) {
+      await clearRejectedClient(authStorage, mcpUrl, existing, client).catch(
+        () => {},
+      );
     }
     const msg = error instanceof Error ? error.message : String(error);
     return {
@@ -343,6 +342,27 @@ export async function loginFlow(
     status: "success",
     message: "Logged in successfully.",
   };
+}
+
+async function clearRejectedClient(
+  storage: LockingAuthStorage,
+  scope: string,
+  expectedTokens: TokenData,
+  expectedClient: ClientRegistration,
+): Promise<void> {
+  await withAuthStorageLock(storage, async () => {
+    if (!sameTokenData(await storage.loadTokens(scope), expectedTokens)) return;
+
+    const current = await storage.loadClient(scope);
+    if (
+      current?.clientId === expectedClient.clientId &&
+      current.clientSecret === expectedClient.clientSecret &&
+      current.redirectUri === expectedClient.redirectUri &&
+      current.registeredAt === expectedClient.registeredAt
+    ) {
+      await storage.clearActiveClient(scope);
+    }
+  });
 }
 
 function signInStartFailure(error: unknown): LoginFlowResult {
