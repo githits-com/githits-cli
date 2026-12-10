@@ -401,12 +401,12 @@ substitution. Use synthetic credentials in its verification.
 ### Browser login
 
 Native `githits login` uses the accounts consent flow and shares the existing
-OAuth session with TypeScript. Both CLI hosts embed the same callback pages
-([#653](https://github.com/githits-com/githits-cli/pull/653)). Callback and transient exchange failures
-preserve the current session. A rejected reusable client is cleared only when
-its saved token and client records still match
-([#651](https://github.com/githits-com/githits-cli/pull/651)). See the
-[OAuth flow](../implementation/auth.md#oauth-pkce-flow) for the shared contract.
+OAuth session with TypeScript. Both CLI hosts embed the same
+[callback pages from #653](https://github.com/githits-com/githits-cli/pull/653).
+Callback and transient exchange failures preserve the current session. The
+CLI clears a rejected reusable client only when its saved token and client
+records still match, as described in [#651](https://github.com/githits-com/githits-cli/pull/651).
+See the [OAuth flow](../implementation/auth.md#oauth-pkce-flow) for the shared contract.
 
 ### Interactive automatic sign-in
 

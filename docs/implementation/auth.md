@@ -28,7 +28,9 @@ endpoint restrictions.
 
 ## OAuth PKCE Flow
 
-The TypeScript and native `login` commands use the same OAuth flow. The native CLI owns browser launch and the temporary listener in `crates/githits/src/auth`, using the accounts service for sign-in and consent:
+The TypeScript and native `login` commands use the same OAuth flow. The accounts
+service manages sign-in and consent. The native CLI launches the browser and
+serves the local callback in `crates/githits/src/auth`.
 
 1. **Discover endpoints** — Fetch `.well-known/oauth-authorization-server` from the MCP URL. Production OAuth endpoints are served by the GitHits Supabase account host at `https://accounts.githits.com`.
 2. **Load or register client via DCR** — Reuse the registration for an existing session, or register a new client. A changed `--port` that changes the redirect URI requires a new registration. Requests include both the base callback URI and its stable CLI-attributed variant.
@@ -47,8 +49,9 @@ OAuth discovery, registration, exchange, and refresh validate endpoint schemes i
 `loginFlow()` converts discovery, registration, and credential-persistence failures into its existing failed-result shape. Network, timeout, protocol, and local storage failures have distinct user-facing messages, so standalone login, init login, and interactive auto-login share the same recovery behavior.
 
 The local callback pages are authored in
-`crates/githits/src/auth/callback-pages/`. The TypeScript bundle and native binary embed these files at build time.
-Both hosts escape dynamic callback details when rendering the pages.
+`crates/githits/src/auth/callback-pages/`. The TypeScript bundle and native
+binary embed these files at build time. Both hosts escape dynamic callback
+details when rendering the pages.
 
 Before opening the browser, login checks the configured storage backend using
 synthetic records in a reserved namespace and removes the probe records. The
