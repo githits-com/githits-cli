@@ -65,11 +65,14 @@ are incompatible with `--cli-bin`.
 Run the same workload with and without `--cli-bin` into separate output
 directories. Use `agent:e2e:report --compare` to compare calls and final
 reports locally. The report shows the launcher, binary digest, backend preset,
-and active API override origins for each arm. Set `GITHITS_ENV=dev` on both
-arms to use each host's development presets. For custom backends, set
+and effective API origins for each arm. Set `GITHITS_ENV=dev` on both
+arms to use each host's development presets. TypeScript uses
+`api-dev.githits.com` and `oss-dev.githits.dev`. Rust uses the public API at
+`api-dev.githits.dev`. The comparison reports those differences even when
+both arms select the same environment. For custom backends, set
 `GITHITS_API_URL` and `GITHITS_CODE_NAV_URL` as needed for TypeScript, and
-`GITHITS_PUBLIC_API_URL` for Rust. These variables target different services.
-Check both arms' presets and overrides before interpreting differences.
+`GITHITS_PUBLIC_API_URL` for Rust. Check both arms' API origins before
+interpreting differences.
 
 The MCP child uses the caller's existing GitHits auth
 configuration. On the skills surface, use the existing `GITHITS_API_TOKEN`

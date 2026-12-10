@@ -60,6 +60,8 @@ import {
 import {
   assertUniqueWorkloadIds,
   buildRunReportFromMetadata,
+  describeEvalBackend,
+  evalServiceOrigin,
   formatRunReport,
   workloadIdFromPath,
   writeReportJson,
@@ -1363,9 +1365,14 @@ export function collectSecretValues(
 ): string[] {
   const values = new Set<string>();
   for (const [key, value] of Object.entries(env)) {
+    const url = key.endsWith("_URL") ? URL.parse(value) : null;
     if (
       (SECRET_PATTERN.test(key) && value.length >= 8) ||
-      (providerEnvKeys.includes(key) && value.length > 0)
+      (providerEnvKeys.includes(key) && value.length > 0) ||
+      (key.endsWith("_URL") &&
+        (url
+          ? url.username || url.password || url.search || url.hash
+          : /[@?#]/.test(value)))
     ) {
       values.add(value);
     }
@@ -1412,7 +1419,8 @@ export function sanitizedEnvSummary(
     if (value === undefined) {
       continue;
     }
-    summary[key] = SECRET_PATTERN.test(key) ? "<redacted>" : value;
+    if (key.endsWith("_URL")) summary[key] = evalServiceOrigin(value);
+    else summary[key] = SECRET_PATTERN.test(key) ? "<redacted>" : value;
   }
   if (env.HOME) summary.HOME = "<inherited>";
   if (env.USERPROFILE) summary.USERPROFILE = "<inherited>";
@@ -2985,6 +2993,12 @@ export async function runAgentEval(
     (execution) => execution.metadata,
   );
 
+  const envSummary = sanitizedEnvSummary(env);
+  const backend = describeEvalBackend({
+    server: options.server,
+    cliBin: options.cliBin,
+    env: envSummary,
+  });
   const runMetadata = {
     runId,
     startedAt,
@@ -3027,7 +3041,8 @@ export async function runAgentEval(
     claudeVersion: claude,
     codexVersion: codex,
     opencodeVersion: opencode,
-    env: sanitizedEnvSummary(env),
+    env: envSummary,
+    ...(backend ? { backend } : {}),
     workloads: workloadResults,
   };
 
