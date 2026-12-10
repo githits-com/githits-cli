@@ -214,6 +214,26 @@ describe("settings commands", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
+  it("keeps declined interactive acceptance local", async () => {
+    const confirm = mock(() => Promise.resolve(false));
+    const deps = createDeps({
+      promptService: createMockPromptService({ confirm }),
+    });
+    const load = mock(async () => deps);
+    const output = spyOn(console, "log").mockImplementation(() => {});
+
+    try {
+      await settingsTermsAcceptAction({ json: true }, load, deps);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(load).not.toHaveBeenCalled();
+      expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toEqual({
+        accepted: false,
+      });
+    } finally {
+      output.mockRestore();
+    }
+  });
+
   it("guards every settings operation before account API access", async () => {
     const getSettings = mock(() => Promise.resolve(SETTINGS));
     const updateSettings = mock(() => Promise.resolve(SETTINGS));
