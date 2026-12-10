@@ -162,16 +162,19 @@ fn expiry_date(expiry: OffsetDateTime) -> String {
 
 #[cfg(unix)]
 fn status_locale() -> Option<Locale> {
-    // Match the POSIX locale precedence used by the TypeScript CLI's Intl.
-    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+    // Node's ICU locale selection follows the POSIX message locale.
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
-        .find_map(|key| env::var(key).ok())?;
-    locale
-        .split(['.', '@'])
-        .next()?
-        .replace('_', "-")
-        .parse()
-        .ok()
+        .filter_map(|key| env::var(key).ok())
+        .find(|value| !value.is_empty())?;
+    let name = locale.split(['.', '@']).next()?;
+    Some(match name {
+        "C" | "POSIX" => icu_locale::locale!("en-US"),
+        _ => name
+            .replace('_', "-")
+            .parse()
+            .unwrap_or(icu_locale::locale!("und")),
+    })
 }
 
 #[cfg(windows)]

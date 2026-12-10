@@ -78,7 +78,13 @@ pub(super) async fn refresh(
         blocking(move || settle(transaction, before, response)).await
     })
     .await
-    .map_err(|_| oauth_failure("GitHits credential refresh did not complete."))?
+    .map_err(|_| {
+        Failure::new(
+            "UNKNOWN",
+            "GitHits credential refresh did not complete.",
+            false,
+        )
+    })?
 }
 
 fn settle(
@@ -98,14 +104,14 @@ fn settle(
                 return Ok(Some(current));
             }
             BearerToken::new(&response.access).map_err(|_| {
-                oauth_failure("The OAuth response contained an invalid credential.")
+                oauth::protocol_error("The OAuth response contained an invalid credential.")
             })?;
             let now = OffsetDateTime::now_utc();
             let expiry = now
                 .checked_add(response.lifetime)
                 .and_then(format_timestamp)
                 .ok_or_else(|| {
-                    oauth_failure("The OAuth response contained an invalid expiration.")
+                    oauth::protocol_error("The OAuth response contained an invalid expiration.")
                 })?;
             let tokens = StoredToken {
                 access_token: response.access,
@@ -117,13 +123,11 @@ fn settle(
             Ok(Some(tokens))
         }
         Err(_) if !unchanged => Ok(Some(current)),
-        Err(error) => {
-            if let Some(rejection) = error.rejection {
-                transaction.clear_terminal(rejection == Rejection::InvalidClient)?;
-                return Ok(None);
-            }
-            Err(oauth_failure(&error.message))
+        Err(oauth::RefreshError::Rejected(rejection)) => {
+            transaction.clear_terminal(rejection == Rejection::InvalidClient)?;
+            Ok(None)
         }
+        Err(oauth::RefreshError::Failed(error)) => Err(error),
     }
 }
 
@@ -137,7 +141,8 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<StoredToken, Failur
     }
     match refresh(store, RefreshWhen::Proactive).await {
         Ok(Some(tokens)) if !tokens.is_expired(OffsetDateTime::now_utc()) => Ok(tokens),
-        Ok(_) => Err(expired_credential()),
+        Ok(Some(_)) => Err(expired_credential()),
+        Ok(None) => Err(super::missing_credential()),
         Err(_) if !loaded.is_expired(OffsetDateTime::now_utc()) => Ok(loaded),
         Err(error) => Err(error),
     }

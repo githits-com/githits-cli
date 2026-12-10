@@ -146,6 +146,23 @@ export async function runAuthLifecycleSmoke(
         await status(typescript, local),
       );
     }
+    if (process.platform !== "win32") {
+      for (const LC_ALL of ["", "C.UTF-8", "invalid locale"]) {
+        await seed(true);
+        const local = {
+          ...env,
+          LC_ALL,
+          LC_MESSAGES: "fi_FI.UTF-8",
+          LC_CTYPE: "en_GB.UTF-8",
+          LANG: "en_US.UTF-8",
+          TZ: "UTC",
+        };
+        deepStrictEqual(
+          await status(native, local),
+          await status(typescript, local),
+        );
+      }
+    }
     unavailable = false;
 
     // Keep Rust's normal refresh transaction open while TypeScript attempts

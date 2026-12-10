@@ -1,4 +1,5 @@
 use super::ClientRegistration;
+use crate::{Failure, configuration};
 use githits_tools::Url;
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
@@ -10,17 +11,14 @@ pub(super) enum Rejection {
     InvalidRefreshToken,
 }
 
-pub(super) struct RefreshError {
-    pub(super) message: String,
-    pub(super) rejection: Option<Rejection>,
+pub(super) enum RefreshError {
+    Rejected(Rejection),
+    Failed(Failure),
 }
 
-impl RefreshError {
-    fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            rejection: None,
-        }
+impl From<Failure> for RefreshError {
+    fn from(error: Failure) -> Self {
+        Self::Failed(error)
     }
 }
 
@@ -85,24 +83,22 @@ pub(super) async fn refresh(
             mcp_url.trim_end_matches('/')
         ),
         "Invalid GITHITS_MCP_URL",
-    )?;
+    )
+    .map_err(|error| configuration(&error.message))?;
     let http = Client::builder()
         .timeout(Duration::from_secs(120))
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .build()
-        .map_err(|_| RefreshError::new("Could not configure OAuth transport."))?;
+        .map_err(|_| configuration("Could not configure OAuth transport."))?;
     let response = http.get(discovery).send().await.map_err(network_error)?;
-    if !response.status().is_success() {
-        return Err(RefreshError::new(format!(
-            "Failed to discover OAuth endpoints: HTTP {}.",
-            response.status().as_u16()
-        )));
+    let status = response.status();
+    if !status.is_success() {
+        return Err(http_error("Failed to discover OAuth endpoints", status).into());
     }
-    let metadata: Metadata = response
-        .json()
-        .await
-        .map_err(|_| RefreshError::new("OAuth metadata missing required endpoints."))?;
+    let bytes = response.bytes().await.map_err(network_error)?;
+    let metadata: Metadata = serde_json::from_slice(&bytes)
+        .map_err(|_| protocol_error("OAuth metadata missing required endpoints."))?;
     oauth_url(
         &metadata.authorization_endpoint,
         "Invalid OAuth authorization endpoint",
@@ -126,15 +122,15 @@ pub(super) async fn refresh(
     let status = response.status();
     let bytes = response.bytes().await.map_err(network_error)?;
     if !status.is_success() {
-        return Err(RefreshError {
-            message: format!("Token refresh failed with HTTP {}.", status.as_u16()),
-            rejection: classify_rejection(status, &bytes),
+        return Err(match classify_rejection(status, &bytes) {
+            Some(rejection) => RefreshError::Rejected(rejection),
+            None => http_error("Token refresh failed", status).into(),
         });
     }
-    let invalid = || RefreshError::new("Token response missing required fields.");
+    let invalid = || protocol_error("Token response missing required fields.");
     let token: TokenResponse = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     if token.access_token.is_empty() || token.refresh_token.as_deref() == Some("") {
-        return Err(invalid());
+        return Err(invalid().into());
     }
     let lifetime = match token.expires_in {
         Some(expires_in) => expires_in.duration().ok_or_else(invalid)?,
@@ -147,27 +143,42 @@ pub(super) async fn refresh(
     })
 }
 
-fn oauth_url(value: &str, message: &str) -> Result<Url, RefreshError> {
+fn oauth_url(value: &str, message: &str) -> Result<Url, Failure> {
     let url = Url::parse(value)
-        .map_err(|_| RefreshError::new(format!("{message}: expected a valid URL.")))?;
+        .map_err(|_| protocol_error(format!("{message}: expected a valid URL.")))?;
     let https = url.scheme() == "https";
     let loopback = url.scheme() == "http"
         && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if !(https || loopback) || !url.username().is_empty() || url.password().is_some() {
-        return Err(RefreshError::new(format!(
+        return Err(protocol_error(format!(
             "{message}: use HTTPS or a loopback HTTP URL."
         )));
     }
     Ok(url)
 }
 
-fn network_error(error: reqwest::Error) -> RefreshError {
-    let message = if error.is_timeout() {
-        "GitHits OAuth request timed out."
+pub(super) fn protocol_error(message: impl Into<String>) -> Failure {
+    Failure::new("PROTOCOL_ERROR", message, false)
+}
+
+fn http_error(message: &str, status: StatusCode) -> Failure {
+    Failure::new(
+        "BACKEND_ERROR",
+        format!("{message} with HTTP {}.", status.as_u16()),
+        status.is_server_error(),
+    )
+}
+
+fn network_error(error: reqwest::Error) -> Failure {
+    if error.is_timeout() {
+        Failure::new("TIMEOUT", "GitHits OAuth request timed out.", true)
     } else {
-        "Could not reach the GitHits OAuth endpoint."
-    };
-    RefreshError::new(message)
+        Failure::new(
+            "NETWORK",
+            "Could not reach the GitHits OAuth endpoint.",
+            true,
+        )
+    }
 }
 
 fn classify_rejection(status: StatusCode, bytes: &[u8]) -> Option<Rejection> {

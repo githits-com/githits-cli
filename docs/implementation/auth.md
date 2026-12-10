@@ -248,7 +248,11 @@ revocation.
 
 Authenticated native tool calls also refresh at 90 percent of the stored
 token lifetime. The host reloads and updates credentials under the shared
-auth lock during an exchange. After the public API explicitly rejects the
+auth lock during an exchange. If an expired session cannot refresh because
+OAuth transport is unavailable, the call reports a retryable network, timeout,
+or backend error without clearing the stored credentials. A terminal OAuth
+rejection clears the rejected session and asks the user to sign in again.
+After the public API explicitly rejects the
 GitHits credential, a host-supplied callback can refresh and retry the
 request once. The request keeps its client and session attribution.
 Provider reconnect, terms and transport failures follow their own paths.

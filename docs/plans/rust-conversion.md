@@ -443,6 +443,8 @@ with an authorized public API probe before cutover. Whether to reject a
 non-table `auth` value such as a TOML date consistently in both hosts remains
 a config-validation decision. Preserve the existing Rust config policy until
 that decision and use malformed config fixtures for the recovery paths.
+Decide before cutover whether to carry over `githits auth token` for command
+substitution. Use synthetic credentials in its verification.
 
 ### Browser login
 
