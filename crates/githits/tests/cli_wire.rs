@@ -542,25 +542,29 @@ fn api_fixture_server(
     let url = format!("http://{}", listener.local_addr().unwrap());
     let body = body.into();
     let server = std::thread::spawn(move || {
-        listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let mut client = loop {
-            match listener.accept() {
-                Ok((client, _)) => break client,
-                Err(error)
-                    if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => panic!("the API fixture did not receive a request: {error}"),
-            }
-        };
-        client.set_nonblocking(false).unwrap();
+        let mut client = accept_fixture_client(&listener);
         let request = read_request(&mut client);
         respond(&mut client, status, &body);
         request
     });
     (url, server)
+}
+
+fn accept_fixture_client(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match listener.accept() {
+            Ok((client, _)) => {
+                client.set_nonblocking(false).unwrap();
+                return client;
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("the API fixture did not receive a request: {error}"),
+        }
+    }
 }
 
 #[test]
@@ -865,14 +869,14 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 let combined = combined.to_string();
                 let request_prefix = format!("GET /v1/packages/pypi/{name}/vulnerabilities?");
                 let server = std::thread::spawn(move || {
-                    let (mut client, _) = listener.accept().unwrap();
+                    let mut client = accept_fixture_client(&listener);
                     let request = read_request(&mut client);
                     assert!(request.starts_with(&request_prefix));
                     assert!(request.contains("vulnerabilities.bundled"));
                     assert!(request.contains("include_bundled_only_findings=false"));
                     respond(&mut client, "200 OK", &first);
                     if as_json {
-                        let (mut client, _) = listener.accept().unwrap();
+                        let mut client = accept_fixture_client(&listener);
                         let request = read_request(&mut client);
                         assert!(request.starts_with(&request_prefix));
                         assert!(request.contains("include_bundled_only_findings=true"));
