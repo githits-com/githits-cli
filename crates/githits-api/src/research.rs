@@ -294,13 +294,15 @@ async fn read_stream(
 ) -> Result<ResearchDisplay, ResearchError> {
     let mut parser = Sse::default();
     let mut line = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| {
-        if error.is_timeout() {
-            ResearchError::Api(ApiError::Timeout)
-        } else {
-            ResearchError::Interrupted
-        }
-    })? {
+    loop {
+        let chunk = match response.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            // A fully framed terminal can survive a transport failure during close.
+            Err(_) if parser.terminal.is_some() => break,
+            Err(error) if error.is_timeout() => return Err(ApiError::Timeout.into()),
+            Err(_) => return Err(ResearchError::Interrupted),
+        };
         *seen = seen.saturating_add(chunk.len());
         for part in chunk.split_inclusive(|byte| *byte == b'\n') {
             if parser.data.len() + line.len() + part.len() > MAX_FRAME {

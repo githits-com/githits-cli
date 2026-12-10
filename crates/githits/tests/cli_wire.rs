@@ -2107,6 +2107,53 @@ mod research {
     }
 
     #[test]
+    fn cli_research_keeps_a_complete_terminal_when_the_connection_closes_early() {
+        for terminal in ["result", "error"] {
+            let (url, listener) = listen();
+            let server = std::thread::spawn(move || {
+                let (mut client, _) = listener.accept().unwrap();
+                check(
+                    &read_request(&mut client),
+                    true,
+                    json!({
+                        "question":"Where is routing defined?","source_format":"cli"
+                    }),
+                );
+                let data = if terminal == "result" {
+                    json!({"display_markdown":"Inspect the router entry point.","tool_call_id":RUN})
+                } else {
+                    json!({"status":504,"code":"TIMEOUT","detail":"Research timed out.","tool_call_id":RUN})
+                };
+                let wire = event(terminal, data);
+                // The event arrives in full, but the response ends before its announced length.
+                write!(client, "HTTP/1.1 200 OK\r\nContent-Type: {STREAM}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{wire}", wire.len() + 1).unwrap();
+            });
+            let output = command(&url)
+                .args(["research", "Where is routing defined?", "--json"])
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            if terminal == "result" {
+                assert!(output.status.success());
+                assert!(output.stderr.is_empty());
+                let result = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+                assert_eq!(
+                    result["display_markdown"],
+                    "Inspect the router entry point."
+                );
+                assert_eq!(result["tool_call_id"], RUN);
+            } else {
+                assert_eq!(output.status.code(), Some(1));
+                assert!(output.stdout.is_empty());
+                let error = serde_json::from_slice::<Value>(&output.stderr).unwrap();
+                assert_eq!(error["code"], "TIMEOUT");
+                assert_eq!(error["details"]["status"], 504);
+                assert_eq!(error["tool_call_id"], RUN);
+            }
+        }
+    }
+
+    #[test]
     fn cli_research_keeps_daily_limit_recovery_and_locators() {
         let (url, listener) = listen();
         let server = std::thread::spawn(move || {
