@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  AuthenticationError,
   FetchTimeoutError,
+  SERVER_AUTHENTICATION_REJECTED_MESSAGE,
   SessionIdConfigError,
   TokenRefreshError,
 } from "@githits/core-internal";
@@ -69,6 +71,27 @@ describe("handleCliError", () => {
     expect(output).toContain("githits login");
     expect(output).not.toContain("AuthRequiredError");
     expect(output).not.toContain("at ");
+  });
+
+  it("reports a rejected Settings credential with server sign-in guidance", () => {
+    const error = new AuthenticationError(
+      SERVER_AUTHENTICATION_REJECTED_MESSAGE,
+      "server",
+    );
+    const json = captureCliError(error, true);
+    expect(json.exitCodes).toEqual([1]);
+    expect(JSON.parse(json.output)).toEqual({
+      error: "GitHits could not accept the authentication token.",
+      code: "AUTH_REQUIRED",
+      retryable: false,
+      details: { authSource: "server" },
+    });
+
+    const text = captureCliError(error);
+    expect(text.exitCodes).toEqual([1]);
+    expect(text.output).toBe(
+      "GitHits could not accept the authentication token. Re-authenticate with `githits login` or update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.\n",
+    );
   });
 
   it("prints lock timeout errors without an uncaught stack trace", () => {

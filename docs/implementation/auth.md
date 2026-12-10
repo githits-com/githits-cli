@@ -28,23 +28,37 @@ endpoint restrictions.
 
 ## OAuth PKCE Flow
 
-The login command (`src/commands/login.ts`) orchestrates a 9-step OAuth flow (matching the `// Step N:` comments in the code):
+The TypeScript and native `login` commands use the same OAuth flow. The accounts
+service manages sign-in and consent. The native CLI launches the browser and
+serves the local callback in `crates/githits/src/auth`.
 
 1. **Discover endpoints** — Fetch `.well-known/oauth-authorization-server` from the MCP URL. Production OAuth endpoints are served by the GitHits Supabase account host at `https://accounts.githits.com`.
-2. **Load or register client via DCR** — Reuse stored client from `client.json`, or register a new one. Re-registers if `--port` changes the redirect URI. New registrations include both the base callback URI and its stable CLI-attributed variant.
+2. **Load or register client via DCR** — Reuse the registration for an existing session, or register a new client. A changed `--port` that changes the redirect URI requires a new registration. Requests include both the base callback URI and its stable CLI-attributed variant.
 3. **Generate PKCE params** — Create `code_verifier`, `code_challenge` (S256), and `state`
 4. **Build auth URL** — Construct the authorization URL with PKCE challenge. The exact callback URI carries stable CLI attribution parameters; the same URI is used for the later token exchange.
 5. **Start callback server** — Bind local HTTP server to `127.0.0.1:{port}/callback` before opening the browser
 6. **Open browser or print URL** — Navigate user to auth URL, or print it if `--no-browser` is set
 7. **Verify state** — CSRF protection check on the callback
 8. **Exchange code for tokens** — POST to token endpoint with PKCE verifier
-9. **Save tokens** — Store to the configured auth store
+9. **Save the session** — Store the client and tokens in the configured auth store under the shared lock. A new registration is kept in memory until exchange succeeds.
 
 The flow has a 5-minute timeout. The callback server must start before the browser opens so it's ready to receive the redirect. After the callback response finishes or its connection closes, the CLI immediately stops the temporary listener and destroys its remaining connections. Token exchange, credential persistence, and callback error reporting continue without awaiting listener shutdown, so a proxy-held callback connection cannot block authentication completion.
 
 OAuth discovery, registration, exchange, and refresh validate endpoint schemes immediately before network use. Remote endpoints must use HTTPS; exact loopback HTTP endpoints remain available for local development. Registration and token responses are runtime-validated, positive numeric-string `expires_in` values are normalized to numbers for OAuth-provider compatibility, and HTTP failures surface only bounded JSON error details rather than raw HTML/plain-text response bodies.
 
 `loginFlow()` converts discovery, registration, and credential-persistence failures into its existing failed-result shape. Network, timeout, protocol, and local storage failures have distinct user-facing messages, so standalone login, init login, and interactive auto-login share the same recovery behavior.
+
+The local callback pages are authored in
+`crates/githits/src/auth/callback-pages/`. The TypeScript bundle and native
+binary embed these files at build time. Both hosts escape dynamic callback
+details when rendering the pages.
+
+Before opening the browser, login checks the configured storage backend using
+synthetic records in a reserved namespace and removes the probe records. The
+storage lock covers each local operation and is released during browser sign-in.
+A transient exchange failure preserves the previous session. If the endpoint
+rejects a reused client, login clears that client only when the saved token and
+client records still match the attempted session.
 
 ## Token Lifecycle
 
@@ -61,8 +75,8 @@ Tokens are JWTs with a configurable expiration (typically 1 hour). The CLI handl
 - **Transient refresh failures** — Transport, timeout, and 5xx failures never clear refresh credentials. If the access token is expired, the current authenticated call surfaces the underlying refresh failure instead of misreporting that no local token exists, while leaving the expired candidate cached and persisted so the next `getToken()` call attempts refresh again. Status/token probes retain their non-throwing expired-auth behavior. Interactive init deliberately uses that non-throwing mode for its initial stored-token probe so an expired refresh failure can proceed to normal browser login instead of looping before OAuth. A later successful refresh persists token rotation normally; the expired access token is never served.
 - **Missing client registration** — Refresh requires the stored dynamic OAuth client registration as well as the refresh token. If tokens exist but that companion keychain entry is missing or unreadable, authenticated calls return an explicit re-login error instead of the generic missing-token message. Interactive init treats this result as no usable token and proceeds to normal browser login, which can register a fresh client.
 - **Active-backend-scoped automatic clears** — Automatic refresh-failure cleanup (`TokenManager`) and login's client re-registration cleanup clear only the **active storage backend class**, never the inactive one. The active class is everything the active-mode load reads: keychain in keychain mode; the file store plus all legacy plaintext stores in file mode (a leftover legacy copy would otherwise be re-migrated on the next load and resurrect the just-cleared credential). This prevents a stale credential in an inactive backend — e.g. a keychain token left over from a launch without `GITHITS_AUTH_STORAGE=file` — from wiping the good credential in the mode the user actually runs. Only explicit `logout` (`clearAuthSession`) clears every backend. The composite methods are `clearActiveTokensIfUnchanged` / `clearActiveClient` on `AuthStorage`; single-backend stores delegate them to the unscoped clear.
-- **At login** (`src/commands/login.ts`) — Checks if existing token is still valid before starting the OAuth flow. Respects `--force` flag to re-authenticate regardless.
-- **At init** (`src/commands/init/init.ts`) — Resolves auth through `createContainer()` at the login step so successful stored-token refresh still avoids browser login. Only interactive init requests the container's non-throwing refresh mode: an expired unclassified/transient refresh failure or missing/unreadable companion client registration yields `hasValidToken=false`, then the ordinary race-safe `loginFlow()` opens OAuth. Staged `--install-agents` and every default container caller retain throwing refresh semantics. When the init probe yields no token, the container clears only the expired session's non-secret auto-login metadata; retained OAuth credentials remain stored until successful login atomically replaces the session.
+- **At login** (`src/commands/login.ts`) — Checks whether the existing token is still valid before starting OAuth. `--force` starts sign-in regardless. A fresh registration stays in memory until exchange succeeds. Callback and token exchange failures preserve stored credentials unless the exchange explicitly rejects the reused client. In that case the CLI clears the active client only if both stored records still match the attempted session while it holds the auth lock. After a successful exchange, the CLI saves the client and tokens in separate writes under the same lock. If the second write fails after replacing the client, the old tokens remain paired with the new client and the next refresh requires signing in again.
+- **At init** (`src/commands/init/init.ts`) — Resolves auth through `createContainer()` at the login step so successful stored-token refresh still avoids browser login. Only interactive init requests the container's non-throwing refresh mode: an expired unclassified/transient refresh failure or missing/unreadable companion client registration yields `hasValidToken=false`, then `loginFlow()` opens OAuth. Staged `--install-agents` and every default container caller retain throwing refresh semantics. When the init probe yields no token, the container clears only the expired session's non-secret auto-login metadata.
 - **At auth status** (`src/commands/auth-status.ts`) — Attempts refresh before reporting "Token expired".
 
 For short-lived CLI commands, each invocation gets a fresh `TokenManager`. For the long-running MCP server, the same `TokenManager` + `RefreshingGitHitsService` instance is reused across all tool calls, ensuring tokens stay fresh throughout the session.
@@ -224,8 +238,8 @@ based on known API-key prefixes.
 
 ## Rust host compatibility
 
-The Rust binary reads the same MCP URL namespace, keychain service and token
-account as the TypeScript CLI. It reads TypeScript's Windows chunked entries
+The Rust binary uses the same MCP URL namespace, keychain service, and credential
+accounts as the TypeScript CLI. It reads and writes Windows chunked entries
 and uses the Secret Service entry attributes on Linux. On Linux, credential
 lookup uses the kernel keyring when Secret Service initialization fails, as
 the TypeScript keyring binding does. A failed keychain read does not switch
@@ -263,7 +277,7 @@ rotated credential under the lock, so another request can use it.
 
 | File | What it demonstrates |
 |---|---|
-| `src/commands/login.ts` | Full OAuth PKCE flow orchestration |
+| `src/commands/login.ts`, `crates/githits/src/auth/login.rs` | Browser OAuth sign-in in each CLI host |
 | `src/commands/logout.ts` | Token and client removal and storage cleanup |
 | `src/container.ts` | Dependency wiring and auth-command container without eager token refresh |
 | `src/services/token-manager.ts` | `TokenProvider` interface, `TokenManager` (proactive refresh, coalescing) |

@@ -338,54 +338,11 @@ fn unambiguous_start_time(
 
 #[cfg(windows)]
 fn inspect_process(pid: i32) -> (bool, Option<String>) {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::Foundation::{
-        ERROR_INVALID_PARAMETER, FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT,
-    };
-    use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-        WaitForSingleObject,
-    };
-
-    // Both callers supply a positive process ID. Permission failures leave the
-    // owner in place. A process handle avoids launching PowerShell on each lock.
-    let handle = unsafe {
-        OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-            0,
-            pid as u32,
-        )
-    };
-    if handle.is_null() {
-        return (
-            io::Error::last_os_error().raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32),
-            None,
-        );
+    match processkit::process_info(pid as u32) {
+        Ok(Some(process)) => (false, process.start_time().and_then(windows_process_start)),
+        Ok(None) => (true, None),
+        Err(_) => (false, None),
     }
-    // SAFETY: OpenProcess returned an owned, non-null handle.
-    let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-    // SAFETY: The handle remains open throughout the zero-time process wait.
-    match unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } {
-        WAIT_OBJECT_0 => return (true, None),
-        WAIT_TIMEOUT => {}
-        _ => return (false, None),
-    }
-    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
-    // SAFETY: The handle is live and each output points to a distinct FILETIME.
-    let result = unsafe {
-        GetProcessTimes(
-            handle.as_raw_handle(),
-            &mut created,
-            &mut exited,
-            &mut kernel,
-            &mut user,
-        )
-    };
-    if result == 0 {
-        return (false, None);
-    }
-    let ticks = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
-    (false, windows_process_start(ticks))
 }
 
 #[cfg(any(windows, test))]

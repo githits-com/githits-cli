@@ -361,7 +361,9 @@ loopback URLs. `GITHITS_MCP_URL` changes the credential namespace.
 ### Native auth storage
 
 The binary first uses `GITHITS_API_TOKEN` when set. Otherwise it reads the
-existing TypeScript CLI credential in that MCP URL's namespace. The native
+existing TypeScript CLI credential in that MCP URL's namespace. Use
+`target/release/githits login` to sign in through the browser and save a session,
+or set `GITHITS_ENV=dev` with that command to sign in to development. The native
 host owns the storage adapter and refresh lifecycle. `GITHITS_AUTH_STORAGE`
 takes precedence over `[auth].storage` in `config.toml`. Keychain mode uses
 macOS Keychain, Windows Credential Manager, or Linux Secret Service by
@@ -384,8 +386,9 @@ File mode uses the canonical `auth/auth.json` under the platform configuration
 directory in [Configuration](config.md). It checks legacy TypeScript
 locations and prefers the newest creation time or the canonical entry when
 timestamps are ambiguous. Native auth refreshes an expired session when its
-client registration and refresh token are usable. Use `npx githits@latest login`
-in the corresponding environment when you need to sign in again.
+client registration and refresh token are usable. See [Storage](auth.md#storage)
+for file locations and [Rust host compatibility](auth.md#rust-host-compatibility)
+for interoperability.
 
 The Linux Rust CI job runs `scripts/linux-keychain-smoke.sh` with the release
 CLI and its release-mode test binary. The wrapper starts an unlocked disposable

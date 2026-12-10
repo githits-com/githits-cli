@@ -172,6 +172,10 @@ noninteractive sessions requires `--yes`. Both commands validate setting values
 and obtain any required confirmation before loading account credentials. Their
 Accounts clients treat redirects as failed requests.
 
+If the Accounts API rejects the bearer, Settings exits with `AUTH_REQUIRED`
+and `details.authSource` set to `server` in JSON. Terminal output gives sign-in
+guidance. The rejected account request ends after the first response.
+
 Downstream REST and GraphQL clients recognize the structured
 `TERMS_ACCEPTANCE_REQUIRED` response, refresh OAuth at most once, and retry at
 most once. A still-gated request returns the stable

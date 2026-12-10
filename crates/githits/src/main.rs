@@ -47,6 +47,7 @@ enum Command {
         #[command(subcommand)]
         command: auth::AuthCommand,
     },
+    Login(auth::LoginArgs),
     /// Remove stored credentials.
     #[command(long_about = "Remove stored credentials.
 
@@ -136,6 +137,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
     };
     match cli.command {
         Command::Auth { command } => command.run().await,
+        Command::Login(args) => args.run().await,
         Command::Logout => auth::logout().await,
         Command::Code {
             command: CodeCommand::Diff(args),
@@ -240,6 +242,27 @@ fn parse_cli(argv: &[OsString]) -> Result<Cli, ExitCode> {
         } else {
             ExitCode::FAILURE
         });
+    }
+    if argv.get(1).is_some_and(|arg| arg == "login")
+        && error
+            .get(ContextKind::InvalidArg)
+            .is_some_and(|arg| arg.to_string() == "--port <port>")
+    {
+        if error.kind() == ErrorKind::ValueValidation {
+            let value = error
+                .get(ContextKind::InvalidValue)
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            eprintln!(
+                "error: option '--port <port>' argument '{value}' is invalid. {}",
+                auth::PORT_REQUIREMENT
+            );
+            return Err(ExitCode::FAILURE);
+        }
+        if error.kind() == ErrorKind::InvalidValue {
+            eprintln!("error: option '--port <port>' argument missing");
+            return Err(ExitCode::FAILURE);
+        }
     }
     let example = argv.get(1).is_some_and(|arg| arg == "example");
     let grep = argv.get(1).is_some_and(|arg| arg == "grep");

@@ -156,18 +156,116 @@ impl LockedAuth {
         }
     }
 
-    pub(super) fn save_tokens(&self, tokens: &StoredToken) -> Result<(), Failure> {
+    pub(super) fn save_session(
+        &self,
+        client: &ClientRegistration,
+        tokens: &StoredToken,
+    ) -> Result<(), Failure> {
+        self.write_session(&self.store.namespace, client, tokens)
+    }
+
+    fn write_session(
+        &self,
+        namespace: &str,
+        client: &ClientRegistration,
+        tokens: &StoredToken,
+    ) -> Result<(), Failure> {
         let store = &self.store;
         match store.mode {
             StorageMode::Keychain => {
-                keychain::save_tokens(store.keyring.as_ref(), &store.namespace, tokens)
+                keychain::save_client(store.keyring.as_ref(), namespace, client)
+                    .map_err(|_| store.keychain_error())?
+            }
+            StorageMode::File => CLIENTS
+                .update(&store.canonical, namespace, Some(json!(client)))
+                .map_err(file_error)?,
+        }
+        self.write_tokens(namespace, tokens)
+    }
+
+    pub(super) fn probe_persistence(&self) -> Result<(), Failure> {
+        const PROBE: &str = "__githits_storage_probe__";
+        const EPOCH: &str = "1970-01-01T00:00:00.000Z";
+        let store = &self.store;
+        let namespace = format!("{}/{PROBE}", store.namespace);
+        let written = self.write_session(
+            &namespace,
+            &ClientRegistration {
+                client_id: PROBE.into(),
+                client_secret: PROBE.into(),
+                redirect_uri: "http://127.0.0.1:1/callback".into(),
+                registered_at: EPOCH.into(),
+            },
+            &StoredToken {
+                access_token: PROBE.into(),
+                refresh_token: Some(PROBE.into()),
+                expires_at: Some(EPOCH.into()),
+                created_at: Some(EPOCH.into()),
+            },
+        );
+        let clear_tokens = match store.mode {
+            StorageMode::Keychain => {
+                keychain::clear(store.keyring.as_ref(), &namespace, Account::Tokens)
+                    .map_err(|_| store.keychain_error())
+            }
+            StorageMode::File => TOKENS
+                .update(&store.canonical, &namespace, None)
+                .map_err(file_error),
+        };
+        let clear_client = self.clear_active_client(&namespace);
+        let clear_metadata = SESSIONS
+            .update(&store.canonical, &namespace, None)
+            .map_err(file_error);
+        written
+            .and(clear_tokens)
+            .and(clear_client)
+            .and(clear_metadata)
+    }
+
+    pub(super) fn clear_rejected_client(
+        &self,
+        tokens: &StoredToken,
+        client: &ClientRegistration,
+    ) -> Result<(), Failure> {
+        if self.tokens()?.as_ref() == Some(tokens) && self.client()?.as_ref() == Some(client) {
+            self.clear_active_client(&self.store.namespace)?;
+        }
+        Ok(())
+    }
+
+    fn clear_active_client(&self, namespace: &str) -> Result<(), Failure> {
+        let store = &self.store;
+        match store.mode {
+            StorageMode::Keychain => {
+                keychain::clear(store.keyring.as_ref(), namespace, Account::Client)
+                    .map_err(|_| store.keychain_error())
+            }
+            StorageMode::File => {
+                let mut result = Ok(());
+                for directory in store.file_dirs() {
+                    result = result.and(CLIENTS.update(directory, namespace, None));
+                }
+                result.map_err(file_error)
+            }
+        }
+    }
+
+    pub(super) fn save_tokens(&self, tokens: &StoredToken) -> Result<(), Failure> {
+        self.write_tokens(&self.store.namespace, tokens)
+    }
+
+    fn write_tokens(&self, namespace: &str, tokens: &StoredToken) -> Result<(), Failure> {
+        let store = &self.store;
+        match store.mode {
+            StorageMode::Keychain => {
+                keychain::save_tokens(store.keyring.as_ref(), namespace, tokens)
                     .map_err(|_| store.keychain_error())?;
             }
             StorageMode::File => TOKENS
-                .update(&store.canonical, &store.namespace, Some(json!(tokens)))
+                .update(&store.canonical, namespace, Some(json!(tokens)))
                 .map_err(file_error)?,
         }
-        files::save_metadata(&store.canonical, &store.namespace, tokens);
+        files::save_metadata(&store.canonical, namespace, tokens);
         Ok(())
     }
 
@@ -188,17 +286,7 @@ impl LockedAuth {
         let clear_metadata = SESSIONS.update(&store.canonical, &store.namespace, None);
         result.and(clear_metadata).map_err(file_error)?;
         if invalid_client {
-            match store.mode {
-                StorageMode::Keychain => {
-                    let _ =
-                        keychain::clear(store.keyring.as_ref(), &store.namespace, Account::Client);
-                }
-                StorageMode::File => {
-                    for directory in store.file_dirs() {
-                        let _ = CLIENTS.update(directory, &store.namespace, None);
-                    }
-                }
-            }
+            let _ = self.clear_active_client(&store.namespace);
         }
         store.record_clear(if invalid_client {
             ClearReason::TerminalInvalidClient
@@ -326,6 +414,55 @@ pub(super) mod tests {
             keyring: Box::new(keyring.clone()),
         };
         (home, store, keyring)
+    }
+
+    #[test]
+    fn browser_login_preflight_and_session_use_the_existing_keychain_records() {
+        let (_home, mut store, keyring) = set_up();
+        store.mode = StorageMode::Keychain;
+        let store = Arc::new(store);
+        let transaction = store.clone().acquire().unwrap();
+        transaction.probe_persistence().unwrap();
+        assert!(
+            keyring
+                .0
+                .lock()
+                .unwrap()
+                .keys()
+                .all(|key| !key.contains("__githits_storage_probe__"))
+        );
+        let client = ClientRegistration {
+            client_id: "fake-client".into(),
+            client_secret: "fake-replacement".repeat(200),
+            redirect_uri: "http://127.0.0.1:9000/callback".into(),
+            registered_at: "2025-01-01T00:00:00.000Z".into(),
+        };
+        let tokens = StoredToken {
+            access_token: "fake-login-access".into(),
+            refresh_token: Some("fake-login-refresh".into()),
+            created_at: Some("2025-01-01T00:00:00.000Z".into()),
+            expires_at: None,
+        };
+        transaction.save_session(&client, &tokens).unwrap();
+        assert!(transaction.tokens().unwrap().as_ref() == Some(&tokens));
+        assert!(transaction.client().unwrap().as_ref() == Some(&client));
+        #[cfg(windows)]
+        assert!(
+            keyring
+                .read(&format!("v1:client:{SCOPE}"))
+                .unwrap()
+                .unwrap()
+                .starts_with("CHUNKED:")
+        );
+        transaction.clear_rejected_client(&tokens, &client).unwrap();
+        assert!(transaction.client().unwrap().is_none());
+        assert!(transaction.tokens().unwrap().as_ref() == Some(&tokens));
+        assert!(
+            keyring
+                .read(&format!("v1:client:{OTHER}"))
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]
