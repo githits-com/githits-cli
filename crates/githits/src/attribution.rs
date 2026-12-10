@@ -124,40 +124,85 @@ fn resolve_session(
     Ok(format!("{prefix:016x}"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+struct ProcessTerminal {
+    parent: u32,
+    terminal: Option<String>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn terminal_session() -> Option<String> {
-    linux_terminal_session(&std::fs::read_to_string("/proc/self/stat").ok()?)
+    let current = process_terminal(std::process::id())?;
+    // Gemini gives shell commands a private PTY or detaches them from its terminal.
+    if env::var("GEMINI_CLI_IN_SHELL").as_deref() == Ok("1") {
+        return outer_terminal(current, process_terminal);
+    }
+    current.terminal
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn outer_terminal(
+    current: ProcessTerminal,
+    probe: impl Fn(u32) -> Option<ProcessTerminal>,
+) -> Option<String> {
+    let mut parent = current.parent;
+    while parent > 1 {
+        let ancestor = probe(parent)?;
+        if ancestor.terminal != current.terminal {
+            return ancestor.terminal;
+        }
+        parent = ancestor.parent;
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn process_terminal(pid: u32) -> Option<ProcessTerminal> {
+    linux_process_terminal(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn linux_terminal_session(stat: &str) -> Option<String> {
+fn linux_process_terminal(stat: &str) -> Option<ProcessTerminal> {
     // The executable name can itself contain a closing parenthesis.
     let (_, fields) = stat.rsplit_once(')')?;
-    let mut fields = fields.split_ascii_whitespace().skip(3);
+    let mut fields = fields.split_ascii_whitespace().skip(1);
+    let parent = fields.next()?.parse().ok()?;
+    fields.next()?;
     let session = fields.next()?.parse::<u32>().ok()?;
     let tty = fields.next()?.parse::<i32>().ok()?;
-    (session != 0 && tty != 0).then(|| format!("terminal:linux:{session}:{tty}"))
+    let terminal = (session != 0 && tty != 0).then(|| format!("terminal:linux:{session}:{tty}"));
+    Some(ProcessTerminal { parent, terminal })
 }
 
 #[cfg(target_os = "macos")]
-fn terminal_session() -> Option<String> {
+fn process_terminal(pid: u32) -> Option<ProcessTerminal> {
     use std::os::unix::fs::MetadataExt;
     use std::process::{Command, Stdio};
 
     let output = Command::new("/bin/ps")
-        .args(["-o", "tty=", "-p", &std::process::id().to_string()])
+        .args(["-o", "ppid=", "-o", "tty=", "-p", &pid.to_string()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    let tty = std::str::from_utf8(&output.stdout).ok()?.trim();
-    let number = tty.strip_prefix("ttys")?;
-    if !output.status.success() || number.is_empty() || !number.bytes().all(|c| c.is_ascii_digit())
-    {
+    if !output.status.success() {
         return None;
     }
-    let metadata = std::fs::metadata(format!("/dev/{tty}")).ok()?;
-    Some(format!("terminal:darwin:{tty}:{}", metadata.ino()))
+    let mut fields = std::str::from_utf8(&output.stdout)
+        .ok()?
+        .split_ascii_whitespace();
+    let parent = fields.next()?.parse().ok()?;
+    let tty = fields.next()?;
+    let terminal = if tty
+        .strip_prefix("ttys")
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit()))
+    {
+        let metadata = std::fs::metadata(format!("/dev/{tty}")).ok()?;
+        Some(format!("terminal:darwin:{tty}:{}", metadata.ino()))
+    } else {
+        None
+    };
+    Some(ProcessTerminal { parent, terminal })
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -307,16 +352,46 @@ mod tests {
 
     #[test]
     fn linux_terminal_session_requires_a_controlling_terminal() {
-        assert_eq!(
-            linux_terminal_session("52 (name ) with parens) S 51 9 42 34816 51").as_deref(),
-            Some("terminal:linux:42:34816")
-        );
+        let process = linux_process_terminal("52 (name ) with parens) S 51 9 42 34816 51").unwrap();
+        assert_eq!(process.parent, 51);
+        assert_eq!(process.terminal.as_deref(), Some("terminal:linux:42:34816"));
         for unusable in [
             "52 (node) S 51 9 42 0 51",
             "52 (partially read",
             "52 (node) S 51",
         ] {
-            assert_eq!(linux_terminal_session(unusable), None);
+            assert!(
+                linux_process_terminal(unusable)
+                    .and_then(|process| process.terminal)
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn gemini_shell_uses_the_hosts_terminal() {
+        for terminal in [Some("private-pty"), None] {
+            for outer in [Some("gemini-host-pty"), None] {
+                let current = ProcessTerminal {
+                    parent: 4,
+                    terminal: terminal.map(str::to_owned),
+                };
+                assert_eq!(
+                    outer_terminal(current, |pid| match pid {
+                        4 => Some(ProcessTerminal {
+                            parent: 3,
+                            terminal: terminal.map(str::to_owned),
+                        }),
+                        3 => Some(ProcessTerminal {
+                            parent: 2,
+                            terminal: outer.map(str::to_owned),
+                        }),
+                        _ => None,
+                    })
+                    .as_deref(),
+                    outer
+                );
+            }
         }
     }
 

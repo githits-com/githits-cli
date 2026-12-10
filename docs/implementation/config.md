@@ -121,6 +121,8 @@ With no override, the local CLI and stdio MCP use a Claude Code conversation
 or Codex thread marker when available. They then look up the controlling
 terminal on Linux and macOS. This groups shells and subprocesses in one
 terminal session and separates panes that inherit the same emulator marker.
+In Gemini CLI shell tool calls, GitHits looks for the outer terminal so a
+command-scoped PTY or detached shell can share the stdio MCP server's session.
 When no controlling terminal is available, terminal and pane markers take
 precedence over broader editor, shell and SSH markers. Windows Terminal provides
 `WT_SESSION`. With no recognized marker, the CLI groups requests by parent
@@ -132,7 +134,9 @@ A valid explicit identifier is sent unchanged as `x-githits-session-id`, without
 hashing, so factories can query analytics by their own session labels.
 GitHits hashes automatically detected identifiers with SHA-256 and sends the
 first 16 hex characters as `x-githits-session-id`. The local host caches its
-detected ID for the lifetime of the process. The public `@githits/mcp/client`
+detected ID for the lifetime of the process. The TypeScript core owns
+precedence, validation and hashing. The TypeScript and Rust CLI hosts own
+terminal discovery. The public `@githits/mcp/client`
 header builder continues to use its process environment and parent information.
 `getEnvSessionId()` owns validation and throws `SessionIdConfigError` with a
 fixed message. The validator and error type are exported through

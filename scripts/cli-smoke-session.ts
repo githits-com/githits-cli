@@ -1,3 +1,5 @@
+// Run on Windows or from a detached shell so the parent and marker cases do
+// not inherit a POSIX controlling terminal.
 import { deepStrictEqual, ok } from "node:assert";
 import { createHash } from "node:crypto";
 import { withMcpClient } from "./mcp-call.ts";
