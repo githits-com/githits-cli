@@ -100,6 +100,26 @@ fn doctor_reports_native_ca_overrides_without_exposing_paths() {
 }
 
 #[test]
+fn doctor_distinguishes_empty_ca_directory_lists_from_an_empty_ca_file() {
+    let home = tempfile::tempdir().unwrap();
+    let empty_list = std::env::join_paths(["", ""]).unwrap();
+    for directories in [std::ffi::OsStr::new(""), &empty_list] {
+        let mut cli = command(home.path());
+        cli.env("SSL_CERT_FILE", "")
+            .env("SSL_CERT_DIR", directories);
+        let text = output(&mut cli);
+        assert!(text.lines().any(|line| line == "  SSL_CERT_FILE: set"));
+        assert!(text.lines().any(|line| line == "  SSL_CERT_DIR: ignored"));
+        let report: Value = serde_json::from_str(&output(cli.arg("--json"))).unwrap();
+        assert_eq!(report["environment"]["sslCertFile"]["value"], "set");
+        assert_eq!(
+            report["environment"]["sslCertDir"],
+            json!({"status":"ignored","source":"env"})
+        );
+    }
+}
+
+#[test]
 fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
     let home = tempfile::tempdir().unwrap();
     let config_dir = home.path().join("githits");

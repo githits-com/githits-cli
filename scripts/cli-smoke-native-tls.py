@@ -84,8 +84,8 @@ def verify(binary, tls, root, roots):
                      for kind in ("authorization", "registration", "token")},
                 )
             elif path.startswith("/githits/"):
-                self.respond(200, {"name": "githits"})
                 update_finished.set()
+                self.respond(200, {"name": "githits"})
             else:
                 if self.server is action:
                     # Keep the plaintext action alive until the registry handshake completes.

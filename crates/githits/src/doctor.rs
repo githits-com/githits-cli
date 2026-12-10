@@ -499,6 +499,12 @@ impl Environment {
         } else {
             env_probe("GITHITS_AUTH_STORAGE")
         };
+        let ssl_cert_dir = match env::var_os("SSL_CERT_DIR") {
+            Some(paths) if env::split_paths(&paths).all(|path| path.as_os_str().is_empty()) => {
+                Probe::new("ignored", Some("env"))
+            }
+            value => Probe::presence(value.is_some()),
+        };
         Self {
             backend_environment,
             home: env_probe("HOME"),
@@ -512,7 +518,7 @@ impl Environment {
             no_proxy: presence_env("NO_PROXY", Some("no_proxy")),
             node_tls_reject_unauthorized: presence_env("NODE_TLS_REJECT_UNAUTHORIZED", None),
             ssl_cert_file: Probe::presence(env::var_os("SSL_CERT_FILE").is_some()),
-            ssl_cert_dir: Probe::presence(env::var_os("SSL_CERT_DIR").is_some()),
+            ssl_cert_dir,
         }
     }
 }
