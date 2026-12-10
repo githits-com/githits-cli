@@ -104,87 +104,251 @@ fn typescript_cache_fields_keep_independent_freshness_and_notice_formats() {
     assert!(partial.required_notice("0.2.0", update, false).is_some());
 }
 
-#[tokio::test]
-async fn registry_refresh_updates_the_shared_cache_and_keeps_stale_latest_on_failure() {
-    verify_registry_refresh(Some(("503 Unavailable", "{}")), "0.3.0").await;
+const NOW: OffsetDateTime = time::macros::datetime!(2026-04-28 12:00:00 UTC);
+const INSTALLED: &str = "/githits/0.2.0";
+const DIST_TAGS: &str = "/-/package/githits/dist-tags";
+type Response = Option<(&'static str, &'static str)>;
+const SUPPORTED: Response = Some(("200 OK", "{}"));
+const NEW_LATEST: Response = Some(("200 OK", r#"{"latest":"0.4.0"}"#));
+
+fn cache_at(checked_at: OffsetDateTime, latest: &str) -> Cache {
+    let checked_at = timestamp(checked_at);
+    Cache {
+        checked_at: Some(checked_at.clone()),
+        latest_version: Some(latest.into()),
+        current_version_status: Some(InstalledRelease {
+            version: "0.2.0".into(),
+            checked_at,
+            deprecated_reason: None,
+        }),
+    }
+}
+
+fn notice(latest: &str) -> String {
+    format!("Update available: githits 0.2.0 -> {latest}\nRun: {NPM_UPDATE}")
 }
 
 #[tokio::test]
-async fn advisory_refresh_keeps_both_records_with_one_installed_version_lookup() {
-    verify_registry_refresh(Some(("200 OK", r#"{"latest":"0.4.0"}"#)), "0.4.0").await;
+async fn fresh_install_records_both_registry_responses_and_prints_a_notice() {
+    let (written, advisory) = verify_registry_refresh(
+        Cache::default(),
+        true,
+        vec![(INSTALLED, SUPPORTED), (DIST_TAGS, NEW_LATEST)],
+    )
+    .await;
+    assert_eq!(written, cache_at(NOW, "0.4.0"));
+    assert_eq!(advisory, Some(notice("0.4.0")));
 }
 
 #[tokio::test]
-async fn required_only_refresh_skips_latest_lookup_and_advisory_output() {
-    verify_registry_refresh(None, "0.3.0").await;
+async fn fresh_cache_is_reused_and_either_record_can_expire_independently() {
+    let cached = cache_at(NOW - time::Duration::minutes(30), "0.3.0");
+    let (written, advisory) = verify_registry_refresh(cached.clone(), true, vec![]).await;
+    assert_eq!(written, cached);
+    assert_eq!(advisory, Some(notice("0.3.0")));
+
+    let mut stale_latest = cached.clone();
+    stale_latest.checked_at = Some(timestamp(NOW - CHECK_INTERVAL));
+    let (written, advisory) =
+        verify_registry_refresh(stale_latest, true, vec![(DIST_TAGS, NEW_LATEST)]).await;
+    assert_eq!(written.checked_at, Some(timestamp(NOW)));
+    assert_eq!(
+        written.current_version_status,
+        cached.current_version_status
+    );
+    assert_eq!(advisory, Some(notice("0.4.0")));
+
+    let mut stale_installed = cached.clone();
+    stale_installed
+        .current_version_status
+        .as_mut()
+        .unwrap()
+        .checked_at = timestamp(NOW - CHECK_INTERVAL);
+    let (written, advisory) =
+        verify_registry_refresh(stale_installed, true, vec![(INSTALLED, SUPPORTED)]).await;
+    assert_eq!(written.checked_at, cached.checked_at);
+    assert_eq!(
+        written.current_version_status,
+        cache_at(NOW, "0.3.0").current_version_status
+    );
+    assert_eq!(advisory, Some(notice("0.3.0")));
+}
+
+#[tokio::test]
+async fn stale_cache_refreshes_both_records_and_offline_keeps_timestamps_and_notice() {
+    let cached = cache_at(NOW - CHECK_INTERVAL, "0.3.0");
+    let (written, advisory) = verify_registry_refresh(
+        cached.clone(),
+        true,
+        vec![(INSTALLED, SUPPORTED), (DIST_TAGS, NEW_LATEST)],
+    )
+    .await;
+    assert_eq!(written, cache_at(NOW, "0.4.0"));
+    assert_eq!(advisory, Some(notice("0.4.0")));
+
+    let (written, advisory) = verify_registry_refresh(
+        cached.clone(),
+        true,
+        vec![(INSTALLED, None), (DIST_TAGS, None)],
+    )
+    .await;
+    assert_eq!(written, cached);
+    assert_eq!(advisory, Some(notice("0.3.0")));
+
+    let (written, advisory) = verify_registry_refresh(
+        cached.clone(),
+        true,
+        vec![
+            (INSTALLED, SUPPORTED),
+            (DIST_TAGS, Some(("503 Unavailable", "{}"))),
+        ],
+    )
+    .await;
+    assert_eq!(written.checked_at, cached.checked_at);
+    assert_eq!(
+        written.current_version_status,
+        cache_at(NOW, "0.3.0").current_version_status
+    );
+    assert_eq!(advisory, Some(notice("0.3.0")));
+
+    let (written, advisory) = verify_registry_refresh(
+        Cache::default(),
+        true,
+        vec![(INSTALLED, None), (DIST_TAGS, None)],
+    )
+    .await;
+    assert_eq!(written, Cache::default());
+    assert!(advisory.is_none());
+}
+
+#[tokio::test]
+async fn required_only_refresh_records_deprecation_without_fetching_latest() {
+    let cached = cache_at(NOW - CHECK_INTERVAL, "0.3.0");
+    assert!(cached.required_notice("0.2.0", NPM_UPDATE, true).is_none());
+    let (written, advisory) = verify_registry_refresh(
+        cached.clone(),
+        false,
+        vec![(
+            INSTALLED,
+            Some(("200 OK", r#"{"deprecated":"Fixture deprecation"}"#)),
+        )],
+    )
+    .await;
+    assert_eq!(written.checked_at, cached.checked_at);
+    assert_eq!(written.latest_version, cached.latest_version);
+    assert!(written.required_notice("0.2.0", NPM_UPDATE, true).is_some());
+    assert!(advisory.is_none());
+
+    let mut stale = written;
+    stale.current_version_status.as_mut().unwrap().checked_at = timestamp(NOW - CHECK_INTERVAL);
+    let (written, _) = verify_registry_refresh(stale.clone(), false, vec![(INSTALLED, None)]).await;
+    assert_eq!(written, stale);
+    let (written, _) = verify_registry_refresh(stale, false, vec![(INSTALLED, SUPPORTED)]).await;
+    assert!(written.required_notice("0.2.0", NPM_UPDATE, true).is_none());
 }
 
 async fn verify_registry_refresh(
-    latest_response: Option<(&'static str, &'static str)>,
-    latest: &str,
-) {
-    use std::io::{BufRead, BufReader};
+    cached: Cache,
+    advisory: bool,
+    responses: Vec<(&'static str, Response)>,
+) -> (Cache, Option<String>) {
     use std::net::TcpListener;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     let fixture = TcpListener::bind("127.0.0.1:0").unwrap();
+    fixture.set_nonblocking(true).unwrap();
     let registry = Url::parse(&format!("http://{}", fixture.local_addr().unwrap())).unwrap();
-    let server_listener = fixture.try_clone().unwrap();
-    let advisory = latest_response.is_some();
-    let server = std::thread::spawn(move || {
-        for (path, status, payload) in
-            std::iter::once(("/githits/0.2.0", "200 OK", r#"{"name":"githits"}"#)).chain(
-                latest_response
-                    .map(|(status, payload)| ("/-/package/githits/dist-tags", status, payload)),
-            )
-        {
-            let (mut socket, _) = server_listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut reader = BufReader::new(&mut socket);
+    let listener = tokio::net::TcpListener::from_std(fixture.try_clone().unwrap()).unwrap();
+    let server = tokio::spawn(async move {
+        for (path, payload) in responses {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
             let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
+            reader.read_line(&mut line).await.unwrap();
             assert!(line.starts_with(&format!("GET {path} ")));
             while line != "\r\n" {
                 line.clear();
-                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
             }
-            write!(socket, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len()).unwrap();
+            if let Some((status, payload)) = payload {
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                reader
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .await
+                    .unwrap();
+            }
         }
     });
 
     let config = tempfile::tempdir().unwrap();
     let path = config.path().join("githits/update-check.json");
-    let cached = Cache::decode(&json!({
-        "checkedAt": "2026-01-01T10:00:00.000Z",
-        "latestVersion": "0.3.0",
-        "currentVersionStatus": {
-            "version": "0.2.0", "checkedAt": "2026-01-01T10:00:00.000Z", "deprecatedReason": "Old notice"
-        }
-    }));
-    cached.save(&path).unwrap();
+    if cached != Cache::default() {
+        cached.save(&path).unwrap();
+    }
     let (checked, _) = oneshot::channel();
-    let notice = refresh(cached, &path, &registry, "0.2.0", advisory, checked, || {
-        Client::builder()
-            .no_proxy()
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .ok()
-    })
+    let notice = refresh(
+        Cache::load(&path),
+        &path,
+        &registry,
+        "0.2.0",
+        advisory.then_some(checked),
+        || {
+            Client::builder()
+                .no_proxy()
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .ok()
+        },
+        || NOW,
+    )
     .await;
-    assert_eq!(
-        notice,
-        advisory.then(|| format!(
-            "Update available: githits 0.2.0 -> {latest}\nRun: npm i -g githits@latest"
-        ))
-    );
-    let written = Cache::load(&path);
-    assert_eq!(written.latest_version.as_deref(), Some(latest));
-    let installed = written.current_version_status.as_ref().unwrap();
-    assert_eq!(installed.version, "0.2.0");
-    assert_ne!(installed.checked_at, "2026-01-01T10:00:00.000Z");
-    assert!(written.required_notice("0.2.0", NPM_UPDATE, true).is_none());
-    server.join().unwrap();
-    fixture.set_nonblocking(true).unwrap();
+    timeout(REQUEST_TIMEOUT, server)
+        .await
+        .expect("expected registry requests")
+        .unwrap();
     assert!(matches!(fixture.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    (Cache::load(&path), notice)
+}
+
+#[tokio::test(start_paused = true)]
+async fn advisory_flush_waits_for_the_installed_record_then_prints_the_notice() {
+    let (installed, ready) = oneshot::channel();
+    let started = tokio::time::Instant::now();
+    let pending = tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        installed.send(()).unwrap();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        Some(notice("0.3.0"))
+    });
+    assert_eq!(flush(Some(ready), pending).await, Some(notice("0.3.0")));
+    assert_eq!(started.elapsed(), Duration::from_millis(80));
+}
+
+#[tokio::test(start_paused = true)]
+async fn flush_cancels_pending_work_at_the_invocations_budget() {
+    for advisory in [false, true] {
+        let started = tokio::time::Instant::now();
+        let (installed, ready) = oneshot::channel::<()>();
+        let (finished, observed) = oneshot::channel::<()>();
+        let pending = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let _ = installed.send(());
+            let _ = finished.send(());
+            Some(notice("0.3.0"))
+        });
+        assert!(flush(advisory.then_some(ready), pending).await.is_none());
+        assert_eq!(
+            started.elapsed(),
+            if advisory {
+                FLUSH_TIMEOUT * 2
+            } else {
+                FLUSH_TIMEOUT
+            }
+        );
+        assert!(observed.await.is_err());
+    }
 }

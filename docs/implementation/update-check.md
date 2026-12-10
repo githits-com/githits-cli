@@ -131,10 +131,12 @@ Cache shape:
 }
 ```
 
-The CLI checks npm at most once every 24 hours. If the cached latest version is
-newer than the running CLI, the notice is printed on every eligible invocation.
-When the cache is stale, the CLI refreshes npm first and falls back to the cached
-notice if the refresh fails. A missing or malformed cache is treated as stale.
+The installed-version and latest-version records each have a 24-hour success
+window. A failed lookup preserves the previous record and timestamp, so a later
+eligible invocation can retry. If the cached latest version is newer than the
+running CLI, the notice is printed on every eligible invocation. When that
+record is stale, the CLI refreshes npm first and falls back to the cached notice
+if the refresh fails. A missing or malformed record is treated as stale.
 Concurrent writes use atomic write-then-rename with last-writer-wins semantics,
 and redundant fetches from racing processes are acceptable.
 
@@ -193,13 +195,13 @@ without requiring package-manager configuration.
 
 ### Native CLI
 
-The Rust binary reads the same cache and enforces a cached deprecation before
-parsing arguments or starting an MCP server. An invocation blocked by cached
-metadata exits before refreshing npm. Its error includes the package-manager
-command for installing a supported version.
-
-The native checker uses `reqwest` with a one-second deadline through response
-consumption.
+The Rust host owns the check at its CLI entry point. It shares the XDG cache,
+invocation policy, stderr notices, and post-command flush windows with the
+TypeScript CLI. It enforces cached deprecation before parsing arguments or
+starting MCP. A blocked invocation exits before refreshing npm. The native
+checker uses `reqwest` with a one-second deadline through response consumption.
+Native stdio starts with `githits mcp start`. The bare `githits mcp` setup
+entry point is part of native setup parity.
 
 ## Backend Compatibility Signals
 
