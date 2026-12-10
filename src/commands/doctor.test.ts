@@ -210,19 +210,40 @@ describe("doctor", () => {
     });
   });
 
-  it("reports blank service URL overrides as overrides", async () => {
-    const report = await buildDoctorReport(
-      createDeps({
-        env: {
-          HOME: "/home/test",
-          GITHITS_MCP_URL: "",
-          GITHITS_API_URL: "   ",
-        },
-      }),
-    );
-
-    expect(report.services.mcpUrl).toEqual({ source: "env", value: "" });
-    expect(report.services.apiUrl).toEqual({ source: "env", value: "   " });
+  it("names rejected service overrides in both output formats", async () => {
+    const deps = createDeps({
+      env: {
+        GITHITS_MCP_URL: "",
+        GITHITS_API_URL: "   ",
+        GITHITS_ACCOUNTS_URL: "http://remote.example.test",
+        GITHITS_CODE_NAV_URL: "http://127.0.0.1:8080",
+      },
+    });
+    const report = await buildDoctorReport(deps);
+    for (const [probe, name] of [
+      [report.services.mcpUrl, "GITHITS_MCP_URL"],
+      [report.services.apiUrl, "GITHITS_API_URL"],
+      [report.services.accountsUrl, "GITHITS_ACCOUNTS_URL"],
+    ] as const) {
+      expect(probe).toEqual({
+        source: "env",
+        error: { message: expect.stringContaining(`Invalid ${name}:`) },
+      });
+    }
+    expect(report.services.codeNavigationUrl).toEqual({
+      source: "env",
+      value: "http://127.0.0.1:8080",
+    });
+    const output = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await doctorAction({}, deps);
+      const text = String(output.mock.calls[0]?.[0]);
+      expect(text).toContain("API URL: Invalid GITHITS_API_URL:");
+      expect(text).toContain("Accounts URL: Invalid GITHITS_ACCOUNTS_URL:");
+      expect(text).not.toContain("remote.example.test");
+    } finally {
+      output.mockRestore();
+    }
   });
 
   it("redacts credentials and opaque parameters from service URL overrides", async () => {

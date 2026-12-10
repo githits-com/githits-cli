@@ -4,6 +4,8 @@ import {
   getGitHitsEnvironment,
   getMcpStorageKeyUrl,
   getServiceUrlDefaults,
+  ServiceUrlConfigError,
+  validateServiceUrl,
 } from "@githits/core-internal";
 import type { Command } from "commander";
 import { parse as parseToml } from "smol-toml";
@@ -296,15 +298,17 @@ function buildServicesReport(env: NodeJS.ProcessEnv): DoctorReport["services"] {
   const selected = environment.value ?? "prod";
   const defaults = getServiceUrlDefaults(selected);
   return {
-    mcpUrl: serviceProbe(env.GITHITS_MCP_URL, defaults.mcpUrl, environment),
-    apiUrl: serviceProbe(env.GITHITS_API_URL, defaults.apiUrl, environment),
+    mcpUrl: serviceProbe(env, "GITHITS_MCP_URL", defaults.mcpUrl, environment),
+    apiUrl: serviceProbe(env, "GITHITS_API_URL", defaults.apiUrl, environment),
     accountsUrl: serviceProbe(
-      env.GITHITS_ACCOUNTS_URL,
+      env,
+      "GITHITS_ACCOUNTS_URL",
       getAccountsUrl({ GITHITS_ENV: selected }),
       environment,
     ),
     codeNavigationUrl: serviceProbe(
-      env.GITHITS_CODE_NAV_URL,
+      env,
+      "GITHITS_CODE_NAV_URL",
       defaults.codeNavigationUrl,
       environment,
     ),
@@ -820,7 +824,11 @@ function hasLegacyAuthEvidence(entry: AuthFileProbe): boolean {
 }
 
 function formatServiceProbe(probe: ServiceProbe): string {
-  if (probe.error) return `invalid environment: ${probe.error.message}`;
+  if (probe.error) {
+    return probe.source === "env"
+      ? probe.error.message
+      : `invalid environment: ${probe.error.message}`;
+  }
   if (probe.source === "default" && probe.environment === "dev") {
     return `default development: ${probe.value}`;
   }
@@ -865,31 +873,27 @@ function secretEnvProbe(value: string | undefined): Probe<"set"> {
 }
 
 function serviceProbe(
-  value: string | undefined,
+  env: NodeJS.ProcessEnv,
+  name: string,
   defaultValue: string,
   environment: Probe<GitHitsEnvironment>,
 ): ServiceProbe {
+  const value = env[name];
   if (value !== undefined) {
-    if (value.trim() === "") return { source: "env", value };
     try {
-      const url = new URL(value);
-      if (url.protocol === "http:" || url.protocol === "https:") {
-        if (url.username || url.password || url.search || url.hash) {
-          url.username = "";
-          url.password = "";
-          url.search = "";
-          url.hash = "";
-          return { source: "env", value: url.href };
-        }
-        return { source: "env", value };
+      const url = new URL(validateServiceUrl(value, name));
+      if (url.username || url.password || url.search || url.hash) {
+        url.username = "";
+        url.password = "";
+        url.search = "";
+        url.hash = "";
+        return { source: "env", value: url.href };
       }
-    } catch {
-      // URL parser errors can quote the supplied override.
+      return { source: "env", value };
+    } catch (error) {
+      if (!(error instanceof ServiceUrlConfigError)) throw error;
+      return { source: "env", error: { message: error.message } };
     }
-    return {
-      source: "env",
-      error: { message: "Invalid service URL override" },
-    };
   }
   if (environment.error) return { source: "default", error: environment.error };
   return environment.value === "dev"
