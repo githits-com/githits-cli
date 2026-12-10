@@ -392,13 +392,14 @@ impl Sse {
         let event = event.unwrap_or(Event::Other);
         match event {
             Event::Progress => {
-                let progress: ResearchProgress =
-                    serde_json::from_slice(data).map_err(|_| ApiError::MalformedResponse)?;
-                if progress.sequence <= self.last_sequence || progress.sequence > i32::MAX as u32 {
-                    return Err(ApiError::MalformedResponse);
+                // A complete terminal can still arrive after bad advisory progress.
+                if let Ok(progress) = serde_json::from_slice::<ResearchProgress>(data)
+                    && progress.sequence > self.last_sequence
+                    && progress.sequence <= i32::MAX as u32
+                {
+                    self.last_sequence = progress.sequence;
+                    on_progress(progress);
                 }
-                self.last_sequence = progress.sequence;
-                on_progress(progress);
             }
             Event::Result => self.terminal = Some(Ok(display(data)?)),
             Event::Error => {
@@ -456,27 +457,37 @@ mod tests {
     }
 
     #[test]
-    fn research_stream_rejects_duplicate_sequences_and_terminals() {
+    fn research_stream_keeps_the_result_after_invalid_progress() {
         let mut frames = Sse::default();
         let mut sequences = Vec::new();
         let mut observe = |event: ResearchProgress| sequences.push(event.sequence);
-        for line in [
-            "event: progress",
+        for payload in [
             r#"data: {"sequence":2,"stage":"new_stage","message":"First"}"#,
-            "",
+            r#"data: {"sequence":2,"stage":"new_stage","message":"Duplicate"}"#,
+            r#"data: {"sequence":1,"stage":"new_stage","message":"Stale"}"#,
+            r#"data: {"sequence":2147483648,"stage":"new_stage","message":"Out of range"}"#,
+            "data: {",
+            r#"data: {"sequence":3,"stage":"new_stage","message":"Last"}"#,
         ] {
+            for line in ["event: progress", payload, ""] {
+                frames.line(line.as_bytes(), &mut observe).unwrap();
+            }
+        }
+        let tool_call_id = "01900000-0000-7000-8000-000000000002";
+        let result =
+            format!(r#"data: {{"display_markdown":"Answer.","tool_call_id":"{tool_call_id}"}}"#);
+        for line in ["event: result", &result, ""] {
             frames.line(line.as_bytes(), &mut observe).unwrap();
         }
-        frames.line(b"event: progress", &mut observe).unwrap();
-        frames
-            .line(
-                br#"data: {"sequence":2,"stage":"new_stage","message":"Duplicate"}"#,
-                &mut observe,
-            )
-            .unwrap();
-        assert!(frames.line(b"", &mut observe).is_err());
-        assert_eq!(sequences, vec![2]);
 
+        assert_eq!(sequences, vec![2, 3]);
+        let result = frames.terminal.unwrap().unwrap();
+        assert_eq!(result.display_markdown, "Answer.");
+        assert_eq!(result.tool_call_id.as_deref(), Some(tool_call_id));
+    }
+
+    #[test]
+    fn research_stream_rejects_duplicate_terminals() {
         let mut frames = Sse::default();
         for duplicate in [false, true] {
             for line in ["event: result", r#"data: {"display_markdown":"Answer."}"#] {

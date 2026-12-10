@@ -140,8 +140,9 @@ when the caller supplies a progress token. The live sequence becomes the
 notification's progress value. Animation frames between steps have values
 below the next integer. Both presenters finish with the operation or
 cancellation. Progress can be absent, and the renderer can skip intermediate
-updates to keep up. Only a terminal event carries the result or failure. A
-complete terminal frame remains usable if the connection fails during close.
+updates to keep up. Malformed progress payloads and invalid sequence numbers
+are ignored. Only a terminal event carries the result or failure. A complete
+terminal frame remains usable if the connection fails during close.
 
 Each native HTTP attempt allows 215 seconds, including delivery after the
 service's 210-second deadline. Cancelling the MCP request drops the HTTP
