@@ -52,6 +52,11 @@ export interface SettingsTermsConfirmation {
 export type SettingsDependenciesFactory =
   () => Promise<SettingsCommandDependencies>;
 
+interface SettingsRegistrationOptions {
+  autoLogin?: (command: Command) => Promise<void>;
+  termsConfirmation?: SettingsTermsConfirmation;
+}
+
 export async function settingsAction(
   options: SettingsOptions,
   deps: SettingsCommandDependencies,
@@ -172,10 +177,18 @@ export async function settingsTermsAcceptAction(
   if (warning) console.error(warning);
 }
 
+/** Registers settings and returns the commands that defer auto-login until after local checks. */
 export function registerSettingsCommand(
   program: Command,
   dependenciesFactory: SettingsDependenciesFactory = createSettingsDependencies,
-): void {
+  { autoLogin, termsConfirmation }: SettingsRegistrationOptions = {},
+): readonly Command[] {
+  const loadAfterLocalChecks =
+    (command: Command): SettingsDependenciesFactory =>
+    async () => {
+      await autoLogin?.(command);
+      return dependenciesFactory();
+    };
   const settings = program
     .command("settings")
     .summary("View and update account settings")
@@ -222,7 +235,7 @@ export function registerSettingsCommand(
       },
     );
 
-  settings
+  const set = settings
     .command("set")
     .summary("Set one account setting")
     .description("Set one writable account setting using its public name.")
@@ -257,7 +270,7 @@ export function registerSettingsCommand(
           key,
           values,
           settingsOptions(command),
-          dependenciesFactory,
+          loadAfterLocalChecks(command),
         );
       },
     );
@@ -300,7 +313,7 @@ export function registerSettingsCommand(
       );
     });
 
-  terms
+  const accept = terms
     .command("accept")
     .summary("Accept the current Terms of Service")
     .description(`Accept the current Terms of Service at ${TERMS_URL}.`)
@@ -309,9 +322,12 @@ export function registerSettingsCommand(
     .action(async (_options: SettingsTermsAcceptOptions, command: Command) => {
       await settingsTermsAcceptAction(
         settingsTermsAcceptOptions(command),
-        dependenciesFactory,
+        loadAfterLocalChecks(command),
+        termsConfirmation,
       );
     });
+
+  return [set, accept];
 }
 
 function settingsOptions(command: Command): SettingsOptions {

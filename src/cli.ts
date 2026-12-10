@@ -111,7 +111,9 @@ async function main(): Promise<void> {
         startTelemetrySpan(getTelemetryCommandName(command)),
       );
 
-      await rootCliPreAction(thisCommand, actionCommand);
+      await rootCliPreAction(thisCommand, actionCommand, {
+        deferAutoLogin: settingsCommandsWithLocalChecks.includes(command),
+      });
     })
     .hook("postAction", (_thisCommand, actionCommand) => {
       endTelemetrySpan(commandSpans.get(actionCommand));
@@ -133,7 +135,11 @@ async function main(): Promise<void> {
   registerDoctorCommand(program);
   registerResearchCommand(program);
   registerResolveCommand(program);
-  registerSettingsCommand(program);
+  const settingsCommandsWithLocalChecks = registerSettingsCommand(
+    program,
+    undefined,
+    { autoLogin: (command) => rootCliPreAction(program, command) },
+  );
   registerReadCommand(program);
   registerListCommand(program);
   registerGrepCommand(program);

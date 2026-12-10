@@ -26,11 +26,16 @@ export interface RootCliPreActionDependencies {
 
 export function createRootCliPreAction(
   deps: RootCliPreActionDependencies,
-): (thisCommand: Command, actionCommand?: Command) => Promise<void> {
-  return async (thisCommand: Command, actionCommand?: Command) => {
+): (
+  thisCommand: Command,
+  actionCommand?: Command,
+  options?: { deferAutoLogin?: boolean },
+) => Promise<void> {
+  return async (thisCommand, actionCommand, { deferAutoLogin } = {}) => {
     if (thisCommand.opts().color === false) {
       process.env.NO_COLOR = "1";
     }
+    if (deferAutoLogin) return;
 
     const command = actionCommand ?? thisCommand;
     const authResult = await maybeAutoLoginBeforeCommand(command, {
