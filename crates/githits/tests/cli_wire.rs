@@ -861,6 +861,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
         let commit = "0123456789abcdef0123456789abcdef01234567";
         let next_step = "Check the publisher's affected releases.";
         let retry_at = "2026-12-10T18:30:00+02:00";
+        let advisory_retry_at = "2026-12-10T19:45:00+02:00";
         let mut coverage_gaps: Vec<_> = ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"]
             .into_iter()
             .filter(|_| name == "cryptography")
@@ -868,7 +869,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 json!({
                     "check":"shipped_components","reason":"diverged_git_fix_boundary",
                     "message":format!("{id} has a diverged upstream fix boundary."),
-                    "next_step":next_step,"retry_at":(id == "CVE-fixture").then_some(retry_at),
+                    "next_step":next_step,"retry_at":(id == "CVE-fixture").then_some(advisory_retry_at),
                     "advisory_id":id,"diverged_fix_boundary":{"subject":commit,"fixes":["fixture-fix"]},
                 })
             })
@@ -1064,17 +1065,18 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     }
                     if name == "cryptography" && verbose {
                         assert_eq!(flat.matches(next_step).count(), 2);
-                        assert!(
-                            flat.contains(&format!("{next_step} Scheduled retry: {retry_at}."))
-                        );
+                        assert!(flat.contains(&format!(
+                            "{next_step} Scheduled retry: {advisory_retry_at}."
+                        )));
                     }
                     if name == "cryptography" && !verbose {
                         assert!(flat.contains(
-                            "3 (CVE-2025-9230, CVE-2026-2673, CVE-fixture): Fix status uncertain. Check affected releases or patch history."
+                            "2 (CVE-2025-9230, CVE-2026-2673): Fix status uncertain. Check affected releases or patch history."
                         ));
                     }
                     if name == "cryptography" && !verbose {
                         assert!(flat.contains("5 unresolved advisory checks"));
+                        assert!(flat.contains("1 (CVE-fixture): Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC)."));
                         assert!(flat.contains(&format!(
                             "{importing_message} Retry when the import finishes (retry after 16:30 UTC)."
                         )));

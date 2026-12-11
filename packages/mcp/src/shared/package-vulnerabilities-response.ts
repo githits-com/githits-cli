@@ -1302,10 +1302,7 @@ function formatCompactCoverageGaps(
   };
   if (gaps.length > 0) {
     for (const gap of gaps) {
-      const known = gap.advisoryId
-        ? COMPACT_GAP_WORDING.get(gap.reason)
-        : undefined;
-      const guidance = known ?? formatGapGuidance(gap);
+      const guidance = formatGapGuidance(gap);
       add(gap.reason, guidance, 1, gap.advisoryId ? [gap.advisoryId] : []);
     }
   } else {
@@ -1331,12 +1328,14 @@ function formatCompactCoverageGaps(
 }
 
 function formatGapGuidance(gap: VulnerabilityCoverageGap): string {
-  const message = sanitizeProse(gap.message);
-  const nextStep = sanitizeProse(gap.nextStep);
+  const known = gap.advisoryId
+    ? COMPACT_GAP_WORDING.get(gap.reason)
+    : undefined;
+  const guidance = known ?? sanitizeProse(`${gap.message} ${gap.nextStep}`);
   const retryMs = gap.retryAt ? Date.parse(gap.retryAt) : Number.NaN;
-  if (!Number.isFinite(retryMs)) return `${message} ${nextStep}`;
+  if (!Number.isFinite(retryMs)) return guidance;
   const utc = new Date(retryMs).toISOString().slice(11, 16);
-  return `${message} ${nextStep.replace(/\.$/, "")} (retry after ${utc} UTC).`;
+  return `${guidance.replace(/\.$/, "")} (retry after ${utc} UTC).`;
 }
 
 /** Package presentation owns group order; raw source JSON remains in backend order. */

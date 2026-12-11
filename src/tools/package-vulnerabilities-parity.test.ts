@@ -1434,6 +1434,7 @@ describe("unified findings parity and exit status", () => {
         version: fixture.version,
       };
       const retryAt = "2026-12-10T18:30:00+02:00";
+      const advisoryRetryAt = "2026-12-10T19:45:00+02:00";
       const nextStep = "Check the publisher's affected releases.";
       const importingGap = {
         check: "cve_list_package_claims",
@@ -1465,7 +1466,7 @@ describe("unified findings parity and exit status", () => {
                   },
                   message: `${id} has a diverged upstream fix boundary.`,
                   nextStep,
-                  ...(id === "CVE-fixture" ? { retryAt } : {}),
+                  ...(id === "CVE-fixture" ? { retryAt: advisoryRetryAt } : {}),
                 }),
               ),
               {
@@ -1779,7 +1780,7 @@ describe("unified findings parity and exit status", () => {
             if (verbose) {
               expect(text.split(nextStep)).toHaveLength(3);
               expect(text).toContain(
-                `${nextStep} Scheduled retry: ${retryAt}.`,
+                `${nextStep} Scheduled retry: ${advisoryRetryAt}.`,
               );
             } else {
               expect(text).toContain("6 unresolved advisory checks");
@@ -1794,8 +1795,9 @@ describe("unified findings parity and exit status", () => {
               expect(text).toContain(
                 "Fix status uncertain. Check affected releases or patch history.",
               );
+              expect(text).toContain("2 (CVE-2025-9230, CVE-2026-2673)");
               expect(text).toContain(
-                "CVE-2025-9230, CVE-2026-2673, CVE-fixture",
+                "1 (CVE-fixture): Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC).",
               );
               expect(text.split(nextStep)).toHaveLength(2);
             }

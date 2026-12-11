@@ -739,44 +739,46 @@ fn list(items: &[String]) -> String {
 }
 
 fn compact_gap_guidance(gap: &VulnerabilityCoverageGap) -> String {
-    if gap.advisory_id.is_some() {
-        let known = match gap.reason.as_str() {
+    let known = if gap.advisory_id.is_some() {
+        match gap.reason.as_str() {
             "diverged_git_fix_boundary" => {
-                "Fix status uncertain. Check affected releases or patch history."
+                Some("Fix status uncertain. Check affected releases or patch history.")
             }
-            "invalid_range" => "Affected versions unclear. Check the publisher's release ranges.",
+            "invalid_range" => {
+                Some("Affected versions unclear. Check the publisher's release ranges.")
+            }
             "related_component_unproved" => {
-                "Component inclusion unverified. Check shipped files and patches."
+                Some("Component inclusion unverified. Check shipped files and patches.")
             }
             "exact_publisher_unproved" => {
-                "Repository identity unverified. Retry when it is available."
+                Some("Repository identity unverified. Retry when it is available.")
             }
             "source_unavailable" => {
-                "Release source unavailable. Check the package and maintainer advisories."
+                Some("Release source unavailable. Check the package and maintainer advisories.")
             }
-            _ => "",
-        };
-        if !known.is_empty() {
-            return known.into();
+            _ => None,
         }
-    }
-
-    let message = prose(&gap.message);
-    let next_step = prose(&gap.next_step);
+    } else {
+        None
+    };
+    let guidance = known.map_or_else(
+        || prose(&format!("{} {}", gap.message, gap.next_step)),
+        str::to_owned,
+    );
     let retry = gap
         .retry_at
         .as_deref()
         .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok());
     if let Some(timestamp) = retry {
         let utc = timestamp.to_offset(UtcOffset::UTC);
-        let step = next_step.strip_suffix('.').unwrap_or(&next_step);
+        let sentence = guidance.strip_suffix('.').unwrap_or(&guidance);
         return format!(
-            "{message} {step} (retry after {:02}:{:02} UTC).",
+            "{sentence} (retry after {:02}:{:02} UTC).",
             utc.hour(),
             utc.minute()
         );
     }
-    format!("{message} {next_step}")
+    guidance
 }
 
 fn prose(value: &str) -> String {
