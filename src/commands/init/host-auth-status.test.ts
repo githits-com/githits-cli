@@ -107,6 +107,9 @@ describe("parseClaudeAuthStatus", () => {
     expect(parseClaudeAuthStatus(claudeOutput("Connected"))).toBe(
       "authenticated",
     );
+    expect(parseClaudeAuthStatus(claudeOutput("✔ Connected"))).toBe(
+      "authenticated",
+    );
     expect(parseClaudeAuthStatus(claudeOutput("! Needs authentication"))).toBe(
       "required",
     );
@@ -144,6 +147,9 @@ describe("parseClaudeAuthStatus", () => {
     ).toBe("unknown");
     expect(
       parseClaudeAuthStatus(claudeOutput("Connected · tools fetch failed")),
+    ).toBe("unknown");
+    expect(
+      parseClaudeAuthStatus(claudeOutput("✔ Connected · tools fetch failed")),
     ).toBe("unknown");
     expect(parseClaudeAuthStatus(claudeOutput("Failed to connect"))).toBe(
       "unknown",

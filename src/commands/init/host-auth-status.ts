@@ -94,7 +94,7 @@ export function parseClaudeAuthStatus(stdout: string): HostAuthStatus {
     return "unknown";
   }
 
-  if (/^(?:✓\s*)?Connected$/.test(status)) return "authenticated";
+  if (/^(?:[✓✔]\s*)?Connected$/.test(status)) return "authenticated";
   if (/^(?:[!✘✗⚠]\s*)?Needs authentication$/.test(status)) return "required";
   return "unknown";
 }

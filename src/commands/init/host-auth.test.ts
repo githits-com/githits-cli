@@ -84,7 +84,7 @@ function fixture(
         command === "codex"
           ? codex(loggedIn ? "o_auth" : "not_logged_in")
           : command === "claude"
-            ? claude(loggedIn ? "✓ Connected" : "! Needs authentication")
+            ? claude(loggedIn ? "✔ Connected" : "! Needs authentication")
             : `│ ● ✗ GitHits ${loggedIn ? "authenticated" : "not authenticated"}\n│ ${URL}`;
       return { exitCode: 0, stdout, stderr: "SYNTHETIC_SECRET" };
     }),
@@ -146,14 +146,15 @@ describe("guided native host authentication", () => {
       "SYNTHETIC_SECRET",
     );
   });
-  it("does not offer sign-in to an authenticated host", async () => {
-    const f = fixture();
-    f.setLoggedIn();
-    const result = await f.run();
-    expect(result.remaining).toEqual([]);
-    expect(f.prompts.select).not.toHaveBeenCalled();
-    expect(f.exec.execInteractive).not.toHaveBeenCalled();
-  });
+  for (const id of ["codex-cli", "claude-code"])
+    it(`does not offer sign-in to authenticated ${id}`, async () => {
+      const f = fixture([id]);
+      f.setLoggedIn();
+      const result = await f.run();
+      expect(result.remaining).toEqual([]);
+      expect(f.prompts.select).not.toHaveBeenCalled();
+      expect(f.exec.execInteractive).not.toHaveBeenCalled();
+    });
   for (const answers of [["instructions"], ["sign_in", "skip"]])
     it(`preserves instructions on ${answers.at(-1)}`, async () => {
       const f = fixture(undefined, [...answers]);
