@@ -21,6 +21,7 @@ The npm CLI remains TypeScript-based. The native Rust changes below are in devel
 - **Native Doctor** - The in-development Rust CLI reports runtime, environment, service URLs, config, and auth storage in redacted text and JSON for troubleshooting.
 - **Native example validation** - Add a zero-credit loopback smoke case for the unreleased native `example` command and `get_example` tool, with explicit opt-in for live generation.
 - **Native MCP discovery and Skills** - The experimental Rust stdio host supports modern discovery and the TypeScript host's legacy revisions, and serves the canonical GitHits skill to modern clients.
+- **Native MCP skill upkeep** - Local Rust MCP startup refreshes recognized installed GitHits guidance while preserving user edits, aliases, file modes, and opt-outs.
 - **Native npm update checks** - The experimental Rust binary shows update notices on eligible terminals and applies cached npm deprecations before starting CLI and stdio MCP commands.
 - **Native changelog comparison** - Add paired smoke coverage for release history, exact notes and statements, and version recovery in the experimental native CLI and MCP.
 - **Native upgrade review comparison** - Add paired smoke coverage for experimental native package upgrade reviews, including ordered batches and incomplete evidence.
