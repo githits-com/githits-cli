@@ -849,7 +849,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       terminalWidth: 120,
     });
     expect(output).toContain(
-      "GitHits is still importing CVE List package claims. Retry when the import finishes.",
+      "\nGitHits is still importing CVE List package claims. Retry when the import finishes.",
     );
     expect(output).not.toContain("unresolved advisory check");
   });

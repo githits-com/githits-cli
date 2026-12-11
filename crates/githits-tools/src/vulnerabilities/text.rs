@@ -753,7 +753,7 @@ fn compact_coverage_gaps(gaps: &[VulnerabilityCoverageGap]) -> Vec<String> {
         };
         lines.push(format!("  {label}: {guidance}"));
     }
-    lines.extend(report_wide.into_iter().map(|notice| format!("  {notice}")));
+    lines.extend(report_wide);
     lines
 }
 

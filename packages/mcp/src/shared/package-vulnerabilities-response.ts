@@ -1329,8 +1329,7 @@ function formatCompactCoverageGaps(
     const label = ids.length === 1 ? list : `${ids.length} (${list})`;
     lines.push(`  ${label}: ${guidance}`);
   }
-  for (const notice of [...reportWide].sort()) lines.push(`  ${notice}`);
-  return lines;
+  return lines.concat([...reportWide].sort());
 }
 
 function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {

@@ -1092,6 +1092,11 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     }
                     if name == "cryptography" && !verbose {
                         assert!(flat.contains("7 unresolved advisory checks"));
+                        assert!(
+                            output
+                                .lines()
+                                .any(|line| line.starts_with("GitHits is still importing "))
+                        );
                         assert!(flat.contains("CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC)."));
                         assert!(flat.contains(&format!(
                             "{importing_message} Retry when the import finishes (retry after 16:30 UTC)."

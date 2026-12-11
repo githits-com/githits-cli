@@ -1761,7 +1761,8 @@ describe("unified findings parity and exit status", () => {
         const mcp = await tool.handler({ target, verbose }, {});
         expect(mcp.isError).toBeUndefined();
         for (const output of [writes.join(""), mcp.content[0]?.text ?? ""]) {
-          const text = stripVTControlCharacters(output).replace(/\s+/g, " ");
+          const plain = stripVTControlCharacters(output);
+          const text = plain.replace(/\s+/g, " ");
           expect(text).toContain(
             "0 regular package advisories affect this version",
           );
@@ -1801,6 +1802,7 @@ describe("unified findings parity and exit status", () => {
               );
             } else {
               expect(text).toContain("7 unresolved advisory checks");
+              expect(plain).toContain("\nGitHits is still importing ");
               expect(text).toContain(
                 `${importingGap.message} Retry when the import finishes (retry after 16:30 UTC).`,
               );
