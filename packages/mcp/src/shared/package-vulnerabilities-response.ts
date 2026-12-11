@@ -998,9 +998,7 @@ export function formatPackageVulnerabilitiesTerminal(
       reason !== "UNSUPPORTED_NATIVE_CORPUS",
   );
   const gaps = payload.summary.coverageGaps ?? [];
-  const gapCounts = payload.summary.coverageGapCounts ?? [];
-  const gapCount =
-    gaps.length || gapCounts.reduce((sum, entry) => sum + entry.count, 0);
+  const gapCount = gaps.length;
   const assessmentNotice = [
     ...(report.paginationComplete === false
       ? [
@@ -1024,7 +1022,7 @@ export function formatPackageVulnerabilitiesTerminal(
     ...(gapCount && !verbose
       ? [
           `${gapCount} unresolved advisory ${gapCount === 1 ? "check" : "checks"}`,
-          ...formatCompactCoverageGaps(gaps, gapCounts),
+          ...formatCompactCoverageGaps(gaps),
           surface === "mcp"
             ? "Use verbose=true for complete evidence."
             : "Use --verbose for complete evidence.",
@@ -1277,49 +1275,29 @@ const COMPACT_GAP_WORDING = new Map([
 
 function formatCompactCoverageGaps(
   gaps: readonly VulnerabilityCoverageGap[],
-  counts: readonly VulnerabilityCoverageGapCount[],
 ): string[] {
   const grouped = new Map<
     string,
     { reason: string; guidance: string; count: number; ids: Set<string> }
   >();
-  const add = (
-    reason: string,
-    guidance: string,
-    count: number,
-    ids: readonly string[],
-  ): void => {
-    const key = JSON.stringify([reason, guidance]);
+  for (const gap of gaps) {
+    const guidance = formatGapGuidance(gap);
+    const key = JSON.stringify([gap.reason, guidance]);
     const entry = grouped.get(key) ?? {
-      reason,
+      reason: gap.reason,
       guidance,
       count: 0,
       ids: new Set<string>(),
     };
-    entry.count += count;
-    for (const id of ids) entry.ids.add(id);
+    entry.count += 1;
+    if (gap.advisoryId) entry.ids.add(gap.advisoryId);
     grouped.set(key, entry);
-  };
-  if (gaps.length > 0) {
-    for (const gap of gaps) {
-      const guidance = formatGapGuidance(gap);
-      add(gap.reason, guidance, 1, gap.advisoryId ? [gap.advisoryId] : []);
-    }
-  } else {
-    for (const { reason, count, advisoryIds } of counts)
-      add(
-        reason,
-        COMPACT_GAP_WORDING.get(reason) ?? "Advisory check incomplete.",
-        count,
-        advisoryIds ?? [],
-      );
   }
   return [...grouped.values()]
-    .sort(
-      (a, b) =>
-        a.reason.localeCompare(b.reason) ||
-        a.guidance.localeCompare(b.guidance),
-    )
+    .sort((a, b) => {
+      const field = a.reason === b.reason ? "guidance" : "reason";
+      return a[field] < b[field] ? -1 : a[field] > b[field] ? 1 : 0;
+    })
     .map(({ count, ids, guidance }) => {
       if (ids.size)
         return `  ${count} (${formatAdvisoryIds([...ids].sort())}): ${guidance}`;
@@ -1328,10 +1306,16 @@ function formatCompactCoverageGaps(
 }
 
 function formatGapGuidance(gap: VulnerabilityCoverageGap): string {
-  const known = gap.advisoryId
-    ? COMPACT_GAP_WORDING.get(gap.reason)
-    : undefined;
-  const guidance = known ?? sanitizeProse(`${gap.message} ${gap.nextStep}`);
+  // The backend prefixes attributed range-check messages with their advisory ID.
+  // The compact heading already shows that ID.
+  const prefix = gap.advisoryId ? `${gap.advisoryId} — ` : undefined;
+  const message =
+    prefix && gap.message.startsWith(prefix)
+      ? gap.message.slice(prefix.length)
+      : gap.message;
+  const guidance =
+    COMPACT_GAP_WORDING.get(gap.reason) ??
+    sanitizeProse(`${message} ${gap.nextStep}`);
   const retryMs = gap.retryAt ? Date.parse(gap.retryAt) : Number.NaN;
   if (!Number.isFinite(retryMs)) return guidance;
   const utc = new Date(retryMs).toISOString().slice(11, 16);

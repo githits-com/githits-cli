@@ -1444,14 +1444,16 @@ describe("unified findings parity and exit status", () => {
         nextStep: "Retry when the import finishes.",
         retryAt,
       };
-      const newGap = {
+      const newGapMessage =
+        "The release archive check could not establish component ownership.";
+      const newGapStep = "Verify the component's publisher.";
+      const newGaps = ["CVE-fixture-future", "CVE-fixture-other"].map((id) => ({
         check: "shipped_components",
         reason: "unknown_registry_observation",
-        advisoryId: "CVE-fixture-future",
-        message:
-          "The release archive check could not establish component ownership.",
-        nextStep: "Verify the component's publisher.",
-      };
+        advisoryId: id,
+        message: `${id} — ${newGapMessage}`,
+        nextStep: newGapStep,
+      }));
       const coverageGaps: VulnerabilityCoverageGap[] =
         fixture.name === "cryptography"
           ? [
@@ -1476,7 +1478,7 @@ describe("unified findings parity and exit status", () => {
                 nextStep,
               },
               importingGap,
-              newGap,
+              ...newGaps,
             ]
           : [];
       const replacement = hasReplacement
@@ -1774,7 +1776,7 @@ describe("unified findings parity and exit status", () => {
           );
           for (const gap of coverageGaps)
             expect(text.includes(gap.message)).toBe(
-              verbose || !gap.advisoryId || gap === newGap,
+              verbose || gap === importingGap,
             );
           if (coverageGaps.length) {
             if (verbose) {
@@ -1783,12 +1785,12 @@ describe("unified findings parity and exit status", () => {
                 `${nextStep} Scheduled retry: ${advisoryRetryAt}.`,
               );
             } else {
-              expect(text).toContain("6 unresolved advisory checks");
+              expect(text).toContain("7 unresolved advisory checks");
               expect(text).toContain(
                 `${importingGap.message} Retry when the import finishes (retry after 16:30 UTC).`,
               );
               expect(text).toContain(
-                `(CVE-fixture-future): ${newGap.message} ${newGap.nextStep}`,
+                `2 (CVE-fixture-future, CVE-fixture-other): ${newGapMessage} ${newGapStep}`,
               );
               expect(text).not.toContain("Check incomplete");
               expect(text).not.toContain("projection incomplete");
@@ -1799,7 +1801,10 @@ describe("unified findings parity and exit status", () => {
               expect(text).toContain(
                 "1 (CVE-fixture): Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC).",
               );
-              expect(text.split(nextStep)).toHaveLength(2);
+              expect(text).toContain(
+                "Affected versions unclear. Check the publisher's release ranges.",
+              );
+              expect(text).not.toContain(nextStep);
             }
           }
           expect(text).not.toMatch(
@@ -1828,10 +1833,10 @@ describe("unified findings parity and exit status", () => {
             advisoryIds: ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"],
           },
           {
-            check: newGap.check,
-            reason: newGap.reason,
-            count: 1,
-            advisoryIds: [newGap.advisoryId],
+            check: "shipped_components",
+            reason: "unknown_registry_observation",
+            count: 2,
+            advisoryIds: ["CVE-fixture-future", "CVE-fixture-other"],
           },
         ]);
       }

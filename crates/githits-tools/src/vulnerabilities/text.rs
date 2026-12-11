@@ -739,30 +739,32 @@ fn list(items: &[String]) -> String {
 }
 
 fn compact_gap_guidance(gap: &VulnerabilityCoverageGap) -> String {
-    let known = if gap.advisory_id.is_some() {
-        match gap.reason.as_str() {
-            "diverged_git_fix_boundary" => {
-                Some("Fix status uncertain. Check affected releases or patch history.")
-            }
-            "invalid_range" => {
-                Some("Affected versions unclear. Check the publisher's release ranges.")
-            }
-            "related_component_unproved" => {
-                Some("Component inclusion unverified. Check shipped files and patches.")
-            }
-            "exact_publisher_unproved" => {
-                Some("Repository identity unverified. Retry when it is available.")
-            }
-            "source_unavailable" => {
-                Some("Release source unavailable. Check the package and maintainer advisories.")
-            }
-            _ => None,
+    let known = match gap.reason.as_str() {
+        "diverged_git_fix_boundary" => {
+            Some("Fix status uncertain. Check affected releases or patch history.")
         }
-    } else {
-        None
+        "invalid_range" => Some("Affected versions unclear. Check the publisher's release ranges."),
+        "related_component_unproved" => {
+            Some("Component inclusion unverified. Check shipped files and patches.")
+        }
+        "exact_publisher_unproved" => {
+            Some("Repository identity unverified. Retry when it is available.")
+        }
+        "source_unavailable" => {
+            Some("Release source unavailable. Check the package and maintainer advisories.")
+        }
+        _ => None,
     };
     let guidance = known.map_or_else(
-        || prose(&format!("{} {}", gap.message, gap.next_step)),
+        || {
+            // The compact heading already shows the ID prefixed by the backend.
+            let message = gap
+                .advisory_id
+                .as_deref()
+                .and_then(|id| gap.message.strip_prefix(id)?.strip_prefix(" — "))
+                .unwrap_or(&gap.message);
+            prose(&format!("{message} {}", gap.next_step))
+        },
         str::to_owned,
     );
     let retry = gap

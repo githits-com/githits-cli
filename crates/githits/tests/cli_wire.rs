@@ -880,16 +880,20 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
         let new_gap_message = "The release archive check could not establish component ownership.";
         let new_gap_step = "Verify the component's publisher.";
         if name == "cryptography" {
-            coverage_gaps.extend([
-                json!({
-                    "check":"cve_list_package_claims","reason":"projection_incomplete",
-                    "message":importing_message,"next_step":importing_step,"retry_at":retry_at,
-                }),
+            coverage_gaps.push(json!({
+                "check":"cve_list_package_claims","reason":"projection_incomplete",
+                "message":importing_message,"next_step":importing_step,"retry_at":retry_at,
+            }));
+            coverage_gaps.push(json!({
+                "check":"package_version_ranges","reason":"invalid_range",
+                "message":"The package version range could not be evaluated.","next_step":next_step,
+            }));
+            coverage_gaps.extend(["CVE-fixture-future", "CVE-fixture-other"].map(|id| {
                 json!({
                     "check":"shipped_components","reason":"unknown_registry_observation",
-                    "message":new_gap_message,"next_step":new_gap_step,"advisory_id":"CVE-fixture-future",
-                }),
-            ]);
+                    "message":format!("{id} — {new_gap_message}"),"next_step":new_gap_step,"advisory_id":id,
+                })
+            }));
         }
         let mut first = json!({
             "package":{"registry":"pypi","name":name,"version":version},
@@ -1023,8 +1027,9 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                             cli["summary"]["coverageGapCounts"],
                             json!([
                                 {"check":"cve_list_package_claims","reason":"projection_incomplete","count":1},
+                                {"check":"package_version_ranges","reason":"invalid_range","count":1},
                                 {"check":"shipped_components","reason":"diverged_git_fix_boundary","count":3,"advisoryIds":["CVE-2025-9230","CVE-2026-2673","CVE-fixture"]},
-                                {"check":"shipped_components","reason":"unknown_registry_observation","count":1,"advisoryIds":["CVE-fixture-future"]}
+                                {"check":"shipped_components","reason":"unknown_registry_observation","count":2,"advisoryIds":["CVE-fixture-future","CVE-fixture-other"]}
                             ])
                         );
                     }
@@ -1060,7 +1065,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     for gap in &coverage_gaps {
                         assert_eq!(
                             flat.contains(gap["message"].as_str().unwrap()),
-                            verbose || gap["reason"] != "diverged_git_fix_boundary"
+                            verbose || gap["reason"] == "projection_incomplete"
                         );
                     }
                     if name == "cryptography" && verbose {
@@ -1075,14 +1080,18 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         ));
                     }
                     if name == "cryptography" && !verbose {
-                        assert!(flat.contains("5 unresolved advisory checks"));
+                        assert!(flat.contains("7 unresolved advisory checks"));
                         assert!(flat.contains("1 (CVE-fixture): Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC)."));
                         assert!(flat.contains(&format!(
                             "{importing_message} Retry when the import finishes (retry after 16:30 UTC)."
                         )));
                         assert!(flat.contains(&format!(
-                            "(CVE-fixture-future): {new_gap_message} {new_gap_step}"
+                            "2 (CVE-fixture-future, CVE-fixture-other): {new_gap_message} {new_gap_step}"
                         )));
+                        assert!(flat.contains(
+                            "Affected versions unclear. Check the publisher's release ranges."
+                        ));
+                        assert!(!flat.contains(next_step));
                         assert!(!flat.contains("projection incomplete"));
                     }
                     assert_eq!(flat.contains(&artifact), verbose);
