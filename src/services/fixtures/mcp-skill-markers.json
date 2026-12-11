@@ -1,0 +1,58 @@
+[
+  {
+    "name": "LF",
+    "installed": "---\nname: fixture\n---\n<!-- githits-managed-skill v1 version=0.42.0 sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\nGuide\n",
+    "payload": "---\nname: fixture\n---\nGuide\n",
+    "version": "0.42.0"
+  },
+  {
+    "name": "CRLF prerelease",
+    "installed": "---\r\nname: fixture\r\n---\r\n<!-- githits-managed-skill v1 version=0.43.0-rc.1 sha256=b0b5a7e5f8080e35debd0830ef5b2e820f39e3f5114298a1f02657879bb72551 -->\r\nGuide\r\n",
+    "payload": "---\r\nname: fixture\r\n---\r\nGuide\r\n",
+    "version": "0.43.0-rc.1"
+  },
+  {
+    "name": "build metadata",
+    "installed": "---\nname: fixture\n---\n<!-- githits-managed-skill v1 version=0.42.0+build sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\nGuide\n"
+  },
+  {
+    "name": "version prefix",
+    "installed": "---\nname: fixture\n---\n<!-- githits-managed-skill v1 version=v0.42.0 sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\nGuide\n"
+  },
+  {
+    "name": "leading whitespace",
+    "installed": "---\nname: fixture\n---\n<!-- githits-managed-skill v1 version= 0.42.0 sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\nGuide\n"
+  },
+  {
+    "name": "leading zero",
+    "installed": "---\nname: fixture\n---\n<!-- githits-managed-skill v1 version=00.42.0 sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\nGuide\n"
+  },
+  {
+    "name": "unsafe integer",
+    "installed": "---\nname: fixture\n---\n<!-- githits-managed-skill v1 version=9007199254740992.0.0 sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\nGuide\n"
+  },
+  {
+    "name": "duplicate marker",
+    "installed": "---\nname: fixture\n---\n<!-- githits-managed-skill v1 version=0.42.0 sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\n<!-- githits-managed-skill v1 version=0.42.0 sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\nGuide\n"
+  },
+  {
+    "name": "misplaced marker",
+    "installed": "---\nname: fixture\n---\nGuide\n<!-- githits-managed-skill v1 version=0.42.0 sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\n"
+  },
+  {
+    "name": "uppercase hash",
+    "installed": "---\nname: fixture\n---\n<!-- githits-managed-skill v1 version=0.42.0 sha256=68626F91316854ED3511E0ECB7408606E9C9C1E2AB23020D8405EC75CD78DFB8 -->\nGuide\n"
+  },
+  {
+    "name": "checksum mismatch",
+    "installed": "---\nname: fixture\n---\n<!-- githits-managed-skill v1 version=0.42.0 sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\nEdited\n"
+  },
+  {
+    "name": "missing frontmatter",
+    "installed": "<!-- githits-managed-skill v1 version=0.42.0 sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\nGuide\n"
+  },
+  {
+    "name": "missing metadata line",
+    "installed": "---\n---\n<!-- githits-managed-skill v1 version=0.42.0 sha256=68626f91316854ed3511e0ecb7408606e9c9c1e2ab23020d8405ec75cd78dfb8 -->\nGuide\n"
+  }
+]

@@ -282,7 +282,16 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
     use serde_json::json;
     use std::sync::mpsc;
 
-    for modern in [false, true] {
+    for (modern, opt_out) in [(false, ""), (true, ""), (true, "0")] {
+        let home = tempfile::tempdir().unwrap();
+        let skill = home.path().join(".agents/skills/githits-mcp/SKILL.md");
+        std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        let history: Value = serde_json::from_str(include_str!(
+            "../../../src/services/fixtures/mcp-skill-history.json"
+        ))
+        .unwrap();
+        let legacy = history[0]["content"].as_str().unwrap();
+        std::fs::write(&skill, legacy).unwrap();
         let session = if modern {
             "39f4cddb0617cfd6"
         } else {
@@ -331,6 +340,12 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
         command
             .args(["mcp", "start"])
             .env_clear()
+            .current_dir(home.path())
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .env("APPDATA", home.path())
+            .env("GITHITS_DISABLE_SKILL_UPDATE", opt_out)
             .env("npm_lifecycle_event", "npx")
             .env("GITHITS_ENV", "prod")
             .env("GITHITS_PUBLIC_API_URL", url)
@@ -395,6 +410,19 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
             );
             checked_reply(1);
             send(None, "notifications/initialized", json!({}), "", "");
+        }
+        let installed = std::fs::read_to_string(&skill).unwrap();
+        if opt_out.is_empty() {
+            let bundled = &githits_tools::mcp_skill().markdown;
+            let checksum = hex::encode(Sha256::digest(bundled));
+            let marker = format!(
+                "<!-- githits-managed-skill v1 version={} sha256={checksum} -->\n",
+                env!("CARGO_PKG_VERSION")
+            );
+            assert!(installed.contains(&marker));
+            assert_eq!(installed.replacen(&marker, "", 1), *bundled);
+        } else {
+            assert_eq!(installed, legacy, "a non-empty opt-out skips maintenance");
         }
         send(
             Some(2),
@@ -777,6 +805,7 @@ fn code_diff_mcp_renders_a_typed_missing_version_action() {
 fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
     let mut child = command
         .args(["mcp", "start"])
+        .env("GITHITS_DISABLE_SKILL_UPDATE", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

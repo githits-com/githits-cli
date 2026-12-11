@@ -34,12 +34,12 @@ impl LocalAuth {
     pub(super) fn open(scope: String, mode: StorageMode) -> Result<Self, Failure> {
         let home = env::home_dir()
             .ok_or_else(|| configuration("Could not locate the GitHits auth directory."))?;
-        let canonical = super::config_dir()
+        let canonical = crate::app_config::config_dir()
             .ok_or_else(|| configuration("Could not locate the GitHits config directory."))?
             .join("auth");
         let state_dir = home.join(".githits");
         let legacy = std::iter::once(state_dir.clone())
-            .chain(super::mac_legacy_config_dir().map(|dir| dir.join("auth")))
+            .chain(crate::app_config::mac_legacy_config_dir().map(|dir| dir.join("auth")))
             .collect();
         Ok(Self {
             namespace: scope.trim_end_matches('/').to_owned(),

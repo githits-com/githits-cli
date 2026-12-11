@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import installedMcpSkill from "../../../crates/githits/data/installed-mcp-skill.json";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import type { SkillSetup } from "./agent-definitions.js";
 
@@ -70,75 +71,7 @@ export const GUIDANCE_SKILL_TARGETS: Record<
     user?: readonly (readonly string[])[];
     project?: readonly (readonly string[])[];
   }
-> = {
-  "claude-code": {
-    user: [[".claude", "skills"]],
-    project: [[".claude", "skills"]],
-  },
-  cursor: {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  windsurf: {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  vscode: {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  cline: {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  "codex-cli": {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  pi: {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  "gemini-cli": {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  "google-antigravity": {
-    user: [[".gemini", "config", "skills"]],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  opencode: {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  "hermes-agent": {
-    user: [[".hermes", "skills"]],
-  },
-  zed: {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  junie: {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  "qwen-code": {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  kiro: {
-    user: [[".kiro", "skills"]],
-    project: [[".kiro", "skills"]],
-  },
-  "kilo-code": {
-    user: [SHARED_AGENTS_SKILL_ROOT],
-    project: [SHARED_AGENTS_SKILL_ROOT],
-  },
-  "factory-droid": {
-    user: [[".factory", "skills"]],
-    project: [[".factory", "skills"]],
-  },
-};
+> = installedMcpSkill.roots;
 
 /** Legacy skill roots retained only for explicit migration and uninstall. */
 export const HISTORICAL_GUIDANCE_SKILL_TARGETS: Record<

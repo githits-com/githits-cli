@@ -163,7 +163,7 @@ content remains configured across CLI upgrades without a marker-only rewrite.
 Explicit init enrolls an unchanged unmarked installation and keeps its existing
 overwrite policy for differing content.
 
-The root CLI's local MCP startup updater inspects only existing
+The TypeScript and Rust local MCP startup updaters inspect only existing
 `githits-mcp/SKILL.md` targets beneath existing active user roots and project
 roots derived from the startup working directory (`cwd`) in the shared init
 map. It does not walk parent directories or discover Git roots, create roots,
@@ -218,6 +218,10 @@ Implementation references:
 - `src/services/mcp-skill-content.test.ts` checks that the 25 fixture hashes
   match the unique legacy array.
 - `src/services/skill-config.ts` owns the local update policy reader.
+- `crates/githits/src/mcp_skill.rs` owns native startup maintenance.
+  Both hosts consume the active roots and legacy hashes in
+  `crates/githits/data/installed-mcp-skill.json`. The native host shares
+  raw config lookup with auth and keeps each section's validation separate.
 
 The shared root is intentionally visible to every compatible agent that reads
 it. The Ready/Next Steps output says this explicitly for successful or already

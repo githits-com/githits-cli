@@ -1,3 +1,4 @@
+mod app_config;
 mod attribution;
 mod auth;
 mod changelog;
@@ -8,6 +9,7 @@ mod example;
 mod grep;
 mod list;
 mod mcp;
+mod mcp_skill;
 mod package_report;
 mod read;
 mod research;
