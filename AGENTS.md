@@ -175,8 +175,11 @@ and embedding.
 - For coordinated CLI and MCP releases, keep the MCP minor aligned with the CLI minor for discoverability. The first MCP release for a CLI minor starts at `X.Y.0`; later MCP-package-visible changes in that CLI minor bump the MCP patch.
 - A request to audit, prepare, create, cut, or release a version authorizes release preparation through opening the release PR only; it does not authorize merging, enabling auto-merge, tagging, or publishing. Merging requires separate, explicit human approval given after the release PR exists and identifying that PR. Earlier release requests do not count. Stop after opening the PR, report its URL and check status, and wait for that approval.
 - Successful `Main` runs on `main` trigger both root and MCP release workflows. The MCP workflow publishes only when the package version is not already published; manual dispatch is for recovery or dry runs.
-- Release preparation consumes all fragments into separate versioned sections
-  for each released artifact and deletes the consumed files.
+- Release preparation groups applicable fragments into separate versioned
+  sections for each released artifact and deletes the consumed files. While the
+  native GitHits client has no public distribution, leave its native-only
+  fragments pending with `none` for both npm packages. Use `skip-changelog` on
+  native-only PRs to exclude them from generated npm release notes.
 - Validate package behavior from outside root path aliases. Repo-local imports can hide package export-map or declaration problems.
 
 ### Common Pitfalls

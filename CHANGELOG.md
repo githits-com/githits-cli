@@ -7,34 +7,12 @@ are historical records and change only to correct blatant factual errors.
 
 ## [githits 0.44.0] - 2026-12-11
 
-The npm CLI remains TypeScript-based. The native Rust changes below are in development.
-
 ### Added
 
 - **Bundled advisory evidence** - npm vulnerability reports show potentially applicable advisories in unrated groups by shipped component, version, and platform, with regular package findings counted separately. Verbose and JSON reports include per-advisory executable evidence and verified fixes when available. npm reports require the grouped backend schema.
 - **HTTP request diagnostics** - Report method, path, status, duration, and response bytes for successful and failed transport requests with `GITHITS_DEBUG=http-request`.
 - **Batch package overviews** - Inspect up to 30 package targets with repeatable `githits pkg info --package` or MCP `pkg_info` `targets`. Each target can select its own release. Results preserve input order, duplicates and per-target errors.
 - **Local Claude eval comparisons** - Maintainers can export normalized Claude CLI skills runs to Braintrust and compare candidate runs against a verified matching Claude baseline.
-- **Native agent eval launcher** - One-off local MCP and skills evals can select a release-built Rust binary for isolated comparisons with TypeScript.
-- **Native auth lifecycle** - The in-development Rust CLI can inspect and clear existing logins and refresh stored OAuth credentials for CLI and MCP requests.
-- **Native browser login** - The native CLI signs in through the browser and shares the existing OAuth session with the TypeScript CLI.
-- **Native Doctor** - The in-development Rust CLI reports runtime, environment, service URLs, config, and auth storage in redacted text and JSON for troubleshooting.
-- **Native example validation** - Add a zero-credit loopback smoke case for the unreleased native `example` command and `get_example` tool, with explicit opt-in for live generation.
-- **Native MCP discovery and Skills** - The experimental Rust stdio host supports modern discovery and the TypeScript host's legacy revisions, and serves the canonical GitHits skill to modern clients.
-- **Native MCP skill upkeep** - Local Rust MCP startup refreshes recognized installed GitHits guidance while preserving user edits, aliases, file modes, and opt-outs.
-- **Native npm update checks** - The experimental Rust binary shows update notices on eligible terminals and applies cached npm deprecations before starting CLI and stdio MCP commands.
-- **Native changelog comparison** - Add paired smoke coverage for release history, exact notes and statements, and version recovery in the experimental native CLI and MCP.
-- **Native upgrade review comparison** - Add paired smoke coverage for experimental native package upgrade reviews, including ordered batches and incomplete evidence.
-- **Native Research** - The in-development Rust CLI and its MCP server can show live Research progress, render answers with native source pointers, and continue conversations by thread ID once the public Research stream and display response are deployed.
-- **Native account settings** - The in-development Rust CLI can view and update account settings and confirm Terms of Service acceptance. The command supports the same public setting names and JSON results as the TypeScript CLI.
-- **Native target resolution comparison** - Add paired smoke coverage for experimental native resolver output and its public API gaps.
-- **Native TLS diagnostics** - The experimental Rust CLI's `githits doctor` reports CA override status without showing paths and flags an empty directory list as ignored. The configuration guide explains platform trust stores and Linux PEM overrides.
-- **Native code diff smoke coverage** - Repository smoke scripts compare inventory, stat and patch views, file bounds and typed recovery across the Rust and TypeScript CLI and MCP paths.
-- **Native dependency smoke coverage** - Repository smoke scripts compare dependency inventory, groups, graph, issues, and version recovery across Rust and TypeScript CLI and MCP paths.
-- **Native list smoke coverage** - Repository smoke scripts compare inventory with TypeScript and replay returned file and documentation locators through the Rust CLI and MCP server.
-- **Native vulnerability smoke comparison** - Add the `pkg_vulns` smoke case to compare experimental Rust CLI and MCP vulnerability reports against TypeScript.
-- **Native read smoke coverage** - Repository smoke scripts can compare native reads against TypeScript and replay grep read locators through the Rust CLI and MCP server.
-- **Native search smoke coverage** - Repository smoke scripts compare multi-target search, pagination, and retained search status across the Rust and TypeScript CLI and MCP paths.
 
 ### Changed
 
@@ -48,7 +26,7 @@ The npm CLI remains TypeScript-based. The native Rust changes below are in devel
 - **Consistent keychain sign-in reads** - Local CLI and MCP credential reads now wait for a concurrent refresh or logout, so they read a complete set of Windows credential chunks and avoid stale session metadata. Read-only keychain access still works on macOS and Linux when a sandbox denies the lock.
 - **MCP guide target examples** - Use uppercase placeholders so package and repository target examples remain readable when Claude loads the served GitHits skill.
 - **Example timeout recovery** - Show a retryable timeout when OAuth refresh reaches its deadline or the token endpoint returns HTTP 504. Reserve Agent sessions guidance for timeouts from the example request itself.
-- **Saved example identity and timeouts** - Use the saved footer's solution ID. After a timeout, the CLI points to Agent sessions in the selected web app and tells users to allow 5-10 minutes for the example to appear. MCP tells agents to avoid automatic resubmission and ask the user to check Agent sessions. The Rust hosts also give this guidance for other failures where delivery was uncertain.
+- **Saved example identity and timeouts** - Use the saved footer's solution ID. After a timeout, the CLI points to Agent sessions in the selected web app and tells users to allow 5-10 minutes for the example to appear. MCP tells agents to avoid automatic resubmission and ask the user to check Agent sessions.
 - **Grep recovery hints** - Show the reason for each unavailable target on its own line in CLI errors.
 - **Retry a sign-in that could not be saved** - If browser sign-in succeeds but the CLI cannot save credentials, the CLI tells you to run `githits login --force` once credential storage is writable.
 - **MCP validation argument names** - Read directory-path and list file-filter errors now name the arguments accepted by the tools.
@@ -66,10 +44,6 @@ The npm CLI remains TypeScript-based. The native Rust changes below are in devel
 - **Show open advisories in compact upgrade reviews** - Batch text shows the highest-priority confirmed target advisory IDs and severity, the omitted count, and assessment gaps. TypeScript CLI and MCP text include original advisory links when available.
 - **Upgrade review validation** - Name the CLI argument that contains an invalid version and report an unsupported MCP registry once.
 - **Validate upgrade review target arguments** - The CLI accepts matching package-qualified `--to` values and reports mismatches locally. Structured MCP version fields give an argument error for package coordinates and ranges.
-- **Native credential storage** - The Linux release binary uses Secret Service without depending on the system libdbus library. Release tests verify shared TypeScript credentials in isolated Linux and Windows keyrings.
-- **Native MCP request cancellation and attribution** - Cancelling a native tool call releases its HTTP work. Requests carry the local session and the MCP client's identity, and request diagnostics omit those identifiers.
-- **Native read validation** - Verify the experimental CLI and MCP read outputs preserve commit dates, symbol candidates, and missing-symbol recovery.
-- **Native settings and Doctor** - Validate setting values and terms confirmation before loading account credentials, reject account redirects, and show the selected production API URL in Doctor.
 
 ### Security
 
@@ -98,7 +72,7 @@ Hosted MCP users receive these changes after the hosted service adopts and deplo
 
 - **MCP guide target examples** - Use uppercase placeholders so package and repository target examples remain readable when Claude loads the served GitHits skill.
 - **Example timeout recovery** - Show a retryable timeout when OAuth refresh reaches its deadline or the token endpoint returns HTTP 504. Reserve Agent sessions guidance for timeouts from the example request itself.
-- **Saved example identity and timeouts** - Use the saved footer's solution ID. After a timeout, the CLI points to Agent sessions in the selected web app and tells users to allow 5-10 minutes for the example to appear. MCP tells agents to avoid automatic resubmission and ask the user to check Agent sessions. The Rust hosts also give this guidance for other failures where delivery was uncertain.
+- **Saved example identity and timeouts** - Use the saved footer's solution ID. After a timeout, the CLI points to Agent sessions in the selected web app and tells users to allow 5-10 minutes for the example to appear. MCP tells agents to avoid automatic resubmission and ask the user to check Agent sessions.
 - **MCP validation argument names** - Read directory-path and list file-filter errors now name the arguments accepted by the tools.
 - **Readable package vulnerability rows** - Mark withdrawn advisories in CLI and MCP text without relying on color, and wrap long compact summaries to the available width.
 - **Package overview terminal output** - Strip terminal control sequences from publisher metadata rendered by `pkg info` and `pkg_info` text while preserving the original values in JSON.
