@@ -1059,6 +1059,9 @@ Reads a documentation page returned by `docs list` or search results. Use a suff
 
 ### `githits code diff`
 
+With interactive stdin and stdout, the CLI offers browser sign-in when no
+session is available, then runs the comparison.
+
 ```sh
 githits code diff npm:express 4.18.1..4.18.2
 githits code diff npm:express 4.18.1..4.18.2 --stat

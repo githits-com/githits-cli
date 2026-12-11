@@ -79,6 +79,7 @@ export const AUTHENTICATED_COMMANDS = [
   "code files",
   "code read",
   "code grep",
+  "code diff",
   "docs list",
   "docs read",
   "pkg info",

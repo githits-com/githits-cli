@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { ok } from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { defaultCodeDiffResult } from "../src/services/test-helpers.js";
 import { createIsolatedSmokeEnvironment } from "./smoke-environment.ts";
 import {
   appendCliArgs,
@@ -21,10 +22,12 @@ const emptyResult = {
   totalMatches: 0,
 };
 
-test.skipIf(process.platform === "win32").each(["text", "json", "cancel"])(
-  "TypeScript grep automatic sign-in in a PTY (%s)",
+test
+  .skipIf(process.platform === "win32")
+  .each(["text", "json", "cancel", "code diff"])(
+  "TypeScript automatic sign-in in a PTY (%s)",
   async (mode) => {
-    const isolated = createIsolatedSmokeEnvironment("githits-grep-sign-in-", {
+    const isolated = createIsolatedSmokeEnvironment("githits-auto-sign-in-", {
       PATH: process.env.PATH,
     });
     const requests: string[] = [];
@@ -60,8 +63,15 @@ test.skipIf(process.platform === "win32").each(["text", "json", "cancel"])(
               "Bearer fixture-grep-access",
             );
             const body = (await request.json()) as {
+              query: string;
               variables: { pattern: string };
             };
+            if (mode === "code diff") {
+              expect(body.query).toContain("codeDiff(");
+              return Response.json({
+                data: { codeDiff: defaultCodeDiffResult },
+              });
+            }
             expect(body.variables.pattern).toBe("router");
             return Response.json({ data: { grep: emptyResult } });
           }
@@ -77,12 +87,22 @@ test.skipIf(process.platform === "win32").each(["text", "json", "cancel"])(
         mode: 0o700,
       });
     }
-    const args = [
-      "grep",
-      "router",
-      "npm:express",
-      ...(mode === "text" ? [] : ["--json"]),
-    ];
+    const args =
+      mode === "code diff"
+        ? [
+            "code",
+            "diff",
+            "npm:express",
+            "4.18.1..4.18.2",
+            "--name-only",
+            "--json",
+          ]
+        : [
+            "grep",
+            "router",
+            "npm:express",
+            ...(mode === "text" ? [] : ["--json"]),
+          ];
     const timeout = AbortSignal.timeout(8_000);
     const decoder = new TextDecoder();
     let stdout = "";
@@ -91,7 +111,7 @@ test.skipIf(process.platform === "win32").each(["text", "json", "cancel"])(
         "/bin/sh",
         "-c",
         'log=$1; shift; exec "$@" 2>"$log"',
-        "grep-smoke",
+        "sign-in-smoke",
         stderrPath,
         ...appendCliArgs(SOURCE_CLI_LAUNCH_TARGET, args),
       ],
@@ -125,7 +145,7 @@ test.skipIf(process.platform === "win32").each(["text", "json", "cancel"])(
           link = browserLink.exec(readFileSync(stderrPath, "utf8"))?.[1];
         if (!link) await Bun.sleep(10);
       }
-      ok(link, "grep should offer the sign-in URL on stderr");
+      ok(link, "the CLI should offer the sign-in URL on stderr");
       const signIn = new URL(link);
       expect(signIn.origin).toBe(fixture.url.origin);
       const callback = new URL(signIn.searchParams.get("redirect_uri") ?? "");
@@ -166,7 +186,12 @@ test.skipIf(process.platform === "win32").each(["text", "json", "cancel"])(
         expect(diagnostics).toContain(
           "Authentication complete. Running command...",
         );
-        if (mode === "json") {
+        if (mode === "code diff") {
+          expect(JSON.parse(output)).toMatchObject({
+            view: "name-only",
+            files: [{ path: "lib/express.js" }],
+          });
+        } else if (mode === "json") {
           expect(JSON.parse(output)).toMatchObject({
             hits: [],
             totalMatches: 0,

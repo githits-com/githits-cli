@@ -31,10 +31,6 @@ describe("authenticated command metadata", () => {
       ],
       ["uninstall", "Removes local agent configuration without signing in."],
       ["code", "Groups the source navigation commands."],
-      [
-        "code diff",
-        "Uses credentials but stays outside the auto-login policy.",
-      ],
       ["docs", "Groups the documentation commands."],
       ["pkg", "Groups the package commands."],
     ]);
