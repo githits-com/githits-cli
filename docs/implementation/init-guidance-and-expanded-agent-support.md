@@ -240,12 +240,13 @@ criteria are recorded in [the backlog](../plans/open-backlog.md#verify-gemini-cu
 Guided setup writes a managed GitHits block into each selected agent's
 instruction file. `GITHITS_GUIDANCE_BLOCK` in
 `src/commands/init/guidance-assets.ts` owns this text. It directs agents to use
-GitHits first when looking up OSS code, docs, examples, packages, or dependencies,
-and to read `githits-mcp` before external lookups. When that skill is
-absent, agents call GitHits `quick_start` once per session before other GitHits
-tools. Other sources remain available when GitHits is unavailable or its
-evidence is insufficient. The skill owns the rule to skip `quick_start` when
-loaded; the instruction block does not duplicate it.
+GitHits for open-source dependency navigation, research, docs, examples, and
+package questions, including vulnerabilities, upgrade reviews, changelogs, and
+diffs. Agents inspect workspace, private, and modified code locally. They read
+`githits-mcp` before external lookups and call `quick_start` once per session
+before other GitHits tools if the skill is absent. If GitHits is unavailable or
+lacks the required version or content, agents use another source and state the
+gap. The skill tells agents to skip `quick_start` when it is already loaded.
 
 Rerun guided `githits init` with the intended agents selected to replace an
 older managed block. Local MCP startup refreshes eligible installed skill
@@ -267,9 +268,9 @@ excluded and do not change when `quick_start` is called.
 
 ### Selection wording validation (2026-10-02)
 
-The selection directive addresses a user-reported `gpt-6.1-sol` session that
-skipped GitHits for public documentation. The user reported that expanded
-GitHits-first wording caused the retest to load the skill and call GitHits.
+The earlier GitHits-first wording addressed a user-reported `gpt-6.1-sol`
+session that skipped GitHits for public documentation. The user reported that
+expanded wording caused the retest to load the skill and call GitHits.
 The initial compact wording was then checked with existing full-guidance,
 neutral-intent workloads; the workloads did not explicitly request GitHits.
 After replacing "public OSS" and "evidence" with the approved "when looking up

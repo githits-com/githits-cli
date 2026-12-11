@@ -5718,6 +5718,13 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
         commandHelp.stdout.includes("--no-browser"),
         `${command} help should expose the manual browser option`,
       );
+      if (command === "init") {
+        assert(
+          commandHelp.stdout.includes("--remote") &&
+            commandHelp.stdout.includes("--local"),
+          "init help should expose both setup profiles",
+        );
+      }
 
       const invalidPort = await runCliWithEnv(
         [command, "--port", "8765extra"],
@@ -5735,13 +5742,6 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
       );
     }
 
-    const initHelp = await runCliWithEnv(["init", "--help"], env);
-    assert(
-      initHelp.exitCode === 0 &&
-        initHelp.stdout.includes("--remote") &&
-        initHelp.stdout.includes("--local"),
-      "init help should expose both setup profiles",
-    );
     const conflictingProfiles = await runCliWithEnv(
       ["init", "--remote", "--local", "--detect-agents", "--json"],
       env,
