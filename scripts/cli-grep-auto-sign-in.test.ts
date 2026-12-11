@@ -118,7 +118,7 @@ test.skipIf(process.platform === "win32").each(["text", "json", "cancel"])(
     try {
       // Stdin and stdout use the PTY, with stderr captured independently.
       const browserLink =
-        /^ {2}(http:\/\/127\.0\.0\.1:\d+\/authorize\?[^\r\n]+)$/m;
+        /^ {2}(http:\/\/127\.0\.0\.1:\d+\/authorize\?[^\r\n]+)\r?\n/m;
       let link: string | undefined;
       while (!link && child.exitCode === null && !timeout.aborted) {
         if (existsSync(stderrPath))

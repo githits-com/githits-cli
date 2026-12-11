@@ -62,7 +62,7 @@ export function registerCliCommands(
   registerVulnsCommand(program);
 }
 
-/** Register the requested command groups, or all groups for root help. */
+/** Register groups for the invocation and append auth last in the help order. */
 export async function registerRequestedCliCommands(
   program: Command,
   argv: readonly string[],
