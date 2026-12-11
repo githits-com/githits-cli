@@ -21,6 +21,7 @@ import { describe, expect, it, mock, spyOn } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
 import type {
   PackageIntelligenceService,
+  VulnerabilityCoverageGap,
   VulnerabilityReport,
 } from "@githits/core-internal";
 import {
@@ -1434,15 +1435,25 @@ describe("unified findings parity and exit status", () => {
       };
       const retryAt = "2026-12-10T18:30:00+02:00";
       const nextStep = "Check the publisher's affected releases.";
-      const coverageGaps =
+      const coverageGaps: VulnerabilityCoverageGap[] =
         fixture.name === "cryptography"
-          ? ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"].map((id) => ({
-              check: "shipped_components",
-              reason: "diverged_git_fix_boundary",
-              message: `${id} has a diverged upstream fix boundary.`,
-              nextStep,
-              ...(id === "CVE-fixture" ? { retryAt } : {}),
-            }))
+          ? [
+              ...["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"].map(
+                (id) => ({
+                  check: "shipped_components",
+                  reason: "diverged_git_fix_boundary",
+                  message: `${id} has a diverged upstream fix boundary.`,
+                  nextStep,
+                  ...(id === "CVE-fixture" ? { retryAt } : {}),
+                }),
+              ),
+              {
+                check: "package_version_ranges",
+                reason: "invalid_range",
+                message: "The package version range could not be evaluated.",
+                nextStep,
+              },
+            ]
           : [];
       const replacement = hasReplacement
         ? {
@@ -1705,7 +1716,7 @@ describe("unified findings parity and exit status", () => {
               );
             } else {
               expect(text).toContain(
-                "3 unresolved advisory checks. 3 divergent Git fix boundaries.",
+                "4 unresolved advisory checks. 3 divergent Git fix boundaries, 1 invalid range.",
               );
               expect(text).not.toContain(nextStep);
             }
@@ -1723,6 +1734,11 @@ describe("unified findings parity and exit status", () => {
       expect(compact).not.toHaveProperty("summary.coverageGaps");
       if (coverageGaps.length) {
         expect(compact).toHaveProperty("summary.coverageGapCounts", [
+          {
+            check: "package_version_ranges",
+            reason: "invalid_range",
+            count: 1,
+          },
           {
             check: "shipped_components",
             reason: "diverged_git_fix_boundary",
