@@ -1,0 +1,43 @@
+{
+  "component_advisories": [
+    {
+      "advisory_id": "FIX-0",
+      "severity_score": null,
+      "severity_type": null,
+      "severity_band": "UNSCORED"
+    },
+    {
+      "advisory_id": "FIX-B",
+      "severity_score": 8.5,
+      "severity_type": "CVSS_V3",
+      "severity_band": "HIGH"
+    },
+    {
+      "advisory_id": "FIX-D",
+      "severity_score": 2.4,
+      "severity_type": "CVSS_V3",
+      "severity_band": "LOW"
+    },
+    {
+      "advisory_id": "FIX-A",
+      "severity_score": 8.5,
+      "severity_type": "CVSS_V3",
+      "severity_band": "HIGH"
+    },
+    {
+      "advisory_id": "FIX-C",
+      "severity_score": 9.8,
+      "severity_type": "CVSS_V3",
+      "severity_band": "CRITICAL"
+    }
+  ],
+  "component_severity_summary": {
+    "highest_score": 9.8,
+    "critical": 1,
+    "high": 2,
+    "medium": 0,
+    "low": 1,
+    "unscored": 1
+  },
+  "expected_ranked_line": "    Top advisories: FIX-C, FIX-A, FIX-B +2 more"
+}

@@ -3,6 +3,7 @@ import type {
   VulnerabilityEvidence,
   VulnerabilityReport,
 } from "@githits/core-internal";
+import bundledRanking from "../../../../crates/githits-api/tests/fixtures/bundled-component-ranking.json";
 import {
   buildPackageVulnerabilitiesSuccessPayload,
   formatPackageVulnerabilitiesTerminal,
@@ -159,6 +160,36 @@ describe("ordinary package and Related output", () => {
       ).toContain(summary);
     },
   );
+
+  it("shows the three highest scoring component advisories with stable ties", () => {
+    const report = fixture();
+    const security = report.security!;
+    const { highest_score, ...counts } =
+      bundledRanking.component_severity_summary;
+    security.bundledAdvisoryGroups = [
+      {
+        component: "SQLite",
+        componentVersion: "3.50.1",
+        platform: "Linux x64",
+        artifactPath: "/fixture.whl",
+        matchBasis: "VERIFIED_NATIVE_IDENTITY",
+        uncertaintyFlags: [],
+        upstreamCommit: null,
+        advisoryCount: bundledRanking.component_advisories.length,
+        componentSeveritySummary: { highestScore: highest_score, ...counts },
+        componentAdvisories: bundledRanking.component_advisories.map((row) => ({
+          advisoryId: row.advisory_id,
+          severityScore: row.severity_score,
+          severityType: row.severity_type,
+          severityBand: row.severity_band,
+        })),
+      },
+    ];
+    const output = formatPackageVulnerabilitiesTerminal(report, {
+      terminalWidth: 80,
+    });
+    expect(output.split("\n")).toContain(bundledRanking.expected_ranked_line);
+  });
 
   it("keeps independent package and overlapping bundled counts separate", () => {
     const report = fixture();

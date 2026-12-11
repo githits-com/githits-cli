@@ -442,6 +442,45 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
 }
 
 #[tokio::test]
+async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+
+    let ranking: Value = serde_json::from_str(include_str!(
+        "../../githits-api/tests/fixtures/bundled-component-ranking.json"
+    ))
+    .unwrap();
+    let ids = ranking["component_advisories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["advisory_id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &ids);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    let group = &mut regular["vulnerabilities"]["bundled"]["groups"][0];
+    group["component_advisories"] = ranking["component_advisories"].clone();
+    group["component_severity_summary"] = ranking["component_severity_summary"].clone();
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let output = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 80,
+    });
+    assert!(
+        output
+            .lines()
+            .any(|line| line == ranking["expected_ranked_line"].as_str().unwrap())
+    );
+}
+
+#[tokio::test]
 async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
