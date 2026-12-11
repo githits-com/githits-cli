@@ -617,7 +617,63 @@ describe("CLI parser output", () => {
   });
 });
 
-async function runIsolatedCli(args: string[]): Promise<{
+describe("local sign-in guidance", () => {
+  it.each([
+    {
+      name: "the production preset",
+      preset: "prod",
+      overrideUrl: undefined,
+      expected: undefined,
+    },
+    {
+      name: "the development preset",
+      preset: "dev",
+      overrideUrl: undefined,
+      expected: ["https://mcp-dev.githits.com", "the development"],
+    },
+    {
+      name: "a custom URL override with sensitive components",
+      preset: "dev",
+      overrideUrl:
+        "https://fixture-user:fixture-password@example.test/mcp?fixture-query#fixture-fragment",
+      expected: ["https://example.test/mcp", "a custom"],
+    },
+    {
+      name: "an explicit override to the production URL",
+      preset: "prod",
+      overrideUrl: "https://mcp.githits.com",
+      expected: ["https://mcp.githits.com", "a custom"],
+    },
+  ])("describes auth for $name", async ({ preset, overrideUrl, expected }) => {
+    const result = await runIsolatedCli(
+      ["research", "How does routing work?"],
+      {
+        GITHITS_ENV: preset,
+        GITHITS_MCP_URL: overrideUrl,
+      },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toStartWith(
+      "No local GitHits authentication token found.",
+    );
+    expect(result.stderr).toContain("githits login");
+    if (expected) {
+      const [url, label] = expected;
+      expect(result.stderr).toContain(
+        `  Environment: ${url}\n  You're using ${label} environment.\n`,
+      );
+    } else {
+      expect(result.stderr).not.toContain("Environment:");
+    }
+    expect(result.stderr).not.toContain("fixture-");
+  });
+});
+
+async function runIsolatedCli(
+  args: string[],
+  overrides: NodeJS.ProcessEnv = {},
+): Promise<{
   exitCode: number;
   stdout: string;
   stderr: string;
@@ -637,6 +693,7 @@ async function runIsolatedCli(args: string[]): Promise<{
           GITHITS_AUTH_STORAGE: "file",
           GITHITS_DISABLE_UPDATE_CHECK: "1",
           NO_COLOR: "1",
+          ...overrides,
         },
         configHome,
       ),

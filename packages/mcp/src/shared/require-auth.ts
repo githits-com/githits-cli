@@ -55,20 +55,3 @@ export function buildAuthRequiredErrorPayload(
     details: { authSource: "local" },
   };
 }
-
-export function formatAuthRequiredForTerminal(
-  error: AuthRequiredError,
-): string {
-  const lines = [`${error.message}\n`];
-
-  if (error.mcpUrl !== "https://mcp.githits.com") {
-    lines.push(`  Environment: ${error.mcpUrl}`);
-    lines.push("  You're using a custom environment.\n");
-  }
-
-  lines.push("To authenticate:");
-  lines.push("  githits login\n");
-  lines.push("Or set GITHITS_API_TOKEN environment variable.");
-  lines.push("\nNeed help? support@githits.com");
-  return lines.join("\n");
-}

@@ -8,7 +8,6 @@ import {
 import {
   AuthRequiredError,
   buildAuthRequiredErrorPayload,
-  formatAuthRequiredForTerminal,
   formatMappedErrorText,
   mapGitHitsServiceError,
 } from "@githits/mcp/internal";
@@ -108,6 +107,41 @@ export function handleCliError(
     "Run 'githits doctor' to diagnose, or report this at https://github.com/githits-com/githits-cli/issues\n",
   );
   deps.exit(1);
+}
+
+function formatAuthRequiredForTerminal(error: AuthRequiredError): string {
+  const lines = [`${error.message}\n`];
+  const environment =
+    process.env.GITHITS_MCP_URL !== undefined
+      ? "a custom"
+      : process.env.GITHITS_ENV === "dev"
+        ? "the development"
+        : undefined;
+  const url = environment && sanitizedAuthNamespace(error.mcpUrl);
+  if (url) {
+    lines.push(`  Environment: ${url}`);
+    lines.push(`  You're using ${environment} environment.\n`);
+  }
+
+  lines.push("To authenticate:");
+  lines.push("  githits login\n");
+  lines.push("Or set GITHITS_API_TOKEN environment variable.");
+  lines.push("\nNeed help? support@githits.com");
+  return lines.join("\n");
+}
+
+function sanitizedAuthNamespace(namespace: string): string | undefined {
+  try {
+    const url = new URL(namespace);
+    if (!url.host) return undefined;
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    return url.href.replace(/\/+$/, "");
+  } catch {
+    return undefined;
+  }
 }
 
 function isUserFacingError(error: unknown): error is Error {

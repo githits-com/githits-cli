@@ -2,7 +2,6 @@ import { describe, expect, it, spyOn } from "bun:test";
 import {
   AuthRequiredError,
   buildAuthRequiredErrorPayload,
-  formatAuthRequiredForTerminal,
   requireAuth,
 } from "./require-auth.js";
 
@@ -38,25 +37,6 @@ describe("requireAuth", () => {
     ).toThrow(
       "No local GitHits authentication token found to start MCP server.",
     );
-  });
-
-  it("formats terminal recovery text", () => {
-    let thrown: unknown;
-    try {
-      requireAuth({
-        hasValidToken: false,
-        mcpUrl: "https://custom.example.com",
-      });
-    } catch (error) {
-      thrown = error;
-    }
-
-    expect(thrown).toBeInstanceOf(AuthRequiredError);
-    const output = formatAuthRequiredForTerminal(thrown as AuthRequiredError);
-    expect(output).toContain("custom.example.com");
-    expect(output).toContain("custom environment");
-    expect(output).toContain("githits login");
-    expect(output).toContain("support@githits.com");
   });
 
   it("builds the JSON error envelope", () => {
