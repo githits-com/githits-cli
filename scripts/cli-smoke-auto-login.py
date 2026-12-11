@@ -37,6 +37,7 @@ RESEARCH_ARGS = ["research", "npm:express", "How does routing work?"]
 RESEARCH_ANSWER = {"display_markdown": "Fixture research answer."}
 RESEARCH_STREAM = "/v1/experimental/research/stream"
 NATIVE_GREP = "/v1/grep"
+NATIVE_CODE_DIFF = "/v1/code/diff"
 LOOPBACK = build_opener(ProxyHandler({}))
 
 
@@ -79,7 +80,7 @@ class Fixture(BaseHTTPRequestHandler):
             else:
                 assert form["grant_type"] in (["authorization_code"], ["refresh_token"])
                 self.reply(TOKENS)
-        elif path in (*EXAMPLE_PATHS, NATIVE_GREP):
+        elif path in (*EXAMPLE_PATHS, NATIVE_GREP, NATIVE_CODE_DIFF):
             assert self.headers["Authorization"] == "Bearer fixture-access"
             self.reply({"code": "TERMS_ACCEPTANCE_REQUIRED",
                         "detail": "Terms acceptance required.",
@@ -338,15 +339,23 @@ def main():
             ]:
                 check(server, entry, research_path)
                 print(f"{name} automatic sign-in parity cases passed")
-            # Native unified grep resumes through its authenticated API.
-            grep = ["grep", "router", "npm:express", "--json"]
-            code, stdout, stderr, calls = run(server, [str(native)], grep)
-            assert code == 1 and stdout == ""
-            assert "Authentication complete. Running command..." in stderr
-            assert json.loads(stderr.splitlines()[-1])["code"] == "TERMS_ACCEPTANCE_REQUIRED"
-            assert calls == [
-                ("GET", DISCOVER), ("POST", "/register"), ("POST", "/token"), ("POST", NATIVE_GREP),
-            ]
+            for args, path in [
+                (["grep", "router", "npm:express"], NATIVE_GREP),
+                (["code", "diff", "npm:express", "4.18.1..4.18.2", "--name-only"], NATIVE_CODE_DIFF),
+            ]:
+                code, stdout, stderr, calls = run(server, [str(native)], [*args, "--json"])
+                assert code == 1 and stdout == ""
+                assert "Authentication complete. Running command..." in stderr
+                assert json.loads(stderr.splitlines()[-1])["code"] == "TERMS_ACCEPTANCE_REQUIRED"
+                assert calls == [
+                    ("GET", DISCOVER), ("POST", "/register"), ("POST", "/token"), ("POST", path),
+                ]
+            args = ["code", "diff", "npm:express", "4.18.1..4.18.2", "--stat", "--name-only", "--json"]
+            code, stdout, stderr, calls = run(server, [str(native)], args)
+            assert code == 1 and stdout == "" and not calls
+            error = json.loads(stderr)
+            assert error["code"] == "INVALID_ARGUMENT"
+            assert "Choose only one diff view" in error["error"]
             # The native public API lacks explanations, so this is a local error.
             args = ["example", "fixture query", "--explain", "--json"]
             code, stdout, stderr, calls = run(server, [str(native)], args)
