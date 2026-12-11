@@ -1,3 +1,4 @@
+mod auto_login;
 mod browser;
 mod callback;
 mod commands;
@@ -11,6 +12,7 @@ mod storage;
 
 use crate::app_config::{ConfigFile, default_config_path, read_config_file};
 use crate::{Failure, auth_failure, configuration, service_url};
+pub(crate) use auto_login::AutoLogin;
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, ApiError, BearerToken, Url};
 pub(crate) use login::{LoginArgs, PORT_REQUIREMENT};
@@ -76,7 +78,9 @@ pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Fa
     }
     let scope = scope.to_owned();
     let store = session::blocking(move || LocalAuth::configured(scope).map(Arc::new)).await?;
-    let tokens = session::resolve(store.clone()).await?;
+    let tokens = session::resolve(store.clone())
+        .await?
+        .ok_or_else(missing_credential)?;
     let bearer = BearerToken::new(&tokens.access_token).map_err(|_| missing_credential())?;
     Ok(Credential {
         bearer,

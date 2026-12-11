@@ -11,6 +11,7 @@ use std::env;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use time::OffsetDateTime;
 
 pub(super) struct LocalAuth {
     pub(super) scope: String,
@@ -21,6 +22,14 @@ pub(super) struct LocalAuth {
     state_dir: PathBuf,
     legacy: Vec<PathBuf>,
     keyring: Box<dyn Keyring>,
+}
+
+fn canonical_auth_dir() -> Option<PathBuf> {
+    crate::app_config::config_dir().map(|dir| dir.join("auth"))
+}
+
+fn session_namespace(scope: &str) -> &str {
+    scope.trim_end_matches('/')
 }
 
 impl LocalAuth {
@@ -34,15 +43,14 @@ impl LocalAuth {
     pub(super) fn open(scope: String, mode: StorageMode) -> Result<Self, Failure> {
         let home = env::home_dir()
             .ok_or_else(|| configuration("Could not locate the GitHits auth directory."))?;
-        let canonical = crate::app_config::config_dir()
-            .ok_or_else(|| configuration("Could not locate the GitHits config directory."))?
-            .join("auth");
+        let canonical = canonical_auth_dir()
+            .ok_or_else(|| configuration("Could not locate the GitHits config directory."))?;
         let state_dir = home.join(".githits");
         let legacy = std::iter::once(state_dir.clone())
             .chain(crate::app_config::mac_legacy_config_dir().map(|dir| dir.join("auth")))
             .collect();
         Ok(Self {
-            namespace: scope.trim_end_matches('/').to_owned(),
+            namespace: session_namespace(&scope).to_owned(),
             scope,
             mode,
             config_path: canonical.with_file_name("config.toml"),
@@ -50,6 +58,12 @@ impl LocalAuth {
             state_dir,
             legacy,
             keyring: Box::new(SystemKeyring),
+        })
+    }
+
+    pub(super) fn has_recent_session(scope: &str) -> bool {
+        canonical_auth_dir().is_some_and(|dir| {
+            files::has_recent_session(&dir, session_namespace(scope), OffsetDateTime::now_utc())
         })
     }
 
@@ -74,7 +88,7 @@ impl LocalAuth {
         self.read_tokens(lock.is_some())
     }
 
-    fn read_tokens(&self, save_metadata: bool) -> Result<Option<StoredToken>, Failure> {
+    fn read_tokens(&self, update_metadata: bool) -> Result<Option<StoredToken>, Failure> {
         let tokens = match self.mode {
             StorageMode::Keychain => keychain::load_tokens(self.keyring.as_ref(), &self.namespace)
                 .map_err(|_| self.keychain_error())?,
@@ -82,8 +96,14 @@ impl LocalAuth {
                 .migrate(&self.namespace, &self.canonical, &self.legacy, "createdAt")
                 .map_err(file_error)?,
         };
-        if save_metadata && let Some(tokens) = &tokens {
-            files::save_metadata(&self.canonical, &self.namespace, tokens);
+        if update_metadata {
+            if let Some(tokens) = &tokens {
+                files::save_metadata(&self.canonical, &self.namespace, tokens);
+            } else {
+                // A missing session invalidates its hint. Keep this best-effort
+                // so a metadata write failure does not mask the auth result.
+                let _ = SESSIONS.update(&self.canonical, &self.namespace, None);
+            }
         }
         Ok(tokens)
     }

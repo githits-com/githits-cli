@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 pub(crate) const PORT_REQUIREMENT: &str = "Port must be an integer between 1 and 65535.";
 const FINAL_SAVE_FAILURE_MESSAGE: &str = "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`.";
 
-#[derive(Args)]
+#[derive(Args, Default)]
 #[command(
     about = "Sign in to your GitHits account",
     long_about = "Authenticate with your GitHits account via browser.
@@ -41,6 +41,20 @@ pub(crate) struct LoginArgs {
     force: bool,
 }
 
+pub(super) enum LoginOutcome {
+    SignedIn,
+    AlreadySignedIn,
+}
+
+impl LoginOutcome {
+    fn message(self) -> &'static str {
+        match self {
+            Self::SignedIn => "Logged in successfully.",
+            Self::AlreadySignedIn => "Already logged in.",
+        }
+    }
+}
+
 fn parse_port(raw: &str) -> Result<u16, &'static str> {
     let value = raw.trim();
     if !value.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -63,8 +77,8 @@ impl LoginArgs {
             }
         };
         match self.sign_in(store, |message| println!("{message}")).await {
-            Ok(message) => {
-                println!("{message}\n\nYou're ready to use GitHits.");
+            Ok(outcome) => {
+                println!("{}\n\nYou're ready to use GitHits.", outcome.message());
                 ExitCode::SUCCESS
             }
             Err(error) => {
@@ -75,11 +89,11 @@ impl LoginArgs {
         }
     }
 
-    async fn sign_in(
+    pub(super) async fn sign_in(
         &self,
         store: Arc<LocalAuth>,
         write: impl Fn(&str),
-    ) -> Result<&'static str, Failure> {
+    ) -> Result<LoginOutcome, Failure> {
         let read_store = store.clone();
         let existing = blocking(move || read_store.load_tokens())
             .await
@@ -93,7 +107,7 @@ impl LoginArgs {
             {
                 write("Starting sign-in...\n");
             } else {
-                return Ok("Already logged in.");
+                return Ok(LoginOutcome::AlreadySignedIn);
             }
         }
         let probe_store = store.clone();
@@ -240,7 +254,7 @@ impl LoginArgs {
                     bounded_line(&error.message)
                 ))
             })?;
-        Ok("Logged in successfully.")
+        Ok(LoginOutcome::SignedIn)
     }
 }
 
@@ -318,5 +332,27 @@ fn recovery(message: &str) {
         println!(
             "If your system keychain is locked or unavailable, unlock it and retry.\nFor CI/automation, set GITHITS_API_TOKEN.\nAs a last resort, set GITHITS_AUTH_STORAGE=file to use plaintext file storage."
         );
+    }
+}
+
+pub(super) fn auto_login_recovery(message: &str) {
+    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE) {
+        return;
+    }
+    if message == TIMEOUT_MESSAGE {
+        eprintln!("Run the same command again to open a fresh sign-in link.");
+        eprintln!(
+            "If the browser did not open, run `githits login --no-browser` and follow the printed link."
+        );
+        eprintln!(
+            "If sign-in keeps failing after a retry, run `githits logout` and then run your command again."
+        );
+        return;
+    }
+    eprintln!("Run the same command again to try signing in again.");
+    eprintln!("Run `githits auth status` to check whether you are signed in.");
+    if message.contains("Cannot persist OAuth credentials") {
+        eprintln!("If your system keychain is locked or unavailable, unlock it and try again.");
+        eprintln!("For CI/automation, set GITHITS_API_TOKEN.");
     }
 }
