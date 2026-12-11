@@ -225,6 +225,10 @@ with references and offers sign-in, preserving existing MCP and other guidance.
 It checks auth even on an unchanged repeat and never claims readiness without
 both verified skills and sign-in.
 
+Describe the managed instruction block using its current open-source dependency
+scope and local handling of workspace, private, and modified code. Rerunning
+guided setup updates the block, while local MCP startup refreshes the skill.
+
 Acceptance: staged detect/install examples match the released CLI envelopes and
 selectors; onboarding never directs hosted-only users to local login or retries
 CLI install for a directory connection. Regenerate/check plugin assets and run
