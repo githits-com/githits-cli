@@ -18,6 +18,7 @@ import type {
   ExecResult,
   ExecService,
 } from "../../services/exec-service.js";
+import { KeychainReadTimeoutError } from "../../services/keyring-service.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
 import type {
   ConfirmChoice,
@@ -1950,6 +1951,30 @@ describe("initAction", () => {
     expect(createLoginDeps.mock.calls[0]).toEqual([]);
     expect(payload.auth.status).toBe("not_checked");
     expect(payload.auth.command).toBe("npx -y githits@latest login");
+  });
+
+  it("reports completed staged installs before propagating a keychain timeout", async () => {
+    const timeout = new KeychainReadTimeoutError();
+    const fs = createFsWithDetection(["/home/test/.config/opencode"]);
+    await expect(
+      initAction(
+        { installAgents: "opencode", guidance: false, json: true },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          createLoginDeps: mock(async () => {
+            throw timeout;
+          }),
+        },
+      ),
+    ).rejects.toBe(timeout);
+
+    const payload = JSON.parse(getLogOutput()[0] ?? "{}");
+    expect(payload.auth.status).toBe("not_checked");
+    expect(payload.outcomes).toMatchObject([
+      { id: "opencode", status: "success" },
+    ]);
   });
 
   it("treats already configured staged install targets as idempotent", async () => {
