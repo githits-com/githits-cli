@@ -941,6 +941,7 @@ fn invalid_tool_input(name: &str, message: &str) -> CallToolResult {
 
 pub async fn serve_stdio() -> Result<(), Failure> {
     attribution::validate_session_override()?;
+    crate::mcp_skill::update_installed();
     let server = McpServer(|input: PkgInfoInput| async move {
         let options = TextOptions {
             unresolved_advisory_action: Some(|target| {

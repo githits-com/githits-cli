@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { parse as parseYaml } from "yaml";
 import history from "./fixtures/mcp-skill-history.json";
+import markers from "./fixtures/mcp-skill-markers.json";
 import {
   decideSkillUpdate,
   hashSkillContent,
@@ -15,6 +16,22 @@ const original =
 const bundled = original.replace("old", "current");
 
 describe("managed MCP skill content", () => {
+  it.each(markers)("shares the $name marker contract with Rust", (fixture) => {
+    const inspected = inspectSkillContent(fixture.installed);
+    if (fixture.payload !== undefined && fixture.version !== undefined) {
+      expect(inspected).toEqual({
+        kind: "managed",
+        content: fixture.payload,
+        version: fixture.version,
+      });
+      expect(renderManagedSkillContent(fixture.payload, fixture.version)).toBe(
+        fixture.installed,
+      );
+    } else {
+      expect(inspected).toEqual({ kind: "modified" });
+    }
+  });
+
   it.each(history)("upgrades verified published skill $versions", (fixture) => {
     expect(hashSkillContent(fixture.content)).toBe(fixture.sha256);
     expect(LEGACY_MCP_SKILL_HASHES).toContain(fixture.sha256);

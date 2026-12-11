@@ -464,9 +464,8 @@ through body consumption. The binary resolves local session headers. The
 and [wire verification](https://github.com/githits-com/githits-cli/pull/643#issuecomment-7569286940)
 cover attribution, cancellation and the delayed-body deadline.
 
-- Port installed-skill auto-upgrade at `githits mcp` startup with init and
-  setup. The general native registration smoke still stops at its
-  installed-skill upgrade assertion.
+Native local MCP startup refreshes recognized installed guidance and honors
+the shared update policy. See the [installed MCP skill lifecycle](../implementation/init-guidance-and-expanded-agent-support.md#installed-mcp-skill-lifecycle).
 
 ## Distribution (Phase 6)
 
