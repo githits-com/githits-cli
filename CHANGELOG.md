@@ -58,7 +58,7 @@ Hosted MCP users receive these changes after the hosted service adopts and deplo
 
 - **Bundled advisory evidence** - npm vulnerability reports show potentially applicable advisories in unrated groups by shipped component, version, and platform, with regular package findings counted separately. Verbose and JSON reports include per-advisory executable evidence and verified fixes when available. npm reports require the grouped backend schema.
 - **Grep smoke subset** - An `expectedTools` subset containing `grep` now runs live grep and allows absent `pathWarnings`. Read replay runs when the subset includes `read`, and the default full suite still requires path warnings.
-- **HTTP request diagnostics** - Report method, path, status, duration, and response bytes for successful and failed transport requests with `GITHITS_DEBUG=http-request`.
+- **HTTP request diagnostics** - Hosts can inject `ServiceDiagnostics` and enable the `http-request` area to report method, path, status, duration, and response bytes for successful and failed transport requests.
 - **Partial MCP smoke catalogs** - Allow callers of `runMcpSmoke` to validate an expected tool subset, including package info with optional assessment completeness. The default suite retains the full catalog checks.
 - **Batch package overviews** - Inspect up to 30 package targets with repeatable `githits pkg info --package` or MCP `pkg_info` `targets`. Each target can select its own release. Results preserve input order, duplicates and per-target errors.
 

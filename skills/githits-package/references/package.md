@@ -91,10 +91,10 @@ Repository findings attributed to the package join its advisory list and counts.
 Use `--verbose` or `--json` for per-finding provenance. Related matches have
 unproved package applicability and sit outside the package counts and scope filter.
 
-npm reports group potentially applicable advisories for shipped components under
-Bundled advisories. Keep these unrated groups separate from the package advisory
-counts. Use `--verbose` or `--json` for per-advisory executable evidence and
-verified fixes when available.
+In npm reports, look for `Potentially applicable advisories for bundled components`
+for shipped component evidence. Use the regular package advisory count for findings
+that affect the package itself. Use `--verbose` or `--json` for per-advisory
+executable evidence and verified fixes when available.
 
 Use `githits pkg vulns npm:minimatch@10.2.1 --details` for full current OSV
 Markdown and source metadata for selected direct advisories and Related
