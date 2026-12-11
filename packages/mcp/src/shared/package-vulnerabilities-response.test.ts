@@ -834,6 +834,26 @@ describe("buildPackageVulnerabilitiesSuccessPayload — requestedVersion echo", 
 });
 
 describe("formatPackageVulnerabilitiesTerminal", () => {
+  it("shows a report-wide gap without an advisory-check heading", () => {
+    const report = zeroVulnsFixture();
+    report.security!.coverageGaps = [
+      {
+        check: "cve_list_package_claims",
+        reason: "projection_incomplete",
+        message: "GitHits is still importing CVE List package claims.",
+        nextStep: "Retry when the import finishes.",
+      },
+    ];
+
+    const output = formatPackageVulnerabilitiesTerminal(report, {
+      terminalWidth: 120,
+    });
+    expect(output).toContain(
+      "GitHits is still importing CVE List package claims. Retry when the import finishes.",
+    );
+    expect(output).not.toContain("unresolved advisory check");
+  });
+
   it("cites the original publication on direct and transitive findings with one URL per source", () => {
     const report = transitiveVulnerabilityFixture();
     const occurrence = report.transitive!.packages[0]!.occurrences[0]!;

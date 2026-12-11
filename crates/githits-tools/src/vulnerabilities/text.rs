@@ -149,30 +149,7 @@ impl VulnerabilityOutcome {
             ));
         }
         if !self.summary.coverage_gaps.is_empty() && !options.verbose {
-            let mut groups = BTreeMap::new();
-            for gap in &self.summary.coverage_gaps {
-                let guidance = compact_gap_guidance(gap);
-                let (count, ids) = groups
-                    .entry((gap.reason.as_str(), guidance))
-                    .or_insert((0_u64, BTreeSet::new()));
-                *count += 1;
-                ids.extend(gap.advisory_id.iter().map(String::as_str));
-            }
-            let count = self.summary.coverage_gaps.len() as u64;
-            let mut summary = vec![format!(
-                "{count} unresolved advisory {}",
-                plural(count, "check", "checks")
-            )];
-            for ((_, guidance), (count, ids)) in groups {
-                summary.push(if !ids.is_empty() {
-                    let ids = format_advisory_ids(&ids.into_iter().collect::<Vec<_>>());
-                    format!("  {count} ({ids}): {guidance}")
-                } else if count == 1 {
-                    format!("  {guidance}")
-                } else {
-                    format!("  {count}: {guidance}")
-                });
-            }
+            let mut summary = compact_coverage_gaps(&self.summary.coverage_gaps);
             summary.push(match options.syntax {
                 VulnerabilitySyntax::Cli => "Use --verbose for complete evidence.".into(),
                 VulnerabilitySyntax::Mcp => "Use verbose=true for complete evidence.".into(),
@@ -738,25 +715,109 @@ fn list(items: &[String]) -> String {
         .join(", ")
 }
 
-fn compact_gap_guidance(gap: &VulnerabilityCoverageGap) -> String {
-    let known = match gap.reason.as_str() {
-        "diverged_git_fix_boundary" => {
-            Some("Fix status uncertain. Check affected releases or patch history.")
+fn compact_coverage_gaps(gaps: &[VulnerabilityCoverageGap]) -> Vec<String> {
+    let mut by_advisory = BTreeMap::<&str, Vec<&VulnerabilityCoverageGap>>::new();
+    let mut report_wide = BTreeSet::new();
+    let mut advisory_checks = 0;
+    for gap in gaps {
+        if let Some(id) = gap.advisory_id.as_deref() {
+            advisory_checks += 1;
+            by_advisory.entry(id).or_default().push(gap);
+        } else {
+            report_wide.insert(compact_gap_guidance(&mut [gap]));
         }
-        "invalid_range" => Some("Affected versions unclear. Check the publisher's release ranges."),
-        "related_component_unproved" => {
-            Some("Component inclusion unverified. Check shipped files and patches.")
-        }
-        "exact_publisher_unproved" => {
-            Some("Repository identity unverified. Retry when it is available.")
-        }
-        "source_unavailable" => {
-            Some("Release source unavailable. Check the package and maintainer advisories.")
-        }
+    }
+
+    let mut lines = Vec::new();
+    if advisory_checks > 0 {
+        lines.push(format!(
+            "{advisory_checks} unresolved advisory {}",
+            plural(advisory_checks, "check", "checks")
+        ));
+    }
+    // Keep the groups in the order of their first advisory ID.
+    let mut by_guidance = BTreeMap::<String, Vec<&str>>::new();
+    for (id, mut checks) in by_advisory {
+        by_guidance
+            .entry(compact_gap_guidance(&mut checks))
+            .or_default()
+            .push(id);
+    }
+    let mut groups = by_guidance.into_iter().collect::<Vec<_>>();
+    groups.sort_by_key(|(_, ids)| ids[0]);
+    for (guidance, ids) in groups {
+        let label = if let [id] = ids.as_slice() {
+            sanitize(id)
+        } else {
+            format!("{} ({})", ids.len(), format_advisory_ids(&ids))
+        };
+        lines.push(format!("  {label}: {guidance}"));
+    }
+    lines.extend(report_wide.into_iter().map(|notice| format!("  {notice}")));
+    lines
+}
+
+#[derive(Clone, Copy)]
+enum GapAction {
+    Check(&'static str),
+    NextStep(&'static str),
+}
+
+fn gap_wording(reason: &str) -> Option<(&'static str, GapAction)> {
+    use GapAction::{Check, NextStep};
+    match reason {
+        "diverged_git_fix_boundary" => Some((
+            "fix status uncertain",
+            Check("affected releases or patch history"),
+        )),
+        "invalid_range" => Some((
+            "affected versions unclear",
+            Check("the publisher's release ranges"),
+        )),
+        "related_component_unproved" => Some((
+            "component inclusion unverified",
+            Check("the shipped files and patches"),
+        )),
+        "exact_publisher_unproved" => Some((
+            "repository identity unverified",
+            NextStep("Retry when it is available."),
+        )),
+        "source_unavailable" => Some((
+            "release source unavailable",
+            Check("the package and maintainer advisories"),
+        )),
         _ => None,
-    };
-    let guidance = known.map_or_else(
-        || {
+    }
+}
+
+fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
+    gaps.sort_by(|left, right| left.reason.cmp(&right.reason));
+    let mut conditions = Vec::new();
+    let mut checks = Vec::new();
+    let mut steps = Vec::new();
+    let mut details = Vec::new();
+    for gap in gaps {
+        let known = gap_wording(&gap.reason);
+        let retry = gap
+            .retry_at
+            .as_deref()
+            .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok());
+        if let (Some((condition, action)), None) = (known, retry) {
+            push_unique(&mut conditions, condition);
+            match action {
+                GapAction::Check(check) => push_unique(&mut checks, check),
+                GapAction::NextStep(step) => push_unique(&mut steps, step),
+            }
+            continue;
+        }
+
+        let mut guidance = if let Some((condition, action)) = known {
+            let sentence = coverage_condition_sentence(condition);
+            match action {
+                GapAction::Check(check) => format!("{sentence} Check {check}."),
+                GapAction::NextStep(step) => format!("{sentence} {step}"),
+            }
+        } else {
             // The compact heading already shows the ID prefixed by the backend.
             let message = gap
                 .advisory_id
@@ -764,23 +825,52 @@ fn compact_gap_guidance(gap: &VulnerabilityCoverageGap) -> String {
                 .and_then(|id| gap.message.strip_prefix(id)?.strip_prefix(" — "))
                 .unwrap_or(&gap.message);
             prose(&format!("{message} {}", gap.next_step))
-        },
-        str::to_owned,
-    );
-    let retry = gap
-        .retry_at
-        .as_deref()
-        .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok());
-    if let Some(timestamp) = retry {
-        let utc = timestamp.to_offset(UtcOffset::UTC);
-        let sentence = guidance.strip_suffix('.').unwrap_or(&guidance);
-        return format!(
-            "{sentence} (retry after {:02}:{:02} UTC).",
-            utc.hour(),
-            utc.minute()
-        );
+        };
+        if let Some(timestamp) = retry {
+            let utc = timestamp.to_offset(UtcOffset::UTC);
+            if guidance.ends_with('.') {
+                guidance.pop();
+            }
+            guidance.push_str(&format!(
+                " (retry after {:02}:{:02} UTC).",
+                utc.hour(),
+                utc.minute()
+            ));
+        }
+        push_unique(&mut details, guidance);
     }
-    guidance
+
+    let mut sentences = Vec::new();
+    if !conditions.is_empty() {
+        sentences.push(coverage_condition_sentence(&join_gap_phrases(&conditions)));
+    }
+    if !checks.is_empty() {
+        sentences.push(format!("Check {}.", join_gap_phrases(&checks)));
+    }
+    sentences.extend(steps.into_iter().map(str::to_owned));
+    sentences.extend(details);
+    sentences.join(" ")
+}
+
+fn push_unique<T: PartialEq>(values: &mut Vec<T>, value: T) {
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+fn coverage_condition_sentence(condition: &str) -> String {
+    let mut chars = condition.chars();
+    let first = chars.next().expect("nonempty coverage condition");
+    format!("{}{}.", first.to_ascii_uppercase(), chars.as_str())
+}
+
+fn join_gap_phrases(phrases: &[&str]) -> String {
+    match phrases {
+        [] => String::new(),
+        [one] => (*one).into(),
+        [first, second] => format!("{first} and {second}"),
+        [head @ .., last] => format!("{}, and {last}", head.join(", ")),
+    }
 }
 
 fn prose(value: &str) -> String {
@@ -799,5 +889,29 @@ fn paint(value: &str, code: u8, color: bool) -> String {
         format!("\x1b[{code}m{value}\x1b[0m")
     } else {
         value.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_wide_gap_does_not_create_an_advisory_header() {
+        let import = VulnerabilityCoverageGap {
+            check: "cve_list_package_claims".into(),
+            reason: "projection_incomplete".into(),
+            message: "GitHits is still importing CVE List package claims.".into(),
+            next_step: "Retry when the import finishes.".into(),
+            retry_at: None,
+            advisory_id: None,
+            diverged_fix_boundary: None,
+        };
+        assert_eq!(
+            compact_coverage_gaps(&[import]),
+            [
+                "  GitHits is still importing CVE List package claims. Retry when the import finishes."
+            ]
+        );
     }
 }

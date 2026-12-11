@@ -1021,7 +1021,6 @@ export function formatPackageVulnerabilitiesTerminal(
       : []),
     ...(gapCount && !verbose
       ? [
-          `${gapCount} unresolved advisory ${gapCount === 1 ? "check" : "checks"}`,
           ...formatCompactCoverageGaps(gaps),
           surface === "mcp"
             ? "Use verbose=true for complete evidence."
@@ -1250,76 +1249,143 @@ function formatAdvisoryIds(ids: readonly string[]): string {
   return `${ids.slice(0, 3).map(sanitizeIdentity).join(", ")}${ids.length > 3 ? ` +${ids.length - 3} more` : ""}`;
 }
 
-const COMPACT_GAP_WORDING = new Map([
+type GapWording = { condition: string } & (
+  | { check: string }
+  | { nextStep: string }
+);
+
+const COMPACT_GAP_WORDING = new Map<string, GapWording>([
   [
     "diverged_git_fix_boundary",
-    "Fix status uncertain. Check affected releases or patch history.",
+    {
+      condition: "fix status uncertain",
+      check: "affected releases or patch history",
+    },
   ],
   [
     "invalid_range",
-    "Affected versions unclear. Check the publisher's release ranges.",
+    {
+      condition: "affected versions unclear",
+      check: "the publisher's release ranges",
+    },
   ],
   [
     "exact_publisher_unproved",
-    "Repository identity unverified. Retry when it is available.",
+    {
+      condition: "repository identity unverified",
+      nextStep: "Retry when it is available.",
+    },
   ],
   [
     "source_unavailable",
-    "Release source unavailable. Check the package and maintainer advisories.",
+    {
+      condition: "release source unavailable",
+      check: "the package and maintainer advisories",
+    },
   ],
   [
     "related_component_unproved",
-    "Component inclusion unverified. Check shipped files and patches.",
+    {
+      condition: "component inclusion unverified",
+      check: "the shipped files and patches",
+    },
   ],
 ]);
 
 function formatCompactCoverageGaps(
   gaps: readonly VulnerabilityCoverageGap[],
 ): string[] {
-  const grouped = new Map<
-    string,
-    { reason: string; guidance: string; count: number; ids: Set<string> }
-  >();
+  const byAdvisory = new Map<string, VulnerabilityCoverageGap[]>();
+  const reportWide = new Set<string>();
+  let advisoryChecks = 0;
   for (const gap of gaps) {
-    const guidance = formatGapGuidance(gap);
-    const key = JSON.stringify([gap.reason, guidance]);
-    const entry = grouped.get(key) ?? {
-      reason: gap.reason,
-      guidance,
-      count: 0,
-      ids: new Set<string>(),
-    };
-    entry.count += 1;
-    if (gap.advisoryId) entry.ids.add(gap.advisoryId);
-    grouped.set(key, entry);
+    if (!gap.advisoryId) {
+      reportWide.add(formatGapGuidance([gap]));
+      continue;
+    }
+    advisoryChecks += 1;
+    const checks = byAdvisory.get(gap.advisoryId) ?? [];
+    checks.push(gap);
+    byAdvisory.set(gap.advisoryId, checks);
   }
-  return [...grouped.values()]
-    .sort((a, b) => {
-      const field = a.reason === b.reason ? "guidance" : "reason";
-      return a[field] < b[field] ? -1 : a[field] > b[field] ? 1 : 0;
-    })
-    .map(({ count, ids, guidance }) => {
-      if (ids.size)
-        return `  ${count} (${formatAdvisoryIds([...ids].sort())}): ${guidance}`;
-      return count === 1 ? `  ${guidance}` : `  ${count}: ${guidance}`;
-    });
+  const lines =
+    advisoryChecks > 0
+      ? [
+          `${advisoryChecks} unresolved advisory ${advisoryChecks === 1 ? "check" : "checks"}`,
+        ]
+      : [];
+  const byGuidance = new Map<string, string[]>();
+  const advisories = [...byAdvisory].sort(([left], [right]) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  );
+  for (const [id, gaps] of advisories) {
+    const guidance = formatGapGuidance(gaps);
+    const ids = byGuidance.get(guidance) ?? [];
+    ids.push(id);
+    byGuidance.set(guidance, ids);
+  }
+  for (const [guidance, ids] of byGuidance) {
+    const list = formatAdvisoryIds(ids);
+    const label = ids.length === 1 ? list : `${ids.length} (${list})`;
+    lines.push(`  ${label}: ${guidance}`);
+  }
+  for (const notice of [...reportWide].sort()) lines.push(`  ${notice}`);
+  return lines;
 }
 
-function formatGapGuidance(gap: VulnerabilityCoverageGap): string {
-  // The backend prefixes attributed range-check messages with their advisory ID.
-  // The compact heading already shows that ID.
-  const prefix = gap.advisoryId ? `${gap.advisoryId} — ` : undefined;
-  const message =
-    prefix && gap.message.startsWith(prefix)
-      ? gap.message.slice(prefix.length)
-      : gap.message;
-  const guidance =
-    COMPACT_GAP_WORDING.get(gap.reason) ??
-    sanitizeProse(`${message} ${gap.nextStep}`);
-  const retryMs = gap.retryAt ? Date.parse(gap.retryAt) : Number.NaN;
-  if (!Number.isFinite(retryMs)) return guidance;
-  const utc = new Date(retryMs).toISOString().slice(11, 16);
-  return `${guidance.replace(/\.$/, "")} (retry after ${utc} UTC).`;
+function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {
+  const conditions = new Set<string>();
+  const checks = new Set<string>();
+  const steps = new Set<string>();
+  const details = new Set<string>();
+  const ordered = [...gaps].sort((a, b) =>
+    a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0,
+  );
+  for (const gap of ordered) {
+    const known = COMPACT_GAP_WORDING.get(gap.reason);
+    const retryMs = gap.retryAt ? Date.parse(gap.retryAt) : Number.NaN;
+    const retry = Number.isFinite(retryMs)
+      ? new Date(retryMs).toISOString().slice(11, 16)
+      : undefined;
+    if (known && !retry) {
+      conditions.add(known.condition);
+      if ("check" in known) checks.add(known.check);
+      else steps.add(known.nextStep);
+      continue;
+    }
+    // The compact heading already shows the ID prefixed by the backend.
+    const prefix = gap.advisoryId ? `${gap.advisoryId} — ` : undefined;
+    const message =
+      prefix && gap.message.startsWith(prefix)
+        ? gap.message.slice(prefix.length)
+        : gap.message;
+    const guidance = known
+      ? `${coverageConditionSentence(known.condition)} ${"check" in known ? `Check ${known.check}.` : known.nextStep}`
+      : sanitizeProse(`${message} ${gap.nextStep}`);
+    details.add(
+      retry
+        ? `${guidance.replace(/\.$/, "")} (retry after ${retry} UTC).`
+        : guidance,
+    );
+  }
+  return [
+    ...(conditions.size
+      ? [coverageConditionSentence(joinGapPhrases(conditions))]
+      : []),
+    ...(checks.size ? [`Check ${joinGapPhrases(checks)}.`] : []),
+    ...steps,
+    ...details,
+  ].join(" ");
+}
+
+function coverageConditionSentence(condition: string): string {
+  return `${condition.charAt(0).toUpperCase()}${condition.slice(1)}.`;
+}
+
+function joinGapPhrases(phrases: ReadonlySet<string>): string {
+  const items = [...phrases];
+  if (items.length < 2) return items.join("");
+  return `${items.slice(0, -1).join(", ")}${items.length > 2 ? "," : ""} and ${items.at(-1)}`;
 }
 
 /** Package presentation owns group order; raw source JSON remains in backend order. */

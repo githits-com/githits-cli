@@ -1477,6 +1477,21 @@ describe("unified findings parity and exit status", () => {
                 message: "The package version range could not be evaluated.",
                 nextStep,
               },
+              {
+                check: "package_version_ranges",
+                reason: "invalid_range",
+                advisoryId: "CVE-2026-144970",
+                message:
+                  "An advisory range for this release could not be evaluated.",
+                nextStep,
+              },
+              {
+                check: "shipped_components",
+                reason: "related_component_unproved",
+                advisoryId: "CVE-2026-144970",
+                message: "The affected component's inclusion is unverified.",
+                nextStep,
+              },
               importingGap,
               ...newGaps,
             ]
@@ -1799,11 +1814,22 @@ describe("unified findings parity and exit status", () => {
               );
               expect(text).toContain("2 (CVE-2025-9230, CVE-2026-2673)");
               expect(text).toContain(
-                "1 (CVE-fixture): Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC).",
+                "CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC).",
               );
               expect(text).toContain(
                 "Affected versions unclear. Check the publisher's release ranges.",
               );
+              const combined =
+                "CVE-2026-144970: Affected versions unclear and component inclusion unverified. Check the publisher's release ranges and the shipped files and patches.";
+              expect(text).toContain(combined);
+              expect(text.match(/CVE-2026-144970/g)).toHaveLength(1);
+              expect(text.indexOf(combined)).toBeLessThan(
+                text.indexOf(importingGap.message),
+              );
+              expect(text.indexOf(newGapMessage)).toBeLessThan(
+                text.indexOf(importingGap.message),
+              );
+              expect(text).not.toContain("1 (CVE-");
               expect(text).not.toContain(nextStep);
             }
           }
@@ -1824,13 +1850,20 @@ describe("unified findings parity and exit status", () => {
           {
             check: "package_version_ranges",
             reason: "invalid_range",
-            count: 1,
+            count: 2,
+            advisoryIds: ["CVE-2026-144970"],
           },
           {
             check: "shipped_components",
             reason: "diverged_git_fix_boundary",
             count: 3,
             advisoryIds: ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"],
+          },
+          {
+            check: "shipped_components",
+            reason: "related_component_unproved",
+            count: 1,
+            advisoryIds: ["CVE-2026-144970"],
           },
           {
             check: "shipped_components",
