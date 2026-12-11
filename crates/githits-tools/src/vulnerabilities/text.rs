@@ -909,9 +909,7 @@ mod tests {
         };
         assert_eq!(
             compact_coverage_gaps(&[import]),
-            [
-                "  GitHits is still importing CVE List package claims. Retry when the import finishes."
-            ]
+            ["GitHits is still importing CVE List package claims. Retry when the import finishes."]
         );
     }
 }
