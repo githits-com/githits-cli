@@ -355,7 +355,7 @@ impl VulnerabilityOutcome {
                     ranked.iter().map(|row| row.advisory_id.as_str()).collect()
                 };
                 if !ids.is_empty() {
-                    let label = if ids.len() > 3 && !ranked.is_empty() {
+                    let label = if ids.len() > COMPACT_ADVISORY_ID_LIMIT && !ranked.is_empty() {
                         "Top advisories"
                     } else {
                         "Advisories"
@@ -425,15 +425,17 @@ impl VulnerabilityOutcome {
     }
 }
 
+const COMPACT_ADVISORY_ID_LIMIT: usize = 3;
+
 fn format_advisory_ids(ids: &[&str]) -> String {
     let mut list = ids
         .iter()
-        .take(3)
+        .take(COMPACT_ADVISORY_ID_LIMIT)
         .map(|id| sanitize(id))
         .collect::<Vec<_>>()
         .join(", ");
-    if ids.len() > 3 {
-        list.push_str(&format!(" +{} more", ids.len() - 3));
+    if ids.len() > COMPACT_ADVISORY_ID_LIMIT {
+        list.push_str(&format!(" +{} more", ids.len() - COMPACT_ADVISORY_ID_LIMIT));
     }
     list
 }
@@ -746,10 +748,11 @@ fn compact_coverage_gaps(gaps: &[VulnerabilityCoverageGap]) -> Vec<String> {
     let mut groups = by_guidance.into_iter().collect::<Vec<_>>();
     groups.sort_by_key(|(_, ids)| ids[0]);
     for (guidance, ids) in groups {
-        let label = if let [id] = ids.as_slice() {
-            sanitize(id)
+        let list = format_advisory_ids(&ids);
+        let label = if ids.len() > COMPACT_ADVISORY_ID_LIMIT {
+            format!("{} ({list})", ids.len())
         } else {
-            format!("{} ({})", ids.len(), format_advisory_ids(&ids))
+            list
         };
         lines.push(format!("  {label}: {guidance}"));
     }
@@ -895,6 +898,35 @@ fn paint(value: &str, code: u8, color: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_labels_count_only_truncated_advisory_id_lists() {
+        let cases = [
+            (1, "CVE-fixture-1"),
+            (2, "CVE-fixture-1, CVE-fixture-2"),
+            (3, "CVE-fixture-1, CVE-fixture-2, CVE-fixture-3"),
+            (4, "4 (CVE-fixture-1, CVE-fixture-2, CVE-fixture-3 +1 more)"),
+        ];
+        for (count, label) in cases {
+            let gaps = (1..=count)
+                .map(|index| VulnerabilityCoverageGap {
+                    check: "shipped_components".into(),
+                    reason: "diverged_git_fix_boundary".into(),
+                    message: "The fix status is uncertain.".into(),
+                    next_step: "Check affected releases or patch history.".into(),
+                    retry_at: None,
+                    advisory_id: Some(format!("CVE-fixture-{index}")),
+                    diverged_fix_boundary: None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                compact_coverage_gaps(&gaps)[1],
+                format!(
+                    "  {label}: Fix status uncertain. Check affected releases or patch history."
+                )
+            );
+        }
+    }
 
     #[test]
     fn report_wide_gap_does_not_create_an_advisory_header() {

@@ -834,6 +834,35 @@ describe("buildPackageVulnerabilitiesSuccessPayload — requestedVersion echo", 
 });
 
 describe("formatPackageVulnerabilitiesTerminal", () => {
+  it.each([
+    [1, "CVE-fixture-1"],
+    [2, "CVE-fixture-1, CVE-fixture-2"],
+    [3, "CVE-fixture-1, CVE-fixture-2, CVE-fixture-3"],
+    [4, "4 (CVE-fixture-1, CVE-fixture-2, CVE-fixture-3 +1 more)"],
+  ])(
+    "labels %i advisory IDs and shows a count only if truncated",
+    (count, label) => {
+      const report = zeroVulnsFixture();
+      report.security!.coverageGaps = Array.from(
+        { length: count },
+        (_, index) => ({
+          check: "shipped_components",
+          reason: "diverged_git_fix_boundary",
+          message: "The fix status is uncertain.",
+          nextStep: "Check affected releases or patch history.",
+          advisoryId: `CVE-fixture-${index + 1}`,
+        }),
+      );
+
+      const output = formatPackageVulnerabilitiesTerminal(report, {
+        terminalWidth: 140,
+      });
+      expect(output.split("\n")).toContain(
+        `  ${label}: Fix status uncertain. Check affected releases or patch history.`,
+      );
+    },
+  );
+
   it("shows a report-wide gap without an advisory-check heading", () => {
     const report = zeroVulnsFixture();
     report.security!.coverageGaps = [

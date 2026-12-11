@@ -1179,7 +1179,7 @@ function formatBundledGroups(
       if (ranked.length) {
         const ids = ranked.map(({ id }) => id);
         lines.push(
-          `    ${ids.length > 3 ? "Top advisories" : "Advisories"}: ${formatAdvisoryIds(ids)}`,
+          `    ${ids.length > COMPACT_ADVISORY_ID_LIMIT ? "Top advisories" : "Advisories"}: ${formatAdvisoryIds(ids)}`,
         );
       }
       continue;
@@ -1245,8 +1245,15 @@ function formatBundledGroups(
   return sources ? `${text}\n\n${sources}` : text;
 }
 
+const COMPACT_ADVISORY_ID_LIMIT = 3;
+
 function formatAdvisoryIds(ids: readonly string[]): string {
-  return `${ids.slice(0, 3).map(sanitizeIdentity).join(", ")}${ids.length > 3 ? ` +${ids.length - 3} more` : ""}`;
+  const list = ids
+    .slice(0, COMPACT_ADVISORY_ID_LIMIT)
+    .map(sanitizeIdentity)
+    .join(", ");
+  const hidden = ids.length - COMPACT_ADVISORY_ID_LIMIT;
+  return hidden > 0 ? `${list} +${hidden} more` : list;
 }
 
 type GapWording = { condition: string } & (
@@ -1326,7 +1333,8 @@ function formatCompactCoverageGaps(
   }
   for (const [guidance, ids] of byGuidance) {
     const list = formatAdvisoryIds(ids);
-    const label = ids.length === 1 ? list : `${ids.length} (${list})`;
+    const label =
+      ids.length > COMPACT_ADVISORY_ID_LIMIT ? `${ids.length} (${list})` : list;
     lines.push(`  ${label}: ${guidance}`);
   }
   return lines.concat([...reportWide].sort());

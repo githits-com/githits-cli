@@ -1087,7 +1087,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     }
                     if name == "cryptography" && !verbose {
                         assert!(flat.contains(
-                            "2 (CVE-2025-9230, CVE-2026-2673): Fix status uncertain. Check affected releases or patch history."
+                            "CVE-2025-9230, CVE-2026-2673: Fix status uncertain. Check affected releases or patch history."
                         ));
                     }
                     if name == "cryptography" && !verbose {
@@ -1102,7 +1102,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                             "{importing_message} Retry when the import finishes (retry after 16:30 UTC)."
                         )));
                         assert!(flat.contains(&format!(
-                            "2 (CVE-fixture-future, CVE-fixture-other): {new_gap_message} {new_gap_step}"
+                            "CVE-fixture-future, CVE-fixture-other: {new_gap_message} {new_gap_step}"
                         )));
                         assert!(flat.contains(
                             "Affected versions unclear. Check the publisher's release ranges."

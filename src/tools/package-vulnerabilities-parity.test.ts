@@ -1807,14 +1807,16 @@ describe("unified findings parity and exit status", () => {
                 `${importingGap.message} Retry when the import finishes (retry after 16:30 UTC).`,
               );
               expect(text).toContain(
-                `2 (CVE-fixture-future, CVE-fixture-other): ${newGapMessage} ${newGapStep}`,
+                `CVE-fixture-future, CVE-fixture-other: ${newGapMessage} ${newGapStep}`,
               );
               expect(text).not.toContain("Check incomplete");
               expect(text).not.toContain("projection incomplete");
               expect(text).toContain(
                 "Fix status uncertain. Check affected releases or patch history.",
               );
-              expect(text).toContain("2 (CVE-2025-9230, CVE-2026-2673)");
+              expect(text).toContain(
+                "CVE-2025-9230, CVE-2026-2673: Fix status uncertain.",
+              );
               expect(text).toContain(
                 "CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC).",
               );
