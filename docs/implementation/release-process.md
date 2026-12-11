@@ -36,10 +36,16 @@ added, add it to `changes/README.md`, fragment validation, and every new
 fragment so cross-package impact cannot remain implicit. The highest impact
 across an artifact's fragments determines its release bump.
 
-A fragment with non-`none` impact on multiple artifacts is atomic: release all
-of those artifacts together or leave the fragment untouched. A fragment with
-`none` for every artifact records repository or release-operation impact; it
-does not trigger a release and is consumed into the next `githits` release.
+A fragment with non-`none` impact on multiple artifacts is atomic. Release all
+of those artifacts together or leave the fragment untouched. Include all-`none`
+repository and release-operation entries in the next `githits` release except
+for the native-only entries described below.
+
+While the native GitHits client has no public distribution, keep its native-only
+fragments pending with `none` for both npm packages. For changes shared with a
+published package, record that package's impact and describe only the behavior it
+ships. Label native-only PRs `skip-changelog` to exclude them from GitHub's
+generated release notes for both npm packages.
 
 Exclude internal refactors, test-only changes, development-dependency updates,
 and generated-file churn unless they materially affect behavior, security,
@@ -135,8 +141,10 @@ For each artifact being released:
 4. Group each affected artifact's fragment entries by category into its own
    `## [<artifact> <version>] - YYYY-MM-DD` section. Keep separate sections for
    coordinated releases so each package tag has unambiguous notes. Exclude an
-   entry from artifacts marked `none`; include all-`none` repository entries in
-   the root `githits` section.
+   entry from artifacts marked `none`. Include all-`none` repository entries in
+   the root `githits` section when they cover work outside the unreleased native
+   client. Keep native-only entries pending and check that native-only PRs in the
+   release range carry `skip-changelog`.
 5. Delete every consumed fragment. Leave fragments unrelated to the artifacts
    being released untouched, and never partially consume a cross-artifact
    fragment.

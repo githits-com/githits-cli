@@ -50,7 +50,6 @@ export {
   type FileIntentInput,
   type FormatGrepRepoTerminalOptions,
   type FormattedGrepRepoTerminal,
-  formatAuthRequiredForTerminal,
   formatGrepRepoTerminal,
   formatListPackageDocsTerminal,
   formatPackageDependenciesTerminal,

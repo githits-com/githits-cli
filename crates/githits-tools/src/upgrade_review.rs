@@ -51,6 +51,7 @@ pub struct UpgradeReviewQuery {
     include_dependency_issues: bool,
     min_severity: Option<VulnerabilitySeverity>,
     changes: Option<Changes>,
+    verbose: bool,
     format: Format,
 }
 
@@ -107,6 +108,7 @@ impl UpgradeReviewInput {
             include_dependency_issues: self.include_dependency_issues == Some(true),
             min_severity: prepare_severity(self.min_severity.as_deref())?,
             changes: parse_changes(self.changes.as_deref())?,
+            verbose: self.verbose.unwrap_or_default(),
             format: self.format,
         })
     }
@@ -149,6 +151,11 @@ fn prepare_version(registry: &str, field: &str, version: &str) -> Result<String,
     if version.is_empty() {
         return Err(ToolError::argument(format!("{field} is required.")));
     }
+    if version.contains([':', '@']) || version.contains("..") {
+        return Err(ToolError::argument(format!(
+            "Invalid {field}. Pass a bare version, for example '1.2.3'."
+        )));
+    }
     normalise_report_version(registry, field, version)
 }
 
@@ -171,10 +178,16 @@ impl UpgradeReviewQuery {
     pub async fn run(self, api: &impl UpgradeReviewApi) -> Result<UpgradeReviewOutcome, ToolError> {
         use UpgradeReviewGroup::{
             Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies,
-            DirectSecurity, TransitiveDependencies, TransitiveSecurity,
+            DirectSecurity, DirectSecurityPublications, TransitiveDependencies, TransitiveSecurity,
         };
+        let direct_security =
+            if self.packages.len() > 1 && self.format == Format::Text && !self.verbose {
+                DirectSecurityPublications
+            } else {
+                DirectSecurity
+            };
         let mut fields = vec![
-            DirectSecurity,
+            direct_security,
             DirectDependencies,
             TransitiveDependencies,
             Compatibility,

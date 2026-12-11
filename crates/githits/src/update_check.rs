@@ -209,17 +209,21 @@ async fn refresh(
     path: &Path,
     registry: &Url,
     current: &str,
-    advisory: bool,
-    installed_checked: oneshot::Sender<()>,
+    installed_checked: Option<oneshot::Sender<()>>,
     make_client: impl FnOnce() -> Option<Client>,
+    now: impl Fn() -> OffsetDateTime,
 ) -> Option<String> {
-    let now = OffsetDateTime::now_utc();
+    let advisory = installed_checked.is_some();
+    let check_time = now();
     let installed = cache
         .current_version_status
         .as_ref()
         .filter(|status| status.version == current);
-    let status_due = stale(installed.map(|status| status.checked_at.as_str()), now);
-    let latest_due = advisory && stale(cache.checked_at.as_deref(), now);
+    let status_due = stale(
+        installed.map(|status| status.checked_at.as_str()),
+        check_time,
+    );
+    let latest_due = advisory && stale(cache.checked_at.as_deref(), check_time);
     if !status_due && !latest_due {
         return advisory.then(|| cache.advisory_notice(current)).flatten();
     }
@@ -232,7 +236,7 @@ async fn refresh(
         {
             cache.current_version_status = Some(InstalledRelease {
                 version: current.into(),
-                checked_at: timestamp(OffsetDateTime::now_utc()),
+                checked_at: timestamp(now()),
                 deprecated_reason: data["deprecated"].as_str().and_then(deprecation_reason),
             });
         } else {
@@ -243,7 +247,9 @@ async fn refresh(
             let _ = cache.save(path);
         }
     }
-    let _ = installed_checked.send(());
+    if let Some(checked) = installed_checked {
+        let _ = checked.send(());
+    }
     if let Some(client) = client.as_ref()
         && latest_due
         && let Some(data) = get_json(client, registry, "/-/package/githits/dist-tags").await
@@ -252,7 +258,7 @@ async fn refresh(
             .filter(|value| npm_version(value).is_some())
     {
         cache.latest_version = Some(latest.into());
-        cache.checked_at = Some(timestamp(OffsetDateTime::now_utc()));
+        cache.checked_at = Some(timestamp(now()));
         let _ = cache.save(path);
     }
     advisory.then(|| cache.advisory_notice(current)).flatten()
@@ -344,28 +350,43 @@ pub(crate) async fn run(args: &[OsString], action: impl Future<Output = ExitCode
     }
 
     let registry = Url::parse(REGISTRY).expect("npm registry URL");
-    let (installed_checked, installed_ready) = oneshot::channel();
-    let advisory = checked == Check::Advisory;
-    let mut pending = tokio::spawn(async move {
+    let (installed_checked, installed_ready) = if checked == Check::Advisory {
+        let (sender, receiver) = oneshot::channel();
+        (Some(sender), Some(receiver))
+    } else {
+        (None, None)
+    };
+    let pending = tokio::spawn(async move {
         refresh(
             cache,
             &path,
             &registry,
             CURRENT_VERSION,
-            advisory,
             installed_checked,
             || Client::builder().timeout(REQUEST_TIMEOUT).build().ok(),
+            OffsetDateTime::now_utc,
         )
         .await
     });
     let exit = action.await;
-    if advisory {
+    if let Some(notice) = flush(installed_ready, pending).await {
+        eprintln!("{notice}");
+    }
+    exit
+}
+
+async fn flush(
+    installed_ready: Option<oneshot::Receiver<()>>,
+    mut pending: tokio::task::JoinHandle<Option<String>>,
+) -> Option<String> {
+    if let Some(installed_ready) = installed_ready {
         let _ = timeout(FLUSH_TIMEOUT, installed_ready).await;
     }
     match timeout(FLUSH_TIMEOUT, &mut pending).await {
-        Ok(Ok(Some(notice))) => eprintln!("{notice}"),
-        Err(_) => pending.abort(),
-        _ => {}
+        Ok(result) => result.ok().flatten(),
+        Err(_) => {
+            pending.abort();
+            None
+        }
     }
-    exit
 }

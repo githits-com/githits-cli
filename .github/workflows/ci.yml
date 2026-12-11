@@ -90,6 +90,12 @@ jobs:
           test -x "$creation_test"
           bash scripts/linux-keychain-smoke.sh target/release/githits "$creation_test"
 
+      - name: Test TypeScript and native session attribution in POSIX PTYs
+        run: bun scripts/cli-smoke-session.ts --posix --cli-bin target/release/githits
+
+      - name: Test TypeScript and native automatic sign-in in POSIX PTYs
+        run: python3 scripts/cli-smoke-auto-login.py target/release/githits
+
   ci:
     name: Build & Checks
     runs-on: ubuntu-latest
@@ -233,9 +239,15 @@ jobs:
         timeout-minutes: 2
         run: bun scripts/cli-smoke-keychain.ts target/release/githits.exe
 
-      - name: Test Windows auth lock process identity
+      - name: Test TypeScript and native session attribution on Windows
         if: runner.os == 'Windows'
-        run: cargo test --locked --release -p githits --bin githits auth::lock::tests::windows_process_
+        timeout-minutes: 2
+        run: bun scripts/cli-smoke-session.ts --cli-bin target/release/githits.exe
+
+      - name: Test Windows auth lock identity and MCP skill upkeep
+        if: runner.os == 'Windows'
+        run: |
+          cargo test --locked --release -p githits --bin githits -- auth::lock::tests::windows_process_ mcp_skill::
 
   compat:
     name: Compat / ${{ matrix.runtime }}

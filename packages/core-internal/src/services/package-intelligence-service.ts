@@ -2749,6 +2749,7 @@ query PackageUpgradeReview(
           lastModifiedAt
           advisories {
             ...PackageUpgradeAdvisoryFields
+            ${view === "triage" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
           }
         }
         added {

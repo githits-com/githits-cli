@@ -106,6 +106,22 @@ needs a product decision on the input and migration, equivalent single and batch
 normalization, and actionable errors for invalid endpoints. The MCP schema owns
 the input contract. See the [current tool arguments](../implementation/tools.md#current-tools).
 
+## Exact runtime advisory coverage in upgrade review
+
+The public upgrade review exposes affected-package deltas and aggregate
+transitive coverage from a publisher graph. To reuse the evidence for a
+project lockfile, callers need status and source scope for their exact
+registry, package and version. PkgSeer owns the assessment and has the
+[Harbor findings](https://github.com/githits-com/githits-harbor-benchmark/pull/77#issuecomment-7583445791)
+handoff. Decide the bounded coverage projection with PkgSeer before changing
+client workflows.
+
+Acceptance compares the Harbor HTTPX and Starlette lockfile pins with the
+publisher graph. Reuse an exact complete check only for an equivalent source
+scope. A different pin, incomplete or absent result, or broader scope still
+needs a lookup. Measure scoped changed-pin follow-ups separately from full
+runtime inventory because seven pins in both traces are unchanged.
+
 ## Unified MCP grep controls
 
 Revisit context and total versus per-file limits only with evidence from current

@@ -41,6 +41,7 @@ interface RunFixtureOptions {
   measurementSha?: string;
   measurementDirty?: boolean;
   dryRun?: boolean;
+  cliBin?: string;
 }
 
 function claudeRun(options: RunFixtureOptions = {}): string {
@@ -158,6 +159,7 @@ function claudeRun(options: RunFixtureOptions = {}): string {
     model: "sonnet",
     surface: "skills",
     server: "local",
+    cliBin: options.cliBin,
     experimentalTools: false,
     dryRun: options.dryRun ?? false,
     intentProfile: "neutral",
@@ -184,6 +186,13 @@ function claudeRun(options: RunFixtureOptions = {}): string {
 }
 
 describe("local Claude Braintrust export", () => {
+  it("rejects native binary results from the TypeScript comparison workflow", () => {
+    const run = claudeRun({ cliBin: "target/release/githits" });
+    expect(() => preflightAndMapClaudeRun(run)).toThrow(
+      "Braintrust preflight: invalid Claude local skills run (cliBin)",
+    );
+  });
+
   it("uses normalized prompt, result, tool observations and measured Claude usage", async () => {
     const run = claudeRun();
     const [row] = preflightAndMapClaudeRun(run).rows;

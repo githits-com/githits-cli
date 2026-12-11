@@ -84,6 +84,7 @@ interface LifecycleHarness {
   receiver: RelayReceiver;
   sockets: ControlledSocket[];
   setupCalls: number[];
+  setupSessions: Array<string | null>;
   responses: (Response | Promise<Response>)[];
 }
 
@@ -100,13 +101,18 @@ function harness(): LifecycleHarness {
   clock.install();
   const sockets: ControlledSocket[] = [];
   const setupCalls: number[] = [];
+  const setupSessions: Array<string | null> = [];
   const responses: LifecycleHarness["responses"] = [access(clock, 30)];
   let id = 0;
   const receiver = new RelayReceiver({
     apiUrl: "https://api.githits.test",
     auth: { kind: "caller", getToken: async () => "token" },
-    fetchFn: (async () => {
+    clientHeaders: () => ({ "x-githits-session-id": "relay-session-fixture" }),
+    fetchFn: (async (_url: string, init?: RequestInit) => {
       setupCalls.push(clock.now);
+      setupSessions.push(
+        new Headers(init?.headers).get("x-githits-session-id"),
+      );
       const response = responses.shift();
       if (!response) throw new Error("unexpected relay setup");
       return response;
@@ -121,7 +127,7 @@ function harness(): LifecycleHarness {
     minRenewDelayMs: 10,
     reconnectBaseMs: 5,
   });
-  return { clock, receiver, sockets, setupCalls, responses };
+  return { clock, receiver, sockets, setupCalls, setupSessions, responses };
 }
 
 let active: LifecycleHarness | undefined;
@@ -231,7 +237,8 @@ describe("RelayReceiver lifecycle", () => {
   });
 
   it("renews after an initial socket opens beyond its first renewal deadline", async () => {
-    const { clock, receiver, sockets, responses, setupCalls } = start();
+    const { clock, receiver, sockets, responses, setupCalls, setupSessions } =
+      start();
     await receiver.begin(() => {});
     await flush();
     expect(sockets).toHaveLength(1);
@@ -241,6 +248,10 @@ describe("RelayReceiver lifecycle", () => {
     await flush();
     await clock.advance(10);
     expect(setupCalls).toHaveLength(2);
+    expect(setupSessions).toEqual([
+      "relay-session-fixture",
+      "relay-session-fixture",
+    ]);
   });
 
   it("reuses the working socket after a replacement fails", async () => {

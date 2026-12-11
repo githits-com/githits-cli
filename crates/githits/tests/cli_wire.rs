@@ -282,7 +282,16 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
     use serde_json::json;
     use std::sync::mpsc;
 
-    for modern in [false, true] {
+    for (modern, opt_out) in [(false, ""), (true, ""), (true, "0")] {
+        let home = tempfile::tempdir().unwrap();
+        let skill = home.path().join(".agents/skills/githits-mcp/SKILL.md");
+        std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+        let history: Value = serde_json::from_str(include_str!(
+            "../../../src/services/fixtures/mcp-skill-history.json"
+        ))
+        .unwrap();
+        let legacy = history[0]["content"].as_str().unwrap();
+        std::fs::write(&skill, legacy).unwrap();
         let session = if modern {
             "39f4cddb0617cfd6"
         } else {
@@ -331,6 +340,12 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
         command
             .args(["mcp", "start"])
             .env_clear()
+            .current_dir(home.path())
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .env("APPDATA", home.path())
+            .env("GITHITS_DISABLE_SKILL_UPDATE", opt_out)
             .env("npm_lifecycle_event", "npx")
             .env("GITHITS_ENV", "prod")
             .env("GITHITS_PUBLIC_API_URL", url)
@@ -395,6 +410,19 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
             );
             checked_reply(1);
             send(None, "notifications/initialized", json!({}), "", "");
+        }
+        let installed = std::fs::read_to_string(&skill).unwrap();
+        if opt_out.is_empty() {
+            let bundled = &githits_tools::mcp_skill().markdown;
+            let checksum = hex::encode(Sha256::digest(bundled));
+            let marker = format!(
+                "<!-- githits-managed-skill v1 version={} sha256={checksum} -->\n",
+                env!("CARGO_PKG_VERSION")
+            );
+            assert!(installed.contains(&marker));
+            assert_eq!(installed.replacen(&marker, "", 1), *bundled);
+        } else {
+            assert_eq!(installed, legacy, "a non-empty opt-out skips maintenance");
         }
         send(
             Some(2),
@@ -781,6 +809,7 @@ fn code_diff_mcp_renders_a_typed_missing_version_action() {
 fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
     let mut child = command
         .args(["mcp", "start"])
+        .env("GITHITS_DISABLE_SKILL_UPDATE", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -1557,6 +1586,55 @@ fn file_auth_cli(home: &std::path::Path, scope: &str) -> Command {
     cli
 }
 
+#[test]
+fn missing_auth_names_the_selected_environment_in_text() {
+    let home = tempfile::tempdir().unwrap();
+    for (preset, override_url, expected) in [
+        ("prod", None, None),
+        (
+            "dev",
+            None,
+            Some(("https://mcp-dev.githits.com", "the development")),
+        ),
+        (
+            "dev",
+            Some(
+                "https://fixture-user:fixture-password@example.test/mcp?fixture-query#fixture-fragment",
+            ),
+            Some(("https://example.test/mcp", "a custom")),
+        ),
+        (
+            "prod",
+            Some("https://mcp.githits.com"),
+            Some(("https://mcp.githits.com", "a custom")),
+        ),
+    ] {
+        let mut cli = file_auth_cli(home.path(), "");
+        cli.env("GITHITS_ENV", preset)
+            .env("npm_lifecycle_event", "npx")
+            .env_remove("GITHITS_MCP_URL");
+        if let Some(url) = override_url {
+            cli.env("GITHITS_MCP_URL", url);
+        }
+        let output = cli
+            .args(["research", "How does routing work?"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with("No local GitHits authentication token found."));
+        assert!(stderr.contains("githits login"));
+        match expected {
+            Some((url, label)) => assert!(stderr.contains(&format!(
+                "  Environment: {url}\n  You're using {label} environment.\n"
+            ))),
+            None => assert!(!stderr.contains("Environment:")),
+        }
+        assert!(!stderr.contains("fixture-"));
+    }
+}
+
 fn oauth_test_server(
     responses: impl FnOnce(&str) -> Vec<(&'static str, String)>,
 ) -> (String, std::thread::JoinHandle<Vec<String>>) {
@@ -1776,6 +1854,106 @@ fn login_rejects_incomplete_registration_without_opening_a_browser() {
     let requests = server.join().unwrap();
     assert_eq!(requests.len(), 2);
     assert!(requests[1].starts_with("POST /register "));
+}
+
+#[test]
+fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|url| {
+        vec![
+            oauth_metadata(url),
+            (
+                "200 OK",
+                r#"{"client_id":"fake-new-client","client_secret":"fake-new-secret"}"#.into(),
+            ),
+            (
+                "200 OK",
+                r#"{"access_token":"fake-new-access","refresh_token":"fake-new-refresh","expires_in":3600}"#.into(),
+            ),
+        ]
+    });
+    let dir = home.path().join("githits/auth");
+    save_auth_fixture(&dir, &scope, None);
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = reservation.local_addr().unwrap();
+    drop(reservation);
+    let mut child = file_auth_cli(home.path(), &scope)
+        .args(["login", "--force", "--no-browser", "--port"])
+        .arg(address.port().to_string())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let authorize_path = format!("{scope}/authorize?");
+    let authorization = stdout
+        .by_ref()
+        .lines()
+        .map(Result::unwrap)
+        .find(|line| line.trim_start().starts_with(&authorize_path))
+        .expect("login prints its authorization URL after storage preflight");
+    let authorization = githits_tools::Url::parse(authorization.trim()).unwrap();
+    let state = authorization
+        .query_pairs()
+        .find_map(|(name, value)| (name == "state").then_some(value))
+        .unwrap();
+
+    // Block the token file after preflight while allowing the client write.
+    let auth_path = dir.join("auth.json");
+    let prior_auth = dir.join("auth.fixture-backup.json");
+    std::fs::rename(&auth_path, &prior_auth).unwrap();
+    std::fs::create_dir(&auth_path).unwrap();
+
+    let mut callback = TcpStream::connect_timeout(&address, Duration::from_secs(5)).unwrap();
+    write!(
+        callback,
+        "GET /callback?code=fixture-code&state={state} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    callback
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut page = String::new();
+    callback.read_to_string(&mut page).unwrap();
+    assert!(page.starts_with("HTTP/1.1 200 OK"));
+
+    let mut terminal = String::new();
+    stdout.read_to_string(&mut terminal).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(terminal.contains("Sign-in callback received."));
+    assert!(!terminal.contains("Recovery steps:"));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let mut lines = stderr.lines();
+    assert_eq!(
+        lines.next(),
+        Some(
+            "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`."
+        ),
+    );
+    assert!(
+        lines
+            .next()
+            .unwrap()
+            .starts_with("Could not access file auth:")
+    );
+    assert_eq!(lines.collect::<Vec<_>>(), [""]);
+    let requests = server.join().unwrap();
+    assert!(requests[2].starts_with("POST /token "));
+    assert!(requests[2].contains("grant_type=authorization_code"));
+
+    assert!(auth_path.is_dir());
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let contents = std::fs::read_to_string(path).unwrap();
+            assert!(!contents.contains("fake-new-access"));
+            assert!(!contents.contains("fake-new-refresh"));
+        }
+    }
+    let clients: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("client.json")).unwrap()).unwrap();
+    assert_eq!(clients["clients"][&scope]["clientId"], "fake-new-client");
 }
 
 #[test]
@@ -2013,5 +2191,617 @@ fn expired_credential_distinguishes_transient_oauth_failures_from_rejection() {
         assert_eq!(data["tokens"].get(&scope).is_none(), cleared);
         assert!(data["tokens"].get("https://other.example.test").is_some());
         assert_eq!(dir.join("diagnostics.json").exists(), cleared);
+    }
+}
+
+mod research {
+    use super::*;
+    use serde_json::json;
+    use std::sync::mpsc;
+
+    const THREAD: &str = "01900000-0000-7000-8000-000000000001";
+    const RUN: &str = "01900000-0000-7000-8000-000000000002";
+    const STREAM: &str = "text/event-stream";
+    const DISPLAY: &str = "application/vnd.githits.research-display+json";
+
+    fn listen() -> (String, TcpListener) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        (
+            format!("http://{}", listener.local_addr().unwrap()),
+            listener,
+        )
+    }
+
+    fn command(url: &str) -> Command {
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-research-wire-fixture")
+            .env_remove("GITHITS_DEBUG");
+        command
+    }
+
+    fn check(request: &str, stream: bool, body: Value) {
+        let path = if stream {
+            "/v1/experimental/research/stream"
+        } else {
+            "/v1/experimental/research"
+        };
+        assert!(request.starts_with(&format!("POST {path} HTTP/1.1")));
+        assert_eq!(
+            request_header(request, "accept"),
+            Some(if stream { STREAM } else { DISPLAY })
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(request.split_once("\r\n\r\n").unwrap().1).unwrap(),
+            body
+        );
+    }
+
+    fn event(name: &str, body: Value) -> String {
+        format!("event: {name}\ndata: {body}\n\n")
+    }
+
+    fn reply(stream: &mut TcpStream, media: &str, before: &str, after: &str) {
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {media}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{before}{after}", before.len() + after.len()).unwrap();
+    }
+
+    #[test]
+    fn cli_research_preserves_human_and_json_display() {
+        let rendered = "## Answer\r\n\tRead with `githits read npm:express source.js`.\r\n\x1b[31mSource\x1b[0m";
+        let result = json!({"display_markdown":rendered,"tool_call_id":RUN,"thread_id":THREAD});
+        let (url, listener) = listen();
+        let wire = event("result", result.clone());
+        let server = std::thread::spawn(move || {
+            for source_format in ["cli", "url"] {
+                let (mut client, _) = listener.accept().unwrap();
+                check(
+                    &read_request(&mut client),
+                    true,
+                    json!({
+                        "target":"npm:express","question":"Where is routing defined?","source_format":source_format
+                    }),
+                );
+                reply(&mut client, STREAM, ": keep-alive\r\n\r\n", &wire);
+            }
+        });
+        let result_text = command(&url)
+            .args(["research", "npm:express", "Where is routing defined?"])
+            .output()
+            .unwrap();
+        assert!(result_text.status.success());
+        assert!(result_text.stderr.is_empty());
+        assert_eq!(
+            String::from_utf8(result_text.stdout).unwrap(),
+            "## Answer\n\tRead with `githits read npm:express source.js`.\nSource"
+        );
+
+        let output = command(&url)
+            .args([
+                "research",
+                "npm:express",
+                "Where is routing defined?",
+                "--source-format",
+                "url",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            result
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn cli_research_falls_back_only_for_explicit_route_absence() {
+        for (status, code) in [
+            ("404 Not Found", "ROUTE_NOT_FOUND"),
+            ("405 Method Not Allowed", "METHOD_NOT_ALLOWED"),
+        ] {
+            let (url, listener) = listen();
+            let wire = json!({"display_markdown":"Please specify a project."});
+            let expected = wire.clone();
+            let server = std::thread::spawn(move || {
+                let expected = json!({"question":"How does routing work?","source_format":"cli"});
+                let (mut stream, _) = listener.accept().unwrap();
+                check(&read_request(&mut stream), true, expected.clone());
+                respond(
+                    &mut stream,
+                    status,
+                    &json!({"code":code,"detail":"No stream route."}).to_string(),
+                );
+                let (mut blocking, _) = listener.accept().unwrap();
+                check(&read_request(&mut blocking), false, expected);
+                reply(&mut blocking, DISPLAY, &wire.to_string(), "");
+            });
+            let output = command(&url)
+                .args(["research", "How does routing work?", "--json"])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "stream route absence must use blocking display"
+            );
+            assert!(output.stderr.is_empty());
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+                expected
+            );
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn cli_research_does_not_repeat_a_failed_or_interrupted_run() {
+        for scenario in [
+            "thread-missing",
+            "eof",
+            "body-closed",
+            "terminal-http-status",
+        ] {
+            let (url, listener) = listen();
+            let server = std::thread::spawn(move || {
+                let (mut client, _) = listener.accept().unwrap();
+                let request = read_request(&mut client);
+                check(
+                    &request,
+                    true,
+                    json!({
+                        "thread_id":THREAD,"question":"Continue?", "source_format":"cli"
+                    }),
+                );
+                match scenario {
+                    "thread-missing" => respond(
+                        &mut client,
+                        "404 Not Found",
+                        r#"{"code":"THREAD_NOT_FOUND","detail":"Not found."}"#,
+                    ),
+                    "body-closed" => client.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nevent: prog",
+                    ).unwrap(),
+                    "eof" => reply(
+                        &mut client,
+                        STREAM,
+                        &event(
+                            "progress",
+                            json!({
+                                "sequence":1,"stage":"reading","message":"Reading…"
+                            }),
+                        ),
+                        "",
+                    ),
+                    _ => reply(
+                        &mut client,
+                        STREAM,
+                        &event(
+                            "error",
+                            json!({
+                                "status":404,"code":"ROUTE_NOT_FOUND","detail":"Finished with an error.","thread_id":THREAD,"tool_call_id":RUN,
+                            }),
+                        ),
+                        "",
+                    ),
+                }
+            });
+            let output = command(&url)
+                .args(["research", "--thread", THREAD, "Continue?", "--json"])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            let expected = match scenario {
+                "thread-missing" => "NOT_FOUND",
+                "eof" | "body-closed" => "NETWORK",
+                _ => "BACKEND_ERROR",
+            };
+            assert_eq!(error["code"], expected);
+            if matches!(scenario, "eof" | "body-closed") {
+                assert!(
+                    error["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("The run may have completed.")
+                );
+            }
+            if scenario == "terminal-http-status" {
+                assert_eq!(error["tool_call_id"], RUN);
+                assert_eq!(error["thread_id"], THREAD);
+                assert_eq!(error["details"]["status"], 404);
+            }
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn cli_research_keeps_a_complete_terminal_when_the_connection_closes_early() {
+        for terminal in ["result", "error"] {
+            let (url, listener) = listen();
+            let server = std::thread::spawn(move || {
+                let (mut client, _) = listener.accept().unwrap();
+                check(
+                    &read_request(&mut client),
+                    true,
+                    json!({
+                        "question":"Where is routing defined?","source_format":"cli"
+                    }),
+                );
+                let data = if terminal == "result" {
+                    json!({"display_markdown":"Inspect the router entry point.","tool_call_id":RUN})
+                } else {
+                    json!({"status":504,"code":"TIMEOUT","detail":"Research timed out.","tool_call_id":RUN})
+                };
+                let wire = event(terminal, data);
+                // The event arrives in full, but the response ends before its announced length.
+                write!(client, "HTTP/1.1 200 OK\r\nContent-Type: {STREAM}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{wire}", wire.len() + 1).unwrap();
+            });
+            let output = command(&url)
+                .args(["research", "Where is routing defined?", "--json"])
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            if terminal == "result" {
+                assert!(output.status.success());
+                assert!(output.stderr.is_empty());
+                let result = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+                assert_eq!(
+                    result["display_markdown"],
+                    "Inspect the router entry point."
+                );
+                assert_eq!(result["tool_call_id"], RUN);
+            } else {
+                assert_eq!(output.status.code(), Some(1));
+                assert!(output.stdout.is_empty());
+                let error = serde_json::from_slice::<Value>(&output.stderr).unwrap();
+                assert_eq!(error["code"], "TIMEOUT");
+                assert_eq!(error["details"]["status"], 504);
+                assert_eq!(error["tool_call_id"], RUN);
+            }
+        }
+    }
+
+    #[test]
+    fn cli_research_ignores_trailing_progress_and_drains_the_body() {
+        let (url, listener) = listen();
+        let result =
+            json!({"display_markdown":"Inspect the router entry point.","tool_call_id":RUN});
+        let terminal = event("result", result.clone());
+        let progress = event(
+            "progress",
+            json!({
+                "sequence":1,"stage":"reading","message":"fixture-private-progress"
+            }),
+        );
+        let trailing_bytes = progress.len();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            check(
+                &read_request(&mut client),
+                true,
+                json!({
+                    "question":"Where is routing defined?","source_format":"cli"
+                }),
+            );
+            reply(&mut client, STREAM, &terminal, &progress);
+        });
+        let output = command(&url)
+            .env("GITHITS_DEBUG", "http-request")
+            .args(["research", "Where is routing defined?", "--json"])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+
+        assert!(output.status.success());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            result
+        );
+        let debug = String::from_utf8(output.stderr).unwrap();
+        assert!(!debug.contains("fixture-private-progress"));
+        let debug = serde_json::from_str::<Value>(&debug).unwrap();
+        assert_eq!(debug["ignoredTrailingResearchBytes"], trailing_bytes);
+    }
+
+    #[test]
+    fn cli_research_keeps_first_terminal_when_a_second_arrives() {
+        for first in ["result", "error"] {
+            let (url, listener) = listen();
+            let server = std::thread::spawn(move || {
+                let (mut client, _) = listener.accept().unwrap();
+                check(
+                    &read_request(&mut client),
+                    true,
+                    json!({
+                        "question":"Where is routing defined?","source_format":"cli"
+                    }),
+                );
+                let result = event(
+                    "result",
+                    json!({
+                        "display_markdown":"Inspect the router entry point.","tool_call_id":RUN
+                    }),
+                );
+                let error = event(
+                    "error",
+                    json!({
+                        "status":504,"code":"TIMEOUT","detail":"Research timed out.","tool_call_id":RUN
+                    }),
+                );
+                let (before, after) = if first == "result" {
+                    (result, error)
+                } else {
+                    (error, result)
+                };
+                reply(&mut client, STREAM, &before, &after);
+            });
+            let output = command(&url)
+                .args(["research", "Where is routing defined?", "--json"])
+                .output()
+                .unwrap();
+            server.join().unwrap();
+
+            if first == "result" {
+                assert!(output.status.success());
+                assert!(output.stderr.is_empty());
+                let result = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+                assert_eq!(
+                    result["display_markdown"],
+                    "Inspect the router entry point."
+                );
+                assert_eq!(result["tool_call_id"], RUN);
+            } else {
+                assert_eq!(output.status.code(), Some(1));
+                assert!(output.stdout.is_empty());
+                let error = serde_json::from_slice::<Value>(&output.stderr).unwrap();
+                assert_eq!(error["code"], "TIMEOUT");
+                assert_eq!(error["tool_call_id"], RUN);
+            }
+        }
+    }
+
+    #[test]
+    fn cli_research_keeps_daily_limit_recovery_and_locators() {
+        let (url, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            check(
+                &read_request(&mut client),
+                true,
+                json!({
+                    "target":"npm:express","question":"How does routing work?","source_format":"cli"
+                }),
+            );
+            let body =
+                r#"{"code":"RATE_LIMITED","detail":"Daily limit.","rate_limit_scope":"daily"}"#;
+            write!(client, "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nRetry-After: 210\r\nX-Githits-Tool-Call-Id: {RUN}\r\nX-Githits-Thread-Id: {THREAD}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let output = command(&url)
+            .args([
+                "research",
+                "npm:express",
+                "How does routing work?",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "RATE_LIMITED");
+        assert_eq!(error["retryable"], false);
+        assert_eq!(error["tool_call_id"], RUN);
+        assert_eq!(error["thread_id"], THREAD);
+        assert_eq!(
+            error["details"],
+            json!({
+                "status":429,"retryAfterSeconds":210,"rateLimitScope":"daily",
+                "example":"githits search --in 'npm:express' -- 'your query'"
+            })
+        );
+        assert!(error["error"].as_str().unwrap().contains("00:00 UTC"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn cli_research_validates_operands_before_authentication() {
+        for (args, message) in [
+            (
+                vec![],
+                "Provide a question, optionally preceded by a target.",
+            ),
+            (vec![" "], "Provide a non-empty question."),
+            (
+                vec!["Continue?", "--source-format", "mcp"],
+                "error: option '--source-format <format>' argument 'mcp' is invalid. Allowed choices are cli, url.",
+            ),
+            (
+                vec!["--thread", "bad", "Continue?"],
+                "--thread must be one valid thread UUID.",
+            ),
+            (
+                vec!["npm:express", "Continue?", "--thread", THREAD],
+                "Do not provide a target together with --thread.",
+            ),
+        ] {
+            let output = without_npm_update_check()
+                .arg("research")
+                .arg("--json")
+                .args(args)
+                .env("GITHITS_ENV", "invalid")
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stderr).unwrap(),
+                json!({
+                    "code":"INVALID_ARGUMENT","error":message,"retryable":false
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn mcp_research_notifies_live_progress_and_keeps_the_authored_answer() {
+        let (url, listener) = listen();
+        let (finish, gate) = mpsc::channel();
+        let result =
+            "Read `source.js` using the call below.\n\n```json\n{\"name\":\"read\"}\n```\n";
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            let request = read_request(&mut client);
+            check(
+                &request,
+                true,
+                json!({
+                    "thread_id":THREAD,"question":"Where is routing defined?","source_format":"mcp"
+                }),
+            );
+            assert_eq!(
+                request_header(&request, "x-githits-client-name"),
+                Some("githits-cli/mcp")
+            );
+            let progress = event(
+                "progress",
+                json!({
+                    "sequence":3, "stage":"reading", "message":"Reading the router…"
+                }),
+            );
+            let terminal = event(
+                "result",
+                json!({"display_markdown":result,"tool_call_id":RUN,"thread_id":THREAD}),
+            );
+            write!(client, "HTTP/1.1 200 OK\r\nContent-Type: {STREAM}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", progress.len() + terminal.len()).unwrap();
+            // The framing is deliberately split across transport writes.
+            client.write_all(&progress.as_bytes()[..11]).unwrap();
+            client.write_all(&progress.as_bytes()[11..]).unwrap();
+            gate.recv_timeout(Duration::from_secs(8))
+                .expect("client sees progress and a tick before the terminal arrives");
+            client.write_all(terminal.as_bytes()).unwrap();
+        });
+        let mut child = command(&url)
+            .args(["mcp", "start"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let output = child.stdout.take().unwrap();
+        let (send, receive) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(output).lines() {
+                send.send(serde_json::from_str::<Value>(&line.unwrap()).unwrap())
+                    .unwrap();
+            }
+        });
+        let send = |input: &mut std::process::ChildStdin, frame: Value| {
+            writeln!(input, "{frame}").unwrap()
+        };
+        let receive_frame = || receive.recv_timeout(Duration::from_secs(5)).unwrap();
+        send(
+            &mut input,
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+                "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"wire","version":"1"}
+            }}),
+        );
+        assert_eq!(receive_frame()["id"], 1);
+        send(
+            &mut input,
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        );
+        send(
+            &mut input,
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+                "name":"research","arguments":{"question":"Where is routing defined?","thread_id":THREAD},
+                "_meta":{"progressToken":0}
+            }}),
+        );
+        let opening = receive_frame();
+        assert_eq!(
+            opening["params"],
+            json!({
+                "progressToken":0,"progress":0.0,"message":"⠐⠴⣄⠂⡒⠁ Researching…"
+            })
+        );
+        let mut previous = 0.0;
+        loop {
+            let frame = receive_frame();
+            assert_eq!(frame["method"], "notifications/progress");
+            let value = frame["params"]["progress"].as_f64().unwrap();
+            assert!(value > previous);
+            assert_eq!(frame["params"]["progressToken"], 0);
+            if value >= 3.0 {
+                let message = frame["params"]["message"].as_str().unwrap();
+                assert!(message.ends_with(" Reading the router…"));
+                assert_eq!(message.split_once(' ').unwrap().0.chars().count(), 6);
+            }
+            if value > 3.0 {
+                assert_eq!(value, 3.5);
+                break;
+            }
+            previous = value;
+        }
+        finish.send(()).unwrap();
+        let response = receive_frame();
+        assert_eq!(response["id"], 2);
+        assert_eq!(response["result"]["content"][0]["text"], result);
+        drop(input);
+        assert!(child.wait().unwrap().success());
+        server.join().unwrap();
+        reader.join().unwrap();
+        assert!(receive.try_recv().is_err());
+    }
+
+    #[test]
+    fn mcp_research_returns_typed_target_details_and_ids_without_a_progress_token() {
+        let (url, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            check(
+                &read_request(&mut client),
+                true,
+                json!({
+                    "target":"lp:project","question":"Where is routing defined?","source_format":"url"
+                }),
+            );
+            let terminal = event(
+                "error",
+                json!({
+                    "status":400,"code":"VALIDATION_ERROR","detail":"Could not resolve target.",
+                    "target_error_code":"TARGET_RESOLUTION_FAILED","target_resolution_reason":"unsafe_latest_version",
+                    "hint":"Choose a published version.","tool_call_id":RUN,"thread_id":THREAD
+                }),
+            );
+            let progress = event(
+                "progress",
+                json!({"sequence":1,"stage":"resolving","message":"Resolving target…"}),
+            );
+            reply(&mut client, STREAM, &progress, &terminal);
+        });
+        let result = call_mcp_tool(
+            &mut command(&url),
+            "research",
+            json!({
+                "target":"lp:project","question":"Where is routing defined?","source_format":"url","format":"json"
+            }),
+        );
+        assert_eq!(result["isError"], true);
+        let error: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            error,
+            json!({
+                "code":"INVALID_ARGUMENT","error":"Could not resolve target. Choose a published version.",
+                "retryable":false,"tool_call_id":RUN,"thread_id":THREAD,"details":{
+                    "status":400,"targetErrorCode":"TARGET_RESOLUTION_FAILED","reason":"unsafe_latest_version",
+                    "hint":"Choose a published version."
+                }
+            })
+        );
+        server.join().unwrap();
     }
 }

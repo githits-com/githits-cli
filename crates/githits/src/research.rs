@@ -1,0 +1,211 @@
+mod progress;
+
+use crate::mcp::RequestProgress;
+use crate::{AutoLogin, Environment, Failure, client};
+use clap::Args;
+use githits_tools::{
+    ApiClient, Format, ResearchDisplay, ResearchFailure, ResearchInput, ResearchRequest,
+    ResearchSourceFormat, has_retry_guidance, research_output, run_research,
+    sanitize_research_text,
+};
+use serde_json::Value;
+use std::{
+    io::{IsTerminal, Write, stderr, stdout},
+    process::ExitCode,
+};
+
+#[derive(Args)]
+#[command(
+    about = "Research a public repository or package to answer a question",
+    override_usage = "githits research [options] [target] <question>\n       githits research --thread <UUID> <question>",
+    long_about = "Answer a question about an open-source package or repository. Quote multi-word questions. Ask for missing information. Sources are included. Use and cite a sufficient answer directly. Open sources only for a specific missing detail, contradiction, or explicit source-inspection request. Prefer direct reads or package commands when sufficient. Omit the target to identify the project from the question. Research covers package and repository targets, including their docs. Use direct lookup for site: targets.",
+    after_help = "If Research returns candidates, retry with the one matching established context. Reuse --thread for follow-ups and name scope changes in the question. Respect retry delays and daily resets. After a failure, use a direct lookup for a specific gap."
+)]
+pub(crate) struct ResearchArgs {
+    /// Question, or target when followed by a question.
+    target_or_question: Option<String>,
+    /// Question to answer from indexed public sources.
+    question: Option<String>,
+    /// Continue an existing Research thread.
+    #[arg(long, value_name = "UUID")]
+    thread: Option<String>,
+    /// Source pointers as CLI read commands (default) or upstream URLs.
+    #[arg(long, value_parser = ["cli", "url"], value_name = "FORMAT")]
+    source_format: Option<String>,
+    /// Output the response as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+impl ResearchArgs {
+    fn input(self) -> Result<ResearchInput, Failure> {
+        let (target, question) = match (self.target_or_question, self.question) {
+            (target, Some(question)) => (target, question),
+            (Some(question), None) => (None, question),
+            (None, None) => {
+                return Err(Failure::new(
+                    "INVALID_ARGUMENT",
+                    if self.thread.is_some() {
+                        "Provide a question to continue the thread."
+                    } else {
+                        "Provide a question, optionally preceded by a target."
+                    },
+                    false,
+                ));
+            }
+        };
+        Ok(ResearchInput {
+            target,
+            question,
+            thread_id: self.thread,
+            source_format: self
+                .source_format
+                .as_deref()
+                .filter(|&value| value == "url")
+                .map(|_| ResearchSourceFormat::Url),
+            format: if self.json {
+                Format::Json
+            } else {
+                Format::Text
+            },
+        })
+    }
+
+    pub(crate) async fn run(self, auto_login: Option<AutoLogin>) -> ExitCode {
+        let json = self.json;
+        let prepared = self.input().and_then(|input| {
+            let format = input.format;
+            input
+                .prepare(ResearchSourceFormat::Cli)
+                .map(|request| (request, format))
+        });
+        let result = match prepared {
+            Ok((request, format)) => {
+                if let Some(auto_login) = auto_login
+                    && let Err(exit) = auto_login.run().await
+                {
+                    return exit;
+                }
+                execute_cli(&request, format).await
+            }
+            Err(error) => Err(error.into()),
+        };
+        match result {
+            Ok(output) => {
+                let mut out = stdout().lock();
+                let result = if json {
+                    writeln!(out, "{output}")
+                } else {
+                    write!(out, "{output}")
+                };
+                if result.and_then(|()| out.flush()).is_ok() {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            }
+            Err(mut failure) => {
+                crate::auth::add_terms_action(&mut failure.error);
+                let output = if json {
+                    failure.json()
+                } else {
+                    let diagnostic = cli_diagnostic(&failure.error);
+                    failure.text(diagnostic, true)
+                };
+                eprintln!("{output}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+async fn execute_cli(request: &ResearchRequest, format: Format) -> Result<String, ResearchFailure> {
+    let client = authenticated_client().await?;
+    let display = if format == Format::Text && stdout().is_terminal() && stderr().is_terminal() {
+        let (on_progress, updates) = progress::updates();
+        let result = run_research(&client, request, on_progress, true);
+        tokio::pin!(result);
+        tokio::select! {
+            biased;
+            () = progress::terminal(request.target.as_deref(), updates) => result.await,
+            result = &mut result => result,
+        }
+    } else {
+        run_research(&client, request, |_| {}, true).await
+    }?;
+    Ok(research_output(&display, format, true))
+}
+
+async fn authenticated_client() -> Result<ApiClient, Failure> {
+    let environment = Environment::from_env()?;
+    let credential = environment.credential().await?;
+    client(environment, credential)
+}
+
+pub(super) async fn execute(
+    input: ResearchInput,
+    progress: Option<&RequestProgress>,
+) -> Result<String, ResearchFailure> {
+    let format = input.format;
+    let request = input.prepare(ResearchSourceFormat::Mcp)?;
+    let display = execute_mcp(&request, progress).await?;
+    Ok(research_output(&display, format, false))
+}
+
+async fn execute_mcp(
+    request: &ResearchRequest,
+    progress: Option<&RequestProgress>,
+) -> Result<ResearchDisplay, ResearchFailure> {
+    let client = authenticated_client();
+    let Some(progress) = progress else {
+        return run_research(&client.await?, request, |_| {}, false).await;
+    };
+    let (on_progress, updates) = progress::updates();
+    let display = async { run_research(&client.await?, request, on_progress, false).await };
+    tokio::pin!(display);
+    tokio::select! {
+        biased;
+        () = progress::mcp(progress, request.target.as_deref(), updates) => display.await,
+        result = &mut display => result,
+    }
+}
+
+fn cli_diagnostic(error: &Failure) -> String {
+    let mut text = match error.code {
+        "AUTH_REQUIRED" | "REAUTH_REQUIRED" => {
+            crate::error_text(error, crate::terminal::stderr_width(80))
+        }
+        _ => sanitize_research_text(&error.message),
+    };
+    let detail = |name| error.details.as_ref().and_then(|details| details.get(name));
+    match (error.code, error.retryable) {
+        ("RATE_LIMITED", true) => {
+            if let Some(delay) = detail("retryAfterSeconds").and_then(Value::as_u64) {
+                text.push_str(&format!(" {}", retry_advice(delay)));
+            } else if !has_retry_guidance(&text) {
+                text.push_str(" Try again shortly.");
+            }
+        }
+        ("TIMEOUT", true) if !has_retry_guidance(&text) => text.push_str(" Try again."),
+        _ => {}
+    }
+    if let Some(hint) = detail("hint")
+        .and_then(Value::as_str)
+        .map(sanitize_research_text)
+        && !text.contains(&hint)
+    {
+        text.push_str(&format!("\n  hint: {}", hint.replace('\n', "\n    ")));
+    }
+    if let Some(example) = detail("example").and_then(Value::as_str) {
+        text.push_str(&format!("\nExample: {example}"));
+    }
+    text
+}
+
+fn retry_advice(seconds: u64) -> String {
+    match seconds {
+        0 => "Try again now.".into(),
+        1 => "Try again in 1 second.".into(),
+        _ => format!("Try again in {seconds} seconds."),
+    }
+}

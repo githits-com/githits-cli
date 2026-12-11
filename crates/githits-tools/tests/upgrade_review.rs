@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use UpgradeReviewGroup::{
     Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies, DirectSecurity,
-    TransitiveDependencies, TransitiveSecurity,
+    DirectSecurityPublications, TransitiveDependencies, TransitiveSecurity,
 };
 
 struct Fixture {
@@ -266,6 +266,170 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
 }
 
 #[tokio::test]
+async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
+    let mut confirmed = review("pypi", "sample", "1", "2");
+    confirmed["security"]["target"] = json!({
+        "version": "2", "assessment_status": "affected", "affected_count": 3,
+        "unknown_count": 0, "non_affecting_count": 0, "all_count": 3,
+        "advisories": [
+            {"id": "MEDIUM-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": []},
+            {"id": "HIGH-ON-TARGET", "aliases": [], "severity_label": "high", "fixed_in": []},
+            {"id": "MALICIOUS-ON-TARGET", "aliases": [], "is_malicious": true, "fixed_in": []}
+        ]
+    });
+    confirmed["security"]["unchanged"] =
+        json!([{"id": "UNVERIFIED-ON-TARGET", "aliases": [], "severity": 10, "fixed_in": []}]);
+    let mut partial = review("pypi", "sample", "1", "3");
+    partial["security"]["target"] = json!({
+        "version": "3", "assessment_status": "unknown", "affected_count": 0,
+        "unknown_count": 0, "non_affecting_count": 0, "all_count": 0, "advisories": []
+    });
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total": 2, "reviews": [confirmed, partial]}),
+        expected_pairs: vec![("pypi", "sample", "1", "2"), ("pypi", "sample", "1", "3")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+            TransitiveSecurity,
+        ],
+        expected_severity: None,
+    };
+    let outcome = input(json!({"packages": [
+        {"registry": "pypi", "package_name": "sample", "current_version": "1", "target_version": "2"},
+        {"registry": "pypi", "package_name": "sample", "current_version": "1", "target_version": "3"}
+    ]})).prepare().unwrap().run(&api).await.unwrap();
+    let options = UpgradeReviewTextOptions {
+        syntax: UpgradeReviewSyntax::Mcp,
+        width: 72,
+        color: false,
+        verbose: false,
+        changelog_action: false,
+    };
+    let text = outcome.text(options);
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains(
+        "Open on target: MALICIOUS-ON-TARGET malicious, HIGH-ON-TARGET high (+1 more confirmed)"
+    ));
+    assert!(words.contains("1 without a verified fix"));
+    assert!(words.contains("target: assessment incomplete"));
+    assert_eq!(text.matches("Open on target:").count(), 1);
+    assert!(!text.contains("MEDIUM-ON-TARGET"));
+    assert!(!text.contains("UNVERIFIED-ON-TARGET"));
+    assert!(
+        !outcome
+            .text(UpgradeReviewTextOptions {
+                verbose: true,
+                ..options
+            })
+            .contains("Open on target:")
+    );
+}
+
+#[tokio::test]
+async fn compact_rack_batch_links_only_confirmed_target_advisories() {
+    const ID: &str = "GHSA-58mf-c3jj-277p";
+    const URL: &str = "https://github.com/rack/rack/security/advisories/GHSA-58mf-c3jj-277p";
+    let mut affected = review("rubygems", "rack", "3.1.22", "3.1.23");
+    affected["security"]["target"] = json!({
+        "version": "3.1.23", "assessment_status": "affected", "affected_count": 3,
+        "unknown_count": 0, "non_affecting_count": 0, "all_count": 3, "deprecated": false,
+        "advisories": [
+            {"id": "THIRD-ON-TARGET", "aliases": [], "severity_label": "low", "fixed_in": [],
+             "advisory_publications": [
+                {"advisory_id": "THIRD-ON-TARGET", "source": "osv", "advisory_url": "https://example.test/hidden"}
+             ]},
+            {"id": ID, "aliases": [], "severity_label": "high", "fixed_in": [],
+             "advisory_publications": [
+                {"advisory_id": ID, "source": "osv", "advisory_url": "https://fixture@example.test/invalid"},
+                {"advisory_id": ID, "source": "github_project", "advisory_url": URL},
+                {"advisory_id": ID, "source": "osv", "advisory_url": URL},
+                {"advisory_id": ID, "source": "osv", "advisory_url": "https://example.test/alternate"}
+             ]},
+            {"id": "SECOND-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": [],
+             "advisory_publications": [{"advisory_id": "SECOND-ORIGINAL", "source": "custom", "advisory_url": URL}]}
+        ]
+    });
+    let mut unaffected = review("rubygems", "rack", "3.1.22", "3.1.24");
+    unaffected["security"]["target"] = json!({
+        "version": "3.1.24", "assessment_status": "non_affecting", "affected_count": 0,
+        "unknown_count": 0, "non_affecting_count": 0, "all_count": 0, "deprecated": false,
+        "advisories": []
+    });
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total": 2, "reviews": [affected, unaffected]}),
+        expected_pairs: vec![
+            ("rubygems", "rack", "3.1.22", "3.1.23"),
+            ("rubygems", "rack", "3.1.22", "3.1.24"),
+        ],
+        expected_fields: &[
+            DirectSecurityPublications,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+        ],
+        expected_severity: None,
+    };
+    let mut batch = json!({"skip_transitive_security": true, "packages": [
+        {"registry": "rubygems", "package_name": "rack", "current_version": "3.1.22", "target_version": "3.1.23"},
+        {"registry": "rubygems", "package_name": "rack", "current_version": "3.1.22", "target_version": "3.1.24"}
+    ]});
+    let outcome = input(batch.clone())
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
+        let text = outcome.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 72,
+            color: false,
+            verbose: false,
+            changelog_action: false,
+        });
+        let (body, footer) = text.split_once("Advisory sources\n").unwrap();
+        let (first, second) = body.split_once("rubygems:rack 3.1.22 -> 3.1.24").unwrap();
+        let preview = first.split_once("Open on target: ").unwrap().1;
+        let preview = preview.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            preview,
+            format!("{ID} high [1], SECOND-ON-TARGET medium(6.9) [1] (+1 more confirmed)")
+        );
+        assert!(!second.contains("Open on target:"));
+        assert_eq!(text.matches(URL).count(), 1);
+        assert_eq!(
+            footer.split_whitespace().collect::<Vec<_>>().join(" "),
+            format!("[1] {ID} (GITHUB_PROJECT), SECOND-ORIGINAL (custom) - {URL}"),
+        );
+    }
+
+    batch["verbose"] = json!(true);
+    let verbose_api = Fixture {
+        calls: AtomicUsize::new(0),
+        expected_fields: &[
+            DirectSecurity,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+        ],
+        ..api
+    };
+    input(batch)
+        .prepare()
+        .unwrap()
+        .run(&verbose_api)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn text_mode_omits_bodies_and_respects_optional_groups() {
     let api = Fixture {
         calls: AtomicUsize::new(0),
@@ -369,12 +533,24 @@ fn rejects_invalid_addressing_before_request() {
             "Pass either packages[] or registry/package_name/current_version/target_version, not both.",
         ),
         (
-            json!({"packages":vec![row;31]}),
+            json!({"packages":vec![row.clone();31]}),
             "packages[] must contain at most 30 upgrades.",
         ),
         (
             json!({"registry":"npm","package_name":"example","current_version":"1","target_version":"v2"}),
             "Invalid target_version 'v2': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '2').",
+        ),
+        (
+            override_row("current_version", "npm:@fixture/example@1"),
+            "Invalid current_version. Pass a bare version, for example '1.2.3'.",
+        ),
+        (
+            override_row("target_version", "npm:@fixture/example"),
+            "Invalid target_version. Pass a bare version, for example '1.2.3'.",
+        ),
+        (
+            json!({"packages":[override_row("target_version","npm:@fixture/example@2")]}),
+            "Invalid target_version. Pass a bare version, for example '1.2.3'.",
         ),
         (
             json!({"registry":"pub","package_name":"http","current_version":"1.1.0","target_version":"v1.2.0"}),

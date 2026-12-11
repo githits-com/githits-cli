@@ -11,8 +11,8 @@ when using this reference.
 
 `githits pkg info <registry:name[@version]>` accepts the default release, an
 exact release such as `npm:express@4.21.2`, or a numeric prefix such as
-`npm:express@4`. On CLI versions with batch support, repeat `--package` for up
-to 30 targets. In those versions, JSON returns `results` even for one target.
+`npm:express@4`. As of CLI 0.44.0, repeat `--package` for up to 30 targets.
+JSON returns `results` even for one target.
 Each successful `results[i].info` distinguishes the explicit `requestedVersion`,
 the selected `version` and `publishedAt`, and the observed registry latest
 (`latestVersion`, `latestVersionPublishedAt`, `registryLatestDifference`).
@@ -90,6 +90,11 @@ under `advisoryPublications` on each row.
 Repository findings attributed to the package join its advisory list and counts.
 Use `--verbose` or `--json` for per-finding provenance. Related matches have
 unproved package applicability and sit outside the package counts and scope filter.
+
+In npm reports, look for `Potentially applicable advisories for bundled components`
+for shipped component evidence. Use the regular package advisory count for findings
+that affect the package itself. Use `--verbose` or `--json` for per-advisory
+executable evidence and verified fixes when available.
 
 Use `githits pkg vulns npm:minimatch@10.2.1 --details` for full current OSV
 Markdown and source metadata for selected direct advisories and Related

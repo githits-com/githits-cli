@@ -1,4 +1,4 @@
-use super::{McpServer, mcp_skill, quick_start_guide};
+use super::{McpServer, ProgressSequence, mcp_skill, quick_start_guide};
 use githits_tools::PkgInfoInput;
 use rmcp::ServiceExt;
 use serde_json::{Value, json};
@@ -133,6 +133,18 @@ impl Peer {
             .expect("server exits after EOF")
             .unwrap();
     }
+}
+
+#[test]
+fn keychain_notice_preserves_research_progress_order() {
+    let mut progress = ProgressSequence {
+        latest: -1.0,
+        offset: 0.0,
+    };
+    assert_eq!(progress.next(Some(0.0)), 0.0);
+    assert_eq!(progress.next(Some(0.5)), 0.5);
+    assert_eq!(progress.next(None), 1.5);
+    assert_eq!(progress.next(Some(2.0)), 3.0);
 }
 
 #[tokio::test]

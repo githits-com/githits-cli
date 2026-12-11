@@ -1,10 +1,10 @@
 pub(crate) use super::ClearReason;
 use super::LocalAuth;
 use crate::Failure;
+use crate::app_config::{ConfigFile, ConfigLocation, default_config_path, read_config_file};
 use crate::auth::files::{CLIENTS, DIAGNOSTICS, DocumentError, Records, SESSIONS, TOKENS};
 use crate::auth::{
-    AuthConfigError, AuthConfigFile, AuthConfigShape, ConfigLocation, StorageMode, auth_scope,
-    default_config_path, env_value, parse_auth_storage_mode, read_auth_config_file,
+    AuthConfigError, AuthConfigShape, StorageMode, auth_scope, env_value, parse_auth_storage_mode,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -138,7 +138,7 @@ pub(crate) fn read() -> Result<AuthSnapshot, Failure> {
     let paths = LocalAuth::open(auth_scope(), StorageMode::File)?;
     let config = match env_value("GITHITS_AUTH_STORAGE") {
         Some(override_mode) => environment_mode(default_config_path()?, &override_mode),
-        None => configured_mode(read_auth_config_file()?),
+        None => configured_mode(read_config_file()?),
     };
     Ok(snapshot(
         &paths,
@@ -165,8 +165,8 @@ fn environment_mode(path: PathBuf, value: &str) -> StorageConfig {
     }
 }
 
-fn configured_mode(config: AuthConfigFile) -> StorageConfig {
-    let AuthConfigFile {
+fn configured_mode(config: ConfigFile) -> StorageConfig {
+    let ConfigFile {
         path,
         location,
         contents,
@@ -353,7 +353,7 @@ mod tests {
     const SECRET_MARKER: &str = "test-only-redaction-marker";
 
     fn config_for_fixture(path: &Path, contents: &str) -> StorageConfig {
-        configured_mode(AuthConfigFile {
+        configured_mode(ConfigFile {
             path: path.into(),
             location: ConfigLocation::Canonical,
             contents: Ok(contents.into()),

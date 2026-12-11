@@ -1,4 +1,7 @@
-import type { TokenProvider } from "@githits/core-internal";
+import type {
+  ClientHeaderBuilder,
+  TokenProvider,
+} from "@githits/core-internal";
 import {
   type McpProgressHook,
   type McpProgressOperation,
@@ -15,12 +18,17 @@ import type { Spinner } from "./spinner.js";
  * where no progress is shown.
  */
 export function createCommandProgress(
-  deps: { apiUrl: string; tokenProvider: TokenProvider },
+  deps: {
+    apiUrl: string;
+    clientHeaders: ClientHeaderBuilder;
+    tokenProvider: TokenProvider;
+  },
   interactive = Boolean(process.stdout.isTTY && process.stderr.isTTY),
 ): RelayReceiver | undefined {
   if (!interactive) return undefined;
   const receiver = new RelayReceiver({
     apiUrl: deps.apiUrl,
+    clientHeaders: deps.clientHeaders,
     auth: { kind: "caller", getToken: () => deps.tokenProvider.getToken() },
   });
   receiver.warm();

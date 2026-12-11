@@ -116,6 +116,7 @@ describe("command progress setup", () => {
   it("creates no receiver outside an interactive terminal", () => {
     const deps = {
       apiUrl: "https://api.githits.test",
+      clientHeaders: () => ({}),
       tokenProvider: {
         getToken: mock(async () => "token"),
         forceRefresh: async () => undefined,

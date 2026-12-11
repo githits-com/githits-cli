@@ -26,6 +26,7 @@ import {
   defaultClientRegistration,
 } from "./services/test-helpers.js";
 import { refreshExpiredToken } from "./services/token-manager.js";
+import { createCommandProgress } from "./shared/remote-progress.js";
 import {
   flushTelemetry,
   resetTelemetryCollectorForTests,
@@ -679,6 +680,60 @@ describe("createContainer", () => {
       }),
     );
   });
+
+  it.each(["githits-cli", "githits-cli/mcp"])(
+    "shares tool API attribution with progress relay setup for %s",
+    async (clientName) => {
+      await withoutProxyEnv(() =>
+        withApiToken("ghi-test", async () => {
+          const relay = Promise.withResolvers<Headers>();
+          const api = Promise.withResolvers<Headers>();
+          const originalFetch = globalThis.fetch;
+          globalThis.fetch = mock(async (url: string, init?: RequestInit) => {
+            const headers = new Headers(init?.headers);
+            if (url.endsWith("/progress/relays/renew")) {
+              relay.resolve(headers);
+              return new Response(null, { status: 503 });
+            }
+            api.resolve(headers);
+            return Response.json("# Example");
+          }) as unknown as typeof fetch;
+          try {
+            const { services, progress } =
+              clientName === "githits-cli/mcp"
+                ? await createMcpCommandStartup(
+                    { experimentalTools: true },
+                    { updateSkill: async () => {} },
+                  )
+                : await createContainer({ resolveStoredToken: false }).then(
+                    (services) => ({
+                      services,
+                      progress: createCommandProgress(services, true),
+                    }),
+                  );
+            try {
+              await progress?.begin(() => {});
+              await services.githitsService.search({ query: "test" });
+              const [relayHeaders, apiHeaders] = await Promise.all([
+                relay.promise,
+                api.promise,
+              ]);
+              expect(relayHeaders.get("x-githits-client-name")).toBe(
+                clientName,
+              );
+              const session = relayHeaders.get("x-githits-session-id");
+              expect(session).toBeTruthy();
+              expect(apiHeaders.get("x-githits-session-id")).toBe(session);
+            } finally {
+              progress?.close();
+            }
+          } finally {
+            globalThis.fetch = originalFetch;
+          }
+        }),
+      );
+    },
+  );
 
   it("scopes local MCP agent headers across overlapping tool calls", async () => {
     await withoutProxyEnv(async () =>

@@ -1,4 +1,4 @@
-use crate::{Environment, Failure, client, configuration, error_text, parse_cli_number};
+use crate::{AutoLogin, Environment, Failure, client, configuration, error_text, parse_cli_number};
 use clap::Args;
 use githits_tools::{
     CodeDiffMcpInput, CodeDiffOptions, CodeDiffQuery, CodeDiffTerminalOptions, CodeDiffView,
@@ -58,11 +58,18 @@ pub(crate) struct CodeDiffArgs {
 }
 
 impl CodeDiffArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<AutoLogin>) -> ExitCode {
+        let query = self.prepare();
+        if query.is_ok()
+            && let Some(auto_login) = auto_login
+            && let Err(exit) = auto_login.run().await
+        {
+            return exit;
+        }
         let result = async {
+            let query = query?;
             let environment = Environment::from_env()?;
             let credential = environment.credential().await?;
-            let query = self.prepare()?;
             query.run(&client(environment, credential)?).await
         }
         .await;

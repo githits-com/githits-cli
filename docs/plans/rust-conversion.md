@@ -38,7 +38,7 @@ Users see no change until cutover. No Rust artifact is released before then.
 | TypeScript tools call the package/source GraphQL service and backend REST directly, with OAuth access tokens or personal API tokens | `docs/implementation/config.md`, `docs/implementation/auth.md` |
 | The public API has a route for every CLI/MCP tool. `research` and target resolution are experimental routes; `quick_start` is local guidance | Public API reference (v1) |
 | Existing TypeScript OAuth logins work through the public API in production and development. Personal tokens remain unverified. | Authenticated comparisons in [#599](https://github.com/githits-com/githits-cli/pull/599) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
-| Public `research` is one blocking request (210-second deadline) without progress. The TypeScript CLI shows live progress by sending progress-correlation headers to the backend `/ask` endpoint | Public API reference; `packages/core-internal/src/services/agentic-ask-service.ts`, `progress-request.ts` |
+| Native Research targets the approved public stream and authored display contracts. The deployed public route remains blocking until rollout. | [Native Research](../implementation/research.md#native-cli-and-mcp) |
 | The [public API parity work](#public-api-parity) owns the remaining `pkg info` gaps and the approved batch operation. | Field contract and comparisons in [#597](https://github.com/githits-com/githits-cli/pull/597) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
 | TypeScript and Rust grep enforce the same 210000 ms wait cap, and TypeScript list uses that cap. | [TypeScript wait cap](https://github.com/githits-com/githits-cli/pull/601) and [Rust grep adapter](https://github.com/githits-com/githits-cli/pull/603) |
 | `npx githits@latest` is the documented run path in `init`, skills and the MCP registry entry | `src/commands/init/init.ts` (`AGENT_SAFE_CLI`), `server.json` `runtimeHint: "npx"` |
@@ -71,9 +71,9 @@ Non-goals:
    emit the same shapes as TypeScript, and text output follows the same
    formatters. Running both CLIs with the same parameters must produce the
    same output, so equality is the parity test.
-2. **Research progress.** Either the public API gains a progress mechanism
-   (addition or v2), or the Rust CLI keeps calling the backend directly for
-   research, as the TypeScript CLI does today. Chosen when research is ported.
+2. **Research progress.** Rust uses the opt-in public Research event stream with
+   the blocking public route for explicit stream unavailability. Both routes
+   use the authored display representation. See [Native Research](../implementation/research.md#native-cli-and-mcp).
 3. **Cutover is expected to be a major version.** It is confirmed at the
    cutover phase.
 4. **Development is trunk-based** in this repository. Small PRs go to `main`,
@@ -206,7 +206,7 @@ CI:
 | 3 | Shared tool definitions | Tool names, descriptions, input schemas, annotations, and the stable guide have one authored source. Comparison covers the descriptors and output of every ported tool. | 2 (go) |
 | 4 | Tool port | All tools ported in vertical slices, each matching TypeScript output; public API gaps closed; research progress decided | 3; public API additions |
 | 5 | Host features | Login, refresh, logout, status, settings, doctor, [npm update policy](../implementation/update-check.md#native-cli), init and setup work in Rust. Stdio matches TypeScript protocol negotiation, bundled Skills delivery, deadlines and attribution. | 3 |
-| 6 | Distribution prerequisites | The native release reads and writes existing credentials, preserves terminal session grouping and adopts system TLS trust | Stable native auth and attribution to start. |
+| 6 | Distribution prerequisites | The native release reads and writes existing credentials, preserves terminal session grouping, adopts system TLS trust, and runs in isolated agent evals | Stable native auth and attribution to start. |
 | 7 | Cutover | Rehearse native npm distribution, then switch the published CLI to Rust after a short TypeScript freeze. Remove the TypeScript CLI after the switch. | 4, 5, 6 and generally available public API |
 | 8 | Library consumers | `@githits/mcp` consumers can move to the Rust libraries. The authored tool contract moves before any `@githits/mcp` deprecation. | 7 |
 
@@ -344,9 +344,14 @@ request for single and batch reviews. The CLI and MCP share the available
 security, compatibility and dependency evidence and preserve per-review
 unknowns. See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/632)
 and [native hosts and comparisons](https://github.com/githits-com/githits-cli/pull/633).
-Latest version, per-advisory publications and assessment, statement evidence,
-ranking, migration guides and Pub admission remain public API gaps. Standalone
-changelog statements differ from upgrade review's range analysis.
+[Compact native batches](../implementation/pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
+request original publication links for target advisories and display links for
+up to two confirmed findings per target. Verify the Rack 3.1.23 and 3.1.24 comparison against
+the deployed upgrade-review API when the selector is available. Publication
+parity for detailed text and JSON remains open. Latest version, advisory
+assessment, statement evidence, ranking, migration guides and Pub admission
+remain public API gaps. Standalone changelog statements differ from upgrade
+review's range analysis.
 
 Rust `resolve` and `resolve_target` rank packages, repositories and documentation
 sites through the public target resolution route. Both hosts keep rank and
@@ -364,16 +369,13 @@ locators, the explanation flag, language suggestions and live progress. An
 explicit `--explain` is rejected before generation. See the
 [generated examples contract](../implementation/rust-workspace.md#generated-examples).
 
-Later tool ordering and research progress stay at outcome level until
-reorientation.
+Rust `research` uses the public event stream and authored display through the
+CLI and stdio MCP. Both preserve thread continuation and typed recovery. The
+blocking display route handles explicit stream unavailability. Loopback fakes
+cover these paths. Live development verification follows public API rollout.
+See [Native Research](../implementation/research.md#native-cli-and-mcp).
 
 ## Phase 5: Host features
-
-**Open item after native browser login.** Fix credential pairing in TypeScript
-and Rust file and keychain storage. A failed token write after a successful
-OAuth exchange must leave a usable client and token pair. Use the existing
-storage and lock, and cover the interrupted write in both hosts with fixture
-credentials. See [the login cleanup review](https://github.com/githits-com/githits-cli/pull/651#discussion_r4870471935).
 
 ### Credential storage, status, logout and refresh
 
@@ -385,8 +387,11 @@ and [#642](https://github.com/githits-com/githits-cli/pull/642),
 [#647](https://github.com/githits-com/githits-cli/pull/647) and
 [#646](https://github.com/githits-com/githits-cli/pull/646).
 
-Personal-token admission by the public API remains unverified. Resolve that
-with an authorized public API probe before cutover.
+Personal-token admission by the public API remains open before cutover.
+The synthetic probes in [#671](https://github.com/githits-com/githits-cli/pull/671#issuecomment-7596243087)
+were rejected. Run the [development probe](../../scripts/probe-personal-token.py)
+locally with an approved personal token in `GITHITS_DEV_PERSONAL_TOKEN`.
+Record the HTTP status and problem code on the PR.
 Decide before cutover whether to carry over `githits auth token` for command
 substitution. Use synthetic credentials in its verification.
 
@@ -398,17 +403,19 @@ OAuth session with TypeScript. Both CLI hosts embed the same
 Callback and transient exchange failures preserve the current session. The
 CLI clears a rejected reusable client only when its saved token and client
 records still match, as described in [#651](https://github.com/githits-com/githits-cli/pull/651).
+Both hosts keep the existing credential format. If the OAuth exchange succeeds
+and saving fails, users can complete sign-in with `githits login --force` once
+storage is writable. If the failed write leaves a mismatched client and token,
+the next rejected refresh follows the normal sign-in recovery.
 See the [OAuth flow](../implementation/auth.md#oauth-pkce-flow) for the shared contract.
 
 ### Interactive automatic sign-in
 
-After standalone login, port TypeScript's automatic sign-in for eligible
-interactive commands. Reuse the standalone flow and preserve the metadata
-trust checks, TTY eligibility, stderr progress, continuation and machine
-error behavior from `src/shared/auto-login.ts` and the CLI pre-action.
-Noninteractive requests keep the normal authentication error unless the
-TypeScript entry point explicitly opts in to sign-in. Init reuses the flow
-when the setup slice lands.
+The native CLI reuses standalone browser login for eligible interactive
+commands, including Settings after local validation and confirmation.
+See [Interactive automatic sign-in](../implementation/auth.md#interactive-automatic-sign-in)
+for the shared terminal, metadata, continuation, and error behavior. Init
+reuses the flow when the setup slice lands.
 
 ### Settings and doctor
 
@@ -424,12 +431,12 @@ the read-only snapshot of existing canonical and legacy files.
 
 ### Update check
 
-Port the invocation policy and bounded notice flush from
-`src/cli/update-check.ts` and the npm registry cache from
-`src/services/update-check-service.ts`. Preserve the XDG update-check file,
-success and failure windows, required-update behavior, and suppression paths
-from [update-check.md](../implementation/update-check.md). Compare fresh,
-cached, stale and offline paths using a fake clock and registry. Distribution version-source changes belong to the cutover rehearsal.
+The Rust CLI uses the shared XDG npm cache, invocation policy, and bounded
+notice flush. A cached deprecation blocks the next eligible command. A failed
+refresh preserves the previous cache record and notice.
+See the [update check contract](../implementation/update-check.md#native-cli)
+and [#645](https://github.com/githits-com/githits-cli/pull/645).
+Distribution version-source changes belong to the cutover rehearsal.
 
 ### Init and setup
 
@@ -441,6 +448,10 @@ definitions. Match interactive and `--yes` setup, project and user scope,
 fixtures to compare setup, repeated runs, and recovery with TypeScript,
 including file changes and the CLI/MCP route selected for each supported
 agent. Reorient against the TypeScript setup PRs before detailing this slice.
+Match the bare `githits mcp` entry point as part of setup parity.
+Before cutover, native setup follows the hosted MCP default if
+[#505](https://github.com/githits-com/githits-cli/pull/505) lands and matches the
+current TypeScript setup routes otherwise.
 
 ### Native MCP host parity
 
@@ -457,62 +468,43 @@ through body consumption. The binary resolves local session headers. The
 and [wire verification](https://github.com/githits-com/githits-cli/pull/643#issuecomment-7569286940)
 cover attribution, cancellation and the delayed-body deadline.
 
-- Run the native Windows attribution fallback in the terminal-session proof.
-  The existing parent helper has cross-compiled for Windows.
-- Port installed-skill auto-upgrade at `githits mcp` startup with init and
-  setup. The general native registration smoke still stops at its
-  installed-skill upgrade assertion.
-- Run the agent eval launcher against the native binary during Distribution
-  or Cutover (Phases 6 and 7). The local launcher currently starts TypeScript.
+Native local MCP startup refreshes recognized installed guidance and honors
+the shared update policy. See the [installed MCP skill lifecycle](../implementation/init-guidance-and-expanded-agent-support.md#installed-mcp-skill-lifecycle).
 
 ## Distribution (Phase 6)
 
-Complete the native host prerequisites while the published CLI remains
-TypeScript. The release-binary credential proof comes first, followed by
-terminal-session attribution and TLS trust in separate PRs. The packaging and
-signing rehearsal belongs to [Cutover](#cutover-phase-7-distribution). Native
-init and setup follows the TypeScript setup decisions in Phase 5.
+The release-binary credential proof, terminal-session attribution, system TLS
+trust, and isolated agent eval coverage complete this phase. Packaging, version
+generation, and signing belong to [Cutover](#cutover-phase-7-distribution).
+Native init and setup follows the TypeScript setup decisions in Phase 5.
 
 ### Linux and Windows credential interoperability
 
-The native Linux host uses the maintained Secret Service 6 client behind
-the existing host keyring interface. See
+The release CLI reads and writes TypeScript credentials in isolated Linux and
+Windows keyrings, including Windows chunked records. The Linux release CLI
+also runs in a pinned stock image without libdbus. See
 [Native auth storage](../implementation/rust-workspace.md#native-auth-storage)
-for backend selection, compatibility and the fixture procedure. The existing
-Linux Rust and Windows Test jobs require release-profile interoperability with
-TypeScript-written credentials in isolated system keyrings. Linux also requires
-the release CLI to load and send a loopback request in a pinned stock image
-without libdbus. Windows covers the TypeScript chunk format in both directions.
-No version or npm packaging changes are needed for this proof.
+and the [release verification](https://github.com/githits-com/githits-cli/pull/661#issuecomment-7584358994).
 
 ### Terminal-session attribution
 
-Use the terminal session as the fallback source for inferred identity. Calls
-from one terminal session send the same ID. Preserve the existing
-`GITHITS_SESSION_ID` validation and precedence, and keep hashing inferred
-identities before they reach the wire. Retain the agent and terminal markers
-that already identify a session. Keep raw identities out of diagnostics.
-
-Before implementation, capture the exposed identities for a persistent Unix
-terminal session, separate sessions, and a real Windows console or terminal
-session. Check what BSD and Linux session or controlling-terminal information
-and Windows console information remain visible across fresh shells. Run the
-same comparison with agent hosts that create a new shell for each command.
-Some unattended hosts have neither a controlling terminal nor a shared marker.
-Document the observed fallback for each tested host.
-
-Implement the verified behavior in the canonical TypeScript session resolver
-and the native host's attribution code in one paired PR. Use loopback API
-headers to verify shared sessions, distinct sessions, explicit precedence and
-redaction, including MCP launch shapes that change shell parents. The user's
-merge decision applies to the published TypeScript change. Keep the launcher
-out of this increment.
+The local CLI and stdio MCP group tool API requests by agent session or
+controlling terminal and preserve the explicit override. The TypeScript host
+shares that attribution with local progress relay requests. TypeScript and
+Rust use the same precedence and hash inputs. Windows uses terminal markers
+and parent-shell fallback. See the [request session contract](../implementation/config.md#request-session-identifiers).
 
 ### Native TLS trust
 
 The native CLI uses OS roots and retains certificate and hostname verification.
 Linux supports PEM file and directory overrides.
 See the [native TLS contract](../implementation/config.md#native-tls-trust).
+
+### Isolated agent evals
+
+The one-off agent eval harness runs the release-built Rust binary through
+either local MCP or the isolated skills CLI shim. See
+[native Rust comparisons](../../eval/agentic/README.md#native-rust-comparisons).
 
 ## Cutover (Phase 7 distribution)
 

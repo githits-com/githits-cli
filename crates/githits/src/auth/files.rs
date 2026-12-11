@@ -6,8 +6,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Once;
-use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use time::{Duration, OffsetDateTime};
 
 pub(super) const TOKENS: Records = Records {
     file: "auth.json",
@@ -38,6 +38,25 @@ pub(super) fn save_metadata(dir: &Path, namespace: &str, tokens: &StoredToken) {
             })),
         );
     }
+}
+
+pub(super) fn has_recent_session(dir: &Path, namespace: &str, now: OffsetDateTime) -> bool {
+    SESSIONS
+        .read(dir)
+        .ok()
+        .and_then(|mut sessions| sessions.remove(namespace))
+        .is_some_and(|record| trust_session(&record, now))
+}
+
+fn trust_session(record: &Value, now: OffsetDateTime) -> bool {
+    let parse = |value: &Value| OffsetDateTime::parse(value.as_str()?, &Rfc3339).ok();
+    record["createdAt"]
+        .as_str()
+        .is_some_and(|date| !date.is_empty())
+        && parse(&record["updatedAt"]).is_some_and(|updated| now - updated <= Duration::minutes(10))
+        && record.get("expiresAt").is_some_and(|expires| {
+            expires.is_null() || parse(expires).is_some_and(|expires| now < expires)
+        })
 }
 
 fn choose_candidate(
@@ -204,6 +223,28 @@ fn write_json(path: &Path, dir: &Path, value: &Value) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_login_trusts_only_recent_metadata_with_a_valid_expiry_shape() {
+        let now = OffsetDateTime::parse("2026-01-02T03:04:05.001Z", &Rfc3339).unwrap();
+        let recent = "2026-01-02T02:54:05.001Z";
+        let stale = "2026-01-02T02:54:05.000Z";
+        let valid = json!("2026-01-02T04:04:05.000Z");
+        for (created, updated, expires, trusted) in [
+            (recent, recent, valid, true),
+            (recent, recent, Value::Null, true),
+            (recent, recent, json!("2026-01-02T03:04:05.001Z"), false),
+            (recent, recent, json!("invalid"), false),
+            (recent, stale, Value::Null, false),
+            (recent, "invalid", Value::Null, false),
+            ("", recent, Value::Null, false),
+        ] {
+            let record = json!({"createdAt":created,"updatedAt":updated,"expiresAt":expires});
+            assert_eq!(trust_session(&record, now), trusted, "{record}");
+        }
+        let missing_expiry = json!({"createdAt":recent,"updatedAt":recent});
+        assert!(!trust_session(&missing_expiry, now));
+    }
 
     const NAMESPACE: &str = "https://mcp.example.test";
     const OTHER_NAMESPACE: &str = "https://other.example.test";

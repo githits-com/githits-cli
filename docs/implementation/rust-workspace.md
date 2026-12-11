@@ -104,14 +104,11 @@ same agent environment probes as the TypeScript CLI. Caller cancellation drops
 the corresponding tool future and releases its pending HTTP work. The API
 client keeps the `reqwest` request deadline active through body consumption.
 
-A valid `GITHITS_SESSION_ID` override reaches the public API unchanged.
-Otherwise the binary detects the local session once per process, starting
-with `CLAUDE_CODE_SESSION_ID`, then terminal, IDE, shell and network markers,
-parent process ID, and a random UUID when the parent ID is unavailable.
-It sends the first 16 lowercase hex characters of SHA-256 for automatically
-detected sessions.
-MCP startup validates only the explicit override, so local requests do not
-need a session or API client. Request diagnostics omit agent and session IDs.
+The binary follows the [local session attribution contract](config.md#request-session-identifiers).
+The host resolves its session once per process at the first request. Linux
+reads the process session and controlling device from procfs. macOS reads the
+controlling PTY name and inode. MCP startup validates the explicit override
+without discovering the terminal. Request diagnostics omit agent and session IDs.
 
 The `GrepApi` boundary sends a single `POST /v1/grep` per page. The caller
 supplies ordered targets, matching controls and an optional cursor. The public
@@ -215,13 +212,18 @@ the batch. The CLI command is `pkg upgrade-review` and the stdio tool uses
 `pkg_upgrade_review`. Both use the same formatter, with caller width, color,
 verbosity and follow-up syntax supplied by the host. Text shows available
 security, compatibility and dependency evidence. It marks classification
-coverage and ranking unavailable and keeps batches in caller order.
+coverage and ranking unavailable and keeps batches in caller order. Compact
+batches select `security.direct.publications` and show up to two confirmed
+direct target advisories per review, with severity and original links when
+available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
+prints a shared URL once across the batch.
 
-The aggregate currently lacks latest-version metadata, statement selection and
-coverage, migration guides, and per-advisory publications, assessment status and reasons. The projection keeps
-public release entries with their known bodies. Keyword matches do not
-stand in for statements or the sampled release set. Pub is unavailable for
-upgrade review.
+Publication parity remains open for detailed native text and JSON. The
+aggregate currently lacks latest-version metadata, statement selection and
+coverage, migration guides, and per-advisory assessment status and reasons.
+The projection keeps public release entries with their known bodies. Keyword
+matches do not stand in for statements or the sampled release set. Pub is
+unavailable for upgrade review.
 
 The `ResolveTargetApi` boundary uses `POST /v1/experimental/targets/resolve`.
 Embedders validate inputs with `ResolveTargetInput`, run the prepared query, and

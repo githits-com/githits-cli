@@ -1,9 +1,9 @@
 use super::{UpgradeReviewOutcome, project::has_changes};
 use crate::format::sanitize;
 use githits_api::{
-    UpgradeAdvisory, UpgradeChange, UpgradeChangeGroup, UpgradeCompatibility,
-    UpgradeDependencyChanges, UpgradeDependencyIssues, UpgradeReview, UpgradeSecurity,
-    UpgradeTransitivePage, UpgradeUnknownEvidence, UpgradeVersionSecurity,
+    UpgradeAdvisory, UpgradeAdvisoryPublication, UpgradeChange, UpgradeChangeGroup,
+    UpgradeCompatibility, UpgradeDependencyChanges, UpgradeDependencyIssues, UpgradeReview,
+    UpgradeSecurity, UpgradeTransitivePage, UpgradeUnknownEvidence, UpgradeVersionSecurity, Url,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,7 @@ impl UpgradeReviewOutcome {
         options.width = options.width.max(20);
         let mut report = Text {
             lines: Vec::new(),
+            advisory_links: Vec::new(),
             options,
         };
         let reviews = &self.batch.reviews;
@@ -46,13 +47,20 @@ impl UpgradeReviewOutcome {
                 report.review(review, self);
             }
         }
+        report.advisory_sources();
         format!("{}\n", report.lines.join("\n").trim_end())
     }
 }
 
 struct Text {
     lines: Vec<String>,
+    advisory_links: Vec<AdvisoryLink>,
     options: UpgradeReviewTextOptions,
+}
+
+struct AdvisoryLink {
+    url: String,
+    originals: Vec<String>,
 }
 
 impl Text {
@@ -207,12 +215,15 @@ impl Text {
             .collect::<Vec<_>>()
             .join(" / ");
         let mut direct = format!(
-            "direct vulnerabilities: {} added / {} still present{uncertainty}",
+            "direct vulnerabilities: {} added / {} without a verified fix{uncertainty}",
             display_count(security.and_then(|value| count(&value.introduced)), "?"),
             display_count(security.and_then(|value| count(&value.unchanged)), "?"),
         );
         if !assessment_text.is_empty() {
             direct.push_str(&format!(" / {assessment_text}"));
+        }
+        if target.is_none() {
+            direct.push_str(" / target assessment unavailable");
         }
         let transitive = security
             .and_then(|value| value.transitive.as_ref())
@@ -253,6 +264,9 @@ impl Text {
             review.unknown_details.len(),
         ), "");
         if !self.options.verbose {
+            if let Some(summary) = target {
+                self.compact_target_advisories(&summary.advisories);
+            }
             for detail in &review.unknown_details {
                 self.wrapped("    Unknown: ", &unknown(detail), "      ", "");
             }
@@ -338,7 +352,7 @@ impl Text {
         self.wrapped(
             "  Direct: ",
             &format!(
-                "{} affected -> {} affected | {} fixed | {} added | {} still present",
+                "{} affected -> {} affected | {} fixed | {} added | {} without a verified fix",
                 display_count(current, "unknown"),
                 display_count(target, "unknown"),
                 display_count(fixed, "unknown"),
@@ -370,7 +384,11 @@ impl Text {
         for (label, findings, style) in [
             ("Added direct advisories", &evidence.introduced, "33"),
             ("Fixed direct advisories", &evidence.fixed, ""),
-            ("Still present direct advisories", &evidence.unchanged, "33"),
+            (
+                "Current direct advisories without a verified fix",
+                &evidence.unchanged,
+                "33",
+            ),
         ] {
             if let Some(findings) = findings {
                 self.advisories(label, findings, style);
@@ -433,6 +451,82 @@ impl Text {
         self.wrapped(&format!("  {label}: "), &explanation, "    ", "");
     }
 
+    fn compact_target_advisories(&mut self, advisories: &[UpgradeAdvisory]) {
+        if advisories.is_empty() {
+            return;
+        }
+        let mut ranked: Vec<_> = advisories.iter().collect();
+        ranked.sort_by(|a, b| {
+            (b.is_malicious == Some(true))
+                .cmp(&(a.is_malicious == Some(true)))
+                .then_with(|| advisory_sort_score(b).total_cmp(&advisory_sort_score(a)))
+        });
+        let mut preview = ranked
+            .iter()
+            .take(2)
+            .map(|advisory| {
+                let mut label = advisory_label(advisory);
+                if let Some(publication) = advisory
+                    .advisory_publications
+                    .iter()
+                    .find(|publication| is_publication_url(&publication.advisory_url))
+                {
+                    use std::fmt::Write as _;
+                    let _ = write!(label, " [{}]", self.advisory_reference(publication));
+                }
+                label
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        if ranked.len() > 2 {
+            preview.push_str(&format!(" (+{} more confirmed)", ranked.len() - 2));
+        }
+        self.wrapped("    Open on target: ", &preview, "      ", "");
+    }
+
+    fn advisory_reference(&mut self, publication: &UpgradeAdvisoryPublication) -> usize {
+        let index = self
+            .advisory_links
+            .iter()
+            .position(|link| link.url == publication.advisory_url)
+            .unwrap_or_else(|| {
+                self.advisory_links.push(AdvisoryLink {
+                    url: publication.advisory_url.clone(),
+                    originals: Vec::new(),
+                });
+                self.advisory_links.len() - 1
+            });
+        let source = match publication.source.as_str() {
+            "osv" => "OSV",
+            "vcpkg" => "VCPKG",
+            "github_project" => "GITHUB_PROJECT",
+            "cve_list" => "CVE_LIST",
+            source => source,
+        };
+        let original = sanitize(&format!("{} ({source})", publication.advisory_id));
+        let originals = &mut self.advisory_links[index].originals;
+        if !originals.contains(&original) {
+            originals.push(original);
+        }
+        index + 1
+    }
+
+    fn advisory_sources(&mut self) {
+        let links = std::mem::take(&mut self.advisory_links);
+        if links.is_empty() {
+            return;
+        }
+        self.section("Advisory sources", "1");
+        for (index, link) in links.into_iter().enumerate() {
+            self.wrapped(
+                &format!("  [{}] ", index + 1),
+                &format!("{} - {}", link.originals.join(", "), link.url),
+                "      ",
+                "",
+            );
+        }
+    }
+
     fn advisories(&mut self, label: &str, advisories: &[UpgradeAdvisory], style: &str) {
         if advisories.is_empty() {
             return;
@@ -440,18 +534,7 @@ impl Text {
         self.line(&format!("  {label}"), style);
         let limit = self.limit(5);
         for advisory in advisories.iter().take(limit) {
-            let id = advisory
-                .id
-                .as_deref()
-                .or_else(|| advisory.aliases.first().map(String::as_str))
-                .unwrap_or("unknown-id");
-            let severity = severity(advisory.severity_label.as_deref(), advisory.severity);
-            let malicious = if advisory.is_malicious == Some(true) {
-                " malicious"
-            } else {
-                ""
-            };
-            let prefix = format!("    - {id}{severity}{malicious}");
+            let prefix = format!("    - {}", advisory_label(advisory));
             let prose = match (
                 advisory.summary.as_deref().filter(|text| !text.is_empty()),
                 advisory.fixed_in.is_empty(),
@@ -694,6 +777,41 @@ fn severity(label: Option<&str>, score: Option<f64>) -> String {
         Some(score) => format!(" {label}({score})"),
         None => format!(" {label}"),
     })
+}
+
+fn advisory_label(advisory: &UpgradeAdvisory) -> String {
+    let id = advisory
+        .id
+        .as_deref()
+        .or_else(|| advisory.aliases.first().map(String::as_str))
+        .unwrap_or("unknown-id");
+    let severity = severity(advisory.severity_label.as_deref(), advisory.severity);
+    let malicious = if advisory.is_malicious == Some(true) {
+        " malicious"
+    } else {
+        ""
+    };
+    format!("{id}{severity}{malicious}")
+}
+
+fn is_publication_url(value: &str) -> bool {
+    value.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    }) && !value.chars().any(char::is_whitespace)
+        && sanitize(value) == value
+        && Url::parse(value).is_ok_and(|url| url.username().is_empty() && url.password().is_none())
+}
+
+fn advisory_sort_score(advisory: &UpgradeAdvisory) -> f64 {
+    advisory
+        .severity
+        .unwrap_or_else(|| match advisory.severity_label.as_deref() {
+            Some("critical") => 9.0,
+            Some("high") => 7.0,
+            Some("medium") => 4.0,
+            Some("low") => 0.1,
+            _ => -1.0,
+        })
 }
 
 fn change_item(item: &UpgradeChange) -> String {

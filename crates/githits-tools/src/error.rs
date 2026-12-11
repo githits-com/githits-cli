@@ -1,8 +1,9 @@
 use crate::{ApiError, Target, format};
 use githits_api::PublicProblem;
+use regex::Regex;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::fmt;
+use std::{fmt, sync::LazyLock};
 
 /// A tool failure shared by CLI and MCP adapters. Hosts supply local
 /// authentication and command-specific recovery instructions.
@@ -134,7 +135,11 @@ impl ToolError {
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
-        } else if recovery.is_none() && self.retryable && retry_seconds.is_none() {
+        } else if recovery.is_none()
+            && self.retryable
+            && retry_seconds.is_none()
+            && !lines.iter().any(|line| has_retry_guidance(line))
+        {
             text.push_str("\n\nTry again.");
         }
         text
@@ -283,6 +288,14 @@ impl ToolError {
     }
 }
 
+/// Whether a tool message already says to retry.
+pub fn has_retry_guidance(message: &str) -> bool {
+    static RETRY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i-u:\b(?:retry|try again)\b)").expect("valid retry guidance pattern")
+    });
+    RETRY.is_match(message)
+}
+
 fn with_version_details(package: &str, version: &str, available_versions: Vec<String>) -> Value {
     let mut details = json!({"package":package,"requestedVersion":version});
     if !available_versions.is_empty() {
@@ -360,6 +373,21 @@ pub(crate) fn source_terms(problem: &PublicProblem, cli: bool) -> ToolError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn research_transport_guidance_is_not_repeated_in_tool_text() {
+        for message in [
+            "Could not connect to GitHits. Check your connection and try again.",
+            "Research timed out. Retry only if still needed.",
+        ] {
+            let error = ToolError::new("TIMEOUT", message, true);
+            assert_eq!(error.text(80, None), message);
+        }
+        let error = ToolError::new("NETWORK", "Disconnect. Try again.", true);
+        assert_eq!(error.text(15, None), "Disconnect. Try\nagain.");
+        let error = ToolError::new("TIMEOUT", "Research timed out.", true);
+        assert_eq!(error.text(80, None), "Research timed out.\n\nTry again.");
+    }
 
     #[test]
     fn aggregate_errors_preserve_public_details_without_assigning_a_pair() {

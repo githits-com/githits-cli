@@ -33,9 +33,14 @@ computes the highest bump per artifact. A fragment with non-`none` impact on
 multiple artifacts must be released for all of them together; never consume it
 partially. Group entries by category into each affected artifact's versioned
 `CHANGELOG.md` section and delete only the consumed fragments. Leave fragments
-unrelated to that release untouched. A fragment with `none` for every artifact
-documents repository or release-operation impact; it does not trigger a release
-and is consumed into the next `githits` release.
+unrelated to that release untouched. Include all-`none` repository and
+release-operation entries in the next `githits` release except for native-only
+entries.
+
+Keep native-only fragments pending while the native GitHits client has no
+public distribution. Mark both npm packages `none` and label native-only PRs
+`skip-changelog` to exclude them from GitHub's generated npm release notes.
+For shared changes, describe the behavior the affected npm packages ship.
 
 Opening the release PR completes release preparation. A request to audit,
 prepare, create, cut, or release a version does not authorize merging or

@@ -251,6 +251,82 @@ function formatterResponse(
 }
 
 describe("package upgrade review response", () => {
+  it("shows two confirmed target advisories and one attributed link per finding in compact text", () => {
+    const review = formatterReview();
+    const url = "https://example.com/security/target-original";
+    const publication = {
+      advisoryId: "TARGET-HIGH",
+      originalId: "TARGET-HIGH",
+      sourcePublisher: "OSV",
+    };
+    review.security.current = {
+      ...review.security.current!,
+      assessmentStatus: "UNKNOWN",
+      unknownVulnerabilityCount: 1,
+    };
+    review.security.target = {
+      ...review.security.target!,
+      affectedCount: 4,
+      advisories: [
+        { id: "TARGET-A-LOW", severity: 3, severityLabel: "low" },
+        { id: "TARGET-C-MEDIUM", severity: 6.9, severityLabel: "medium" },
+        {
+          id: "TARGET-HIGH",
+          severityLabel: "high",
+          advisoryPublications: [
+            {
+              ...publication,
+              advisoryId: "OTHER",
+              url: "https://example.com/other",
+            },
+            { ...publication, url: "ftp://example.com/unsupported" },
+            { ...publication, url },
+            {
+              ...publication,
+              url: "https://example.com/security/extra-original",
+            },
+          ],
+        },
+        { id: "TARGET-MALICIOUS", isMalicious: true },
+      ],
+    };
+    review.security.notAddressed = [
+      { id: "UNVERIFIED-ON-TARGET", severity: 10 },
+    ];
+    const partial = formatterReview({ targetVersion: "5.0.0" });
+    partial.security.target = {
+      ...partial.security.target!,
+      affectedCount: 0,
+      assessmentStatus: "UNKNOWN",
+      advisories: [],
+    };
+    const batch = formatterResponse([review, partial]);
+    const output = formatPackageUpgradeReviewTerminal(batch, {
+      terminalWidth: 72,
+    });
+    const words = output.replace(/\s+/gu, " ");
+    expect(words).toContain(
+      "Open on target: TARGET-MALICIOUS malicious, TARGET-HIGH high [1] (+2 more confirmed)",
+    );
+    expect(words).toContain("1 without a verified fix / 1 ->");
+    expect(words).toContain("target: assessment incomplete");
+    expect(output.split("Open on target:")).toHaveLength(2);
+    expect(output.split(url)).toHaveLength(2);
+    for (const omitted of [
+      "UNVERIFIED-ON-TARGET",
+      "TARGET-C-MEDIUM",
+      "TARGET-A-LOW",
+      "example.com/other",
+      "unsupported",
+      "extra-original",
+    ]) {
+      expect(output).not.toContain(omitted);
+    }
+    expect(
+      formatPackageUpgradeReviewTerminal(batch, { verbose: true }),
+    ).not.toContain("Open on target:");
+  });
+
   it("keeps the fixed release and repeated transitive advisory tied to one publication", async () => {
     const backend = structuredClone(backendResponse);
     const security = backend.reviews[0]!.security;
@@ -462,33 +538,24 @@ describe("package upgrade review response", () => {
       request.options,
     );
     const text = formatPackageUpgradeReviewTerminal(response);
+    const words = text.replace(/\s+/gu, " ");
+    const direct =
+      "Direct: 0 affected -> 1 affected | 0 fixed | 1 added | 0 without a verified fix";
+    const transitive =
+      "Transitive: 0 affected packages -> 1 | 0 fixed | 2 added | 0 still affected";
 
     expect(text.startsWith("Upgrade review - 1 package")).toBe(true);
     expect(text).not.toContain("pkg_upgrade_review");
     expect(text).toContain("npm:zod 4.3.6 -> 4.4.3 (minor)");
     expect(text).toContain("Security");
-    expect(text).toContain(
-      "Direct: 0 affected -> 1 affected | 0 fixed | 1 added | 0 still present",
-    );
-    expect(text).toContain(
-      "Transitive: 0 affected packages -> 1 | 0 fixed | 2 added | 0 still affected",
-    );
+    expect(words).toContain(direct);
+    expect(words).toContain(transitive);
     expect(text).toContain("Added direct advisories");
     expect(text).toContain("Added transitive vulnerable packages");
-    expect(
-      text.indexOf(
-        "Direct: 0 affected -> 1 affected | 0 fixed | 1 added | 0 still present",
-      ),
-    ).toBeLessThan(
-      text.indexOf(
-        "Transitive: 0 affected packages -> 1 | 0 fixed | 2 added | 0 still affected",
-      ),
+    expect(words.indexOf(direct)).toBeLessThan(words.indexOf(transitive));
+    expect(words.indexOf(transitive)).toBeLessThan(
+      words.indexOf("Added direct advisories"),
     );
-    expect(
-      text.indexOf(
-        "Transitive: 0 affected packages -> 1 | 0 fixed | 2 added | 0 still affected",
-      ),
-    ).toBeLessThan(text.indexOf("Added direct advisories"));
     expect(text.indexOf("Added direct advisories")).toBeLessThan(
       text.indexOf("Added transitive vulnerable packages"),
     );
@@ -1334,7 +1401,7 @@ describe("round 2 upgrade evidence", () => {
     }
     expect(result.reviews[0]!.unknowns).toEqual(["owned by core"]);
   });
-  it("omits producer NOT_ASSESSED prose on still-present rows while retaining JSON evidence", async () => {
+  it("omits producer NOT_ASSESSED prose on rows without a verified fix while retaining JSON evidence", async () => {
     const backend = structuredClone(backendResponse);
     backend.reviews[0]!.security.notAddressed = [
       {
@@ -1357,7 +1424,7 @@ describe("round 2 upgrade evidence", () => {
       request.options,
     );
     const text = formatPackageUpgradeReviewTerminal(result);
-    expect(text).toContain("Still present");
+    expect(text).toContain("Current direct advisories without a verified fix");
     expect(text).toContain("GHSA-new");
     expect(text).not.toContain("no concrete version assessed");
     expect(result.reviews[0]!.security.notAddressed[0]!.assessmentStatus).toBe(

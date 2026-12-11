@@ -699,6 +699,14 @@ describe("upgrade advisory publications", () => {
         .split("fragment PackageUpgradeAdvisoryFields")[1]
         ?.split("fragment PackageUpgradeTransitivePackagePageFields")[0];
       expect(directFragment?.includes(fields)).toBe(changelogView === "json");
+      const current = query
+        .split("        current {\n")[1]
+        ?.split("        target {\n")[0];
+      const target = query
+        .split("        target {\n")[1]
+        ?.split("        added {\n")[0];
+      expect(current?.includes(fields)).toBe(false);
+      expect(target?.includes(fields)).toBe(changelogView === "triage");
       for (const name of [
         "added",
         "removed",

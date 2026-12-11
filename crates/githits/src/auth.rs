@@ -1,3 +1,4 @@
+mod auto_login;
 mod browser;
 mod callback;
 mod commands;
@@ -9,7 +10,9 @@ mod oauth;
 mod session;
 mod storage;
 
+use crate::app_config::{ConfigFile, default_config_path, read_config_file};
 use crate::{Failure, auth_failure, configuration, service_url};
+pub(crate) use auto_login::AutoLogin;
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, ApiError, BearerToken, Url};
 pub(crate) use keychain::read::{KEYCHAIN_WAIT_NOTICE, WAIT_MESSAGE, WaitNotice};
@@ -17,7 +20,6 @@ pub(crate) use login::{LoginArgs, PORT_REQUIREMENT};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::env;
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use storage::LocalAuth;
@@ -86,7 +88,9 @@ pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Fa
     }
     let scope = scope.to_owned();
     let store = session::blocking(move || LocalAuth::configured(scope).map(Arc::new)).await?;
-    let tokens = session::resolve(store.clone()).await?;
+    let tokens = session::resolve(store.clone())
+        .await?
+        .ok_or_else(missing_credential)?;
     let bearer = BearerToken::new(&tokens.access_token).map_err(|_| missing_credential())?;
     Ok(Credential {
         bearer,
@@ -293,19 +297,6 @@ impl StorageMode {
     }
 }
 
-fn config_dir() -> Option<PathBuf> {
-    let root = if cfg!(windows) {
-        env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .or_else(|| env::home_dir().map(|home| home.join("AppData/Roaming")))
-    } else {
-        env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::home_dir().map(|home| home.join(".config")))
-    };
-    Some(root?.join("githits"))
-}
-
 fn storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
     let mode = env::var("GITHITS_AUTH_STORAGE").ok();
     match mode.filter(|mode| !mode.trim().is_empty()) {
@@ -327,59 +318,6 @@ fn format_timestamp(value: OffsetDateTime) -> Option<String> {
             "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
         ))
         .ok()
-}
-
-fn mac_legacy_config_dir() -> Option<PathBuf> {
-    cfg!(target_os = "macos")
-        .then(env::home_dir)
-        .flatten()
-        .map(|home| home.join("Library/Application Support/githits"))
-}
-
-fn default_config_path() -> Result<PathBuf, Failure> {
-    config_dir()
-        .map(|dir| dir.join("config.toml"))
-        .ok_or_else(|| configuration("Could not locate the GitHits config directory."))
-}
-
-#[derive(Clone, Copy)]
-enum ConfigLocation {
-    Canonical,
-    Legacy,
-}
-
-struct AuthConfigFile {
-    path: PathBuf,
-    location: ConfigLocation,
-    contents: std::io::Result<String>,
-}
-
-fn read_auth_config_file() -> Result<AuthConfigFile, Failure> {
-    let canonical = default_config_path()?;
-    let contents = fs::read_to_string(&canonical);
-    if contents
-        .as_ref()
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-        && let Some(dir) = mac_legacy_config_dir()
-    {
-        let path = dir.join("config.toml");
-        let legacy = fs::read_to_string(&path);
-        if !legacy
-            .as_ref()
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-        {
-            return Ok(AuthConfigFile {
-                path,
-                location: ConfigLocation::Legacy,
-                contents: legacy,
-            });
-        }
-    }
-    Ok(AuthConfigFile {
-        path: canonical,
-        location: ConfigLocation::Canonical,
-        contents,
-    })
 }
 
 fn parse_auth_storage_mode(
@@ -465,7 +403,7 @@ impl AuthConfigShape {
 }
 
 fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
-    let AuthConfigFile { path, contents, .. } = read_auth_config_file()?;
+    let ConfigFile { path, contents, .. } = read_config_file()?;
     match contents {
         Ok(contents) => Ok((
             parse_auth_storage_mode(&contents, &path)
