@@ -136,7 +136,10 @@ pub(super) fn clear(
 ) -> keyring_core::Result<()> {
     let account = kind.name(namespace);
     #[cfg(windows)]
-    clear_chunks(storage, &account, old_sentinel(storage, &account)?);
+    {
+        delete_chunked(storage, &account)
+    }
+    #[cfg(not(windows))]
     storage.delete(&account)
 }
 
@@ -242,6 +245,12 @@ fn clear_chunks(storage: &dyn Keyring, account: &str, sentinel: Option<(String, 
             let _ = storage.delete(&format!("{account}:chunk:{id}:{index}"));
         }
     }
+}
+
+#[cfg(any(windows, test))]
+fn delete_chunked(storage: &dyn Keyring, account: &str) -> keyring_core::Result<()> {
+    clear_chunks(storage, account, old_sentinel(storage, account)?);
+    storage.delete(account)
 }
 
 #[cfg(any(windows, test))]
@@ -385,6 +394,34 @@ mod tests {
                 .iter()
                 .all(|op| !op.starts_with("delete"))
         );
+    }
+
+    #[test]
+    fn windows_chunk_mutations_stop_when_the_sentinel_read_times_out() {
+        struct StalledSentinel;
+
+        impl Keyring for StalledSentinel {
+            fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+                assert_eq!(account, "entry");
+                Err(read_timeout())
+            }
+
+            fn write(&self, _account: &str, _password: &str) -> keyring_core::Result<()> {
+                panic!("a stalled sentinel read must stop writes");
+            }
+
+            fn delete(&self, _account: &str) -> keyring_core::Result<()> {
+                panic!("a stalled sentinel read must stop deletes");
+            }
+        }
+
+        let storage = StalledSentinel;
+        assert!(is_read_timeout(
+            &write_chunked(&storage, "entry", "fixture").unwrap_err()
+        ));
+        assert!(is_read_timeout(
+            &delete_chunked(&storage, "entry").unwrap_err()
+        ));
     }
 
     #[test]

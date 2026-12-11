@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import {
   KeychainReadTimeoutError,
   KeychainUnavailableError,
+  keychainReadDeadline,
 } from "./keyring-service.js";
 
 /**
@@ -89,6 +90,15 @@ describe("KeyringServiceImpl", () => {
     });
   });
 
+  it.each([
+    [true, false, 60_000],
+    [false, false, 10_000],
+    [true, true, 10_000],
+    [false, true, 10_000],
+  ])("sets the deadline for terminal=%s and MCP=%s", (tty, mcp, ms) => {
+    expect(keychainReadDeadline(tty, mcp)).toBe(ms);
+  });
+
   it("returns fast reads without a notice", async () => {
     mockGetPassword = () => "fixture";
     const onWait = mock(() => {});
@@ -134,6 +144,28 @@ describe("KeyringServiceImpl", () => {
       "first-result",
       "second-result",
     ]);
+    expect(read.mock.calls).toEqual([
+      ["githits", "first"],
+      ["githits", "second"],
+    ]);
+  });
+
+  it("continues with a different key after the first key fails", async () => {
+    const native = Promise.withResolvers<string>();
+    const read = mock((_service: string, account: string) =>
+      account === "first" ? native.promise : "second-result",
+    );
+    mockGetPassword = read;
+    const service = new KeyringServiceImpl();
+    const first = service
+      .getPassword("githits", "first")
+      .catch((error: unknown) => error);
+    const second = service.getPassword("githits", "second");
+    await Promise.resolve();
+    expect(read.mock.calls).toEqual([["githits", "first"]]);
+    native.reject(new Error("Fixture key unavailable"));
+    expect(await first).toBeInstanceOf(KeychainUnavailableError);
+    expect(await second).toBe("second-result");
     expect(read.mock.calls).toEqual([
       ["githits", "first"],
       ["githits", "second"],

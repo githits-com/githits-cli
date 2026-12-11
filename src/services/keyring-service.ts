@@ -23,6 +23,13 @@ interface CredentialRead {
 // operation settles, including after a timeout.
 let activeRead: CredentialRead | undefined;
 
+export function keychainReadDeadline(
+  stderrIsTerminal: boolean,
+  mcp: boolean,
+): number {
+  return stderrIsTerminal && !mcp ? 60_000 : 10_000;
+}
+
 function waitMessage(): string {
   const store =
     process.platform === "darwin"
@@ -125,16 +132,14 @@ export class KeyringServiceImpl implements KeyringService {
     });
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
-      deadlineTimer = setTimeout(
-        () => {
-          current.timedOut = true;
-          reject(new KeychainReadTimeoutError());
-        },
-        this.deadlineMs ??
-          (process.stderr.isTTY && !keychainWaitNotice.getStore()
-            ? 60_000
-            : 10_000),
-      );
+      deadlineTimer = setTimeout(() => {
+        current.timedOut = true;
+        reject(new KeychainReadTimeoutError());
+      }, this.deadlineMs ??
+        keychainReadDeadline(
+          !!process.stderr.isTTY,
+          !!keychainWaitNotice.getStore(),
+        ));
     });
     const notice = setTimeout(() => {
       current.slow = true;

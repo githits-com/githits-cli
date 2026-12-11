@@ -56,12 +56,16 @@ pub(super) fn system_read(
     read: impl FnOnce(&str) -> ReadResult + Send + 'static,
 ) -> ReadResult {
     let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
-    let deadline = if notice.is_none() && io::stderr().is_terminal() {
+    let deadline = read_deadline(io::stderr().is_terminal(), notice.is_some());
+    SYSTEM_READS.read(account, NOTICE_AFTER, deadline, notice, read)
+}
+
+fn read_deadline(stderr_is_terminal: bool, mcp: bool) -> Duration {
+    if stderr_is_terminal && !mcp {
         INTERACTIVE_DEADLINE
     } else {
         UNATTENDED_DEADLINE
-    };
-    SYSTEM_READS.read(account, NOTICE_AFTER, deadline, notice, read)
+    }
 }
 
 impl ReadGate {
@@ -168,6 +172,18 @@ mod tests {
     const SOON: Duration = Duration::from_millis(5);
     const LIMIT: Duration = Duration::from_secs(2);
 
+    #[test]
+    fn only_a_terminal_cli_read_gets_the_longer_deadline() {
+        for (terminal, mcp, seconds) in [
+            (true, false, 60),
+            (false, false, 10),
+            (true, true, 10),
+            (false, true, 10),
+        ] {
+            assert_eq!(read_deadline(terminal, mcp), Duration::from_secs(seconds));
+        }
+    }
+
     #[tokio::test]
     async fn fast_reads_are_silent() {
         tokio::task::spawn_blocking(|| {
@@ -236,6 +252,40 @@ mod tests {
         assert_eq!(first.await.unwrap().unwrap().as_deref(), Some("first"));
         assert_eq!(joined.await.unwrap().unwrap().as_deref(), Some("first"));
         assert_eq!(other.await.unwrap().unwrap().as_deref(), Some("second"));
+    }
+
+    #[tokio::test]
+    async fn a_different_key_can_continue_after_the_previous_key_fails() {
+        let gate = ReadGate::default();
+        let (notified, first_notice) = oneshot::channel();
+        let (release, stalled) = mpsc::channel();
+        let first = tokio::task::spawn_blocking({
+            let gate = gate.clone();
+            move || {
+                gate.read(
+                    "first",
+                    SOON,
+                    LIMIT,
+                    Some(notice_for(notified)),
+                    move |_| {
+                        stalled.recv().unwrap();
+                        Err(Error::NoStorageAccess("fixture".into()))
+                    },
+                )
+            }
+        });
+        first_notice.await.unwrap();
+        let (notified, waiting) = oneshot::channel();
+        let second = tokio::task::spawn_blocking(move || {
+            gate.read("second", LIMIT, LIMIT, Some(notice_for(notified)), |key| {
+                assert_eq!(key, "second");
+                Ok(Some("second".into()))
+            })
+        });
+        waiting.await.unwrap();
+        release.send(()).unwrap();
+        assert!(first.await.unwrap().is_err());
+        assert_eq!(second.await.unwrap().unwrap().as_deref(), Some("second"));
     }
 
     #[tokio::test]
