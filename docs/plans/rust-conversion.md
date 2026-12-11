@@ -449,6 +449,8 @@ fixtures to compare setup, repeated runs, and recovery with TypeScript,
 including file changes and the CLI/MCP route selected for each supported
 agent. Reorient against the TypeScript setup PRs before detailing this slice.
 Match the bare `githits mcp` entry point as part of setup parity.
+Before cutover, native setup follows the hosted MCP default if [#505](https://github.com/githits-com/githits-cli/pull/505)
+lands and matches the current TypeScript setup routes otherwise.
 
 ### Native MCP host parity
 
