@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use UpgradeReviewGroup::{
     Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies, DirectSecurity,
-    TransitiveDependencies, TransitiveSecurity,
+    DirectSecurityPublications, TransitiveDependencies, TransitiveSecurity,
 };
 
 struct Fixture {
@@ -289,7 +289,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         response: json!({"total": 2, "reviews": [confirmed, partial]}),
         expected_pairs: vec![("pypi", "sample", "1", "2"), ("pypi", "sample", "1", "3")],
         expected_fields: &[
-            DirectSecurity,
+            DirectSecurityPublications,
             DirectDependencies,
             TransitiveDependencies,
             Compatibility,
@@ -327,6 +327,81 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
             })
             .contains("Open on target:")
     );
+}
+
+#[tokio::test]
+async fn compact_rack_batch_links_only_confirmed_target_advisories() {
+    const ID: &str = "GHSA-58mf-c3jj-277p";
+    const URL: &str = "https://github.com/rack/rack/security/advisories/GHSA-58mf-c3jj-277p";
+    let mut affected = review("rubygems", "rack", "3.1.22", "3.1.23");
+    affected["security"]["target"] = json!({
+        "version": "3.1.23", "assessment_status": "affected", "affected_count": 3,
+        "unknown_count": 0, "non_affecting_count": 0, "all_count": 3, "deprecated": false,
+        "advisories": [
+            {"id": "THIRD-ON-TARGET", "aliases": [], "severity_label": "low", "fixed_in": [],
+             "advisory_publications": [
+                {"advisory_id": "THIRD-ON-TARGET", "source": "osv", "advisory_url": "https://example.test/hidden"}
+             ]},
+            {"id": ID, "aliases": [], "severity_label": "high", "fixed_in": [],
+             "advisory_publications": [
+                {"advisory_id": ID, "source": "osv", "advisory_url": "https://fixture@example.test/invalid"},
+                {"advisory_id": ID, "source": "github_project", "advisory_url": URL},
+                {"advisory_id": ID, "source": "osv", "advisory_url": URL},
+                {"advisory_id": ID, "source": "osv", "advisory_url": "https://example.test/alternate"}
+             ]},
+            {"id": "SECOND-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": [],
+             "advisory_publications": [{"advisory_id": "SECOND-ORIGINAL", "source": "osv", "advisory_url": URL}]}
+        ]
+    });
+    let mut unaffected = review("rubygems", "rack", "3.1.22", "3.1.24");
+    unaffected["security"]["target"] = json!({
+        "version": "3.1.24", "assessment_status": "non_affecting", "affected_count": 0,
+        "unknown_count": 0, "non_affecting_count": 0, "all_count": 0, "deprecated": false,
+        "advisories": []
+    });
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total": 2, "reviews": [affected, unaffected]}),
+        expected_pairs: vec![
+            ("rubygems", "rack", "3.1.22", "3.1.23"),
+            ("rubygems", "rack", "3.1.22", "3.1.24"),
+        ],
+        expected_fields: &[
+            DirectSecurityPublications,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+        ],
+        expected_severity: None,
+    };
+    let outcome = input(json!({"skip_transitive_security": true, "packages": [
+        {"registry": "rubygems", "package_name": "rack", "current_version": "3.1.22", "target_version": "3.1.23"},
+        {"registry": "rubygems", "package_name": "rack", "current_version": "3.1.22", "target_version": "3.1.24"}
+    ]})).prepare().unwrap().run(&api).await.unwrap();
+    for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
+        let text = outcome.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 72,
+            color: false,
+            verbose: false,
+            changelog_action: false,
+        });
+        let (body, footer) = text.split_once("Advisory sources\n").unwrap();
+        let (first, second) = body.split_once("rubygems:rack 3.1.22 -> 3.1.24").unwrap();
+        let preview = first.split_once("Open on target: ").unwrap().1;
+        let preview = preview.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            preview,
+            format!("{ID} high [1], SECOND-ON-TARGET medium(6.9) [1] (+1 more confirmed)")
+        );
+        assert!(!second.contains("Open on target:"));
+        assert_eq!(text.matches(URL).count(), 1);
+        assert_eq!(
+            footer.split_whitespace().collect::<Vec<_>>().join(" "),
+            format!("[1] {ID} (GITHUB_PROJECT), SECOND-ORIGINAL (OSV) - {URL}"),
+        );
+    }
 }
 
 #[tokio::test]

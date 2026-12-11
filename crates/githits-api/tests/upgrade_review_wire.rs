@@ -56,7 +56,7 @@ async fn posts_one_ordered_batch_with_explicit_evidence_selectors() {
             packages: &[PAIR, PAIR],
             min_severity: Some(VulnerabilitySeverity::High),
             fields: &[
-                UpgradeReviewGroup::DirectSecurity,
+                UpgradeReviewGroup::DirectSecurityPublications,
                 UpgradeReviewGroup::ChangelogBody,
             ],
         })
@@ -65,7 +65,7 @@ async fn posts_one_ordered_batch_with_explicit_evidence_selectors() {
     let wire = capture.await.unwrap();
     let (headers, body) = wire.split_once("\r\n\r\n").unwrap();
     assert!(headers.starts_with(
-        "POST /v1/package-upgrade-reviews?fields=security.direct%2Cchangelog.body HTTP/1.1\r\n"
+        "POST /v1/package-upgrade-reviews?fields=security.direct.publications%2Cchangelog.body HTTP/1.1\r\n"
     ));
     let pair = json!({"registry":"npm","name":"@fixture/example","current_version":"1.0.0","target_version":"2.0.0"});
     assert_eq!(

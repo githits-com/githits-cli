@@ -321,9 +321,10 @@ Severity labels supply the lower threshold when no numeric score is available,
 and producer order breaks ties. The omitted count covers additional confirmed
 target findings. Assessment status and unknown advisory counts describe
 incomplete coverage separately. The compact GraphQL request selects publications
-only on target advisories. Compact TypeScript CLI and MCP text reference one
-original URL per displayed finding when available, with shared URLs printed
-once across the batch.
+only on target advisories. The native CLI and MCP request
+`security.direct.publications` for compact text batches. Both implementations
+reference one original URL per displayed finding when available and print each
+shared URL once across the batch.
 
 Undefined target deprecation means unknown, not false. Direct dependency set or
 constraint changes remain install facts. Transitive graph changes provide context;

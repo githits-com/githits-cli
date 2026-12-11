@@ -1,9 +1,9 @@
 use super::{UpgradeReviewOutcome, project::has_changes};
 use crate::format::sanitize;
 use githits_api::{
-    UpgradeAdvisory, UpgradeChange, UpgradeChangeGroup, UpgradeCompatibility,
-    UpgradeDependencyChanges, UpgradeDependencyIssues, UpgradeReview, UpgradeSecurity,
-    UpgradeTransitivePage, UpgradeUnknownEvidence, UpgradeVersionSecurity,
+    UpgradeAdvisory, UpgradeAdvisoryPublication, UpgradeChange, UpgradeChangeGroup,
+    UpgradeCompatibility, UpgradeDependencyChanges, UpgradeDependencyIssues, UpgradeReview,
+    UpgradeSecurity, UpgradeTransitivePage, UpgradeUnknownEvidence, UpgradeVersionSecurity, Url,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,7 @@ impl UpgradeReviewOutcome {
         options.width = options.width.max(20);
         let mut report = Text {
             lines: Vec::new(),
+            advisory_links: Vec::new(),
             options,
         };
         let reviews = &self.batch.reviews;
@@ -46,13 +47,20 @@ impl UpgradeReviewOutcome {
                 report.review(review, self);
             }
         }
+        report.advisory_sources();
         format!("{}\n", report.lines.join("\n").trim_end())
     }
 }
 
 struct Text {
     lines: Vec<String>,
+    advisory_links: Vec<AdvisoryLink>,
     options: UpgradeReviewTextOptions,
+}
+
+struct AdvisoryLink {
+    url: String,
+    originals: Vec<String>,
 }
 
 impl Text {
@@ -456,13 +464,67 @@ impl Text {
         let mut preview = ranked
             .iter()
             .take(2)
-            .map(|advisory| advisory_label(advisory))
+            .map(|advisory| {
+                let mut label = advisory_label(advisory);
+                if let Some(publication) = advisory
+                    .advisory_publications
+                    .iter()
+                    .find(|publication| is_publication_url(&publication.advisory_url))
+                {
+                    use std::fmt::Write as _;
+                    let _ = write!(label, " [{}]", self.advisory_reference(publication));
+                }
+                label
+            })
             .collect::<Vec<_>>()
             .join(", ");
         if ranked.len() > 2 {
             preview.push_str(&format!(" (+{} more confirmed)", ranked.len() - 2));
         }
         self.wrapped("    Open on target: ", &preview, "      ", "");
+    }
+
+    fn advisory_reference(&mut self, publication: &UpgradeAdvisoryPublication) -> usize {
+        let index = self
+            .advisory_links
+            .iter()
+            .position(|link| link.url == publication.advisory_url)
+            .unwrap_or_else(|| {
+                self.advisory_links.push(AdvisoryLink {
+                    url: publication.advisory_url.clone(),
+                    originals: Vec::new(),
+                });
+                self.advisory_links.len() - 1
+            });
+        let source = match publication.source.as_str() {
+            "osv" => "OSV",
+            "vcpkg" => "VCPKG",
+            "github_project" => "GITHUB_PROJECT",
+            "cve_list" => "CVE_LIST",
+            source => source,
+        };
+        let original = sanitize(&format!("{} ({source})", publication.advisory_id));
+        let originals = &mut self.advisory_links[index].originals;
+        if !originals.contains(&original) {
+            originals.push(original);
+        }
+        index + 1
+    }
+
+    fn advisory_sources(&mut self) {
+        let links = std::mem::take(&mut self.advisory_links);
+        if links.is_empty() {
+            return;
+        }
+        self.section("Advisory sources", "1");
+        for (index, link) in links.into_iter().enumerate() {
+            self.wrapped(
+                &format!("  [{}] ", index + 1),
+                &format!("{} - {}", link.originals.join(", "), link.url),
+                "      ",
+                "",
+            );
+        }
     }
 
     fn advisories(&mut self, label: &str, advisories: &[UpgradeAdvisory], style: &str) {
@@ -730,6 +792,14 @@ fn advisory_label(advisory: &UpgradeAdvisory) -> String {
         ""
     };
     format!("{id}{severity}{malicious}")
+}
+
+fn is_publication_url(value: &str) -> bool {
+    value.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    }) && !value.chars().any(char::is_whitespace)
+        && sanitize(value) == value
+        && Url::parse(value).is_ok_and(|url| url.username().is_empty() && url.password().is_none())
 }
 
 fn advisory_sort_score(advisory: &UpgradeAdvisory) -> f64 {
