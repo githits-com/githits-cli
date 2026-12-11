@@ -24,7 +24,7 @@ const emptyResult = {
 
 test
   .skipIf(process.platform === "win32")
-  .each(["text", "json", "cancel", "code diff"])(
+  .each(["grep text", "grep json", "grep cancel", "code diff"])(
   "TypeScript automatic sign-in in a PTY (%s)",
   async (mode) => {
     const isolated = createIsolatedSmokeEnvironment("githits-auto-sign-in-", {
@@ -53,14 +53,14 @@ test
             const form = new URLSearchParams(await request.text());
             expect(form.get("code")).toBe("fixture-code");
             return Response.json({
-              access_token: "fixture-grep-access",
-              refresh_token: "fixture-grep-refresh",
+              access_token: "fixture-cli-access",
+              refresh_token: "fixture-cli-refresh",
               expires_in: 3600,
             });
           }
           case "/api/graphql": {
             expect(request.headers.get("authorization")).toBe(
-              "Bearer fixture-grep-access",
+              "Bearer fixture-cli-access",
             );
             const body = (await request.json()) as {
               query: string;
@@ -101,7 +101,7 @@ test
             "grep",
             "router",
             "npm:express",
-            ...(mode === "text" ? [] : ["--json"]),
+            ...(mode === "grep text" ? [] : ["--json"]),
           ];
     const timeout = AbortSignal.timeout(8_000);
     const decoder = new TextDecoder();
@@ -150,7 +150,7 @@ test
       expect(signIn.origin).toBe(fixture.url.origin);
       const callback = new URL(signIn.searchParams.get("redirect_uri") ?? "");
       expect(callback.hostname).toBe("127.0.0.1");
-      if (mode === "cancel") {
+      if (mode === "grep cancel") {
         callback.searchParams.set("error", "access_denied");
       } else {
         callback.searchParams.set(
@@ -166,15 +166,15 @@ test
       expect(response.status).toBe(200);
       await response.text();
 
-      expect(await child.exited).toBe(mode === "cancel" ? 1 : 0);
+      expect(await child.exited).toBe(mode === "grep cancel" ? 1 : 0);
       const output = (stdout + decoder.decode()).trim();
       const diagnostics = readFileSync(stderrPath, "utf8");
       expect(requests).toEqual([
         `GET ${discovery}`,
         "POST /register",
-        ...(mode === "cancel" ? [] : ["POST /token", "POST /api/graphql"]),
+        ...(mode === "grep cancel" ? [] : ["POST /token", "POST /api/graphql"]),
       ]);
-      if (mode === "cancel") {
+      if (mode === "grep cancel") {
         expect(output).toBe("");
         expect(
           JSON.parse(diagnostics.trim().split("\n").at(-1) ?? "{}"),
@@ -191,7 +191,7 @@ test
             view: "name-only",
             files: [{ path: "lib/express.js" }],
           });
-        } else if (mode === "json") {
+        } else if (mode === "grep json") {
           expect(JSON.parse(output)).toMatchObject({
             hits: [],
             totalMatches: 0,
