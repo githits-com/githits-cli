@@ -861,7 +861,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
         let commit = "0123456789abcdef0123456789abcdef01234567";
         let next_step = "Check the publisher's affected releases.";
         let retry_at = "2026-12-10T18:30:00+02:00";
-        let coverage_gaps: Vec<_> = ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"]
+        let mut coverage_gaps: Vec<_> = ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"]
             .into_iter()
             .filter(|_| name == "cryptography")
             .map(|id| {
@@ -873,6 +873,23 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 })
             })
             .collect();
+        let importing_message =
+            "GitHits is still importing CVE List package claims. Current findings are shown.";
+        let importing_step = "Retry when the import finishes.";
+        let new_gap_message = "The release archive check could not establish component ownership.";
+        let new_gap_step = "Verify the component's publisher.";
+        if name == "cryptography" {
+            coverage_gaps.extend([
+                json!({
+                    "check":"cve_list_package_claims","reason":"projection_incomplete",
+                    "message":importing_message,"next_step":importing_step,"retry_at":retry_at,
+                }),
+                json!({
+                    "check":"shipped_components","reason":"unknown_registry_observation",
+                    "message":new_gap_message,"next_step":new_gap_step,"advisory_id":"CVE-fixture-future",
+                }),
+            ]);
+        }
         let mut first = json!({
             "package":{"registry":"pypi","name":name,"version":version},
             "filters":{"advisory_scope":"affected","include_withdrawn":false,"include_bundled_only_findings":false},
@@ -984,12 +1001,17 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     assert_eq!(gaps.len(), coverage_gaps.len());
                     for (projected, wire) in gaps.iter().zip(&coverage_gaps) {
                         let mut expected = json!({
-                            "check":"shipped_components","reason":"diverged_git_fix_boundary",
-                            "message":wire["message"],"nextStep":next_step,
-                            "advisoryId":wire["advisory_id"],"divergedFixBoundary":wire["diverged_fix_boundary"],
+                            "check":wire["check"],"reason":wire["reason"],
+                            "message":wire["message"],"nextStep":wire["next_step"],
                         });
-                        if !wire["retry_at"].is_null() {
-                            expected["retryAt"] = wire["retry_at"].clone();
+                        for (source, field) in [
+                            ("retry_at", "retryAt"),
+                            ("advisory_id", "advisoryId"),
+                            ("diverged_fix_boundary", "divergedFixBoundary"),
+                        ] {
+                            if !wire[source].is_null() {
+                                expected[field] = wire[source].clone();
+                            }
                         }
                         assert_eq!(*projected, expected);
                     }
@@ -999,7 +1021,9 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         assert_eq!(
                             cli["summary"]["coverageGapCounts"],
                             json!([
-                                {"check":"shipped_components","reason":"diverged_git_fix_boundary","count":3,"advisoryIds":["CVE-2025-9230","CVE-2026-2673","CVE-fixture"]}
+                                {"check":"cve_list_package_claims","reason":"projection_incomplete","count":1},
+                                {"check":"shipped_components","reason":"diverged_git_fix_boundary","count":3,"advisoryIds":["CVE-2025-9230","CVE-2026-2673","CVE-fixture"]},
+                                {"check":"shipped_components","reason":"unknown_registry_observation","count":1,"advisoryIds":["CVE-fixture-future"]}
                             ])
                         );
                     }
@@ -1033,7 +1057,10 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         verbose && name == "cryptography"
                     );
                     for gap in &coverage_gaps {
-                        assert_eq!(flat.contains(gap["message"].as_str().unwrap()), verbose);
+                        assert_eq!(
+                            flat.contains(gap["message"].as_str().unwrap()),
+                            verbose || gap["reason"] != "diverged_git_fix_boundary"
+                        );
                     }
                     if name == "cryptography" && verbose {
                         assert_eq!(flat.matches(next_step).count(), 2);
@@ -1043,8 +1070,18 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     }
                     if name == "cryptography" && !verbose {
                         assert!(flat.contains(
-                            "3 unresolved advisory checks 3 (CVE-2025-9230, CVE-2026-2673, CVE-fixture): Fix status uncertain. Check affected releases or patch history."
+                            "3 (CVE-2025-9230, CVE-2026-2673, CVE-fixture): Fix status uncertain. Check affected releases or patch history."
                         ));
+                    }
+                    if name == "cryptography" && !verbose {
+                        assert!(flat.contains("5 unresolved advisory checks"));
+                        assert!(flat.contains(&format!(
+                            "{importing_message} Retry when the import finishes (retry after 16:30 UTC)."
+                        )));
+                        assert!(flat.contains(&format!(
+                            "(CVE-fixture-future): {new_gap_message} {new_gap_step}"
+                        )));
+                        assert!(!flat.contains("projection incomplete"));
                     }
                     assert_eq!(flat.contains(&artifact), verbose);
                     if name == "cryptography" {

@@ -1435,6 +1435,22 @@ describe("unified findings parity and exit status", () => {
       };
       const retryAt = "2026-12-10T18:30:00+02:00";
       const nextStep = "Check the publisher's affected releases.";
+      const importingGap = {
+        check: "cve_list_package_claims",
+        reason: "projection_incomplete",
+        message:
+          "GitHits is still importing CVE List package claims. Current findings are shown.",
+        nextStep: "Retry when the import finishes.",
+        retryAt,
+      };
+      const newGap = {
+        check: "shipped_components",
+        reason: "unknown_registry_observation",
+        advisoryId: "CVE-fixture-future",
+        message:
+          "The release archive check could not establish component ownership.",
+        nextStep: "Verify the component's publisher.",
+      };
       const coverageGaps: VulnerabilityCoverageGap[] =
         fixture.name === "cryptography"
           ? [
@@ -1458,6 +1474,8 @@ describe("unified findings parity and exit status", () => {
                 message: "The package version range could not be evaluated.",
                 nextStep,
               },
+              importingGap,
+              newGap,
             ]
           : [];
       const replacement = hasReplacement
@@ -1574,6 +1592,10 @@ describe("unified findings parity and exit status", () => {
         const compactGaps = query.includes(
           "coverageGapKeys: coverageGaps { check reason advisoryId }",
         );
+        const compactGuidance = query.includes(
+          "coverageGaps { check reason message nextStep retryAt advisoryId }",
+        );
+        const compactGroups = compactGaps || compactGuidance;
         const detailedSeverity = query.includes(
           "componentAdvisories { advisoryId severityScore severityType severityBand }",
         );
@@ -1592,10 +1614,10 @@ describe("unified findings parity and exit status", () => {
           expect(query.split("related: advisories")[1]).not.toContain(
             "bundledArtifact",
           );
-          expect(query.includes("memberPaths")).toBe(!compactGaps);
+          expect(query.includes("memberPaths")).toBe(!compactGroups);
           expect(query).not.toContain("advisoryIds");
           expect(detailedSeverity).toBe(
-            !compactGaps || query.includes("artifactDigest"),
+            !compactGroups || query.includes("artifactDigest"),
           );
         }
         const entries = [
@@ -1659,6 +1681,9 @@ describe("unified findings parity and exit status", () => {
                         : {
                             coverageGaps: coverageGaps.map((gap) => ({
                               ...gap,
+                              ...(compactGuidance
+                                ? { divergedFixBoundary: undefined }
+                                : {}),
                               retryAt: gap.retryAt ?? null,
                             })),
                           }),
@@ -1747,7 +1772,9 @@ describe("unified findings parity and exit status", () => {
             verbose && coverageGaps.length > 0,
           );
           for (const gap of coverageGaps)
-            expect(text.includes(gap.message)).toBe(verbose);
+            expect(text.includes(gap.message)).toBe(
+              verbose || !gap.advisoryId || gap === newGap,
+            );
           if (coverageGaps.length) {
             if (verbose) {
               expect(text.split(nextStep)).toHaveLength(3);
@@ -1755,14 +1782,22 @@ describe("unified findings parity and exit status", () => {
                 `${nextStep} Scheduled retry: ${retryAt}.`,
               );
             } else {
-              expect(text).toContain("4 unresolved advisory checks");
+              expect(text).toContain("6 unresolved advisory checks");
+              expect(text).toContain(
+                `${importingGap.message} Retry when the import finishes (retry after 16:30 UTC).`,
+              );
+              expect(text).toContain(
+                `(CVE-fixture-future): ${newGap.message} ${newGap.nextStep}`,
+              );
+              expect(text).not.toContain("Check incomplete");
+              expect(text).not.toContain("projection incomplete");
               expect(text).toContain(
                 "Fix status uncertain. Check affected releases or patch history.",
               );
               expect(text).toContain(
                 "CVE-2025-9230, CVE-2026-2673, CVE-fixture",
               );
-              expect(text).not.toContain(nextStep);
+              expect(text.split(nextStep)).toHaveLength(2);
             }
           }
           expect(text).not.toMatch(
@@ -1778,6 +1813,7 @@ describe("unified findings parity and exit status", () => {
       expect(compact).not.toHaveProperty("summary.coverageGaps");
       if (coverageGaps.length) {
         expect(compact).toHaveProperty("summary.coverageGapCounts", [
+          { check: importingGap.check, reason: importingGap.reason, count: 1 },
           {
             check: "package_version_ranges",
             reason: "invalid_range",
@@ -1788,6 +1824,12 @@ describe("unified findings parity and exit status", () => {
             reason: "diverged_git_fix_boundary",
             count: 3,
             advisoryIds: ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"],
+          },
+          {
+            check: newGap.check,
+            reason: newGap.reason,
+            count: 1,
+            advisoryIds: [newGap.advisoryId],
           },
         ]);
       }

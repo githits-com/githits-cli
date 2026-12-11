@@ -41,10 +41,7 @@ import type {
   VulnerabilityReport,
   VulnerabilitySourceEntry,
 } from "@githits/core-internal";
-import {
-  countVulnerabilityCoverageGaps,
-  toPkgseerRegistryLowercase,
-} from "@githits/core-internal";
+import { toPkgseerRegistryLowercase } from "@githits/core-internal";
 import { AdvisoryPublicationLinks } from "./advisory-publication-links.js";
 import { colorize, dim } from "./colors.js";
 import { toIsoDate } from "./format-date.js";
@@ -1001,9 +998,9 @@ export function formatPackageVulnerabilitiesTerminal(
       reason !== "UNSUPPORTED_NATIVE_CORPUS",
   );
   const gaps = payload.summary.coverageGaps ?? [];
-  const gapCounts =
-    payload.summary.coverageGapCounts ?? countVulnerabilityCoverageGaps(gaps);
-  const gapCount = gapCounts.reduce((sum, entry) => sum + entry.count, 0);
+  const gapCounts = payload.summary.coverageGapCounts ?? [];
+  const gapCount =
+    gaps.length || gapCounts.reduce((sum, entry) => sum + entry.count, 0);
   const assessmentNotice = [
     ...(report.paginationComplete === false
       ? [
@@ -1027,7 +1024,7 @@ export function formatPackageVulnerabilitiesTerminal(
     ...(gapCount && !verbose
       ? [
           `${gapCount} unresolved advisory ${gapCount === 1 ? "check" : "checks"}`,
-          ...formatCoverageGapCounts(gapCounts),
+          ...formatCompactCoverageGaps(gaps, gapCounts),
           surface === "mcp"
             ? "Use verbose=true for complete evidence."
             : "Use --verbose for complete evidence.",
@@ -1255,36 +1252,91 @@ function formatAdvisoryIds(ids: readonly string[]): string {
   return `${ids.slice(0, 3).map(sanitizeIdentity).join(", ")}${ids.length > 3 ? ` +${ids.length - 3} more` : ""}`;
 }
 
-function formatCoverageGapCounts(
-  gaps: VulnerabilityCoverageGapCount[],
+const COMPACT_GAP_WORDING = new Map([
+  [
+    "diverged_git_fix_boundary",
+    "Fix status uncertain. Check affected releases or patch history.",
+  ],
+  [
+    "invalid_range",
+    "Affected versions unclear. Check the publisher's release ranges.",
+  ],
+  [
+    "exact_publisher_unproved",
+    "Repository identity unverified. Retry when it is available.",
+  ],
+  [
+    "source_unavailable",
+    "Release source unavailable. Check the package and maintainer advisories.",
+  ],
+  [
+    "related_component_unproved",
+    "Component inclusion unverified. Check shipped files and patches.",
+  ],
+]);
+
+function formatCompactCoverageGaps(
+  gaps: readonly VulnerabilityCoverageGap[],
+  counts: readonly VulnerabilityCoverageGapCount[],
 ): string[] {
-  const wording: Record<string, string> = {
-    diverged_git_fix_boundary:
-      "Fix status uncertain. Check affected releases or patch history.",
-    invalid_range:
-      "Affected versions unclear. Check the publisher's release ranges.",
-    exact_publisher_unproved:
-      "Repository identity unverified. Retry when it is available.",
-    source_unavailable:
-      "Release source unavailable. Check the package and maintainer advisories.",
-    related_component_unproved:
-      "Component inclusion unverified. Check shipped files and patches.",
-  };
-  const grouped = new Map<string, { count: number; ids: Set<string> }>();
-  for (const { reason, count, advisoryIds } of gaps) {
-    const entry = grouped.get(reason) ?? { count: 0, ids: new Set<string>() };
+  const grouped = new Map<
+    string,
+    { reason: string; guidance: string; count: number; ids: Set<string> }
+  >();
+  const add = (
+    reason: string,
+    guidance: string,
+    count: number,
+    ids: readonly string[],
+  ): void => {
+    const key = JSON.stringify([reason, guidance]);
+    const entry = grouped.get(key) ?? {
+      reason,
+      guidance,
+      count: 0,
+      ids: new Set<string>(),
+    };
     entry.count += count;
-    for (const id of advisoryIds ?? []) entry.ids.add(id);
-    grouped.set(reason, entry);
+    for (const id of ids) entry.ids.add(id);
+    grouped.set(key, entry);
+  };
+  if (gaps.length > 0) {
+    for (const gap of gaps) {
+      const known = gap.advisoryId
+        ? COMPACT_GAP_WORDING.get(gap.reason)
+        : undefined;
+      const guidance = known ?? formatGapGuidance(gap);
+      add(gap.reason, guidance, 1, gap.advisoryId ? [gap.advisoryId] : []);
+    }
+  } else {
+    for (const { reason, count, advisoryIds } of counts)
+      add(
+        reason,
+        COMPACT_GAP_WORDING.get(reason) ?? "Advisory check incomplete.",
+        count,
+        advisoryIds ?? [],
+      );
   }
-  return [...grouped]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([reason, { count, ids }]) => {
-      const identity = ids.size
-        ? ` (${formatAdvisoryIds([...ids].sort())})`
-        : "";
-      return `  ${count}${identity}: ${wording[reason] ?? `Check incomplete (${sanitizeProse(reason.replaceAll("_", " "))}). See the full evidence for the next step.`}`;
+  return [...grouped.values()]
+    .sort(
+      (a, b) =>
+        a.reason.localeCompare(b.reason) ||
+        a.guidance.localeCompare(b.guidance),
+    )
+    .map(({ count, ids, guidance }) => {
+      if (ids.size)
+        return `  ${count} (${formatAdvisoryIds([...ids].sort())}): ${guidance}`;
+      return count === 1 ? `  ${guidance}` : `  ${count}: ${guidance}`;
     });
+}
+
+function formatGapGuidance(gap: VulnerabilityCoverageGap): string {
+  const message = sanitizeProse(gap.message);
+  const nextStep = sanitizeProse(gap.nextStep);
+  const retryMs = gap.retryAt ? Date.parse(gap.retryAt) : Number.NaN;
+  if (!Number.isFinite(retryMs)) return `${message} ${nextStep}`;
+  const utc = new Date(retryMs).toISOString().slice(11, 16);
+  return `${message} ${nextStep.replace(/\.$/, "")} (retry after ${utc} UTC).`;
 }
 
 /** Package presentation owns group order; raw source JSON remains in backend order. */

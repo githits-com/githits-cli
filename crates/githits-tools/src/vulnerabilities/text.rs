@@ -5,7 +5,9 @@ use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
 use crate::format::sanitize;
+use githits_api::VulnerabilityCoverageGap;
 use std::collections::{BTreeMap, BTreeSet};
+use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -147,10 +149,11 @@ impl VulnerabilityOutcome {
             ));
         }
         if !self.summary.coverage_gaps.is_empty() && !options.verbose {
-            let mut by_reason = BTreeMap::new();
+            let mut groups = BTreeMap::new();
             for gap in &self.summary.coverage_gaps {
-                let (count, ids) = by_reason
-                    .entry(gap.reason.as_str())
+                let guidance = compact_gap_guidance(gap);
+                let (count, ids) = groups
+                    .entry((gap.reason.as_str(), guidance))
                     .or_insert((0_u64, BTreeSet::new()));
                 *count += 1;
                 ids.extend(gap.advisory_id.iter().map(String::as_str));
@@ -160,37 +163,15 @@ impl VulnerabilityOutcome {
                 "{count} unresolved advisory {}",
                 plural(count, "check", "checks")
             )];
-            for (reason, (count, ids)) in by_reason {
-                let wording = match reason {
-                    "diverged_git_fix_boundary" => {
-                        "Fix status uncertain. Check affected releases or patch history."
-                    }
-                    "invalid_range" => {
-                        "Affected versions unclear. Check the publisher's release ranges."
-                    }
-                    "related_component_unproved" => {
-                        "Component inclusion unverified. Check shipped files and patches."
-                    }
-                    "exact_publisher_unproved" => {
-                        "Repository identity unverified. Retry when it is available."
-                    }
-                    "source_unavailable" => {
-                        "Release source unavailable. Check the package and maintainer advisories."
-                    }
-                    _ => &format!(
-                        "Check incomplete ({}). See the full evidence for the next step.",
-                        prose(reason).replace('_', " ")
-                    ),
-                };
-                let identity = if ids.is_empty() {
-                    String::new()
+            for ((_, guidance), (count, ids)) in groups {
+                summary.push(if !ids.is_empty() {
+                    let ids = format_advisory_ids(&ids.into_iter().collect::<Vec<_>>());
+                    format!("  {count} ({ids}): {guidance}")
+                } else if count == 1 {
+                    format!("  {guidance}")
                 } else {
-                    format!(
-                        " ({})",
-                        format_advisory_ids(&ids.into_iter().collect::<Vec<_>>())
-                    )
-                };
-                summary.push(format!("  {count}{identity}: {wording}"));
+                    format!("  {count}: {guidance}")
+                });
             }
             summary.push(match options.syntax {
                 VulnerabilitySyntax::Cli => "Use --verbose for complete evidence.".into(),
@@ -755,6 +736,47 @@ fn list(items: &[String]) -> String {
         .map(|value| sanitize(value))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn compact_gap_guidance(gap: &VulnerabilityCoverageGap) -> String {
+    if gap.advisory_id.is_some() {
+        let known = match gap.reason.as_str() {
+            "diverged_git_fix_boundary" => {
+                "Fix status uncertain. Check affected releases or patch history."
+            }
+            "invalid_range" => "Affected versions unclear. Check the publisher's release ranges.",
+            "related_component_unproved" => {
+                "Component inclusion unverified. Check shipped files and patches."
+            }
+            "exact_publisher_unproved" => {
+                "Repository identity unverified. Retry when it is available."
+            }
+            "source_unavailable" => {
+                "Release source unavailable. Check the package and maintainer advisories."
+            }
+            _ => "",
+        };
+        if !known.is_empty() {
+            return known.into();
+        }
+    }
+
+    let message = prose(&gap.message);
+    let next_step = prose(&gap.next_step);
+    let retry = gap
+        .retry_at
+        .as_deref()
+        .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok());
+    if let Some(timestamp) = retry {
+        let utc = timestamp.to_offset(UtcOffset::UTC);
+        let step = next_step.strip_suffix('.').unwrap_or(&next_step);
+        return format!(
+            "{message} {step} (retry after {:02}:{:02} UTC).",
+            utc.hour(),
+            utc.minute()
+        );
+    }
+    format!("{message} {next_step}")
 }
 
 fn prose(value: &str) -> String {
