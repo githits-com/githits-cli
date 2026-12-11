@@ -23,6 +23,8 @@ are historical records and change only to correct blatant factual errors.
 ### Fixed
 
 - **Auth configuration type checks** - GitHits rejects a non-table `auth` value, and Doctor reports incorrectly typed `auth` and `auth.storage` values as invalid in text and JSON.
+- **Automatic sign-in for code diff** - `githits code diff` now offers browser sign-in in an interactive terminal and runs the comparison after sign-in.
+- **Automatic sign-in for grep** - `githits grep` now offers browser sign-in in an interactive terminal and runs the search after sign-in.
 - **Consistent keychain sign-in reads** - Local CLI and MCP credential reads now wait for a concurrent refresh or logout, so they read a complete set of Windows credential chunks and avoid stale session metadata. Read-only keychain access still works on macOS and Linux when a sandbox denies the lock.
 - **MCP guide target examples** - Use uppercase placeholders so package and repository target examples remain readable when Claude loads the served GitHits skill.
 - **Example timeout recovery** - Show a retryable timeout when OAuth refresh reaches its deadline or the token endpoint returns HTTP 504. Reserve Agent sessions guidance for timeouts from the example request itself.
