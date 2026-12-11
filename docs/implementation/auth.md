@@ -281,9 +281,8 @@ rotated credential under the lock, so another request can use it.
 
 ### Interactive automatic sign-in
 
-The native CLI follows the TypeScript automatic sign-in policy for the
-corresponding service commands, including `grep` and `code diff`. The CLI
-offers browser sign-in only when both stdin and
+The native CLI offers automatic sign-in for eligible commands, including
+`grep` and `code diff`. It offers browser sign-in only when both stdin and
 stdout are terminals. Piped commands and MCP retain their ordinary
 authentication errors. Research validates its request before offering sign-in.
 Settings validates keys and values and obtains any required Terms of Service

@@ -235,7 +235,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
 }
 
 fn auto_login_continuation(path: &[&str]) -> Option<&'static str> {
-    // Follow TypeScript command-metadata.ts for the corresponding service commands.
+    // Keep corresponding service commands aligned with the TypeScript sign-in policy.
     Some(match path {
         ["example"] => "Authentication complete. Running example search...",
         ["list"] => "Authentication complete. Listing target inventory...",
