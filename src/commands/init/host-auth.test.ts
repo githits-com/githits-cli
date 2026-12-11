@@ -224,7 +224,9 @@ describe("guided native host authentication", () => {
   });
   it("Claude user checks and login share isolated cwd instead of original project", async () => {
     const f = fixture(["claude-code"]);
-    await f.run();
+    const result = await f.run();
+    expect(result.authenticatedIds).toEqual(["claude-code"]);
+    expect(result.remaining).toEqual([]);
     expect(f.exec.execInteractive).toHaveBeenCalledWith(
       "claude",
       ["mcp", "login", "githits"],
