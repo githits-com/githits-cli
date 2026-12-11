@@ -69,6 +69,7 @@ export const AUTHENTICATED_COMMANDS = [
   "search",
   "search-status",
   "read",
+  "grep",
   {
     path: "list",
     autoLoginEligible: true,

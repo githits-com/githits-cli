@@ -1,38 +1,79 @@
 import { describe, expect, it } from "bun:test";
+import { Command } from "commander";
+import {
+  registerCliCommands,
+  registerRequestedCliCommands,
+} from "../cli/register-commands.js";
+import { getCommandPath } from "./auto-login.js";
 import {
   AUTHENTICATED_COMMANDS,
   getAuthenticatedCommandMetadata,
 } from "./command-metadata.js";
 
 describe("authenticated command metadata", () => {
-  it("covers all authenticated JSON-capable commands", () => {
-    expect(AUTHENTICATED_COMMANDS.map((entry) => entry.path)).toEqual([
-      "research",
-      "example",
-      "resolve",
-      "settings",
-      "settings show",
-      "settings get",
-      "settings set",
-      "settings clear",
-      "settings terms",
-      "settings terms accept",
-      "search",
-      "search-status",
-      "read",
-      "list",
-      "code files",
-      "code read",
-      "code grep",
-      "docs list",
-      "docs read",
-      "pkg info",
-      "pkg vulns",
-      "vulns",
-      "pkg deps",
-      "pkg changelog",
-      "pkg upgrade-review",
+  it("classifies every registered command for automatic sign-in", async () => {
+    const excluded = new Map([
+      ["auth", "Groups the credential inspection commands."],
+      [
+        "auth status",
+        "Reports credential state, including missing credentials.",
+      ],
+      ["auth token", "Reads an existing credential for command substitution."],
+      ["login", "Starts explicit sign-in."],
+      ["logout", "Removes local credentials and must work without a session."],
+      ["doctor", "Diagnoses configuration and credential storage."],
+      ["mcp", "Shows setup instructions or starts the stdio server."],
+      ["mcp start", "Agent hosts start stdio MCP without interactive sign-in."],
+      ["init", "Owns sign-in ordering and supports setup without sign-in."],
+      [
+        "init uninstall",
+        "Removes local agent configuration without signing in.",
+      ],
+      ["uninstall", "Removes local agent configuration without signing in."],
+      ["code", "Groups the source navigation commands."],
+      [
+        "code diff",
+        "Uses credentials but stays outside the auto-login policy.",
+      ],
+      ["docs", "Groups the documentation commands."],
+      ["pkg", "Groups the package commands."],
     ]);
+    const eligible = new Map(
+      AUTHENTICATED_COMMANDS.map((entry) => [entry.path, entry]),
+    );
+    expect(eligible.size).toBe(AUTHENTICATED_COMMANDS.length);
+
+    const program = new Command().name("githits");
+    registerCliCommands(program);
+    await registerRequestedCliCommands(program, []);
+
+    function walk(parent: Command): void {
+      for (const command of parent.commands) {
+        const path = getCommandPath(command).join(" ");
+        const metadata = eligible.get(path);
+        const reason = excluded.get(path);
+        expect(
+          Boolean(metadata) !== Boolean(reason),
+          `classify ${path} exactly once`,
+        ).toBe(true);
+        if (metadata) {
+          expect(metadata.autoLoginEligible, path).toBe(true);
+          expect(metadata.jsonCapable, path).toBe(true);
+          expect(
+            command.options.some((option) => option.long === "--json"),
+            path,
+          ).toBe(true);
+          eligible.delete(path);
+        } else {
+          excluded.delete(path);
+        }
+        walk(command);
+      }
+    }
+
+    walk(program);
+    expect([...eligible.keys()]).toEqual([]);
+    expect([...excluded.keys()]).toEqual([]);
   });
 
   it("marks unified read as auto-login eligible and JSON-capable", () => {
