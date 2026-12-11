@@ -81,8 +81,10 @@ Interactive `init` defaults to hosted MCP. After choosing agents, a selector
 offers recommended skills/instructions or MCP only. The local-first option uses local CLI integrations where
 supported and remote otherwise, with opt-in local experimental features.
 `--remote` / `--local` select a profile explicitly; `--remote --no-guidance`
-configures plain hosted MCP. No-selector unattended setup preserves an existing
-canonical transport and uses local-first for fresh targets. See
+configures plain hosted MCP. In a terminal, `--yes` skips setup prompts.
+Scripts without a terminal use staged discovery and explicit installation.
+Both flows preserve an existing canonical transport and use local-first for
+fresh targets when no profile is selected. See
 [init profiles and guidance](init-guidance-and-expanded-agent-support.md) for
 native host contracts, guidance placement, and the Desktop directory handoff.
 

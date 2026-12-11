@@ -66,8 +66,9 @@ host MCP files as reviewable build artifacts, not authoring locations.
   `remote-mcp`.
 - Interactive `githits init` defaults to hosted MCP and the MCP skill. The
   local-first profile uses stdio where supported and hosted MCP for Cursor.
-  No-selector unattended reruns preserve canonical transport; explicit
-  `--remote`/`--local` requests migration. Claude Desktop links to the directory
+  Terminal `--yes` and staged reruns preserve canonical transport when no
+  profile is selected. Explicit `--remote` or `--local` requests migration.
+  Claude Desktop links to the directory
   and retains legacy local config for optional uninstall cleanup. Claude Code
   and Gemini setup retain legacy plugin/extension cleanup before adding the
   selected transport.
