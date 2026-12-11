@@ -12,6 +12,10 @@ githits grep 'router' npm:express site:expressjs.com --json
 githits grep -F -- '--foo' github:example/repository
 ```
 
+With interactive stdin and stdout, the CLI offers browser sign-in when no
+session is available, then runs the search. It writes sign-in progress to
+stderr, including in `--json` mode.
+
 ## Matching and scope
 
 Pending repository and documentation preparation is described in plain language,

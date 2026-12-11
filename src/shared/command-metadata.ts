@@ -69,6 +69,7 @@ export const AUTHENTICATED_COMMANDS = [
   "search",
   "search-status",
   "read",
+  "grep",
   {
     path: "list",
     autoLoginEligible: true,
@@ -78,6 +79,7 @@ export const AUTHENTICATED_COMMANDS = [
   "code files",
   "code read",
   "code grep",
+  "code diff",
   "docs list",
   "docs read",
   "pkg info",

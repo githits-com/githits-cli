@@ -1,16 +1,11 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { Command } from "commander";
 import {
-  registerCodeCommandGroup,
-  registerDocsCommandGroup,
-  registerExampleCommand,
-  registerGrepCommand,
-  registerListCommand,
-  registerPkgCommandGroup,
-  registerSettingsCommand,
-  registerUnifiedSearchCommands,
-} from "./commands/index.js";
+  registerCliCommands,
+  registerRequestedCliCommands,
+} from "./cli/register-commands.js";
 import type { LoginDependencies } from "./commands/login.js";
+import { registerSettingsCommand } from "./commands/settings.js";
 import {
   createMockAuthService,
   createMockAuthStorage,
@@ -106,21 +101,6 @@ function createProgramWithRootPreAction(
         ...dependencies,
       }),
     );
-  return program;
-}
-
-async function createProgramForHelpSurface(): Promise<Command> {
-  const program = new Command();
-  program.name("githits");
-
-  registerExampleCommand(program);
-  registerListCommand(program);
-  registerGrepCommand(program);
-  await registerUnifiedSearchCommands(program);
-  await registerCodeCommandGroup(program);
-  await registerDocsCommandGroup(program);
-  await registerPkgCommandGroup(program);
-
   return program;
 }
 
@@ -527,7 +507,9 @@ describe("root CLI preAction", () => {
 
 describe("CLI help surface", () => {
   it("always shows package/source commands without resolving URLs", async () => {
-    const program = await createProgramForHelpSurface();
+    const program = new Command().name("githits");
+    registerCliCommands(program);
+    await registerRequestedCliCommands(program, ["--help"]);
 
     const help = program.helpInformation();
 
