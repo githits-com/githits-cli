@@ -1518,7 +1518,7 @@ describe("unified findings parity and exit status", () => {
         sourceStale: null,
         withdrawnAt: null,
       };
-      const group = {
+      const compactGroup = {
         component: artifact.component,
         componentVersion,
         platform: artifact.platform,
@@ -1526,8 +1526,11 @@ describe("unified findings parity and exit status", () => {
         matchBasis,
         uncertaintyFlags,
         upstreamCommit,
-        memberPaths: members.map((member) => member.path),
         advisoryCount: 1,
+      };
+      const group = {
+        ...compactGroup,
+        memberPaths: members.map((member) => member.path),
       };
       const groupDetails = {
         artifactDigest: artifact.artifactDigest,
@@ -1560,6 +1563,7 @@ describe("unified findings parity and exit status", () => {
           expect(query.split("related: advisories")[1]).not.toContain(
             "bundledArtifact",
           );
+          expect(query.includes("memberPaths")).toBe(!compactGaps);
         }
         const entries = [
           {
@@ -1623,7 +1627,10 @@ describe("unified findings parity and exit status", () => {
                           }),
                       bundledAdvisoryGroups: [
                         {
-                          ...group,
+                          ...compactGroup,
+                          ...(compactGaps
+                            ? {}
+                            : { memberPaths: group.memberPaths }),
                           ...(query.includes("advisoryIds")
                             ? groupDetails
                             : {}),
@@ -1725,7 +1732,7 @@ describe("unified findings parity and exit status", () => {
       }
       expect(compact).toHaveProperty("bundledAdvisoryGroups", [
         {
-          ...group,
+          ...compactGroup,
           artifactDigest: groupDetails.artifactDigest,
           advisories: [{ id: evidence.sourceId }],
         },

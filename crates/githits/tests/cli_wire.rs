@@ -967,6 +967,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 }
                 assert!(cli.get("advisories").is_none());
                 let group = &cli["bundledAdvisoryGroups"][0];
+                assert_eq!(group.get("memberPaths").is_some(), verbose);
                 assert_eq!(group["matchBasis"], basis.to_ascii_uppercase());
                 assert_eq!(
                     group["uncertaintyFlags"],

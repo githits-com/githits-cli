@@ -332,7 +332,7 @@ export interface BundledAdvisoryGroup {
   component: string;
   componentVersion: string;
   platform: string;
-  memberPaths: string[];
+  memberPaths?: string[];
   advisoryCount: number;
   artifactPath: string;
   matchBasis: string;

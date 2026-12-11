@@ -1134,7 +1134,6 @@ function formatBundledGroups(
         ? "Linux x64"
         : sanitizeIdentity(group.platform);
     const count = group.advisoryCount;
-    const members = group.memberPaths.length;
     const identity = `${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platform})`;
     const basis = [
       wording(group.matchBasis),
@@ -1157,8 +1156,13 @@ function formatBundledGroups(
       );
       continue;
     }
+    const members = group.memberPaths?.length;
+    const memberCount =
+      members === undefined
+        ? ""
+        : `, ${members} matching ${members === 1 ? "file" : "files"}`;
     lines.push(
-      `  unrated  ${identity} | ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}, ${members} matching ${members === 1 ? "file" : "files"} | ${[...basis, ...uncertainty].join(", ")} | artifact ${sanitizeIdentity(group.artifactPath)}`,
+      `  unrated  ${identity} | ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}${memberCount} | ${[...basis, ...uncertainty].join(", ")} | artifact ${sanitizeIdentity(group.artifactPath)}`,
     );
     for (const advisory of group.advisories ?? []) {
       const { id } = advisory;
