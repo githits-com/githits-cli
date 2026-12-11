@@ -242,6 +242,7 @@ fn auto_login_continuation(path: &[&str]) -> Option<&'static str> {
         ["resolve"] => "Authentication complete. Resolving target...",
         ["research"] => "Authentication complete. Running research...",
         ["grep" | "read" | "search" | "search-status"]
+        | ["code", "diff"]
         | [
             "pkg",
             "info" | "deps" | "vulns" | "changelog" | "upgrade-review",
@@ -709,10 +710,6 @@ mod tests {
                 "Agent hosts start stdio MCP without interactive sign-in.",
             ),
             (
-                "code diff",
-                "Uses credentials but stays outside the TypeScript auto-login policy.",
-            ),
-            (
                 "settings",
                 "Loads preferences using sign-in in the Settings handler.",
             ),
@@ -799,6 +796,7 @@ mod tests {
                 "Authentication complete. Running research...",
             ),
             ("grep router npm:express", generic),
+            ("code diff npm:express 4.18.1..4.18.2", generic),
             ("read npm:express README.md", generic),
             ("search query --in npm:express", generic),
             ("search-status fixture-ref", generic),
@@ -821,7 +819,6 @@ mod tests {
         }
 
         for command in [
-            "code diff npm:express 4.18.1..4.18.2 --json",
             "example query --explain --json",
             "settings terms accept --json",
             "auth status",
