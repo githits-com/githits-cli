@@ -1,6 +1,6 @@
 mod progress;
 
-use crate::{Environment, Failure, client};
+use crate::{AutoLogin, Environment, Failure, client};
 use clap::Args;
 use githits_tools::{
     ApiClient, Format, ResearchDisplay, ResearchFailure, ResearchInput, ResearchRequest,
@@ -71,28 +71,25 @@ impl ResearchArgs {
         })
     }
 
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<AutoLogin>) -> ExitCode {
         let json = self.json;
-        let result = async {
-            let input = self.input()?;
+        let prepared = self.input().and_then(|input| {
             let format = input.format;
-            let request = input.prepare(ResearchSourceFormat::Cli)?;
-            let client = authenticated_client().await?;
-            let display = if !json && stdout().is_terminal() && stderr().is_terminal() {
-                let (on_progress, updates) = progress::updates();
-                let result = run_research(&client, &request, on_progress, true);
-                tokio::pin!(result);
-                tokio::select! {
-                    biased;
-                    () = progress::terminal(request.target.as_deref(), updates) => result.await,
-                    result = &mut result => result,
+            input
+                .prepare(ResearchSourceFormat::Cli)
+                .map(|request| (request, format))
+        });
+        let result = match prepared {
+            Ok((request, format)) => {
+                if let Some(auto_login) = auto_login
+                    && let Err(exit) = auto_login.run().await
+                {
+                    return exit;
                 }
-            } else {
-                run_research(&client, &request, |_| {}, true).await
-            }?;
-            Ok::<_, ResearchFailure>(research_output(&display, format, true))
-        }
-        .await;
+                execute_cli(&request, format).await
+            }
+            Err(error) => Err(error.into()),
+        };
         match result {
             Ok(output) => {
                 let mut out = stdout().lock();
@@ -120,6 +117,23 @@ impl ResearchArgs {
             }
         }
     }
+}
+
+async fn execute_cli(request: &ResearchRequest, format: Format) -> Result<String, ResearchFailure> {
+    let client = authenticated_client().await?;
+    let display = if format == Format::Text && stdout().is_terminal() && stderr().is_terminal() {
+        let (on_progress, updates) = progress::updates();
+        let result = run_research(&client, request, on_progress, true);
+        tokio::pin!(result);
+        tokio::select! {
+            biased;
+            () = progress::terminal(request.target.as_deref(), updates) => result.await,
+            result = &mut result => result,
+        }
+    } else {
+        run_research(&client, request, |_| {}, true).await
+    }?;
+    Ok(research_output(&display, format, true))
 }
 
 async fn authenticated_client() -> Result<ApiClient, Failure> {

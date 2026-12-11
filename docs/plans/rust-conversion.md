@@ -387,8 +387,11 @@ and [#642](https://github.com/githits-com/githits-cli/pull/642),
 [#647](https://github.com/githits-com/githits-cli/pull/647) and
 [#646](https://github.com/githits-com/githits-cli/pull/646).
 
-Personal-token admission by the public API remains unverified. Resolve that
-with an authorized public API probe before cutover.
+Personal-token admission by the public API remains open before cutover.
+The synthetic probes in [#671](https://github.com/githits-com/githits-cli/pull/671#issuecomment-7596243087)
+were rejected. Run the [development probe](../../scripts/probe-personal-token.py)
+locally with an approved personal token in `GITHITS_DEV_PERSONAL_TOKEN`.
+Record the HTTP status and problem code on the PR.
 Decide before cutover whether to carry over `githits auth token` for command
 substitution. Use synthetic credentials in its verification.
 
@@ -408,13 +411,11 @@ See the [OAuth flow](../implementation/auth.md#oauth-pkce-flow) for the shared c
 
 ### Interactive automatic sign-in
 
-After standalone login, port TypeScript's automatic sign-in for eligible
-interactive commands. Reuse the standalone flow and preserve the metadata
-trust checks, TTY eligibility, stderr progress, continuation and machine
-error behavior from `src/shared/auto-login.ts` and the CLI pre-action.
-Noninteractive requests keep the normal authentication error unless the
-TypeScript entry point explicitly opts in to sign-in. Init reuses the flow
-when the setup slice lands.
+The native CLI reuses standalone browser login for eligible interactive
+commands, including Settings after local validation and confirmation.
+See [Interactive automatic sign-in](../implementation/auth.md#interactive-automatic-sign-in)
+for the shared terminal, metadata, continuation, and error behavior. Init
+reuses the flow when the setup slice lands.
 
 ### Settings and doctor
 
@@ -448,6 +449,9 @@ fixtures to compare setup, repeated runs, and recovery with TypeScript,
 including file changes and the CLI/MCP route selected for each supported
 agent. Reorient against the TypeScript setup PRs before detailing this slice.
 Match the bare `githits mcp` entry point as part of setup parity.
+Before cutover, native setup follows the hosted MCP default if
+[#505](https://github.com/githits-com/githits-cli/pull/505) lands and matches the
+current TypeScript setup routes otherwise.
 
 ### Native MCP host parity
 

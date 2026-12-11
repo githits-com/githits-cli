@@ -279,6 +279,34 @@ Provider reconnect, terms and transport failures follow their own paths.
 A cancelled call stops waiting. An in-flight exchange can finish saving a
 rotated credential under the lock, so another request can use it.
 
+### Interactive automatic sign-in
+
+The native CLI follows the TypeScript automatic sign-in policy for the
+corresponding service commands and includes native `grep`, which uses the
+authenticated API. The CLI offers browser sign-in only when both stdin and
+stdout are terminals. Piped commands and MCP retain their ordinary
+authentication errors. Research validates its request before offering sign-in.
+Settings validates keys and values and obtains any required Terms of Service
+confirmation before offering sign-in.
+The native command classification test requires each invocable command path to
+declare its eligibility or its reason for bypassing the central sign-in check.
+
+The bootstrap skips browser sign-in when an environment token is set or
+the current MCP namespace has session metadata at most ten minutes old
+with an unexpired or null expiry. Both hosts treat future update timestamps
+as recent. Otherwise the bootstrap checks the configured credential store,
+including the usual OAuth refresh. A credential read that finds no stored
+session clears its metadata on a best-effort basis while holding the storage
+lock. When the bootstrap finds no session it runs the standalone browser
+flow. Errors resolving the existing session surface before sign-in.
+
+The CLI writes browser progress and its continuation message to stderr,
+then runs the original command with the saved session. A failed sign-in
+exits without running the command. With `--json`, stderr ends with a
+non-retryable `AUTH_REQUIRED` object. An interactive terms confirmation can
+print its prompt to stdout before sign-in. Terms errors
+returned by the original command keep that command's normal error contract.
+
 ## Key Reference Files
 
 | File | What it demonstrates |

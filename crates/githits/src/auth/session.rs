@@ -131,19 +131,19 @@ fn settle(
     }
 }
 
-pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<StoredToken, Failure> {
+pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<StoredToken>, Failure> {
     let reader = store.clone();
-    let loaded = blocking(move || reader.load_tokens())
-        .await?
-        .ok_or_else(super::missing_credential)?;
+    let Some(loaded) = blocking(move || reader.load_tokens()).await? else {
+        return Ok(None);
+    };
     if !proactive_due(&loaded, OffsetDateTime::now_utc()) {
-        return Ok(loaded);
+        return Ok(Some(loaded));
     }
     match refresh(store, RefreshWhen::Proactive).await {
-        Ok(Some(tokens)) if !tokens.is_expired(OffsetDateTime::now_utc()) => Ok(tokens),
+        Ok(Some(tokens)) if !tokens.is_expired(OffsetDateTime::now_utc()) => Ok(Some(tokens)),
         Ok(Some(_)) => Err(expired_credential()),
-        Ok(None) => Err(super::missing_credential()),
-        Err(_) if !loaded.is_expired(OffsetDateTime::now_utc()) => Ok(loaded),
+        Ok(None) => Ok(None),
+        Err(_) if !loaded.is_expired(OffsetDateTime::now_utc()) => Ok(Some(loaded)),
         Err(error) => Err(error),
     }
 }

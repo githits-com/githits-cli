@@ -93,6 +93,9 @@ jobs:
       - name: Test TypeScript and native session attribution in POSIX PTYs
         run: bun scripts/cli-smoke-session.ts --posix --cli-bin target/release/githits
 
+      - name: Test TypeScript and native automatic sign-in in POSIX PTYs
+        run: python3 scripts/cli-smoke-auto-login.py target/release/githits
+
   ci:
     name: Build & Checks
     runs-on: ubuntu-latest

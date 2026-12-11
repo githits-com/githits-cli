@@ -22,9 +22,9 @@ mod update_check;
 mod upgrade_review;
 mod vulnerabilities;
 
-use auth::{Credential, Environment};
+use auth::{AutoLogin, Credential, Environment};
 use clap::error::{ContextKind, ErrorKind};
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use githits_tools::{
     ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
@@ -135,10 +135,17 @@ async fn main() -> ExitCode {
 }
 
 async fn run_cli(argv: &[OsString]) -> ExitCode {
-    let cli = match parse_cli(argv) {
-        Ok(cli) => cli,
+    let (cli, auto_login) = match parse_cli(argv) {
+        Ok(parsed) => parsed,
         Err(exit) => return exit,
     };
+    // Research validates its request before offering sign-in.
+    if !matches!(&cli.command, Command::Research(_))
+        && let Some(auto_login) = &auto_login
+        && let Err(exit) = auto_login.run().await
+    {
+        return exit;
+    }
     match cli.command {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
@@ -151,7 +158,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Command::List(args) => args.run().await,
         Command::Read(args) => args.run().await,
         Command::Resolve(args) => args.run().await,
-        Command::Research(args) => args.run().await,
+        Command::Research(args) => args.run(auto_login).await,
         Command::Search(args) => args.run().await,
         Command::SearchStatus(args) => args.run().await,
         Command::Settings(args) => args.run().await,
@@ -227,14 +234,47 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
     }
 }
 
-fn parse_cli(argv: &[OsString]) -> Result<Cli, ExitCode> {
+fn auto_login_continuation(path: &[&str]) -> Option<&'static str> {
+    // Follow TypeScript command-metadata.ts for the corresponding service commands.
+    Some(match path {
+        ["example"] => "Authentication complete. Running example search...",
+        ["list"] => "Authentication complete. Listing target inventory...",
+        ["resolve"] => "Authentication complete. Resolving target...",
+        ["research"] => "Authentication complete. Running research...",
+        ["grep" | "read" | "search" | "search-status"]
+        | [
+            "pkg",
+            "info" | "deps" | "vulns" | "changelog" | "upgrade-review",
+        ] => "Authentication complete. Running command...",
+        _ => return None,
+    })
+}
+
+fn cli_auto_login(mut args: &ArgMatches) -> Option<AutoLogin> {
+    let mut path = Vec::new();
+    while let Some((name, subcommand)) = args.subcommand() {
+        path.push(name);
+        args = subcommand;
+    }
+    let continuation = auto_login_continuation(&path)?;
+    // The native public Example API cannot serve explanations, so this is a local error.
+    if path == ["example"] && args.get_flag("explain") {
+        return None;
+    }
+    Some(AutoLogin {
+        continuation,
+        json: args.get_flag("json"),
+    })
+}
+
+fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
     let error = match Cli::command().try_get_matches_from(argv) {
         Ok(matches) => {
             let mut cli = Cli::from_arg_matches(&matches).expect("parsed command");
             if let Command::Grep(args) = &mut cli.command {
                 args.order_selectors(matches.subcommand_matches("grep").expect("grep arguments"));
             }
-            return Ok(cli);
+            return Ok((cli, cli_auto_login(&matches)));
         }
         Err(error) => error,
     };
@@ -640,4 +680,159 @@ fn error_text(error: &Failure, width: usize) -> String {
         "{namespace}To authenticate:\n  {action}\n\nOr set GITHITS_API_TOKEN environment variable.\n\nNeed help? support@githits.com"
     );
     error.text(width, Some(&recovery))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn every_cli_command_has_an_auto_login_classification() {
+        // These paths bypass the central policy. Settings owns its sign-in ordering.
+        let mut excluded = BTreeMap::from([
+            (
+                "auth status",
+                "Reports credential state, including missing credentials.",
+            ),
+            ("login", "Starts explicit sign-in."),
+            (
+                "logout",
+                "Removes local credentials and must work without a session.",
+            ),
+            (
+                "doctor",
+                "Diagnoses local configuration and credential storage.",
+            ),
+            (
+                "mcp start",
+                "Agent hosts start stdio MCP without interactive sign-in.",
+            ),
+            (
+                "code diff",
+                "Uses credentials but stays outside the TypeScript auto-login policy.",
+            ),
+            (
+                "settings",
+                "Loads preferences using sign-in in the Settings handler.",
+            ),
+            (
+                "settings show",
+                "Loads preferences using sign-in in the Settings handler.",
+            ),
+            (
+                "settings get",
+                "Validates the key before sign-in in the Settings handler.",
+            ),
+            (
+                "settings set",
+                "Validates the change before sign-in in the Settings handler.",
+            ),
+            (
+                "settings clear",
+                "Validates the key before sign-in in the Settings handler.",
+            ),
+            (
+                "settings terms",
+                "Loads terms status using sign-in in the Settings handler.",
+            ),
+            (
+                "settings terms accept",
+                "Confirms acceptance before sign-in in the Settings handler.",
+            ),
+        ]);
+
+        fn walk<'a>(
+            command: &'a clap::Command,
+            path: &mut Vec<&'a str>,
+            excluded: &mut BTreeMap<&str, &str>,
+        ) {
+            if !path.is_empty()
+                && (command.get_subcommands().next().is_none()
+                    || !command.is_subcommand_required_set())
+            {
+                let eligible = auto_login_continuation(path).is_some();
+                let label = path.join(" ");
+                let reason = excluded.remove(label.as_str());
+                assert_ne!(
+                    eligible,
+                    reason.is_some(),
+                    "classify `{label}` exactly once"
+                );
+                if eligible {
+                    assert!(
+                        command.get_arguments().any(|arg| arg.get_id() == "json"),
+                        "`{label}` needs a JSON flag"
+                    );
+                }
+            }
+            for subcommand in command.get_subcommands() {
+                path.push(subcommand.get_name());
+                walk(subcommand, path, excluded);
+                path.pop();
+            }
+        }
+
+        // Walk authored commands before Clap adds its generated help subcommands.
+        walk(&Cli::command(), &mut Vec::new(), &mut excluded);
+        assert!(excluded.is_empty(), "stale exclusions: {excluded:?}");
+    }
+
+    #[test]
+    fn auto_login_uses_the_cli_command_and_its_json_flag() {
+        let generic = "Authentication complete. Running command...";
+        for (command, continuation) in [
+            (
+                "example query",
+                "Authentication complete. Running example search...",
+            ),
+            (
+                "list npm:express",
+                "Authentication complete. Listing target inventory...",
+            ),
+            (
+                "resolve express",
+                "Authentication complete. Resolving target...",
+            ),
+            (
+                "research npm:express question",
+                "Authentication complete. Running research...",
+            ),
+            ("grep router npm:express", generic),
+            ("read npm:express README.md", generic),
+            ("search query --in npm:express", generic),
+            ("search-status fixture-ref", generic),
+            ("pkg info npm:express", generic),
+            ("pkg deps npm:express", generic),
+            ("pkg vulns npm:express", generic),
+            ("pkg changelog npm:express", generic),
+            ("pkg upgrade-review npm:express --to 5.0.0", generic),
+        ] {
+            for json in [false, true] {
+                let argv = ["githits"]
+                    .into_iter()
+                    .chain(command.split_whitespace())
+                    .chain(json.then_some("--json"));
+                let matches = Cli::command().try_get_matches_from(argv).unwrap();
+                let auto_login = cli_auto_login(&matches).expect(command);
+                assert_eq!(auto_login.continuation, continuation, "{command}");
+                assert_eq!(auto_login.json, json, "{command}");
+            }
+        }
+
+        for command in [
+            "code diff npm:express 4.18.1..4.18.2 --json",
+            "example query --explain --json",
+            "settings terms accept --json",
+            "auth status",
+            "login",
+            "logout",
+            "doctor --json",
+            "mcp start",
+        ] {
+            let argv = ["githits"].into_iter().chain(command.split_whitespace());
+            let matches = Cli::command().try_get_matches_from(argv).unwrap();
+            assert!(cli_auto_login(&matches).is_none(), "{command}");
+        }
+    }
 }
