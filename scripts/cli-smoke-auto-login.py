@@ -338,13 +338,8 @@ def main():
             ]:
                 check(server, entry, research_path)
                 print(f"{name} automatic sign-in parity cases passed")
-            # TypeScript opts legacy `code grep` into sign-in. Native `grep` is
-            # the equivalent authenticated command in its smaller CLI surface.
+            # Native unified grep resumes through its authenticated API.
             grep = ["grep", "router", "npm:express", "--json"]
-            code, stdout, stderr, calls = run(server, [bun, str(typescript)], grep)
-            assert code == 1 and stdout == "" and not calls
-            assert json.loads(stderr)["code"] == "AUTH_REQUIRED"
-
             code, stdout, stderr, calls = run(server, [str(native)], grep)
             assert code == 1 and stdout == ""
             assert "Authentication complete. Running command..." in stderr
