@@ -112,6 +112,24 @@ function inlineValue(value: unknown): string {
     .replace(/^value\s*=\s*/, "");
 }
 
+/** Remove the whole statement line when it has no comment to keep. */
+function deleteStatement(
+  source: string,
+  first: Token,
+  last: Token,
+  next: Token | undefined,
+): Patch {
+  if (next?.kind === "comment")
+    return { start: first.start, end: last.end, text: "" };
+
+  const lineStart = source.lastIndexOf("\n", first.start - 1) + 1;
+  return {
+    start: lineStart === 0 && source.startsWith("\uFEFF") ? 1 : lineStart,
+    end: next?.end ?? source.length,
+    text: "",
+  };
+}
+
 function patchInlineServers(
   source: string,
   tokens: Token[],
@@ -216,11 +234,12 @@ export function editTomlServer(
         );
         const end = close + (array ? 1 : 0);
         if (owns(table))
-          patches.push({ start: token.start, end: tokens[end]!.end, text: "" });
+          patches.push(
+            deleteStatement(source, token, tokens[end]!, tokens[end + 1]),
+          );
         index = end + 1;
         continue;
       }
-      const first = index;
       while (tokens[index]?.text !== "=") index++;
       const equals = index++;
       const path = [
@@ -229,11 +248,9 @@ export function editTomlServer(
       ];
       const end = valueEnd(tokens, index);
       if (owns(path))
-        patches.push({
-          start: tokens[first]!.start,
-          end: tokens[end - 1]!.end,
-          text: "",
-        });
+        patches.push(
+          deleteStatement(source, token, tokens[end - 1]!, tokens[end]),
+        );
       else if (
         path.length === 1 &&
         path[0] === serversKey &&
@@ -252,7 +269,9 @@ export function editTomlServer(
         content.slice(0, patch.start) + patch.text + content.slice(patch.end);
     const newline = source.includes("\r\n") ? "\r\n" : "\n";
     const append = (text: string): void => {
-      content += `${content.length && !content.endsWith("\n") ? newline : ""}${text.replaceAll("\n", newline)}`;
+      if (content && content !== "\uFEFF" && !content.endsWith("\n"))
+        content += newline;
+      content += text.replaceAll("\n", newline);
     };
     if (replacement && !inlineParent)
       append(stringify({ [serversKey]: { [serverName]: replacement } }));

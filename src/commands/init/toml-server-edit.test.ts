@@ -40,6 +40,31 @@ fixtures.bom = `\uFEFF${fixtures.standard}`;
 const remote = { url: "https://mcp.githits.com" };
 
 describe("TOML source preservation", () => {
+  it.each([
+    ["LF", "", "\n"],
+    ["CRLF with BOM", "\uFEFF", "\r\n"],
+  ])(
+    "migrates a standalone Codex table without blank lines (%s)",
+    (_name, bom, newline) => {
+      const source =
+        bom +
+        [
+          "[mcp_servers.githits]",
+          'command = "npx"',
+          'args = ["-y", "githits@latest", "mcp", "start"]',
+          "",
+        ].join(newline);
+      expect(
+        mergeServerConfig(source, "mcp_servers", "githits", remote, "toml"),
+      ).toEqual({
+        status: "updated",
+        content:
+          bom +
+          ["[mcp_servers.githits]", `url = "${remote.url}"`, ""].join(newline),
+      });
+    },
+  );
+
   for (const [name, source] of Object.entries(fixtures)) {
     for (const operation of ["merge", "remove"] as const) {
       it(`${name}: ${operation} preserves unrelated source and settings`, () => {
