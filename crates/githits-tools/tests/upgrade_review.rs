@@ -350,7 +350,7 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
                 {"advisory_id": ID, "source": "osv", "advisory_url": "https://example.test/alternate"}
              ]},
             {"id": "SECOND-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": [],
-             "advisory_publications": [{"advisory_id": "SECOND-ORIGINAL", "source": "osv", "advisory_url": URL}]}
+             "advisory_publications": [{"advisory_id": "SECOND-ORIGINAL", "source": "custom", "advisory_url": URL}]}
         ]
     });
     let mut unaffected = review("rubygems", "rack", "3.1.22", "3.1.24");
@@ -405,7 +405,7 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         assert_eq!(text.matches(URL).count(), 1);
         assert_eq!(
             footer.split_whitespace().collect::<Vec<_>>().join(" "),
-            format!("[1] {ID} (GITHUB_PROJECT), SECOND-ORIGINAL (OSV) - {URL}"),
+            format!("[1] {ID} (GITHUB_PROJECT), SECOND-ORIGINAL (custom) - {URL}"),
         );
     }
 
