@@ -206,6 +206,11 @@ storage = "keychain"
 
 Invalid `GITHITS_AUTH_STORAGE` or `auth.storage` values fail fast with a message that includes the expected values. Runtime keychain-unavailable errors include the exact config file path and the `[auth] storage = "file"` snippet, plus a plaintext-storage warning.
 
+The TypeScript CLI reads credentials on the keyring worker thread. An
+interactive terminal sees a waiting notice after three seconds. A read that
+reaches ten seconds fails with `KEYCHAIN_TIMEOUT` in JSON. Unlock the system
+keychain and retry the command.
+
 Both runtimes require `auth` to be a TOML table and `auth.storage` to be a
 string when present. Doctor applies the same shape check and names the field
 without quoting the configured value. The environment storage override takes

@@ -5,7 +5,10 @@ import type {
   ClientRegistration,
   TokenData,
 } from "./auth-storage.js";
-import { KeychainUnavailableError } from "./keyring-service.js";
+import {
+  KeychainReadTimeoutError,
+  KeychainUnavailableError,
+} from "./keyring-service.js";
 import {
   AuthStoragePolicyError,
   createFileAuthStorageGuidance,
@@ -450,6 +453,7 @@ export class MigratingAuthStorage implements AuthStorage {
   }
 
   private toPolicyError(error: unknown): unknown {
+    if (error instanceof KeychainReadTimeoutError) return error;
     if (!(error instanceof KeychainUnavailableError)) return error;
     return new AuthStoragePolicyError(
       `System keychain is unavailable. ${createFileAuthStorageGuidance(this.configPath)}`,

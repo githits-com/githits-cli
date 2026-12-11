@@ -13,6 +13,7 @@ import { AuthRequiredError } from "@githits/mcp/internal";
 import { CommanderError, InvalidArgumentError } from "commander";
 import { AuthConfigError } from "../services/auth-config.js";
 import { ExperimentalConfigError } from "../services/experimental-config.js";
+import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
 import { AuthStoragePolicyError } from "../services/mode-aware-file-auth-storage.js";
 import { handleCliError, runCliMain } from "./errors.js";
@@ -116,6 +117,20 @@ describe("handleCliError", () => {
     expect(output).toContain("lock timed out");
     expect(output).not.toContain("AuthStorageLockTimeoutError");
     expect(output).not.toContain("at ");
+  });
+
+  it("reports a stalled keychain read with recovery guidance", () => {
+    const error = new KeychainReadTimeoutError();
+    const text = captureCliError(error);
+    const json = captureCliError(error, true);
+    expect(text.exitCodes).toEqual([1]);
+    expect(text.output).toContain("Unlock the keychain, then retry.");
+    expect(json.exitCodes).toEqual([1]);
+    expect(JSON.parse(json.output)).toEqual({
+      error: error.message,
+      code: "KEYCHAIN_TIMEOUT",
+      retryable: true,
+    });
   });
 
   it("reports a startup transport deadline as a retryable timeout", () => {

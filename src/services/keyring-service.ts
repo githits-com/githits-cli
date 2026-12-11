@@ -1,4 +1,4 @@
-import { Entry } from "@napi-rs/keyring";
+import { AsyncEntry, Entry } from "@napi-rs/keyring";
 
 /**
  * Service interface for system keychain operations.
@@ -6,13 +6,17 @@ import { Entry } from "@napi-rs/keyring";
  */
 export interface KeyringService {
   /** Get a password from the keychain. Returns null if not found. */
-  getPassword(service: string, account: string): string | null;
+  getPassword(service: string, account: string): Promise<string | null>;
 
   /** Set a password in the keychain. Throws KeychainUnavailableError on failure. */
-  setPassword(service: string, account: string, password: string): void;
+  setPassword(
+    service: string,
+    account: string,
+    password: string,
+  ): Promise<void>;
 
   /** Delete a password from the keychain. Returns false if not found. */
-  deletePassword(service: string, account: string): boolean;
+  deletePassword(service: string, account: string): Promise<boolean>;
 }
 
 /**
@@ -25,6 +29,13 @@ export class KeychainUnavailableError extends Error {
     super(message);
     this.name = "KeychainUnavailableError";
     this.cause = cause;
+  }
+}
+
+export class KeychainReadTimeoutError extends KeychainUnavailableError {
+  constructor() {
+    super("System keychain access timed out. Unlock the keychain, then retry.");
+    this.name = "KeychainReadTimeoutError";
   }
 }
 
@@ -42,19 +53,48 @@ function wrapKeyringError(error: unknown): never {
 }
 
 /**
- * Production implementation using @napi-rs/keyring sync Entry class.
- * Creates a new Entry per operation (stateless, sub-millisecond local IPC).
+ * Read off the JS thread so an OS prompt or stalled credential service cannot
+ * indefinitely block credential acquisition. Writes still complete under the
+ * auth storage lock before the caller can continue.
  */
 export class KeyringServiceImpl implements KeyringService {
-  getPassword(service: string, account: string): string | null {
+  constructor(
+    private readonly noticeAfterMs = 3_000,
+    private readonly deadlineMs = 10_000,
+    private readonly onWait = () => {
+      if (process.stderr.isTTY) console.error("Waiting for keychain access...");
+    },
+  ) {}
+
+  async getPassword(service: string, account: string): Promise<string | null> {
+    const controller = new AbortController();
+    const notice = setTimeout(this.onWait, this.noticeAfterMs);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new KeychainReadTimeoutError());
+        controller.abort();
+      }, this.deadlineMs);
+    });
     try {
-      return new Entry(service, account).getPassword();
+      const read = new AsyncEntry(service, account).getPassword(
+        controller.signal,
+      );
+      return (await Promise.race([read, deadline])) ?? null;
     } catch (error) {
+      if (error instanceof KeychainReadTimeoutError) throw error;
       wrapKeyringError(error);
+    } finally {
+      clearTimeout(notice);
+      clearTimeout(timer);
     }
   }
 
-  setPassword(service: string, account: string, password: string): void {
+  async setPassword(
+    service: string,
+    account: string,
+    password: string,
+  ): Promise<void> {
     try {
       new Entry(service, account).setPassword(password);
     } catch (error) {
@@ -62,7 +102,7 @@ export class KeyringServiceImpl implements KeyringService {
     }
   }
 
-  deletePassword(service: string, account: string): boolean {
+  async deletePassword(service: string, account: string): Promise<boolean> {
     try {
       return new Entry(service, account).deleteCredential();
     } catch (error) {

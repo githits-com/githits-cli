@@ -19,6 +19,7 @@ import {
 } from "../commands/format-mapped-error.js";
 import { AuthConfigError } from "../services/auth-config.js";
 import { ExperimentalConfigError } from "../services/experimental-config.js";
+import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
 import { AuthStoragePolicyError } from "../services/mode-aware-file-auth-storage.js";
 import { isDebugAreaEnabled } from "../shared/debug-log.js";
@@ -47,6 +48,18 @@ export function handleCliError(
   // Commander also throws after successfully printing help or version.
   if (error instanceof CommanderError && error.exitCode === 0) {
     deps.exit(0);
+  }
+
+  if (error instanceof KeychainReadTimeoutError) {
+    const output = deps.json
+      ? JSON.stringify({
+          error: error.message,
+          code: "KEYCHAIN_TIMEOUT",
+          retryable: true,
+        })
+      : error.message;
+    deps.stderr.write(`${output}\n`);
+    deps.exit(1);
   }
 
   if (error instanceof FetchTimeoutError || isTokenRefreshTimeout(error)) {
