@@ -5,6 +5,86 @@ changes use independent files under [`changes/`](changes/README.md) and are
 consolidated here only during release preparation. Dated, versioned sections
 are historical records and change only to correct blatant factual errors.
 
+## [githits 0.44.0] - 2026-12-11
+
+### Added
+
+- **Bundled advisory evidence** - npm vulnerability reports show potentially applicable advisories in unrated groups by shipped component, version, and platform, with regular package findings counted separately. Verbose and JSON reports include per-advisory executable evidence and verified fixes when available. npm reports require the grouped backend schema.
+- **HTTP request diagnostics** - Report method, path, status, duration, and response bytes for successful and failed transport requests with `GITHITS_DEBUG=http-request`.
+- **Batch package overviews** - Inspect up to 30 package targets with repeatable `githits pkg info --package` or MCP `pkg_info` `targets`. Each target can select its own release. Results preserve input order, duplicates and per-target errors.
+- **Local Claude eval comparisons** - Maintainers can export normalized Claude CLI skills runs to Braintrust and compare candidate runs against a verified matching Claude baseline.
+
+### Changed
+
+- **Breaking grep and list wait limit** - The CLI `--wait` and MCP `wait_timeout_ms` accept up to 210000 ms. Update calls that previously requested a longer wait.
+- **Breaking package info JSON change** - Both single-target and batch calls return an ordered `results` array. Read `results[0].info` for the previous flat single-target overview. Lookup failures now occupy their target's result entry. Batch text shows the registry latest and reports specific advisory coverage gaps.
+- **Longer indexing waits** - The TypeScript CLI and MCP accept up to 210000 ms for read, search, and search status. The legacy CLI code read, files, and grep commands also accept 210000 ms. Defaults remain at 30000 ms.
+
+### Fixed
+
+- **Auth configuration type checks** - GitHits rejects a non-table `auth` value, and Doctor reports incorrectly typed `auth` and `auth.storage` values as invalid in text and JSON.
+- **Automatic sign-in for code diff** - `githits code diff` now offers browser sign-in in an interactive terminal and runs the comparison after sign-in.
+- **Automatic sign-in for grep** - `githits grep` now offers browser sign-in in an interactive terminal and runs the search after sign-in.
+- **Consistent keychain sign-in reads** - Local CLI and MCP credential reads now wait for a concurrent refresh or logout, so they read a complete set of Windows credential chunks and avoid stale session metadata. Read-only keychain access still works on macOS and Linux when a sandbox denies the lock.
+- **MCP guide target examples** - Use uppercase placeholders so package and repository target examples remain readable when Claude loads the served GitHits skill.
+- **Example timeout recovery** - Show a retryable timeout when OAuth refresh reaches its deadline or the token endpoint returns HTTP 504. Reserve Agent sessions guidance for timeouts from the example request itself.
+- **Saved example identity and timeouts** - Use the saved footer's solution ID. After a timeout, the CLI points to Agent sessions in the selected web app and tells users to allow 5-10 minutes for the example to appear. MCP tells agents to avoid automatic resubmission and ask the user to check Agent sessions.
+- **Grep recovery hints** - Show the reason for each unavailable target on its own line in CLI errors.
+- **Retry a sign-in that could not be saved** - If browser sign-in succeeds but the CLI cannot save credentials, the CLI tells you to run `githits login --force` once credential storage is writable.
+- **MCP validation argument names** - Read directory-path and list file-filter errors now name the arguments accepted by the tools.
+- **Update checks keep both cache records** - The CLI checks the installed version once per invocation when a refresh is due and retains the latest npm version for future update notices.
+- **OAuth discovery URL** - Browser sign-in and token refresh now use the configured MCP path without sending its query or fragment to the OAuth metadata endpoint.
+- **Readable package vulnerability rows** - Mark withdrawn advisories in CLI and MCP text without relying on color, and wrap long compact summaries to the available width.
+- **Package overview terminal output** - Strip terminal control sequences from publisher metadata rendered by `pkg info` and `pkg_info` text while preserving the original values in JSON.
+- **Preserve sessions through OAuth callback and exchange failures** - A failed callback or transient OAuth exchange failure during `githits login --force` preserves the stored client registration. Rejected-client cleanup preserves a newer session saved by another sign-in.
+- **Resolver text** - Wrap descriptions, warnings, and guidance for the caller's width. Keep citations, targets, and continuation commands intact.
+  Preserve spaces between words split across source lines in MCP descriptions.
+- **Search warns when repository tags differ** - A stale snapshot served from `1.0` while `v1.0` indexes now shows both tags and a freshness warning. Package version aliases still compare as before.
+- **Settings sign-in guidance** - When GitHits rejects the account credential, terminal output explains how to sign in again and JSON reports `AUTH_REQUIRED` with `authSource: server`.
+- **Account settings** - Report invalid setting values and missing Terms of Service confirmation before checking authentication or connecting to the Accounts API. Treat account redirects as failed requests.
+- **Local request sessions** - Tool API and progress relay requests from the CLI and stdio MCP share a session ID across shells in one macOS or Linux terminal. Codex calls group by thread, and Windows Terminal uses its session marker. Automatically chosen IDs may change on upgrade. Set `GITHITS_SESSION_ID` to choose a stable label.
+- **Show open advisories in compact upgrade reviews** - Batch text shows the highest-priority confirmed target advisory IDs and severity, the omitted count, and assessment gaps. TypeScript CLI and MCP text include original advisory links when available.
+- **Upgrade review validation** - Name the CLI argument that contains an invalid version and report an unsupported MCP registry once.
+- **Validate upgrade review target arguments** - The CLI accepts matching package-qualified `--to` values and reports mismatches locally. Structured MCP version fields give an argument error for package coordinates and ranges.
+
+### Security
+
+- **Doctor redacts credential-bearing input** - Text and JSON diagnostics omit credentials in service URL overrides, file contents quoted by parse errors, and unexpected auth metadata fields. Invalid service URL overrides are identified by their environment variable names.
+- **Patch the CLI HTTP client** - Published `githits` now depends on undici 7.30.4, fixing TLS servername reuse on cross-origin redirects, dropped proxy TLS options, redirect cache poisoning, cache memory exhaustion, and related request and cache faults (CVE-2026-141996, CVE-2026-141997, CVE-2026-139849, CVE-2026-133890, CVE-2026-137980, CVE-2026-139829, CVE-2026-137987, CVE-2026-139839, CVE-2026-129981, CVE-2026-139823, CVE-2026-135194, CVE-2026-132045, and CVE-2026-144348).
+
+## [@githits/mcp 0.44.0] - 2026-12-11
+
+Hosted MCP users receive these changes after the hosted service adopts and deploys this version.
+
+### Added
+
+- **Bundled advisory evidence** - npm vulnerability reports show potentially applicable advisories in unrated groups by shipped component, version, and platform, with regular package findings counted separately. Verbose and JSON reports include per-advisory executable evidence and verified fixes when available. npm reports require the grouped backend schema.
+- **Grep smoke subset** - An `expectedTools` subset containing `grep` now runs live grep and allows absent `pathWarnings`. Read replay runs when the subset includes `read`, and the default full suite still requires path warnings.
+- **HTTP request diagnostics** - Hosts can inject `ServiceDiagnostics` and enable the `http-request` area to report method, path, status, duration, and response bytes for successful and failed transport requests.
+- **Partial MCP smoke catalogs** - Allow callers of `runMcpSmoke` to validate an expected tool subset, including package info with optional assessment completeness. The default suite retains the full catalog checks.
+- **Batch package overviews** - Inspect up to 30 package targets with repeatable `githits pkg info --package` or MCP `pkg_info` `targets`. Each target can select its own release. Results preserve input order, duplicates and per-target errors.
+
+### Changed
+
+- **Breaking grep and list wait limit** - The CLI `--wait` and MCP `wait_timeout_ms` accept up to 210000 ms. Update calls that previously requested a longer wait.
+- **Breaking package info JSON change** - Both single-target and batch calls return an ordered `results` array. Read `results[0].info` for the previous flat single-target overview. Lookup failures now occupy their target's result entry. Batch text shows the registry latest and reports specific advisory coverage gaps.
+- **Longer indexing waits** - The TypeScript CLI and MCP accept up to 210000 ms for read, search, and search status. The legacy CLI code read, files, and grep commands also accept 210000 ms. Defaults remain at 30000 ms.
+
+### Fixed
+
+- **MCP guide target examples** - Use uppercase placeholders so package and repository target examples remain readable when Claude loads the served GitHits skill.
+- **Example timeout recovery** - Show a retryable timeout when OAuth refresh reaches its deadline or the token endpoint returns HTTP 504. Reserve Agent sessions guidance for timeouts from the example request itself.
+- **Saved example identity and timeouts** - Use the saved footer's solution ID. After a timeout, the CLI points to Agent sessions in the selected web app and tells users to allow 5-10 minutes for the example to appear. MCP tells agents to avoid automatic resubmission and ask the user to check Agent sessions.
+- **MCP validation argument names** - Read directory-path and list file-filter errors now name the arguments accepted by the tools.
+- **Readable package vulnerability rows** - Mark withdrawn advisories in CLI and MCP text without relying on color, and wrap long compact summaries to the available width.
+- **Package overview terminal output** - Strip terminal control sequences from publisher metadata rendered by `pkg info` and `pkg_info` text while preserving the original values in JSON.
+- **Resolver text** - Wrap descriptions, warnings, and guidance for the caller's width. Keep citations, targets, and continuation commands intact.
+  Preserve spaces between words split across source lines in MCP descriptions.
+- **Search warns when repository tags differ** - A stale snapshot served from `1.0` while `v1.0` indexes now shows both tags and a freshness warning. Package version aliases still compare as before.
+- **Show open advisories in compact upgrade reviews** - Batch text shows the highest-priority confirmed target advisory IDs and severity, the omitted count, and assessment gaps. TypeScript CLI and MCP text include original advisory links when available.
+- **Upgrade review validation** - Name the CLI argument that contains an invalid version and report an unsupported MCP registry once.
+- **Validate upgrade review target arguments** - The CLI accepts matching package-qualified `--to` values and reports mismatches locally. Structured MCP version fields give an argument error for package coordinates and ranges.
+
 ## [githits 0.43.0] - 2026-12-07
 
 ### Added
