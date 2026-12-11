@@ -671,15 +671,22 @@ fn error_text(error: &Failure, width: usize) -> String {
     let namespace = Environment::from_env()
         .ok()
         .and_then(|env| {
+            let environment = if env::var("GITHITS_MCP_URL").is_ok() {
+                "a custom"
+            } else if env::var("GITHITS_ENV").as_deref() == Ok("dev") {
+                "the development"
+            } else {
+                return None;
+            };
             let mut url = githits_tools::Url::parse(&env.mcp_namespace).ok()?;
             url.set_password(None).ok()?;
             url.set_username("").ok()?;
             url.set_query(None);
             url.set_fragment(None);
             let namespace = url.as_str().trim_end_matches('/');
-            (namespace != "https://mcp.githits.com").then(|| {
-                format!("  Environment: {namespace}\n  You're using a custom environment.\n\n")
-            })
+            Some(format!(
+                "  Environment: {namespace}\n  You're using {environment} environment.\n\n"
+            ))
         })
         .unwrap_or_default();
     let recovery = format!(

@@ -1352,6 +1352,55 @@ fn file_auth_cli(home: &std::path::Path, scope: &str) -> Command {
     cli
 }
 
+#[test]
+fn missing_auth_names_the_selected_environment_in_text() {
+    let home = tempfile::tempdir().unwrap();
+    for (preset, override_url, expected) in [
+        ("prod", None, None),
+        (
+            "dev",
+            None,
+            Some(("https://mcp-dev.githits.com", "the development")),
+        ),
+        (
+            "dev",
+            Some(
+                "https://fixture-user:fixture-password@example.test/mcp?fixture-query#fixture-fragment",
+            ),
+            Some(("https://example.test/mcp", "a custom")),
+        ),
+        (
+            "prod",
+            Some("https://mcp.githits.com"),
+            Some(("https://mcp.githits.com", "a custom")),
+        ),
+    ] {
+        let mut cli = file_auth_cli(home.path(), "");
+        cli.env("GITHITS_ENV", preset)
+            .env("npm_lifecycle_event", "npx")
+            .env_remove("GITHITS_MCP_URL");
+        if let Some(url) = override_url {
+            cli.env("GITHITS_MCP_URL", url);
+        }
+        let output = cli
+            .args(["research", "How does routing work?"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with("No local GitHits authentication token found."));
+        assert!(stderr.contains("githits login"));
+        match expected {
+            Some((url, label)) => assert!(stderr.contains(&format!(
+                "  Environment: {url}\n  You're using {label} environment.\n"
+            ))),
+            None => assert!(!stderr.contains("Environment:")),
+        }
+        assert!(!stderr.contains("fixture-"));
+    }
+}
+
 fn oauth_test_server(
     responses: impl FnOnce(&str) -> Vec<(&'static str, String)>,
 ) -> (String, std::thread::JoinHandle<Vec<String>>) {
