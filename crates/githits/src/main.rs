@@ -139,9 +139,14 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Ok(parsed) => parsed,
         Err(exit) => return exit,
     };
-    // Research validates its request before offering sign-in.
-    if !matches!(&cli.command, Command::Research(_))
-        && let Some(auto_login) = &auto_login
+    // Research and code diff validate their requests before offering sign-in.
+    if !matches!(
+        &cli.command,
+        Command::Research(_)
+            | Command::Code {
+                command: CodeCommand::Diff(_),
+            }
+    ) && let Some(auto_login) = &auto_login
         && let Err(exit) = auto_login.run().await
     {
         return exit;
@@ -152,7 +157,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Command::Logout => auth::logout().await,
         Command::Code {
             command: CodeCommand::Diff(args),
-        } => args.run().await,
+        } => args.run(auto_login).await,
         Command::Example(args) => args.run().await,
         Command::Grep(args) => args.run().await,
         Command::List(args) => args.run().await,

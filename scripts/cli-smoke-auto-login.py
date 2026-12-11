@@ -350,6 +350,12 @@ def main():
                 assert calls == [
                     ("GET", DISCOVER), ("POST", "/register"), ("POST", "/token"), ("POST", path),
                 ]
+            args = ["code", "diff", "npm:express", "4.18.1..4.18.2", "--stat", "--name-only", "--json"]
+            code, stdout, stderr, calls = run(server, [str(native)], args)
+            assert code == 1 and stdout == "" and not calls
+            error = json.loads(stderr)
+            assert error["code"] == "INVALID_ARGUMENT"
+            assert "Choose only one diff view" in error["error"]
             # The native public API lacks explanations, so this is a local error.
             args = ["example", "fixture query", "--explain", "--json"]
             code, stdout, stderr, calls = run(server, [str(native)], args)
