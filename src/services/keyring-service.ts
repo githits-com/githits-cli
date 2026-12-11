@@ -32,13 +32,18 @@ export class KeychainUnavailableError extends Error {
   }
 }
 
-export class KeychainReadTimeoutError extends KeychainUnavailableError {
+export class KeychainReadTimeoutError extends Error {
   constructor() {
     super(
       "System keychain access timed out. Approve any keychain access prompt or unlock the keychain, then retry.",
     );
     this.name = "KeychainReadTimeoutError";
   }
+}
+
+/** Preserve deadline failures when other keychain errors are best-effort. */
+export function rethrowKeychainReadTimeout(error: unknown): void {
+  if (error instanceof KeychainReadTimeoutError) throw error;
 }
 
 /**

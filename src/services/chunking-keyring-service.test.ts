@@ -6,7 +6,10 @@ import {
   parseChunkedSentinel,
   splitIntoChunks,
 } from "./chunking-keyring-service.js";
-import type { KeyringService } from "./keyring-service.js";
+import {
+  KeychainReadTimeoutError,
+  type KeyringService,
+} from "./keyring-service.js";
 import { createMockKeyringService } from "./test-helpers.js";
 
 /**
@@ -107,6 +110,23 @@ describe("pure helpers", () => {
 });
 
 describe("ChunkingKeyringService", () => {
+  it("preserves a timed-out sentinel read and skips keychain mutations", async () => {
+    const timeout = new KeychainReadTimeoutError();
+    const inner = createMockKeyringService({
+      getPassword: mock(async () => {
+        throw timeout;
+      }),
+    });
+    const keyring = new ChunkingKeyringService(inner);
+    await expect(keyring.setPassword(SERVICE, ACCOUNT, "fixture")).rejects.toBe(
+      timeout,
+    );
+    await expect(keyring.deletePassword(SERVICE, ACCOUNT)).rejects.toBe(
+      timeout,
+    );
+    expect(inner.setPassword).not.toHaveBeenCalled();
+    expect(inner.deletePassword).not.toHaveBeenCalled();
+  });
   const SERVICE = "githits";
   const ACCOUNT = "v1:tokens:https://mcp.githits.com";
 

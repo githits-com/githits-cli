@@ -15,7 +15,7 @@ import {
   type TokenData,
 } from "../services/auth-storage.js";
 import type { BrowserService } from "../services/browser-service.js";
-import { KeychainReadTimeoutError } from "../services/keyring-service.js";
+import { rethrowKeychainReadTimeout } from "../services/keyring-service.js";
 import {
   type LockingAuthStorage,
   withAuthStorageLock,
@@ -96,8 +96,10 @@ async function preflightAuthPersistence(
     await authStorage.clearAuthSession(probeUrl);
     return null;
   } catch (error) {
-    if (error instanceof KeychainReadTimeoutError) throw error;
-    await authStorage.clearAuthSession(probeUrl).catch(() => {});
+    rethrowKeychainReadTimeout(error);
+    await authStorage
+      .clearAuthSession(probeUrl)
+      .catch(rethrowKeychainReadTimeout);
     return {
       status: "failed",
       message: `Cannot persist OAuth credentials: ${errorMessage(error)}`,
@@ -315,7 +317,7 @@ export async function loginFlow(
       error.rejectedClient
     ) {
       await clearRejectedClient(authStorage, mcpUrl, existing, client).catch(
-        () => {},
+        rethrowKeychainReadTimeout,
       );
     }
     const msg = error instanceof Error ? error.message : String(error);
@@ -389,7 +391,7 @@ function signInStartFailure(error: unknown): LoginFlowResult {
 }
 
 function storageFailure(error: unknown): LoginFlowResult {
-  if (error instanceof KeychainReadTimeoutError) throw error;
+  rethrowKeychainReadTimeout(error);
   return {
     status: "failed",
     message: `Cannot persist OAuth credentials: ${errorMessage(error)}`,

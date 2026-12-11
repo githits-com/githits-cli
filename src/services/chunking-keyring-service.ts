@@ -1,4 +1,7 @@
-import type { KeyringService } from "./keyring-service.js";
+import {
+  type KeyringService,
+  rethrowKeychainReadTimeout,
+} from "./keyring-service.js";
 
 /**
  * Conservative chunk size for Windows Credential Manager.
@@ -196,8 +199,8 @@ export class ChunkingKeyringService implements KeyringService {
   /**
    * Read the current main key value and parse it as a sentinel.
    * Returns the parsed sentinel if the value is chunked, null otherwise.
-   * Swallows errors from the inner service since this is used for
-   * best-effort cleanup.
+   * Other keyring errors are best-effort during cleanup. A timed-out
+   * read prevents the subsequent mutation.
    */
   private async readOldSentinel(
     service: string,
@@ -207,7 +210,8 @@ export class ChunkingKeyringService implements KeyringService {
       const value = await this.inner.getPassword(service, account);
       if (value === null) return null;
       return parseChunkedSentinel(value);
-    } catch {
+    } catch (error) {
+      rethrowKeychainReadTimeout(error);
       return null;
     }
   }
