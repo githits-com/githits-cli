@@ -618,6 +618,9 @@ describe("CLI parser output", () => {
 });
 
 describe("local sign-in guidance", () => {
+  const privateUrlFixture =
+    "https://fixture-user:fixture-password@example.test/mcp?fixture-query#fixture-fragment";
+
   it.each([
     {
       name: "the production preset",
@@ -634,8 +637,7 @@ describe("local sign-in guidance", () => {
     {
       name: "a custom URL override with sensitive components",
       preset: "dev",
-      overrideUrl:
-        "https://fixture-user:fixture-password@example.test/mcp?fixture-query#fixture-fragment",
+      overrideUrl: privateUrlFixture,
       expected: ["https://example.test/mcp", "a custom"],
     },
     {
@@ -667,6 +669,18 @@ describe("local sign-in guidance", () => {
       expect(result.stderr).not.toContain("Environment:");
     }
     expect(result.stderr).not.toContain("fixture-");
+  });
+
+  it("redacts the local auth status namespace", async () => {
+    const result = await runIsolatedCli(["auth", "status"], {
+      GITHITS_MCP_URL: privateUrlFixture,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain(
+      "  Environment: https://example.test/mcp\n",
+    );
+    expect(result.stdout).not.toContain("fixture-");
   });
 });
 

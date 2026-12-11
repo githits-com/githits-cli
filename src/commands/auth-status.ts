@@ -4,6 +4,7 @@ import { createAuthStatusDependencies } from "../container.js";
 import type { AuthService } from "../services/auth-service.js";
 import type { LockingAuthStorage } from "../services/locked-auth-storage.js";
 import { refreshExpiredToken } from "../services/token-manager.js";
+import { authNamespaceForDisplay } from "../shared/auth-namespace.js";
 
 export interface AuthStatusDependencies {
   authStorage: LockingAuthStorage;
@@ -55,10 +56,12 @@ export async function authStatusAction(
   }
 
   const auth = await authStorage.loadTokens(mcpUrl);
+  const environment =
+    authNamespaceForDisplay(mcpUrl) ?? "(invalid GITHITS_MCP_URL)";
 
   if (!auth) {
     console.log("Not authenticated.\n");
-    console.log(`  Environment: ${mcpUrl}\n`);
+    console.log(`  Environment: ${environment}\n`);
     console.log(`  Storage: ${authStorage.getStorageLocation()}\n`);
     printAuthTroubleshooting();
     return;
@@ -75,14 +78,14 @@ export async function authStatusAction(
       // Reload tokens to get updated expiry
       const refreshedAuth = await authStorage.loadTokens(mcpUrl);
       console.log("Authenticated (token refreshed).\n");
-      console.log(`  Environment: ${mcpUrl}`);
+      console.log(`  Environment: ${environment}`);
       displayExpiry(refreshedAuth?.expiresAt ?? null);
       console.log(`\n  Storage: ${authStorage.getStorageLocation()}`);
       return;
     }
 
     console.log("Token expired.\n");
-    console.log(`  Environment: ${mcpUrl}`);
+    console.log(`  Environment: ${environment}`);
     console.log(
       `  Expired: ${new Date(auth.expiresAt).toLocaleDateString()}\n`,
     );
@@ -92,7 +95,7 @@ export async function authStatusAction(
   }
 
   console.log("Authenticated.\n");
-  console.log(`  Environment: ${mcpUrl}`);
+  console.log(`  Environment: ${environment}`);
   displayExpiry(auth.expiresAt);
   console.log(`\n  Storage: ${authStorage.getStorageLocation()}`);
 }

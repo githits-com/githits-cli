@@ -20,6 +20,7 @@ import { AuthConfigError } from "../services/auth-config.js";
 import { ExperimentalConfigError } from "../services/experimental-config.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
 import { AuthStoragePolicyError } from "../services/mode-aware-file-auth-storage.js";
+import { authNamespaceForDisplay } from "../shared/auth-namespace.js";
 import { isDebugAreaEnabled } from "../shared/debug-log.js";
 
 export interface CliErrorHandlerDeps {
@@ -117,7 +118,7 @@ function formatAuthRequiredForTerminal(error: AuthRequiredError): string {
       : process.env.GITHITS_ENV === "dev"
         ? "the development"
         : undefined;
-  const url = environment && sanitizedAuthNamespace(error.mcpUrl);
+  const url = environment && authNamespaceForDisplay(error.mcpUrl);
   if (url) {
     lines.push(`  Environment: ${url}`);
     lines.push(`  You're using ${environment} environment.\n`);
@@ -128,20 +129,6 @@ function formatAuthRequiredForTerminal(error: AuthRequiredError): string {
   lines.push("Or set GITHITS_API_TOKEN environment variable.");
   lines.push("\nNeed help? support@githits.com");
   return lines.join("\n");
-}
-
-function sanitizedAuthNamespace(namespace: string): string | undefined {
-  try {
-    const url = new URL(namespace);
-    if (!url.host) return undefined;
-    url.username = "";
-    url.password = "";
-    url.search = "";
-    url.hash = "";
-    return url.href.replace(/\/+$/, "");
-  } catch {
-    return undefined;
-  }
 }
 
 function isUserFacingError(error: unknown): error is Error {
