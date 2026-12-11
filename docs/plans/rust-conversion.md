@@ -344,14 +344,14 @@ request for single and batch reviews. The CLI and MCP share the available
 security, compatibility and dependency evidence and preserve per-review
 unknowns. See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/632)
 and [native hosts and comparisons](https://github.com/githits-com/githits-cli/pull/633).
-Latest version, per-advisory publications and assessment, statement evidence,
-ranking, migration guides and Pub admission remain public API gaps. Standalone
-changelog statements differ from upgrade review's range analysis.
-Compact upgrade reviews already show the two highest-priority confirmed target
-advisories and their severity. When REST carries original publications, add the
-attributed URL references to native compact text and verify the Rack 3.1.23
-finding links to its original publication. Keep the report bounded to the
-displayed findings and preserve the current assessment caveats.
+[Compact native batches](../implementation/pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
+request original publication links for target advisories and display links for
+up to two confirmed findings per target. Verify the Rack 3.1.23 and 3.1.24 comparison against
+the deployed upgrade-review API when the selector is available. Publication
+parity for detailed text and JSON remains open. Latest version, advisory
+assessment, statement evidence, ranking, migration guides and Pub admission
+remain public API gaps. Standalone changelog statements differ from upgrade
+review's range analysis.
 
 Rust `resolve` and `resolve_target` rank packages, repositories and documentation
 sites through the public target resolution route. Both hosts keep rank and

@@ -30,6 +30,7 @@ pub struct UpgradeReviewPackage<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpgradeReviewGroup {
     DirectSecurity,
+    DirectSecurityPublications,
     TransitiveSecurity,
     DirectDependencies,
     TransitiveDependencies,
@@ -43,6 +44,7 @@ impl UpgradeReviewGroup {
     fn selector(self) -> &'static str {
         match self {
             Self::DirectSecurity => "security.direct",
+            Self::DirectSecurityPublications => "security.direct.publications",
             Self::TransitiveSecurity => "security.transitive",
             Self::DirectDependencies => "dependencies.direct",
             Self::TransitiveDependencies => "dependencies.transitive",
@@ -116,6 +118,16 @@ pub struct UpgradeAdvisory {
     pub severity_label: Option<String>,
     pub fixed_in: Vec<String>,
     pub is_malicious: Option<bool>,
+    #[serde(default)]
+    pub advisory_publications: Vec<UpgradeAdvisoryPublication>,
+}
+
+/// Link and attribution for one original advisory in the target finding.
+#[derive(Debug, Deserialize)]
+pub struct UpgradeAdvisoryPublication {
+    pub advisory_id: String,
+    pub source: String,
+    pub advisory_url: String,
 }
 
 #[derive(Debug, Deserialize)]
