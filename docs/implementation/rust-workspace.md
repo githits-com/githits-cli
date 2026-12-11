@@ -162,17 +162,19 @@ names without expanding all group rows.
 `VulnerabilityApi` reads package advisories through
 `GET /v1/packages/{registry}/{name}/vulnerabilities`. The shared tool requests
 the regular-only page and bundled component groups for every supported registry.
-Compact reports name the group artifact and display the match basis, uncertainty
+Compact text displays the match basis, uncertainty
 flags, and abbreviated upstream commit when the public API supplies them.
-JSON preserves the corresponding fields, including the full commit. JSON and
-verbose reports can select advisory metadata from the combined affected page
+JSON preserves the corresponding fields, including the artifact path and full
+commit, and lists advisory IDs. Verbose reports can select advisory metadata from the combined affected page
 and join it by group member ID. The public API owns registry admission, distinct
 counts, group membership and row classification. The client preserves the resolved version, filter and
 opaque cursor across pages. It reports regular severity separately from
 unrated bundled groups and omits unavailable artifact and assessment evidence.
 The native `pkg vulns` command and `pkg_vulns` MCP tool share this report.
-When the REST summary supplies `coverage_gaps`, both show the unresolved checks
-and recovery steps in text and preserve them under `summary.coverageGaps` in JSON.
+When the REST summary supplies `coverage_gaps`, compact text counts unresolved
+checks by reason. Compact JSON counts them by check and reason under
+`summary.coverageGapCounts`. Verbose text includes their messages and recovery
+steps, and verbose JSON preserves the records under `summary.coverageGaps`.
 Both offer a typed retry when the API supplies published version alternatives.
 The native report currently covers direct evidence and bundled groups. Full
 advisory source details and transitive assessments are unavailable through the

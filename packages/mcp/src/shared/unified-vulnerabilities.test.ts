@@ -242,14 +242,12 @@ describe("ordinary package and Related output", () => {
       [
         {
           sourceId: "GO-original",
-          ...proof,
           members: [{ path: "package/bin/first", symbols: ["net/http.First"] }],
         },
       ],
       [
         {
           sourceId: "GO-original",
-          ...proof,
           members: [
             { path: "package/bin/second", symbols: ["net/http.Second"] },
           ],

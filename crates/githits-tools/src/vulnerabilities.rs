@@ -87,7 +87,7 @@ impl VulnerabilityInput {
             scope,
             min_severity,
             include_withdrawn: self.include_withdrawn,
-            include_bundled_details: self.format == Format::Json || self.verbose == Some(true),
+            include_bundled_details: self.verbose == Some(true),
         })
     }
 }

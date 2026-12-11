@@ -82,10 +82,15 @@ import {
 import {
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
   type VulnerabilityCoverageGap,
+  type VulnerabilityCoverageGapCount,
   vulnerabilityCoverageGapSchema,
 } from "./vulnerability-coverage-gap.js";
 
-export type { VulnerabilityCoverageGap } from "./vulnerability-coverage-gap.js";
+export {
+  countVulnerabilityCoverageGaps,
+  type VulnerabilityCoverageGap,
+  type VulnerabilityCoverageGapCount,
+} from "./vulnerability-coverage-gap.js";
 
 export interface PackageSummaryTarget {
   registry: PkgseerRegistry;
@@ -257,6 +262,8 @@ export interface PackageVulnerabilitiesParams {
   includeSourceDetails?: boolean;
   /** Expanded per-finding provenance, consumed by verbose text or JSON. */
   includeVulnerabilityEvidence?: boolean;
+  /** Request bundled IDs and coverage reasons without their detailed evidence. */
+  compactEvidence?: boolean;
   registry: PkgseerRegistry;
   packageName: string;
   /** Optional — backend defaults to latest when omitted. */
@@ -339,6 +346,7 @@ export interface VulnerabilitySecurityDetails {
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
   coverageGaps?: VulnerabilityCoverageGap[];
+  coverageGapCounts?: VulnerabilityCoverageGapCount[];
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
   affectedVulnerabilityCount: number;

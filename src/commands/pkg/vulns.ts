@@ -74,6 +74,9 @@ export async function pkgVulnsAction(
       ...builtParams,
       includeVulnerabilityEvidence:
         options.json === true || options.verbose === true,
+      ...(options.verbose !== true && options.details !== true
+        ? { compactEvidence: true }
+        : {}),
       includeTransitiveAdvisoryDetails:
         options.json === true ||
         (options.verbose === true &&

@@ -2,7 +2,7 @@ use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
 use crate::format::date;
 use serde_json::{Value, json};
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 impl VulnerabilityOutcome {
     /// Project the directly backed evidence into the shared CLI and MCP report.
@@ -28,7 +28,19 @@ impl VulnerabilityOutcome {
             summary["affected"] = json!(affected);
         }
         if !counts.coverage_gaps.is_empty() {
-            summary["coverageGaps"] = json!(counts.coverage_gaps);
+            if self.query.include_bundled_details {
+                summary["coverageGaps"] = json!(counts.coverage_gaps);
+            } else {
+                let mut gap_counts = BTreeMap::new();
+                for gap in &counts.coverage_gaps {
+                    *gap_counts.entry((&gap.check, &gap.reason)).or_insert(0_u64) += 1;
+                }
+                summary["coverageGapCounts"] = Value::Array(
+                    gap_counts.into_iter().map(|((check, reason), count)| {
+                        json!({"check":check, "reason":reason, "count":count})
+                    }).collect()
+                );
+            }
         }
         if !self.bundled.is_empty() {
             summary["regularAffectedVulnerabilityCount"] =

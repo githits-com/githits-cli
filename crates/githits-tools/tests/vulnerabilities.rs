@@ -123,13 +123,9 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
         true,
     );
     let api = Fixture::new([Ok(regular.clone()), Ok(combined)]);
-    let report = input("npm:fixture@2", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
+    let mut expanded = input("npm:fixture@2", Format::Json);
+    expanded.verbose = Some(true);
+    let report = expanded.prepare().unwrap().run(&api).await.unwrap().json();
     assert_eq!(report["requestedVersion"], "2");
     assert_eq!(report["summary"]["total"], 2);
     assert_eq!(report["summary"]["regularAffectedVulnerabilityCount"], 1);
@@ -297,13 +293,9 @@ async fn bundled_enrichment_stops_when_all_group_ids_have_been_seen() {
     let bundled_first = page(&[row("bundled-a")], 3, Some("next"), true);
     let bundled_second = page(&[row("bundled-b")], 3, Some("unused"), true);
     let api = Fixture::new([Ok(regular.clone()), Ok(bundled_first), Ok(bundled_second)]);
-    let outcome = input("npm:fixture@2", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
+    let mut expanded = input("npm:fixture@2", Format::Json);
+    expanded.verbose = Some(true);
+    let outcome = expanded.prepare().unwrap().run(&api).await.unwrap().json();
     assert_eq!(
         outcome["bundledAdvisoryGroups"][0]["advisories"]
             .as_array()
@@ -319,13 +311,9 @@ async fn bundled_enrichment_stops_when_all_group_ids_have_been_seen() {
     }
     let shortened = page(&[row("bundled-a")], 1, None, true);
     let api = Fixture::new([Ok(regular), Ok(shortened)]);
-    let error = input("npm:fixture@2", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .err()
-        .unwrap();
+    let mut expanded = input("npm:fixture@2", Format::Json);
+    expanded.verbose = Some(true);
+    let error = expanded.prepare().unwrap().run(&api).await.err().unwrap();
     assert_eq!(error.code, "BACKEND_ERROR");
     assert!(error.retryable);
 }
@@ -437,8 +425,8 @@ async fn compact_text_separates_the_unrated_component_from_regular_findings() {
             "fixture @ 2.0.0 | npm\n",
             "0 regular package advisories affect this version\n\n",
             "Potentially applicable advisories for bundled components\n",
-            "  unrated Go standard library 1.22.10 (Linux x64) | 1 potentially applicable\n",
-            "  advisory, 1 matching file | artifact /fixture.tgz\n",
+            "  Go standard library 1.22.10 (Linux x64)\n",
+            "    1 potentially applicable advisory\n",
             "Use --verbose for bundled advisory evidence.\n",
         )
     );

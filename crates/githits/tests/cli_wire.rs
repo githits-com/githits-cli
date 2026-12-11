@@ -876,7 +876,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 "page_info":{"total_count":1,"has_next_page":false},
             },
         });
-        for as_json in [false, true] {
+        for (as_json, verbose) in [(false, false), (true, false), (false, true), (true, true)] {
             let mut outputs = Vec::new();
             for mcp in [false, true] {
                 let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -891,7 +891,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     assert!(request.contains("vulnerabilities.bundled"));
                     assert!(request.contains("include_bundled_only_findings=false"));
                     respond(&mut client, "200 OK", &first);
-                    if as_json {
+                    if verbose {
                         let mut client = accept_fixture_client(&listener);
                         let request = read_request(&mut client);
                         assert!(request.starts_with(&request_prefix));
@@ -912,7 +912,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         &mut command,
                         "pkg_vulns",
                         json!({
-                            "target":target,"format":format,
+                            "target":target,"format":format,"verbose":verbose,
                         }),
                     );
                     assert_ne!(result["isError"], true, "{result}");
@@ -921,6 +921,9 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     command.args(["pkg", "vulns", &target]);
                     if as_json {
                         command.arg("--json");
+                    }
+                    if verbose {
+                        command.arg("--verbose");
                     }
                     let output = command.output().unwrap();
                     assert!(
@@ -938,7 +941,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 let mcp: Value = serde_json::from_str(&outputs[1]).unwrap();
                 assert_eq!(cli, mcp);
                 assert_eq!(cli["summary"]["regularAffectedVulnerabilityCount"], 0);
-                if name == "cryptography" {
+                if name == "cryptography" && verbose {
                     let gaps = cli["summary"]["coverageGaps"].as_array().unwrap();
                     assert_eq!(gaps.len(), coverage_gaps.len());
                     for (projected, wire) in gaps.iter().zip(&coverage_gaps) {
@@ -953,6 +956,14 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     }
                 } else {
                     assert!(cli["summary"].get("coverageGaps").is_none());
+                    if name == "cryptography" {
+                        assert_eq!(
+                            cli["summary"]["coverageGapCounts"],
+                            json!([
+                                {"check":"shipped_components","reason":"diverged_git_fix_boundary","count":3}
+                            ])
+                        );
+                    }
                 }
                 assert!(cli.get("advisories").is_none());
                 let group = &cli["bundledAdvisoryGroups"][0];
@@ -963,6 +974,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 );
                 assert_eq!(group["upstreamCommit"], commit);
                 assert_eq!(group["artifactDigest"], "sha256:fixture");
+                assert_eq!(group["advisories"], json!([{"id":"OSV-fixture"}]));
             } else {
                 for output in outputs {
                     let flat = output.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -970,20 +982,27 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     assert!(flat.contains(&format!("{component} {component_version}")));
                     assert_eq!(
                         flat.contains("Advisory coverage gaps"),
-                        name == "cryptography"
+                        verbose && name == "cryptography"
                     );
                     for gap in &coverage_gaps {
-                        assert!(flat.contains(gap["message"].as_str().unwrap()));
+                        assert_eq!(flat.contains(gap["message"].as_str().unwrap()), verbose);
                     }
-                    if name == "cryptography" {
+                    if name == "cryptography" && verbose {
                         assert_eq!(flat.matches(next_step).count(), 2);
                         assert!(
                             flat.contains(&format!("{next_step} Scheduled retry: {retry_at}."))
                         );
                     }
-                    assert!(
-                        flat.contains(&format!("1 matching file | {proof} | artifact {artifact}"))
-                    );
+                    if name == "cryptography" && !verbose {
+                        assert!(flat.contains(
+                            "3 unresolved advisory checks. 3 divergent Git fix boundaries."
+                        ));
+                    }
+                    assert_eq!(flat.contains(&artifact), verbose);
+                    assert!(flat.contains("1 potentially applicable advisory"));
+                    for phrase in proof.split(", ") {
+                        assert!(flat.contains(phrase));
+                    }
                 }
             }
         }

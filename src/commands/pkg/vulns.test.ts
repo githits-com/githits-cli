@@ -357,6 +357,7 @@ describe("pkgVulnsAction", () => {
       includeTransitive?: boolean;
       includeTransitiveAdvisoryDetails?: boolean;
       includeVulnerabilityEvidence?: boolean;
+      compactEvidence?: boolean;
     };
     expect(params).toEqual({
       registry: "NPM",
@@ -368,6 +369,7 @@ describe("pkgVulnsAction", () => {
       advisoryScope: "ALL",
       includeTransitiveAdvisoryDetails: true,
       includeVulnerabilityEvidence: true,
+      compactEvidence: true,
     });
     const payload = JSON.parse(logSpy.mock.calls[0]?.[0] as string) as {
       filter?: unknown;

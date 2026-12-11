@@ -35,12 +35,16 @@ import type {
   TransitiveDependencyVulnerability,
   TransitiveVulnerabilityAuditCounts,
   VulnerabilityCoverageGap,
+  VulnerabilityCoverageGapCount,
   VulnerabilityDetail,
   VulnerabilityEvidence,
   VulnerabilityReport,
   VulnerabilitySourceEntry,
 } from "@githits/core-internal";
-import { toPkgseerRegistryLowercase } from "@githits/core-internal";
+import {
+  countVulnerabilityCoverageGaps,
+  toPkgseerRegistryLowercase,
+} from "@githits/core-internal";
 import { AdvisoryPublicationLinks } from "./advisory-publication-links.js";
 import { colorize, dim } from "./colors.js";
 import { toIsoDate } from "./format-date.js";
@@ -150,6 +154,7 @@ export interface LeanVulnerabilitySummary {
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
   coverageGaps?: VulnerabilityCoverageGap[];
+  coverageGapCounts?: VulnerabilityCoverageGapCount[];
   /** Affected advisories for the inspected version. Kept for compatibility. */
   total: number;
   unknownVulnerabilityCount?: number;
@@ -165,8 +170,6 @@ export interface LeanVulnerabilitySummary {
 export interface LeanBundledAdvisoryMatch {
   /** Original advisory ID when the backend chose a different representative. */
   sourceId?: string;
-  matchBasis: BundledAdvisoryGroup["matchBasis"];
-  uncertaintyFlags: BundledAdvisoryGroup["uncertaintyFlags"];
   members: { path: string; symbols: string[] }[];
   replacement?: { version: string; path: string; sha512: string };
 }
@@ -362,6 +365,8 @@ function buildSummary(
     summary.assessmentReasons = security.assessmentReasons;
     if (security.coverageGaps?.length)
       summary.coverageGaps = security.coverageGaps;
+    if (security.coverageGapCounts?.length)
+      summary.coverageGapCounts = security.coverageGapCounts;
   }
 
   if (typeof security?.currentVersionAffected === "boolean") {
@@ -775,8 +780,6 @@ function buildBundledAdvisory(
     if (!members.length) continue;
     matches.push({
       ...(evidence.sourceId !== id && { sourceId: evidence.sourceId }),
-      matchBasis: artifact.matchBasis,
-      uncertaintyFlags: artifact.uncertaintyFlags,
       members,
       ...(artifact.replacement && { replacement: artifact.replacement }),
     });
@@ -993,6 +996,9 @@ export function formatPackageVulnerabilitiesTerminal(
       reason !== "UNSUPPORTED_NATIVE_CORPUS",
   );
   const gaps = payload.summary.coverageGaps ?? [];
+  const gapCounts =
+    payload.summary.coverageGapCounts ?? countVulnerabilityCoverageGaps(gaps);
+  const gapCount = gapCounts.reduce((sum, entry) => sum + entry.count, 0);
   const assessmentNotice = [
     ...(report.paginationComplete === false
       ? [
@@ -1000,15 +1006,24 @@ export function formatPackageVulnerabilitiesTerminal(
         ]
       : []),
     ...(payload.summary.assessmentComplete === false &&
+    (verbose || gapCount === 0) &&
     (reasons.length > 0 ||
-      (gaps.length === 0 && payload.summary.assessmentStatus !== "UNSUPPORTED"))
+      (gapCount === 0 && payload.summary.assessmentStatus !== "UNSUPPORTED"))
       ? [
           reasons.length
             ? `${reasons.map(formatVulnerabilityAssessmentReason).join("; ")}.`
             : "Some advisory results could not be determined.",
         ]
       : []),
-    ...(gaps.length
+    ...(gapCount && !verbose
+      ? [
+          `${gapCount} unresolved advisory ${gapCount === 1 ? "check" : "checks"}. ${formatCoverageGapCounts(gapCounts)}.`,
+          surface === "mcp"
+            ? "Use verbose=true for evidence and recovery steps."
+            : "Use --verbose for evidence and recovery steps.",
+        ]
+      : []),
+    ...(gaps.length && verbose
       ? [
           "Advisory coverage gaps",
           ...gaps.map(({ message }) => sanitizeProse(message)),
@@ -1112,6 +1127,7 @@ function formatBundledGroups(
   const wording = (value: string): string =>
     sanitizeProse(value.replaceAll("_", " ").toLowerCase());
   const lines = ["Potentially applicable advisories for bundled components"];
+  let previousArtifact: string | undefined;
   for (const group of groups) {
     const platform =
       group.platform === "linux-x64"
@@ -1119,19 +1135,31 @@ function formatBundledGroups(
         : sanitizeIdentity(group.platform);
     const count = group.advisoryCount;
     const members = group.memberPaths.length;
-    const proof = [
+    const identity = `${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platform})`;
+    const basis = [
       wording(group.matchBasis),
       ...(group.upstreamCommit
         ? [
             `upstream commit ${sanitizeIdentity(group.upstreamCommit.slice(0, 12))}`,
           ]
         : []),
-      ...group.uncertaintyFlags.map((flag) => `${wording(flag)} unverified`),
     ];
-    lines.push(
-      `  unrated  ${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platform}) | ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}, ${members} matching ${members === 1 ? "file" : "files"} | ${proof.join(", ")} | artifact ${sanitizeIdentity(group.artifactPath)}`,
+    const uncertainty = group.uncertaintyFlags.map(
+      (flag) => `${wording(flag)} unverified`,
     );
-    if (!verbose) continue;
+    if (!verbose) {
+      const heading = `  ${identity} | ${basis.join(", ")}`;
+      const artifact = JSON.stringify([heading, group.artifactPath]);
+      if (artifact !== previousArtifact) lines.push(heading);
+      previousArtifact = artifact;
+      lines.push(
+        `    ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}${uncertainty.length ? ` | ${uncertainty.join(", ")}` : ""}`,
+      );
+      continue;
+    }
+    lines.push(
+      `  unrated  ${identity} | ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}, ${members} matching ${members === 1 ? "file" : "files"} | ${[...basis, ...uncertainty].join(", ")} | artifact ${sanitizeIdentity(group.artifactPath)}`,
+    );
     for (const advisory of group.advisories ?? []) {
       const { id } = advisory;
       const reference = publications.references(
@@ -1156,7 +1184,11 @@ function formatBundledGroups(
       }
     }
   }
-  if (!verbose)
+  if (
+    !verbose &&
+    !payload.summary.coverageGaps?.length &&
+    !payload.summary.coverageGapCounts?.length
+  )
     lines.push(
       surface === "mcp"
         ? "Use verbose=true for bundled advisory evidence."
@@ -1176,6 +1208,29 @@ function formatBundledGroups(
       )
     : undefined;
   return sources ? `${text}\n\n${sources}` : text;
+}
+
+function formatCoverageGapCounts(
+  gaps: VulnerabilityCoverageGapCount[],
+): string {
+  const counts = new Map<string, number>();
+  for (const { reason, count } of gaps)
+    counts.set(reason, (counts.get(reason) ?? 0) + count);
+  return [...counts]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([reason, count]) => {
+      switch (reason) {
+        case "diverged_git_fix_boundary":
+          return `${count} divergent Git fix ${count === 1 ? "boundary" : "boundaries"}`;
+        case "invalid_range":
+          return `${count} invalid ${count === 1 ? "range" : "ranges"}`;
+        case "related_component_unproved":
+          return `${count} unproved component ${count === 1 ? "match" : "matches"}`;
+        default:
+          return `${count} ${sanitizeProse(reason.replaceAll("_", " "))}`;
+      }
+    })
+    .join(", ");
 }
 
 /** Package presentation owns group order; raw source JSON remains in backend order. */
@@ -1294,6 +1349,17 @@ function formatAssessmentLines(
   terminalWidth: number | undefined,
 ): string[] {
   const summary = payload.summary;
+  const unknown = summary.unknownVulnerabilityCount ?? 0;
+  if (
+    (summary.coverageGaps?.length || summary.coverageGapCounts?.length) &&
+    unknown > 0
+  ) {
+    const action =
+      surface === "mcp" ? 'advisory_scope="unknown"' : "--scope unknown";
+    return [
+      `${unknown} package ${unknown === 1 ? "advisory" : "advisories"} unresolved.${payload.filter?.advisoryScope === "unknown" ? "" : ` Use ${action} to list.`}`,
+    ];
+  }
   return formatAssessmentHintLines(
     {
       affectedCount: summary.total,

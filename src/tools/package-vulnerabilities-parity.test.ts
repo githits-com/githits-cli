@@ -456,6 +456,7 @@ describe("package_vulnerabilities parity", () => {
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
           includeVulnerabilityEvidence: true,
+          compactEvidence: true,
         },
       ],
       [
@@ -469,6 +470,7 @@ describe("package_vulnerabilities parity", () => {
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
           includeVulnerabilityEvidence: true,
+          compactEvidence: true,
         },
       ],
     ]);
@@ -510,6 +512,7 @@ describe("package_vulnerabilities parity", () => {
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
           includeVulnerabilityEvidence: true,
+          compactEvidence: true,
         },
       ],
       [
@@ -523,6 +526,7 @@ describe("package_vulnerabilities parity", () => {
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
           includeVulnerabilityEvidence: true,
+          compactEvidence: true,
         },
       ],
     ]);
@@ -1538,6 +1542,9 @@ describe("unified findings parity and exit status", () => {
         const { query, variables } = JSON.parse(String(init?.body));
         expect(variables).toMatchObject(packageIdentity);
         const drilldown = query.includes("bundledAdvisories: advisories");
+        const compactGaps = query.includes(
+          "coverageGapKeys: coverageGaps { check reason }",
+        );
         expect(query.includes("includeBundledOnly: false")).toBe(!drilldown);
         expect(query.includes("coverageGaps {")).toBe(!drilldown);
         if (drilldown) {
@@ -1602,10 +1609,18 @@ describe("unified findings parity and exit status", () => {
                       bundledAdvisories: { entries, pageInfo },
                     }
                   : {
-                      coverageGaps: coverageGaps.map((gap) => ({
-                        ...gap,
-                        retryAt: gap.retryAt ?? null,
-                      })),
+                      ...(compactGaps
+                        ? {
+                            coverageGapKeys: coverageGaps.map(
+                              ({ check, reason }) => ({ check, reason }),
+                            ),
+                          }
+                        : {
+                            coverageGaps: coverageGaps.map((gap) => ({
+                              ...gap,
+                              retryAt: gap.retryAt ?? null,
+                            })),
+                          }),
                       bundledAdvisoryGroups: [
                         {
                           ...group,
@@ -1656,14 +1671,11 @@ describe("unified findings parity and exit status", () => {
           );
           expect(text).not.toContain("1 vulnerability affects this version");
           expect(text.includes(evidence.sourceId)).toBe(verbose);
-          expect(text).toContain(
-            `unrated ${fixture.component} ${componentVersion}`,
-          );
-          expect(text).toContain(`artifact ${fixture.path}`);
-          expect(text).toContain(`${fixture.proof} | artifact`);
-          expect(text).toContain(
-            `1 potentially applicable advisory, ${members.length} matching ${members.length === 1 ? "file" : "files"} | ${fixture.proof}`,
-          );
+          expect(text).toContain(`${fixture.component} ${componentVersion}`);
+          expect(text.includes(`artifact ${fixture.path}`)).toBe(verbose);
+          expect(text).toContain("1 potentially applicable advisory");
+          for (const phrase of fixture.proof.split(", "))
+            expect(text).toContain(phrase);
           expect(
             text.includes(
               "Verified fix for this advisory on Linux x64: 1.53.0.",
@@ -1674,12 +1686,22 @@ describe("unified findings parity and exit status", () => {
           }
           expect(text).not.toContain("package/.libs/other.so");
           expect(text.includes("Advisory coverage gaps")).toBe(
-            coverageGaps.length > 0,
+            verbose && coverageGaps.length > 0,
           );
-          for (const gap of coverageGaps) expect(text).toContain(gap.message);
+          for (const gap of coverageGaps)
+            expect(text.includes(gap.message)).toBe(verbose);
           if (coverageGaps.length) {
-            expect(text.split(nextStep)).toHaveLength(3);
-            expect(text).toContain(`${nextStep} Scheduled retry: ${retryAt}.`);
+            if (verbose) {
+              expect(text.split(nextStep)).toHaveLength(3);
+              expect(text).toContain(
+                `${nextStep} Scheduled retry: ${retryAt}.`,
+              );
+            } else {
+              expect(text).toContain(
+                "3 unresolved advisory checks. 3 divergent Git fix boundaries.",
+              );
+              expect(text).not.toContain(nextStep);
+            }
           }
           expect(text).not.toMatch(
             /Candidate fix version|fixed in|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
@@ -1687,8 +1709,33 @@ describe("unified findings parity and exit status", () => {
         }
       }
 
-      const cli = await cliJson(target, {}, deps);
-      const mcp = await tool.handler({ target, format: "json" }, {});
+      fetchFn.mockClear();
+      const compact = await cliJson(target, {}, deps);
+      const compactMcp = await tool.handler({ target, format: "json" }, {});
+      expect(compact).toEqual(JSON.parse(compactMcp.content[0]?.text ?? ""));
+      expect(compact).not.toHaveProperty("summary.coverageGaps");
+      if (coverageGaps.length) {
+        expect(compact).toHaveProperty("summary.coverageGapCounts", [
+          {
+            check: "shipped_components",
+            reason: "diverged_git_fix_boundary",
+            count: 3,
+          },
+        ]);
+      }
+      expect(compact).toHaveProperty("bundledAdvisoryGroups", [
+        {
+          ...group,
+          artifactDigest: groupDetails.artifactDigest,
+          advisories: [{ id: evidence.sourceId }],
+        },
+      ]);
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      const cli = await cliJson(target, { verbose: true }, deps);
+      const mcp = await tool.handler(
+        { target, format: "json", verbose: true },
+        {},
+      );
       expect(mcp.isError).toBeUndefined();
       expect(cli).toEqual(JSON.parse(mcp.content[0]?.text ?? ""));
       expect(cli).toMatchObject({
@@ -1709,8 +1756,6 @@ describe("unified findings parity and exit status", () => {
               summary: fixture.summary,
               matches: [
                 {
-                  matchBasis,
-                  uncertaintyFlags,
                   members: members.map(({ path, symbols }) => ({
                     path,
                     symbols,

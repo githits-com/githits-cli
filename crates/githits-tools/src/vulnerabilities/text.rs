@@ -139,13 +139,49 @@ impl VulnerabilityOutcome {
             })
             .map(|reason| assessment_reason(reason))
             .collect::<Vec<_>>();
-        if !reasons.is_empty() {
+        if !reasons.is_empty() && (options.verbose || self.summary.coverage_gaps.is_empty()) {
             blocks.push(wrap_indented(
                 &format!("{}.", reasons.join("; ")),
                 options.width,
             ));
         }
-        if !self.summary.coverage_gaps.is_empty() {
+        if !self.summary.coverage_gaps.is_empty() && !options.verbose {
+            let mut by_reason = std::collections::BTreeMap::new();
+            for gap in &self.summary.coverage_gaps {
+                *by_reason.entry(gap.reason.as_str()).or_insert(0_u64) += 1;
+            }
+            let reasons = by_reason
+                .into_iter()
+                .map(|(reason, count)| {
+                    let label = match reason {
+                        "diverged_git_fix_boundary" => format!(
+                            "divergent Git fix {}",
+                            plural(count, "boundary", "boundaries")
+                        ),
+                        "invalid_range" => format!("invalid {}", plural(count, "range", "ranges")),
+                        "related_component_unproved" => {
+                            format!("unproved component {}", plural(count, "match", "matches"))
+                        }
+                        _ => prose(reason).replace('_', " "),
+                    };
+                    format!("{count} {label}")
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let count = self.summary.coverage_gaps.len() as u64;
+            let hint = match options.syntax {
+                VulnerabilitySyntax::Cli => "Use --verbose for evidence and recovery steps.",
+                VulnerabilitySyntax::Mcp => "Use verbose=true for evidence and recovery steps.",
+            };
+            let summary = format!(
+                "{count} unresolved advisory {}. {reasons}.",
+                plural(count, "check", "checks")
+            );
+            blocks.push(format!(
+                "{}\n{hint}",
+                wrap_indented(&summary, options.width)
+            ));
+        } else if !self.summary.coverage_gaps.is_empty() {
             let mut lines = vec!["Advisory coverage gaps".into()];
             let mut recovery = Vec::new();
             for gap in &self.summary.coverage_gaps {
@@ -199,6 +235,19 @@ impl VulnerabilityOutcome {
     ) {
         let summary = &self.summary;
         let unknown = summary.unknown_vulnerability_count;
+        if !summary.coverage_gaps.is_empty() && unknown > 0 {
+            let advisory = plural(unknown, "advisory", "advisories");
+            let action = match (scope, options.syntax) {
+                (VulnerabilityScope::Unknown, _) => "",
+                (_, VulnerabilitySyntax::Cli) => " Use --scope unknown to list.",
+                (_, VulnerabilitySyntax::Mcp) => " Use advisory_scope=\"unknown\" to list.",
+            };
+            lines.push(wrap_indented(
+                &format!("{unknown} package {advisory} unresolved.{action}"),
+                options.width,
+            ));
+            return;
+        }
         let uncertainty = match summary.assessment_status.as_str() {
             "affected" if summary.affected_vulnerability_count > 0 => None,
             "non_affecting" if summary.affected_vulnerability_count == 0 => None,
@@ -239,6 +288,7 @@ impl VulnerabilityOutcome {
 
     fn bundled_text(&self, options: VulnerabilityTextOptions) -> String {
         let mut lines = vec!["Potentially applicable advisories for bundled components".into()];
+        let mut previous_artifact = None;
         for group in &self.bundled {
             let platform = if group.platform == "linux-x64" {
                 "Linux x64".into()
@@ -255,10 +305,43 @@ impl VulnerabilityOutcome {
                 let short: String = sanitize(commit).chars().take(12).collect();
                 proof.push(format!("upstream commit {short}"));
             }
-            for flag in group.uncertainty_flags.iter().flatten() {
-                let label = prose(flag).to_ascii_lowercase().replace('_', " ");
-                proof.push(format!("{label} unverified"));
+            let identity = format!(
+                "{} {} ({platform})",
+                prose(&group.component),
+                sanitize(&group.component_version),
+            );
+            let uncertainty = group
+                .uncertainty_flags
+                .iter()
+                .flatten()
+                .map(|flag| {
+                    let label = prose(flag).to_ascii_lowercase().replace('_', " ");
+                    format!("{label} unverified")
+                })
+                .collect::<Vec<_>>();
+            if !options.verbose {
+                let mut heading = format!("  {identity}");
+                if !proof.is_empty() {
+                    heading.push_str(" | ");
+                    heading.push_str(&proof.join(", "));
+                }
+                let artifact = (heading, group.artifact_path.as_str());
+                if previous_artifact.as_ref() != Some(&artifact) {
+                    lines.push(artifact.0.clone());
+                }
+                previous_artifact = Some(artifact);
+                let mut row = format!(
+                    "    {count} potentially applicable {}",
+                    plural(count, "advisory", "advisories")
+                );
+                if !uncertainty.is_empty() {
+                    row.push_str(" | ");
+                    row.push_str(&uncertainty.join(", "));
+                }
+                lines.push(row);
+                continue;
             }
+            proof.extend(uncertainty);
             let mut line = format!(
                 "  unrated {} {} ({platform}) | {count} potentially applicable {}, {members} matching {}",
                 prose(&group.component),
@@ -274,18 +357,16 @@ impl VulnerabilityOutcome {
                 "{line} | artifact {}",
                 sanitize(&group.artifact_path)
             ));
-            if options.verbose {
-                for id in &group.advisory_ids {
-                    let summary = self
-                        .bundled_advisories
-                        .get(id)
-                        .and_then(advisory_summary)
-                        .map_or_else(String::new, |value| format!(" {}", prose(value)));
-                    lines.push(format!("    {}{summary}", sanitize(id)));
-                }
+            for id in &group.advisory_ids {
+                let summary = self
+                    .bundled_advisories
+                    .get(id)
+                    .and_then(advisory_summary)
+                    .map_or_else(String::new, |value| format!(" {}", prose(value)));
+                lines.push(format!("    {}{summary}", sanitize(id)));
             }
         }
-        if !options.verbose {
+        if !options.verbose && self.summary.coverage_gaps.is_empty() {
             lines.push(match options.syntax {
                 VulnerabilitySyntax::Cli => "Use --verbose for bundled advisory evidence.".into(),
                 VulnerabilitySyntax::Mcp => {

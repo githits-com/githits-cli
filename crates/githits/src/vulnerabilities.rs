@@ -27,7 +27,7 @@ pub(crate) struct VulnerabilityArgs {
     /// Request full source reports (unavailable in this native build).
     #[arg(long)]
     details: bool,
-    /// Expand advisory fields and show bundled advisory IDs.
+    /// Expand bundled evidence and coverage gaps.
     #[arg(short, long)]
     verbose: bool,
     /// Emit the JSON report.
