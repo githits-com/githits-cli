@@ -375,10 +375,16 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         ],
         expected_severity: None,
     };
-    let outcome = input(json!({"skip_transitive_security": true, "packages": [
+    let mut batch = json!({"skip_transitive_security": true, "packages": [
         {"registry": "rubygems", "package_name": "rack", "current_version": "3.1.22", "target_version": "3.1.23"},
         {"registry": "rubygems", "package_name": "rack", "current_version": "3.1.22", "target_version": "3.1.24"}
-    ]})).prepare().unwrap().run(&api).await.unwrap();
+    ]});
+    let outcome = input(batch.clone())
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
     for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
         let text = outcome.text(UpgradeReviewTextOptions {
             syntax,
@@ -402,6 +408,25 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
             format!("[1] {ID} (GITHUB_PROJECT), SECOND-ORIGINAL (OSV) - {URL}"),
         );
     }
+
+    batch["verbose"] = json!(true);
+    let verbose_api = Fixture {
+        calls: AtomicUsize::new(0),
+        expected_fields: &[
+            DirectSecurity,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+        ],
+        ..api
+    };
+    input(batch)
+        .prepare()
+        .unwrap()
+        .run(&verbose_api)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
