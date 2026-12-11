@@ -139,9 +139,14 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Ok(parsed) => parsed,
         Err(exit) => return exit,
     };
-    // Research validates its request before offering sign-in.
-    if !matches!(&cli.command, Command::Research(_))
-        && let Some(auto_login) = &auto_login
+    // Research and code diff validate their requests before offering sign-in.
+    if !matches!(
+        &cli.command,
+        Command::Research(_)
+            | Command::Code {
+                command: CodeCommand::Diff(_),
+            }
+    ) && let Some(auto_login) = &auto_login
         && let Err(exit) = auto_login.run().await
     {
         return exit;
@@ -152,7 +157,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Command::Logout => auth::logout().await,
         Command::Code {
             command: CodeCommand::Diff(args),
-        } => args.run().await,
+        } => args.run(auto_login).await,
         Command::Example(args) => args.run().await,
         Command::Grep(args) => args.run().await,
         Command::List(args) => args.run().await,
@@ -235,13 +240,14 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
 }
 
 fn auto_login_continuation(path: &[&str]) -> Option<&'static str> {
-    // Follow TypeScript command-metadata.ts for the corresponding service commands.
+    // Keep corresponding service commands aligned with the TypeScript sign-in policy.
     Some(match path {
         ["example"] => "Authentication complete. Running example search...",
         ["list"] => "Authentication complete. Listing target inventory...",
         ["resolve"] => "Authentication complete. Resolving target...",
         ["research"] => "Authentication complete. Running research...",
         ["grep" | "read" | "search" | "search-status"]
+        | ["code", "diff"]
         | [
             "pkg",
             "info" | "deps" | "vulns" | "changelog" | "upgrade-review",
@@ -709,10 +715,6 @@ mod tests {
                 "Agent hosts start stdio MCP without interactive sign-in.",
             ),
             (
-                "code diff",
-                "Uses credentials but stays outside the TypeScript auto-login policy.",
-            ),
-            (
                 "settings",
                 "Loads preferences using sign-in in the Settings handler.",
             ),
@@ -799,6 +801,7 @@ mod tests {
                 "Authentication complete. Running research...",
             ),
             ("grep router npm:express", generic),
+            ("code diff npm:express 4.18.1..4.18.2", generic),
             ("read npm:express README.md", generic),
             ("search query --in npm:express", generic),
             ("search-status fixture-ref", generic),
@@ -821,7 +824,6 @@ mod tests {
         }
 
         for command in [
-            "code diff npm:express 4.18.1..4.18.2 --json",
             "example query --explain --json",
             "settings terms accept --json",
             "auth status",
