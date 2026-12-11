@@ -400,7 +400,7 @@ fn rejects_unknown_filters_and_unavailable_report_evidence() {
 }
 
 #[tokio::test]
-async fn compact_text_separates_the_unrated_component_from_regular_findings() {
+async fn compact_text_separates_bundled_advisories_from_regular_findings() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
     let mut regular = page(&[], 0, None, false);
@@ -427,6 +427,7 @@ async fn compact_text_separates_the_unrated_component_from_regular_findings() {
             "Potentially applicable advisories for bundled components\n",
             "  Go standard library 1.22.10 (Linux x64)\n",
             "    1 potentially applicable advisory\n",
+            "    Advisories: bundled\n",
             "Use --verbose for bundled advisory evidence.\n",
         )
     );

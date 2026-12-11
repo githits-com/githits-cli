@@ -5,6 +5,7 @@ use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
 use crate::format::sanitize;
+use std::collections::{BTreeMap, BTreeSet};
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,7 +23,7 @@ pub struct VulnerabilityTextOptions {
 }
 
 impl VulnerabilityOutcome {
-    /// Render regular findings alongside separately grouped, unrated bundled evidence.
+    /// Render regular findings alongside separately rated bundled evidence.
     pub fn text(&self, mut options: VulnerabilityTextOptions) -> String {
         options.width = if options.width == 0 {
             80
@@ -141,46 +142,67 @@ impl VulnerabilityOutcome {
             .collect::<Vec<_>>();
         if !reasons.is_empty() && (options.verbose || self.summary.coverage_gaps.is_empty()) {
             blocks.push(wrap_indented(
-                &format!("{}.", reasons.join("; ")),
+                &format!("{}.", reasons.join(". ")),
                 options.width,
             ));
         }
         if !self.summary.coverage_gaps.is_empty() && !options.verbose {
-            let mut by_reason = std::collections::BTreeMap::new();
+            let mut by_reason = BTreeMap::new();
             for gap in &self.summary.coverage_gaps {
-                *by_reason.entry(gap.reason.as_str()).or_insert(0_u64) += 1;
+                let (count, ids) = by_reason
+                    .entry(gap.reason.as_str())
+                    .or_insert((0_u64, BTreeSet::new()));
+                *count += 1;
+                ids.extend(gap.advisory_id.iter().map(String::as_str));
             }
-            let reasons = by_reason
-                .into_iter()
-                .map(|(reason, count)| {
-                    let label = match reason {
-                        "diverged_git_fix_boundary" => format!(
-                            "divergent Git fix {}",
-                            plural(count, "boundary", "boundaries")
-                        ),
-                        "invalid_range" => format!("invalid {}", plural(count, "range", "ranges")),
-                        "related_component_unproved" => {
-                            format!("unproved component {}", plural(count, "match", "matches"))
-                        }
-                        _ => prose(reason).replace('_', " "),
-                    };
-                    format!("{count} {label}")
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
             let count = self.summary.coverage_gaps.len() as u64;
-            let hint = match options.syntax {
-                VulnerabilitySyntax::Cli => "Use --verbose for evidence and recovery steps.",
-                VulnerabilitySyntax::Mcp => "Use verbose=true for evidence and recovery steps.",
-            };
-            let summary = format!(
-                "{count} unresolved advisory {}. {reasons}.",
+            let mut summary = vec![format!(
+                "{count} unresolved advisory {}",
                 plural(count, "check", "checks")
+            )];
+            for (reason, (count, ids)) in by_reason {
+                let wording = match reason {
+                    "diverged_git_fix_boundary" => {
+                        "Fix status uncertain. Check affected releases or patch history."
+                    }
+                    "invalid_range" => {
+                        "Affected versions unclear. Check the publisher's release ranges."
+                    }
+                    "related_component_unproved" => {
+                        "Component inclusion unverified. Check shipped files and patches."
+                    }
+                    "exact_publisher_unproved" => {
+                        "Repository identity unverified. Retry when it is available."
+                    }
+                    "source_unavailable" => {
+                        "Release source unavailable. Check the package and maintainer advisories."
+                    }
+                    _ => &format!(
+                        "Check incomplete ({}). See the full evidence for the next step.",
+                        prose(reason).replace('_', " ")
+                    ),
+                };
+                let identity = if ids.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " ({})",
+                        format_advisory_ids(&ids.into_iter().collect::<Vec<_>>())
+                    )
+                };
+                summary.push(format!("  {count}{identity}: {wording}"));
+            }
+            summary.push(match options.syntax {
+                VulnerabilitySyntax::Cli => "Use --verbose for complete evidence.".into(),
+                VulnerabilitySyntax::Mcp => "Use verbose=true for complete evidence.".into(),
+            });
+            blocks.push(
+                summary
+                    .iter()
+                    .map(|line| wrap_indented(line, options.width))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
             );
-            blocks.push(format!(
-                "{}\n{hint}",
-                wrap_indented(&summary, options.width)
-            ));
         } else if !self.summary.coverage_gaps.is_empty() {
             let mut lines = vec!["Advisory coverage gaps".into()];
             let mut recovery = Vec::new();
@@ -297,6 +319,27 @@ impl VulnerabilityOutcome {
             };
             let members = group.member_paths.len() as u64;
             let count = group.advisory_count;
+            let noun = plural(count, "advisory", "advisories");
+            let group_count = if let Some(severity) = &group.component_severity_summary {
+                let distribution = [
+                    ("critical", severity.critical),
+                    ("high", severity.high),
+                    ("medium", severity.medium),
+                    ("low", severity.low),
+                    ("unscored", severity.unscored),
+                ]
+                .into_iter()
+                .filter(|(_, count)| *count > 0)
+                .map(|(band, count)| format!("{count} {band}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+                let highest = severity
+                    .highest_score
+                    .map_or_else(String::new, |score| format!(" (highest {score})"));
+                format!("{count} {noun}: {distribution}{highest}")
+            } else {
+                format!("{count} potentially applicable {noun}")
+            };
             let mut proof = Vec::new();
             if let Some(basis) = &group.match_basis {
                 proof.push(prose(basis).to_ascii_lowercase().replace('_', " "));
@@ -330,23 +373,42 @@ impl VulnerabilityOutcome {
                     lines.push(artifact.0.clone());
                 }
                 previous_artifact = Some(artifact);
-                let mut row = format!(
-                    "    {count} potentially applicable {}",
-                    plural(count, "advisory", "advisories")
-                );
+                let mut row = format!("    {group_count}");
                 if !uncertainty.is_empty() {
                     row.push_str(" | ");
                     row.push_str(&uncertainty.join(", "));
                 }
                 lines.push(row);
+                let mut ranked = group.component_advisories.iter().collect::<Vec<_>>();
+                ranked.sort_by(|left, right| {
+                    right
+                        .severity_score
+                        .unwrap_or(-1.0)
+                        .total_cmp(&left.severity_score.unwrap_or(-1.0))
+                        .then_with(|| left.advisory_id.cmp(&right.advisory_id))
+                });
+                let ids = if ranked.is_empty() {
+                    group
+                        .advisory_ids
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                } else {
+                    ranked.iter().map(|row| row.advisory_id.as_str()).collect()
+                };
+                if !ids.is_empty() {
+                    let label = if ids.len() > 3 && !ranked.is_empty() {
+                        "Top advisories"
+                    } else {
+                        "Advisories"
+                    };
+                    lines.push(format!("    {label}: {}", format_advisory_ids(&ids)));
+                }
                 continue;
             }
             proof.extend(uncertainty);
             let mut line = format!(
-                "  unrated {} {} ({platform}) | {count} potentially applicable {}, {members} matching {}",
-                prose(&group.component),
-                sanitize(&group.component_version),
-                plural(count, "advisory", "advisories"),
+                "  {identity} | {group_count}, {members} matching {}",
                 plural(members, "file", "files")
             );
             if !proof.is_empty() {
@@ -363,7 +425,30 @@ impl VulnerabilityOutcome {
                     .get(id)
                     .and_then(advisory_summary)
                     .map_or_else(String::new, |value| format!(" {}", prose(value)));
-                lines.push(format!("    {}{summary}", sanitize(id)));
+                let score = group
+                    .component_advisories
+                    .iter()
+                    .find(|row| row.advisory_id == *id)
+                    .map_or_else(String::new, |row| {
+                        let band = prose(&row.severity_band)
+                            .to_ascii_lowercase()
+                            .replace('_', " ");
+                        let value = row
+                            .severity_score
+                            .map_or_else(String::new, |score| format!(" {score}"));
+                        let label = if row.severity_type.as_deref() == Some("SEVERITY_LABEL") {
+                            " (publisher label)"
+                        } else {
+                            ""
+                        };
+                        format!(" | {band}{value}{label}")
+                    });
+                let separator = if score.is_empty() || summary.is_empty() {
+                    ""
+                } else {
+                    " -"
+                };
+                lines.push(format!("    {}{score}{separator}{summary}", sanitize(id)));
             }
         }
         if !options.verbose && self.summary.coverage_gaps.is_empty() {
@@ -380,6 +465,19 @@ impl VulnerabilityOutcome {
             .collect::<Vec<_>>()
             .join("\n")
     }
+}
+
+fn format_advisory_ids(ids: &[&str]) -> String {
+    let mut list = ids
+        .iter()
+        .take(3)
+        .map(|id| sanitize(id))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if ids.len() > 3 {
+        list.push_str(&format!(" +{} more", ids.len() - 3));
+    }
+    list
 }
 
 fn breakdown(

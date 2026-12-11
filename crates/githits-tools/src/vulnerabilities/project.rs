@@ -2,7 +2,7 @@ use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
 use crate::format::date;
 use serde_json::{Value, json};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 impl VulnerabilityOutcome {
     /// Project the directly backed evidence into the shared CLI and MCP report.
@@ -33,12 +33,23 @@ impl VulnerabilityOutcome {
             } else {
                 let mut gap_counts = BTreeMap::new();
                 for gap in &counts.coverage_gaps {
-                    *gap_counts.entry((&gap.check, &gap.reason)).or_insert(0_u64) += 1;
+                    let (count, ids) = gap_counts
+                        .entry((&gap.check, &gap.reason))
+                        .or_insert((0_u64, BTreeSet::new()));
+                    *count += 1;
+                    ids.extend(gap.advisory_id.iter());
                 }
                 summary["coverageGapCounts"] = Value::Array(
-                    gap_counts.into_iter().map(|((check, reason), count)| {
-                        json!({"check":check, "reason":reason, "count":count})
-                    }).collect()
+                    gap_counts
+                        .into_iter()
+                        .map(|((check, reason), (count, ids))| {
+                            let mut gap = json!({"check":check, "reason":reason, "count":count});
+                            if !ids.is_empty() {
+                                gap["advisoryIds"] = json!(ids);
+                            }
+                            gap
+                        })
+                        .collect(),
                 );
             }
         }
@@ -77,12 +88,19 @@ impl VulnerabilityOutcome {
         if !self.bundled.is_empty() {
             result["bundledAdvisoryGroups"] = Value::Array(self.bundled.iter().map(|group| {
                 let grouped_advisories = group.advisory_ids.iter().map(|id| {
-                    let Some(row) = self.bundled_advisories.get(id) else { return json!({"id":id}); };
-                    let (published, modified, withdrawn) = advisory_dates(row);
-                    omit_nulls(json!({
-                        "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
-                        "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
-                    }))
+                    let mut advisory = if let Some(row) = self.bundled_advisories.get(id) {
+                        let (published, modified, withdrawn) = advisory_dates(row);
+                        omit_nulls(json!({
+                            "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
+                            "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
+                        }))
+                    } else { json!({"id":id}) };
+                    if let Some(severity) = group.component_advisories.iter().find(|row| row.advisory_id == *id) {
+                        advisory["severityScore"] = json!(severity.severity_score);
+                        advisory["severityType"] = json!(severity.severity_type);
+                        advisory["severityBand"] = json!(severity.severity_band.to_ascii_uppercase());
+                    }
+                    advisory
                 }).collect();
                 let mut projected = omit_nulls(json!({
                     "component":group.component,"componentVersion":group.component_version,
@@ -92,6 +110,7 @@ impl VulnerabilityOutcome {
                     "uncertaintyFlags":group.uncertainty_flags.as_ref().map(|flags| flags.iter().map(|flag| flag.to_ascii_uppercase()).collect::<Vec<_>>()),
                     "upstreamCommit":group.upstream_commit,
                     "advisoryCount":group.advisory_count,
+                    "componentSeveritySummary":group.component_severity_summary,
                     "advisories":Value::Array(grouped_advisories),
                 }));
                 if self.query.include_bundled_details {

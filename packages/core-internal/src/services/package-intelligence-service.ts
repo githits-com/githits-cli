@@ -328,6 +328,22 @@ export interface VulnerabilityDetail {
 }
 
 /** Backend grouping for positive observations of one shipped component. */
+export interface BundledComponentAdvisory {
+  advisoryId: string;
+  severityScore: number | null;
+  severityType?: string | null;
+  severityBand?: string;
+}
+
+export interface BundledComponentSeveritySummary {
+  highestScore: number | null;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  unscored: number;
+}
+
 export interface BundledAdvisoryGroup {
   component: string;
   componentVersion: string;
@@ -339,7 +355,8 @@ export interface BundledAdvisoryGroup {
   uncertaintyFlags: string[];
   upstreamCommit: string | null;
   artifactDigest?: string;
-  advisoryIds?: string[];
+  componentAdvisories: BundledComponentAdvisory[];
+  componentSeveritySummary: BundledComponentSeveritySummary;
 }
 
 export interface VulnerabilitySecurityDetails {

@@ -175,7 +175,22 @@ describe("ordinary package and Related output", () => {
       upstreamCommit: null,
       memberPaths: ["package/bin/first"],
       advisoryCount: 1,
-      advisoryIds: ["GHSA-package"],
+      componentAdvisories: [
+        {
+          advisoryId: "GHSA-package",
+          severityScore: null,
+          severityType: null,
+          severityBand: "UNSCORED",
+        },
+      ],
+      componentSeveritySummary: {
+        highestScore: null,
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        unscored: 1,
+      },
     };
     security.bundledAdvisoryGroups = [
       group,
@@ -231,9 +246,7 @@ describe("ordinary package and Related output", () => {
     expect(text).toContain("GHSA-package");
     expect(text).toContain("Go standard library 1.22.10 (Linux x64)");
     expect(text).toContain("Go standard library 1.23.5 (Linux x64)");
-    expect(text.match(/1 potentially\s+applicable\s+advisory/g)).toHaveLength(
-      2,
-    );
+    expect(text.match(/1 advisory: 1 unscored/g)).toHaveLength(2);
     expect(text).not.toContain("2 vulnerabilities");
     const payload = buildPackageVulnerabilitiesSuccessPayload(report);
     expect(

@@ -117,6 +117,16 @@ pub struct VulnerabilityCoverageGap {
     pub next_step: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advisory_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diverged_fix_boundary: Option<VulnerabilityDivergedFixBoundary>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct VulnerabilityDivergedFixBoundary {
+    pub subject: String,
+    pub fixes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -178,6 +188,28 @@ pub struct VulnerabilityBundledGroup {
     pub member_paths: Vec<String>,
     pub advisory_count: u64,
     pub advisory_ids: Vec<String>,
+    #[serde(default)]
+    pub component_advisories: Vec<VulnerabilityBundledComponentAdvisory>,
+    pub component_severity_summary: Option<VulnerabilityBundledSeveritySummary>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityBundledComponentAdvisory {
+    pub advisory_id: String,
+    pub severity_score: Option<f64>,
+    pub severity_type: Option<String>,
+    pub severity_band: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityBundledSeveritySummary {
+    pub highest_score: Option<f64>,
+    pub critical: u64,
+    pub high: u64,
+    pub medium: u64,
+    pub low: u64,
+    pub unscored: u64,
 }
 
 impl VulnerabilityApi for ApiClient {

@@ -144,7 +144,9 @@ describe("package current OSV source details", () => {
       includeSourceDetails: true,
     });
     expect(requests).toHaveLength(3);
-    expect(requests[0]?.query).toContain("advisoryCount advisoryIds");
+    expect(requests[0]?.query).toContain(
+      "componentAdvisories { advisoryId severityScore severityType severityBand }",
+    );
     expect(requests[0]?.query).not.toContain("artifactDigest");
     for (const request of requests) {
       expect(request.query).toContain("first: 3");

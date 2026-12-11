@@ -1442,6 +1442,11 @@ describe("unified findings parity and exit status", () => {
                 (id) => ({
                   check: "shipped_components",
                   reason: "diverged_git_fix_boundary",
+                  advisoryId: id,
+                  divergedFixBoundary: {
+                    subject: openssl.upstreamCommit,
+                    fixes: ["fixture-fix"],
+                  },
                   message: `${id} has a diverged upstream fix boundary.`,
                   nextStep,
                   ...(id === "CVE-fixture" ? { retryAt } : {}),
@@ -1539,14 +1544,24 @@ describe("unified findings parity and exit status", () => {
         upstreamCommit,
         advisoryCount: 1,
       };
+      const componentSeverity = {
+        severityScore: 8.5,
+        severityType: "CVSS_V3",
+        severityBand: "HIGH",
+      };
+      const severitySummary = {
+        highestScore: 8.5,
+        high: 1,
+        critical: 0,
+        medium: 0,
+        low: 0,
+        unscored: 0,
+      };
       const group = {
         ...compactGroup,
         memberPaths: members.map((member) => member.path),
       };
-      const groupDetails = {
-        artifactDigest: artifact.artifactDigest,
-        advisoryIds: [evidence.sourceId],
-      };
+      const groupDetails = { artifactDigest: artifact.artifactDigest };
       const pageInfo = { hasNextPage: false, endCursor: null, totalCount: 1 };
       const emptyPage = {
         entries: [],
@@ -1557,7 +1572,10 @@ describe("unified findings parity and exit status", () => {
         expect(variables).toMatchObject(packageIdentity);
         const drilldown = query.includes("bundledAdvisories: advisories");
         const compactGaps = query.includes(
-          "coverageGapKeys: coverageGaps { check reason }",
+          "coverageGapKeys: coverageGaps { check reason advisoryId }",
+        );
+        const detailedSeverity = query.includes(
+          "componentAdvisories { advisoryId severityScore severityType severityBand }",
         );
         expect(query.includes("includeBundledOnly: false")).toBe(!drilldown);
         expect(query.includes("coverageGaps {")).toBe(!drilldown);
@@ -1575,6 +1593,10 @@ describe("unified findings parity and exit status", () => {
             "bundledArtifact",
           );
           expect(query.includes("memberPaths")).toBe(!compactGaps);
+          expect(query).not.toContain("advisoryIds");
+          expect(detailedSeverity).toBe(
+            !compactGaps || query.includes("artifactDigest"),
+          );
         }
         const entries = [
           {
@@ -1627,7 +1649,11 @@ describe("unified findings parity and exit status", () => {
                       ...(compactGaps
                         ? {
                             coverageGapKeys: coverageGaps.map(
-                              ({ check, reason }) => ({ check, reason }),
+                              ({ check, reason, advisoryId }) => ({
+                                check,
+                                reason,
+                                advisoryId,
+                              }),
                             ),
                           }
                         : {
@@ -1639,10 +1665,22 @@ describe("unified findings parity and exit status", () => {
                       bundledAdvisoryGroups: [
                         {
                           ...compactGroup,
+                          componentAdvisories: [
+                            {
+                              advisoryId: evidence.sourceId,
+                              ...(detailedSeverity
+                                ? componentSeverity
+                                : {
+                                    severityScore:
+                                      componentSeverity.severityScore,
+                                  }),
+                            },
+                          ],
+                          componentSeveritySummary: severitySummary,
                           ...(compactGaps
                             ? {}
                             : { memberPaths: group.memberPaths }),
-                          ...(query.includes("advisoryIds")
+                          ...(query.includes("artifactDigest")
                             ? groupDetails
                             : {}),
                         },
@@ -1688,10 +1726,12 @@ describe("unified findings parity and exit status", () => {
             "Potentially applicable advisories for bundled components",
           );
           expect(text).not.toContain("1 vulnerability affects this version");
-          expect(text.includes(evidence.sourceId)).toBe(verbose);
+          expect(text).toContain(evidence.sourceId);
+          expect(text.includes("high 8.5")).toBe(verbose);
+          expect(text).not.toContain("unrated");
           expect(text).toContain(`${fixture.component} ${componentVersion}`);
           expect(text.includes(`artifact ${fixture.path}`)).toBe(verbose);
-          expect(text).toContain("1 potentially applicable advisory");
+          expect(text).toContain("1 advisory: 1 high (highest 8.5)");
           for (const phrase of fixture.proof.split(", "))
             expect(text).toContain(phrase);
           expect(
@@ -1715,8 +1755,12 @@ describe("unified findings parity and exit status", () => {
                 `${nextStep} Scheduled retry: ${retryAt}.`,
               );
             } else {
+              expect(text).toContain("4 unresolved advisory checks");
               expect(text).toContain(
-                "4 unresolved advisory checks. 3 divergent Git fix boundaries, 1 invalid range.",
+                "Fix status uncertain. Check affected releases or patch history.",
+              );
+              expect(text).toContain(
+                "CVE-2025-9230, CVE-2026-2673, CVE-fixture",
               );
               expect(text).not.toContain(nextStep);
             }
@@ -1743,14 +1787,16 @@ describe("unified findings parity and exit status", () => {
             check: "shipped_components",
             reason: "diverged_git_fix_boundary",
             count: 3,
+            advisoryIds: ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"],
           },
         ]);
       }
       expect(compact).toHaveProperty("bundledAdvisoryGroups", [
         {
           ...compactGroup,
+          componentSeveritySummary: severitySummary,
           artifactDigest: groupDetails.artifactDigest,
-          advisories: [{ id: evidence.sourceId }],
+          advisories: [{ id: evidence.sourceId, ...componentSeverity }],
         },
       ]);
       expect(fetchFn).toHaveBeenCalledTimes(2);
@@ -1772,10 +1818,12 @@ describe("unified findings parity and exit status", () => {
       expect(cli).toHaveProperty("bundledAdvisoryGroups", [
         {
           ...group,
+          componentSeveritySummary: severitySummary,
           artifactDigest: groupDetails.artifactDigest,
           advisories: [
             {
               id: evidence.sourceId,
+              ...componentSeverity,
               summary: fixture.summary,
               matches: [
                 {

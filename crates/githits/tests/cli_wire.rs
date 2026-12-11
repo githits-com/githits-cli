@@ -840,6 +840,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     "check":"shipped_components","reason":"diverged_git_fix_boundary",
                     "message":format!("{id} has a diverged upstream fix boundary."),
                     "next_step":next_step,"retry_at":(id == "CVE-fixture").then_some(retry_at),
+                    "advisory_id":id,"diverged_fix_boundary":{"subject":commit,"fixes":["fixture-fix"]},
                 })
             })
             .collect();
@@ -864,6 +865,14 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
         });
         if !coverage_gaps.is_empty() {
             first["vulnerabilities"]["summary"]["coverage_gaps"] = json!(coverage_gaps);
+            let group = &mut first["vulnerabilities"]["bundled"]["groups"][0];
+            group["component_severity_summary"] = json!({
+                "highest_score":8.5,"critical":0,"high":1,"medium":0,"low":0,"unscored":0,
+            });
+            group["component_advisories"] = json!([{
+                "advisory_id":"OSV-fixture","severity_score":8.5,
+                "severity_type":"CVSS_V3","severity_band":"high",
+            }]);
         }
         let mut combined = first.clone();
         combined["filters"]["include_bundled_only_findings"] = json!(true);
@@ -948,6 +957,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         let mut expected = json!({
                             "check":"shipped_components","reason":"diverged_git_fix_boundary",
                             "message":wire["message"],"nextStep":next_step,
+                            "advisoryId":wire["advisory_id"],"divergedFixBoundary":wire["diverged_fix_boundary"],
                         });
                         if !wire["retry_at"].is_null() {
                             expected["retryAt"] = wire["retry_at"].clone();
@@ -960,7 +970,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         assert_eq!(
                             cli["summary"]["coverageGapCounts"],
                             json!([
-                                {"check":"shipped_components","reason":"diverged_git_fix_boundary","count":3}
+                                {"check":"shipped_components","reason":"diverged_git_fix_boundary","count":3,"advisoryIds":["CVE-2025-9230","CVE-2026-2673","CVE-fixture"]}
                             ])
                         );
                     }
@@ -975,7 +985,15 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 );
                 assert_eq!(group["upstreamCommit"], commit);
                 assert_eq!(group["artifactDigest"], "sha256:fixture");
-                assert_eq!(group["advisories"], json!([{"id":"OSV-fixture"}]));
+                if name == "cryptography" {
+                    assert_eq!(group["componentSeveritySummary"]["highestScore"], 8.5);
+                    assert_eq!(
+                        group["advisories"],
+                        json!([{"id":"OSV-fixture","severityScore":8.5,"severityType":"CVSS_V3","severityBand":"HIGH"}])
+                    );
+                } else {
+                    assert_eq!(group["advisories"], json!([{"id":"OSV-fixture"}]));
+                }
             } else {
                 for output in outputs {
                     let flat = output.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -996,11 +1014,16 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     }
                     if name == "cryptography" && !verbose {
                         assert!(flat.contains(
-                            "3 unresolved advisory checks. 3 divergent Git fix boundaries."
+                            "3 unresolved advisory checks 3 (CVE-2025-9230, CVE-2026-2673, CVE-fixture): Fix status uncertain. Check affected releases or patch history."
                         ));
                     }
                     assert_eq!(flat.contains(&artifact), verbose);
-                    assert!(flat.contains("1 potentially applicable advisory"));
+                    if name == "cryptography" {
+                        assert!(flat.contains("1 advisory: 1 high (highest 8.5)"));
+                        assert_eq!(flat.contains("high 8.5"), verbose);
+                    } else {
+                        assert!(flat.contains("1 potentially applicable advisory"));
+                    }
                     for phrase in proof.split(", ") {
                         assert!(flat.contains(phrase));
                     }

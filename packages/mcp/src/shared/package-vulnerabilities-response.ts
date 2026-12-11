@@ -176,6 +176,9 @@ export interface LeanBundledAdvisoryMatch {
 
 export interface LeanBundledAdvisory {
   id: string;
+  severityScore?: number | null;
+  severityType?: string | null;
+  severityBand?: string;
   aliases?: string[];
   summary?: string;
   advisoryPublications?: AdvisoryPublication[];
@@ -186,7 +189,7 @@ export interface LeanBundledAdvisory {
 }
 
 export interface LeanBundledAdvisoryGroup
-  extends Omit<BundledAdvisoryGroup, "advisoryIds"> {
+  extends Omit<BundledAdvisoryGroup, "componentAdvisories"> {
   advisories?: LeanBundledAdvisory[];
 }
 
@@ -249,14 +252,16 @@ export function buildPackageVulnerabilitiesSuccessPayload(
       report.bundled?.vulnerabilities.map((row) => [row.osvId, row]),
     );
     payload.bundledAdvisoryGroups = security.bundledAdvisoryGroups.map(
-      ({ advisoryIds, ...group }) => ({
-        ...group,
-        ...(advisoryIds && {
-          advisories: advisoryIds.map((id) =>
-            buildBundledAdvisory(group, id, byId.get(id)),
-          ),
-        }),
-      }),
+      (group) => {
+        const { componentAdvisories, ...projected } = group;
+        const advisories = componentAdvisories.map(
+          ({ advisoryId, ...severity }) => ({
+            ...buildBundledAdvisory(group, advisoryId, byId.get(advisoryId)),
+            ...severity,
+          }),
+        );
+        return { ...projected, advisories };
+      },
     );
   }
   if (report.bundled?.sourceDetails !== undefined)
@@ -1011,16 +1016,21 @@ export function formatPackageVulnerabilitiesTerminal(
       (gapCount === 0 && payload.summary.assessmentStatus !== "UNSUPPORTED"))
       ? [
           reasons.length
-            ? `${reasons.map(formatVulnerabilityAssessmentReason).join("; ")}.`
+            ? reasons
+                .map(
+                  (reason) => `${formatVulnerabilityAssessmentReason(reason)}.`,
+                )
+                .join(" ")
             : "Some advisory results could not be determined.",
         ]
       : []),
     ...(gapCount && !verbose
       ? [
-          `${gapCount} unresolved advisory ${gapCount === 1 ? "check" : "checks"}. ${formatCoverageGapCounts(gapCounts)}.`,
+          `${gapCount} unresolved advisory ${gapCount === 1 ? "check" : "checks"}`,
+          ...formatCoverageGapCounts(gapCounts),
           surface === "mcp"
-            ? "Use verbose=true for evidence and recovery steps."
-            : "Use --verbose for evidence and recovery steps.",
+            ? "Use verbose=true for complete evidence."
+            : "Use --verbose for complete evidence.",
         ]
       : []),
     ...(gaps.length && verbose
@@ -1134,6 +1144,19 @@ function formatBundledGroups(
         ? "Linux x64"
         : sanitizeIdentity(group.platform);
     const count = group.advisoryCount;
+    const noun = count === 1 ? "advisory" : "advisories";
+    const severity = group.componentSeveritySummary;
+    const distribution = (
+      ["critical", "high", "medium", "low", "unscored"] as const
+    )
+      .filter((band) => severity[band] > 0)
+      .map((band) => `${severity[band]} ${band}`)
+      .join(", ");
+    const highest =
+      severity.highestScore === null
+        ? ""
+        : ` (highest ${severity.highestScore})`;
+    const groupCount = `${count} ${noun}: ${distribution}${highest}`;
     const identity = `${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platform})`;
     const basis = [
       wording(group.matchBasis),
@@ -1152,8 +1175,19 @@ function formatBundledGroups(
       if (artifact !== previousArtifact) lines.push(heading);
       previousArtifact = artifact;
       lines.push(
-        `    ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}${uncertainty.length ? ` | ${uncertainty.join(", ")}` : ""}`,
+        `    ${groupCount}${uncertainty.length ? ` | ${uncertainty.join(", ")}` : ""}`,
       );
+      const ranked = [...(group.advisories ?? [])].sort(
+        (a, b) =>
+          (b.severityScore ?? -1) - (a.severityScore ?? -1) ||
+          (a.id < b.id ? -1 : Number(a.id > b.id)),
+      );
+      if (ranked.length) {
+        const ids = ranked.map(({ id }) => id);
+        lines.push(
+          `    ${ids.length > 3 ? "Top advisories" : "Advisories"}: ${formatAdvisoryIds(ids)}`,
+        );
+      }
       continue;
     }
     const members = group.memberPaths?.length;
@@ -1162,7 +1196,7 @@ function formatBundledGroups(
         ? ""
         : `, ${members} matching ${members === 1 ? "file" : "files"}`;
     lines.push(
-      `  unrated  ${identity} | ${count} potentially applicable ${count === 1 ? "advisory" : "advisories"}${memberCount} | ${[...basis, ...uncertainty].join(", ")} | artifact ${sanitizeIdentity(group.artifactPath)}`,
+      `  ${identity} | ${groupCount}${memberCount} | ${[...basis, ...uncertainty].join(", ")} | artifact ${sanitizeIdentity(group.artifactPath)}`,
     );
     for (const advisory of group.advisories ?? []) {
       const { id } = advisory;
@@ -1171,9 +1205,12 @@ function formatBundledGroups(
         advisory.advisoryPublications,
       );
       const summary = advisory.summary
-        ? `  ${sanitizeProse(advisory.summary)}`
+        ? `${advisory.severityBand ? " - " : "  "}${sanitizeProse(advisory.summary)}`
         : "";
-      lines.push(`    ${sanitizeIdentity(id)}${reference}${summary}`);
+      const score = advisory.severityBand
+        ? ` | ${wording(advisory.severityBand)}${advisory.severityScore == null ? "" : ` ${advisory.severityScore}`}${advisory.severityType === "SEVERITY_LABEL" ? " (publisher label)" : ""}`
+        : "";
+      lines.push(`    ${sanitizeIdentity(id)}${reference}${score}${summary}`);
       for (const match of advisory.matches ?? []) {
         for (const member of match.members) {
           const symbols = member.symbols.length;
@@ -1214,27 +1251,40 @@ function formatBundledGroups(
   return sources ? `${text}\n\n${sources}` : text;
 }
 
+function formatAdvisoryIds(ids: readonly string[]): string {
+  return `${ids.slice(0, 3).map(sanitizeIdentity).join(", ")}${ids.length > 3 ? ` +${ids.length - 3} more` : ""}`;
+}
+
 function formatCoverageGapCounts(
   gaps: VulnerabilityCoverageGapCount[],
-): string {
-  const counts = new Map<string, number>();
-  for (const { reason, count } of gaps)
-    counts.set(reason, (counts.get(reason) ?? 0) + count);
-  return [...counts]
+): string[] {
+  const wording: Record<string, string> = {
+    diverged_git_fix_boundary:
+      "Fix status uncertain. Check affected releases or patch history.",
+    invalid_range:
+      "Affected versions unclear. Check the publisher's release ranges.",
+    exact_publisher_unproved:
+      "Repository identity unverified. Retry when it is available.",
+    source_unavailable:
+      "Release source unavailable. Check the package and maintainer advisories.",
+    related_component_unproved:
+      "Component inclusion unverified. Check shipped files and patches.",
+  };
+  const grouped = new Map<string, { count: number; ids: Set<string> }>();
+  for (const { reason, count, advisoryIds } of gaps) {
+    const entry = grouped.get(reason) ?? { count: 0, ids: new Set<string>() };
+    entry.count += count;
+    for (const id of advisoryIds ?? []) entry.ids.add(id);
+    grouped.set(reason, entry);
+  }
+  return [...grouped]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([reason, count]) => {
-      switch (reason) {
-        case "diverged_git_fix_boundary":
-          return `${count} divergent Git fix ${count === 1 ? "boundary" : "boundaries"}`;
-        case "invalid_range":
-          return `${count} invalid ${count === 1 ? "range" : "ranges"}`;
-        case "related_component_unproved":
-          return `${count} unproved component ${count === 1 ? "match" : "matches"}`;
-        default:
-          return `${count} ${sanitizeProse(reason.replaceAll("_", " "))}`;
-      }
-    })
-    .join(", ");
+    .map(([reason, { count, ids }]) => {
+      const identity = ids.size
+        ? ` (${formatAdvisoryIds([...ids].sort())})`
+        : "";
+      return `  ${count}${identity}: ${wording[reason] ?? `Check incomplete (${sanitizeProse(reason.replaceAll("_", " "))}). See the full evidence for the next step.`}`;
+    });
 }
 
 /** Package presentation owns group order; raw source JSON remains in backend order. */
