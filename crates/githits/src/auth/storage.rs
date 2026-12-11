@@ -77,7 +77,7 @@ impl LocalAuth {
     fn read_tokens(&self, save_metadata: bool) -> Result<Option<StoredToken>, Failure> {
         let tokens = match self.mode {
             StorageMode::Keychain => keychain::load_tokens(self.keyring.as_ref(), &self.namespace)
-                .map_err(|_| self.keychain_error())?,
+                .map_err(|error| self.keychain_error(error))?,
             StorageMode::File => TOKENS
                 .migrate(&self.namespace, &self.canonical, &self.legacy, "createdAt")
                 .map_err(file_error)?,
@@ -96,7 +96,14 @@ impl LocalAuth {
         })
     }
 
-    fn keychain_error(&self) -> Failure {
+    fn keychain_error(&self, error: keyring_core::Error) -> Failure {
+        if keychain::is_read_timeout(&error) {
+            return Failure::new(
+                keychain::READ_TIMEOUT_CODE,
+                keychain::READ_TIMEOUT_MESSAGE,
+                true,
+            );
+        }
         Failure::new(
             "UNKNOWN",
             format!(
@@ -143,7 +150,7 @@ impl LockedAuth {
         match store.mode {
             StorageMode::Keychain => {
                 keychain::load_client(store.keyring.as_ref(), &store.namespace)
-                    .map_err(|_| store.keychain_error())
+                    .map_err(|error| store.keychain_error(error))
             }
             StorageMode::File => CLIENTS
                 .migrate(
@@ -174,7 +181,7 @@ impl LockedAuth {
         match store.mode {
             StorageMode::Keychain => {
                 keychain::save_client(store.keyring.as_ref(), namespace, client)
-                    .map_err(|_| store.keychain_error())?
+                    .map_err(|error| store.keychain_error(error))?
             }
             StorageMode::File => CLIENTS
                 .update(&store.canonical, namespace, Some(json!(client)))
@@ -206,7 +213,7 @@ impl LockedAuth {
         let clear_tokens = match store.mode {
             StorageMode::Keychain => {
                 keychain::clear(store.keyring.as_ref(), &namespace, Account::Tokens)
-                    .map_err(|_| store.keychain_error())
+                    .map_err(|error| store.keychain_error(error))
             }
             StorageMode::File => TOKENS
                 .update(&store.canonical, &namespace, None)
@@ -238,7 +245,7 @@ impl LockedAuth {
         match store.mode {
             StorageMode::Keychain => {
                 keychain::clear(store.keyring.as_ref(), namespace, Account::Client)
-                    .map_err(|_| store.keychain_error())
+                    .map_err(|error| store.keychain_error(error))
             }
             StorageMode::File => {
                 let mut result = Ok(());
@@ -259,7 +266,7 @@ impl LockedAuth {
         match store.mode {
             StorageMode::Keychain => {
                 keychain::save_tokens(store.keyring.as_ref(), namespace, tokens)
-                    .map_err(|_| store.keychain_error())?;
+                    .map_err(|error| store.keychain_error(error))?;
             }
             StorageMode::File => TOKENS
                 .update(&store.canonical, namespace, Some(json!(tokens)))
@@ -273,9 +280,7 @@ impl LockedAuth {
         let store = &self.store;
         let mut result = Ok(());
         match store.mode {
-            StorageMode::Keychain => {
-                let _ = keychain::clear(store.keyring.as_ref(), &store.namespace, Account::Tokens);
-            }
+            StorageMode::Keychain => self.clear_keychain_best_effort(Account::Tokens)?,
             StorageMode::File => {
                 for directory in store.file_dirs() {
                     let cleared = TOKENS.update(directory, &store.namespace, None);
@@ -285,8 +290,11 @@ impl LockedAuth {
         }
         let clear_metadata = SESSIONS.update(&store.canonical, &store.namespace, None);
         result.and(clear_metadata).map_err(file_error)?;
-        if invalid_client {
-            let _ = self.clear_active_client(&store.namespace);
+        if invalid_client
+            && let Err(error) = self.clear_active_client(&store.namespace)
+            && error.code == keychain::READ_TIMEOUT_CODE
+        {
+            return Err(error);
         }
         store.record_clear(if invalid_client {
             ClearReason::TerminalInvalidClient
@@ -296,16 +304,27 @@ impl LockedAuth {
         Ok(())
     }
 
-    pub(super) fn logout(&self) {
+    fn clear_keychain_best_effort(&self, account: Account) -> Result<(), Failure> {
         let store = &self.store;
-        let _ = keychain::clear(store.keyring.as_ref(), &store.namespace, Account::Tokens);
-        let _ = keychain::clear(store.keyring.as_ref(), &store.namespace, Account::Client);
+        match keychain::clear(store.keyring.as_ref(), &store.namespace, account) {
+            Err(error) if keychain::is_read_timeout(&error) => Err(store.keychain_error(error)),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn logout(&self) -> Result<(), Failure> {
+        let store = &self.store;
+        let keychain = self
+            .clear_keychain_best_effort(Account::Tokens)
+            .and_then(|()| self.clear_keychain_best_effort(Account::Client));
         for directory in store.file_dirs() {
             let _ = TOKENS.update(directory, &store.namespace, None);
             let _ = CLIENTS.update(directory, &store.namespace, None);
         }
         let _ = SESSIONS.update(&store.canonical, &store.namespace, None);
+        keychain?;
         store.record_clear(ClearReason::Logout);
+        Ok(())
     }
 }
 
@@ -326,6 +345,74 @@ pub(super) mod tests {
 
     const SCOPE: &str = "https://mcp.example.test";
     const OTHER: &str = "https://other.example.test";
+
+    pub(in crate::auth) fn stalled_keychain_fixture() -> (tempfile::TempDir, LocalAuth) {
+        struct StalledKeyring(keychain::read::ReadGate);
+
+        impl Keyring for StalledKeyring {
+            fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+                let (_release, wait) = std::sync::mpsc::channel::<()>();
+                self.0.read(
+                    account,
+                    std::time::Duration::from_millis(5),
+                    std::time::Duration::from_millis(75),
+                    crate::auth::KEYCHAIN_WAIT_NOTICE
+                        .try_with(Clone::clone)
+                        .ok()
+                        .flatten(),
+                    move |_| {
+                        let _ = wait.recv();
+                        Ok(None)
+                    },
+                )
+            }
+
+            fn write(&self, _account: &str, _password: &str) -> keyring_core::Result<()> {
+                panic!("a stalled read must not write credentials")
+            }
+
+            fn delete(&self, _account: &str) -> keyring_core::Result<()> {
+                Err(keychain::read_timeout())
+            }
+        }
+
+        let (home, mut store, _) = set_up();
+        store.mode = StorageMode::Keychain;
+        store.keyring = Box::new(StalledKeyring(keychain::read::ReadGate::default()));
+        (home, store)
+    }
+
+    #[tokio::test]
+    async fn stalled_keychain_read_releases_auth_lock_with_typed_failure() {
+        let (_home, store) = stalled_keychain_fixture();
+        let (error, lock_was_released) = crate::auth::session::blocking(move || {
+            let error = store.load_tokens().err().expect("read times out");
+            Ok((error, !store.state_dir.join("auth.lock").exists()))
+        })
+        .await
+        .unwrap();
+        assert!(lock_was_released);
+        assert_eq!(error.code, keychain::READ_TIMEOUT_CODE);
+        assert!(error.retryable);
+    }
+
+    #[tokio::test]
+    async fn logout_does_not_report_completion_after_a_keychain_deadline() {
+        let (_home, store) = stalled_keychain_fixture();
+        crate::auth::session::blocking(move || {
+            let store = Arc::new(store);
+            let error = store.clone().acquire()?.logout().unwrap_err();
+            assert_eq!(error.code, keychain::READ_TIMEOUT_CODE);
+            assert!(matches!(
+                DIAGNOSTICS.read(&store.canonical),
+                Err(files::DocumentError::Missing)
+            ));
+            assert!(!TOKENS.read(&store.canonical).unwrap().contains_key(SCOPE));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
 
     #[derive(Clone, Default)]
     struct FakeKeyring(Arc<Mutex<BTreeMap<String, String>>>);
@@ -600,7 +687,7 @@ pub(super) mod tests {
     fn logout_clears_all_backends_only_for_the_selected_namespace() {
         let (_home, store, keyring) = set_up();
         let store = Arc::new(store);
-        store.clone().acquire().unwrap().logout();
+        store.clone().acquire().unwrap().logout().unwrap();
         for directory in store.file_dirs() {
             for (file, field) in [("auth.json", "tokens"), ("client.json", "clients")] {
                 let value = read(directory.join(file));

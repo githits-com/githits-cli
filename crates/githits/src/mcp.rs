@@ -15,6 +15,7 @@ use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ServerHandler, ServiceExt};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{borrow::Cow, future::Future, sync::LazyLock};
 
 #[cfg(test)]
@@ -77,9 +78,11 @@ where
     F: Fn(PkgInfoInput) -> Output + Send + Sync + 'static,
     Output: Future<Output = Result<PackageOutput, Failure>> + Send + 'static,
 {
+    #[allow(deprecated)] // Clients without a progress token receive a protocol log.
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
+                .enable_logging()
                 .enable_tools()
                 .enable_tool_list_changed()
                 .enable_resources()
@@ -255,7 +258,10 @@ where
         let agent = context
             .client_info()
             .and_then(|client| attribution::agent_identity(&client.name, &client.version));
-        let run = attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request));
+        let run = crate::auth::KEYCHAIN_WAIT_NOTICE.scope(
+            Some(keychain_wait_notice(&context)),
+            attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request)),
+        );
         // rmcp drops the response to a cancelled request. Dropping this
         // future also releases work waiting on the upstream HTTP body.
         context
@@ -264,6 +270,41 @@ where
             .await
             .unwrap_or_else(|| Err(ErrorData::internal_error("Request cancelled", None)))
     }
+}
+
+#[allow(deprecated)] // MCP logging is the fallback when the call has no progress token.
+fn keychain_wait_notice(context: &RequestContext<RoleServer>) -> crate::auth::WaitNotice {
+    let peer = context.peer.clone();
+    let progress = context.meta.get_progress_token();
+    let cancelled = context.ct.clone();
+    let notified = AtomicBool::new(false);
+    crate::auth::WaitNotice::new(move || {
+        if cancelled.is_cancelled() || notified.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let peer = peer.clone();
+        let progress = progress.clone();
+        tokio::spawn(async move {
+            let message = crate::auth::WAIT_MESSAGE;
+            if let Some(token) = progress {
+                let _ = peer
+                    .notify_progress(
+                        model::ProgressNotificationParam::new(token, 0.0).with_message(message),
+                    )
+                    .await;
+            } else {
+                let _ = peer
+                    .notify_logging_message(
+                        model::LoggingMessageNotificationParam::new(
+                            model::LoggingLevel::Info,
+                            json!(message),
+                        )
+                        .with_logger("githits.keychain"),
+                    )
+                    .await;
+            }
+        });
+    })
 }
 
 impl<F, Output> McpServer<F>
@@ -936,6 +977,33 @@ pub async fn serve_stdio() -> Result<(), Failure> {
 mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[tokio::test]
+    async fn pkg_vulns_mcp_reports_a_stalled_keychain_read() {
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            call_package_report(
+                "pkg_vulns",
+                json!({"target":"pypi:apsw@3.50.1.0","format":"json"}),
+                async |_: githits_tools::VulnerabilityInput| {
+                    Err(crate::auth::stalled_keychain_fixture_error().await)
+                },
+                |input| input.format,
+            ),
+        )
+        .await
+        .expect("the tool call returns while the keychain read is stalled");
+        assert_eq!(result.is_error, Some(true));
+        let output: Value =
+            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(output["code"], "KEYCHAIN_TIMEOUT");
+        assert_eq!(output["retryable"], true);
+        assert_eq!(
+            output["error"],
+            "System keychain access timed out. Approve any keychain access prompt or unlock the keychain, then retry."
+        );
+    }
+
     #[test]
     fn grep_schema_reports_every_issue_in_schema_order() {
         let schema = githits_tools::grep_definition().input_schema;

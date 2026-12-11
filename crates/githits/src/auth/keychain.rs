@@ -1,12 +1,32 @@
 use super::{ClientRegistration, StoredToken};
 #[cfg(not(target_os = "linux"))]
 use keyring_core::Entry;
-#[cfg(any(not(target_os = "linux"), test))]
 use keyring_core::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const SERVICE: &str = "githits";
+pub(super) const READ_TIMEOUT_CODE: &str = "KEYCHAIN_TIMEOUT";
+pub(super) const READ_TIMEOUT_MESSAGE: &str = "System keychain access timed out. Approve any keychain access prompt or unlock the keychain, then retry.";
+
+#[derive(Debug)]
+struct ReadTimeout;
+
+impl std::fmt::Display for ReadTimeout {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(READ_TIMEOUT_MESSAGE)
+    }
+}
+
+impl std::error::Error for ReadTimeout {}
+
+pub(in crate::auth) fn read_timeout() -> Error {
+    Error::PlatformFailure(Box::new(ReadTimeout))
+}
+
+pub(super) fn is_read_timeout(error: &Error) -> bool {
+    matches!(error, Error::PlatformFailure(cause) if cause.is::<ReadTimeout>())
+}
 
 pub(super) trait Keyring: Send + Sync {
     fn read(&self, account: &str) -> keyring_core::Result<Option<String>>;
@@ -18,15 +38,18 @@ pub(super) struct SystemKeyring;
 
 #[cfg(target_os = "linux")]
 mod linux;
+pub(crate) mod read;
 
 #[cfg(not(target_os = "linux"))]
 impl Keyring for SystemKeyring {
     fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
-        match entry(account).and_then(|entry| entry.get_password()) {
-            Ok(password) => Ok(Some(password)),
-            Err(Error::NoEntry) => Ok(None),
-            Err(error) => Err(error),
-        }
+        read::system_read(account, |account| {
+            match entry(account).and_then(|entry| entry.get_password()) {
+                Ok(password) => Ok(Some(password)),
+                Err(Error::NoEntry) => Ok(None),
+                Err(error) => Err(error),
+            }
+        })
     }
 
     fn write(&self, account: &str, password: &str) -> keyring_core::Result<()> {
@@ -113,7 +136,7 @@ pub(super) fn clear(
 ) -> keyring_core::Result<()> {
     let account = kind.name(namespace);
     #[cfg(windows)]
-    clear_chunks(storage, &account, old_sentinel(storage, &account));
+    clear_chunks(storage, &account, old_sentinel(storage, &account)?);
     storage.delete(&account)
 }
 
@@ -201,10 +224,15 @@ fn parse_sentinel(value: &str) -> Option<(&str, usize)> {
 }
 
 #[cfg(any(windows, test))]
-fn old_sentinel(storage: &dyn Keyring, account: &str) -> Option<(String, usize)> {
-    let raw = storage.read(account).ok()??;
-    let (id, count) = parse_sentinel(&raw)?;
-    Some((id.to_owned(), count))
+fn old_sentinel(
+    storage: &dyn Keyring,
+    account: &str,
+) -> keyring_core::Result<Option<(String, usize)>> {
+    match storage.read(account) {
+        Ok(Some(raw)) => Ok(parse_sentinel(&raw).map(|(id, count)| (id.to_owned(), count))),
+        Err(error) if is_read_timeout(&error) => Err(error),
+        _ => Ok(None),
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -218,7 +246,7 @@ fn clear_chunks(storage: &dyn Keyring, account: &str, sentinel: Option<(String, 
 
 #[cfg(any(windows, test))]
 fn write_chunked(storage: &dyn Keyring, account: &str, value: &str) -> keyring_core::Result<()> {
-    let old = old_sentinel(storage, account);
+    let old = old_sentinel(storage, account)?;
     let chunks = split_chunks(value);
     if chunks.len() == 1 {
         storage.write(account, value)?;

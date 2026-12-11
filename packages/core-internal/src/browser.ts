@@ -37,6 +37,7 @@ export {
   AuthenticationError,
   ExampleResponseTimeoutError,
   GitHitsRequestTimeoutError,
+  KeychainReadTimeoutError,
   LOCAL_AUTHENTICATION_MISSING_MESSAGE,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
 } from "./services/githits-service-errors.js";

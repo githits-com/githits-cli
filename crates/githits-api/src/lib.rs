@@ -112,6 +112,8 @@ pub enum ApiError {
     /// OAuth could not complete after the public API rejected its bearer token.
     #[error("{message}")]
     AuthenticationRefreshTimeout { message: String },
+    #[error("{message}")]
+    KeychainReadTimeout { message: String },
     #[error("The public API request failed.")]
     UpstreamFailure { retryable: bool },
     #[error("The public API request failed.")]

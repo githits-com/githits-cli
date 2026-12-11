@@ -204,11 +204,12 @@ impl LoginArgs {
                 if error.rejected_client
                     && reused
                     && let Some(previous) = existing
+                    && let Err(error) =
+                        blocking(move || store.acquire()?.clear_rejected_client(&previous, &client))
+                            .await
+                    && error.code == super::keychain::READ_TIMEOUT_CODE
                 {
-                    let _ = blocking(move || {
-                        store.acquire()?.clear_rejected_client(&previous, &client)
-                    })
-                    .await;
+                    return Err(error);
                 }
                 return Err(protocol_error(format!(
                     "Failed to complete authentication: {}",
@@ -275,6 +276,9 @@ fn random_port() -> Result<u16, Failure> {
 }
 
 fn storage_failure(error: Failure) -> Failure {
+    if error.code == super::keychain::READ_TIMEOUT_CODE {
+        return error;
+    }
     protocol_error(format!(
         "Cannot persist OAuth credentials: {}",
         bounded_line(&error.message)

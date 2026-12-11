@@ -9,15 +9,20 @@ import {
  * Each test creates a fresh mock with configurable behavior.
  */
 let mockGetPassword: (
-  signal?: AbortSignal,
+  service: string,
+  account: string,
 ) => string | null | Promise<string | null> = () => null;
 let mockSetPassword: (password: string) => void = () => {};
 let mockDeleteCredential: () => boolean = () => false;
 
 mock.module("@napi-rs/keyring", () => ({
   AsyncEntry: class MockAsyncEntry {
-    async getPassword(signal?: AbortSignal): Promise<string | null> {
-      return mockGetPassword(signal);
+    constructor(
+      readonly service: string,
+      readonly account: string,
+    ) {}
+    async getPassword(): Promise<string | null> {
+      return mockGetPassword(this.service, this.account);
     }
   },
   Entry: class MockEntry {
@@ -84,19 +89,81 @@ describe("KeyringServiceImpl", () => {
     });
   });
 
-  it("reports a stalled read and exits it with a typed timeout", async () => {
-    let signal: AbortSignal | undefined;
-    mockGetPassword = (readSignal) => {
-      signal = readSignal;
-      return new Promise(() => {});
-    };
+  it("returns fast reads without a notice", async () => {
+    mockGetPassword = () => "fixture";
     const onWait = mock(() => {});
-    const service = new KeyringServiceImpl(1, 15, onWait);
-    await expect(service.getPassword("githits", "fixture")).rejects.toThrow(
-      KeychainReadTimeoutError,
+    const service = new KeyringServiceImpl(5, 100, onWait);
+    expect(await service.getPassword("githits", "fast")).toBe("fixture");
+    expect(onWait).not.toHaveBeenCalled();
+  });
+
+  it("reports one slow wait and shares the same read across callers", async () => {
+    const native = Promise.withResolvers<string>();
+    const noticed = Promise.withResolvers<string>();
+    const read = mock(() => native.promise);
+    mockGetPassword = read;
+    const onWait = mock(noticed.resolve);
+    const service = new KeyringServiceImpl(5, 1000, onWait);
+    const first = service.getPassword("githits", "fixture");
+    const joined = service.getPassword("githits", "fixture");
+    expect(await noticed.promise).toMatch(
+      /Waiting for .+ access. Approve the prompt/,
     );
+    expect(read).toHaveBeenCalledTimes(1);
+    native.resolve("fixture-result");
+    expect(await Promise.all([first, joined])).toEqual([
+      "fixture-result",
+      "fixture-result",
+    ]);
     expect(onWait).toHaveBeenCalledTimes(1);
-    expect(signal?.aborted).toBe(true);
+  });
+
+  it("waits for a different key without sharing its result", async () => {
+    const native = Promise.withResolvers<string>();
+    const read = mock((_service: string, account: string) =>
+      account === "first" ? native.promise : "second-result",
+    );
+    mockGetPassword = read;
+    const service = new KeyringServiceImpl();
+    const first = service.getPassword("githits", "first");
+    const second = service.getPassword("githits", "second");
+    await Promise.resolve();
+    expect(read.mock.calls).toEqual([["githits", "first"]]);
+    native.resolve("first-result");
+    expect(await Promise.all([first, second])).toEqual([
+      "first-result",
+      "second-result",
+    ]);
+    expect(read.mock.calls).toEqual([
+      ["githits", "first"],
+      ["githits", "second"],
+    ]);
+  });
+
+  it("retains a stalled read after a typed caller timeout", async () => {
+    const native = Promise.withResolvers<string>();
+    const read = mock(() => native.promise);
+    mockGetPassword = read;
+    const onWait = mock(() => {});
+    const service = new KeyringServiceImpl(1, 25, onWait);
+    try {
+      for (const key of ["fixture", "fixture", "another-key"]) {
+        await expect(service.getPassword("githits", key)).rejects.toThrow(
+          KeychainReadTimeoutError,
+        );
+      }
+      expect(onWait).toHaveBeenCalledTimes(1);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      native.resolve("late");
+      await native.promise;
+      // AsyncEntry.getPassword and the raw caller each settle before releasing the slot.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    mockGetPassword = () => "recovered";
+    expect(await service.getPassword("githits", "another-key")).toBe(
+      "recovered",
+    );
   });
 
   describe("setPassword", () => {

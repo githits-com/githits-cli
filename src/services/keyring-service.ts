@@ -1,4 +1,39 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { KeychainReadTimeoutError } from "@githits/core-internal";
 import { AsyncEntry, Entry } from "@napi-rs/keyring";
+
+export { KeychainReadTimeoutError };
+
+type WaitNotice = (message: string) => void;
+
+export const keychainWaitNotice = new AsyncLocalStorage<WaitNotice>();
+
+const stderrWaitNotice: WaitNotice = (message) => console.error(message);
+
+interface CredentialRead {
+  service: string;
+  account: string;
+  result: Promise<string | null>;
+  waiters: Set<WaitNotice>;
+  slow: boolean;
+  timedOut: boolean;
+}
+
+// One OS prompt can outlive a caller deadline. Keep the slot until the native
+// operation settles, including after a timeout.
+let activeRead: CredentialRead | undefined;
+
+function waitMessage(): string {
+  const store =
+    process.platform === "darwin"
+      ? "macOS Keychain"
+      : process.platform === "win32"
+        ? "Windows Credential Manager"
+        : process.platform === "linux"
+          ? "Secret Service"
+          : "system keychain";
+  return `Waiting for ${store} access. Approve the prompt or unlock the keychain.`;
+}
 
 /**
  * Service interface for system keychain operations.
@@ -32,15 +67,6 @@ export class KeychainUnavailableError extends Error {
   }
 }
 
-export class KeychainReadTimeoutError extends Error {
-  constructor() {
-    super(
-      "System keychain access timed out. Approve any keychain access prompt or unlock the keychain, then retry.",
-    );
-    this.name = "KeychainReadTimeoutError";
-  }
-}
-
 /** Preserve deadline failures when other keychain errors are best-effort. */
 export function rethrowKeychainReadTimeout(error: unknown): void {
   if (error instanceof KeychainReadTimeoutError) throw error;
@@ -66,39 +92,72 @@ function wrapKeyringError(error: unknown): never {
  */
 export class KeyringServiceImpl implements KeyringService {
   constructor(
-    private readonly noticeAfterMs = 3_000,
-    private readonly deadlineMs = process.stderr.isTTY ? 60_000 : 10_000,
-    private readonly onWait = () => {
-      if (process.stderr.isTTY) {
-        console.error(
-          "Waiting for keychain access. Respond to the system keychain prompt if one is open.",
-        );
-      }
-    },
+    private readonly noticeAfterMs = 500,
+    private readonly deadlineMs?: number,
+    private readonly onWait: WaitNotice = stderrWaitNotice,
   ) {}
 
   async getPassword(service: string, account: string): Promise<string | null> {
-    const controller = new AbortController();
-    const notice = setTimeout(this.onWait, this.noticeAfterMs);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        reject(new KeychainReadTimeoutError());
-        controller.abort();
-      }, this.deadlineMs);
-    });
-    try {
-      const read = new AsyncEntry(service, account).getPassword(
-        controller.signal,
-      );
-      return (await Promise.race([read, deadline])) ?? null;
-    } catch (error) {
-      if (error instanceof KeychainReadTimeoutError) throw error;
-      wrapKeyringError(error);
-    } finally {
-      clearTimeout(notice);
-      clearTimeout(timer);
+    const notify = keychainWaitNotice.getStore() ?? this.onWait;
+    while (true) {
+      const current = activeRead ?? this.startRead(service, account);
+      if (!current.timedOut && !current.waiters.has(notify)) {
+        current.waiters.add(notify);
+        if (current.slow) notify(waitMessage());
+      }
+      if (current.service === service && current.account === account) {
+        return current.result;
+      }
+      // A different key must wait for the OS operation without taking its
+      // value or its account-specific error. A pending prompt blocks both.
+      await current.result.catch(rethrowKeychainReadTimeout);
     }
+  }
+
+  private startRead(service: string, account: string): CredentialRead {
+    const waiters = new Set<WaitNotice>();
+    const native = Promise.resolve().then(async () => {
+      try {
+        return (await new AsyncEntry(service, account).getPassword()) ?? null;
+      } catch (error) {
+        wrapKeyringError(error);
+      }
+    });
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      deadlineTimer = setTimeout(
+        () => {
+          current.timedOut = true;
+          reject(new KeychainReadTimeoutError());
+        },
+        this.deadlineMs ??
+          (process.stderr.isTTY && !keychainWaitNotice.getStore()
+            ? 60_000
+            : 10_000),
+      );
+    });
+    const notice = setTimeout(() => {
+      current.slow = true;
+      for (const notify of waiters) notify(waitMessage());
+    }, this.noticeAfterMs);
+    const current: CredentialRead = {
+      service,
+      account,
+      waiters,
+      slow: false,
+      timedOut: false,
+      result: Promise.race([native, deadline]).finally(() => {
+        clearTimeout(deadlineTimer);
+        clearTimeout(notice);
+        waiters.clear();
+      }),
+    };
+    activeRead = current;
+    const release = (): void => {
+      activeRead = undefined;
+    };
+    void native.then(release, release);
+    return current;
   }
 
   async setPassword(
