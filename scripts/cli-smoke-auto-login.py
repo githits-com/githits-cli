@@ -1,4 +1,4 @@
-"""Compare the CLI auto-login entry points with a loopback OAuth and Accounts fixture."""
+"""Compare the CLI auto-login entry points with loopback service fixtures."""
 
 import errno
 import json
@@ -33,6 +33,10 @@ JSON_LINE = re.compile(r'(\{[^\n]*\})$', re.M)
 TERMS = ["settings", "terms"]
 TERMS_ACCEPT = [*TERMS, "accept"]
 EXAMPLE_PATHS = ("/search", "/v1/examples/search")
+RESEARCH_ARGS = ["research", "npm:express", "How does routing work?"]
+RESEARCH_ANSWER = {"display_markdown": "Fixture research answer."}
+RESEARCH_STREAM = "/v1/experimental/research/stream"
+NATIVE_GREP = "/v1/grep"
 LOOPBACK = build_opener(ProxyHandler({}))
 
 
@@ -41,9 +45,11 @@ class Fixture(BaseHTTPRequestHandler):
         pass
 
     def reply(self, payload, status=200):
-        body = json.dumps(payload).encode()
+        self.reply_bytes(json.dumps(payload).encode(), status, "application/json")
+
+    def reply_bytes(self, body, status, content_type):
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -73,12 +79,22 @@ class Fixture(BaseHTTPRequestHandler):
             else:
                 assert form["grant_type"] in (["authorization_code"], ["refresh_token"])
                 self.reply(TOKENS)
-        elif path in EXAMPLE_PATHS:
+        elif path in (*EXAMPLE_PATHS, NATIVE_GREP):
             assert self.headers["Authorization"] == "Bearer fixture-access"
             self.reply({"code": "TERMS_ACCEPTANCE_REQUIRED",
                         "detail": "Terms acceptance required.",
                         "terms_url": "https://example.test/terms",
                         "acceptance_url": "https://example.test/accept"}, 403)
+        elif path in ("/ask", RESEARCH_STREAM):
+            assert self.headers["Authorization"] == "Bearer fixture-access"
+            assert json.loads(body) == {
+                "target": RESEARCH_ARGS[1], "question": RESEARCH_ARGS[2], "source_format": "cli",
+            }
+            if path == RESEARCH_STREAM:
+                frame = f"event: result\ndata: {json.dumps(RESEARCH_ANSWER)}\n\n"
+                self.reply_bytes(frame.encode(), 200, "text/event-stream")
+            else:
+                self.reply(RESEARCH_ANSWER)
         elif path in (SETTINGS, ACCEPT):
             assert self.headers["Authorization"] == "Bearer fixture-access"
             self.reply({**ACCOUNT, "terms_required": path != ACCEPT})
@@ -201,7 +217,7 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
         return code, output["stdout"], output["stderr"], server.requests
 
 
-def check(server, entry):
+def check(server, entry, research_path):
     code, stdout, stderr, calls = run(server, entry, [*TERMS, "--json"], seed="stale")
     assert code == 0 and json.loads(stdout) == {"terms_required": True}
     assert "Authentication complete. Loading terms status..." in stderr
@@ -237,6 +253,28 @@ def check(server, entry):
     assert calls[-1][1] in EXAMPLE_PATHS
     assert sum(path == "/register" for _, path in calls) == 1
 
+    for json_flag in ([], ["--json"]):
+        code, stdout, stderr, calls = run(server, entry, [*RESEARCH_ARGS, *json_flag])
+        assert code == 0
+        if json_flag:
+            assert json.loads(stdout) == RESEARCH_ANSWER
+        else:
+            assert stdout.strip() == RESEARCH_ANSWER["display_markdown"]
+        assert "Authentication complete. Running research..." in stderr
+        assert calls == [
+            ("GET", DISCOVER), ("POST", "/register"), ("POST", "/token"), ("POST", research_path),
+        ]
+
+    code, stdout, stderr, calls = run(
+        server, entry, [*RESEARCH_ARGS, "--json"], mode="cancel",
+    )
+    assert code == 1 and stdout == "" and calls == [("GET", DISCOVER), ("POST", "/register")]
+    assert json.loads(stderr.splitlines()[-1])["code"] == "AUTH_REQUIRED"
+
+    code, stdout, stderr, calls = run(server, entry, ["research", "--json"])
+    assert code == 1 and stdout == "" and not calls
+    assert "Provide a question" in stderr
+
     eligible = ["pkg", "info", "npm:express", "--json"]
     for mode, expected_calls in [
         ("cancel", [("GET", DISCOVER), ("POST", "/register")]),
@@ -268,7 +306,6 @@ def check(server, entry):
         assert json.loads(stderr)["code"] == "AUTH_REQUIRED", seed
 
     for args, expected in [
-        (["grep", "router", "npm:express"], "AUTH_REQUIRED"),
         (["settings", "set", "license-mode", "bogus"], None),
         (["settings", "get", "unknown"], "INVALID_ARGUMENT"),
         (["settings", "clear", "license-mode"], "INVALID_ARGUMENT"),
@@ -295,9 +332,26 @@ def main():
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            for name, entry in [("TypeScript", [bun, str(typescript)]), ("Rust", [str(native)])]:
-                check(server, entry)
+            for name, entry, research_path in [
+                ("TypeScript", [bun, str(typescript)], "/ask"),
+                ("Rust", [str(native)], RESEARCH_STREAM),
+            ]:
+                check(server, entry, research_path)
                 print(f"{name} automatic sign-in parity cases passed")
+            # TypeScript opts legacy `code grep` into sign-in. Native `grep` is
+            # the equivalent authenticated command in its smaller CLI surface.
+            grep = ["grep", "router", "npm:express", "--json"]
+            code, stdout, stderr, calls = run(server, [bun, str(typescript)], grep)
+            assert code == 1 and stdout == "" and not calls
+            assert json.loads(stderr)["code"] == "AUTH_REQUIRED"
+
+            code, stdout, stderr, calls = run(server, [str(native)], grep)
+            assert code == 1 and stdout == ""
+            assert "Authentication complete. Running command..." in stderr
+            assert json.loads(stderr.splitlines()[-1])["code"] == "TERMS_ACCEPTANCE_REQUIRED"
+            assert calls == [
+                ("GET", DISCOVER), ("POST", "/register"), ("POST", "/token"), ("POST", NATIVE_GREP),
+            ]
             # The native public API lacks explanations, so this is a local error.
             args = ["example", "fixture query", "--explain", "--json"]
             code, stdout, stderr, calls = run(server, [str(native)], args)

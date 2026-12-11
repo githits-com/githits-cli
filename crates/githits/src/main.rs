@@ -139,7 +139,9 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Ok(parsed) => parsed,
         Err(exit) => return exit,
     };
-    if let Some(auto_login) = auto_login
+    // Research validates its request before offering sign-in.
+    if !matches!(&cli.command, Command::Research(_))
+        && let Some(auto_login) = &auto_login
         && let Err(exit) = auto_login.run().await
     {
         return exit;
@@ -156,7 +158,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Command::List(args) => args.run().await,
         Command::Read(args) => args.run().await,
         Command::Resolve(args) => args.run().await,
-        Command::Research(args) => args.run().await,
+        Command::Research(args) => args.run(auto_login).await,
         Command::Search(args) => args.run().await,
         Command::SearchStatus(args) => args.run().await,
         Command::Settings(args) => args.run().await,
@@ -232,26 +234,33 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
     }
 }
 
-fn cli_auto_login(matches: &ArgMatches) -> Option<AutoLogin> {
-    let (name, args) = matches.subcommand()?;
-    let (continuation, args) = match name {
-        "example" if !args.get_flag("explain") => {
-            ("Authentication complete. Running example search...", args)
-        }
-        "list" => ("Authentication complete. Listing target inventory...", args),
-        "resolve" => ("Authentication complete. Resolving target...", args),
-        "read" | "search" | "search-status" => {
-            ("Authentication complete. Running command...", args)
-        }
-        "pkg" => match args.subcommand()? {
-            ("info" | "deps" | "vulns" | "changelog" | "upgrade-review", args) => {
-                ("Authentication complete. Running command...", args)
-            }
-            _ => return None,
-        },
-        // Settings runs sign-in after its own validation and confirmation.
+fn auto_login_continuation(path: &[&str]) -> Option<&'static str> {
+    // Follow TypeScript command-metadata.ts for the corresponding service commands.
+    Some(match path {
+        ["example"] => "Authentication complete. Running example search...",
+        ["list"] => "Authentication complete. Listing target inventory...",
+        ["resolve"] => "Authentication complete. Resolving target...",
+        ["research"] => "Authentication complete. Running research...",
+        ["grep" | "read" | "search" | "search-status"]
+        | [
+            "pkg",
+            "info" | "deps" | "vulns" | "changelog" | "upgrade-review",
+        ] => "Authentication complete. Running command...",
         _ => return None,
-    };
+    })
+}
+
+fn cli_auto_login(mut args: &ArgMatches) -> Option<AutoLogin> {
+    let mut path = Vec::new();
+    while let Some((name, subcommand)) = args.subcommand() {
+        path.push(name);
+        args = subcommand;
+    }
+    let continuation = auto_login_continuation(&path)?;
+    // The native public Example API cannot serve explanations, so this is a local error.
+    if path == ["example"] && args.get_flag("explain") {
+        return None;
+    }
     Some(AutoLogin {
         continuation,
         json: args.get_flag("json"),
@@ -676,6 +685,98 @@ fn error_text(error: &Failure, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn every_cli_command_has_an_auto_login_classification() {
+        // These paths bypass the central policy. Settings owns its sign-in ordering.
+        let mut excluded = BTreeMap::from([
+            (
+                "auth status",
+                "Reports credential state, including missing credentials.",
+            ),
+            ("login", "Starts explicit sign-in."),
+            (
+                "logout",
+                "Removes local credentials and must work without a session.",
+            ),
+            (
+                "doctor",
+                "Diagnoses local configuration and credential storage.",
+            ),
+            (
+                "mcp start",
+                "Agent hosts start stdio MCP without interactive sign-in.",
+            ),
+            (
+                "code diff",
+                "Uses credentials but stays outside the TypeScript auto-login policy.",
+            ),
+            (
+                "settings",
+                "Loads preferences using sign-in in the Settings handler.",
+            ),
+            (
+                "settings show",
+                "Loads preferences using sign-in in the Settings handler.",
+            ),
+            (
+                "settings get",
+                "Validates the key before sign-in in the Settings handler.",
+            ),
+            (
+                "settings set",
+                "Validates the change before sign-in in the Settings handler.",
+            ),
+            (
+                "settings clear",
+                "Validates the key before sign-in in the Settings handler.",
+            ),
+            (
+                "settings terms",
+                "Loads terms status using sign-in in the Settings handler.",
+            ),
+            (
+                "settings terms accept",
+                "Confirms acceptance before sign-in in the Settings handler.",
+            ),
+        ]);
+
+        fn walk<'a>(
+            command: &'a clap::Command,
+            path: &mut Vec<&'a str>,
+            excluded: &mut BTreeMap<&str, &str>,
+        ) {
+            if !path.is_empty()
+                && (command.get_subcommands().next().is_none()
+                    || !command.is_subcommand_required_set())
+            {
+                let eligible = auto_login_continuation(path).is_some();
+                let label = path.join(" ");
+                let reason = excluded.remove(label.as_str());
+                assert_ne!(
+                    eligible,
+                    reason.is_some(),
+                    "classify `{label}` exactly once"
+                );
+                if eligible {
+                    assert!(
+                        command.get_arguments().any(|arg| arg.get_id() == "json"),
+                        "`{label}` needs a JSON flag"
+                    );
+                }
+            }
+            for subcommand in command.get_subcommands() {
+                path.push(subcommand.get_name());
+                walk(subcommand, path, excluded);
+                path.pop();
+            }
+        }
+
+        // Walk authored commands before Clap adds its generated help subcommands.
+        walk(&Cli::command(), &mut Vec::new(), &mut excluded);
+        assert!(excluded.is_empty(), "stale exclusions: {excluded:?}");
+    }
 
     #[test]
     fn auto_login_uses_the_cli_command_and_its_json_flag() {
@@ -693,6 +794,11 @@ mod tests {
                 "resolve express",
                 "Authentication complete. Resolving target...",
             ),
+            (
+                "research npm:express question",
+                "Authentication complete. Running research...",
+            ),
+            ("grep router npm:express", generic),
             ("read npm:express README.md", generic),
             ("search query --in npm:express", generic),
             ("search-status fixture-ref", generic),
@@ -715,7 +821,6 @@ mod tests {
         }
 
         for command in [
-            "grep router npm:express --json",
             "code diff npm:express 4.18.1..4.18.2 --json",
             "example query --explain --json",
             "settings terms accept --json",

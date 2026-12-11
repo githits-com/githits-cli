@@ -14,7 +14,7 @@ pub(crate) struct AutoLogin {
 }
 
 impl AutoLogin {
-    pub(crate) async fn run(self) -> Result<(), ExitCode> {
+    pub(crate) async fn run(&self) -> Result<(), ExitCode> {
         if !stdin().is_terminal()
             || !stdout().is_terminal()
             || env::var_os("GITHITS_API_TOKEN").is_some_and(|token| !token.is_empty())

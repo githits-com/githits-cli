@@ -3,4 +3,4 @@
 "@githits/mcp": none
 ---
 
-- **Native interactive sign-in** - Eligible commands in a terminal can open browser sign-in and resume after authentication. Settings checks arguments and confirms terms acceptance before sign-in.
+- **Native interactive sign-in** - Eligible commands, including `research` and `grep`, can open browser sign-in in a terminal and resume after authentication. Research and Settings validate input before sign-in.

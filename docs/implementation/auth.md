@@ -281,11 +281,15 @@ rotated credential under the lock, so another request can use it.
 
 ### Interactive automatic sign-in
 
-The native CLI checks the parsed command against the TypeScript automatic
-sign-in policy. It offers browser sign-in for eligible commands only when
-both stdin and stdout are terminals. Piped commands and MCP retain their
-ordinary authentication errors. Settings validates keys and values and
+The native CLI follows the TypeScript automatic sign-in policy for the
+corresponding service commands. Native `grep` is eligible because it uses the
+authenticated API and covers the role of TypeScript `code grep`. The CLI
+offers browser sign-in only when both stdin and stdout are terminals. Piped
+commands and MCP retain their ordinary authentication errors. Research validates
+its request before offering sign-in. Settings validates keys and values and
 obtains any required Terms of Service confirmation before offering sign-in.
+The native command classification test requires each invocable command path to
+declare its eligibility or its reason for bypassing the central sign-in check.
 
 The bootstrap skips browser sign-in when an environment token is set or
 the current MCP namespace has session metadata at most ten minutes old
