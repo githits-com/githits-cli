@@ -6,6 +6,7 @@ import { FetchTimeoutError } from "@githits/core-internal";
 import { TokenExchangeError } from "../services/auth-service.js";
 import { AuthStorageImpl } from "../services/auth-storage.js";
 import { FileSystemServiceImpl } from "../services/filesystem-service.js";
+import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { LockedAuthStorage } from "../services/locked-auth-storage.js";
 import {
   createMockAuthService,
@@ -446,6 +447,28 @@ describe("loginAction", () => {
 
 describe("loginFlow", () => {
   const mcpUrl = "https://mcp.githits.com";
+
+  it("preserves a keychain read timeout for the CLI error boundary", async () => {
+    const timeout = new KeychainReadTimeoutError();
+    const authService = createMockAuthService();
+    await expect(
+      loginFlow(
+        {},
+        {
+          authService,
+          authStorage: createMockAuthStorage({
+            loadTokens: mock(async () => {
+              throw timeout;
+            }),
+          }),
+          browserService: createMockBrowserService(),
+          mcpUrl,
+        },
+        silentLoginOutput,
+      ),
+    ).rejects.toBe(timeout);
+    expect(authService.discoverEndpoints).not.toHaveBeenCalled();
+  });
 
   it("returns success after completing OAuth flow", async () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});

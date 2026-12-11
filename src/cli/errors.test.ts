@@ -124,7 +124,9 @@ describe("handleCliError", () => {
     const text = captureCliError(error);
     const json = captureCliError(error, true);
     expect(text.exitCodes).toEqual([1]);
-    expect(text.output).toContain("Unlock the keychain, then retry.");
+    expect(text.output).toContain(
+      "Approve any keychain access prompt or unlock the keychain, then retry.",
+    );
     expect(json.exitCodes).toEqual([1]);
     expect(JSON.parse(json.output)).toEqual({
       error: error.message,

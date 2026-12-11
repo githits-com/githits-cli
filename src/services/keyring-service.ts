@@ -34,7 +34,9 @@ export class KeychainUnavailableError extends Error {
 
 export class KeychainReadTimeoutError extends KeychainUnavailableError {
   constructor() {
-    super("System keychain access timed out. Unlock the keychain, then retry.");
+    super(
+      "System keychain access timed out. Approve any keychain access prompt or unlock the keychain, then retry.",
+    );
     this.name = "KeychainReadTimeoutError";
   }
 }
@@ -60,9 +62,13 @@ function wrapKeyringError(error: unknown): never {
 export class KeyringServiceImpl implements KeyringService {
   constructor(
     private readonly noticeAfterMs = 3_000,
-    private readonly deadlineMs = 10_000,
+    private readonly deadlineMs = process.stderr.isTTY ? 60_000 : 10_000,
     private readonly onWait = () => {
-      if (process.stderr.isTTY) console.error("Waiting for keychain access...");
+      if (process.stderr.isTTY) {
+        console.error(
+          "Waiting for keychain access. Respond to the system keychain prompt if one is open.",
+        );
+      }
     },
   ) {}
 

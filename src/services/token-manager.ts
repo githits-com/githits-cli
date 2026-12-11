@@ -11,6 +11,7 @@ import {
   type TerminalRefreshFailureReason,
 } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
+import { KeychainReadTimeoutError } from "./keyring-service.js";
 import {
   type LockingAuthStorage,
   withAuthStorageLock,
@@ -160,6 +161,7 @@ export class TokenManager implements TokenProvider {
       try {
         refresh = await this.refreshFromGetToken();
       } catch (error) {
+        if (error instanceof KeychainReadTimeoutError) throw error;
         if (!expired) return currentToken;
         throw error;
       }
@@ -216,7 +218,12 @@ export class TokenManager implements TokenProvider {
       // A force refresh must not reuse a softer getToken refresh that may
       // return externally written credentials without hitting the token
       // endpoint, but later getToken calls should join this stricter work.
-      const softResult = await this.softRefreshPromise?.catch(() => undefined);
+      const softResult = await this.softRefreshPromise?.catch(
+        (error: unknown) => {
+          if (error instanceof KeychainReadTimeoutError) throw error;
+          return undefined;
+        },
+      );
       if (softResult?.accessToken && softResult.refreshedViaEndpoint) {
         return softResult;
       }

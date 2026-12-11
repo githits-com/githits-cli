@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import { FetchTimeoutError } from "@githits/core-internal";
 import { TokenRefreshError } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
+import { KeychainReadTimeoutError } from "./keyring-service.js";
 import {
   createMockAuthService,
   createMockAuthStorage,
@@ -287,6 +288,25 @@ describe("TokenManager", () => {
       // Subsequent call should also return the token (cache must not be cleared)
       const result2 = await manager.getToken();
       expect(result2).toBe(tokenData.accessToken);
+    });
+
+    it("preserves a keychain timeout during proactive refresh", async () => {
+      const timeout = new KeychainReadTimeoutError();
+      const tokenData = createValidTokenData({
+        createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 2 * 60_000).toISOString(),
+      });
+      const { manager, authService } = createTokenManager({
+        authService: createMockAuthService(),
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(async () => tokenData),
+          loadClient: mock(async () => {
+            throw timeout;
+          }),
+        }),
+      });
+      await expect(manager.getToken()).rejects.toBe(timeout);
+      expect(authService.refreshAccessToken).not.toHaveBeenCalled();
     });
 
     it("returns the current token when non-throwing proactive refresh fails", async () => {

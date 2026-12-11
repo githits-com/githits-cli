@@ -18,6 +18,7 @@ import type { ExecService } from "../../services/exec-service.js";
 import { ExecServiceImpl } from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import { FileSystemServiceImpl } from "../../services/filesystem-service.js";
+import { KeychainReadTimeoutError } from "../../services/keyring-service.js";
 import type {
   CheckboxChoice,
   PromptService,
@@ -2129,7 +2130,8 @@ async function getStagedInstallAuthStatus(
       ? new Date(tokens.expiresAt) < new Date()
       : false;
     return tokens && !expired ? "authenticated" : "required";
-  } catch {
+  } catch (error) {
+    if (error instanceof KeychainReadTimeoutError) throw error;
     return "not_checked";
   }
 }
@@ -2644,6 +2646,7 @@ async function runInitAuthentication(
         createInitLoginOutput(),
       );
     } catch (error) {
+      if (error instanceof KeychainReadTimeoutError) throw error;
       const msg = error instanceof Error ? error.message : String(error);
       loginResult = { status: "failed", message: msg };
     }
