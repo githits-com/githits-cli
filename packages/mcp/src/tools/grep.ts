@@ -18,7 +18,11 @@ import { formatGrepText } from "../shared/grep-text.js";
 import { withIndexingRetryAction } from "../shared/mapped-error-text.js";
 import { serviceRequestArgs } from "../shared/service-request-args.js";
 import { CODE_GREP_GUARDRAIL } from "./guardrails.js";
-import { mcpMappedErrorResult, throwIfCallerCancellation } from "./shared.js";
+import {
+  mcpMappedErrorResult,
+  REPOSITORY_URL_GUIDANCE,
+  throwIfCallerCancellation,
+} from "./shared.js";
 import {
   OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
   type ToolDefinition,
@@ -50,7 +54,8 @@ const targetSchema = z.object({
   target: z
     .string()
     .describe(
-      "Package `npm:express@5.2.1`, repository `github:expressjs/express@v5.2.1` or `launchpad:~owner/+git/repo@ref` (`lp:PROJECT` also accepted), or hosted docs `site:expressjs.com/en/5x`.",
+      "Package `npm:express@5.2.1`, repository `github:expressjs/express@v5.2.1` or `launchpad:~owner/+git/repo@ref` (`lp:PROJECT` also accepted), or hosted docs `site:expressjs.com/en/5x`. " +
+        REPOSITORY_URL_GUIDANCE,
     ),
   corpus: z
     .enum(["source", "documentation", "all"])

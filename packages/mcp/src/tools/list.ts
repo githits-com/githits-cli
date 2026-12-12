@@ -21,7 +21,11 @@ import { projectListResult } from "../shared/list-response.js";
 import { formatListText } from "../shared/list-text.js";
 import { withIndexingRetryAction } from "../shared/mapped-error-text.js";
 import { serviceRequestArgs } from "../shared/service-request-args.js";
-import { mcpMappedErrorResult, throwIfCallerCancellation } from "./shared.js";
+import {
+  mcpMappedErrorResult,
+  REPOSITORY_URL_GUIDANCE,
+  throwIfCallerCancellation,
+} from "./shared.js";
 import {
   OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
   type ToolDefinition,
@@ -57,7 +61,8 @@ const schema: ZodRawShape = {
   target: z
     .string()
     .describe(
-      "Known package such as `npm:express@5.2.1`, repository such as `github:expressjs/express` or `launchpad:~owner/+git/repo` (`lp:PROJECT` also accepted), or hosted docs site such as `site:expressjs.com`.",
+      "Known package such as `npm:express@5.2.1`, repository such as `github:expressjs/express` or `launchpad:~owner/+git/repo` (`lp:PROJECT` also accepted), or hosted docs site such as `site:expressjs.com`. " +
+        REPOSITORY_URL_GUIDANCE,
     ),
   paths: z
     .array(z.string())

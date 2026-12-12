@@ -26,6 +26,7 @@ import { SEARCH_GUARDRAIL } from "./guardrails.js";
 import {
   addLocalMcpAuthAction,
   mcpMappedErrorResult,
+  REPOSITORY_URL_GUIDANCE,
   throwIfCallerCancellation,
 } from "./shared.js";
 import {
@@ -59,9 +60,7 @@ export interface SearchArgs {
 const searchTargetSchema = z
   .string()
   .min(1)
-  .describe(
-    "Compact package, repository, or site target; see target for forms.",
-  );
+  .describe("Package, repository, or site target; see target for forms.");
 
 const schema: ZodRawShape = {
   query: z
@@ -73,13 +72,14 @@ const schema: ZodRawShape = {
   target: searchTargetSchema
     .optional()
     .describe(
-      "One compact target: `npm:react@version`, `github:facebook/react@ref`, `launchpad:~owner/+git/repo@ref` (`lp:PROJECT` also accepted), or `site:react.dev`. Package @version is exact or a numeric prefix. Omit the suffix for the latest package version or repository default branch; a ref may be a branch, tag, or commit. `#` is for semantic fragments. For a docs page URL use read with that URL as target and no path; search docs with a package, repository, or site: target. Do not also pass `targets`.",
+      "One target. Examples of compact forms: `npm:react@version`, `github:facebook/react@ref`, `launchpad:~owner/+git/repo@ref` (`lp:PROJECT` also accepted), or `site:react.dev`. Package @version is exact or a numeric prefix. Omit the suffix for the latest package version or repository default branch; a ref may be a branch, tag, or commit. `#` is for semantic fragments. For a docs page URL use read with that URL as target and no path; search docs with a package, repository, or site: target. Do not also pass `targets`. " +
+        REPOSITORY_URL_GUIDANCE,
     ),
   targets: z
     .array(searchTargetSchema)
     .max(20)
     .optional()
-    .describe("Up to 20 compact targets. Do not also pass `target`."),
+    .describe("Up to 20 targets. Do not also pass `target`."),
   source: z
     .enum(["docs", "code", "symbol"])
     .optional()

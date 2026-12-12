@@ -26,6 +26,18 @@ describe("kernel.org HTTPS origins", () => {
   const git = `${root}/git/git.git`;
   const sha = "fbe8d3079d4a96aeb4e4529cc93cc0043b759a05";
 
+  it("trims surrounding whitespace before checking the literal origin", () => {
+    expect(parseRepositoryTargetSpec(` ${git}@main `)).toEqual({
+      repoUrl: git,
+      gitRef: "main",
+    });
+    expect(() =>
+      parseRepositoryTargetSpec(
+        ` ${git.replace("git.kernel.org", "GIT.kernel.org")} `,
+      ),
+    ).toThrow();
+  });
+
   it.each([
     [git, undefined],
     [git, "v2.48.0"],

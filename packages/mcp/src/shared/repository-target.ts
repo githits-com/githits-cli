@@ -300,7 +300,7 @@ function parseRepositoryTarget(
   // keep a trailing slash visible to the kernel.org path validator.
   if (
     provider.host === "git.kernel.org" &&
-    !spec.startsWith(`https://${provider.host}/`)
+    !normalised.startsWith(`https://${provider.host}/`)
   )
     throw new InvalidArgumentError(
       `Expected an exact kernel.org HTTPS origin. ${guidance}`,

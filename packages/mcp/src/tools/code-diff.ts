@@ -9,7 +9,11 @@ import {
 import { buildCodeDiffSuccessPayload } from "../shared/code-diff-response.js";
 import { mapCodeNavigationError } from "../shared/code-navigation-error-map.js";
 import { serviceRequestArgs } from "../shared/service-request-args.js";
-import { mcpMappedErrorResult, throwIfCallerCancellation } from "./shared.js";
+import {
+  mcpMappedErrorResult,
+  REPOSITORY_URL_GUIDANCE,
+  throwIfCallerCancellation,
+} from "./shared.js";
 import {
   OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
   type ToolDefinition,
@@ -32,7 +36,8 @@ const schema: ZodRawShape = {
   target: z
     .string()
     .describe(
-      "One unversioned compact target string such as `npm:express`, `github:expressjs/express`, or `launchpad:~owner/+git/repo` (`lp:PROJECT` also accepted). Do not embed a version or ref.",
+      "One unversioned target string such as `npm:express`, `github:expressjs/express`, or `launchpad:~owner/+git/repo` (`lp:PROJECT` also accepted). Do not embed a version or ref. " +
+        REPOSITORY_URL_GUIDANCE,
     ),
   from: z
     .string()

@@ -76,18 +76,18 @@
             "description": "Focused missing behavior, API names, or exact text; omit redundant target/version keywords. Space-separate inline qualifiers, e.g. `createApplication kind:function category:callable path:lib/ intent:production lang:javascript`; no comma separators or trailing punctuation. Use `name:Router` for a name; qualifiers support query boolean syntax."
           },
           "target": {
-            "description": "One compact target: `npm:react@version`, `github:facebook/react@ref`, `launchpad:~owner/+git/repo@ref` (`lp:PROJECT` also accepted), or `site:react.dev`. Package @version is exact or a numeric prefix. Omit the suffix for the latest package version or repository default branch; a ref may be a branch, tag, or commit. `#` is for semantic fragments. For a docs page URL use read with that URL as target and no path; search docs with a package, repository, or site: target. Do not also pass `targets`.",
+            "description": "One target. Examples of compact forms: `npm:react@version`, `github:facebook/react@ref`, `launchpad:~owner/+git/repo@ref` (`lp:PROJECT` also accepted), or `site:react.dev`. Package @version is exact or a numeric prefix. Omit the suffix for the latest package version or repository default branch; a ref may be a branch, tag, or commit. `#` is for semantic fragments. For a docs page URL use read with that URL as target and no path; search docs with a package, repository, or site: target. Do not also pass `targets`. Pass supported HTTPS repository URLs unchanged. Never substitute a mirror.",
             "type": "string",
             "minLength": 1
           },
           "targets": {
-            "description": "Up to 20 compact targets. Do not also pass `target`.",
+            "description": "Up to 20 targets. Do not also pass `target`.",
             "maxItems": 20,
             "type": "array",
             "items": {
               "type": "string",
               "minLength": 1,
-              "description": "Compact package, repository, or site target; see target for forms."
+              "description": "Package, repository, or site target; see target for forms."
             }
           },
           "source": {
@@ -194,7 +194,7 @@
         "properties": {
           "target": {
             "type": "string",
-            "description": "Known package such as `npm:express@5.2.1`, repository such as `github:expressjs/express` or `launchpad:~owner/+git/repo` (`lp:PROJECT` also accepted), or hosted docs site such as `site:expressjs.com`."
+            "description": "Known package such as `npm:express@5.2.1`, repository such as `github:expressjs/express` or `launchpad:~owner/+git/repo` (`lp:PROJECT` also accepted), or hosted docs site such as `site:expressjs.com`. Pass supported HTTPS repository URLs unchanged. Never substitute a mirror."
           },
           "paths": {
             "description": "Omit or pass [] to browse the root; never pass blank entries. Package/repository paths are relative: do not use / for their root. Literal paths and globs form a union. Only site paths accept a leading /; / selects the site root.",
@@ -288,7 +288,7 @@
         "properties": {
           "target": {
             "type": "string",
-            "description": "Docs: {\"target\":\"https://docs.example/guide\"} with no path or selector; copy returned URLs/docs IDs unchanged, never into path. site: targets need an exact page path (/ for root). Files: compact package/repo target plus relative path; target#symbol restricts to path when supplied."
+            "description": "Docs: {\"target\":\"https://docs.example/guide\"} with no path or selector; copy returned URLs/docs IDs unchanged, never into path. site: targets need an exact page path (/ for root). Files: package/repo target plus relative path; target#symbol restricts to path when supplied. Pass supported HTTPS repository URLs unchanged. Never substitute a mirror."
           },
           "path": {
             "description": "Exact target-relative file or site-page path from supplied or returned locators; do not repeat site scope. Omit for docs URL/ID targets, and for symbols unless the declaration file is known, not its caller. Empty means omitted.",
@@ -347,7 +347,7 @@
               "properties": {
                 "target": {
                   "type": "string",
-                  "description": "Package `npm:express@5.2.1`, repository `github:expressjs/express@v5.2.1` or `launchpad:~owner/+git/repo@ref` (`lp:PROJECT` also accepted), or hosted docs `site:expressjs.com/en/5x`."
+                  "description": "Package `npm:express@5.2.1`, repository `github:expressjs/express@v5.2.1` or `launchpad:~owner/+git/repo@ref` (`lp:PROJECT` also accepted), or hosted docs `site:expressjs.com/en/5x`. Pass supported HTTPS repository URLs unchanged. Never substitute a mirror."
                 },
                 "corpus": {
                   "description": "Filters repository files (default all); selected hosted docs are unaffected. Omit for sites.",
@@ -526,7 +526,7 @@
         "properties": {
           "target": {
             "type": "string",
-            "description": "One unversioned compact target string such as `npm:express`, `github:expressjs/express`, or `launchpad:~owner/+git/repo` (`lp:PROJECT` also accepted). Do not embed a version or ref."
+            "description": "One unversioned target string such as `npm:express`, `github:expressjs/express`, or `launchpad:~owner/+git/repo` (`lp:PROJECT` also accepted). Do not embed a version or ref. Pass supported HTTPS repository URLs unchanged. Never substitute a mirror."
           },
           "from": {
             "type": "string",
@@ -898,7 +898,7 @@
         "type": "object",
         "properties": {
           "target": {
-            "description": "Optional canonical open-source package or repository target, such as npm:express or github:expressjs/express. Never a docs site (site:): research covers the project's code and docs. Omit target and thread_id to identify the target from the question.",
+            "description": "Optional canonical open-source package or repository target, such as npm:express or github:expressjs/express. Never a docs site (site:): research covers the project's code and docs. Omit target and thread_id to identify the target from the question. Pass supported HTTPS repository URLs unchanged. Never substitute a mirror.",
             "type": "string",
             "minLength": 1
           },
