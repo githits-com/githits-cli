@@ -1,5 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { type AgentInfo, getEnvSessionId } from "@githits/core-internal";
+import {
+  type AgentInfo,
+  DEFAULT_MCP_URL,
+  getEnvSessionId,
+} from "@githits/core-internal";
 import {
   loadGitHitsSkill,
   type McpServerMetadata,
@@ -185,16 +189,25 @@ function showMcpSetupInstructions(): void {
   );
   console.log("  claude mcp add githits -- githits mcp start\n");
 
-  console.log(highlight("Cursor / VS Code", useColors));
-  console.log("  Add to your MCP settings JSON:");
+  console.log(highlight("Cursor", useColors));
+  console.log("  Add to .cursor/mcp.json and sign in through Cursor:");
   console.log(
     dim(
-      '  { "mcpServers": { "githits": { "command": "githits", "args": ["mcp", "start"] } } }',
+      `  { "mcpServers": { "GitHits": { "url": "${DEFAULT_MCP_URL}" } } }`,
       useColors,
     ),
   );
   console.log("");
 
+  console.log(highlight("VS Code", useColors));
+  console.log("  Add to .vscode/mcp.json:");
+  console.log(
+    dim(
+      '  { "servers": { "GitHits": { "type": "stdio", "command": "githits", "args": ["mcp", "start"] } } }',
+      useColors,
+    ),
+  );
+  console.log("");
   console.log("Learn more at https://githits.com");
 }
 
