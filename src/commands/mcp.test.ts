@@ -958,6 +958,9 @@ describe("createMcpCommandStartup", () => {
       expect(example("Cursor")).toEqual({
         mcpServers: { GitHits: { url: "https://mcp.githits.com" } },
       });
+      expect(lines.join(" ").replace(/\s+/g, " ")).toContain(
+        "Customize > MCPs, select GitHits",
+      );
       expect(example("VS Code")).toEqual({
         servers: {
           GitHits: {

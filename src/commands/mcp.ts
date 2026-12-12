@@ -29,6 +29,8 @@ import { createContainer } from "../container.js";
 import { loadExperimentalSettings } from "../services/experimental-config.js";
 import { FileSystemServiceImpl } from "../services/filesystem-service.js";
 import { updateInstalledMcpSkill } from "../services/mcp-skill-update.js";
+import { CURSOR_MCP_UI_INSTRUCTION } from "./init/agent-definitions.js";
+import { wrapInitProse } from "./init/setup-format.js";
 
 const LOCAL_MCP_SERVER_METADATA = { name: "githits", version };
 
@@ -190,13 +192,19 @@ function showMcpSetupInstructions(): void {
   console.log("  claude mcp add githits -- githits mcp start\n");
 
   console.log(highlight("Cursor", useColors));
-  console.log("  Add to .cursor/mcp.json and sign in through Cursor:");
+  console.log("  Add to .cursor/mcp.json:");
   console.log(
     dim(
       `  { "mcpServers": { "GitHits": { "url": "${DEFAULT_MCP_URL}" } } }`,
       useColors,
     ),
   );
+  for (const line of wrapInitProse(
+    `  ${CURSOR_MCP_UI_INSTRUCTION}`,
+    process.stdout.columns,
+  )) {
+    console.log(line);
+  }
   console.log("");
 
   console.log(highlight("VS Code", useColors));
