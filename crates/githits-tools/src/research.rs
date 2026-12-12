@@ -95,7 +95,12 @@ pub async fn run_research(
                         IncompleteReason::Interrupted => {
                             ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false)
                         }
-                        IncompleteReason::Gateway(status) => {
+                        IncompleteReason::Malformed => ToolError::new(
+                            "PROTOCOL_ERROR",
+                            "GitHits returned an invalid Research response. The run may have completed. Do not resubmit automatically. Check existing results first.",
+                            false,
+                        ),
+                        IncompleteReason::Gateway { status, retry_after_seconds } => {
                             let mut error = match status {
                                 503 => ToolError::new(
                                     "BACKEND_ERROR",
@@ -105,7 +110,11 @@ pub async fn run_research(
                                 504 => ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false),
                                 _ => ToolError::new("BACKEND_ERROR", GATEWAY_MESSAGE, false),
                             };
-                            error.details = Some(json!({"status":status}));
+                            let mut details = json!({"status":status});
+                            if let Some(delay) = retry_after_seconds {
+                                details["retryAfterSeconds"] = json!(delay);
+                            }
+                            error.details = Some(details);
                             error
                         }
                     };

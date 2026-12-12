@@ -7,7 +7,7 @@ use std::{fmt, sync::LazyLock};
 
 /// A tool failure shared by CLI and MCP adapters. Hosts supply local
 /// authentication and command-specific recovery instructions.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ToolError {
     #[serde(rename = "error")]
     pub message: String,

@@ -484,26 +484,34 @@ fn accepted_terms_stays_successful_when_oauth_refresh_succeeds_or_fails() {
 
 #[test]
 fn settings_distinguishes_a_reset_after_headers_from_invalid_json() {
-    let home = tempfile::tempdir().unwrap();
-    let fixture = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", fixture.local_addr().unwrap());
-    let server = std::thread::spawn(move || {
-        let (mut socket, _) = fixture.accept().unwrap();
-        request(&mut socket, "GET", SETTINGS, true);
-        socket
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\nConnection: close\r\n\r\n{")
+    for (status, code, retryable) in [
+        (403, "ACCESS_DENIED", false),
+        (404, "NOT_FOUND", false),
+        (200, "NETWORK", true),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let fixture = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", fixture.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = fixture.accept().unwrap();
+            request(&mut socket, "GET", SETTINGS, true);
+            write!(
+                socket,
+                "HTTP/1.1 {status} Response\r\nContent-Length: 99\r\nConnection: close\r\n\r\n{{"
+            )
             .unwrap();
-    });
-    let output = command(home.path())
-        .arg("--json")
-        .env("GITHITS_API_TOKEN", BEARER)
-        .env("GITHITS_ACCOUNTS_URL", base)
-        .output()
-        .unwrap();
-    server.join().unwrap();
-    let error = json_stderr(&output);
-    assert_eq!(error["code"], "NETWORK");
-    assert_eq!(error["retryable"], true);
+        });
+        let output = command(home.path())
+            .arg("--json")
+            .env("GITHITS_API_TOKEN", BEARER)
+            .env("GITHITS_ACCOUNTS_URL", base)
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        let error = json_stderr(&output);
+        assert_eq!(error["code"], code);
+        assert_eq!(error["retryable"], retryable);
+    }
 }
 
 #[test]

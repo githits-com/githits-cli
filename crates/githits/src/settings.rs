@@ -521,8 +521,8 @@ impl<'a> Accounts<'a> {
                 &response,
             ));
         }
-        let bytes = response.bytes().await.map_err(transport_failure)?;
         if !status.is_success() {
+            let bytes = response.bytes().await.unwrap_or_default();
             let value = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
             let detail = [&value["error"], &value["message"], &value["reason"]]
                 .into_iter()
@@ -550,6 +550,7 @@ impl<'a> Accounts<'a> {
                 status.is_server_error(),
             ));
         }
+        let bytes = response.bytes().await.map_err(transport_failure)?;
         let settings: Settings = serde_json::from_slice(&bytes)
             .map_err(|_| Failure::new("PROTOCOL_ERROR", INVALID_RESPONSE, false))?;
         if settings.valid() {

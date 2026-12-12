@@ -160,7 +160,7 @@ transport failure during close.
 Each native HTTP attempt allows 250 seconds. A local deadline reports
 `details.timeoutMs`. A server TIMEOUT in an HTTP problem or stream event
 allows retry only with explicit `retryable: true` confirming rollback.
-Missing rollback evidence, a lost response and untyped server failures
+Missing rollback evidence, a lost or malformed success response and untyped server failures
 except 503 warn that work may have completed. A connection failure before
 submission remains retryable. Cancelling the MCP request drops the HTTP
 response body. The remote run may still complete.
