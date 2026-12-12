@@ -90,11 +90,14 @@ pub struct Target {
 
 impl Target {
     pub(crate) fn parse_report(spec: &str) -> Result<Self, ToolError> {
-        let mut target = Self::parse(spec)?;
-        if let Some(version) = &mut target.version {
-            *version = normalise_report_version(target.registry, "version", version)?;
+        Self::parse(spec)?.normalise_for_report()
+    }
+
+    pub(crate) fn normalise_for_report(mut self) -> Result<Self, ToolError> {
+        if let Some(version) = &mut self.version {
+            *version = normalise_report_version(self.registry, "version", version)?;
         }
-        Ok(target)
+        Ok(self)
     }
 
     /// Parse a registry-qualified package, preserving the leading @ of npm scopes.

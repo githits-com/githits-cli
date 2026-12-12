@@ -970,25 +970,30 @@ describe("package_vulnerabilities parity", () => {
     });
   });
 
-  it("PARITY-ERROR-ENVELOPE: rejects zig before calling the package service", async () => {
-    const packageVulnerabilities = mock(async () => defaultVulnerabilityReport);
-    const service = createMockPackageIntelligenceService({
-      packageVulnerabilities,
-    });
-    const cli = await cliJson(
-      "zig:foo",
-      {},
-      cliDeps({ packageIntelligenceService: service }),
-    );
-    const { json, isError } = await mcpJson(
-      { target: "zig:foo" },
-      packageVulnerabilities,
-    );
-    expect(isError).toBe(true);
-    expect(cli).toEqual(unsupportedZig);
-    expect(json).toEqual(unsupportedZig);
-    expect(packageVulnerabilities).not.toHaveBeenCalled();
-  });
+  it.each(["zig:foo", "zig:foo@v1.0.0"] as const)(
+    "PARITY-ERROR-ENVELOPE: rejects %s before calling the package service",
+    async (spec) => {
+      const packageVulnerabilities = mock(
+        async () => defaultVulnerabilityReport,
+      );
+      const service = createMockPackageIntelligenceService({
+        packageVulnerabilities,
+      });
+      const cli = await cliJson(
+        spec,
+        {},
+        cliDeps({ packageIntelligenceService: service }),
+      );
+      const { json, isError } = await mcpJson(
+        { target: spec },
+        packageVulnerabilities,
+      );
+      expect(isError).toBe(true);
+      expect(cli).toEqual(unsupportedZig);
+      expect(json).toEqual(unsupportedZig);
+      expect(packageVulnerabilities).not.toHaveBeenCalled();
+    },
+  );
 
   it("PARITY-ERROR-ENVELOPE: INVALID_ARGUMENT (tag-style version) — shape match via toMatchObject", async () => {
     const cli = await cliJson("npm:express@v4.18.0");

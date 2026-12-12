@@ -340,9 +340,8 @@ impl LockedAuth {
 
     pub(super) fn logout(&self) -> Result<(), Failure> {
         let store = &self.store;
-        let keychain = self
-            .clear_keychain_best_effort(Account::Tokens)
-            .and_then(|()| self.clear_keychain_best_effort(Account::Client));
+        let tokens = self.clear_keychain_best_effort(Account::Tokens);
+        let client = self.clear_keychain_best_effort(Account::Client);
         for directory in store.file_dirs() {
             let _ = TOKENS.update(directory, &store.namespace, None);
             let _ = CLIENTS.update(directory, &store.namespace, None);
@@ -350,7 +349,7 @@ impl LockedAuth {
         let _ = SESSIONS.update(&store.canonical, &store.namespace, None);
         // A deadline in the inactive keychain does not fail file-mode logout.
         if store.mode == StorageMode::Keychain {
-            keychain?;
+            tokens.and(client)?;
         }
         store.record_clear(ClearReason::Logout);
         Ok(())
@@ -476,11 +475,39 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn file_mode_logout_finishes_after_an_inactive_keychain_deadline() {
-        let (_home, mut store) = stalled_keychain_fixture();
-        store.mode = StorageMode::File;
+        struct RecordingTimeout(Arc<Mutex<Vec<String>>>);
+
+        impl RecordingTimeout {
+            fn record(&self, account: &str) -> keyring_core::Error {
+                self.0.lock().unwrap().push(account.to_owned());
+                keychain::read_timeout()
+            }
+        }
+
+        impl Keyring for RecordingTimeout {
+            fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+                Err(self.record(account))
+            }
+
+            fn write(&self, _account: &str, _password: &str) -> keyring_core::Result<()> {
+                panic!("logout must not write credentials")
+            }
+
+            fn delete(&self, account: &str) -> keyring_core::Result<()> {
+                Err(self.record(account))
+            }
+        }
+
+        let (_home, mut store, _) = set_up();
+        let attempts = Arc::new(Mutex::new(Vec::new()));
+        store.keyring = Box::new(RecordingTimeout(attempts.clone()));
         crate::auth::session::blocking(move || {
             let store = Arc::new(store);
             store.clone().acquire()?.logout()?;
+            assert_eq!(
+                *attempts.lock().unwrap(),
+                [format!("v1:tokens:{SCOPE}"), format!("v1:client:{SCOPE}")]
+            );
             for directory in store.file_dirs() {
                 assert!(!TOKENS.read(directory).unwrap().contains_key(SCOPE));
                 assert!(!CLIENTS.read(directory).unwrap().contains_key(SCOPE));

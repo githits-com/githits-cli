@@ -861,26 +861,28 @@ fn zig_vulnerability_report_is_rejected_by_cli_and_mcp() {
             .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
         command
     };
-    let output = command()
-        .args(["pkg", "vulns", "zig:foo", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.is_empty());
-    assert_eq!(
-        serde_json::from_slice::<Value>(&output.stderr).unwrap(),
-        expected
-    );
+    for spec in ["zig:foo", "zig:foo@v1.0.0"] {
+        let output = command()
+            .args(["pkg", "vulns", spec, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr).unwrap(),
+            expected
+        );
 
-    let result = call_mcp_tool(
-        &mut command(),
-        "pkg_vulns",
-        serde_json::json!({"target":"zig:foo","format":"json"}),
-    );
-    assert_eq!(result["isError"], true);
-    let response: Value =
-        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(response, expected);
+        let result = call_mcp_tool(
+            &mut command(),
+            "pkg_vulns",
+            serde_json::json!({"target":spec,"format":"json"}),
+        );
+        assert_eq!(result["isError"], true);
+        let response: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(response, expected);
+    }
 }
 
 #[test]

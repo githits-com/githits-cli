@@ -51,12 +51,13 @@ pub struct VulnerabilityOutcome {
 
 impl VulnerabilityInput {
     pub fn prepare(self) -> Result<VulnerabilityQuery, ToolError> {
-        let target = Target::parse_report(&self.target)?;
+        let target = Target::parse(&self.target)?;
         if target.registry == "zig" {
             return Err(ToolError::argument(
                 "pkg vulns only supports npm, pypi, hex, crates, nuget, maven, vcpkg, packagist, rubygems, go, swift, and pub. Got: zig.",
             ));
         }
+        let target = target.normalise_for_report()?;
         let min_severity = self
             .min_severity
             .as_deref()
