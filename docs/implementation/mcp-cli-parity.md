@@ -386,10 +386,11 @@ Target rows keep deterministic `commit`/`using`, `searched`,
 exact terminal reasons remain lane-readable, and a target gets at most one
 inline `Fix:` or replayable `Try:` line. Site suggestions and indexed alternatives
 remain attached to their target and are never selected automatically.
-Search and search status prefer indexed refs for retries. Suggested refs
+For search and status result rows, retries prefer replayable indexed refs. Suggested refs
 may need indexing and have a separate display limit and count. A ref present
-in both lists is shown only as indexed. If only suggestions exist, the
+in both lists counts only as indexed. If only suggestions exist, the
 replayable target carries the indexing caveat. JSON keeps both original lists.
+Hard errors follow the separate [ref correction policy](version-ref-error-recovery.md).
 
 `evidenceNotice` remains exact in JSON and is not rendered as a generic
 mutable-evidence slogan. Concrete stale, provisional, pending, and coverage

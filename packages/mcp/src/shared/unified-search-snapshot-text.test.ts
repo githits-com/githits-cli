@@ -154,7 +154,7 @@ describe("repository ref recovery", () => {
       for (const text of both(payload, syntax)) {
         const flat = text.replace(/\s+/g, " ");
         expect(flat).toContain(
-          "Try: github:owner/repo@main (also indexed: stable, one, +1)",
+          "Try: github:owner/repo@main (also indexed: stable, one (+1 more))",
         );
         expect(flat).toContain(
           "suggested refs (may need indexing): dev, next, test (+1 more)",
@@ -179,6 +179,23 @@ describe("repository ref recovery", () => {
     }
   });
 
+  it("finds a replayable indexed ref beyond the display limit", () => {
+    const payload = unresolved(["tag#1", "tag#2", "tag#3", "main"], ["next"]);
+    for (const text of both(payload)) {
+      expect(text).toContain("Try: github:owner/repo@main");
+      expect(text).not.toContain("Try: github:owner/repo@next");
+    }
+  });
+
+  it("keeps ref evidence when neither list offers a replayable target", () => {
+    for (const text of both(unresolved(["release#2"], ["release#3"]))) {
+      const flat = text.replace(/\s+/g, " ");
+      expect(flat).toContain("indexed: refs release#2");
+      expect(flat).toContain("suggested refs (may need indexing): release#3");
+      expect(flat).not.toContain("Try:");
+    }
+  });
+
   it("tries a suggestion when the indexed ref cannot be replayed", () => {
     const payload = unresolved(["release#2"], ["release#3", "next"]);
     for (const text of both(payload)) {
@@ -186,13 +203,14 @@ describe("repository ref recovery", () => {
         "Try: github:owner/repo@next (may need indexing)",
       );
       expect(text).not.toContain("Try: github:owner/repo@release#");
+      expect(text).toContain("indexed: refs release#2");
     }
   });
 
   it("bounds suggestion-only retries without claiming any are indexed", () => {
     for (const text of both(unresolved([], ["dev", "next", "test", "wip"]))) {
       expect(text.replace(/\s+/g, " ")).toContain(
-        "Try: github:owner/repo@dev (may need indexing). Also suggested: next, test, +1",
+        "Try: github:owner/repo@dev (may need indexing). Also suggested: next, test (+1 more)",
       );
       expect(text).not.toContain("also indexed");
     }

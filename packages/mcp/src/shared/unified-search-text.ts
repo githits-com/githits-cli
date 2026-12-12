@@ -411,15 +411,22 @@ function appendPresentationTargetGroup(
   const available = formatAvailableSegment(group);
   if (available) details.push(`available: ${available}`);
 
-  if (!group.recovery && !renderedAlternatives) {
+  const showAlternatives =
+    !group.recovery ||
+    (group.recovery.kind === "fix" && group.recovery.family === "repository");
+  const retryCategory =
+    group.recovery?.kind === "try" ? group.recovery.category : undefined;
+  if (
+    (showAlternatives || retryCategory === "suggested_ref") &&
+    !renderedAlternatives
+  ) {
     const indexed = formatIndexedAlternatives(group.alternatives);
     if (indexed) details.push(`indexed: ${indexed}`);
   }
   const alternatives = group.alternatives;
   if (
     alternatives?.suggestedRefs.length &&
-    (!group.recovery ||
-      (group.recovery.kind === "try" && group.recovery.category === "ref"))
+    (showAlternatives || retryCategory === "ref")
   ) {
     details.push(
       `suggested refs (may need indexing): ${alternatives.suggestedRefs.map((entry) => entry.ref).join(", ")}${formatRemaining(alternatives.suggestedRefsRemaining)}`,
@@ -668,8 +675,15 @@ function formatTargetRecovery(
         return "Fix: verify or replace target.";
     }
   }
-  const suggested = recovery.category === "suggested_ref";
-  const action = `Try: ${recovery.target}${suggested ? " (may need indexing)" : ""}`;
+  const action = `Try: ${recovery.target}`;
+  if ("additionalRefs" in recovery) {
+    const refs =
+      recovery.additionalRefs.join(", ") + formatRemaining(recovery.remaining);
+    if (recovery.category === "suggested_ref") {
+      return `${action} (may need indexing)${refs ? `. Also suggested: ${refs}` : ""}`;
+    }
+    return refs ? `${action} (also indexed: ${refs})` : action;
+  }
   if (recovery.additionalTargets.length === 0 && !recovery.truncated) {
     return action;
   }
@@ -677,12 +691,9 @@ function formatTargetRecovery(
     compactRelatedTarget(group.identity.requested, target),
   );
   const remaining =
-    {
-      version: group.alternatives?.versionsRemaining,
-      ref: group.alternatives?.refsRemaining,
-      suggested_ref: group.alternatives?.suggestedRefsRemaining,
-      site: 0,
-    }[recovery.category] ?? 0;
+    recovery.category === "version"
+      ? (group.alternatives?.versionsRemaining ?? 0)
+      : 0;
   const suffix = [
     ...additional,
     ...(remaining > 0
@@ -691,7 +702,6 @@ function formatTargetRecovery(
         ? ["+more"]
         : []),
   ];
-  if (suggested) return `${action}. Also suggested: ${suffix.join(", ")}`;
   const label =
     recovery.category === "site" ? "also suggested" : "also indexed";
   return `${action} (${label}: ${suffix.join(", ")})`;

@@ -175,7 +175,14 @@ export interface UnifiedSearchTargetGroup {
 export type UnifiedSearchTargetRecovery =
   | {
       kind: "try";
-      category: "version" | "ref" | "suggested_ref" | "site";
+      category: "ref" | "suggested_ref";
+      target: string;
+      additionalRefs: string[];
+      remaining: number;
+    }
+  | {
+      kind: "try";
+      category: "version" | "site";
       target: string;
       additionalTargets: string[];
       truncated: boolean;
@@ -1270,7 +1277,7 @@ function projectAlternatives(
     )
     .map((candidate) => ({
       target: candidate.target,
-      ...boundedAlternatives(
+      ...distinctAlternatives(
         candidate.versions,
         candidate.refs,
         candidate.suggestedRefs,
@@ -1435,6 +1442,16 @@ function projectTargetGroups(
       input.snapshot,
     );
     if (recovery) group.recovery = recovery;
+    if (group.alternatives) {
+      group.alternatives.refs = group.alternatives.refs.slice(
+        0,
+        MAX_ALTERNATIVES,
+      );
+      group.alternatives.suggestedRefs = group.alternatives.suggestedRefs.slice(
+        0,
+        MAX_ALTERNATIVES,
+      );
+    }
   }
   return groups.filter(
     (group) =>
@@ -1586,52 +1603,44 @@ function mergeAlternativeCandidates(
   return merged;
 }
 
-function boundedAlternatives(
+function distinctAlternatives(
   versions: UnifiedSearchAlternative[],
   refs: UnifiedSearchAlternative[],
   suggestedRefs: UnifiedSearchAlternative[],
 ): Omit<UnifiedSearchAlternativeFacts, "target"> {
-  const bounded = (
+  const unique = (
     values: UnifiedSearchAlternative[],
     keyOf: (value: UnifiedSearchAlternative) => string,
-  ): {
-    values: UnifiedSearchAlternative[];
-    remaining: number;
-  } => {
+  ): UnifiedSearchAlternative[] => {
     const seen = new Set<string>();
-    const display: UnifiedSearchAlternative[] = [];
-    let remaining = 0;
-    for (const value of values) {
+    return values.filter((value) => {
       const key = keyOf(value);
-      if (seen.has(key)) continue;
+      if (seen.has(key)) return false;
       seen.add(key);
-      if (display.length < MAX_ALTERNATIVES) display.push(value);
-      else remaining++;
-    }
-    return { values: display, remaining };
+      return true;
+    });
   };
-  const versionFacts = bounded(
-    versions.filter((alternative) => alternative.version !== undefined),
+  const releases = unique(
+    versions.filter((entry) => entry.version !== undefined),
     (value) => `${value.version}\u0000${value.ref}`,
   );
-  const indexedRefs = [
-    ...refs,
-    ...versions.filter((alternative) => alternative.version === undefined),
-  ];
-  const refFacts = bounded(indexedRefs, ({ ref }) => ref);
-  // An indexed ref wins even when it falls beyond the display limit.
+  const indexedRefs = unique(
+    [...refs, ...versions.filter((entry) => entry.version === undefined)],
+    ({ ref }) => ref,
+  );
   const indexed = new Set(indexedRefs.map(({ ref }) => ref));
-  const suggestedRefFacts = bounded(
+  const suggestions = unique(
     suggestedRefs.filter(({ ref }) => !indexed.has(ref)),
     ({ ref }) => ref,
   );
+  // Keep the full ref lists until recovery has picked a replayable target.
   return {
-    versions: versionFacts.values,
-    versionsRemaining: versionFacts.remaining,
-    refs: refFacts.values,
-    refsRemaining: refFacts.remaining,
-    suggestedRefs: suggestedRefFacts.values,
-    suggestedRefsRemaining: suggestedRefFacts.remaining,
+    versions: releases.slice(0, MAX_ALTERNATIVES),
+    versionsRemaining: Math.max(0, releases.length - MAX_ALTERNATIVES),
+    refs: indexedRefs,
+    refsRemaining: Math.max(0, indexedRefs.length - MAX_ALTERNATIVES),
+    suggestedRefs: suggestions,
+    suggestedRefsRemaining: Math.max(0, suggestions.length - MAX_ALTERNATIVES),
   };
 }
 
@@ -1809,16 +1818,19 @@ function projectAlternativeRecovery(
         alternatives.suggestedRefsRemaining,
       ],
     ] as const) {
-      const [target, ...additionalTargets] = refs
-        .map(({ ref }) => composeRepositoryTarget(identity, ref))
-        .filter((target): target is string => target !== undefined);
-      if (target) {
+      for (const { ref } of refs) {
+        const target = composeRepositoryTarget(identity, ref);
+        if (!target) continue;
         return {
           kind: "try",
           category,
           target,
-          additionalTargets,
-          truncated: remaining > 0,
+          additionalRefs: refs
+            .slice(0, MAX_ALTERNATIVES)
+            .filter((entry) => entry.ref !== ref)
+            .slice(0, MAX_ALTERNATIVES - 1)
+            .map((entry) => entry.ref),
+          remaining,
         };
       }
     }
