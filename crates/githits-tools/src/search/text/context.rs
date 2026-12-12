@@ -938,11 +938,12 @@ fn render_group(
         ));
     }
     if !details.is_empty() {
-        lines.extend(prose(
-            &unique(details.iter().map(String::as_str)).join("; "),
-            "  ",
-            options.width,
-        ));
+        let detail = unique(details.iter().map(String::as_str)).join("; ");
+        lines.extend(
+            wrap_words(&detail, options.width - 2, false)
+                .lines()
+                .map(|line| format!("  {line}")),
+        );
     }
     if let Some(recovery) = recovery {
         let action = match recovery {
@@ -956,7 +957,7 @@ fn render_group(
                 let operand = if matches!(options.syntax, SearchSyntax::Cli)
                     && !target
                         .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || ":/@._+-".contains(c))
+                        .all(|c| c.is_alphanumeric() || ":/@._+-".contains(c))
                 {
                     shell_quote(&target)
                 } else {
@@ -1048,7 +1049,8 @@ impl<'a> RefChoices<'a> {
         // Pick a replayable ref before trimming the evidence to the display limit.
         for (mut refs, suggested) in [(self.indexed, false), (self.suggested, true)] {
             let Some(index) = refs.iter().position(|reference| {
-                matches!(parse_target(&format!("{target}@{reference}")),
+                !reference.chars().any(char::is_control)
+                    && matches!(parse_target(&format!("{target}@{reference}")),
                     Ok(SearchTarget::Repository { repo_url: url, git_ref: Some(parsed) })
                     if url == repo_url && parsed == *reference)
             }) else {
@@ -1154,6 +1156,17 @@ fn unresolved(target: &str) -> String {
 
 fn limited(values: &[&str], limit: usize) -> String {
     let mut text = values[..values.len().min(limit)].join(", ");
+    if text.chars().any(char::is_control) {
+        let mut escaped = String::new();
+        for c in text.chars() {
+            if c.is_control() {
+                escaped.extend(c.escape_unicode());
+            } else {
+                escaped.push(c);
+            }
+        }
+        text = escaped;
+    }
     if values.len() > limit {
         text.push_str(&format!(" (+{} more)", values.len() - limit));
     }

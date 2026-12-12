@@ -231,7 +231,12 @@ async fn terminal_search_distinguishes_indexed_and_suggested_retries() {
 #[tokio::test]
 async fn repository_retries_preserve_cli_and_mcp_operands() {
     let target = "github:example/project@old";
-    for reference in ["release$USER", "tag\u{a0}one"] {
+    for reference in [
+        "release$USER",
+        "tag\u{a0}one",
+        "release-日本語",
+        "release\u{85}v2",
+    ] {
         let outcome = start(json!({
             "completed":true,"selected_fields":["results","sources","progress"],"query_warnings":[],
             "result":{"query":"router","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},
@@ -239,7 +244,7 @@ async fn repository_retries_preserve_cli_and_mcp_operands() {
             "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":1,"query":"router","sources":["code"],"requested_sources":["code"],
                 "requested_targets":[],"filters":{},"targets":[{
                     "requested":target,"available_versions":[],"available_refs":[{"ref":"release#1"},{"ref":reference}],
-                    "suggested_refs":[]
+                    "suggested_refs":[{"ref":"tag\u{a0}next"}]
                 }]}
         }),target,"code").await;
         for syntax in [SearchSyntax::Cli, SearchSyntax::Mcp] {
@@ -248,11 +253,23 @@ async fn repository_retries_preserve_cli_and_mcp_operands() {
                 width: 54,
                 ..SearchTextOptions::default()
             });
-            let expected = match syntax {
-                SearchSyntax::Cli => format!("Try: 'github:example/project@{reference}'"),
-                SearchSyntax::Mcp => format!("Try: github:example/project@{reference}"),
+            let expected = match (syntax, reference) {
+                (SearchSyntax::Cli, "release\u{85}v2") => {
+                    "Try: 'github:example/project@tag\u{a0}next'".to_owned()
+                }
+                (SearchSyntax::Mcp, "release\u{85}v2") => {
+                    "Try: github:example/project@tag\u{a0}next".to_owned()
+                }
+                (_, "release-日本語") | (SearchSyntax::Mcp, _) => {
+                    format!("Try: github:example/project@{reference}")
+                }
+                (SearchSyntax::Cli, _) => format!("Try: 'github:example/project@{reference}'"),
             };
             assert!(text.contains(&expected), "{text}");
+            assert!(text.contains("tag\u{a0}next"), "{text}");
+            if reference.contains('\u{85}') {
+                assert!(text.contains(r"release\u{85}v2"), "{text}");
+            }
         }
     }
 }
