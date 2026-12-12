@@ -156,19 +156,55 @@ async fn empty_fallback_reports_which_release_served_the_search() {
 }
 
 #[tokio::test]
-async fn terminal_search_suggests_only_available_package_versions_or_repository_refs() {
-    for (target, version, refs, expected) in [
+async fn terminal_search_distinguishes_indexed_and_suggested_retries() {
+    for (target, version, indexed, refs, expected, detail) in [
         (
             "npm:example@2",
             json!([{"version":"1","ref":"v1"},{"version":"3","ref":"v3"}]),
             json!([]),
+            json!([]),
             "Try: npm:example@1 (also indexed: 3)",
+            None,
+        ),
+        (
+            "github:example/project@old",
+            json!([{"ref":"main","version":null}]),
+            json!([]),
+            json!([{"ref":"next"}]),
+            "Try: github:example/project@main",
+            Some("suggested refs (may need indexing): next"),
         ),
         (
             "github:example/project@old",
             json!([]),
-            json!([{"ref":"refs/heads/main"}]),
-            "Try: github:example/project@refs/heads/main",
+            json!([]),
+            json!([{"ref":"refs/heads/main"},{"ref":"next"},{"ref":"next"},{"ref":"dev"},{"ref":"test"}]),
+            "Try: github:example/project@refs/heads/main (may need indexing). Also suggested: next, dev (+1 more)",
+            None,
+        ),
+        (
+            "github:example/project@old",
+            json!([]),
+            json!([{"ref":"main"},{"ref":"stable"},{"ref":"one"},{"ref":"two"}]),
+            json!([{"ref":"two"},{"ref":"next"},{"ref":"next"},{"ref":"dev"}]),
+            "Try: github:example/project@main (also indexed: stable, one (+1 more))",
+            Some("suggested refs (may need indexing): next, dev"),
+        ),
+        (
+            "github:example/project@old",
+            json!([]),
+            json!([{"ref":"release#3"}]),
+            json!([{"ref":"feature/a@b"}]),
+            "Try: github:example/project@feature/a@b (may need indexing)",
+            Some("indexed: refs release#3"),
+        ),
+        (
+            "github:example/project@old",
+            json!([]),
+            json!([{"ref":"a#1"},{"ref":"a#2"},{"ref":"a#3"},{"ref":"main"}]),
+            json!([]),
+            "Try: github:example/project@main (also indexed: a#1, a#2 (+1 more))",
+            None,
         ),
     ] {
         let source = row("code", target, "unresolvable", 0);
@@ -178,13 +214,99 @@ async fn terminal_search_suggests_only_available_package_versions_or_repository_
             "partial_results":false,"source_status":[source]},
             "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":1,"query":"router","sources":["code"],"requested_sources":["code"],
                 "requested_targets":[],"filters":{},"targets":[{
-                    "requested":target,"available_versions":version,"available_refs":[],"suggested_refs":refs
+                    "requested":target,"available_versions":version,"available_refs":indexed,"suggested_refs":refs
                 }]}
         })).await;
         let rendered = outcome.text(SearchTextOptions::default());
-        assert!(rendered.contains(expected), "{rendered}");
+        let flat = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains(expected), "{rendered}");
+        if let Some(detail) = detail {
+            assert!(flat.contains(detail), "{rendered}");
+        }
         assert!(!rendered.contains("Fix:"));
         assert!(!rendered.contains("search_status"));
+    }
+}
+
+#[tokio::test]
+async fn repository_retries_preserve_cli_and_mcp_operands() {
+    let target = "github:example/project@old";
+    for reference in [
+        "release$USER",
+        "tag\u{a0}one",
+        "release-日本語",
+        "release\u{85}v2",
+    ] {
+        let outcome = start(json!({
+            "completed":true,"selected_fields":["results","sources","progress"],"query_warnings":[],
+            "result":{"query":"router","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},
+                "partial_results":false,"source_status":[row("code",target,"unresolvable",0)]},
+            "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":1,"query":"router","sources":["code"],"requested_sources":["code"],
+                "requested_targets":[],"filters":{},"targets":[{
+                    "requested":target,"available_versions":[],"available_refs":[{"ref":"release#1"},{"ref":reference}],
+                    "suggested_refs":[{"ref":"tag\u{a0}next"}]
+                }]}
+        }),target,"code").await;
+        for syntax in [SearchSyntax::Cli, SearchSyntax::Mcp] {
+            let text = outcome.text(SearchTextOptions {
+                syntax,
+                width: 54,
+                ..SearchTextOptions::default()
+            });
+            let expected = match (syntax, reference) {
+                (SearchSyntax::Cli, "release\u{85}v2") => {
+                    "Try: 'github:example/project@tag\u{a0}next'".to_owned()
+                }
+                (SearchSyntax::Mcp, "release\u{85}v2") => {
+                    "Try: github:example/project@tag\u{a0}next".to_owned()
+                }
+                (_, "release-日本語") | (SearchSyntax::Mcp, _) => {
+                    format!("Try: github:example/project@{reference}")
+                }
+                (SearchSyntax::Cli, _) => format!("Try: 'github:example/project@{reference}'"),
+            };
+            assert!(text.contains(&expected), "{text}");
+            assert!(text.contains("tag\u{a0}next"), "{text}");
+            if reference.contains('\u{85}') {
+                assert!(text.contains(r"release\u{85}v2"), "{text}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn search_keeps_raw_evidence_when_no_ref_can_be_replayed() {
+    let target = "github:example/project@old";
+    for state in ["current", "unresolvable"] {
+        let outcome = start(json!({
+            "completed":true,"selected_fields":["results","sources","progress"],"query_warnings":[],
+            "result":{"query":"router","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},
+                "partial_results":false,"source_status":[row("code",target,state,0)]},
+            "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":1,"query":"router","sources":["code"],"requested_sources":["code"],
+                "requested_targets":[],"filters":{},"targets":[{
+                    "requested":target,"available_versions":[],"available_refs":[{"ref":"release#1"}],
+                    "suggested_refs":[{"ref":"release#1"},{"ref":"release#2"}]
+                }]}
+        }),target,"code").await;
+        for syntax in [SearchSyntax::Cli, SearchSyntax::Mcp] {
+            let text = outcome.text(SearchTextOptions {
+                syntax,
+                width: 54,
+                ..SearchTextOptions::default()
+            });
+            let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                flat.contains(
+                    "indexed: refs release#1; suggested refs (may need indexing): release#2"
+                ),
+                "{text}"
+            );
+            assert!(!flat.contains("Try: github:"), "{text}");
+            assert_eq!(
+                flat.contains("Fix: verify public repository/ref."),
+                state == "unresolvable"
+            );
+        }
     }
 }
 

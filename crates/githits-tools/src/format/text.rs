@@ -461,10 +461,15 @@ pub(crate) fn sanitize(text: &str) -> String {
 
 pub(crate) fn wrap(text: &str, width: usize, break_long_words: bool) -> String {
     let normal = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let clean = sanitize(&normal);
+    wrap_words(&normal, width, break_long_words)
+}
+
+/// Wrap space-separated words without normalizing Unicode whitespace inside operands.
+pub(crate) fn wrap_words(text: &str, width: usize, break_long_words: bool) -> String {
+    let clean = sanitize(text);
     let mut current = String::new();
     let mut lines = Vec::new();
-    for word in clean.split_whitespace() {
+    for word in clean.split_ascii_whitespace() {
         if break_long_words && word.width() > width {
             if !current.is_empty() {
                 lines.push(std::mem::take(&mut current));
