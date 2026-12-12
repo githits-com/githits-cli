@@ -2529,6 +2529,8 @@ describe("agent eval harness", () => {
           rmSync(fixture, { recursive: true, force: true });
         }
       },
+      // The fixture starts PowerShell and a nested Bun launch on a cold runner.
+      15_000,
     );
   }
 

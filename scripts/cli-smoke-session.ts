@@ -55,6 +55,8 @@ const env = {
 };
 
 const cliArgs = ["pkg", "info", "npm:express", "--json"];
+// A cold Windows runner may spend several seconds starting the source CLI.
+const CLI_PROBE_TIMEOUT_MS = 15_000;
 const targets = [SOURCE_CLI_LAUNCH_TARGET, native];
 
 const hash = (value: string): string =>
@@ -62,19 +64,27 @@ const hash = (value: string): string =>
 
 async function runCli(
   target: CliLaunchTarget,
+  label: string,
   markers: Record<string, string>,
 ): Promise<{ code: string; stderr: string }> {
+  const signal = AbortSignal.timeout(CLI_PROBE_TIMEOUT_MS);
   const child = Bun.spawn(appendCliArgs(target, cliArgs), {
     env: { ...env, ...markers },
     stdout: "ignore",
     stderr: "pipe",
-    signal: AbortSignal.timeout(8_000),
+    signal,
   });
   const [status, stderr] = await Promise.all([
     child.exited,
     new Response(child.stderr).text(),
   ]);
-  ok(status === 1, `${target.kind} CLI must exit with the fixture error`);
+  const outcome = signal.aborted
+    ? `timed out after ${CLI_PROBE_TIMEOUT_MS} ms`
+    : `exited with status ${status}`;
+  ok(
+    status === 1,
+    `${target.kind} CLI ${label} ${outcome}; expected fixture exit 1, loopback requests: ${requests.length}`,
+  );
   const result: { code: string } = JSON.parse(stderr);
   return { code: result.code, stderr };
 }
@@ -107,7 +117,7 @@ async function checkParentAndMarkers(): Promise<void> {
   for (const target of targets) {
     for (const [label, markers, session] of cases) {
       requests = [];
-      const { code } = await runCli(target, markers);
+      const { code } = await runCli(target, label, markers);
       ok(
         code === "AUTH_REQUIRED",
         `${target.kind} CLI ${label} must reach the loopback fixture`,
@@ -121,7 +131,7 @@ async function checkParentAndMarkers(): Promise<void> {
 
     requests = [];
     const invalid = "invalid/raw-fixture";
-    const { code, stderr } = await runCli(target, {
+    const { code, stderr } = await runCli(target, "invalid override", {
       GITHITS_SESSION_ID: invalid,
     });
     ok(
