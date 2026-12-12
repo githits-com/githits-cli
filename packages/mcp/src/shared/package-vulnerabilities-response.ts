@@ -1421,22 +1421,14 @@ export function formatPackageVulnerabilitiesTerminal(
       fixes &&
       fixes.length === payload.upgradePaths?.length &&
       payload.upgradePaths.every((v) => fixes.includes(v));
-    const guidance = upgradeFooter
-      ? "Upgrade targets unverified."
-      : "Range bounds do not verify a fix or target.";
-    const details = inlineDetails
-      ? `Details: ${surface === "cli" ? "--details" : "details=true"}`
-      : undefined;
-    blocks.push(
-      [
-        repeated ? undefined : upgradeFooter,
-        ...wrapTerminalProse(guidance, width),
-        details,
-        upgradeReviewAction(payload, surface, width),
-      ]
-        .filter(Boolean)
-        .join("\n"),
-    );
+    const actions = [
+      repeated ? undefined : upgradeFooter,
+      inlineDetails
+        ? `Details: ${surface === "cli" ? "--details" : "details=true"}`
+        : undefined,
+      upgradeReviewAction(payload, surface, width),
+    ].filter(Boolean);
+    if (actions.length) blocks.push(actions.join("\n"));
   }
   if (relatedBlock) blocks.push(relatedBlock);
   if (assessmentNotice) blocks.push(assessmentNotice);

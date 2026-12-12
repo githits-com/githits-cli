@@ -148,12 +148,7 @@ impl VulnerabilityOutcome {
                     .any(|a| a.assessment_status == "affected"))
         {
             let mut guidance = Vec::new();
-            if paths.is_empty() {
-                guidance.push(wrap_indented(
-                    "Range bounds do not verify a fix or target.",
-                    options.width,
-                ));
-            } else {
+            if !paths.is_empty() {
                 let repeated = release_check
                     && self.advisories.len() == 1
                     && self.advisories[0].fixed_in_versions.len() == paths.len()
@@ -171,7 +166,6 @@ impl VulnerabilityOutcome {
                         plural(paths.len() as u64, "version", "versions")
                     ));
                 }
-                guidance.push(wrap_indented("Upgrade targets unverified.", options.width));
             }
             if let Some(version) = &package.version
                 && package.registry != "pub"
@@ -181,7 +175,9 @@ impl VulnerabilityOutcome {
                     VulnerabilitySyntax::Mcp => wrap_words(&format!(r#"pkg_upgrade_review registry={} package_name={} current_version={} target_version="TARGET""#,serde_json::json!(package.registry),serde_json::json!(package.name),serde_json::json!(version)),options.width,"","  "),
                 });
             }
-            blocks.push(guidance.join("\n"));
+            if !guidance.is_empty() {
+                blocks.push(guidance.join("\n"));
+            }
         }
         let reasons = self
             .summary

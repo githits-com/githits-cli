@@ -2875,7 +2875,8 @@ it("distinguishes a bound from an explicit fix and keeps independent findings", 
   const text = formatPackageVulnerabilitiesTerminal(report);
   expect(text).toContain("<1.22.0");
   expect(text).toContain(">=1.16.0");
-  expect(text).toContain("Range bounds do not verify a fix or target");
+  expect(text.match(/none reported/g)).toHaveLength(2);
+  expect(text).not.toContain("Range bounds do not verify a fix or target");
   expect(text).not.toContain("fixed in");
   report.security.vulnerabilities![0]!.fixedInVersions = ["1.22.0"];
   report.security.upgradePaths = ["1.23.0"];
@@ -2888,9 +2889,9 @@ it("distinguishes a bound from an explicit fix and keeps independent findings", 
       }),
     ]),
   });
-  expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
-    "Upgrade targets unverified",
-  );
+  const withFix = formatPackageVulnerabilitiesTerminal(report);
+  expect(withFix).toContain("1.22.0 (source-reported)");
+  expect(withFix).not.toContain("Upgrade targets unverified");
 });
 
 it("does not turn a missing security object into a negative assessment", () => {

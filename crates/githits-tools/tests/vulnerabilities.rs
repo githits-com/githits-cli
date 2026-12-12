@@ -595,7 +595,7 @@ async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
     assert!(mcp.contains("6 vulnerabilities affect this version"));
     assert!(mcp.contains("none reported"));
     assert!(mcp.contains("2.1.0 (source-reported)"));
-    assert!(mcp.contains("Range bounds do not verify a fix or target"));
+    assert!(!mcp.contains("Range bounds do not verify a fix or target"));
     assert_eq!(
         report.json()["advisories"][0]["fixEvidence"],
         "not_reported"
