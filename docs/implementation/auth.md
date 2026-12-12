@@ -263,9 +263,10 @@ The host owns storage and passes a bearer token into the public API client.
 `githits auth status` reports the existing token source, MCP environment,
 storage location and expiry. It attempts OAuth refresh only for an expired
 stored token. `githits logout` clears the selected MCP URL from the keychain,
-canonical and legacy files, and session metadata. In file mode, keychain
-cleanup is best effort when a read times out. Logout leaves a non-secret
-diagnostic and performs no server revocation.
+canonical and legacy files, and session metadata. Both clients use the
+configured mode and fall back to keychain mode if auth configuration is
+invalid. In file mode, keychain cleanup is best effort when a read times out.
+Logout leaves a non-secret diagnostic and performs no server revocation.
 
 Authenticated native tool calls also refresh at 90 percent of the stored
 token lifetime. The host reloads and updates credentials under the shared

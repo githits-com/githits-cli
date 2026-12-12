@@ -1,6 +1,6 @@
 use super::session::{self, RefreshWhen};
 use super::storage::LocalAuth;
-use super::{StorageMode, StoredToken, auth_scope};
+use super::{StoredToken, auth_scope};
 use crate::Failure;
 use clap::Subcommand;
 use icu_datetime::{DateTimeFormatter, fieldsets::YMD, input::Date, options::YearStyle};
@@ -193,7 +193,7 @@ fn status_locale() -> Option<Locale> {
 pub(crate) async fn logout() -> ExitCode {
     print_result(
         session::blocking(|| {
-            Arc::new(LocalAuth::open(auth_scope(), StorageMode::Keychain)?)
+            Arc::new(LocalAuth::for_logout(auth_scope())?)
                 .acquire()?
                 .logout()?;
             Ok("Logged out.\n".into())

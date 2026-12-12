@@ -40,6 +40,12 @@ impl LocalAuth {
         Ok(storage)
     }
 
+    pub(super) fn for_logout(scope: String) -> Result<Self, Failure> {
+        // Keep cleanup available even when auth configuration is malformed.
+        let mode = super::storage_mode().map_or(StorageMode::Keychain, |(mode, _)| mode);
+        Self::open(scope, mode)
+    }
+
     pub(super) fn open(scope: String, mode: StorageMode) -> Result<Self, Failure> {
         let home = env::home_dir()
             .ok_or_else(|| configuration("Could not locate the GitHits auth directory."))?;
@@ -435,6 +441,37 @@ pub(super) mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn logout_resolves_file_mode_and_recovers_from_invalid_config() {
+        // Run config selection in a child so other auth tests keep their environment.
+        const PROBE: &str = "GITHITS_TEST_LOGOUT_MODE_PROBE";
+        const TEST_NAME: &str =
+            "auth::storage::tests::logout_resolves_file_mode_and_recovers_from_invalid_config";
+        if let Ok(expected) = std::env::var(PROBE) {
+            let store = LocalAuth::for_logout(SCOPE.into()).unwrap();
+            assert_eq!(
+                store.mode,
+                StorageMode::parse(&expected, String::new).unwrap()
+            );
+            return;
+        }
+
+        for (configured, expected) in [("file", "file"), ("invalid", "keychain")] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST_NAME])
+                .env(PROBE, expected)
+                .env("GITHITS_AUTH_STORAGE", configured)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        }
     }
 
     #[tokio::test]
