@@ -37,6 +37,20 @@ function validCodebergPath(parts: string[]): boolean {
   );
 }
 
+function validKernelOrgPath(parts: string[]): boolean {
+  const project = parts.at(-1)!;
+  return (
+    parts.length >= 4 &&
+    parts[0] === "pub" &&
+    parts[1] === "scm" &&
+    parts
+      .slice(2, -1)
+      .every((part) => validComponent(part) && !part.endsWith(".git")) &&
+    project.endsWith(".git") &&
+    validComponent(project.slice(0, -4))
+  );
+}
+
 function validGooglesourcePath(parts: string[]): boolean {
   return parts.every(validComponent) && !parts.at(-1)!.endsWith(".git");
 }
@@ -155,6 +169,14 @@ const PROVIDERS: readonly ProviderGrammar[] = Object.freeze([
     validatePath: validGitlabPath,
   }),
   Object.freeze({
+    host: "git.kernel.org",
+    name: "kernel.org",
+    path: "pub/scm/<namespace...>/<project>.git",
+    allowHttp: false,
+    hostShorthand: false,
+    validatePath: validKernelOrgPath,
+  }),
+  Object.freeze({
     prefix: "launchpad:",
     prefixAliases: ["lp:"],
     host: "git.launchpad.net",
@@ -266,7 +288,7 @@ function parseRepositoryTarget(
     (provider.name === "Googlesource" && authority.toLowerCase() !== host)
   )
     throw new InvalidArgumentError(
-      "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource URLs do not accept any explicit port.",
+      "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), git.kernel.org, or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource URLs do not accept any explicit port.",
     );
   const guidance =
     provider.prefix === "launchpad:"
@@ -274,6 +296,15 @@ function parseRepositoryTarget(
       : provider.prefix
         ? `Use ${provider.prefix}${provider.path} with optional @gitRef, or https://${provider.host}/${provider.path}.`
         : `Use https://${provider.host}/${provider.path} with optional @gitRef.`;
+  // URL folds host case and default ports. Check the original spelling, and
+  // keep a trailing slash visible to the kernel.org path validator.
+  if (
+    provider.host === "git.kernel.org" &&
+    !spec.startsWith(`https://${provider.host}/`)
+  )
+    throw new InvalidArgumentError(
+      `Expected an exact kernel.org HTTPS origin. ${guidance}`,
+    );
   const validPath = (parts: string[]): boolean =>
     provider.validatePath(parts) ||
     (provider.prefix === "launchpad:" &&
@@ -299,11 +330,13 @@ function parseRepositoryTarget(
     throw new InvalidArgumentError(
       `Repository URL targets must use a valid GitHub owner name. ${guidance}`,
     );
+  const cleanPath = (path: string): string =>
+    provider.host === "git.kernel.org" ? path : path.replace(/\/$/, "");
   const hash = rawPath.indexOf("#");
   const at = mode === "target" ? rawPath.indexOf("@") : -1;
   if (hash !== -1) {
     const nextHash = rawPath.indexOf("#", hash + 1);
-    const legacyPath = rawPath.slice(0, hash).replace(/\/$/, "");
+    const legacyPath = cleanPath(rawPath.slice(0, hash));
     if (
       hash < rawPath.length - 1 &&
       nextHash === -1 &&
@@ -324,9 +357,9 @@ function parseRepositoryTarget(
     );
   }
   const delimiter = at;
-  const path = (
-    delimiter === -1 ? rawPath : rawPath.slice(0, delimiter)
-  ).replace(/\/$/, "");
+  const path = cleanPath(
+    delimiter === -1 ? rawPath : rawPath.slice(0, delimiter),
+  );
   const gitRef = delimiter === -1 ? undefined : rawPath.slice(delimiter + 1);
   if (gitRef === "")
     throw new InvalidArgumentError(
