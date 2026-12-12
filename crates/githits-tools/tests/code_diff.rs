@@ -342,6 +342,12 @@ fn validates_cli_and_mcp_coordinates_before_a_request() {
         ),
         (
             None,
+            Some("https://git.kernel.org/pub/scm/git/git.git"),
+            "HEAD..HEAD",
+            "supports GitHub, GitLab, and Codeberg",
+        ),
+        (
+            None,
             Some("https://android.googlesource.com/platform/system/core"),
             "HEAD..HEAD",
             "supports GitHub, GitLab, and Codeberg",
@@ -373,6 +379,23 @@ fn validates_cli_and_mcp_coordinates_before_a_request() {
     ] {
         let error = mcp(input).prepare().err().unwrap();
         assert!(error.message.contains(message), "{error}");
+    }
+}
+
+#[test]
+fn kernel_org_provider_limit_precedes_ref_corrections() {
+    for suffix in ["@main", "#v2.48.0"] {
+        let target = format!("https://git.kernel.org/pub/scm/git/git.git{suffix}");
+        let cli =
+            CodeDiffQuery::prepare_cli(None, Some(&target), "1..2", CodeDiffOptions::default());
+        let tool = mcp(json!({"target":target,"from":"1","to":"2"})).prepare();
+        for result in [cli, tool] {
+            let error = result.err().unwrap();
+            assert_eq!(
+                error.message,
+                "The public code diff API supports GitHub, GitLab, and Codeberg repository targets."
+            );
+        }
     }
 }
 

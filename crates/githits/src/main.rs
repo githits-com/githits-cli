@@ -139,10 +139,12 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Ok(parsed) => parsed,
         Err(exit) => return exit,
     };
-    // Research and code diff validate their requests before offering sign-in.
+    // These commands validate their requests before offering sign-in.
     if !matches!(
         &cli.command,
         Command::Research(_)
+            | Command::Search(_)
+            | Command::Resolve(_)
             | Command::Code {
                 command: CodeCommand::Diff(_),
             }
@@ -162,9 +164,9 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Command::Grep(args) => args.run().await,
         Command::List(args) => args.run().await,
         Command::Read(args) => args.run().await,
-        Command::Resolve(args) => args.run().await,
+        Command::Resolve(args) => args.run(auto_login).await,
         Command::Research(args) => args.run(auto_login).await,
-        Command::Search(args) => args.run().await,
+        Command::Search(args) => args.run(auto_login).await,
         Command::SearchStatus(args) => args.run().await,
         Command::Settings(args) => args.run().await,
         Command::Doctor(args) => args.run().await,

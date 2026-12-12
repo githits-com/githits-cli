@@ -60,6 +60,10 @@ stem after removing one suffix must be nonempty ASCII letters, digits,
 dots, underscores or hyphens, excluding `.` and `..`. Namespace components
 cannot end in `.git`. Validate before URL normalization or decoding.
 
+The native parser in `crates/githits-tools/src/repository_target.rs` applies
+these rules to search and canonical target recognition. Research uses it to
+suggest `@ref` for legacy `#ref` before starting a run.
+
 ## Googlesource HTTPS targets
 
 Use a full HTTPS project URL, for example

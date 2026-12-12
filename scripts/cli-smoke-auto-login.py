@@ -36,6 +36,8 @@ EXAMPLE_PATHS = ("/search", "/v1/examples/search")
 RESEARCH_ARGS = ["research", "npm:express", "How does routing work?"]
 RESEARCH_ANSWER = {"display_markdown": "Fixture research answer."}
 RESEARCH_STREAM = "/v1/experimental/research/stream"
+NATIVE_SEARCH = "/v1/searches"
+NATIVE_RESOLVE = "/v1/experimental/targets/resolve"
 NATIVE_GREP = "/v1/grep"
 NATIVE_CODE_DIFF = "/v1/code/diff"
 LOOPBACK = build_opener(ProxyHandler({}))
@@ -80,7 +82,7 @@ class Fixture(BaseHTTPRequestHandler):
             else:
                 assert form["grant_type"] in (["authorization_code"], ["refresh_token"])
                 self.reply(TOKENS)
-        elif path in (*EXAMPLE_PATHS, NATIVE_GREP, NATIVE_CODE_DIFF):
+        elif path in (*EXAMPLE_PATHS, NATIVE_GREP, NATIVE_CODE_DIFF, NATIVE_SEARCH, NATIVE_RESOLVE):
             assert self.headers["Authorization"] == "Bearer fixture-access"
             self.reply({"code": "TERMS_ACCEPTANCE_REQUIRED",
                         "detail": "Terms acceptance required.",
@@ -339,17 +341,29 @@ def main():
             ]:
                 check(server, entry, research_path)
                 print(f"{name} automatic sign-in parity cases passed")
+            origin = "https://git.kernel.org/pub/scm/git/git.git"
             for args, path in [
+                (["search", "parse_options", "--in", f"{origin}@main"], NATIVE_SEARCH),
+                (["resolve", "git"], NATIVE_RESOLVE),
                 (["grep", "router", "npm:express"], NATIVE_GREP),
                 (["code", "diff", "npm:express", "4.18.1..4.18.2", "--name-only"], NATIVE_CODE_DIFF),
             ]:
                 code, stdout, stderr, calls = run(server, [str(native)], [*args, "--json"])
                 assert code == 1 and stdout == ""
-                assert "Authentication complete. Running command..." in stderr
+                continuation = "Resolving target" if path == NATIVE_RESOLVE else "Running command"
+                assert f"Authentication complete. {continuation}..." in stderr
                 assert json.loads(stderr.splitlines()[-1])["code"] == "TERMS_ACCEPTANCE_REQUIRED"
                 assert calls == [
                     ("GET", DISCOVER), ("POST", "/register"), ("POST", "/token"), ("POST", path),
                 ]
+            for args, guidance in [
+                (["resolve", origin], "Canonical target"),
+                (["search", "parse_options", "--in", f"{origin}#main"], f"{origin}@main"),
+            ]:
+                code, stdout, stderr, calls = run(server, [str(native)], [*args, "--json"])
+                assert code == 1 and stdout == "" and not calls
+                error = json.loads(stderr)
+                assert error["code"] == "INVALID_ARGUMENT" and guidance in error["error"]
             args = ["code", "diff", "npm:express", "4.18.1..4.18.2", "--stat", "--name-only", "--json"]
             code, stdout, stderr, calls = run(server, [str(native)], args)
             assert code == 1 and stdout == "" and not calls

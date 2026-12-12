@@ -18,7 +18,7 @@ impl RepositoryTarget {
 
 pub(crate) enum RepositoryTargetError {
     Invalid(ToolError),
-    LegacyRef(ToolError),
+    LegacyRef { url: String, original: String },
 }
 
 impl From<ToolError> for RepositoryTargetError {
@@ -30,8 +30,14 @@ impl From<ToolError> for RepositoryTargetError {
 impl From<RepositoryTargetError> for ToolError {
     fn from(error: RepositoryTargetError) -> Self {
         match error {
-            RepositoryTargetError::Invalid(error) | RepositoryTargetError::LegacyRef(error) => {
-                error
+            RepositoryTargetError::Invalid(error) => error,
+            RepositoryTargetError::LegacyRef { original, .. } => {
+                let migrated = original.replacen('#', "@", 1);
+                ToolError::argument(format!(
+                    "Repository target {} uses legacy #ref syntax. Use {}; # is reserved for semantic fragments.",
+                    serde_json::json!(original),
+                    serde_json::json!(migrated),
+                ))
             }
         }
     }
@@ -40,6 +46,7 @@ impl From<RepositoryTargetError> for ToolError {
 pub(crate) fn parse_repository_target(
     spec: &str,
 ) -> Option<Result<RepositoryTarget, RepositoryTargetError>> {
+    let spec = spec.trim();
     let lowercase = spec.to_ascii_lowercase();
     for (prefix, host) in [
         ("github:", "github.com"),
@@ -73,6 +80,10 @@ pub(crate) fn parse_repository_target(
 fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTargetError> {
     let (scheme, address) = raw.split_once("://").ok_or_else(invalid)?;
     let (authority, path) = address.split_once('/').ok_or_else(invalid)?;
+    // Match the TypeScript parser's single-line path, including the opaque ref.
+    if path.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+        return Err(invalid().into());
+    }
     if authority.contains('@') {
         return Err(
             ToolError::argument("Repository URL targets must not include credentials.").into(),
@@ -97,21 +108,12 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
                 && authority.eq_ignore_ascii_case(host)
                 && subdomain.split('.').all(|label| valid_dns_label(label, 63))
         });
-    let supported = matches!(
-        host,
-        "github.com" | "codeberg.org" | "gitlab.com" | "git.launchpad.net"
-    ) || google;
-    if !supported || (url.port().is_some() && !(url.scheme() == "git" && url.port() == Some(9418)))
-    {
-        return Err(ToolError::argument(
-            "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource URLs do not accept any explicit port.",
-        ).into());
-    }
     let (provider, prefix, form) = match host {
         "github.com" => ("GitHub", Some("github:"), "owner/repo"),
         "codeberg.org" => ("Codeberg", Some("codeberg:"), "owner/repo"),
         "gitlab.com" => ("GitLab", Some("gitlab:"), "group[/subgroup...]/project"),
         "git.launchpad.net" => ("Launchpad", None, ""),
+        "git.kernel.org" => ("kernel.org", None, "pub/scm/<namespace...>/<project>.git"),
         _ => ("Googlesource", None, "project[/subproject...]"),
     };
     let guidance = match (provider, prefix) {
@@ -126,6 +128,20 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
     let with_guidance = |message: &str| {
         RepositoryTargetError::Invalid(ToolError::argument(format!("{message} {guidance}")))
     };
+    // URL parsing folds case and default ports. This provider requires a literal origin.
+    if host == "git.kernel.org" && !raw.starts_with("https://git.kernel.org/") {
+        return Err(with_guidance("Expected an exact kernel.org HTTPS origin."));
+    }
+    let supported = matches!(
+        host,
+        "github.com" | "codeberg.org" | "gitlab.com" | "git.launchpad.net" | "git.kernel.org"
+    ) || google;
+    if !supported || (url.port().is_some() && !(url.scheme() == "git" && url.port() == Some(9418)))
+    {
+        return Err(ToolError::argument(
+            "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), git.kernel.org, or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource and kernel.org URLs do not accept any explicit port.",
+        ).into());
+    }
     if host == "git.launchpad.net" && authority.ends_with(':') {
         return Err(with_guidance("Repository ports must be nonempty."));
     }
@@ -153,16 +169,12 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
         if !fragment.is_empty()
             && !fragment.contains('#')
             && !before.contains('@')
-            && normalized_path(host, url.scheme(), before)?.is_some()
+            && let Some(path) = normalized_path(host, url.scheme(), before)?
         {
-            let migrated = original.replacen('#', "@", 1);
-            return Err(RepositoryTargetError::LegacyRef(ToolError::argument(
-                format!(
-                    "Repository target {} uses legacy #ref syntax. Use {}; # is reserved for semantic fragments.",
-                    serde_json::json!(original),
-                    serde_json::json!(migrated),
-                ),
-            )));
+            return Err(RepositoryTargetError::LegacyRef {
+                url: format!("https://{host}/{path}"),
+                original: original.to_owned(),
+            });
         }
         return Err(with_guidance(
             "Repository targets do not accept # fragments or legacy #ref suffixes. Use @gitRef for repository revisions; documentation locators with fragments must be passed unchanged to a documentation read.",
@@ -186,6 +198,18 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
 }
 
 fn normalized_path(host: &str, scheme: &str, path: &str) -> Result<Option<String>, ToolError> {
+    if host == "git.kernel.org" {
+        let valid = path
+            .strip_prefix("pub/scm/")
+            .and_then(|tail| tail.rsplit_once('/'))
+            .is_some_and(|(namespace, project)| {
+                namespace
+                    .split('/')
+                    .all(|part| valid_component(part) && !part.ends_with(".git"))
+                    && project.strip_suffix(".git").is_some_and(valid_component)
+            });
+        return Ok(valid.then(|| path.to_owned()));
+    }
     let path = path.strip_suffix('/').unwrap_or(path);
     let google = host.ends_with(".googlesource.com");
     let path = if google {

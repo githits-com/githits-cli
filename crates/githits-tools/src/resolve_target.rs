@@ -148,7 +148,7 @@ fn preferred_kind(
 fn reject_canonical_target(name: &str) -> Result<(), ToolError> {
     let canonical = match parse_repository_target(name) {
         Some(Ok(repository)) => repository.has_canonical_identity(),
-        Some(Err(RepositoryTargetError::LegacyRef(error))) => return Err(error),
+        Some(Err(error @ RepositoryTargetError::LegacyRef { .. })) => return Err(error.into()),
         Some(Err(RepositoryTargetError::Invalid(_))) => false,
         None => Target::parse(name).is_ok() || parse_search_target(name).is_ok(),
     };

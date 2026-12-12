@@ -1,4 +1,4 @@
-use crate::{Environment, Failure, client, error_text, parse_cli_number};
+use crate::{AutoLogin, Environment, Failure, client, error_text, parse_cli_number};
 use clap::Args;
 use githits_tools::{
     ApiClient, Format, MAX_SEARCH_WAIT_TIMEOUT_MS, SearchInput, SearchOutcome, SearchStatusInput,
@@ -78,17 +78,25 @@ pub(crate) struct SearchStatusArgs {
 }
 
 impl SearchArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<AutoLogin>) -> ExitCode {
         let format = output_format(self.json);
         let options = cli_options();
-        let result = async {
-            let api = search_client().await?;
-            self.input()?
-                .prepare(SearchSyntax::Cli)?
-                .run(&api, SearchSyntax::Cli)
-                .await
+        let query = match self
+            .input()
+            .and_then(|input| input.prepare(SearchSyntax::Cli))
+        {
+            Ok(query) => query,
+            Err(error) => return print_result(Err(error), format, options, false),
+        };
+        if let Some(auto_login) = auto_login
+            && let Err(exit) = auto_login.run().await
+        {
+            return exit;
         }
-        .await;
+        let result = match search_client().await {
+            Ok(api) => query.run(&api, SearchSyntax::Cli).await,
+            Err(error) => Err(error),
+        };
         print_result(result, format, options, false)
     }
 
