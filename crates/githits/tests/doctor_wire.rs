@@ -41,6 +41,28 @@ fn write_json(path: &Path, contents: Value) {
     fs::write(path, contents.to_string()).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn doctor_reports_non_unicode_accounts_override_as_invalid() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = tempfile::tempdir().unwrap();
+    let mut cli = command(home.path());
+    cli.env(
+        "GITHITS_ACCOUNTS_URL",
+        std::ffi::OsStr::from_bytes(b"http://localhost/\xff"),
+    );
+    let report: Value = serde_json::from_str(&output(cli.arg("--json"))).unwrap();
+    let probe = &report["services"]["accountsUrl"];
+    assert_eq!(probe["source"], "env");
+    assert!(probe.get("value").is_none());
+    assert!(
+        probe["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Invalid GITHITS_ACCOUNTS_URL:")
+    );
+}
+
 #[test]
 fn doctor_names_the_selected_native_api_default() {
     let home = tempfile::tempdir().unwrap();

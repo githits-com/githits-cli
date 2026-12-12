@@ -581,7 +581,10 @@ independently reviewable.
    environment selector and Settings' Accounts base. For Settings, validate after
    local checks and any confirmation, before login. Share the Accounts
    base check with doctor in each host. Reject userinfo, query and fragment
-   without echoing values. Keep other URL policies and the public MCP
+   without echoing values. Use the same normalized base for requests and
+   doctor. Reject non-Unicode native overrides and preserve the invalid
+   selector error code. Render AUTH_REQUIRED as JSON when a parent
+   Settings command carries `--json`. Keep other URL policies and the public MCP
    client unchanged. Exercise every Settings action in a signed-out
    terminal and assert zero OAuth or account requests for invalid bases.
    Test signed-out terminal failures with no login or token
@@ -593,8 +596,7 @@ independently reviewable.
    use, including proxy, URL selection, runtime defaults and progress relay.
    Keep the CLI validation boundary above. Test handshake, catalog and local
    guidance under malformed environment values, then the first affected
-   network operation. Render AUTH_REQUIRED as JSON when a parent
-   Settings command carries `--json`. Treat EOF as a decline in the shared
+   network operation. Treat EOF as a decline in the shared
    confirmation prompt and test Terms and an init confirmation under Node.
    Fix root timeout wrapping and debug stack output. Record rejected
    status/token refresh clears for doctor. Use the existing prompt, error and session

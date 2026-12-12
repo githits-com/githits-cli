@@ -43,7 +43,9 @@ not fallback paths for compact reads or lists.
 
 Network URL validation is deferred until a network-capable path resolves or uses the endpoint. Local-only recovery paths such as help, version output, `doctor`, uninstall, auth metadata cleanup, and `logout` remain available when an endpoint override or `GITHITS_ENV` is malformed. `doctor` reports an invalid selector; auth composition rejects it before discovery, registration, exchange, or refresh requests. Storage-only local inspection and cleanup do not validate the selector or URLs. If the selector is invalid and no `GITHITS_MCP_URL` override is set, those recovery paths use the production MCP storage namespace; this fallback cannot route a network request. A bad network setting must not prevent diagnostics or credential removal.
 
-Settings appends its route to the Accounts base. A path prefix is allowed.
+Settings appends its route to the same normalized Accounts base that doctor
+reports. A path prefix is allowed. URL parsing removes surrounding spaces.
+The native host rejects non-Unicode Accounts overrides before sign-in.
 Omit userinfo, query strings and fragments from `GITHITS_ACCOUNTS_URL`.
 Settings rejects those components before sign-in and `doctor` reports the
 invalid override without printing its value.

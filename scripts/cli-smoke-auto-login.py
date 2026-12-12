@@ -223,6 +223,18 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
 
 
 def check_accounts_config(server, entry):
+    code, stdout, stderr, calls = run(
+        server, entry, ["doctor", "--json"], accounts_url=server.base + "/prefix ",
+    )
+    assert code == 0 and not calls
+    assert json.loads(stdout)["services"]["accountsUrl"]["value"] == server.base + "/prefix"
+
+    code, stdout, stderr, calls = run(
+        server, entry, ["settings", "--json", "show"], mode="cancel",
+    )
+    assert code == 1 and stdout == "" and calls == [("GET", DISCOVER), ("POST", "/register")]
+    assert json.loads(stderr.splitlines()[-1])["code"] == "AUTH_REQUIRED"
+
     for args, base in [
         (["settings"], "http://remote.invalid"),
         (["settings", "show"], "https://user@accounts.invalid"),
@@ -241,7 +253,9 @@ def check_accounts_config(server, entry):
 
 
 def check(server, entry, research_path):
-    code, stdout, stderr, calls = run(server, entry, [*TERMS, "--json"], seed="stale")
+    code, stdout, stderr, calls = run(
+        server, entry, [*TERMS, "--json"], seed="stale", accounts_url=server.base + " ",
+    )
     assert code == 0 and json.loads(stdout) == {"terms_required": True}
     assert "Authentication complete. Loading terms status..." in stderr
     assert calls == [("GET", DISCOVER), ("POST", "/register"), ("POST", "/token"), ("GET", SETTINGS)]
@@ -264,6 +278,7 @@ def check(server, entry, research_path):
 
     code, stdout, stderr, calls = run(
         server, entry, [*TERMS_ACCEPT, "--json"], confirmation=b"\n",
+        accounts_url="http://remote.invalid",
     )
     assert code == 0 and json.loads(JSON_LINE.findall(stdout)[-1]) == {"accepted": False}
     assert stderr == "" and not calls

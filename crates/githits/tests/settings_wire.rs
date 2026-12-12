@@ -93,6 +93,40 @@ fn reply(socket: &mut TcpStream, status: &str, body: &Value) {
 }
 
 #[test]
+fn settings_rejects_an_invalid_environment_before_authentication() {
+    let home = tempfile::tempdir().unwrap();
+    let output = command(home.path())
+        .env("GITHITS_ENV", "staging")
+        .args(["show", "--json"])
+        .output()
+        .unwrap();
+    let error = json_stderr(&output);
+    assert_eq!(error["code"], "INVALID_ARGUMENT");
+    assert_eq!(error["error"], "Invalid GITHITS_ENV: use prod or dev.");
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_rejects_a_non_unicode_accounts_override_before_authentication() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = tempfile::tempdir().unwrap();
+    let output = command(home.path())
+        .env(
+            "GITHITS_ACCOUNTS_URL",
+            std::ffi::OsStr::from_bytes(b"http://localhost/\xff"),
+        )
+        .args(["set", "marketing-emails", "disabled", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        json_stderr(&output)["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Invalid GITHITS_ACCOUNTS_URL:")
+    );
+}
+
+#[test]
 fn account_settings_route_output_and_selective_patch_match_the_cli_contract() {
     let home = tempfile::tempdir().unwrap();
     let fixture = TcpListener::bind("127.0.0.1:0").unwrap();

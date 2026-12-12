@@ -94,10 +94,7 @@ export class SettingsServiceImpl implements SettingsService {
       );
     }
 
-    const accountsUrl = validateAccountsUrl(this.accountsUrl).replace(
-      /\/+$/,
-      "",
-    );
+    const accountsUrl = validateAccountsUrl(this.accountsUrl);
     let response: Response;
     let rejected: Response | undefined;
     let text: string;
@@ -210,7 +207,7 @@ export function validateAccountsUrl(value: string): string {
       "Invalid GITHITS_ACCOUNTS_URL: remove userinfo, query and fragment.",
     );
   }
-  return value;
+  return url.href.replace(/\/+$/, "");
 }
 
 function parseSettingsError(status: number, text: string): string {

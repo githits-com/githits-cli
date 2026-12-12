@@ -540,9 +540,9 @@ impl Services {
         Self {
             mcp_url: ServiceProbe::read("GITHITS_MCP_URL", "https://mcp-dev.githits.com", backend),
             api_url: ServiceProbe::api(backend),
-            accounts_url: ServiceProbe::read(
-                "GITHITS_ACCOUNTS_URL",
-                default_accounts_url(dev),
+            accounts_url: ServiceProbe::resolve(
+                service_url::accounts_override(),
+                dev.then_some((default_accounts_url(dev), "dev")),
                 backend,
             ),
             code_navigation_url: ServiceProbe::read(
