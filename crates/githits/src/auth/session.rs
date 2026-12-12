@@ -1,6 +1,8 @@
 use super::oauth::{self, Rejection};
 use super::storage::{LocalAuth, LockedAuth};
-use super::{StoredToken, expired_credential, format_timestamp, oauth_failure};
+use super::{
+    KEYCHAIN_WAIT_NOTICE, StoredToken, expired_credential, format_timestamp, oauth_failure,
+};
 use crate::Failure;
 use githits_tools::BearerToken;
 use std::sync::Arc;
@@ -73,10 +75,11 @@ pub(super) async fn refresh(
 
     // Once the exchange begins it may consume the refresh token. Complete
     // reconciliation even if an individual MCP request stops waiting.
-    tokio::spawn(async move {
+    let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
+    tokio::spawn(KEYCHAIN_WAIT_NOTICE.scope(notice, async move {
         let response = oauth::refresh(&scope, &client, &refresh_token).await;
         blocking(move || settle(transaction, before, response)).await
-    })
+    }))
     .await
     .map_err(|_| {
         Failure::new(
@@ -143,7 +146,12 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<StoredToken>
         Ok(Some(tokens)) if !tokens.is_expired(OffsetDateTime::now_utc()) => Ok(Some(tokens)),
         Ok(Some(_)) => Err(expired_credential()),
         Ok(None) => Ok(None),
-        Err(_) if !loaded.is_expired(OffsetDateTime::now_utc()) => Ok(Some(loaded)),
+        Err(error)
+            if error.code != super::keychain::READ_TIMEOUT_CODE
+                && !loaded.is_expired(OffsetDateTime::now_utc()) =>
+        {
+            Ok(Some(loaded))
+        }
         Err(error) => Err(error),
     }
 }
@@ -151,7 +159,8 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<StoredToken>
 pub(super) async fn blocking<T: Send + 'static>(
     task: impl FnOnce() -> Result<T, Failure> + Send + 'static,
 ) -> Result<T, Failure> {
-    tokio::task::spawn_blocking(task)
+    let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
+    tokio::task::spawn_blocking(move || KEYCHAIN_WAIT_NOTICE.sync_scope(notice, task))
         .await
         .map_err(|_| Failure::new("UNKNOWN", "Could not read the GitHits credential.", false))?
 }
@@ -180,7 +189,7 @@ mod tests {
                     })
                     .unwrap();
             } else {
-                transaction.logout();
+                transaction.logout().unwrap();
             }
 
             let result = settle(

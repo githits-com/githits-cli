@@ -14,19 +14,21 @@ const METHOD_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl Keyring for SystemKeyring {
     fn read(&self, account: &str) -> Result<Option<String>> {
-        use_store(
-            account,
-            |store| {
-                find_item(&store, account)?
-                    .map(|item| decode_password(item.get_secret().map_err(store_error)?))
-                    .transpose()
-            },
-            |entry| match entry.get_password() {
-                Ok(password) => Ok(Some(password)),
-                Err(Error::NoEntry) => Ok(None),
-                Err(error) => Err(error),
-            },
-        )
+        super::read::system_read(account, |account| {
+            use_store(
+                account,
+                |store| {
+                    find_item(&store, account)?
+                        .map(|item| decode_password(item.get_secret().map_err(store_error)?))
+                        .transpose()
+                },
+                |entry| match entry.get_password() {
+                    Ok(password) => Ok(Some(password)),
+                    Err(Error::NoEntry) => Ok(None),
+                    Err(error) => Err(error),
+                },
+            )
+        })
     }
 
     fn write(&self, account: &str, password: &str) -> Result<()> {

@@ -5,6 +5,7 @@ import {
   FetchTimeoutError,
   GitHitsRequestTimeoutError,
   isTokenRefreshTimeout,
+  KeychainReadTimeoutError,
 } from "@githits/core-internal/browser";
 import type { MappedError } from "./mapped-error.js";
 import { mapProviderReauthenticationError } from "./provider-reauthentication-error-map.js";
@@ -15,6 +16,19 @@ import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
  * Classify errors from the GitHits API service into the shared envelope used
  * by CLI and MCP callers.
  */
+export function mapKeychainReadTimeout(
+  error: unknown,
+): MappedError | undefined {
+  if (error instanceof KeychainReadTimeoutError) {
+    return {
+      code: "KEYCHAIN_TIMEOUT",
+      message: error.message,
+      retryable: true,
+    };
+  }
+  return undefined;
+}
+
 export function mapGitHitsServiceError(
   operation: string,
   error: unknown,
@@ -26,6 +40,8 @@ export function mapGitHitsServiceError(
   if (sessionError) return sessionError;
   const termsError = mapTermsAcceptanceError(error);
   if (termsError) return termsError;
+  const keychainError = mapKeychainReadTimeout(error);
+  if (keychainError) return keychainError;
   if (error instanceof AuthenticationError) {
     return {
       code: "AUTH_REQUIRED",

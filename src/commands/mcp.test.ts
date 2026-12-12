@@ -9,6 +9,7 @@ import { PassThrough } from "node:stream";
 import {
   type AgenticAskService,
   AuthenticationError,
+  KeychainReadTimeoutError,
   TermsAcceptanceRequiredError,
 } from "@githits/core-internal";
 import {
@@ -32,6 +33,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { Command } from "commander";
 import { FileSystemServiceImpl } from "../services/filesystem-service.js";
 import history from "../services/fixtures/mcp-skill-history.json";
+import { keychainWaitNotice } from "../services/keyring-service.js";
 import {
   inspectSkillContent,
   renderManagedSkillContent,
@@ -608,6 +610,85 @@ describe("startMcpServer over stdio", () => {
       output.close();
     }
   });
+
+  it.each([undefined, 0])(
+    "sends a keychain notice and typed MCP timeout (progress token %j)",
+    async (progressToken) => {
+      const input = new PassThrough();
+      const outputStream = new PassThrough();
+      const output = createInterface({ input: outputStream });
+      const lines = output[Symbol.asyncIterator]();
+      const receive = async () => {
+        const { done, value } = await lines.next();
+        if (done) throw new Error("MCP server closed before replying.");
+        return JSON.parse(value);
+      };
+      const services = createTestServices({
+        packageIntelligenceService: createMockPackageIntelligenceService({
+          packageVulnerabilities: async () => {
+            const report = keychainWaitNotice.getStore();
+            if (!report) throw new Error("Missing keychain notice scope.");
+            report("Waiting for the fixture keychain. Approve the prompt.");
+            report("Duplicate notice");
+            throw new KeychainReadTimeoutError();
+          },
+        }),
+      });
+      const meta = {
+        "io.modelcontextprotocol/protocolVersion": modern,
+        "io.modelcontextprotocol/clientCapabilities": {},
+      };
+      const send = (method: string, params: object, id: number): void => {
+        input.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`,
+        );
+      };
+      await startMcpServer(services, {
+        transport: new StdioServerTransport(input, outputStream),
+      });
+      try {
+        send("server/discover", { _meta: meta }, 1);
+        expect((await receive()).result.capabilities.logging).toEqual({});
+        send(
+          "tools/call",
+          {
+            name: "pkg_vulns",
+            arguments: { target: "pypi:apsw@3.50.1.0", format: "json" },
+            _meta: { ...meta, progressToken },
+          },
+          2,
+        );
+        const notice = await receive();
+        const message = "Waiting for the fixture keychain. Approve the prompt.";
+        if (progressToken === undefined) {
+          expect(notice.method).toBe("notifications/message");
+          expect(notice.params).toMatchObject({
+            level: "info",
+            logger: "githits.keychain",
+            data: message,
+          });
+        } else {
+          expect(notice.method).toBe("notifications/progress");
+          expect(notice.params).toMatchObject({
+            progressToken,
+            progress: 0,
+            message,
+          });
+        }
+        const { id, result } = await receive();
+        expect(id).toBe(2);
+        expect(result.isError).toBe(true);
+        expect(JSON.parse(result.content[0].text)).toMatchObject({
+          code: "KEYCHAIN_TIMEOUT",
+          error: expect.stringContaining("unlock the keychain, then retry"),
+          retryable: true,
+        });
+      } finally {
+        input.end();
+        output.close();
+      }
+    },
+  );
 
   it("sends modern progress and forwards cancellation to the service", async () => {
     const input = new PassThrough();

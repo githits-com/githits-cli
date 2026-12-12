@@ -1,3 +1,4 @@
+use super::keychain::READ_TIMEOUT_CODE;
 use super::login::{LoginArgs, LoginOutcome, auto_login_recovery};
 use super::session::{blocking, resolve};
 use super::{LocalAuth, auth_scope};
@@ -40,12 +41,13 @@ impl AutoLogin {
             Ok(LoginOutcome::SignedIn) => eprintln!("{}", self.continuation),
             Ok(LoginOutcome::AlreadySignedIn) => {}
             Err(error) => {
-                let message = error.message;
                 if self.json {
-                    eprintln!("{}", Failure::new("AUTH_REQUIRED", message, false).json());
+                    eprintln!("{}", sign_in_failure(error).json());
+                } else if error.code == READ_TIMEOUT_CODE {
+                    eprintln!("{}", error_text(&error, terminal::stderr_width(80)));
                 } else {
-                    eprintln!("{message}\n");
-                    auto_login_recovery(&message);
+                    eprintln!("{}\n", error.message);
+                    auto_login_recovery(&error.message);
                 }
                 return Err(ExitCode::FAILURE);
             }
@@ -70,4 +72,25 @@ async fn prepare() -> Result<Option<Arc<LocalAuth>>, Failure> {
         return Ok(None);
     }
     Ok(Some(store))
+}
+
+fn sign_in_failure(error: Failure) -> Failure {
+    if error.code == READ_TIMEOUT_CODE {
+        return error;
+    }
+    Failure::new("AUTH_REQUIRED", error.message, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::keychain::READ_TIMEOUT_MESSAGE;
+
+    #[test]
+    fn auto_login_preserves_a_retryable_keychain_timeout() {
+        let error = sign_in_failure(Failure::new(READ_TIMEOUT_CODE, READ_TIMEOUT_MESSAGE, true));
+        assert_eq!(error.code, READ_TIMEOUT_CODE);
+        assert!(error.retryable);
+        assert_eq!(error.message, READ_TIMEOUT_MESSAGE);
+    }
 }

@@ -11,6 +11,7 @@ import {
   type TerminalRefreshFailureReason,
 } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
+import { rethrowKeychainReadTimeout } from "./keyring-service.js";
 import {
   type LockingAuthStorage,
   withAuthStorageLock,
@@ -160,6 +161,7 @@ export class TokenManager implements TokenProvider {
       try {
         refresh = await this.refreshFromGetToken();
       } catch (error) {
+        rethrowKeychainReadTimeout(error);
         if (!expired) return currentToken;
         throw error;
       }
@@ -216,7 +218,9 @@ export class TokenManager implements TokenProvider {
       // A force refresh must not reuse a softer getToken refresh that may
       // return externally written credentials without hitting the token
       // endpoint, but later getToken calls should join this stricter work.
-      const softResult = await this.softRefreshPromise?.catch(() => undefined);
+      const softResult = await this.softRefreshPromise?.catch(
+        rethrowKeychainReadTimeout,
+      );
       if (softResult?.accessToken && softResult.refreshedViaEndpoint) {
         return softResult;
       }
@@ -411,17 +415,17 @@ export class TokenManager implements TokenProvider {
       return refreshResult(latestToken?.accessToken, false, !latestToken);
     }
 
+    this.cachedToken = null;
     if (reason === "invalid_client") {
       await withTelemetrySpan(
         "token-manager.clear-invalid-client",
         () => this.authStorage.clearActiveClient(this.mcpUrl),
         { reason: "terminal_invalid_client" },
-      ).catch(() => undefined);
+      ).catch(rethrowKeychainReadTimeout);
     }
 
     await this.authDiagnostics?.recordClear(this.mcpUrl, `terminal_${reason}`);
 
-    this.cachedToken = null;
     return refreshResult(undefined, false, true);
   }
 

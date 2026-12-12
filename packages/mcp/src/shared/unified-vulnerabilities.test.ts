@@ -3,6 +3,8 @@ import type {
   VulnerabilityEvidence,
   VulnerabilityReport,
 } from "@githits/core-internal";
+import advisoryRecordUrls from "../../../../crates/githits-api/tests/fixtures/advisory-record-urls.json";
+import bundledRanking from "../../../../crates/githits-api/tests/fixtures/bundled-component-ranking.json";
 import {
   buildPackageVulnerabilitiesSuccessPayload,
   formatPackageVulnerabilitiesTerminal,
@@ -71,6 +73,25 @@ function fixture(): VulnerabilityReport {
   };
 }
 describe("ordinary package and Related output", () => {
+  it("encodes record URLs for the same advisory IDs as the native client", () => {
+    const report = fixture();
+    const security = report.security;
+    const row = security?.vulnerabilities?.[0];
+    if (!security || !row) throw new Error("Missing advisory fixture");
+    security.vulnerabilities = advisoryRecordUrls.map(({ id }) => ({
+      ...row,
+      osvId: id,
+    }));
+    const compact = buildPackageVulnerabilitiesSuccessPayload(report, {
+      compactJson: true,
+    });
+    const links = new Map(
+      compact.advisories?.map(({ id, advisoryUrl }) => [id, advisoryUrl]),
+    );
+    for (const { id, url } of advisoryRecordUrls)
+      expect(links.get(id)).toBe(url);
+  });
+
   it("renders history without inventing an inspected release", () => {
     const r = fixture();
     r.package.version = null;
@@ -160,19 +181,92 @@ describe("ordinary package and Related output", () => {
     },
   );
 
+  it("shows the three highest scoring component advisories with stable ties", () => {
+    const report = fixture();
+    const security = report.security!;
+    const { highest_score, scores } = bundledRanking.component_severity;
+    const componentAdvisories = scores.flatMap((group) =>
+      group.advisory_ids.map((advisoryId) => ({
+        advisoryId,
+        severityScore: group.score,
+        severityType: group.score_type,
+        severityBand: group.band.toUpperCase(),
+      })),
+    );
+    security.bundledAdvisoryGroups = [
+      {
+        component: "SQLite",
+        componentVersion: "3.50.1",
+        platform: "Linux x64",
+        artifactPath: "/fixture.whl",
+        matchBasis: "VERIFIED_NATIVE_IDENTITY",
+        uncertaintyFlags: [],
+        upstreamCommit: null,
+        advisoryCount: componentAdvisories.length,
+        componentSeveritySummary: {
+          highestScore: highest_score,
+          critical: 1,
+          high: 3,
+          medium: 0,
+          low: 1,
+          unscored: 1,
+        },
+        componentAdvisories,
+      },
+    ];
+    const output = formatPackageVulnerabilitiesTerminal(report, {
+      terminalWidth: 80,
+    });
+    expect(output.split("\n")).toContain(bundledRanking.expected_ranked_line);
+    const compact = buildPackageVulnerabilitiesSuccessPayload(report, {
+      compactJson: true,
+    });
+    expect(compact.bundledAdvisoryGroups?.[0]).toHaveProperty(
+      "componentSeverity",
+      {
+        highestScore: highest_score,
+        scores: scores.map(({ band, score, score_type, advisory_ids }) => ({
+          band,
+          score,
+          scoreType: score_type,
+          advisoryIds: advisory_ids,
+        })),
+      },
+    );
+    expect(compact.bundledAdvisoryGroups?.[0]).not.toHaveProperty("advisories");
+  });
+
   it("keeps independent package and overlapping bundled counts separate", () => {
     const report = fixture();
     const security = report.security!;
     security.regularAffectedVulnerabilityCount = 1;
+    const proof = { matchBasis: "LINKED_CODE" as const, uncertaintyFlags: [] };
     const group = {
       component: "Go standard library",
       componentVersion: "1.22.10",
       platform: "linux-x64",
       artifactPath: "/example.tgz",
       artifactDigest: "sha512:example",
+      ...proof,
+      upstreamCommit: null,
       memberPaths: ["package/bin/first"],
       advisoryCount: 1,
-      advisoryIds: ["GHSA-package"],
+      componentAdvisories: [
+        {
+          advisoryId: "GHSA-package",
+          severityScore: null,
+          severityType: null,
+          severityBand: "UNSCORED",
+        },
+      ],
+      componentSeveritySummary: {
+        highestScore: null,
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        unscored: 1,
+      },
     };
     security.bundledAdvisoryGroups = [
       group,
@@ -196,6 +290,8 @@ describe("ordinary package and Related output", () => {
               bundledArtifact: {
                 path: group.artifactPath,
                 sha512: "example",
+                artifactDigest: group.artifactDigest,
+                ...proof,
                 component: group.component,
                 platform: group.platform,
                 members: [
@@ -203,11 +299,13 @@ describe("ordinary package and Related output", () => {
                     path: "package/bin/first",
                     version: "1.22.10",
                     symbols: ["net/http.First"],
+                    upstreamCommit: null,
                   },
                   {
                     path: "package/bin/second",
                     version: "1.23.5",
                     symbols: ["net/http.Second"],
+                    upstreamCommit: null,
                   },
                 ],
                 replacement: null,
@@ -224,11 +322,13 @@ describe("ordinary package and Related output", () => {
     expect(text).toContain("GHSA-package");
     expect(text).toContain("Go standard library 1.22.10 (Linux x64)");
     expect(text).toContain("Go standard library 1.23.5 (Linux x64)");
-    expect(text.match(/1 potentially applicable advisory/g)).toHaveLength(2);
+    expect(text.match(/1 advisory: 1 unscored/g)).toHaveLength(2);
     expect(text).not.toContain("2 vulnerabilities");
     const payload = buildPackageVulnerabilitiesSuccessPayload(report);
     expect(
-      payload.bundledAdvisoryGroups?.map((row) => row.advisories?.[0]?.matches),
+      payload.bundledAdvisoryGroups?.map((row) =>
+        "advisories" in row ? row.advisories?.[0]?.matches : undefined,
+      ),
     ).toEqual([
       [
         {

@@ -27,6 +27,16 @@ export class AuthenticationError extends Error {
   }
 }
 
+/** Local credential access failed to finish before its deadline. */
+export class KeychainReadTimeoutError extends Error {
+  constructor() {
+    super(
+      "System keychain access timed out. Approve any keychain access prompt or unlock the keychain, then retry.",
+    );
+    this.name = "KeychainReadTimeoutError";
+  }
+}
+
 /**
  * Error returned when the API asks the client to retry later.
  *

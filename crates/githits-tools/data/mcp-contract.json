@@ -658,7 +658,7 @@
             "type": "boolean"
           },
           "verbose": {
-            "description": "Text output only. Show every selected assessment row and expand its fields (aliases, dates, ranges and fixes). Full source reports require details=true, including with format=json.",
+            "description": "Expand bundled evidence and coverage gaps in text or JSON, and show all selected assessment rows in text. Use details=true for full OSV source reports.",
             "type": "boolean"
           },
           "format": {

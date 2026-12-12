@@ -1,8 +1,5 @@
+use crate::mcp::RequestProgress;
 use githits_tools::{ResearchProgress, sanitize_research_text};
-use rmcp::{
-    model::ProgressNotificationParam,
-    service::{RequestContext, RoleServer},
-};
 use std::{
     io::{Write, stderr},
     time::Duration,
@@ -53,20 +50,15 @@ pub(super) async fn terminal(
 }
 
 pub(super) async fn mcp(
-    context: &RequestContext<RoleServer>,
+    progress: &RequestProgress,
     target: Option<&str>,
     mut updates: watch::Receiver<Option<ResearchProgress>>,
 ) {
-    let Some(token) = context.meta.get_progress_token() else {
-        return;
-    };
     let mut animator = Animator::new(target);
     let mut interval = timer(500);
     loop {
         let message = format!("{} {}", animator.mark(6, Color::Plain), animator.message);
-        let progress =
-            ProgressNotificationParam::new(token.clone(), animator.value()).with_message(message);
-        if context.peer.notify_progress(progress).await.is_err()
+        if !progress.emit(animator.value(), message).await
             || !animator.wait(&mut interval, &mut updates, true).await
         {
             return;

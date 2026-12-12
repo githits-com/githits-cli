@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use VulnerabilityGroup::{Advisories, Bundled, Summary, UpgradePaths};
+use VulnerabilityGroup::{Advisories, Bundled, Coverage, Related, UpgradePaths};
 
 #[derive(Debug, PartialEq)]
 struct Call {
@@ -106,6 +106,10 @@ fn summary(value: &mut Value, regular: u64, bundled: &[&str]) {
             "component":"Go standard library","component_version":"1.22.10","platform":"linux-x64",
             "artifact_path":"/fixture.tgz","member_paths":["package/bin/fixture"],
             "advisory_count":bundled.len(),"advisory_ids":bundled,
+            "component_severity":{
+                "highest_score":null,
+                "scores":[{"band":"unscored","score":null,"score_type":null,"advisory_ids":bundled}],
+            },
         })]
     };
     rows["bundled"] = json!({"groups":groups});
@@ -123,13 +127,9 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
         true,
     );
     let api = Fixture::new([Ok(regular.clone()), Ok(combined)]);
-    let report = input("npm:fixture@2", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
+    let mut expanded = input("npm:fixture@2", Format::Json);
+    expanded.verbose = Some(true);
+    let report = expanded.prepare().unwrap().run(&api).await.unwrap().json();
     assert_eq!(report["requestedVersion"], "2");
     assert_eq!(report["summary"]["total"], 2);
     assert_eq!(report["summary"]["regularAffectedVulnerabilityCount"], 1);
@@ -150,8 +150,8 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
     assert_eq!(
         group["advisories"],
         json!([
-            {"id":"bundled","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"]},
-            {"id":"shared","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"]}
+            {"id":"bundled","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"],"severityScore":null,"severityType":null,"severityBand":"UNSCORED"},
+            {"id":"shared","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"],"severityScore":null,"severityType":null,"severityBand":"UNSCORED"}
         ])
     );
     assert!(group.get("artifactDigest").is_none());
@@ -163,7 +163,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
         let calls = api.calls.lock().unwrap();
         assert_eq!(
             calls[0].fields,
-            [Summary, Advisories, UpgradePaths, Bundled]
+            [Coverage, Advisories, UpgradePaths, Bundled, Related]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
         assert_eq!(calls[1].fields, [Advisories]);
@@ -172,18 +172,88 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
     }
 
     let compact = Fixture::new([Ok(regular)]);
-    let report = input("npm:fixture@2", Format::Text)
+    let report = input("npm:fixture@2", Format::Json)
         .prepare()
         .unwrap()
         .run(&compact)
         .await
         .unwrap()
         .json();
+    let group = &report["bundledAdvisoryGroups"][0];
+    assert!(group.get("advisories").is_none());
     assert_eq!(
-        report["bundledAdvisoryGroups"][0]["advisories"],
-        json!([{"id":"bundled"},{"id":"shared"}])
+        group["componentSeverity"],
+        json!({
+            "highestScore":null,
+            "scores":[{"band":"unscored","score":null,"scoreType":null,"advisoryIds":["bundled","shared"]}],
+        })
+    );
+    assert_eq!(
+        report["advisories"][0]["advisoryUrl"],
+        "https://osv.dev/vulnerability/shared"
     );
     assert_eq!(compact.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn json_keeps_coverage_and_paginates_related_independently() {
+    let mut regular = page(&[row("CVE-2026-10001")], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    regular["vulnerabilities"]["summary"]["assessment_complete"] = json!(false);
+    let mut related = row("GHSA-related-first");
+    related["verified_source_fix"] = json!({"version":"2.1.0"});
+    let mut first_related = page(&[related], 2, Some("related-next"), false);
+    regular["vulnerabilities"]["related"] = first_related["vulnerabilities"]["advisories"].take();
+    let mut continuation = page(&[row("GHSA-related-next")], 2, None, false);
+    continuation["filters"]
+        .as_object_mut()
+        .unwrap()
+        .remove("include_bundled_only_findings");
+    continuation["vulnerabilities"]["related"] =
+        continuation["vulnerabilities"]["advisories"].take();
+    for verbose in [false, true] {
+        let api = Fixture::new([Ok(regular.clone()), Ok(continuation.clone())]);
+        let mut args = input("npm:fixture@2", Format::Json);
+        args.verbose = Some(verbose);
+        let report = args.prepare().unwrap().run(&api).await.unwrap().json();
+        assert_eq!(report["summary"]["assessmentComplete"], false);
+        assert_eq!(report["summary"]["total"], 1);
+        if !verbose {
+            assert_eq!(
+                report["advisories"][0]["advisoryUrl"],
+                "https://www.cve.org/CVERecord?id=CVE-2026-10001"
+            );
+        }
+        assert_eq!(report["related"]["totalCount"], 2);
+        assert_eq!(
+            report["related"]["advisories"][0]["relationship"],
+            "RELATED"
+        );
+        assert_eq!(
+            report["related"]["advisories"][0]["verifiedSourceFix"],
+            json!({"version":"2.1.0"})
+        );
+        assert_eq!(
+            report["related"]["advisories"][1]["id"],
+            "GHSA-related-next"
+        );
+        assert_eq!(
+            report["related"]["advisories"][0]
+                .get("advisoryUrl")
+                .is_some(),
+            !verbose
+        );
+        let calls = api.calls.lock().unwrap();
+        assert_eq!(
+            calls[0].fields,
+            [Coverage, Advisories, UpgradePaths, Bundled, Related]
+        );
+        assert_eq!(calls[1].fields, [Related]);
+        assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
+        assert_eq!(calls[1].after.as_deref(), Some("related-next"));
+        assert_eq!(calls[1].scope, None);
+        assert_eq!(calls[1].bundled_only, None);
+    }
 }
 
 #[tokio::test]
@@ -264,32 +334,30 @@ async fn keeps_typed_missing_version_alternatives() {
 }
 
 #[tokio::test]
-async fn non_npm_omits_the_npm_group_projection() {
-    let mut first = page(&[row("finding")], 1, None, false);
-    summary(&mut first, 1, &[]);
-    first["filters"]
-        .as_object_mut()
-        .unwrap()
-        .remove("include_bundled_only_findings");
-    first["package"]["registry"] = json!("pypi");
-    first["vulnerabilities"]
-        .as_object_mut()
-        .unwrap()
-        .remove("bundled");
-    let api = Fixture::new([Ok(first)]);
-    let output = input("pypi:fixture@2.0.0", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
-    assert_eq!(output["advisories"].as_array().unwrap().len(), 1);
-    assert!(output.get("bundledAdvisoryGroups").is_none());
-    let calls = api.calls.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].fields, [Summary, Advisories, UpgradePaths]);
-    assert_eq!(calls[0].bundled_only, None);
+async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
+    for (registry, version) in [("pypi", "2.0.0"), ("pub", "2.0.0"), ("vcpkg", "2.0.0#2")] {
+        let mut first = page(&[row("finding")], 1, None, false);
+        summary(&mut first, 1, &[]);
+        first["package"] = json!({"registry":registry,"name":"fixture","version":version});
+        let api = Fixture::new([Ok(first)]);
+        let output = input(&format!("{registry}:fixture@{version}"), Format::Json)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap()
+            .json();
+        assert_eq!(output["advisories"].as_array().unwrap().len(), 1);
+        assert!(output.get("bundledAdvisoryGroups").is_none());
+        let calls = api.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].version.as_deref(), Some(version));
+        assert_eq!(
+            calls[0].fields,
+            [Coverage, Advisories, UpgradePaths, Bundled, Related]
+        );
+        assert_eq!(calls[0].bundled_only, Some(false));
+    }
 }
 
 #[tokio::test]
@@ -299,13 +367,9 @@ async fn bundled_enrichment_stops_when_all_group_ids_have_been_seen() {
     let bundled_first = page(&[row("bundled-a")], 3, Some("next"), true);
     let bundled_second = page(&[row("bundled-b")], 3, Some("unused"), true);
     let api = Fixture::new([Ok(regular.clone()), Ok(bundled_first), Ok(bundled_second)]);
-    let outcome = input("npm:fixture@2", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
+    let mut expanded = input("npm:fixture@2", Format::Json);
+    expanded.verbose = Some(true);
+    let outcome = expanded.prepare().unwrap().run(&api).await.unwrap().json();
     assert_eq!(
         outcome["bundledAdvisoryGroups"][0]["advisories"]
             .as_array()
@@ -321,13 +385,9 @@ async fn bundled_enrichment_stops_when_all_group_ids_have_been_seen() {
     }
     let shortened = page(&[row("bundled-a")], 1, None, true);
     let api = Fixture::new([Ok(regular), Ok(shortened)]);
-    let error = input("npm:fixture@2", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .err()
-        .unwrap();
+    let mut expanded = input("npm:fixture@2", Format::Json);
+    expanded.verbose = Some(true);
+    let error = expanded.prepare().unwrap().run(&api).await.err().unwrap();
     assert_eq!(error.code, "BACKEND_ERROR");
     assert!(error.retryable);
 }
@@ -375,12 +435,6 @@ async fn normalizes_scope_and_blank_severity_without_requesting_unselected_evide
 
 #[test]
 fn rejects_unknown_filters_and_unavailable_report_evidence() {
-    for spec in ["pub:fixture", "vcpkg:fixture", "zig:fixture"] {
-        assert_eq!(
-            input(spec, Format::Text).prepare().err().unwrap().code,
-            "INVALID_ARGUMENT"
-        );
-    }
     let mut base = input("npm:fixture", Format::Text);
     base.min_severity = Some("urgent".into());
     assert!(
@@ -420,7 +474,7 @@ fn rejects_unknown_filters_and_unavailable_report_evidence() {
 }
 
 #[tokio::test]
-async fn compact_text_separates_the_unrated_component_from_regular_findings() {
+async fn compact_text_separates_bundled_advisories_from_regular_findings() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
     let mut regular = page(&[], 0, None, false);
@@ -445,8 +499,9 @@ async fn compact_text_separates_the_unrated_component_from_regular_findings() {
             "fixture @ 2.0.0 | npm\n",
             "0 regular package advisories affect this version\n\n",
             "Potentially applicable advisories for bundled components\n",
-            "  unrated Go standard library 1.22.10 (Linux x64)\n",
-            "    1 matching executable, 1 potentially applicable advisory\n",
+            "  Go standard library 1.22.10 (Linux x64)\n",
+            "    1 advisory: 1 unscored\n",
+            "    Advisories: bundled\n",
             "Use --verbose for bundled advisory evidence.\n",
         )
     );
@@ -457,6 +512,60 @@ async fn compact_text_separates_the_unrated_component_from_regular_findings() {
                 ..options
             })
             .ends_with("Use verbose=true for bundled advisory evidence.\n")
+    );
+}
+
+#[tokio::test]
+async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+
+    let ranking: Value = serde_json::from_str(include_str!(
+        "../../githits-api/tests/fixtures/bundled-component-ranking.json"
+    ))
+    .unwrap();
+    let ids = ranking["component_severity"]["scores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|bucket| bucket["advisory_ids"].as_array().unwrap())
+        .map(|id| id.as_str().unwrap())
+        .collect::<Vec<_>>();
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &ids);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    let group = &mut regular["vulnerabilities"]["bundled"]["groups"][0];
+    group["component_severity"] = ranking["component_severity"].clone();
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let output = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 80,
+    });
+    assert!(
+        output
+            .lines()
+            .any(|line| line == ranking["expected_ranked_line"].as_str().unwrap())
+    );
+    assert!(output.contains("6 advisories: 1 critical, 3 high, 1 low, 1 unscored (highest 9.8)"));
+    let json = report.json();
+    let group = &json["bundledAdvisoryGroups"][0];
+    assert!(group.get("componentSeveritySummary").is_none());
+    assert!(group.get("advisories").is_none());
+    let scores = ranking["component_severity"]["scores"].as_array().unwrap().iter().map(|bucket| {
+        json!({"band":bucket["band"],"score":bucket["score"],"scoreType":bucket["score_type"],"advisoryIds":bucket["advisory_ids"]})
+    }).collect::<Vec<_>>();
+    assert_eq!(
+        group["componentSeverity"],
+        json!({
+            "highestScore":9.8,
+            "scores":scores,
+        })
     );
 }
 
@@ -613,10 +722,6 @@ async fn compact_text_wraps_pypi_advisory_summaries_and_identifies_withdrawn_row
     let mut first = page(&[withdrawn, active], 2, None, false);
     summary(&mut first, 2, &[]);
     first["package"] = json!({"registry":"pypi","name":"requests","version":"2.31.0"});
-    first["filters"]
-        .as_object_mut()
-        .unwrap()
-        .remove("include_bundled_only_findings");
     let api = Fixture::new([Ok(first)]);
     let report = input("pypi:requests@2.31.0", Format::Text)
         .prepare()

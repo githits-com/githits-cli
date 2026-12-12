@@ -12,11 +12,16 @@ use rmcp::model::{
     ErrorData, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
     ServerConfig, Tool, ToolAnnotations,
 };
-use rmcp::service::{RequestContext, RoleServer};
+use rmcp::service::{Peer, RequestContext, RoleServer};
 use rmcp::{ServerHandler, ServiceExt};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{borrow::Cow, future::Future, sync::LazyLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    borrow::Cow,
+    future::Future,
+    sync::{Arc, LazyLock},
+};
 
 #[cfg(test)]
 mod protocol_tests;
@@ -78,9 +83,11 @@ where
     F: Fn(PkgInfoInput) -> Output + Send + Sync + 'static,
     Output: Future<Output = Result<PackageOutput, Failure>> + Send + 'static,
 {
+    #[allow(deprecated)] // Clients without a progress token receive a protocol log.
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
+                .enable_logging()
                 .enable_tools()
                 .enable_tool_list_changed()
                 .enable_resources()
@@ -256,7 +263,11 @@ where
         let agent = context
             .client_info()
             .and_then(|client| attribution::agent_identity(&client.name, &client.version));
-        let run = attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request, &context));
+        let progress = RequestProgress::new(&context);
+        let run = crate::auth::KEYCHAIN_WAIT_NOTICE.scope(
+            Some(keychain_wait_notice(&context, progress.clone())),
+            attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request, progress.as_ref())),
+        );
         // rmcp drops the response to a cancelled request. Dropping this
         // future also releases work waiting on the upstream HTTP body.
         context
@@ -267,6 +278,93 @@ where
     }
 }
 
+/// Keep progress monotonic when an auth notice interrupts an animated tool.
+#[derive(Clone)]
+pub(super) struct RequestProgress {
+    peer: Peer<RoleServer>,
+    token: model::ProgressToken,
+    sequence: Arc<tokio::sync::Mutex<ProgressSequence>>,
+}
+
+struct ProgressSequence {
+    latest: f64,
+    offset: f64,
+}
+
+impl ProgressSequence {
+    fn next(&mut self, value: Option<f64>) -> f64 {
+        self.latest = if let Some(value) = value {
+            value + self.offset
+        } else {
+            self.offset += 1.0;
+            self.latest + 1.0
+        };
+        self.latest
+    }
+}
+
+impl RequestProgress {
+    fn new(context: &RequestContext<RoleServer>) -> Option<Self> {
+        Some(Self {
+            peer: context.peer.clone(),
+            token: context.meta.get_progress_token()?,
+            sequence: Arc::new(tokio::sync::Mutex::new(ProgressSequence {
+                latest: -1.0,
+                offset: 0.0,
+            })),
+        })
+    }
+
+    pub(super) async fn emit(&self, value: f64, message: String) -> bool {
+        self.send(Some(value), message).await
+    }
+
+    async fn send(&self, value: Option<f64>, message: String) -> bool {
+        let mut sequence = self.sequence.lock().await;
+        let progress = sequence.next(value);
+        self.peer
+            .notify_progress(
+                model::ProgressNotificationParam::new(self.token.clone(), progress)
+                    .with_message(message),
+            )
+            .await
+            .is_ok()
+    }
+}
+
+#[allow(deprecated)] // MCP logging is the fallback when the call has no progress token.
+fn keychain_wait_notice(
+    context: &RequestContext<RoleServer>,
+    progress: Option<RequestProgress>,
+) -> crate::auth::WaitNotice {
+    let peer = context.peer.clone();
+    let cancelled = context.ct.clone();
+    let notified = AtomicBool::new(false);
+    crate::auth::WaitNotice::new(move || {
+        if cancelled.is_cancelled() || notified.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let peer = peer.clone();
+        let progress = progress.clone();
+        tokio::spawn(async move {
+            let message = crate::auth::WAIT_MESSAGE;
+            if let Some(progress) = progress {
+                progress.send(None, message.into()).await;
+            } else {
+                let _ = peer
+                    .notify_logging_message(
+                        model::LoggingMessageNotificationParam::new(
+                            model::LoggingLevel::Info,
+                            json!(message),
+                        )
+                        .with_logger("githits.keychain"),
+                    )
+                    .await;
+            }
+        });
+    })
+}
+
 impl<F, Output> McpServer<F>
 where
     F: Fn(PkgInfoInput) -> Output + Send + Sync + 'static,
@@ -275,7 +373,7 @@ where
     async fn dispatch_tool(
         &self,
         request: CallToolRequestParams,
-        context: &RequestContext<RoleServer>,
+        progress: Option<&RequestProgress>,
     ) -> Result<CallToolResponse, ErrorData> {
         if request.name == "quick_start" {
             return Ok(
@@ -306,7 +404,7 @@ where
         if request.name == "research" {
             return Ok(call_research(
                 Value::Object(request.arguments.unwrap_or_default()),
-                context,
+                progress,
             )
             .await
             .into());
@@ -469,10 +567,7 @@ async fn call_grep(mut arguments: Value) -> CallToolResult {
     }
 }
 
-async fn call_research(
-    mut arguments: Value,
-    context: &RequestContext<RoleServer>,
-) -> CallToolResult {
+async fn call_research(mut arguments: Value, progress: Option<&RequestProgress>) -> CallToolResult {
     let descriptor = tool_definition("research").expect("Research descriptor");
     let mut issues = Vec::new();
     schema_issues(&descriptor.input_schema, &mut arguments, "", &mut issues);
@@ -484,7 +579,7 @@ async fn call_research(
         Err(error) => return invalid_tool_input("research", &error.to_string()),
     };
     let format = input.format;
-    match crate::research::execute(input, context).await {
+    match crate::research::execute(input, progress).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut failure) => {
             add_access_recovery(&mut failure.error);
@@ -975,6 +1070,33 @@ pub async fn serve_stdio() -> Result<(), Failure> {
 mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[tokio::test]
+    async fn pkg_vulns_mcp_reports_a_stalled_keychain_read() {
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            call_package_report(
+                "pkg_vulns",
+                json!({"target":"pypi:apsw@3.50.1.0","format":"json"}),
+                async |_: githits_tools::VulnerabilityInput| {
+                    Err(crate::auth::stalled_keychain_fixture_error().await)
+                },
+                |input| input.format,
+            ),
+        )
+        .await
+        .expect("the tool call returns while the keychain read is stalled");
+        assert_eq!(result.is_error, Some(true));
+        let output: Value =
+            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(output["code"], "KEYCHAIN_TIMEOUT");
+        assert_eq!(output["retryable"], true);
+        assert_eq!(
+            output["error"],
+            "System keychain access timed out. Approve any keychain access prompt or unlock the keychain, then retry."
+        );
+    }
+
     #[test]
     fn grep_schema_reports_every_issue_in_schema_order() {
         let schema = githits_tools::grep_definition().input_schema;

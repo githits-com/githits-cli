@@ -386,9 +386,28 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
           component: "Go standard library",
           componentVersion: "1.23.0",
           platform: "linux-x64",
+          artifactPath: "/archive.tgz",
+          matchBasis: "LINKED_CODE",
+          uncertaintyFlags: [],
+          upstreamCommit: null,
           memberPaths: ["package/bin/fixture"],
           advisoryCount: 1,
-          advisoryIds: [advisory.osvId],
+          componentAdvisories: [
+            {
+              advisoryId: advisory.osvId,
+              severityScore: null,
+              severityType: null,
+              severityBand: "UNSCORED",
+            },
+          ],
+          componentSeveritySummary: {
+            highestScore: null,
+            critical: 0,
+            high: 0,
+            medium: 0,
+            low: 0,
+            unscored: 1,
+          },
         },
       ],
     },
@@ -418,7 +437,9 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     },
     { verbose: true },
   );
-  expect(bundledWithSource).toContain("    GO-2025-0001 [1] Summary");
+  expect(bundledWithSource).toContain(
+    "    GO-2025-0001 [1] | unscored - Summary",
+  );
   expect(compareVulnerabilityText(bundled, bundledWithSource)).toEqual({
     known: ["advisory publications"],
     unexpected: [],
