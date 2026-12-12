@@ -163,6 +163,32 @@ describe("repository ref recovery", () => {
     }
   });
 
+  it("counts each ref once even when version metadata differs", () => {
+    const payload = unresolved(["main"], []);
+    resolution(payload).suggestedRefs = [
+      { ref: "release" },
+      { ref: "release", version: "1" },
+      { ref: "release", version: "2" },
+      { ref: "next" },
+    ];
+    for (const text of both(payload)) {
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "suggested refs (may need indexing): release, next",
+      );
+      expect(text).not.toContain("+1 more");
+    }
+  });
+
+  it("tries a suggestion when the indexed ref cannot be replayed", () => {
+    const payload = unresolved(["release#2"], ["release#3", "next"]);
+    for (const text of both(payload)) {
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "Try: github:owner/repo@next (may need indexing)",
+      );
+      expect(text).not.toContain("Try: github:owner/repo@release#");
+    }
+  });
+
   it("bounds suggestion-only retries without claiming any are indexed", () => {
     for (const text of both(unresolved([], ["dev", "next", "test", "wip"]))) {
       expect(text.replace(/\s+/g, " ")).toContain(
