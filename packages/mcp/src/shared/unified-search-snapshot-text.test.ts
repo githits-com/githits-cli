@@ -196,6 +196,26 @@ describe("repository ref recovery", () => {
     }
   });
 
+  it("retains indexed evidence beside a suggestion when a timed-out search has an estimate", () => {
+    const payload = unresolved(["release#2"], ["next"]);
+    payload.progress!.status = "TIMEOUT";
+    payload.progress!.indexingEstimates = [
+      {
+        kind: "REPOSITORY",
+        repositoryUrl: "https://github.com/owner/repo",
+        commitSha: headSha,
+        targets: ["github:owner/repo@bad"],
+        estimate: { lowerSeconds: 100, upperSeconds: 120 },
+      },
+    ];
+    for (const text of both(payload)) {
+      expect(text.match(/release#2/g)).toHaveLength(1);
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "Try: github:owner/repo@next (may need indexing)",
+      );
+    }
+  });
+
   it("tries a suggestion when the indexed ref cannot be replayed", () => {
     const payload = unresolved(["release#2"], ["release#3", "next"]);
     for (const text of both(payload)) {

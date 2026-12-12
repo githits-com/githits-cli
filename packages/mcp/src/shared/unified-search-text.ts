@@ -339,9 +339,12 @@ function appendPresentationContext(
       renderedSources,
       preparingGroup,
       historical,
-      presentation.indexingEstimates?.some((entry) =>
-        entry.targets.includes(group.alternatives?.target ?? ""),
-      ) ?? false,
+      // Recovery rows were excluded from the preparation summaries above.
+      !group.recovery &&
+        (presentation.indexingEstimates?.some((entry) =>
+          entry.targets.includes(group.alternatives?.target ?? ""),
+        ) ??
+          false),
     );
   }
   appendPresentationWarnings(lines, presentation.warnings, options);
