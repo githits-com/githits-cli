@@ -218,7 +218,7 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
         return code, output["stdout"], output["stderr"], server.requests
 
 
-def check(server, entry, research_path):
+def check(server, entry, research_path, confirmation_code):
     code, stdout, stderr, calls = run(server, entry, [*TERMS, "--json"], seed="stale")
     assert code == 0 and json.loads(stdout) == {"terms_required": True}
     assert "Authentication complete. Loading terms status..." in stderr
@@ -311,7 +311,7 @@ def check(server, entry, research_path):
         (["settings", "get", "unknown"], "INVALID_ARGUMENT"),
         (["settings", "clear", "license-mode"], "INVALID_ARGUMENT"),
         ([*TERMS_ACCEPT, "--yes"], "AUTH_REQUIRED"),
-        (TERMS_ACCEPT, "UNKNOWN"),
+        (TERMS_ACCEPT, confirmation_code),
     ]:
         tty = (False, False) if args[:len(TERMS_ACCEPT)] == TERMS_ACCEPT else (True, True)
         code, stdout, stderr, calls = run(server, entry, [*args, "--json"], tty=tty)
@@ -333,11 +333,11 @@ def main():
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            for name, entry, research_path in [
-                ("TypeScript", [bun, str(typescript)], "/ask"),
-                ("Rust", [str(native)], RESEARCH_STREAM),
+            for name, entry, research_path, confirmation_code in [
+                ("TypeScript", [bun, str(typescript)], "/ask", "INVALID_ARGUMENT"),
+                ("Rust", [str(native)], RESEARCH_STREAM, "UNKNOWN"),
             ]:
-                check(server, entry, research_path)
+                check(server, entry, research_path, confirmation_code)
                 print(f"{name} automatic sign-in parity cases passed")
             for args, path in [
                 (["grep", "router", "npm:express"], NATIVE_GREP),
