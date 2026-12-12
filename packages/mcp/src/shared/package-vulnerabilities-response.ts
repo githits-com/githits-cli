@@ -79,6 +79,7 @@ export interface LeanAdvisory {
   evidence?: VulnerabilityEvidence[];
   verifiedSourceFix?: VulnerabilityDetail["verifiedSourceFix"];
   id?: string;
+  advisoryUrl?: string;
   aliases?: string[];
   summary?: string;
   severity?: number;
@@ -185,8 +186,29 @@ export interface LeanBundledAdvisory {
   matches?: LeanBundledAdvisoryMatch[];
 }
 
-export interface LeanBundledAdvisoryGroup
-  extends Omit<BundledAdvisoryGroup, "componentAdvisories"> {
+interface BundledScoreGroup {
+  band: string;
+  score: number | null;
+  scoreType: string | null;
+  advisoryIds: string[];
+}
+
+type BundledGroupIdentity = Omit<
+  BundledAdvisoryGroup,
+  "componentAdvisories" | "componentSeveritySummary"
+>;
+
+interface CompactBundledAdvisoryGroup
+  extends Omit<BundledGroupIdentity, "memberPaths" | "upstreamCommit"> {
+  upstreamCommit?: string;
+  componentSeverity: {
+    highestScore: number | null;
+    scores: BundledScoreGroup[];
+  };
+}
+
+export interface LeanBundledAdvisoryGroup extends BundledGroupIdentity {
+  componentSeveritySummary: BundledAdvisoryGroup["componentSeveritySummary"];
   advisories?: LeanBundledAdvisory[];
 }
 
@@ -206,7 +228,10 @@ export interface LeanVulnerabilityReport {
   summary: LeanVulnerabilitySummary;
   filter?: PackageVulnerabilitiesFilterEcho;
   advisories?: LeanAdvisory[];
-  bundledAdvisoryGroups?: LeanBundledAdvisoryGroup[];
+  bundledAdvisoryGroups?: (
+    | LeanBundledAdvisoryGroup
+    | CompactBundledAdvisoryGroup
+  )[];
   bundledSourceDetails?: VulnerabilitySourceEntry[];
   upgradePaths?: string[];
   transitive?: LeanTransitiveVulnerabilityAudit;
@@ -217,6 +242,8 @@ export interface BuildVulnerabilitiesPayloadOptions {
   requestedVersion?: string;
   /** Caller-supplied filters, echoed from shared request parsing. */
   filter?: PackageVulnerabilitiesFilterEcho;
+  /** Shared direct-report projection for default JSON. */
+  compactJson?: boolean;
 }
 
 export const DEFAULT_ADVISORY_CAP = 5;
@@ -231,6 +258,7 @@ export function buildPackageVulnerabilitiesSuccessPayload(
 ): LeanVulnerabilityReport {
   const pkg = report.package;
   const security = report.security;
+  const { compactJson = false } = options;
 
   // Backend findings are already canonical; preserve their metadata and verdicts.
   const advisories = security?.vulnerabilities ?? [];
@@ -242,7 +270,7 @@ export function buildPackageVulnerabilitiesSuccessPayload(
     version: pkg.version,
     summary: buildSummary(total, security, advisories),
   };
-  if (report.sourceDetails !== undefined)
+  if (!compactJson && report.sourceDetails !== undefined)
     payload.sourceDetails = report.sourceDetails;
   if (security?.bundledAdvisoryGroups?.length) {
     const byId = new Map(
@@ -250,6 +278,7 @@ export function buildPackageVulnerabilitiesSuccessPayload(
     );
     payload.bundledAdvisoryGroups = security.bundledAdvisoryGroups.map(
       (group) => {
+        if (compactJson) return compactBundledGroup(group);
         const { componentAdvisories, ...projected } = group;
         const advisories = componentAdvisories.map(
           ({ advisoryId, ...severity }) => ({
@@ -261,18 +290,20 @@ export function buildPackageVulnerabilitiesSuccessPayload(
       },
     );
   }
-  if (report.bundled?.sourceDetails !== undefined)
+  if (!compactJson && report.bundled?.sourceDetails !== undefined)
     payload.bundledSourceDetails = report.bundled.sourceDetails;
   if (report.paginationComplete === false) payload.paginationComplete = false;
-  if (report.related)
+  if (report.related && (!compactJson || report.related.totalCount > 0))
     payload.related = {
       totalCount: report.related.totalCount,
-      advisories: report.related.vulnerabilities.map(buildAdvisory),
-      ...(report.related.sourceDetails
+      advisories: report.related.vulnerabilities.map((row) =>
+        buildAdvisory(row, compactJson),
+      ),
+      ...(!compactJson && report.related.sourceDetails
         ? { sourceDetails: report.related.sourceDetails }
         : {}),
     };
-  if (pkg.registryRepository)
+  if (!compactJson && pkg.registryRepository)
     payload.registryRepository = pkg.registryRepository;
 
   const requestedEcho = deriveRequestedVersion(
@@ -287,7 +318,9 @@ export function buildPackageVulnerabilitiesSuccessPayload(
     payload.filter = options.filter;
   }
 
-  const sortedAdvisories = sortAdvisories(advisories.map(buildAdvisory));
+  const sortedAdvisories = sortAdvisories(
+    advisories.map((advisory) => buildAdvisory(advisory, compactJson)),
+  );
   if (sortedAdvisories.length > 0) {
     payload.advisories = sortedAdvisories;
   }
@@ -307,6 +340,57 @@ export function buildPackageVulnerabilitiesSuccessPayload(
   }
 
   return payload;
+}
+
+function compareString(left: string, right: string): number {
+  return left < right ? -1 : Number(left > right);
+}
+
+function compactBundledGroup(
+  group: BundledAdvisoryGroup,
+): CompactBundledAdvisoryGroup {
+  const {
+    memberPaths: _,
+    upstreamCommit,
+    componentAdvisories,
+    componentSeveritySummary,
+    ...identity
+  } = group;
+  const buckets = new Map<string, BundledScoreGroup>();
+  for (const row of componentAdvisories) {
+    if (row.severityBand === undefined || row.severityType === undefined)
+      throw new Error(
+        "Compact JSON requires complete component severity fields.",
+      );
+    const band = row.severityBand.toLowerCase();
+    const score = row.severityScore;
+    const scoreType = row.severityType;
+    const key = JSON.stringify([band, score, scoreType]);
+    const existing = buckets.get(key);
+    if (existing) existing.advisoryIds.push(row.advisoryId);
+    else
+      buckets.set(key, {
+        band,
+        score,
+        scoreType,
+        advisoryIds: [row.advisoryId],
+      });
+  }
+  const scores = [...buckets.values()].sort(
+    (left, right) =>
+      (right.score ?? -Infinity) - (left.score ?? -Infinity) ||
+      compareString(left.band, right.band) ||
+      compareString(left.scoreType ?? "", right.scoreType ?? ""),
+  );
+  for (const score of scores) score.advisoryIds.sort(compareString);
+  return {
+    ...identity,
+    ...(upstreamCommit === null ? {} : { upstreamCommit }),
+    componentSeverity: {
+      highestScore: componentSeveritySummary.highestScore,
+      scores,
+    },
+  };
 }
 
 /**
@@ -657,17 +741,30 @@ export function vulnSeverityLabel(
 // Advisory shaping
 // --------------------------------------------------------------------
 
-function buildAdvisory(advisory: VulnerabilityDetail): LeanAdvisory {
+function buildAdvisory(
+  advisory: VulnerabilityDetail,
+  compact = false,
+): LeanAdvisory {
   const lean: LeanAdvisory = {};
-  if (advisory.advisoryPublications?.length)
-    lean.advisoryPublications = advisory.advisoryPublications;
-  if (advisory.relationship) lean.relationship = advisory.relationship;
-  if (advisory.assessmentComplete !== undefined)
-    lean.assessmentComplete = advisory.assessmentComplete;
-  if (advisory.evidence) lean.evidence = advisory.evidence;
-  if (advisory.relationship === "RELATED" && advisory.verifiedSourceFix)
-    lean.verifiedSourceFix = advisory.verifiedSourceFix;
-  if (advisory.osvId) lean.id = advisory.osvId;
+  if (!compact) {
+    if (advisory.advisoryPublications?.length)
+      lean.advisoryPublications = advisory.advisoryPublications;
+    if (advisory.relationship) lean.relationship = advisory.relationship;
+    if (advisory.assessmentComplete !== undefined)
+      lean.assessmentComplete = advisory.assessmentComplete;
+    if (advisory.evidence) lean.evidence = advisory.evidence;
+    if (advisory.relationship === "RELATED" && advisory.verifiedSourceFix)
+      lean.verifiedSourceFix = advisory.verifiedSourceFix;
+  }
+  if (compact && advisory.relationship === "RELATED") {
+    lean.relationship = advisory.relationship;
+    if (advisory.verifiedSourceFix)
+      lean.verifiedSourceFix = { version: advisory.verifiedSourceFix.version };
+  }
+  if (advisory.osvId) {
+    lean.id = advisory.osvId;
+    if (compact) lean.advisoryUrl = advisoryRecordUrl(advisory.osvId);
+  }
   if (advisory.aliases && advisory.aliases.length > 0) {
     lean.aliases = advisory.aliases.slice();
   }
@@ -738,6 +835,14 @@ function buildAdvisory(advisory: VulnerabilityDetail): LeanAdvisory {
   }
 
   return lean;
+}
+
+function advisoryRecordUrl(id: string): string {
+  const encoded = encodeURIComponent(id);
+  if (id.startsWith("CVE-"))
+    return `https://www.cve.org/CVERecord?id=${encoded}`;
+  if (id.startsWith("GHSA-")) return `https://github.com/advisories/${encoded}`;
+  return `https://osv.dev/vulnerability/${encoded}`;
 }
 
 /** Project the public matches for this group. Its archive and component identity apply to every match. */
@@ -1126,7 +1231,10 @@ function formatBundledGroups(
   width: number,
   publications: AdvisoryPublicationLinks,
 ): string | undefined {
-  const groups = payload.bundledAdvisoryGroups;
+  const groups = payload.bundledAdvisoryGroups?.filter(
+    (group): group is LeanBundledAdvisoryGroup =>
+      "componentSeveritySummary" in group,
+  );
   if (!groups?.length) return undefined;
   const wording = (value: string): string =>
     sanitizeProse(value.replaceAll("_", " ").toLowerCase());
@@ -1153,7 +1261,7 @@ function formatBundledGroups(
     const groupCount = `${count} ${noun}: ${distribution}${highest}`;
     const identity = `${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platform})`;
     const basis = [
-      wording(group.matchBasis),
+      BUNDLED_MATCH_WORDING.get(group.matchBasis) ?? wording(group.matchBasis),
       ...(group.upstreamCommit
         ? [
             `upstream commit ${sanitizeIdentity(group.upstreamCommit.slice(0, 12))}`,
@@ -1161,7 +1269,7 @@ function formatBundledGroups(
         : []),
     ];
     const uncertainty = group.uncertaintyFlags.map(
-      (flag) => `${wording(flag)} unverified`,
+      (flag) => BUNDLED_FLAG_WORDING.get(flag) ?? `${wording(flag)} unverified`,
     );
     if (!verbose) {
       const heading = `  ${identity} | ${basis.join(", ")}`;
@@ -1246,6 +1354,21 @@ function formatBundledGroups(
 }
 
 const COMPACT_ADVISORY_ID_LIMIT = 3;
+
+const BUNDLED_MATCH_WORDING = new Map([
+  ["LINKED_CODE", "linked into the binary"],
+  ["VERIFIED_NESTED_PACKAGE", "nested package verified"],
+  ["DECLARED_SOURCE_RELEASE", "package declares this source release"],
+  ["VERIFIED_NATIVE_IDENTITY", "identified from the binary"],
+]);
+
+const BUNDLED_FLAG_WORDING = new Map([
+  ["DOWNSTREAM_PATCH_STATE", "vendor patches not checked"],
+  [
+    "OPTIONAL_FEATURE_APPLICABILITY",
+    "requires an optional feature that may be disabled",
+  ],
+]);
 
 function formatAdvisoryIds(ids: readonly string[]): string {
   const list = ids

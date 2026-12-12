@@ -264,6 +264,8 @@ export interface PackageVulnerabilitiesParams {
   includeVulnerabilityEvidence?: boolean;
   /** Request bundled IDs and coverage reasons without their detailed evidence. */
   compactEvidence?: boolean;
+  /** Select the fields for the compact machine-readable direct report. */
+  compactJson?: boolean;
   registry: PkgseerRegistry;
   packageName: string;
   /** Optional — backend defaults to latest when omitted. */

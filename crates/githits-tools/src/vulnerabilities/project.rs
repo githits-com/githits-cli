@@ -1,6 +1,6 @@
 use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
 use crate::format::date;
-use githits_api::{VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledGroup};
+use githits_api::{Url, VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledGroup};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -27,6 +27,9 @@ impl VulnerabilityOutcome {
         });
         if let Some(affected) = counts.current_version_affected {
             summary["affected"] = json!(affected);
+        }
+        if let Some(complete) = counts.assessment_complete {
+            summary["assessmentComplete"] = json!(complete);
         }
         if !counts.coverage_gaps.is_empty() {
             if self.query.include_bundled_details {
@@ -68,8 +71,23 @@ impl VulnerabilityOutcome {
                     .collect(),
             );
         }
-
         let mut result = json!({"registry":package.registry,"name":package.name,"version":package.version,"summary":summary});
+        if !self.related.is_empty() {
+            let advisories = self
+                .related
+                .iter()
+                .map(|row| {
+                    let mut projected = advisory(row, true);
+                    projected["relationship"] = json!("RELATED");
+                    if let Some(fix) = &row.verified_source_fix {
+                        projected["verifiedSourceFix"] = json!({"version":fix.version});
+                    }
+                    projected
+                })
+                .collect::<Vec<_>>();
+            result["related"] = json!({"totalCount":advisories.len(),"advisories":advisories});
+        }
+
         if let Some(requested) = &self.query.target.version
             && package.version.as_ref() != Some(requested)
         {
@@ -84,31 +102,15 @@ impl VulnerabilityOutcome {
             result["filter"] = filter;
         }
         if !self.advisories.is_empty() {
-            result["advisories"] = Value::Array(self.advisories.iter().map(advisory).collect());
+            result["advisories"] = Value::Array(
+                self.advisories
+                    .iter()
+                    .map(|row| advisory(row, !self.query.include_bundled_details))
+                    .collect(),
+            );
         }
         if !self.bundled.is_empty() {
             result["bundledAdvisoryGroups"] = Value::Array(self.bundled.iter().map(|group| {
-                let scores: HashMap<_, _> = bundled_scores(group).collect();
-                let mut severity_summary = json!({});
-                for (band, count) in bundled_severity_counts(group) {
-                    severity_summary[band] = json!(count);
-                }
-                severity_summary["highestScore"] = json!(group.component_severity.highest_score);
-                let grouped_advisories = group.advisory_ids.iter().map(|id| {
-                    let mut advisory = if let Some(row) = self.bundled_advisories.get(id) {
-                        let (published, modified, withdrawn) = advisory_dates(row);
-                        omit_nulls(json!({
-                            "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
-                            "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
-                        }))
-                    } else { json!({"id":id}) };
-                    if let Some(severity) = scores.get(id.as_str()) {
-                        advisory["severityScore"] = json!(severity.score);
-                        advisory["severityType"] = json!(severity.score_type);
-                        advisory["severityBand"] = json!(severity.band.to_ascii_uppercase());
-                    }
-                    advisory
-                }).collect();
                 let mut projected = omit_nulls(json!({
                     "component":group.component,"componentVersion":group.component_version,
                     "platform":group.platform,"artifactPath":group.artifact_path,
@@ -117,11 +119,41 @@ impl VulnerabilityOutcome {
                     "uncertaintyFlags":group.uncertainty_flags.as_ref().map(|flags| flags.iter().map(|flag| flag.to_ascii_uppercase()).collect::<Vec<_>>()),
                     "upstreamCommit":group.upstream_commit,
                     "advisoryCount":group.advisory_count,
-                    "componentSeveritySummary":severity_summary,
-                    "advisories":Value::Array(grouped_advisories),
                 }));
                 if self.query.include_bundled_details {
                     projected["memberPaths"] = json!(group.member_paths);
+                    let scores: HashMap<_, _> = bundled_scores(group).collect();
+                    let mut severity_summary = json!({});
+                    for (band, count) in bundled_severity_counts(group) {
+                        severity_summary[band] = json!(count);
+                    }
+                    severity_summary["highestScore"] = json!(group.component_severity.highest_score);
+                    projected["componentSeveritySummary"] = severity_summary;
+                    projected["advisories"] = Value::Array(group.advisory_ids.iter().map(|id| {
+                        let mut advisory = if let Some(row) = self.bundled_advisories.get(id) {
+                            let (published, modified, withdrawn) = advisory_dates(row);
+                            omit_nulls(json!({
+                                "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
+                                "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
+                            }))
+                        } else { json!({"id":id}) };
+                        if let Some(severity) = scores.get(id.as_str()) {
+                            advisory["severityScore"] = json!(severity.score);
+                            advisory["severityType"] = json!(severity.score_type);
+                            advisory["severityBand"] = json!(severity.band.to_ascii_uppercase());
+                        }
+                        advisory
+                    }).collect());
+                } else {
+                    projected["componentSeverity"] = json!({
+                        "highestScore":group.component_severity.highest_score,
+                        "scores":group.component_severity.scores.iter().map(|score| json!({
+                            "band":score.band,
+                            "score":score.score,
+                            "scoreType":score.score_type,
+                            "advisoryIds":score.advisory_ids,
+                        })).collect::<Vec<_>>(),
+                    });
                 }
                 projected
             }).collect());
@@ -156,7 +188,7 @@ pub(super) fn bundled_severity_counts(group: &VulnerabilityBundledGroup) -> Vec<
         .collect()
 }
 
-fn advisory(row: &VulnerabilityAdvisory) -> Value {
+fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
     let (published, modified, withdrawn) = advisory_dates(row);
     let status = row.assessment_status.to_ascii_uppercase();
     let assumed = if row.affects_inspected_version {
@@ -181,6 +213,9 @@ fn advisory(row: &VulnerabilityAdvisory) -> Value {
         "withdrawnAt":withdrawn,
         "isMalicious":row.is_malicious.filter(|value| *value),
     }));
+    if compact {
+        result["advisoryUrl"] = json!(advisory_record_url(&row.osv_id).as_str());
+    }
     if let Some(display) = &row.affected_version_display {
         if !display.ranges.is_empty() {
             result["affectedRanges"] = json!(display.ranges);
@@ -191,6 +226,25 @@ fn advisory(row: &VulnerabilityAdvisory) -> Value {
         }
     }
     result
+}
+
+fn advisory_record_url(id: &str) -> Url {
+    if id.starts_with("CVE-") {
+        let mut url = Url::parse("https://www.cve.org/CVERecord").expect("valid CVE base URL");
+        url.query_pairs_mut().append_pair("id", id);
+        return url;
+    }
+    let base = if id.starts_with("GHSA-") {
+        "https://github.com/advisories/"
+    } else {
+        "https://osv.dev/vulnerability/"
+    };
+    let mut url = Url::parse(base).expect("valid advisory base URL");
+    url.path_segments_mut()
+        .expect("advisory URL supports paths")
+        .pop_if_empty()
+        .push(id);
+    url
 }
 
 fn omit_nulls(mut value: Value) -> Value {

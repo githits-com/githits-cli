@@ -844,7 +844,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
             "4.0.1",
             "declared_source_release",
             "downstream_patch_state",
-            "declared source release, upstream commit 0123456789ab, downstream patch state unverified",
+            "package declares this source release, upstream commit 0123456789ab, vendor patches not checked",
         ),
         (
             "sqlite-wheel-fixture",
@@ -853,7 +853,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
             "3.51.0",
             "verified_native_identity",
             "optional_feature_applicability",
-            "verified native identity, upstream commit 0123456789ab, optional feature applicability unverified",
+            "identified from the binary, upstream commit 0123456789ab, requires an optional feature that may be disabled",
         ),
     ] {
         let target = format!("pypi:{name}@{version}");
@@ -1055,15 +1055,28 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 );
                 assert_eq!(group["upstreamCommit"], commit);
                 assert_eq!(group["artifactDigest"], "sha256:fixture");
-                assert_eq!(
-                    group["componentSeveritySummary"]["highestScore"],
-                    json!(score)
-                );
-                assert_eq!(group["componentSeveritySummary"][band], 1);
-                assert_eq!(
-                    group["advisories"],
-                    json!([{"id":"OSV-fixture","severityScore":score,"severityType":score_type,"severityBand":band.to_ascii_uppercase()}])
-                );
+                if verbose {
+                    assert!(group.get("componentSeverity").is_none());
+                    assert_eq!(
+                        group["componentSeveritySummary"]["highestScore"],
+                        json!(score)
+                    );
+                    assert_eq!(group["componentSeveritySummary"][band], 1);
+                    assert_eq!(
+                        group["advisories"],
+                        json!([{"id":"OSV-fixture","severityScore":score,"severityType":score_type,"severityBand":band.to_ascii_uppercase()}])
+                    );
+                } else {
+                    assert!(group.get("advisories").is_none());
+                    assert!(group.get("componentSeveritySummary").is_none());
+                    assert_eq!(
+                        group["componentSeverity"],
+                        json!({
+                            "highestScore":score,
+                            "scores":[{"band":band,"score":score,"scoreType":score_type,"advisoryIds":["OSV-fixture"]}],
+                        })
+                    );
+                }
             } else {
                 for output in outputs {
                     let flat = output.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -362,6 +362,7 @@ describe("pkgVulnsAction", () => {
       includeTransitive?: boolean;
       includeTransitiveAdvisoryDetails?: boolean;
       includeVulnerabilityEvidence?: boolean;
+      compactJson?: boolean;
       compactEvidence?: boolean;
     };
     expect(params).toEqual({
@@ -373,7 +374,8 @@ describe("pkgVulnsAction", () => {
       includeTransitive: true,
       advisoryScope: "ALL",
       includeTransitiveAdvisoryDetails: true,
-      includeVulnerabilityEvidence: true,
+      includeVulnerabilityEvidence: false,
+      compactJson: true,
       compactEvidence: true,
     });
     const payload = JSON.parse(logSpy.mock.calls[0]?.[0] as string) as {

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use VulnerabilityGroup::{Advisories, Bundled, Summary, UpgradePaths};
+use VulnerabilityGroup::{Advisories, Bundled, Coverage, Related, Summary, UpgradePaths};
 
 #[derive(Debug, PartialEq)]
 struct Call {
@@ -172,21 +172,82 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
     }
 
     let compact = Fixture::new([Ok(regular)]);
-    let report = input("npm:fixture@2", Format::Text)
+    let report = input("npm:fixture@2", Format::Json)
         .prepare()
         .unwrap()
         .run(&compact)
         .await
         .unwrap()
         .json();
+    let group = &report["bundledAdvisoryGroups"][0];
+    assert!(group.get("advisories").is_none());
     assert_eq!(
-        report["bundledAdvisoryGroups"][0]["advisories"],
-        json!([
-            {"id":"bundled","severityScore":null,"severityType":null,"severityBand":"UNSCORED"},
-            {"id":"shared","severityScore":null,"severityType":null,"severityBand":"UNSCORED"}
-        ])
+        group["componentSeverity"],
+        json!({
+            "highestScore":null,
+            "scores":[{"band":"unscored","score":null,"scoreType":null,"advisoryIds":["bundled","shared"]}],
+        })
+    );
+    assert_eq!(
+        report["advisories"][0]["advisoryUrl"],
+        "https://osv.dev/vulnerability/shared"
     );
     assert_eq!(compact.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn compact_json_keeps_coverage_and_paginates_related_independently() {
+    let mut regular = page(&[row("CVE-2026-10001")], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    regular["vulnerabilities"]["summary"]["assessment_complete"] = json!(false);
+    let mut related = row("GHSA-related-first");
+    related["verified_source_fix"] = json!({"version":"2.1.0"});
+    let mut first_related = page(&[related], 2, Some("related-next"), false);
+    regular["vulnerabilities"]["related"] = first_related["vulnerabilities"]["advisories"].take();
+    let mut continuation = page(&[row("GHSA-related-next")], 2, None, false);
+    continuation["filters"]
+        .as_object_mut()
+        .unwrap()
+        .remove("include_bundled_only_findings");
+    continuation["vulnerabilities"]["related"] =
+        continuation["vulnerabilities"]["advisories"].take();
+    let api = Fixture::new([Ok(regular), Ok(continuation)]);
+    let report = input("npm:fixture@2", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(report["summary"]["assessmentComplete"], false);
+    assert_eq!(report["summary"]["total"], 1);
+    assert_eq!(
+        report["advisories"][0]["advisoryUrl"],
+        "https://www.cve.org/CVERecord?id=CVE-2026-10001"
+    );
+    assert_eq!(report["related"]["totalCount"], 2);
+    assert_eq!(
+        report["related"]["advisories"][0]["relationship"],
+        "RELATED"
+    );
+    assert_eq!(
+        report["related"]["advisories"][0]["verifiedSourceFix"],
+        json!({"version":"2.1.0"})
+    );
+    assert_eq!(
+        report["related"]["advisories"][1]["id"],
+        "GHSA-related-next"
+    );
+    let calls = api.calls.lock().unwrap();
+    assert_eq!(
+        calls[0].fields,
+        [Coverage, Advisories, UpgradePaths, Bundled, Related]
+    );
+    assert_eq!(calls[1].fields, [Related]);
+    assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
+    assert_eq!(calls[1].after.as_deref(), Some("related-next"));
+    assert_eq!(calls[1].scope, None);
+    assert_eq!(calls[1].bundled_only, None);
 }
 
 #[tokio::test]
@@ -287,7 +348,7 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
         assert_eq!(calls[0].version.as_deref(), Some(version));
         assert_eq!(
             calls[0].fields,
-            [Summary, Advisories, UpgradePaths, Bundled]
+            [Coverage, Advisories, UpgradePaths, Bundled, Related]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
     }
@@ -488,13 +549,18 @@ async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
     assert!(output.contains("6 advisories: 1 critical, 3 high, 1 low, 1 unscored (highest 9.8)"));
     let json = report.json();
     let group = &json["bundledAdvisoryGroups"][0];
+    assert!(group.get("componentSeveritySummary").is_none());
+    assert!(group.get("advisories").is_none());
+    let scores = ranking["component_severity"]["scores"].as_array().unwrap().iter().map(|bucket| {
+        json!({"band":bucket["band"],"score":bucket["score"],"scoreType":bucket["score_type"],"advisoryIds":bucket["advisory_ids"]})
+    }).collect::<Vec<_>>();
     assert_eq!(
-        group["componentSeveritySummary"],
-        json!({"highestScore":9.8,"critical":1,"high":3,"medium":0,"low":1,"unscored":1})
+        group["componentSeverity"],
+        json!({
+            "highestScore":9.8,
+            "scores":scores,
+        })
     );
-    assert!(group["advisories"].as_array().unwrap().contains(&json!({
-        "id":"FIX-AA","severityScore":8.5,"severityType":"SEVERITY_LABEL","severityBand":"HIGH"
-    })));
 }
 
 #[tokio::test]

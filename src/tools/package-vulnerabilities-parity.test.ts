@@ -456,7 +456,8 @@ describe("package_vulnerabilities parity", () => {
           includeTransitive: undefined,
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
-          includeVulnerabilityEvidence: true,
+          includeVulnerabilityEvidence: false,
+          compactJson: true,
           compactEvidence: true,
         },
       ],
@@ -470,7 +471,8 @@ describe("package_vulnerabilities parity", () => {
           includeTransitive: undefined,
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
-          includeVulnerabilityEvidence: true,
+          includeVulnerabilityEvidence: false,
+          compactJson: true,
           compactEvidence: true,
         },
       ],
@@ -512,7 +514,8 @@ describe("package_vulnerabilities parity", () => {
           includeTransitive: undefined,
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
-          includeVulnerabilityEvidence: true,
+          includeVulnerabilityEvidence: false,
+          compactJson: true,
           compactEvidence: true,
         },
       ],
@@ -526,7 +529,8 @@ describe("package_vulnerabilities parity", () => {
           includeTransitive: undefined,
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
-          includeVulnerabilityEvidence: true,
+          includeVulnerabilityEvidence: false,
+          compactJson: true,
           compactEvidence: true,
         },
       ],
@@ -1372,7 +1376,7 @@ describe("unified findings parity and exit status", () => {
     matchBasis: "LINKED_CODE",
     uncertaintyFlags: [],
     upstreamCommit: null,
-    proof: "linked code",
+    proof: "linked into the binary",
   };
   const openssl = {
     registry: "PYPI",
@@ -1388,7 +1392,7 @@ describe("unified findings parity and exit status", () => {
     uncertaintyFlags: ["DOWNSTREAM_PATCH_STATE"],
     upstreamCommit: "0123456789abcdef0123456789abcdef01234567",
     proof:
-      "declared source release, upstream commit 0123456789ab, downstream patch state unverified",
+      "package declares this source release, upstream commit 0123456789ab, vendor patches not checked",
   };
   const sqlite = {
     ...openssl,
@@ -1402,7 +1406,7 @@ describe("unified findings parity and exit status", () => {
     uncertaintyFlags: ["OPTIONAL_FEATURE_APPLICABILITY"],
     upstreamCommit: "fedcba9876543210fedcba9876543210fedcba98",
     proof:
-      "verified native identity, upstream commit fedcba987654, optional feature applicability unverified",
+      "identified from the binary, upstream commit fedcba987654, requires an optional feature that may be disabled",
   };
   it.each([
     { ...go, hasReplacement: true },
@@ -1634,6 +1638,11 @@ describe("unified findings parity and exit status", () => {
           );
           expect(query.includes("memberPaths")).toBe(!compactGroups);
           expect(query).not.toContain("advisoryIds");
+          if (compactGaps) {
+            expect(query).not.toMatch(
+              /evidence\(|advisoryPublications|registryRepository|sourceModifiedNs/,
+            );
+          }
           expect(detailedSeverity).toBe(
             !compactGroups || query.includes("artifactDigest"),
           );
@@ -1877,12 +1886,24 @@ describe("unified findings parity and exit status", () => {
           },
         ]);
       }
+      const { upstreamCommit: compactCommit, ...compactIdentity } =
+        compactGroup;
       expect(compact).toHaveProperty("bundledAdvisoryGroups", [
         {
-          ...compactGroup,
-          componentSeveritySummary: severitySummary,
+          ...compactIdentity,
+          ...(compactCommit === null ? {} : { upstreamCommit: compactCommit }),
           artifactDigest: groupDetails.artifactDigest,
-          advisories: [{ id: evidence.sourceId, ...componentSeverity }],
+          componentSeverity: {
+            highestScore: 8.5,
+            scores: [
+              {
+                band: "high",
+                score: 8.5,
+                scoreType: "CVSS_V3",
+                advisoryIds: [evidence.sourceId],
+              },
+            ],
+          },
         },
       ]);
       expect(fetchFn).toHaveBeenCalledTimes(2);

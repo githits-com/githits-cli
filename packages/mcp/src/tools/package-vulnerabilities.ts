@@ -116,10 +116,14 @@ export function createPackageVulnerabilitiesTool(
             includeTransitive: args.include_transitive,
             advisoryScope: args.advisory_scope,
           });
+        const compactJson =
+          args.format === "json" && !args.verbose && !args.details;
         const params = {
           ...builtParams,
           includeVulnerabilityEvidence:
-            args.format === "json" || args.verbose === true,
+            args.verbose === true ||
+            (args.format === "json" && args.details === true),
+          ...(compactJson ? { compactJson } : {}),
           ...(args.verbose !== true && args.details !== true
             ? { compactEvidence: true }
             : {}),
@@ -132,10 +136,6 @@ export function createPackageVulnerabilitiesTool(
           params,
           ...serviceRequestArgs(context?.signal),
         );
-        const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
-          requestedVersion: params.version,
-          filter,
-        });
         if (isTextFormat(args.format)) {
           return textResult(
             formatPackageVulnerabilitiesTerminal(report, {
@@ -147,6 +147,11 @@ export function createPackageVulnerabilitiesTool(
             }).trimEnd(),
           );
         }
+        const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
+          requestedVersion: params.version,
+          filter,
+          compactJson,
+        });
         return textResult(JSON.stringify(payload));
       } catch (error) {
         throwIfCallerCancellation(error, context?.signal);

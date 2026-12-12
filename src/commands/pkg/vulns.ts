@@ -70,10 +70,14 @@ export async function pkgVulnsAction(
       includeTransitive: options.transitive,
       advisoryScope: options.scope,
     });
+    const compactJson =
+      options.json === true && !options.verbose && !options.details;
     const params = {
       ...builtParams,
       includeVulnerabilityEvidence:
-        options.json === true || options.verbose === true,
+        options.verbose === true ||
+        (options.json === true && options.details === true),
+      ...(compactJson ? { compactJson } : {}),
       ...(options.verbose !== true && options.details !== true
         ? { compactEvidence: true }
         : {}),
@@ -99,6 +103,7 @@ export async function pkgVulnsAction(
       const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
         requestedVersion: params.version,
         filter,
+        compactJson,
       });
       console.log(JSON.stringify(payload));
       return;

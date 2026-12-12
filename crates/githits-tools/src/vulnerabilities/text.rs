@@ -292,7 +292,13 @@ impl VulnerabilityOutcome {
             let group_count = format!("{count} {noun}: {distribution}{highest}");
             let mut proof = Vec::new();
             if let Some(basis) = &group.match_basis {
-                proof.push(prose(basis).to_ascii_lowercase().replace('_', " "));
+                proof.push(match basis.as_str() {
+                    "linked_code" => "linked into the binary".into(),
+                    "verified_nested_package" => "nested package verified".into(),
+                    "declared_source_release" => "package declares this source release".into(),
+                    "verified_native_identity" => "identified from the binary".into(),
+                    _ => prose(basis).to_ascii_lowercase().replace('_', " "),
+                });
             }
             if let Some(commit) = &group.upstream_commit {
                 let short: String = sanitize(commit).chars().take(12).collect();
@@ -307,9 +313,15 @@ impl VulnerabilityOutcome {
                 .uncertainty_flags
                 .iter()
                 .flatten()
-                .map(|flag| {
-                    let label = prose(flag).to_ascii_lowercase().replace('_', " ");
-                    format!("{label} unverified")
+                .map(|flag| match flag.as_str() {
+                    "downstream_patch_state" => "vendor patches not checked".into(),
+                    "optional_feature_applicability" => {
+                        "requires an optional feature that may be disabled".into()
+                    }
+                    _ => {
+                        let label = prose(flag).to_ascii_lowercase().replace('_', " ");
+                        format!("{label} unverified")
+                    }
                 })
                 .collect::<Vec<_>>();
             if !options.verbose {

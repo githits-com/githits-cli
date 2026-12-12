@@ -198,6 +198,22 @@ describe("ordinary package and Related output", () => {
       terminalWidth: 80,
     });
     expect(output.split("\n")).toContain(bundledRanking.expected_ranked_line);
+    const compact = buildPackageVulnerabilitiesSuccessPayload(report, {
+      compactJson: true,
+    });
+    expect(compact.bundledAdvisoryGroups?.[0]).toHaveProperty(
+      "componentSeverity",
+      {
+        highestScore: highest_score,
+        scores: scores.map(({ band, score, score_type, advisory_ids }) => ({
+          band,
+          score,
+          scoreType: score_type,
+          advisoryIds: advisory_ids,
+        })),
+      },
+    );
+    expect(compact.bundledAdvisoryGroups?.[0]).not.toHaveProperty("advisories");
   });
 
   it("keeps independent package and overlapping bundled counts separate", () => {
@@ -290,7 +306,9 @@ describe("ordinary package and Related output", () => {
     expect(text).not.toContain("2 vulnerabilities");
     const payload = buildPackageVulnerabilitiesSuccessPayload(report);
     expect(
-      payload.bundledAdvisoryGroups?.map((row) => row.advisories?.[0]?.matches),
+      payload.bundledAdvisoryGroups?.map((row) =>
+        "advisories" in row ? row.advisories?.[0]?.matches : undefined,
+      ),
     ).toEqual([
       [
         {

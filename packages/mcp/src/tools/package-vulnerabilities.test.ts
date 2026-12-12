@@ -603,9 +603,17 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
     });
   });
 
-  it("ignores verbose for JSON output shape", async () => {
+  it("keeps actionable advisory fields in default JSON and provenance in verbose JSON", async () => {
+    const report = structuredClone(defaultVulnerabilityReport);
+    const row = report.security?.vulnerabilities?.[0];
+    if (!row) throw new Error("Missing advisory fixture");
+    row.relationship = "PACKAGE";
+    row.assessmentComplete = true;
+    row.evidence = [];
     const tool = createPackageVulnerabilitiesTool(
-      createMockPackageIntelligenceService(),
+      createMockPackageIntelligenceService({
+        packageVulnerabilities: async () => report,
+      }),
     );
     const normal = await tool.handler(
       { target: "npm:express", format: "json" },
@@ -619,7 +627,15 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
       },
       {},
     );
-    expect(parseText(verbose)).toEqual(parseText(normal));
+    const compact = parseText(normal);
+    expect(compact).toHaveProperty(
+      "advisories.0.advisoryUrl",
+      `https://github.com/advisories/${row.osvId}`,
+    );
+    expect(compact).not.toHaveProperty("advisories.0.evidence");
+    expect(compact).not.toHaveProperty("advisories.0.assessmentComplete");
+    expect(compact).not.toHaveProperty("advisories.0.relationship");
+    expect(parseText(verbose)).toHaveProperty("advisories.0.evidence", []);
   });
 
   it("surfaces requestedVersion when caller passes a real-diff version", async () => {

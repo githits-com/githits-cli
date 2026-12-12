@@ -27,7 +27,9 @@ pub struct VulnerabilityRequest<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VulnerabilityGroup {
     Summary,
+    Coverage,
     Advisories,
+    Related,
     UpgradePaths,
     Bundled,
 }
@@ -36,7 +38,9 @@ impl VulnerabilityGroup {
     fn selector(self) -> &'static str {
         match self {
             Self::Summary => "vulnerabilities.summary",
+            Self::Coverage => "vulnerabilities.coverage",
             Self::Advisories => "vulnerabilities.advisories",
+            Self::Related => "vulnerabilities.related",
             Self::UpgradePaths => "vulnerabilities.upgrade_paths",
             Self::Bundled => "vulnerabilities.bundled",
         }
@@ -87,6 +91,7 @@ pub struct VulnerabilityFilters {
 pub struct VulnerabilityEvidence {
     pub summary: Option<VulnerabilitySummary>,
     pub advisories: Option<VulnerabilityAdvisories>,
+    pub related: Option<VulnerabilityAdvisories>,
     pub bundled: Option<VulnerabilityBundled>,
     pub upgrade_paths: Option<Vec<String>>,
 }
@@ -102,6 +107,7 @@ pub struct VulnerabilitySummary {
     pub unknown_vulnerability_count: u64,
     pub current_version_affected: Option<bool>,
     pub assessment_status: String,
+    pub assessment_complete: Option<bool>,
     pub assessment_reasons: Vec<String>,
     #[serde(default)]
     pub coverage_gaps: Vec<VulnerabilityCoverageGap>,
@@ -159,6 +165,12 @@ pub struct VulnerabilityAdvisory {
     pub published_at: Option<String>,
     pub modified_at: Option<String>,
     pub withdrawn_at: Option<String>,
+    pub verified_source_fix: Option<VulnerabilityVerifiedSourceFix>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityVerifiedSourceFix {
+    pub version: String,
 }
 
 #[derive(Debug, Deserialize)]
