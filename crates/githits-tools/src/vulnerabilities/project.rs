@@ -11,6 +11,7 @@ impl VulnerabilityOutcome {
     pub fn json(&self) -> Value {
         let package = &self.package;
         let counts = &self.summary;
+        let compact = !self.query.include_bundled_details;
         let status = counts.assessment_status.to_ascii_uppercase();
         let reasons: Vec<_> = counts
             .assessment_reasons
@@ -78,7 +79,7 @@ impl VulnerabilityOutcome {
                 .related
                 .iter()
                 .map(|row| {
-                    let mut projected = advisory(row, true);
+                    let mut projected = advisory(row, compact);
                     projected["relationship"] = json!("RELATED");
                     if let Some(fix) = &row.verified_source_fix {
                         projected["verifiedSourceFix"] = json!({"version":fix.version});
@@ -106,7 +107,7 @@ impl VulnerabilityOutcome {
             result["advisories"] = Value::Array(
                 self.advisories
                     .iter()
-                    .map(|row| advisory(row, !self.query.include_bundled_details))
+                    .map(|row| advisory(row, compact))
                     .collect(),
             );
         }

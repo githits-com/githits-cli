@@ -237,6 +237,12 @@ async fn json_keeps_coverage_and_paginates_related_independently() {
             report["related"]["advisories"][1]["id"],
             "GHSA-related-next"
         );
+        assert_eq!(
+            report["related"]["advisories"][0]
+                .get("advisoryUrl")
+                .is_some(),
+            !verbose
+        );
         let calls = api.calls.lock().unwrap();
         assert_eq!(
             calls[0].fields,
