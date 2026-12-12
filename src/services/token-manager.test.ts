@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, mock, setSystemTime } from "bun:test";
 import { FetchTimeoutError } from "@githits/core-internal";
 import { TokenRefreshError } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
@@ -290,24 +290,45 @@ describe("TokenManager", () => {
       expect(result2).toBe(tokenData.accessToken);
     });
 
-    it("preserves a keychain timeout during proactive refresh", async () => {
-      const timeout = new KeychainReadTimeoutError();
-      const tokenData = createValidTokenData({
-        createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),
-        expiresAt: new Date(Date.now() + 2 * 60_000).toISOString(),
-      });
-      const { manager, authService } = createTokenManager({
-        authService: createMockAuthService(),
-        authStorage: createMockAuthStorage({
-          loadTokens: mock(async () => tokenData),
-          loadClient: mock(async () => {
-            throw timeout;
-          }),
-        }),
-      });
-      await expect(manager.getToken()).rejects.toBe(timeout);
-      expect(authService.refreshAccessToken).not.toHaveBeenCalled();
-    });
+    it.each([
+      "still valid",
+      "already expired",
+      "expires during refresh",
+    ] as const)(
+      "handles a proactive keychain timeout when the access token is %s",
+      async (state) => {
+        const now = new Date("2026-01-01T00:00:00.000Z");
+        setSystemTime(now);
+        try {
+          const timeout = new KeychainReadTimeoutError();
+          const tokenData = createValidTokenData({
+            createdAt: new Date(now.getTime() - 58 * 60_000).toISOString(),
+            expiresAt: new Date(
+              now.getTime() + (state === "already expired" ? -1 : 2 * 60_000),
+            ).toISOString(),
+          });
+          const { manager, authService } = createTokenManager({
+            authService: createMockAuthService(),
+            authStorage: createMockAuthStorage({
+              loadTokens: mock(async () => tokenData),
+              loadClient: mock(async () => {
+                if (state === "expires during refresh")
+                  setSystemTime(new Date(now.getTime() + 2 * 60_000));
+                throw timeout;
+              }),
+            }),
+          });
+          if (state === "still valid")
+            await expect(manager.getToken()).resolves.toBe(
+              tokenData.accessToken,
+            );
+          else await expect(manager.getToken()).rejects.toBe(timeout);
+          expect(authService.refreshAccessToken).not.toHaveBeenCalled();
+        } finally {
+          setSystemTime();
+        }
+      },
+    );
 
     it("returns the current token when non-throwing proactive refresh fails", async () => {
       const tokenData = createValidTokenData({

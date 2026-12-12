@@ -142,27 +142,21 @@ export class TokenManager implements TokenProvider {
         if (!this.cachedToken) return undefined;
       }
 
-      const currentToken = this.cachedToken.accessToken;
-      const { expired, shouldRefresh } = shouldRefreshToken(
-        this.cachedToken,
-        PROACTIVE_REFRESH_RATIO,
-        new Date(),
-      );
+      const currentToken = this.cachedToken;
+      const refreshState = (): ReturnType<typeof shouldRefreshToken> =>
+        shouldRefreshToken(currentToken, PROACTIVE_REFRESH_RATIO, new Date());
 
-      if (!shouldRefresh) {
-        return currentToken;
+      if (!refreshState().shouldRefresh) {
+        return currentToken.accessToken;
       }
 
-      // Attempt refresh (coalesced if already in-flight). A proactive refresh
-      // failure must not block a still-valid access token, but once the access
-      // token is expired the caller needs the real failure instead of a false
-      // "no local token" result.
+      // Recheck expiry after the refresh attempt. A token can expire while
+      // the OS is waiting for a keychain prompt.
       let refresh: RefreshResult;
       try {
         refresh = await this.refreshFromGetToken();
       } catch (error) {
-        rethrowKeychainReadTimeout(error);
-        if (!expired) return currentToken;
+        if (!refreshState().expired) return currentToken.accessToken;
         throw error;
       }
 
@@ -174,9 +168,8 @@ export class TokenManager implements TokenProvider {
         return undefined;
       }
 
-      // Proactive refresh failed but token still valid — return current token
-      if (!expired) {
-        return currentToken;
+      if (!refreshState().expired) {
+        return currentToken.accessToken;
       }
 
       // Token expired and refresh failed

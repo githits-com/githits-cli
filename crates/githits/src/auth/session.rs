@@ -147,12 +147,7 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Crede
             }
             Ok(Some(_)) => return Err(expired_credential()),
             Ok(None) => return Ok(None),
-            Err(error)
-                if error.code == super::keychain::READ_TIMEOUT_CODE
-                    || loaded.is_expired(OffsetDateTime::now_utc()) =>
-            {
-                return Err(error);
-            }
+            Err(error) if loaded.is_expired(OffsetDateTime::now_utc()) => return Err(error),
             // Try the valid bearer, but don't repeat a throttled exchange if
             // this same request is rejected.
             Err(error) if error.code == "RATE_LIMITED" => (loaded, RefreshSource::Throttled(error)),

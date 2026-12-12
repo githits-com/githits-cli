@@ -5,7 +5,10 @@ import type {
   ClientRegistration,
   TokenData,
 } from "./auth-storage.js";
-import { KeychainUnavailableError } from "./keyring-service.js";
+import {
+  KeychainReadTimeoutError,
+  KeychainUnavailableError,
+} from "./keyring-service.js";
 import {
   AuthStoragePolicyError,
   createFileAuthStorageGuidance,
@@ -88,7 +91,7 @@ export class MigratingAuthStorage implements AuthStorage {
   }
 
   async clearTokens(baseUrl: string): Promise<void> {
-    const primaryError = await this.clearBestEffort(() =>
+    const primaryError = await this.clearPrimaryBestEffort(() =>
       this.primary.clearTokens(baseUrl),
     );
     await this.clearBestEffort(() => this.file.clearTokens(baseUrl));
@@ -174,7 +177,7 @@ export class MigratingAuthStorage implements AuthStorage {
   }
 
   async clearClient(baseUrl: string): Promise<void> {
-    const primaryError = await this.clearBestEffort(() =>
+    const primaryError = await this.clearPrimaryBestEffort(() =>
       this.primary.clearClient(baseUrl),
     );
     await this.clearBestEffort(() => this.file.clearClient(baseUrl));
@@ -225,7 +228,7 @@ export class MigratingAuthStorage implements AuthStorage {
   }
 
   async clearAuthSession(baseUrl: string): Promise<void> {
-    const primaryError = await this.clearBestEffort(() =>
+    const primaryError = await this.clearPrimaryBestEffort(() =>
       this.primary.clearAuthSession(baseUrl),
     );
     await this.clearBestEffort(() => this.file.clearAuthSession(baseUrl));
@@ -429,6 +432,17 @@ export class MigratingAuthStorage implements AuthStorage {
     } catch (error) {
       throw this.toPolicyError(error);
     }
+  }
+
+  private async clearPrimaryBestEffort(
+    fn: () => Promise<void>,
+  ): Promise<unknown> {
+    const error = await this.clearBestEffort(fn);
+    // Explicit clears still try the inactive keychain. Its read deadline does
+    // not make active file-mode cleanup fail.
+    if (this.mode === "file" && error instanceof KeychainReadTimeoutError)
+      return undefined;
+    return error;
   }
 
   private async clearBestEffort(fn: () => Promise<void>): Promise<unknown> {

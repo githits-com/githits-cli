@@ -65,21 +65,39 @@ describe("MigratingAuthStorage", () => {
     expect(metadata.saveFromTokens).toHaveBeenCalledWith(BASE_URL, token);
   });
 
-  it("preserves a keychain read deadline when clearing credentials", async () => {
-    const timeout = new KeychainReadTimeoutError();
-    const primary = createMockAuthStorage({
-      clearAuthSession: mock(async () => {
-        throw timeout;
-      }),
-    });
-    const storage = new MigratingAuthStorage(
-      primary,
-      createMockAuthStorage(),
-      createMockAuthStorage(),
-      "keychain",
-    );
-    await expect(storage.clearAuthSession(BASE_URL)).rejects.toBe(timeout);
-  });
+  it.each(["clearTokens", "clearClient", "clearAuthSession"] as const)(
+    "%s treats an inactive keychain timeout as best effort",
+    async (operation) => {
+      const timeout = new KeychainReadTimeoutError();
+      const primary = createMockAuthStorage({
+        [operation]: mock(async () => {
+          throw timeout;
+        }),
+      });
+      const file = createMockAuthStorage();
+      const legacy = createMockAuthStorage();
+      const activeKeychain = new MigratingAuthStorage(
+        primary,
+        file,
+        legacy,
+        "keychain",
+      );
+      await expect(activeKeychain[operation](BASE_URL)).rejects.toBe(timeout);
+      expect(file[operation]).toHaveBeenCalledTimes(1);
+      expect(legacy[operation]).toHaveBeenCalledTimes(1);
+
+      const activeFile = new MigratingAuthStorage(
+        primary,
+        file,
+        legacy,
+        "file",
+      );
+      await expect(activeFile[operation](BASE_URL)).resolves.toBeUndefined();
+      expect(primary[operation]).toHaveBeenCalledTimes(2);
+      expect(file[operation]).toHaveBeenCalledTimes(2);
+      expect(legacy[operation]).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("clears metadata when clearing auth session", async () => {
     const metadata = {

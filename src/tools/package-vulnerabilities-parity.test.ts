@@ -30,6 +30,7 @@ import {
   PackageIntelligenceTargetNotFoundError,
   PackageIntelligenceVersionNotFoundError,
 } from "@githits/core-internal";
+import unsupportedZig from "../../crates/githits-api/tests/fixtures/unsupported-zig-vulnerability.json";
 import {
   type PkgVulnsCommandDependencies,
   pkgVulnsAction,
@@ -969,30 +970,24 @@ describe("package_vulnerabilities parity", () => {
     });
   });
 
-  it("PARITY-ERROR-ENVELOPE: INVALID_ARGUMENT (unsupported registry) — shape match via toMatchObject", async () => {
-    // CLI: parsePackageSpec accepts zig (it's a known registry),
-    // then buildPackageVulnerabilitiesParams rejects via the tool-
-    // local predicate. MCP: schema is permissive; the same builder
-    // runs in-handler and rejects. Same envelope shape, identical
-    // error text because the message is a literal string in the
-    // builder.
-    const cli = await cliJson("zig:foo");
-    const { json, isError } = await mcpJson({ target: "zig:foo" });
-
-    expect(isError).toBe(true);
-    expect(cli).toMatchObject({
-      code: "INVALID_ARGUMENT",
-      retryable: false,
-      error: expect.any(String),
+  it("PARITY-ERROR-ENVELOPE: rejects zig before calling the package service", async () => {
+    const packageVulnerabilities = mock(async () => defaultVulnerabilityReport);
+    const service = createMockPackageIntelligenceService({
+      packageVulnerabilities,
     });
-    expect(json).toMatchObject({
-      code: "INVALID_ARGUMENT",
-      retryable: false,
-      error: expect.any(String),
-    });
-    expect(Object.keys(cli as object).sort()).toEqual(
-      Object.keys(json as object).sort(),
+    const cli = await cliJson(
+      "zig:foo",
+      {},
+      cliDeps({ packageIntelligenceService: service }),
     );
+    const { json, isError } = await mcpJson(
+      { target: "zig:foo" },
+      packageVulnerabilities,
+    );
+    expect(isError).toBe(true);
+    expect(cli).toEqual(unsupportedZig);
+    expect(json).toEqual(unsupportedZig);
+    expect(packageVulnerabilities).not.toHaveBeenCalled();
   });
 
   it("PARITY-ERROR-ENVELOPE: INVALID_ARGUMENT (tag-style version) — shape match via toMatchObject", async () => {

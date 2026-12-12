@@ -342,7 +342,10 @@ impl LockedAuth {
             let _ = CLIENTS.update(directory, &store.namespace, None);
         }
         let _ = SESSIONS.update(&store.canonical, &store.namespace, None);
-        keychain?;
+        // A deadline in the inactive keychain does not fail file-mode logout.
+        if store.mode == StorageMode::Keychain {
+            keychain?;
+        }
         store.record_clear(ClearReason::Logout);
         Ok(())
     }
@@ -432,6 +435,84 @@ pub(super) mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn file_mode_logout_finishes_after_an_inactive_keychain_deadline() {
+        let (_home, mut store) = stalled_keychain_fixture();
+        store.mode = StorageMode::File;
+        crate::auth::session::blocking(move || {
+            let store = Arc::new(store);
+            store.clone().acquire()?.logout()?;
+            for directory in store.file_dirs() {
+                assert!(!TOKENS.read(directory).unwrap().contains_key(SCOPE));
+                assert!(!CLIENTS.read(directory).unwrap().contains_key(SCOPE));
+            }
+            assert!(!SESSIONS.read(&store.canonical).unwrap().contains_key(SCOPE));
+            assert!(
+                DIAGNOSTICS
+                    .read(&store.canonical)
+                    .unwrap()
+                    .contains_key(SCOPE)
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn proactive_refresh_only_surfaces_keychain_timeout_after_expiry() {
+        struct StalledRegistration(FakeKeyring);
+
+        impl Keyring for StalledRegistration {
+            fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+                if account.starts_with("v1:client:") {
+                    Err(keychain::read_timeout())
+                } else {
+                    self.0.read(account)
+                }
+            }
+
+            fn write(&self, account: &str, password: &str) -> keyring_core::Result<()> {
+                self.0.write(account, password)
+            }
+
+            fn delete(&self, account: &str) -> keyring_core::Result<()> {
+                self.0.delete(account)
+            }
+        }
+
+        for remains_valid in [true, false] {
+            let (_home, mut store, keyring) = set_up();
+            let now = OffsetDateTime::now_utc();
+            let expires_in = if remains_valid { 120 } else { -1 };
+            let token = StoredToken {
+                access_token: "fixture-access".into(),
+                refresh_token: Some("fixture-refresh".into()),
+                expires_at: crate::auth::format_timestamp(
+                    now + time::Duration::seconds(expires_in),
+                ),
+                created_at: crate::auth::format_timestamp(now - time::Duration::minutes(58)),
+            };
+            keychain::save_tokens(&keyring, &store.namespace, &token).unwrap();
+            store.mode = StorageMode::Keychain;
+            store.keyring = Box::new(StalledRegistration(keyring));
+            let result = crate::auth::session::resolve(Arc::new(store)).await;
+            if remains_valid {
+                let credential = result.unwrap().expect("valid bearer survives the timeout");
+                assert!(
+                    credential.bearer
+                        == githits_tools::BearerToken::new(&token.access_token).unwrap()
+                );
+            } else {
+                let error = result
+                    .err()
+                    .expect("expired token surfaces the keychain timeout");
+                assert_eq!(error.code, keychain::READ_TIMEOUT_CODE);
+                assert!(error.retryable);
+            }
+        }
     }
 
     #[derive(Clone, Default)]

@@ -435,6 +435,14 @@ async fn normalizes_scope_and_blank_severity_without_requesting_unselected_evide
 
 #[test]
 fn rejects_unknown_filters_and_unavailable_report_evidence() {
+    let zig = input("zig:fixture", Format::Text).prepare().err().unwrap();
+    let expected: Value = serde_json::from_str(include_str!(
+        "../../githits-api/tests/fixtures/unsupported-zig-vulnerability.json"
+    ))
+    .unwrap();
+    assert_eq!(zig.code, expected["code"]);
+    assert_eq!(zig.message, expected["error"]);
+    assert_eq!(zig.retryable, expected["retryable"]);
     let mut base = input("npm:fixture", Format::Text);
     base.min_severity = Some("urgent".into());
     assert!(

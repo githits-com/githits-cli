@@ -848,6 +848,42 @@ fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn zig_vulnerability_report_is_rejected_by_cli_and_mcp() {
+    let expected: Value = serde_json::from_str(include_str!(
+        "../../githits-api/tests/fixtures/unsupported-zig-vulnerability.json"
+    ))
+    .unwrap();
+    let command = || {
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+        command
+    };
+    let output = command()
+        .args(["pkg", "vulns", "zig:foo", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stderr).unwrap(),
+        expected
+    );
+
+    let result = call_mcp_tool(
+        &mut command(),
+        "pkg_vulns",
+        serde_json::json!({"target":"zig:foo","format":"json"}),
+    );
+    assert_eq!(result["isError"], true);
+    let response: Value =
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(response, expected);
+}
+
+#[test]
 fn pypi_bundled_evidence_reaches_cli_and_mcp() {
     use serde_json::json;
 

@@ -1,5 +1,9 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
-import { KeychainUnavailableError } from "../services/keyring-service.js";
+import {
+  KeychainReadTimeoutError,
+  KeychainUnavailableError,
+} from "../services/keyring-service.js";
+import { MigratingAuthStorage } from "../services/migrating-auth-storage.js";
 import { createMockAuthStorage } from "../services/test-helpers.js";
 import { logoutAction } from "./logout.js";
 
@@ -44,6 +48,26 @@ describe("logoutAction", () => {
     expect(output).toContain("Logged out");
     expect(output).not.toContain("Environment:");
     consoleSpy.mockRestore();
+  });
+
+  it("reports file-mode logout after an inactive keychain timeout", async () => {
+    const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
+    const primary = createMockAuthStorage({
+      clearAuthSession: mock(async () => {
+        throw new KeychainReadTimeoutError();
+      }),
+    });
+    const file = createMockAuthStorage();
+    const legacy = createMockAuthStorage();
+    const authStorage = new MigratingAuthStorage(primary, file, legacy, "file");
+    try {
+      await logoutAction({ authStorage, mcpUrl });
+      expect(file.clearAuthSession).toHaveBeenCalledWith(mcpUrl);
+      expect(legacy.clearAuthSession).toHaveBeenCalledWith(mcpUrl);
+      expect(consoleSpy).toHaveBeenCalledWith("Logged out.");
+    } finally {
+      consoleSpy.mockRestore();
+    }
   });
 
   it("propagates session clear failures", async () => {
