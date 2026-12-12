@@ -6,8 +6,8 @@ use crate::search::{
     source::{self, label, qualified},
 };
 use githits_api::{
-    SearchAlternative, SearchContributor, SearchCoverage, SearchEvidence, SearchIdentity,
-    SearchObservation, SearchResolution, SearchSourceStatus, SearchTarget, SearchTargetDetails,
+    SearchContributor, SearchCoverage, SearchEvidence, SearchIdentity, SearchObservation,
+    SearchResolution, SearchSourceStatus, SearchTarget, SearchTargetDetails,
 };
 use std::collections::HashSet;
 
@@ -131,7 +131,7 @@ impl<'a> Group<'a> {
         self.lanes.iter().any(|lane| lane.terminal.is_some())
     }
 
-    fn recovery(&self, lifecycle: Lifecycle<'_>, empty_snapshot: bool) -> Option<String> {
+    fn recovery(&self, lifecycle: Lifecycle<'_>, empty_snapshot: bool) -> Option<Recovery> {
         let terminal = self.has_terminal();
         if terminal && self.mixed() {
             return None;
@@ -145,11 +145,11 @@ impl<'a> Group<'a> {
             return Some(candidate);
         }
         terminal.then(|| match family(&self.target) {
-            "package" => "Fix: verify registry coordinate/version; use its public repository for repo-wide search.",
-            "repository" => "Fix: verify public repository/ref.",
-            "site" => "Fix: verify site host/path.",
-            _ => "Fix: verify or replace target.",
-        }.into())
+            "package" => Recovery::Other("Fix: verify registry coordinate/version; use its public repository for repo-wide search.".into()),
+            "repository" => Recovery::RepositoryFix,
+            "site" => Recovery::Other("Fix: verify site host/path.".into()),
+            _ => Recovery::Other("Fix: verify or replace target.".into()),
+        })
     }
 
     fn mixed(&self) -> bool {
@@ -785,7 +785,7 @@ fn render_group(
     group: &Group<'_>,
     options: SearchTextOptions,
     historical: bool,
-    recovery: Option<String>,
+    recovery: Option<Recovery>,
 ) {
     let mut details = Vec::new();
     if !group.sources_shown
@@ -870,17 +870,37 @@ fn render_group(
         ));
     }
     if let Some(progress) = group.progress {
-        let known = [
-            ("versions", &progress.available_versions),
-            ("refs", &progress.available_refs),
-            ("suggested refs", &progress.suggested_refs),
-        ];
-        let alternatives = known
-            .into_iter()
-            .filter_map(|(name, values)| format_alternatives(name, values))
-            .collect::<Vec<_>>();
-        if !alternatives.is_empty() && recovery.is_none() {
-            details.push(format!("indexed: {}", alternatives.join(", ")));
+        let refs = RefChoices::new(progress);
+        if matches!(
+            recovery,
+            None | Some(Recovery::RepositoryFix | Recovery::Suggested(_))
+        ) {
+            let versions = unique(
+                progress
+                    .available_versions
+                    .iter()
+                    .map(|v| v.version.as_deref().unwrap_or(&v.r#ref)),
+            );
+            let mut indexed = Vec::new();
+            if !versions.is_empty() {
+                indexed.push(format!("versions {}", limited(&versions, 3)));
+            }
+            if !refs.indexed.is_empty() {
+                indexed.push(format!("refs {}", limited(&refs.indexed, 3)));
+            }
+            if !indexed.is_empty() {
+                details.push(format!("indexed: {}", indexed.join(", ")));
+            }
+        }
+        if matches!(
+            recovery,
+            None | Some(Recovery::RepositoryFix | Recovery::IndexedRef(_))
+        ) && !refs.suggested.is_empty()
+        {
+            details.push(format!(
+                "suggested refs (may need indexing): {}",
+                limited(&refs.suggested, 3)
+            ));
         }
         if !group.sources_shown
             && details.is_empty()
@@ -912,9 +932,15 @@ fn render_group(
             options.width,
         ));
     }
-    if let Some(action) = recovery {
+    if let Some(recovery) = recovery {
+        let action = match &recovery {
+            Recovery::RepositoryFix => "Fix: verify public repository/ref.",
+            Recovery::Other(text) | Recovery::IndexedRef(text) | Recovery::Suggested(text) => {
+                text.as_str()
+            }
+        };
         lines.extend(
-            prose(&action, "  ", options.width)
+            prose(action, "  ", options.width)
                 .into_iter()
                 .map(|line| color(&line, "\x1b[33m", options.color)),
         );
@@ -944,7 +970,62 @@ fn related_target<'a>(base: &str, value: &'a str) -> &'a str {
     }
 }
 
-fn recovery_action(group: &Group<'_>) -> Option<String> {
+enum Recovery {
+    RepositoryFix,
+    Other(String),
+    IndexedRef(String),
+    Suggested(String),
+}
+
+struct RefChoices<'a> {
+    indexed: Vec<&'a str>,
+    suggested: Vec<&'a str>,
+}
+
+impl<'a> RefChoices<'a> {
+    fn new(progress: &'a SearchTargetDetails) -> Self {
+        let mut seen = HashSet::new();
+        let mut refs = |values: &'a [githits_api::SearchAlternative]| {
+            values
+                .iter()
+                .map(|v| v.r#ref.as_str())
+                .filter(|value| seen.insert(*value))
+                .collect()
+        };
+        let indexed = refs(&progress.available_refs);
+        let suggested = refs(&progress.suggested_refs);
+        Self { indexed, suggested }
+    }
+
+    fn retry(self, target: &str, repo_url: &str) -> Option<Recovery> {
+        // Pick a replayable ref before trimming the evidence to the display limit.
+        for (mut refs, suggested) in [(self.indexed, false), (self.suggested, true)] {
+            let Some(index) = refs.iter().position(|reference| {
+                matches!(parse_target(&format!("{target}@{reference}")),
+                    Ok(SearchTarget::Repository { repo_url: url, git_ref: Some(parsed) })
+                    if url == repo_url && parsed == *reference)
+            }) else {
+                continue;
+            };
+            let action = format!("Try: {target}@{}", refs.remove(index));
+            let others = limited(&refs, 2);
+            return Some(if suggested {
+                let mut text = format!("{action} (may need indexing)");
+                if !others.is_empty() {
+                    text.push_str(&format!(". Also suggested: {others}"));
+                }
+                Recovery::Suggested(text)
+            } else if others.is_empty() {
+                Recovery::IndexedRef(action)
+            } else {
+                Recovery::IndexedRef(format!("{action} (also indexed: {others})"))
+            });
+        }
+        None
+    }
+}
+
+fn recovery_action(group: &Group<'_>) -> Option<Recovery> {
     let (targets, description, truncated) = if !group.site_suggestions.is_empty() {
         (
             group
@@ -982,12 +1063,7 @@ fn recovery_action(group: &Group<'_>) -> Option<String> {
                 {
                     return None;
                 }
-                progress
-                    .available_refs
-                    .iter()
-                    .chain(&progress.suggested_refs)
-                    .map(|alternative| format!("{target}@{}", alternative.r#ref))
-                    .collect()
+                return RefChoices::new(progress).retry(&target, &repo_url);
             }
             SearchTarget::Site { .. } => return None,
         };
@@ -1006,11 +1082,11 @@ fn recovery_action(group: &Group<'_>) -> Option<String> {
     } else if truncated {
         additional.push("+more".into());
     }
-    Some(if additional.is_empty() {
+    Some(Recovery::Other(if additional.is_empty() {
         format!("Try: {first}")
     } else {
         format!("Try: {first} ({description}: {})", additional.join(", "))
-    })
+    }))
 }
 
 fn family(target: &str) -> &'static str {
@@ -1037,26 +1113,12 @@ fn unresolved(target: &str) -> String {
     }
 }
 
-fn format_alternatives(kind: &str, values: &[SearchAlternative]) -> Option<String> {
-    let values = unique(values.iter().map(|alternative| {
-        if kind == "versions" {
-            alternative.version.as_deref().unwrap_or(&alternative.r#ref)
-        } else {
-            &alternative.r#ref
-        }
-    }));
-    (!values.is_empty()).then(|| {
-        let extra = values.len().saturating_sub(3);
-        format!(
-            "{kind} {}{}",
-            values[..values.len().min(3)].join(", "),
-            if extra > 0 {
-                format!(" (+{extra} more)")
-            } else {
-                String::new()
-            }
-        )
-    })
+fn limited(values: &[&str], limit: usize) -> String {
+    let mut text = values[..values.len().min(limit)].join(", ");
+    if values.len() > limit {
+        text.push_str(&format!(" (+{} more)", values.len() - limit));
+    }
+    text
 }
 
 fn unique<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
