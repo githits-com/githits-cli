@@ -391,6 +391,10 @@ mod tests {
             "git/gít.git",
             "git/git.git?",
             "git/git.git@",
+            "git/git.git@main\nnext",
+            "git/git.git@main\rnext",
+            "git/git.git@main\u{2028}next",
+            "git/git.git@main\u{2029}next",
         ] {
             assert!(
                 parse_target(&format!("https://git.kernel.org/pub/scm/{path}")).is_err(),

@@ -80,6 +80,10 @@ pub(crate) fn parse_repository_target(
 fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTargetError> {
     let (scheme, address) = raw.split_once("://").ok_or_else(invalid)?;
     let (authority, path) = address.split_once('/').ok_or_else(invalid)?;
+    // Match the TypeScript parser's single-line path, including the opaque ref.
+    if path.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+        return Err(invalid().into());
+    }
     if authority.contains('@') {
         return Err(
             ToolError::argument("Repository URL targets must not include credentials.").into(),
