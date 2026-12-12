@@ -175,7 +175,7 @@ export interface UnifiedSearchTargetGroup {
 export type UnifiedSearchTargetRecovery =
   | {
       kind: "try";
-      category: "version" | "ref" | "site";
+      category: "version" | "ref" | "suggested_ref" | "site";
       target: string;
       additionalTargets: string[];
       truncated: boolean;
@@ -1612,11 +1612,16 @@ function boundedAlternatives(
   const versionFacts = bounded(
     versions.filter((alternative) => alternative.version !== undefined),
   );
-  const refFacts = bounded([
+  const indexedRefs = [
     ...refs,
     ...versions.filter((alternative) => alternative.version === undefined),
-  ]);
-  const suggestedRefFacts = bounded(suggestedRefs);
+  ];
+  const refFacts = bounded(indexedRefs);
+  // An indexed ref wins even when it falls beyond the display limit.
+  const indexed = new Set(indexedRefs.map(({ ref }) => ref));
+  const suggestedRefFacts = bounded(
+    suggestedRefs.filter(({ ref }) => !indexed.has(ref)),
+  );
   return {
     versions: versionFacts.values,
     versionsRemaining: versionFacts.remaining,
@@ -1793,7 +1798,8 @@ function projectAlternativeRecovery(
     };
   }
   if (family === "repository") {
-    const refs = [...alternatives.refs, ...alternatives.suggestedRefs]
+    const suggested = alternatives.refs.length === 0;
+    const refs = (suggested ? alternatives.suggestedRefs : alternatives.refs)
       .map((alternative) => composeRepositoryTarget(identity, alternative.ref))
       .filter((target): target is string => target !== undefined);
     const unique = [...new Set(refs)];
@@ -1801,12 +1807,12 @@ function projectAlternativeRecovery(
     if (!target) return undefined;
     return {
       kind: "try",
-      category: "ref",
+      category: suggested ? "suggested_ref" : "ref",
       target,
       additionalTargets: unique.slice(1),
-      truncated:
-        alternatives.refsRemaining > 0 ||
-        alternatives.suggestedRefsRemaining > 0,
+      truncated: suggested
+        ? alternatives.suggestedRefsRemaining > 0
+        : alternatives.refsRemaining > 0,
     };
   }
   return undefined;

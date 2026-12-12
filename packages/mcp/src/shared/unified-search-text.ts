@@ -249,10 +249,7 @@ function appendPresentationContext(
   const indexedAlternatives = presentation.targetGroups.flatMap((group) => {
     const alternatives = group.alternatives;
     if (!alternatives?.target || group.recovery) return [];
-    const summary = formatTargetAlternatives({
-      ...alternatives,
-      suggestedRefs: [],
-    });
+    const summary = formatIndexedAlternatives(alternatives);
     return summary ? [{ target: alternatives.target, summary }] : [];
   });
   lines.push(
@@ -414,13 +411,19 @@ function appendPresentationTargetGroup(
   const available = formatAvailableSegment(group);
   if (available) details.push(`available: ${available}`);
 
-  if (group.recovery === undefined) {
-    const indexed = formatTargetAlternatives(
-      renderedAlternatives && group.alternatives
-        ? { ...group.alternatives, versions: [], refs: [] }
-        : group.alternatives,
-    );
+  if (!group.recovery && !renderedAlternatives) {
+    const indexed = formatIndexedAlternatives(group.alternatives);
     if (indexed) details.push(`indexed: ${indexed}`);
+  }
+  const alternatives = group.alternatives;
+  if (
+    alternatives?.suggestedRefs.length &&
+    (!group.recovery ||
+      (group.recovery.kind === "try" && group.recovery.category === "ref"))
+  ) {
+    details.push(
+      `suggested refs (may need indexing): ${alternatives.suggestedRefs.map((entry) => entry.ref).join(", ")}${formatRemaining(alternatives.suggestedRefsRemaining)}`,
+    );
   }
 
   const constraints = formatTargetConstraints(group);
@@ -665,21 +668,21 @@ function formatTargetRecovery(
         return "Fix: verify or replace target.";
     }
   }
+  const suggested = recovery.category === "suggested_ref";
+  const action = `Try: ${recovery.target}${suggested ? " (may need indexing)" : ""}`;
   if (recovery.additionalTargets.length === 0 && !recovery.truncated) {
-    return `Try: ${recovery.target}`;
+    return action;
   }
   const additional = recovery.additionalTargets.map((target) =>
     compactRelatedTarget(group.identity.requested, target),
   );
   const remaining =
-    recovery.category === "version"
-      ? (group.alternatives?.versionsRemaining ?? 0)
-      : recovery.category === "ref"
-        ? (group.alternatives?.refsRemaining ?? 0) +
-          (group.alternatives?.suggestedRefsRemaining ?? 0)
-        : 0;
-  const label =
-    recovery.category === "site" ? "also suggested" : "also indexed";
+    {
+      version: group.alternatives?.versionsRemaining,
+      ref: group.alternatives?.refsRemaining,
+      suggested_ref: group.alternatives?.suggestedRefsRemaining,
+      site: 0,
+    }[recovery.category] ?? 0;
   const suffix = [
     ...additional,
     ...(remaining > 0
@@ -688,7 +691,10 @@ function formatTargetRecovery(
         ? ["+more"]
         : []),
   ];
-  return `Try: ${recovery.target} (${label}: ${suffix.join(", ")})`;
+  if (suggested) return `${action}. Also suggested: ${suffix.join(", ")}`;
+  const label =
+    recovery.category === "site" ? "also suggested" : "also indexed";
+  return `${action} (${label}: ${suffix.join(", ")})`;
 }
 
 function formatGroupedSource(
@@ -795,7 +801,7 @@ function compactRelatedTarget(base: string | undefined, value: string): string {
   return value;
 }
 
-function formatTargetAlternatives(
+function formatIndexedAlternatives(
   alternatives: UnifiedSearchTargetGroup["alternatives"],
 ): string | undefined {
   if (!alternatives) return undefined;
@@ -808,11 +814,6 @@ function formatTargetAlternatives(
   if (alternatives.refs.length > 0) {
     categories.push(
       `refs ${alternatives.refs.map((entry) => entry.ref).join(", ")}${formatRemaining(alternatives.refsRemaining)}`,
-    );
-  }
-  if (alternatives.suggestedRefs.length > 0) {
-    categories.push(
-      `suggested refs ${alternatives.suggestedRefs.map((entry) => entry.ref).join(", ")}${formatRemaining(alternatives.suggestedRefsRemaining)}`,
     );
   }
   return categories.length > 0 ? categories.join(", ") : undefined;
