@@ -181,9 +181,14 @@ function showMcpSetupInstructions(): void {
   console.log("MCP Server Setup");
   console.log("────────────────\n");
 
-  console.log("Add GitHits to your AI assistant's MCP configuration.\n");
-  console.log(
-    "For agents that support skills, prefer `githits init` so the githits-mcp skill and a short instruction pointer are installed too. Use `--no-guidance` only for plain MCP setup.\n",
+  function paragraph(text: string): void {
+    console.log(wrapInitProse(text, process.stdout.columns).join("\n"));
+    console.log("");
+  }
+
+  paragraph("Add GitHits to your AI assistant's MCP configuration.");
+  paragraph(
+    "For agents that support skills, prefer `githits init` so the githits-mcp skill and a short instruction pointer are installed too. Use `--no-guidance` only for plain MCP setup.",
   );
 
   console.log(
@@ -199,13 +204,7 @@ function showMcpSetupInstructions(): void {
       useColors,
     ),
   );
-  for (const line of wrapInitProse(
-    `  ${CURSOR_MCP_UI_INSTRUCTION}`,
-    process.stdout.columns,
-  )) {
-    console.log(line);
-  }
-  console.log("");
+  paragraph(`  ${CURSOR_MCP_UI_INSTRUCTION}`);
 
   console.log(highlight("VS Code", useColors));
   console.log("  Add to .vscode/mcp.json:");
