@@ -166,8 +166,8 @@ commit, and lists advisory IDs. Verbose reports can select advisory metadata fro
 and join it by group member ID. The public API owns registry admission, distinct
 counts, group membership and row classification. It supplies each bundled
 group's highest score and advisory IDs grouped by severity band, score and
-score type under `component_severity`. Compact JSON carries the score buckets
-under `componentSeverity` and requests summary coverage and Related rows. It
+score type under `component_severity`. JSON requests summary coverage and
+Related rows. Compact JSON carries the score buckets under `componentSeverity`. It
 includes the relevant advisory record URL and keeps Related rows outside the
 direct package counts. Text counts advisory IDs per band. Verbose JSON uses
 the score buckets to attach severity to each advisory. The client preserves

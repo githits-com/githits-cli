@@ -1,0 +1,18 @@
+[
+  {
+    "id": "CVE-2026-144970",
+    "url": "https://www.cve.org/CVERecord?id=CVE-2026-144970"
+  },
+  {
+    "id": "GHSA-pj86-cfqh-vqx6",
+    "url": "https://github.com/advisories/GHSA-pj86-cfqh-vqx6"
+  },
+  {
+    "id": "RHSA-2020:1234",
+    "url": "https://osv.dev/vulnerability/RHSA-2020%3A1234"
+  },
+  {
+    "id": "DISTRIBUTION:é/2026",
+    "url": "https://osv.dev/vulnerability/DISTRIBUTION%3A%C3%A9%2F2026"
+  }
+]

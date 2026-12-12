@@ -3,6 +3,7 @@ import type {
   VulnerabilityEvidence,
   VulnerabilityReport,
 } from "@githits/core-internal";
+import advisoryRecordUrls from "../../../../crates/githits-api/tests/fixtures/advisory-record-urls.json";
 import bundledRanking from "../../../../crates/githits-api/tests/fixtures/bundled-component-ranking.json";
 import {
   buildPackageVulnerabilitiesSuccessPayload,
@@ -72,6 +73,25 @@ function fixture(): VulnerabilityReport {
   };
 }
 describe("ordinary package and Related output", () => {
+  it("encodes record URLs for the same advisory IDs as the native client", () => {
+    const report = fixture();
+    const security = report.security;
+    const row = security?.vulnerabilities?.[0];
+    if (!security || !row) throw new Error("Missing advisory fixture");
+    security.vulnerabilities = advisoryRecordUrls.map(({ id }) => ({
+      ...row,
+      osvId: id,
+    }));
+    const compact = buildPackageVulnerabilitiesSuccessPayload(report, {
+      compactJson: true,
+    });
+    const links = new Map(
+      compact.advisories?.map(({ id, advisoryUrl }) => [id, advisoryUrl]),
+    );
+    for (const { id, url } of advisoryRecordUrls)
+      expect(links.get(id)).toBe(url);
+  });
+
   it("renders history without inventing an inspected release", () => {
     const r = fixture();
     r.package.version = null;

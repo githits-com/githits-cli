@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use VulnerabilityGroup::{Advisories, Bundled, Coverage, Related, Summary, UpgradePaths};
+use VulnerabilityGroup::{Advisories, Bundled, Coverage, Related, UpgradePaths};
 
 #[derive(Debug, PartialEq)]
 struct Call {
@@ -163,7 +163,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
         let calls = api.calls.lock().unwrap();
         assert_eq!(
             calls[0].fields,
-            [Summary, Advisories, UpgradePaths, Bundled]
+            [Coverage, Advisories, UpgradePaths, Bundled, Related]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
         assert_eq!(calls[1].fields, [Advisories]);
@@ -196,7 +196,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
 }
 
 #[tokio::test]
-async fn compact_json_keeps_coverage_and_paginates_related_independently() {
+async fn json_keeps_coverage_and_paginates_related_independently() {
     let mut regular = page(&[row("CVE-2026-10001")], 1, None, false);
     summary(&mut regular, 1, &[]);
     regular["vulnerabilities"]["summary"]["assessment_complete"] = json!(false);
@@ -211,43 +211,43 @@ async fn compact_json_keeps_coverage_and_paginates_related_independently() {
         .remove("include_bundled_only_findings");
     continuation["vulnerabilities"]["related"] =
         continuation["vulnerabilities"]["advisories"].take();
-    let api = Fixture::new([Ok(regular), Ok(continuation)]);
-    let report = input("npm:fixture@2", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
-    assert_eq!(report["summary"]["assessmentComplete"], false);
-    assert_eq!(report["summary"]["total"], 1);
-    assert_eq!(
-        report["advisories"][0]["advisoryUrl"],
-        "https://www.cve.org/CVERecord?id=CVE-2026-10001"
-    );
-    assert_eq!(report["related"]["totalCount"], 2);
-    assert_eq!(
-        report["related"]["advisories"][0]["relationship"],
-        "RELATED"
-    );
-    assert_eq!(
-        report["related"]["advisories"][0]["verifiedSourceFix"],
-        json!({"version":"2.1.0"})
-    );
-    assert_eq!(
-        report["related"]["advisories"][1]["id"],
-        "GHSA-related-next"
-    );
-    let calls = api.calls.lock().unwrap();
-    assert_eq!(
-        calls[0].fields,
-        [Coverage, Advisories, UpgradePaths, Bundled, Related]
-    );
-    assert_eq!(calls[1].fields, [Related]);
-    assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
-    assert_eq!(calls[1].after.as_deref(), Some("related-next"));
-    assert_eq!(calls[1].scope, None);
-    assert_eq!(calls[1].bundled_only, None);
+    for verbose in [false, true] {
+        let api = Fixture::new([Ok(regular.clone()), Ok(continuation.clone())]);
+        let mut args = input("npm:fixture@2", Format::Json);
+        args.verbose = Some(verbose);
+        let report = args.prepare().unwrap().run(&api).await.unwrap().json();
+        assert_eq!(report["summary"]["assessmentComplete"], false);
+        assert_eq!(report["summary"]["total"], 1);
+        if !verbose {
+            assert_eq!(
+                report["advisories"][0]["advisoryUrl"],
+                "https://www.cve.org/CVERecord?id=CVE-2026-10001"
+            );
+        }
+        assert_eq!(report["related"]["totalCount"], 2);
+        assert_eq!(
+            report["related"]["advisories"][0]["relationship"],
+            "RELATED"
+        );
+        assert_eq!(
+            report["related"]["advisories"][0]["verifiedSourceFix"],
+            json!({"version":"2.1.0"})
+        );
+        assert_eq!(
+            report["related"]["advisories"][1]["id"],
+            "GHSA-related-next"
+        );
+        let calls = api.calls.lock().unwrap();
+        assert_eq!(
+            calls[0].fields,
+            [Coverage, Advisories, UpgradePaths, Bundled, Related]
+        );
+        assert_eq!(calls[1].fields, [Related]);
+        assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
+        assert_eq!(calls[1].after.as_deref(), Some("related-next"));
+        assert_eq!(calls[1].scope, None);
+        assert_eq!(calls[1].bundled_only, None);
+    }
 }
 
 #[tokio::test]

@@ -35,7 +35,7 @@ pub struct VulnerabilityQuery {
     min_severity: Option<VulnerabilitySeverity>,
     include_withdrawn: Option<bool>,
     include_bundled_details: bool,
-    compact_json: bool,
+    json_output: bool,
 }
 
 pub struct VulnerabilityOutcome {
@@ -90,7 +90,7 @@ impl VulnerabilityInput {
             min_severity,
             include_withdrawn: self.include_withdrawn,
             include_bundled_details: self.verbose == Some(true),
-            compact_json: self.format == Format::Json && self.verbose != Some(true),
+            json_output: self.format == Format::Json,
         })
     }
 }
@@ -101,7 +101,7 @@ impl VulnerabilityQuery {
             registry: self.target.registry,
             name: &self.target.name,
             version: self.target.version.as_deref(),
-            fields: if self.compact_json {
+            fields: if self.json_output {
                 &[Coverage, Advisories, UpgradePaths, Bundled, Related]
             } else {
                 &[Summary, Advisories, UpgradePaths, Bundled]

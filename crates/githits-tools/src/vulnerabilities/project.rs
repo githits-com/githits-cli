@@ -1,9 +1,10 @@
 use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
 use crate::format::date;
-use githits_api::{Url, VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledGroup};
+use githits_api::{VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledGroup};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt::Write;
 
 impl VulnerabilityOutcome {
     /// Project the directly backed evidence into the shared CLI and MCP report.
@@ -214,7 +215,7 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
         "isMalicious":row.is_malicious.filter(|value| *value),
     }));
     if compact {
-        result["advisoryUrl"] = json!(advisory_record_url(&row.osv_id).as_str());
+        result["advisoryUrl"] = json!(advisory_record_url(&row.osv_id));
     }
     if let Some(display) = &row.affected_version_display {
         if !display.ranges.is_empty() {
@@ -228,23 +229,23 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
     result
 }
 
-fn advisory_record_url(id: &str) -> Url {
-    if id.starts_with("CVE-") {
-        let mut url = Url::parse("https://www.cve.org/CVERecord").expect("valid CVE base URL");
-        url.query_pairs_mut().append_pair("id", id);
-        return url;
+fn advisory_record_url(id: &str) -> String {
+    // Match TypeScript's encodeURIComponent for a single advisory ID.
+    let mut encoded = String::new();
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            write!(encoded, "%{byte:02X}").expect("writing to a String cannot fail");
+        }
     }
-    let base = if id.starts_with("GHSA-") {
-        "https://github.com/advisories/"
+    if id.starts_with("CVE-") {
+        format!("https://www.cve.org/CVERecord?id={encoded}")
+    } else if id.starts_with("GHSA-") {
+        format!("https://github.com/advisories/{encoded}")
     } else {
-        "https://osv.dev/vulnerability/"
-    };
-    let mut url = Url::parse(base).expect("valid advisory base URL");
-    url.path_segments_mut()
-        .expect("advisory URL supports paths")
-        .pop_if_empty()
-        .push(id);
-    url
+        format!("https://osv.dev/vulnerability/{encoded}")
+    }
 }
 
 fn omit_nulls(mut value: Value) -> Value {
@@ -348,4 +349,23 @@ pub(super) fn upgrade_paths(paths: &[String]) -> Vec<&str> {
         .collect();
     unique.sort_by_cached_key(|path| version_key(path));
     unique
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn advisory_urls_encode_the_identity_like_typescript() {
+        let fixtures: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../githits-api/tests/fixtures/advisory-record-urls.json"
+        ))
+        .unwrap();
+        for fixture in fixtures {
+            assert_eq!(
+                advisory_record_url(fixture["id"].as_str().unwrap()),
+                fixture["url"].as_str().unwrap()
+            );
+        }
+    }
 }
