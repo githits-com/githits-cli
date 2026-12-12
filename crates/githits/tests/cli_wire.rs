@@ -176,16 +176,8 @@ fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
         assert_eq!(error["error"], message);
     }
 
-    let config_root = std::env::temp_dir().join(format!(
-        "githits-cli-{}-{}-grep-auth",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-    ));
-    std::fs::create_dir(&config_root).unwrap();
-    let output = without_npm_update_check()
+    let home = tempfile::tempdir().unwrap();
+    let output = file_auth_cli(home.path(), "http://127.0.0.1:1")
         .args([
             "grep",
             "router",
@@ -194,15 +186,10 @@ fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
             "210001",
             "--json",
         ])
-        .env("GITHITS_ENV", "prod")
+        .env("npm_lifecycle_event", "npx")
         .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
-        .env_remove("GITHITS_API_TOKEN")
-        .env("GITHITS_AUTH_STORAGE", "file")
-        .env("XDG_CONFIG_HOME", &config_root)
-        .env("APPDATA", &config_root)
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&config_root);
     assert_eq!(output.status.code(), Some(1));
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["code"], "AUTH_REQUIRED");
