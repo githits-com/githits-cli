@@ -43,6 +43,34 @@ fn without_npm_update_check() -> Command {
 }
 
 #[test]
+fn kernel_org_target_guidance_precedes_client_configuration() {
+    let origin = "https://git.kernel.org/pub/scm/git/git.git";
+    let legacy = format!("{origin}#main");
+    for (args, guidance) in [
+        (vec!["resolve", origin], "Canonical target"),
+        (
+            vec!["search", "parse_options", "--in", &legacy],
+            "git.git@main",
+        ),
+    ] {
+        let output = without_npm_update_check()
+            .args(args)
+            .arg("--json")
+            .env_remove("GITHITS_API_TOKEN")
+            .env("GITHITS_ENV", "invalid")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "INVALID_ARGUMENT", "{error}");
+        assert!(
+            error["error"].as_str().unwrap().contains(guidance),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn malformed_package_info_commands_keep_the_json_error_contract() {
     for (args, message) in [
         (

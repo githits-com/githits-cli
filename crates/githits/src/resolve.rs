@@ -1,4 +1,4 @@
-use crate::{Environment, Failure, client, error_text, parse_cli_number, terminal};
+use crate::{AutoLogin, Environment, Failure, client, error_text, parse_cli_number, terminal};
 use clap::Args;
 use githits_tools::{
     ApiClient, Format, MAX_RESOLVE_TARGET_LIMIT, ResolveTargetInput, ResolveTargetOutcome,
@@ -39,7 +39,7 @@ pub(crate) struct ResolveArgs {
 }
 
 impl ResolveArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<AutoLogin>) -> ExitCode {
         let format = if self.json {
             Format::Json
         } else {
@@ -51,12 +51,22 @@ impl ResolveArgs {
             color: terminal::stdout_color(),
             width: terminal::stdout_width(80),
         };
-        let result = async {
-            let api = resolve_client().await?;
-            let query = self.input(format)?.prepare(ResolveTargetSyntax::Cli)?;
-            query.run(&api).await
+        let query = match self
+            .input(format)
+            .and_then(|input| input.prepare(ResolveTargetSyntax::Cli))
+        {
+            Ok(query) => query,
+            Err(error) => return print_result(Err(error), format, options),
+        };
+        if let Some(auto_login) = auto_login
+            && let Err(exit) = auto_login.run().await
+        {
+            return exit;
         }
-        .await;
+        let result = match resolve_client().await {
+            Ok(api) => query.run(&api).await,
+            Err(error) => Err(error),
+        };
         print_result(result, format, options)
     }
 

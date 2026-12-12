@@ -383,6 +383,23 @@ fn validates_cli_and_mcp_coordinates_before_a_request() {
 }
 
 #[test]
+fn kernel_org_provider_limit_precedes_ref_corrections() {
+    for suffix in ["@main", "#v2.48.0"] {
+        let target = format!("https://git.kernel.org/pub/scm/git/git.git{suffix}");
+        let cli =
+            CodeDiffQuery::prepare_cli(None, Some(&target), "1..2", CodeDiffOptions::default());
+        let tool = mcp(json!({"target":target,"from":"1","to":"2"})).prepare();
+        for result in [cli, tool] {
+            let error = result.err().unwrap();
+            assert_eq!(
+                error.message,
+                "The public code diff API supports GitHub, GitLab, and Codeberg repository targets."
+            );
+        }
+    }
+}
+
+#[test]
 fn invalid_target_guidance_lists_only_public_admissions() {
     let error =
         CodeDiffQuery::prepare_cli(Some("invalid"), None, "1..2", CodeDiffOptions::default())

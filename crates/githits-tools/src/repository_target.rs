@@ -18,7 +18,7 @@ impl RepositoryTarget {
 
 pub(crate) enum RepositoryTargetError {
     Invalid(ToolError),
-    LegacyRef(ToolError),
+    LegacyRef { url: String, original: String },
 }
 
 impl From<ToolError> for RepositoryTargetError {
@@ -30,8 +30,14 @@ impl From<ToolError> for RepositoryTargetError {
 impl From<RepositoryTargetError> for ToolError {
     fn from(error: RepositoryTargetError) -> Self {
         match error {
-            RepositoryTargetError::Invalid(error) | RepositoryTargetError::LegacyRef(error) => {
-                error
+            RepositoryTargetError::Invalid(error) => error,
+            RepositoryTargetError::LegacyRef { original, .. } => {
+                let migrated = original.replacen('#', "@", 1);
+                ToolError::argument(format!(
+                    "Repository target {} uses legacy #ref syntax. Use {}; # is reserved for semantic fragments.",
+                    serde_json::json!(original),
+                    serde_json::json!(migrated),
+                ))
             }
         }
     }
@@ -159,16 +165,12 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
         if !fragment.is_empty()
             && !fragment.contains('#')
             && !before.contains('@')
-            && normalized_path(host, url.scheme(), before)?.is_some()
+            && let Some(path) = normalized_path(host, url.scheme(), before)?
         {
-            let migrated = original.replacen('#', "@", 1);
-            return Err(RepositoryTargetError::LegacyRef(ToolError::argument(
-                format!(
-                    "Repository target {} uses legacy #ref syntax. Use {}; # is reserved for semantic fragments.",
-                    serde_json::json!(original),
-                    serde_json::json!(migrated),
-                ),
-            )));
+            return Err(RepositoryTargetError::LegacyRef {
+                url: format!("https://{host}/{path}"),
+                original: original.to_owned(),
+            });
         }
         return Err(with_guidance(
             "Repository targets do not accept # fragments or legacy #ref suffixes. Use @gitRef for repository revisions; documentation locators with fragments must be passed unchanged to a documentation read.",

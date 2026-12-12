@@ -40,10 +40,10 @@ impl ResearchInput {
             }));
         }
         if let Some(target) = self.target.as_deref()
-            && let Some(Err(RepositoryTargetError::LegacyRef(error))) =
+            && let Some(Err(error @ RepositoryTargetError::LegacyRef { .. })) =
                 parse_repository_target(target)
         {
-            return Err(error);
+            return Err(error.into());
         }
         let thread_id = self
             .thread_id

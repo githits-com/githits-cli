@@ -81,6 +81,20 @@ impl CodeDiffQuery {
     }
 }
 
+fn check_provider(url: &str) -> Result<(), ToolError> {
+    let host = url
+        .strip_prefix("https://")
+        .and_then(|url| url.split_once('/'))
+        .map(|(host, _)| host);
+    if matches!(host, Some("github.com" | "gitlab.com" | "codeberg.org")) {
+        Ok(())
+    } else {
+        Err(invalid(
+            "The public code diff API supports GitHub, GitLab, and Codeberg repository targets.",
+        ))
+    }
+}
+
 fn parse_target(spec: &str, source: Source) -> Result<Target, ToolError> {
     let spec = spec.trim();
     let endpoints = if source == Source::McpTarget {
@@ -89,24 +103,17 @@ fn parse_target(spec: &str, source: Source) -> Result<Target, ToolError> {
         "`range`"
     };
     if let Some(repository) = parse_repository_target(spec) {
-        let repository = repository.map_err(|error| match error {
-            RepositoryTargetError::LegacyRef(error) => error,
-            RepositoryTargetError::Invalid(_) => invalid_target(),
-        })?;
+        let url = match &repository {
+            Ok(repository) => &repository.url,
+            Err(RepositoryTargetError::LegacyRef { url, .. }) => url,
+            Err(RepositoryTargetError::Invalid(_)) => return Err(invalid_target()),
+        };
+        check_provider(url)?;
+        let repository = repository?;
         if repository.git_ref.is_some() {
             return Err(invalid(format!(
                 "Repository targets must not include a ref; put both refs in {endpoints}."
             )));
-        }
-        let host = repository
-            .url
-            .strip_prefix("https://")
-            .and_then(|url| url.split_once('/'))
-            .map(|(host, _)| host);
-        if !matches!(host, Some("github.com" | "gitlab.com" | "codeberg.org")) {
-            return Err(invalid(
-                "The public code diff API supports GitHub, GitLab, and Codeberg repository targets.",
-            ));
         }
         return Ok(Target::Repository {
             url: repository.url,

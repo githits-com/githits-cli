@@ -284,8 +284,8 @@ rotated credential under the lock, so another request can use it.
 The native CLI offers automatic sign-in for eligible commands, including
 `grep` and `code diff`. It offers browser sign-in only when both stdin and
 stdout are terminals. Piped commands and MCP retain their ordinary
-authentication errors. Research and code diff validate their requests before
-offering sign-in. Settings validates keys and values and obtains any required
+authentication errors. Search, resolve, Research and code diff validate their
+requests before offering sign-in. Settings validates keys and values and obtains any required
 Terms of Service confirmation before offering sign-in.
 The native command classification test requires each invocable command path to
 declare its eligibility or its reason for bypassing the central sign-in check.

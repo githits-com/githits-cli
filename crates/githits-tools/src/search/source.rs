@@ -564,6 +564,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn kernel_org_hit_label_replays_the_full_origin_and_ref() {
+        let repo = "https://git.kernel.org/pub/scm/git/git.git";
+        let target = format!("{repo}@feature/a@b");
+        let rendered = label(&target, Some(repo));
+        assert_eq!(rendered, target);
+        assert_eq!(
+            super::super::input::parse_target(&rendered).unwrap(),
+            githits_api::SearchTarget::Repository {
+                repo_url: repo.into(),
+                git_ref: Some("feature/a@b".into()),
+            }
+        );
+    }
+
+    #[test]
     fn progress_warnings_share_copyable_repository_labels_with_the_payload() {
         let repo = "https://github.com/example/project";
         let target = serde_json::from_value(json!({
