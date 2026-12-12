@@ -164,8 +164,15 @@ describe("ordinary package and Related output", () => {
   it("shows the three highest scoring component advisories with stable ties", () => {
     const report = fixture();
     const security = report.security!;
-    const { highest_score, ...counts } =
-      bundledRanking.component_severity_summary;
+    const { highest_score, scores } = bundledRanking.component_severity;
+    const componentAdvisories = scores.flatMap((group) =>
+      group.advisory_ids.map((advisoryId) => ({
+        advisoryId,
+        severityScore: group.score,
+        severityType: group.score_type,
+        severityBand: group.band.toUpperCase(),
+      })),
+    );
     security.bundledAdvisoryGroups = [
       {
         component: "SQLite",
@@ -175,14 +182,16 @@ describe("ordinary package and Related output", () => {
         matchBasis: "VERIFIED_NATIVE_IDENTITY",
         uncertaintyFlags: [],
         upstreamCommit: null,
-        advisoryCount: bundledRanking.component_advisories.length,
-        componentSeveritySummary: { highestScore: highest_score, ...counts },
-        componentAdvisories: bundledRanking.component_advisories.map((row) => ({
-          advisoryId: row.advisory_id,
-          severityScore: row.severity_score,
-          severityType: row.severity_type,
-          severityBand: row.severity_band,
-        })),
+        advisoryCount: componentAdvisories.length,
+        componentSeveritySummary: {
+          highestScore: highest_score,
+          critical: 1,
+          high: 3,
+          medium: 0,
+          low: 1,
+          unscored: 1,
+        },
+        componentAdvisories,
       },
     ];
     const output = formatPackageVulnerabilitiesTerminal(report, {

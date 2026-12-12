@@ -870,7 +870,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     "check":"shipped_components","reason":"diverged_git_fix_boundary",
                     "message":format!("{id} has a diverged upstream fix boundary."),
                     "next_step":next_step,"retry_at":(id == "CVE-fixture").then_some(advisory_retry_at),
-                    "advisory_id":id,"diverged_fix_boundary":{"subject":commit,"fixes":["fixture-fix"]},
+                    "advisory_id":id,
                 })
             })
             .collect();
@@ -882,29 +882,35 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
         if name == "cryptography" {
             coverage_gaps.push(json!({
                 "check":"cve_list_package_claims","reason":"projection_incomplete",
-                "message":importing_message,"next_step":importing_step,"retry_at":retry_at,
+                "message":importing_message,"next_step":importing_step,"retry_at":retry_at,"advisory_id":null,
             }));
             coverage_gaps.push(json!({
                 "check":"package_version_ranges","reason":"invalid_range",
                 "message":"The package version range could not be evaluated.","next_step":next_step,
+                "retry_at":null,"advisory_id":null,
             }));
             coverage_gaps.extend([
                 json!({
                     "check":"package_version_ranges","reason":"invalid_range","advisory_id":"CVE-2026-144970",
-                    "message":"An advisory range for this release could not be evaluated.","next_step":next_step,
+                    "message":"An advisory range for this release could not be evaluated.","next_step":next_step,"retry_at":null,
                 }),
                 json!({
                     "check":"shipped_components","reason":"related_component_unproved","advisory_id":"CVE-2026-144970",
-                    "message":"The affected component's inclusion is unverified.","next_step":next_step,
+                    "message":"The affected component's inclusion is unverified.","next_step":next_step,"retry_at":null,
                 }),
             ]);
             coverage_gaps.extend(["CVE-fixture-future", "CVE-fixture-other"].map(|id| {
                 json!({
                     "check":"shipped_components","reason":"unknown_registry_observation",
-                    "message":format!("{id} — {new_gap_message}"),"next_step":new_gap_step,"advisory_id":id,
+                    "message":format!("{id} — {new_gap_message}"),"next_step":new_gap_step,"advisory_id":id,"retry_at":null,
                 })
             }));
         }
+        let (score, score_type, band) = if name == "cryptography" {
+            (Some(8.5), Some("CVSS_V3"), "high")
+        } else {
+            (None, None, "unscored")
+        };
         let mut first = json!({
             "package":{"registry":"pypi","name":name,"version":version},
             "filters":{"advisory_scope":"affected","include_withdrawn":false,"include_bundled_only_findings":false},
@@ -921,19 +927,15 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     "artifact_path":artifact,"artifact_digest":"sha256:fixture","match_basis":basis,
                     "uncertainty_flags":[flag],"upstream_commit":commit,
                     "member_paths":["package/.libs/component.so"],"advisory_count":1,"advisory_ids":["OSV-fixture"],
+                    "component_severity":{
+                        "highest_score":score,
+                        "scores":[{"band":band,"score":score,"score_type":score_type,"advisory_ids":["OSV-fixture"]}],
+                    },
                 }]},
             },
         });
         if !coverage_gaps.is_empty() {
             first["vulnerabilities"]["summary"]["coverage_gaps"] = json!(coverage_gaps);
-            let group = &mut first["vulnerabilities"]["bundled"]["groups"][0];
-            group["component_severity_summary"] = json!({
-                "highest_score":8.5,"critical":0,"high":1,"medium":0,"low":0,"unscored":0,
-            });
-            group["component_advisories"] = json!([{
-                "advisory_id":"OSV-fixture","severity_score":8.5,
-                "severity_type":"CVSS_V3","severity_band":"high",
-            }]);
         }
         let mut combined = first.clone();
         combined["filters"]["include_bundled_only_findings"] = json!(true);
@@ -1019,11 +1021,9 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                             "check":wire["check"],"reason":wire["reason"],
                             "message":wire["message"],"nextStep":wire["next_step"],
                         });
-                        for (source, field) in [
-                            ("retry_at", "retryAt"),
-                            ("advisory_id", "advisoryId"),
-                            ("diverged_fix_boundary", "divergedFixBoundary"),
-                        ] {
+                        for (source, field) in
+                            [("retry_at", "retryAt"), ("advisory_id", "advisoryId")]
+                        {
                             if !wire[source].is_null() {
                                 expected[field] = wire[source].clone();
                             }
@@ -1055,15 +1055,15 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 );
                 assert_eq!(group["upstreamCommit"], commit);
                 assert_eq!(group["artifactDigest"], "sha256:fixture");
-                if name == "cryptography" {
-                    assert_eq!(group["componentSeveritySummary"]["highestScore"], 8.5);
-                    assert_eq!(
-                        group["advisories"],
-                        json!([{"id":"OSV-fixture","severityScore":8.5,"severityType":"CVSS_V3","severityBand":"HIGH"}])
-                    );
-                } else {
-                    assert_eq!(group["advisories"], json!([{"id":"OSV-fixture"}]));
-                }
+                assert_eq!(
+                    group["componentSeveritySummary"]["highestScore"],
+                    json!(score)
+                );
+                assert_eq!(group["componentSeveritySummary"][band], 1);
+                assert_eq!(
+                    group["advisories"],
+                    json!([{"id":"OSV-fixture","severityScore":score,"severityType":score_type,"severityBand":band.to_ascii_uppercase()}])
+                );
             } else {
                 for output in outputs {
                     let flat = output.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1122,7 +1122,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         assert!(flat.contains("1 advisory: 1 high (highest 8.5)"));
                         assert_eq!(flat.contains("high 8.5"), verbose);
                     } else {
-                        assert!(flat.contains("1 potentially applicable advisory"));
+                        assert!(flat.contains("1 advisory: 1 unscored"));
                     }
                     for phrase in proof.split(", ") {
                         assert!(flat.contains(phrase));

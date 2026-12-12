@@ -1,8 +1,9 @@
 use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
 use crate::format::date;
+use githits_api::{VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledGroup};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 impl VulnerabilityOutcome {
     /// Project the directly backed evidence into the shared CLI and MCP report.
@@ -87,6 +88,12 @@ impl VulnerabilityOutcome {
         }
         if !self.bundled.is_empty() {
             result["bundledAdvisoryGroups"] = Value::Array(self.bundled.iter().map(|group| {
+                let scores: HashMap<_, _> = bundled_scores(group).collect();
+                let mut severity_summary = json!({});
+                for (band, count) in bundled_severity_counts(group) {
+                    severity_summary[band] = json!(count);
+                }
+                severity_summary["highestScore"] = json!(group.component_severity.highest_score);
                 let grouped_advisories = group.advisory_ids.iter().map(|id| {
                     let mut advisory = if let Some(row) = self.bundled_advisories.get(id) {
                         let (published, modified, withdrawn) = advisory_dates(row);
@@ -95,10 +102,10 @@ impl VulnerabilityOutcome {
                             "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
                         }))
                     } else { json!({"id":id}) };
-                    if let Some(severity) = group.component_advisories.iter().find(|row| row.advisory_id == *id) {
-                        advisory["severityScore"] = json!(severity.severity_score);
-                        advisory["severityType"] = json!(severity.severity_type);
-                        advisory["severityBand"] = json!(severity.severity_band.to_ascii_uppercase());
+                    if let Some(severity) = scores.get(id.as_str()) {
+                        advisory["severityScore"] = json!(severity.score);
+                        advisory["severityType"] = json!(severity.score_type);
+                        advisory["severityBand"] = json!(severity.band.to_ascii_uppercase());
                     }
                     advisory
                 }).collect();
@@ -110,7 +117,7 @@ impl VulnerabilityOutcome {
                     "uncertaintyFlags":group.uncertainty_flags.as_ref().map(|flags| flags.iter().map(|flag| flag.to_ascii_uppercase()).collect::<Vec<_>>()),
                     "upstreamCommit":group.upstream_commit,
                     "advisoryCount":group.advisory_count,
-                    "componentSeveritySummary":group.component_severity_summary,
+                    "componentSeveritySummary":severity_summary,
                     "advisories":Value::Array(grouped_advisories),
                 }));
                 if self.query.include_bundled_details {
@@ -124,6 +131,29 @@ impl VulnerabilityOutcome {
         }
         result
     }
+}
+
+pub(super) fn bundled_scores(
+    group: &VulnerabilityBundledGroup,
+) -> impl Iterator<Item = (&str, &VulnerabilityBundledComponentScoreGroup)> {
+    group.component_severity.scores.iter().flat_map(|score| {
+        score
+            .advisory_ids
+            .iter()
+            .map(move |id| (id.as_str(), score))
+    })
+}
+
+pub(super) fn bundled_severity_counts(group: &VulnerabilityBundledGroup) -> Vec<(&str, u64)> {
+    let mut counts = BTreeMap::new();
+    for score in &group.component_severity.scores {
+        *counts.entry(score.band.as_str()).or_default() += score.advisory_ids.len() as u64;
+    }
+    ["critical", "high", "medium", "low", "unscored"]
+        .map(|band| (band, counts.remove(band).unwrap_or_default()))
+        .into_iter()
+        .chain(counts)
+        .collect()
 }
 
 fn advisory(row: &VulnerabilityAdvisory) -> Value {

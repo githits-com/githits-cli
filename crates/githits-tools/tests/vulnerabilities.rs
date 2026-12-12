@@ -106,6 +106,10 @@ fn summary(value: &mut Value, regular: u64, bundled: &[&str]) {
             "component":"Go standard library","component_version":"1.22.10","platform":"linux-x64",
             "artifact_path":"/fixture.tgz","member_paths":["package/bin/fixture"],
             "advisory_count":bundled.len(),"advisory_ids":bundled,
+            "component_severity":{
+                "highest_score":null,
+                "scores":[{"band":"unscored","score":null,"score_type":null,"advisory_ids":bundled}],
+            },
         })]
     };
     rows["bundled"] = json!({"groups":groups});
@@ -146,8 +150,8 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
     assert_eq!(
         group["advisories"],
         json!([
-            {"id":"bundled","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"]},
-            {"id":"shared","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"]}
+            {"id":"bundled","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"],"severityScore":null,"severityType":null,"severityBand":"UNSCORED"},
+            {"id":"shared","summary":"Finding summary","publishedAt":"2025-02-28","aliases":["legacy-alias"],"severityScore":null,"severityType":null,"severityBand":"UNSCORED"}
         ])
     );
     assert!(group.get("artifactDigest").is_none());
@@ -177,7 +181,10 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
         .json();
     assert_eq!(
         report["bundledAdvisoryGroups"][0]["advisories"],
-        json!([{"id":"bundled"},{"id":"shared"}])
+        json!([
+            {"id":"bundled","severityScore":null,"severityType":null,"severityBand":"UNSCORED"},
+            {"id":"shared","severityScore":null,"severityType":null,"severityBand":"UNSCORED"}
+        ])
     );
     assert_eq!(compact.calls.lock().unwrap().len(), 1);
 }
@@ -426,7 +433,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
             "0 regular package advisories affect this version\n\n",
             "Potentially applicable advisories for bundled components\n",
             "  Go standard library 1.22.10 (Linux x64)\n",
-            "    1 potentially applicable advisory\n",
+            "    1 advisory: 1 unscored\n",
             "    Advisories: bundled\n",
             "Use --verbose for bundled advisory evidence.\n",
         )
@@ -449,18 +456,18 @@ async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
         "../../githits-api/tests/fixtures/bundled-component-ranking.json"
     ))
     .unwrap();
-    let ids = ranking["component_advisories"]
+    let ids = ranking["component_severity"]["scores"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|row| row["advisory_id"].as_str().unwrap())
+        .flat_map(|bucket| bucket["advisory_ids"].as_array().unwrap())
+        .map(|id| id.as_str().unwrap())
         .collect::<Vec<_>>();
     let mut regular = page(&[], 0, None, false);
     summary(&mut regular, 0, &ids);
     regular["vulnerabilities"]["upgrade_paths"] = json!([]);
     let group = &mut regular["vulnerabilities"]["bundled"]["groups"][0];
-    group["component_advisories"] = ranking["component_advisories"].clone();
-    group["component_severity_summary"] = ranking["component_severity_summary"].clone();
+    group["component_severity"] = ranking["component_severity"].clone();
     let report = input("npm:fixture@2.0.0", Format::Text)
         .prepare()
         .unwrap()
@@ -478,6 +485,16 @@ async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
             .lines()
             .any(|line| line == ranking["expected_ranked_line"].as_str().unwrap())
     );
+    assert!(output.contains("6 advisories: 1 critical, 3 high, 1 low, 1 unscored (highest 9.8)"));
+    let json = report.json();
+    let group = &json["bundledAdvisoryGroups"][0];
+    assert_eq!(
+        group["componentSeveritySummary"],
+        json!({"highestScore":9.8,"critical":1,"high":3,"medium":0,"low":1,"unscored":1})
+    );
+    assert!(group["advisories"].as_array().unwrap().contains(&json!({
+        "id":"FIX-AA","severityScore":8.5,"severityType":"SEVERITY_LABEL","severityBand":"HIGH"
+    })));
 }
 
 #[tokio::test]

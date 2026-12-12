@@ -1,12 +1,13 @@
 use super::project::{
-    advisory_dates, advisory_summary, severity_band, severity_counts, upgrade_paths,
+    advisory_dates, advisory_summary, bundled_scores, bundled_severity_counts, severity_band,
+    severity_counts, upgrade_paths,
 };
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
 use crate::format::sanitize;
 use githits_api::VulnerabilityCoverageGap;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 use unicode_width::UnicodeWidthStr;
 
@@ -278,26 +279,17 @@ impl VulnerabilityOutcome {
             let members = group.member_paths.len() as u64;
             let count = group.advisory_count;
             let noun = plural(count, "advisory", "advisories");
-            let group_count = if let Some(severity) = &group.component_severity_summary {
-                let distribution = [
-                    ("critical", severity.critical),
-                    ("high", severity.high),
-                    ("medium", severity.medium),
-                    ("low", severity.low),
-                    ("unscored", severity.unscored),
-                ]
+            let distribution = bundled_severity_counts(group)
                 .into_iter()
                 .filter(|(_, count)| *count > 0)
-                .map(|(band, count)| format!("{count} {band}"))
+                .map(|(band, count)| format!("{count} {}", prose(band)))
                 .collect::<Vec<_>>()
                 .join(", ");
-                let highest = severity
-                    .highest_score
-                    .map_or_else(String::new, |score| format!(" (highest {score})"));
-                format!("{count} {noun}: {distribution}{highest}")
-            } else {
-                format!("{count} potentially applicable {noun}")
-            };
+            let highest = group
+                .component_severity
+                .highest_score
+                .map_or_else(String::new, |score| format!(" (highest {score})"));
+            let group_count = format!("{count} {noun}: {distribution}{highest}");
             let mut proof = Vec::new();
             if let Some(basis) = &group.match_basis {
                 proof.push(prose(basis).to_ascii_lowercase().replace('_', " "));
@@ -337,25 +329,17 @@ impl VulnerabilityOutcome {
                     row.push_str(&uncertainty.join(", "));
                 }
                 lines.push(row);
-                let mut ranked = group.component_advisories.iter().collect::<Vec<_>>();
-                ranked.sort_by(|left, right| {
+                let mut ranked = bundled_scores(group).collect::<Vec<_>>();
+                ranked.sort_by(|(left_id, left), (right_id, right)| {
                     right
-                        .severity_score
-                        .unwrap_or(-1.0)
-                        .total_cmp(&left.severity_score.unwrap_or(-1.0))
-                        .then_with(|| left.advisory_id.cmp(&right.advisory_id))
+                        .score
+                        .unwrap_or(f64::NEG_INFINITY)
+                        .total_cmp(&left.score.unwrap_or(f64::NEG_INFINITY))
+                        .then_with(|| left_id.cmp(right_id))
                 });
-                let ids = if ranked.is_empty() {
-                    group
-                        .advisory_ids
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                } else {
-                    ranked.iter().map(|row| row.advisory_id.as_str()).collect()
-                };
+                let ids = ranked.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
                 if !ids.is_empty() {
-                    let label = if ids.len() > COMPACT_ADVISORY_ID_LIMIT && !ranked.is_empty() {
+                    let label = if ids.len() > COMPACT_ADVISORY_ID_LIMIT {
                         "Top advisories"
                     } else {
                         "Advisories"
@@ -377,30 +361,25 @@ impl VulnerabilityOutcome {
                 "{line} | artifact {}",
                 sanitize(&group.artifact_path)
             ));
+            let scores: HashMap<_, _> = bundled_scores(group).collect();
             for id in &group.advisory_ids {
                 let summary = self
                     .bundled_advisories
                     .get(id)
                     .and_then(advisory_summary)
                     .map_or_else(String::new, |value| format!(" {}", prose(value)));
-                let score = group
-                    .component_advisories
-                    .iter()
-                    .find(|row| row.advisory_id == *id)
-                    .map_or_else(String::new, |row| {
-                        let band = prose(&row.severity_band)
-                            .to_ascii_lowercase()
-                            .replace('_', " ");
-                        let value = row
-                            .severity_score
-                            .map_or_else(String::new, |score| format!(" {score}"));
-                        let label = if row.severity_type.as_deref() == Some("SEVERITY_LABEL") {
-                            " (publisher label)"
-                        } else {
-                            ""
-                        };
-                        format!(" | {band}{value}{label}")
-                    });
+                let score = scores.get(id.as_str()).map_or_else(String::new, |row| {
+                    let band = prose(&row.band).to_ascii_lowercase().replace('_', " ");
+                    let value = row
+                        .score
+                        .map_or_else(String::new, |score| format!(" {score}"));
+                    let label = if row.score_type.as_deref() == Some("SEVERITY_LABEL") {
+                        " (publisher label)"
+                    } else {
+                        ""
+                    };
+                    format!(" | {band}{value}{label}")
+                });
                 let separator = if score.is_empty() || summary.is_empty() {
                     ""
                 } else {
@@ -916,7 +895,6 @@ mod tests {
                     next_step: "Check affected releases or patch history.".into(),
                     retry_at: None,
                     advisory_id: Some(format!("CVE-fixture-{index}")),
-                    diverged_fix_boundary: None,
                 })
                 .collect::<Vec<_>>();
             assert_eq!(
@@ -937,7 +915,6 @@ mod tests {
             next_step: "Retry when the import finishes.".into(),
             retry_at: None,
             advisory_id: None,
-            diverged_fix_boundary: None,
         };
         assert_eq!(
             compact_coverage_gaps(&[import]),
