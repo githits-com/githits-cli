@@ -264,21 +264,26 @@ describe("local Claude Braintrust export", () => {
     expect(row?.metrics).toEqual({ raw_tool_events: 1, duration: 4 });
   });
 
-  it("rejects dry, dirty and other provider runs and escaping prompts", () => {
-    for (const options of [
-      { dryRun: true },
-      { dirty: true },
-      { measurementDirty: true },
-      { provider: "other" },
-    ]) {
-      expect(() => preflightAndMapClaudeRun(claudeRun(options))).toThrow(
-        "invalid Claude local skills run",
-      );
-    }
+  it.each([
+    ["dry runs", { dryRun: true }],
+    ["dirty target checkouts", { dirty: true }],
+    ["dirty measurement checkouts", { measurementDirty: true }],
+    ["other providers", { provider: "other" }],
+  ])("rejects %s", (_label, options: RunFixtureOptions) => {
+    expect(() => preflightAndMapClaudeRun(claudeRun(options))).toThrow(
+      "invalid Claude local skills run",
+    );
+  });
+
+  it("rejects an escaping prompt", () => {
     const root = claudeRun();
+    const outside = mkdtempSync(join(tmpdir(), "claude-braintrust-outside-"));
+    roots.push(outside);
+    const externalPrompt = join(outside, "prompt.md");
+    writeFileSync(externalPrompt, "Evaluate Express.");
     const prompt = join(root, "workloads", "express", "prompt.md");
     rmSync(prompt);
-    symlinkSync(join(claudeRun(), "run.json"), prompt);
+    symlinkSync(externalPrompt, prompt, "file");
     expect(() => preflightAndMapClaudeRun(root)).toThrow(
       "inconsistent Claude evidence",
     );
