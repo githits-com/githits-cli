@@ -342,6 +342,12 @@ fn validates_cli_and_mcp_coordinates_before_a_request() {
         ),
         (
             None,
+            Some("https://git.kernel.org/pub/scm/git/git.git"),
+            "HEAD..HEAD",
+            "supports GitHub, GitLab, and Codeberg",
+        ),
+        (
+            None,
             Some("https://android.googlesource.com/platform/system/core"),
             "HEAD..HEAD",
             "supports GitHub, GitLab, and Codeberg",

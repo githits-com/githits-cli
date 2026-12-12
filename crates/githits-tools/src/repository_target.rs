@@ -98,22 +98,6 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
                 && authority.eq_ignore_ascii_case(host)
                 && subdomain.split('.').all(|label| valid_dns_label(label, 63))
         });
-    // URL parsing folds case and default ports. This provider requires a literal origin.
-    if host == "git.kernel.org" && !raw.starts_with("https://git.kernel.org/") {
-        return Err(ToolError::argument(
-            "Expected an exact kernel.org HTTPS origin. Use https://git.kernel.org/pub/scm/<namespace...>/<project>.git with optional @gitRef.",
-        ).into());
-    }
-    let supported = matches!(
-        host,
-        "github.com" | "codeberg.org" | "gitlab.com" | "git.launchpad.net" | "git.kernel.org"
-    ) || google;
-    if !supported || (url.port().is_some() && !(url.scheme() == "git" && url.port() == Some(9418)))
-    {
-        return Err(ToolError::argument(
-            "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), git.kernel.org, or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource and kernel.org URLs do not accept any explicit port.",
-        ).into());
-    }
     let (provider, prefix, form) = match host {
         "github.com" => ("GitHub", Some("github:"), "owner/repo"),
         "codeberg.org" => ("Codeberg", Some("codeberg:"), "owner/repo"),
@@ -134,6 +118,20 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
     let with_guidance = |message: &str| {
         RepositoryTargetError::Invalid(ToolError::argument(format!("{message} {guidance}")))
     };
+    // URL parsing folds case and default ports. This provider requires a literal origin.
+    if host == "git.kernel.org" && !raw.starts_with("https://git.kernel.org/") {
+        return Err(with_guidance("Expected an exact kernel.org HTTPS origin."));
+    }
+    let supported = matches!(
+        host,
+        "github.com" | "codeberg.org" | "gitlab.com" | "git.launchpad.net" | "git.kernel.org"
+    ) || google;
+    if !supported || (url.port().is_some() && !(url.scheme() == "git" && url.port() == Some(9418)))
+    {
+        return Err(ToolError::argument(
+            "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), git.kernel.org, or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource and kernel.org URLs do not accept any explicit port.",
+        ).into());
+    }
     if host == "git.launchpad.net" && authority.ends_with(':') {
         return Err(with_guidance("Repository ports must be nonempty."));
     }
