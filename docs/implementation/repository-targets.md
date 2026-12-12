@@ -12,6 +12,7 @@ the same parser with a DNS host validator and no compact prefix.
 | GitHub | `github:owner/repo` | `https://github.com/owner/repo` | `github.com/owner/repo` shorthand and HTTP |
 | Codeberg | `codeberg:owner/repo` | `https://codeberg.org/owner/repo` | Exactly two path components; HTTPS only |
 | GitLab | `gitlab:group[/subgroup...]/project` | `https://gitlab.com/group/subgroup/project` | Nested namespaces; HTTPS only |
+| kernel.org | Full HTTPS only | `https://git.kernel.org/pub/scm/git/git.git` | Exact origin including the terminal `.git` |
 | Googlesource | Full HTTPS only | `https://go.googlesource.com/time` | Public `*.googlesource.com` DNS hosts; no ports or inferred review aliases |
 | Launchpad Git | `lp:project` or `launchpad:~owner/+git/repo` (see below) | `https://git.launchpad.net/<complete-path>` | Case-insensitive `lp:`; HTTPS `code.launchpad.net` roots; complete `git://git.launchpad.net` roots on default/9418 port |
 
@@ -21,7 +22,7 @@ remain part of the ref. `#` is reserved for semantic fragments and is not a
 repository revision delimiter. Legacy `#ref` input is rejected with the exact
 `@ref` replacement. Fragments, query strings, mixed suffixes, and empty refs
 are rejected. Omitted refs retain default-branch intent. Output uses
-`provider:path@ref` for compact providers and full HTTPS `@ref` for Googlesource,
+`provider:path@ref` for compact providers and full HTTPS `@ref` for kernel.org and Googlesource,
 preserving repository path/ref case.
 
 For GitHub, GitLab and Codeberg the parser validates raw paths before URL
@@ -43,6 +44,21 @@ Packages retain registry-native coordinates: `zig:gh/owner/repo`,
 `swift:gitlab.com/group/project`. They remain scoped to the package subpath,
 including within monorepos. Direct repositories retain full-repository scope.
 Bare `owner/repo` never selects a provider.
+
+## Kernel.org HTTPS targets
+
+Use the exact origin, for example `https://git.kernel.org/pub/scm/git/git.git@v2.48.0`.
+Keep path case and the final `.git` even for a project named `Foo.git`
+(its origin ends in `Foo.git.git`). Omit `@ref` for the default branch.
+Reuse the returned HTTPS target and commit for reads. The `kernel_org:`
+repository key is internal. Explicit ports, trailing slashes, cgit views,
+queries and fragments are invalid.
+
+The literal prefix is `https://git.kernel.org/pub/scm/`. At least one namespace
+component precedes the project. Each namespace component and the project
+stem after removing one suffix must be nonempty ASCII letters, digits,
+dots, underscores or hyphens, excluding `.` and `..`. Namespace components
+cannot end in `.git`. Validate before URL normalization or decoding.
 
 ## Googlesource HTTPS targets
 

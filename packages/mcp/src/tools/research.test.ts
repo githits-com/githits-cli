@@ -253,10 +253,12 @@ describe("research MCP adapter", () => {
   });
 
   it.each([
+    "https://git.kernel.org/pub/scm/git/git.git",
+    "https://git.kernel.org/pub/scm/git/git.git@v2.48.0",
     "https://expressjs.com/en/guide/",
     "https://github.com/facebook/react/tree/main#readme",
   ])(
-    "leaves non-repository URL target %s for backend classification",
+    "forwards URL target %s unchanged for backend classification",
     async (target) => {
       const ask = mock(() => Promise.resolve(response()));
       const result = await invoke(createResearchTool(createService(ask)), {

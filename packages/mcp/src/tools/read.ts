@@ -21,7 +21,11 @@ import { createReadFileServiceAdapter } from "../shared/read-service-adapters.js
 import { serviceRequestArgs } from "../shared/service-request-args.js";
 import { CODE_READ_GUARDRAIL } from "./guardrails.js";
 import { readSourceFile } from "./read-file.js";
-import { mcpMappedErrorResult, throwIfCallerCancellation } from "./shared.js";
+import {
+  mcpMappedErrorResult,
+  REPOSITORY_URL_GUIDANCE,
+  throwIfCallerCancellation,
+} from "./shared.js";
 import type { McpToolServices } from "./tool-services.js";
 import {
   OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
@@ -54,7 +58,8 @@ export const readSchema: ReadSchema = {
   target: z
     .string()
     .describe(
-      'Docs: {"target":"https://docs.example/guide"} with no path or selector; copy returned URLs/docs IDs unchanged, never into path. site: targets need an exact page path (/ for root). Files: compact package/repo target plus relative path; target#symbol restricts to path when supplied.',
+      'Docs: {"target":"https://docs.example/guide"} with no path or selector; copy returned URLs/docs IDs unchanged, never into path. site: targets need an exact page path (/ for root). Files: package/repo target plus relative path; target#symbol restricts to path when supplied. ' +
+        REPOSITORY_URL_GUIDANCE,
     ),
   path: z
     .string()

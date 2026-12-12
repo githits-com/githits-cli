@@ -553,6 +553,32 @@ describe("MCP grep schema", () => {
   });
 });
 
+describe("MCP repository origin guidance", () => {
+  it.each(["list", "read", "search", "code_diff", "grep", "research"])(
+    "%s preserves supplied HTTPS origins",
+    (name) => {
+      const tool = getMcpToolDescriptors().find(
+        (candidate) => candidate.name === name,
+      );
+      const schema = z.toJSONSchema(z.object(tool?.schema ?? {}), {
+        io: "input",
+      });
+      const target =
+        name === "grep"
+          ? schema.properties?.targets
+          : schema.properties?.target;
+      const guidance = expect.stringContaining(
+        "HTTPS repository URLs unchanged",
+      );
+      expect(target).toMatchObject(
+        name === "grep"
+          ? { items: { properties: { target: { description: guidance } } } }
+          : { description: guidance },
+      );
+    },
+  );
+});
+
 describe("MCP compact target schemas", () => {
   it.each([
     [

@@ -25,7 +25,9 @@ import {
 } from "../services/test-helpers.js";
 import { createParityMcpTool } from "./parity-test-helpers.js";
 
+const kernelGit = "https://git.kernel.org/pub/scm/git/git.git";
 const targets = [
+  [kernelGit, kernelGit],
   ["https://go.googlesource.com/time", "https://go.googlesource.com/time"],
   ["https://go.googlesource.com/sync.git/", "https://go.googlesource.com/sync"],
   ["github:owner/repo", "https://github.com/owner/repo"],

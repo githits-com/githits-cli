@@ -13,6 +13,7 @@ import { sanitizeTerminalText } from "../shared/terminal-text.js";
 import {
   buildMcpErrorPayload,
   mcpMappedErrorResult,
+  REPOSITORY_URL_GUIDANCE,
   throwIfCallerCancellation,
 } from "./shared.js";
 import {
@@ -37,7 +38,8 @@ const schema: ZodRawShape = {
     .min(1)
     .optional()
     .describe(
-      "Optional canonical open-source package or repository target, such as npm:express or github:expressjs/express. Never a docs site (site:): research covers the project's code and docs. Omit target and thread_id to identify the target from the question.",
+      "Optional canonical open-source package or repository target, such as npm:express or github:expressjs/express. Never a docs site (site:): research covers the project's code and docs. Omit target and thread_id to identify the target from the question. " +
+        REPOSITORY_URL_GUIDANCE,
     ),
   thread_id: z
     .string()

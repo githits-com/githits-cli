@@ -21,6 +21,86 @@ describe("formatRepositoryTarget", () => {
   });
 });
 
+describe("kernel.org HTTPS origins", () => {
+  const root = "https://git.kernel.org/pub/scm";
+  const git = `${root}/git/git.git`;
+  const sha = "fbe8d3079d4a96aeb4e4529cc93cc0043b759a05";
+
+  it("trims surrounding whitespace before checking the literal origin", () => {
+    expect(parseRepositoryTargetSpec(` ${git}@main `)).toEqual({
+      repoUrl: git,
+      gitRef: "main",
+    });
+    expect(() =>
+      parseRepositoryTargetSpec(
+        ` ${git.replace("git.kernel.org", "GIT.kernel.org")} `,
+      ),
+    ).toThrow();
+  });
+
+  it.each([
+    [git, undefined],
+    [git, "v2.48.0"],
+    [git, sha],
+    [`${root}/linux/kernel/git/stable/linux.git`, "refs/heads/linux-6.12.y"],
+    [`${root}/Team.A/Sub_1-2/Foo.git`, "feature/a@b"],
+    [`${root}/Team.A/Sub_1-2/Foo.git.git`, "feature/a@b"],
+  ] as const)("replays %s at %s", (repoUrl, gitRef) => {
+    const target = gitRef ? `${repoUrl}@${gitRef}` : repoUrl;
+    expect(isCanonicalRepositoryUrl(repoUrl)).toBe(true);
+    expect(parseRepositoryTargetSpec(target)).toEqual(
+      gitRef ? { repoUrl, gitRef } : { repoUrl },
+    );
+    expect(formatRepositoryTarget(repoUrl, gitRef)).toBe(target);
+    expect(formatRepositoryTargetLabel(target)).toBe(target);
+  });
+
+  it.each([
+    "kernel_org:pub/scm/git/git.git",
+    "git.kernel.org/pub/scm/git/git.git",
+    ...[
+      "http://git.kernel.org",
+      "git://git.kernel.org",
+      "HTTPS://git.kernel.org",
+      "https://GIT.kernel.org",
+      "https://git.kernel.org:443",
+      "https://git.kernel.org:",
+      "https://git.kernel.org:8443",
+      "https://git.kernel.org.example",
+      "https://kernel.org",
+      "https://%67it.kernel.org",
+      "https://user@git.kernel.org",
+    ].map((origin) => `${origin}/pub/scm/git/git.git`),
+    "https://git.kernel.org/scm/git/git.git",
+    ...[
+      "git.git",
+      "git/git",
+      "git/git.GIT",
+      "git/git.git/",
+      "git/git.git/@main",
+      "git//git.git",
+      "./git.git",
+      "git/../git.git",
+      "git/.git",
+      "git/..git",
+      "git/...git",
+      "git.git/sub.git",
+      "git/git.git/tree",
+      "git/git.git/commit/?id=abc",
+      "g%69t/git.git",
+      "git/g%2Fit.git",
+      "git/g+it.git",
+      "git/gít.git",
+      "git/git.git?",
+      "git/git.git@",
+      "git/git.git#main",
+    ].map((path) => `${root}/${path}`),
+  ])("rejects %s", (input) => {
+    expect(() => parseRepositoryTargetSpec(input)).toThrow();
+    expect(isCanonicalRepositoryUrl(input)).toBe(false);
+  });
+});
+
 describe("Googlesource HTTPS repository grammar", () => {
   it.each([
     ["https://go.googlesource.com/time", "https://go.googlesource.com/time"],
