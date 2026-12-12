@@ -168,6 +168,14 @@ async fn terminal_search_distinguishes_indexed_and_suggested_retries() {
         ),
         (
             "github:example/project@old",
+            json!([{"ref":"main","version":null}]),
+            json!([]),
+            json!([{"ref":"next"}]),
+            "Try: github:example/project@main",
+            Some("suggested refs (may need indexing): next"),
+        ),
+        (
+            "github:example/project@old",
             json!([]),
             json!([]),
             json!([{"ref":"refs/heads/main"},{"ref":"next"},{"ref":"next"},{"ref":"dev"},{"ref":"test"}]),
@@ -217,6 +225,35 @@ async fn terminal_search_distinguishes_indexed_and_suggested_retries() {
         }
         assert!(!rendered.contains("Fix:"));
         assert!(!rendered.contains("search_status"));
+    }
+}
+
+#[tokio::test]
+async fn repository_retries_preserve_cli_and_mcp_operands() {
+    let target = "github:example/project@old";
+    for reference in ["release$USER", "tag\u{a0}one"] {
+        let outcome = start(json!({
+            "completed":true,"selected_fields":["results","sources","progress"],"query_warnings":[],
+            "result":{"query":"router","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},
+                "partial_results":false,"source_status":[row("code",target,"unresolvable",0)]},
+            "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":1,"query":"router","sources":["code"],"requested_sources":["code"],
+                "requested_targets":[],"filters":{},"targets":[{
+                    "requested":target,"available_versions":[],"available_refs":[{"ref":"release#1"},{"ref":reference}],
+                    "suggested_refs":[]
+                }]}
+        }),target,"code").await;
+        for syntax in [SearchSyntax::Cli, SearchSyntax::Mcp] {
+            let text = outcome.text(SearchTextOptions {
+                syntax,
+                width: 54,
+                ..SearchTextOptions::default()
+            });
+            let expected = match syntax {
+                SearchSyntax::Cli => format!("Try: 'github:example/project@{reference}'"),
+                SearchSyntax::Mcp => format!("Try: github:example/project@{reference}"),
+            };
+            assert!(text.contains(&expected), "{text}");
+        }
     }
 }
 

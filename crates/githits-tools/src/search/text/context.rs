@@ -1,6 +1,6 @@
-use super::{Lifecycle, SearchTextOptions, color, prose};
+use super::{Lifecycle, SearchSyntax, SearchTextOptions, color, prose};
 use crate::Target;
-use crate::format::{repository_name, sanitize, source::source_bullet};
+use crate::format::{repository_name, sanitize, shell_quote, source::source_bullet, wrap_words};
 use crate::search::{
     input::parse_target,
     source::{self, label, qualified},
@@ -873,13 +873,19 @@ fn render_group(
         let refs = RefChoices::new(progress);
         if matches!(
             recovery,
-            None | Some(Recovery::RepositoryFix | Recovery::Suggested(_))
+            None | Some(
+                Recovery::RepositoryFix
+                    | Recovery::Ref {
+                        suggested: true,
+                        ..
+                    }
+            )
         ) {
             let versions = unique(
                 progress
                     .available_versions
                     .iter()
-                    .map(|v| v.version.as_deref().unwrap_or(&v.r#ref)),
+                    .filter_map(|v| v.version.as_deref()),
             );
             let mut indexed = Vec::new();
             if !versions.is_empty() {
@@ -894,7 +900,13 @@ fn render_group(
         }
         if matches!(
             recovery,
-            None | Some(Recovery::RepositoryFix | Recovery::IndexedRef(_))
+            None | Some(
+                Recovery::RepositoryFix
+                    | Recovery::Ref {
+                        suggested: false,
+                        ..
+                    }
+            )
         ) && !refs.suggested.is_empty()
         {
             details.push(format!(
@@ -933,16 +945,39 @@ fn render_group(
         ));
     }
     if let Some(recovery) = recovery {
-        let action = match &recovery {
-            Recovery::RepositoryFix => "Fix: verify public repository/ref.",
-            Recovery::Other(text) | Recovery::IndexedRef(text) | Recovery::Suggested(text) => {
-                text.as_str()
+        let action = match recovery {
+            Recovery::RepositoryFix => "Fix: verify public repository/ref.".into(),
+            Recovery::Other(text) => text,
+            Recovery::Ref {
+                target,
+                suggested,
+                others,
+            } => {
+                let operand = if matches!(options.syntax, SearchSyntax::Cli)
+                    && !target
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || ":/@._+-".contains(c))
+                {
+                    shell_quote(&target)
+                } else {
+                    target
+                };
+                let mut text = format!("Try: {operand}");
+                if suggested {
+                    text.push_str(" (may need indexing)");
+                    if !others.is_empty() {
+                        text.push_str(&format!(". Also suggested: {others}"));
+                    }
+                } else if !others.is_empty() {
+                    text.push_str(&format!(" (also indexed: {others})"));
+                }
+                text
             }
         };
         lines.extend(
-            prose(action, "  ", options.width)
-                .into_iter()
-                .map(|line| color(&line, "\x1b[33m", options.color)),
+            wrap_words(&action, options.width - 2, false)
+                .lines()
+                .map(|line| color(&format!("  {line}"), "\x1b[33m", options.color)),
         );
     }
 }
@@ -973,8 +1008,11 @@ fn related_target<'a>(base: &str, value: &'a str) -> &'a str {
 enum Recovery {
     RepositoryFix,
     Other(String),
-    IndexedRef(String),
-    Suggested(String),
+    Ref {
+        target: String,
+        suggested: bool,
+        others: String,
+    },
 }
 
 struct RefChoices<'a> {
@@ -985,15 +1023,24 @@ struct RefChoices<'a> {
 impl<'a> RefChoices<'a> {
     fn new(progress: &'a SearchTargetDetails) -> Self {
         let mut seen = HashSet::new();
-        let mut refs = |values: &'a [githits_api::SearchAlternative]| {
-            values
-                .iter()
-                .map(|v| v.r#ref.as_str())
-                .filter(|value| seen.insert(*value))
-                .collect()
-        };
-        let indexed = refs(&progress.available_refs);
-        let suggested = refs(&progress.suggested_refs);
+        let indexed = progress
+            .available_refs
+            .iter()
+            .chain(
+                progress
+                    .available_versions
+                    .iter()
+                    .filter(|v| v.version.is_none()),
+            )
+            .map(|v| v.r#ref.as_str())
+            .filter(|value| seen.insert(*value))
+            .collect();
+        let suggested = progress
+            .suggested_refs
+            .iter()
+            .map(|v| v.r#ref.as_str())
+            .filter(|value| seen.insert(*value))
+            .collect();
         Self { indexed, suggested }
     }
 
@@ -1007,18 +1054,10 @@ impl<'a> RefChoices<'a> {
             }) else {
                 continue;
             };
-            let action = format!("Try: {target}@{}", refs.remove(index));
-            let others = limited(&refs, 2);
-            return Some(if suggested {
-                let mut text = format!("{action} (may need indexing)");
-                if !others.is_empty() {
-                    text.push_str(&format!(". Also suggested: {others}"));
-                }
-                Recovery::Suggested(text)
-            } else if others.is_empty() {
-                Recovery::IndexedRef(action)
-            } else {
-                Recovery::IndexedRef(format!("{action} (also indexed: {others})"))
+            return Some(Recovery::Ref {
+                target: format!("{target}@{}", refs.remove(index)),
+                suggested,
+                others: limited(&refs, 2),
             });
         }
         None
