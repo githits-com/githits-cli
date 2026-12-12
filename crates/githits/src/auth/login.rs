@@ -83,7 +83,9 @@ impl LoginArgs {
             }
             Err(error) => {
                 eprintln!("{}\n", error.message);
-                recovery(&error.message);
+                if error.code != super::keychain::READ_TIMEOUT_CODE {
+                    recovery(&error.message);
+                }
                 ExitCode::FAILURE
             }
         }
@@ -219,11 +221,12 @@ impl LoginArgs {
                 if error.rejected_client
                     && reused
                     && let Some(previous) = existing
+                    && let Err(error) =
+                        blocking(move || store.acquire()?.clear_rejected_client(&previous, &client))
+                            .await
+                    && error.code == super::keychain::READ_TIMEOUT_CODE
                 {
-                    let _ = blocking(move || {
-                        store.acquire()?.clear_rejected_client(&previous, &client)
-                    })
-                    .await;
+                    return Err(error);
                 }
                 return Err(protocol_error(format!(
                     "Failed to complete authentication: {}",
@@ -248,12 +251,7 @@ impl LoginArgs {
         };
         blocking(move || store.acquire()?.save_session(&client, &tokens))
             .await
-            .map_err(|error| {
-                protocol_error(format!(
-                    "{FINAL_SAVE_FAILURE_MESSAGE}\n{}",
-                    bounded_line(&error.message)
-                ))
-            })?;
+            .map_err(final_save_failure)?;
         Ok(LoginOutcome::SignedIn)
     }
 }
@@ -294,7 +292,21 @@ fn random_port() -> Result<u16, Failure> {
     Ok(8000 + u16::from_ne_bytes(random()?) % 2000)
 }
 
+fn final_save_failure(error: Failure) -> Failure {
+    let message = format!(
+        "{FINAL_SAVE_FAILURE_MESSAGE}\n{}",
+        bounded_line(&error.message)
+    );
+    if error.code == super::keychain::READ_TIMEOUT_CODE {
+        return Failure { message, ..error };
+    }
+    protocol_error(message)
+}
+
 fn storage_failure(error: Failure) -> Failure {
+    if error.code == super::keychain::READ_TIMEOUT_CODE {
+        return error;
+    }
     protocol_error(format!(
         "Cannot persist OAuth credentials: {}",
         bounded_line(&error.message)
@@ -354,5 +366,20 @@ pub(super) fn auto_login_recovery(message: &str) {
     if message.contains("Cannot persist OAuth credentials") {
         eprintln!("If your system keychain is locked or unavailable, unlock it and try again.");
         eprintln!("For CI/automation, set GITHITS_API_TOKEN.");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::keychain::{READ_TIMEOUT_CODE, READ_TIMEOUT_MESSAGE};
+
+    #[test]
+    fn final_save_preserves_the_keychain_timeout_and_recovery() {
+        let error = final_save_failure(Failure::new(READ_TIMEOUT_CODE, READ_TIMEOUT_MESSAGE, true));
+        assert_eq!(error.code, READ_TIMEOUT_CODE);
+        assert!(error.retryable);
+        assert!(error.message.starts_with(FINAL_SAVE_FAILURE_MESSAGE));
+        assert!(error.message.ends_with(READ_TIMEOUT_MESSAGE));
     }
 }

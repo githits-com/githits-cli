@@ -46,6 +46,7 @@ function jsonResponse(body: unknown, status = 200): Response {
       pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
     };
     security.bundledAdvisoryGroups ??= [];
+    security.coverageGaps ??= [];
     const rows =
       (security.advisories as { entries?: Array<Record<string, unknown>> })
         ?.entries ?? [];

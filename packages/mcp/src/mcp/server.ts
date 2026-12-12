@@ -220,6 +220,11 @@ export function registerMcpTools<TExtra = unknown>(
   });
 }
 
+type ToolNoticeScope = (
+  report: (message: string) => void,
+  run: () => Promise<ToolResult>,
+) => Promise<ToolResult>;
+
 export function registerMcpToolsWithFactories<
   TServices extends McpToolServices,
   TExtra = unknown,
@@ -231,6 +236,7 @@ export function registerMcpToolsWithFactories<
     termsRemediation?: ToolTermsRemediation;
     services: McpToolServicesProviderFor<TServices, TExtra>;
     traceTool?: McpToolExecutionHook;
+    withToolNotices?: ToolNoticeScope;
     progress?: McpProgressHook;
     progressAnimation?: McpProgressAnimationOptions | boolean;
     descriptorServices: TServices;
@@ -252,18 +258,15 @@ export function registerMcpToolsWithFactories<
         annotations: descriptor.annotations,
       },
       async (args, request) => {
-        const progress = bindProgress(
-          options.progress,
-          animation,
-          request?.mcpReq,
-        );
+        const notifications = bindToolNotifications(request?.mcpReq);
+        const progress = notifications?.progress(options.progress, animation);
         const context: ToolExecutionContext = {
           authAction: options.authAction,
           termsRemediation: options.termsRemediation,
           signal: request?.mcpReq?.signal,
           ...(progress ? { progress } : {}),
         };
-        const runHandler = async () => {
+        const handle = async () => {
           const services = await withErrorHandling(
             "resolve MCP services",
             () =>
@@ -276,6 +279,10 @@ export function registerMcpToolsWithFactories<
           if (isToolResult(services)) return services;
           return createTool(services).handler(args, context);
         };
+        const runHandler = () =>
+          options.withToolNotices && notifications
+            ? options.withToolNotices(notifications.notice, handle)
+            : handle();
         if (!options.traceTool) return runHandler();
         // SDK 2.4.0 lifts these keys at runtime but publishes the envelope as {}.
         const envelope = request?.mcpReq?.envelope as
@@ -317,6 +324,7 @@ export interface CreateMcpServerWithFactoriesOptions<
   termsRemediation?: ToolTermsRemediation;
   instructions?: string;
   traceTool?: McpToolExecutionHook;
+  withToolNotices?: ToolNoticeScope;
   progress?: McpProgressHook;
   progressAnimation?: McpProgressAnimationOptions | boolean;
 }
@@ -325,18 +333,17 @@ export function createMcpServerWithFactories<
   TServices extends McpToolServices,
   TExtra = unknown,
 >(options: CreateMcpServerWithFactoriesOptions<TServices, TExtra>): McpServer {
-  const server = new McpServer(
-    options.metadata,
-    options.instructions === undefined
-      ? undefined
-      : { instructions: options.instructions },
-  );
+  const server = new McpServer(options.metadata, {
+    instructions: options.instructions,
+    ...(options.withToolNotices ? { capabilities: { logging: {} } } : {}),
+  });
 
   registerMcpToolsWithFactories(server, options.toolFactories, {
     authAction: options.authAction,
     termsRemediation: options.termsRemediation,
     services: options.services,
     traceTool: options.traceTool,
+    withToolNotices: options.withToolNotices,
     progress: options.progress,
     progressAnimation: options.progressAnimation,
     descriptorServices: options.descriptorServices,
@@ -345,7 +352,18 @@ export function createMcpServerWithFactories<
   return server;
 }
 
-type ProgressRequest = Pick<ServerContext["mcpReq"], "_meta" | "notify">;
+type NotificationRequest = Pick<
+  ServerContext["mcpReq"],
+  "_meta" | "notify" | "signal"
+>;
+
+interface ToolNotifications {
+  notice(message: string): void;
+  progress(
+    hook: McpProgressHook | undefined,
+    animation: McpProgressAnimationOptions | false,
+  ): ToolProgress | undefined;
+}
 
 /** Animation is opt-out with a progress hook and opt-in without one. */
 function resolveAnimation(
@@ -358,23 +376,18 @@ function resolveAnimation(
   return hook ? {} : false;
 }
 
-/**
- * Binds progress to one MCP request. Progress is offered only when the client
- * supplied a token; `0` is a valid token. Live updates come from the hook and
- * animation frames are generated locally; all notifications are best effort
- * and stop when the tool call ends.
- */
-function bindProgress(
-  hook: McpProgressHook | undefined,
-  animation: McpProgressAnimationOptions | false,
-  request: ProgressRequest | undefined,
-): ToolProgress | undefined {
-  if (!request || (!hook && !animation)) return undefined;
+/** Share the progress sequence between local wait notices and tool updates. */
+function bindToolNotifications(
+  request: NotificationRequest | undefined,
+): ToolNotifications | undefined {
+  if (!request) return undefined;
   const progressToken = request._meta?.progressToken;
-  if (progressToken === undefined) {
-    return undefined;
-  }
-  const emit = (progress: number, message: string) => {
+  let latest = -1;
+  let offset = 0;
+  let noticed = false;
+  const emit = (progress: number, message: string): void => {
+    if (progressToken === undefined || request.signal?.aborted) return;
+    latest = progress;
     void request
       .notify({
         method: "notifications/progress",
@@ -383,8 +396,38 @@ function bindProgress(
       .catch(() => {});
   };
   return {
-    begin: (initialMessage = "Working…") =>
-      beginAnimatedProgress(hook, emit, initialMessage, animation),
+    notice(message): void {
+      if (noticed || request.signal?.aborted) return;
+      noticed = true;
+      if (progressToken !== undefined) {
+        offset += 1;
+        emit(latest + 1, message);
+      } else {
+        void request
+          .notify({
+            method: "notifications/message",
+            params: {
+              level: "info",
+              logger: "githits.keychain",
+              data: message,
+            },
+          })
+          .catch(() => {});
+      }
+    },
+    progress(hook, animation): ToolProgress | undefined {
+      if (progressToken === undefined || (!hook && !animation))
+        return undefined;
+      return {
+        begin: (initialMessage = "Working…") =>
+          beginAnimatedProgress(
+            hook,
+            (value, message) => emit(value + offset, message),
+            initialMessage,
+            animation,
+          ),
+      };
+    },
   };
 }
 

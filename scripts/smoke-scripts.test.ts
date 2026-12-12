@@ -386,9 +386,28 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
           component: "Go standard library",
           componentVersion: "1.23.0",
           platform: "linux-x64",
+          artifactPath: "/archive.tgz",
+          matchBasis: "LINKED_CODE",
+          uncertaintyFlags: [],
+          upstreamCommit: null,
           memberPaths: ["package/bin/fixture"],
           advisoryCount: 1,
-          advisoryIds: [advisory.osvId],
+          componentAdvisories: [
+            {
+              advisoryId: advisory.osvId,
+              severityScore: null,
+              severityType: null,
+              severityBand: "UNSCORED",
+            },
+          ],
+          componentSeveritySummary: {
+            highestScore: null,
+            critical: 0,
+            high: 0,
+            medium: 0,
+            low: 0,
+            unscored: 1,
+          },
         },
       ],
     },
@@ -418,7 +437,9 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     },
     { verbose: true },
   );
-  expect(bundledWithSource).toContain("    GO-2025-0001 [1] Summary");
+  expect(bundledWithSource).toContain(
+    "    GO-2025-0001 [1] | unscored - Summary",
+  );
   expect(compareVulnerabilityText(bundled, bundledWithSource)).toEqual({
     known: ["advisory publications"],
     unexpected: [],
@@ -1903,4 +1924,39 @@ it("isolates missing REST sample fields while preserving the negative decision",
   expect(compareVulnerabilityText(base, reference).unexpected).toEqual([
     "terminal text",
   ]);
+});
+
+it("checks native record locators when a project publication is available only in GraphQL", () => {
+  const id = "GHSA-example";
+  const reference = {
+    advisories: [
+      {
+        id,
+        sourcePublisher: "GITHUB_PROJECT",
+        advisoryUrl:
+          "https://github.com/example/repo/security/advisories/GHSA-example",
+      },
+    ],
+  };
+  const native = {
+    advisories: [
+      { id, advisoryUrl: "https://github.com/advisories/GHSA-example" },
+    ],
+  };
+  expect(compareVulnerabilityJson(native, reference).unexpected).toEqual([]);
+  native.advisories[0]!.advisoryUrl = "https://example.org/wrong";
+  expect(compareVulnerabilityJson(native, reference).unexpected).toEqual([
+    "advisories.0.advisoryUrl",
+  ]);
+});
+
+it("accounts for inline publisher links without masking range changes", () => {
+  const native = "    matched  >=1\n\nUpgrade review: pkg upgrade-review";
+  const reference =
+    "    matched  >=1\n    GITHUB_PROJECT\n      https://example.org/advisory\n\nDetails: --details | Upgrade review: pkg upgrade-review";
+  expect(compareVulnerabilityText(native, reference).unexpected).toEqual([]);
+  expect(
+    compareVulnerabilityText(native.replace(">=1", ">=2"), reference)
+      .unexpected,
+  ).toEqual(["terminal text"]);
 });

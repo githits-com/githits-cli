@@ -837,6 +837,55 @@ describe("buildPackageVulnerabilitiesSuccessPayload — requestedVersion echo", 
 });
 
 describe("formatPackageVulnerabilitiesTerminal", () => {
+  it.each([
+    [1, "CVE-fixture-1"],
+    [2, "CVE-fixture-1, CVE-fixture-2"],
+    [3, "CVE-fixture-1, CVE-fixture-2, CVE-fixture-3"],
+    [4, "4 (CVE-fixture-1, CVE-fixture-2, CVE-fixture-3 +1 more)"],
+  ])(
+    "labels %i advisory IDs and shows a count only if truncated",
+    (count, label) => {
+      const report = zeroVulnsFixture();
+      report.security!.coverageGaps = Array.from(
+        { length: count },
+        (_, index) => ({
+          check: "shipped_components",
+          reason: "diverged_git_fix_boundary",
+          message: "The fix status is uncertain.",
+          nextStep: "Check affected releases or patch history.",
+          advisoryId: `CVE-fixture-${index + 1}`,
+        }),
+      );
+
+      const output = formatPackageVulnerabilitiesTerminal(report, {
+        terminalWidth: 140,
+      });
+      expect(output.split("\n")).toContain(
+        `  ${label}: Fix status uncertain. Check affected releases or patch history.`,
+      );
+    },
+  );
+
+  it("shows a report-wide gap without an advisory-check heading", () => {
+    const report = zeroVulnsFixture();
+    report.security!.coverageGaps = [
+      {
+        check: "cve_list_package_claims",
+        reason: "projection_incomplete",
+        message: "GitHits is still importing CVE List package claims.",
+        nextStep: "Retry when the import finishes.",
+      },
+    ];
+
+    const output = formatPackageVulnerabilitiesTerminal(report, {
+      terminalWidth: 120,
+    });
+    expect(output).toContain(
+      "\nGitHits is still importing CVE List package claims. Retry when the import finishes.",
+    );
+    expect(output).not.toContain("unresolved advisory check");
+  });
+
   it("cites the original publication on direct and transitive findings with one URL per source", () => {
     const report = transitiveVulnerabilityFixture();
     const occurrence = report.transitive!.packages[0]!.occurrences[0]!;
@@ -2850,4 +2899,133 @@ it("does not turn a missing security object into a negative assessment", () => {
       package: zeroVulnsFixture().package,
     }),
   ).toContain("assessment unavailable");
+});
+
+it("cites the primary project publication once and keeps extensive proof in verbose output", () => {
+  const report = zeroVulnsFixture();
+  const id = "GHSA-example",
+    url = "https://github.com/example/example/security/advisories/GHSA-example";
+  const publication = {
+    advisoryId: id,
+    originalId: id,
+    url,
+    sourcePublisher: "GITHUB_PROJECT",
+  };
+  const row = {
+    osvId: id,
+    affectsInspectedVersion: true,
+    aliases: ["CVE-example"],
+    duplicateIds: ["CVE-example"],
+    affectedVersionRanges: ["<0.5", ">=1 <2"],
+    affectedVersionRangesCount: 2,
+    matchedAffectedVersionRanges: [">=1 <2"],
+    fixedInVersions: ["2"],
+    advisoryPublications: [
+      {
+        ...publication,
+        sourcePublisher: "OSV",
+        url: "https://example.org/osv",
+      },
+      publication,
+    ],
+  };
+  report.security = {
+    affectedVulnerabilityCount: 1,
+    allVulnerabilityCount: 1,
+    nonAffectingVulnerabilityCount: 0,
+    vulnerabilities: [row],
+    upgradePaths: ["2"],
+  };
+  const json = buildPackageVulnerabilitiesSuccessPayload(report, {
+    compactJson: true,
+  });
+  expect(json.advisories).toEqual([
+    {
+      id,
+      advisoryUrl: url,
+      sourcePublisher: "GITHUB_PROJECT",
+      aliases: ["CVE-example"],
+      affectsInspectedVersion: true,
+      matchedAffectedVersionRanges: [">=1 <2"],
+      fixedIn: ["2"],
+      fixEvidence: "source_reported",
+    },
+  ]);
+  const verbose = buildPackageVulnerabilitiesSuccessPayload(report);
+  expect(verbose.advisories?.[0]?.affectedRanges).toEqual(
+    row.affectedVersionRanges,
+  );
+  expect(verbose.advisories?.[0]?.advisoryPublications).toHaveLength(2);
+  for (const surface of ["cli", "mcp"] as const) {
+    const text = formatPackageVulnerabilitiesTerminal(report, {
+      surface,
+      requestedVersion: "1.0.0",
+      terminalWidth: 60,
+    });
+    expect(text).toContain(url);
+    expect(text).toContain("CVE-example");
+    expect(text).toContain(
+      surface === "cli" ? "pkg upgrade-review" : "pkg_upgrade_review",
+    );
+    expect(text).not.toContain("Candidate fix version");
+    expect(text).not.toContain("<0.5");
+  }
+});
+
+it("prefers an exact source fix within the exclusion sample and never infers it from ordering", () => {
+  const report = zeroVulnsFixture();
+  const sample = ["0.8", "1.0.0", "2"].map((version, i) => ({
+    id: `GHSA-${i}`,
+    fixedIn: [version, "3"],
+  }));
+  Object.assign(report.security!, {
+    nonAffectingExamples: sample,
+    nonAffectingVulnerabilityCount: 3,
+    allVulnerabilityCount: 3,
+  });
+  const compact = () =>
+    buildPackageVulnerabilitiesSuccessPayload(report, { compactJson: true })
+      .summary.nonAffectingExamples;
+  expect(compact()).toEqual([
+    {
+      id: "GHSA-1",
+      fixedIn: ["1.0.0"],
+      advisoryUrl: "https://github.com/advisories/GHSA-1",
+    },
+  ]);
+  expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
+    "Source-reported fix: 1.0.0",
+  );
+  report.package.version = "1.1";
+  expect(compact()?.[0]?.fixedIn).toBeUndefined();
+  expect(formatPackageVulnerabilitiesTerminal(report)).not.toContain(
+    "Source-reported fix:",
+  );
+});
+
+it("keeps a grouped fix separate from the chosen alias publication", () => {
+  const report = zeroVulnsFixture();
+  const id = "GHSA-group";
+  Object.assign(report.security!, {
+    nonAffectingVulnerabilityCount: 1,
+    allVulnerabilityCount: 1,
+    nonAffectingExamples: [
+      {
+        id,
+        fixedIn: ["1.0.0"],
+        advisoryPublications: [
+          {
+            advisoryId: id,
+            originalId: "CVE-other",
+            sourcePublisher: "CVE_LIST",
+            url: "https://example.org/cve",
+          },
+        ],
+      },
+    ],
+  });
+  const text = formatPackageVulnerabilitiesTerminal(report);
+  expect(text).toContain(
+    "Excluded example: GHSA-group (CVE_LIST CVE-other)\nSource-reported fix: 1.0.0\nhttps://example.org/cve",
+  );
 });

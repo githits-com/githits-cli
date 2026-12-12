@@ -89,3 +89,30 @@ before changing client behavior. No CLI retry layer or caller constraint was
 introduced. Backend investigation is outside this release-preparation worktree.
 Local evidence is retained under `.agent-eval/release-0.33.0-launchpad-skills`
 and `/tmp/murex-release-launchpad-pairs.json`.
+
+## Investigate stable macOS signing for native Keychain access
+
+A real SecurityAgent prompt on macOS produced the delayed notice and
+`KEYCHAIN_TIMEOUT` in PR #667. The user also reports that **Always Allow**
+does not remain effective. The native CLI uses the macOS user Keychain.
+`codesign -dv` reported an ad hoc signature on the local Rust release build.
+The installed Bun executable had a signing team.
+Apple documents that an item's access control list can use a code-signing
+requirement to recognize a trusted application. Unsigned or ad hoc signed
+rebuilds of the Rust executable, and replacements of the Bun executable
+during TypeScript development, can change the identity or code hash the
+Keychain sees. That is a plausible explanation for the recurring prompt.
+The affected item's exact access rule and the identity recorded for each
+runtime remain unverified.
+[Apple's macOS code signing technical note](https://developer.apple.com/library/archive/technotes/tn2206/_index.html)
+
+Research Developer ID Application signing for the native macOS executable
+with a stable identifier and designated requirement. Release packaging owns
+the distributed executable and its signing identity. Verify which identity
+SecurityAgent sees for the native CLI and for Bun or Node. With disposable
+Keychain entries, check whether a persisted grant survives successive
+signed builds, installation-path changes, both supported architectures,
+and certificate renewal. Establish whether existing entries ask for approval
+once after switching identities and how direct distribution, Homebrew, and
+notarization would affect the rollout.
+[Apple's distribution-signing guide](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)

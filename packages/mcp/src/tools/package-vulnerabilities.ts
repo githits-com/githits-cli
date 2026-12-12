@@ -70,7 +70,7 @@ const schema: ZodRawShape = {
     .boolean()
     .optional()
     .describe(
-      "Text output only. Show every selected assessment row and expand its fields (aliases, dates, ranges and fixes). Full source reports require details=true, including with format=json.",
+      "Expand bundled evidence and coverage gaps in text or JSON, and show all selected assessment rows in text. Use details=true for full OSV source reports.",
     ),
   format: z
     .enum(["text", "json"])
@@ -116,10 +116,17 @@ export function createPackageVulnerabilitiesTool(
             includeTransitive: args.include_transitive,
             advisoryScope: args.advisory_scope,
           });
+        const compactJson =
+          args.format === "json" && !args.verbose && !args.details;
         const params = {
           ...builtParams,
           includeVulnerabilityEvidence:
-            args.format === "json" || args.verbose === true,
+            args.verbose === true ||
+            (args.format === "json" && args.details === true),
+          ...(compactJson ? { compactJson } : {}),
+          ...(args.verbose !== true && args.details !== true
+            ? { compactEvidence: true }
+            : {}),
           includeTransitiveAdvisoryDetails:
             args.format === "json" ||
             (args.verbose === true &&
@@ -129,10 +136,6 @@ export function createPackageVulnerabilitiesTool(
           params,
           ...serviceRequestArgs(context?.signal),
         );
-        const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
-          requestedVersion: params.version,
-          filter,
-        });
         if (isTextFormat(args.format)) {
           return textResult(
             formatPackageVulnerabilitiesTerminal(report, {
@@ -144,6 +147,11 @@ export function createPackageVulnerabilitiesTool(
             }).trimEnd(),
           );
         }
+        const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
+          requestedVersion: params.version,
+          filter,
+          compactJson,
+        });
         return textResult(JSON.stringify(payload));
       } catch (error) {
         throwIfCallerCancellation(error, context?.signal);

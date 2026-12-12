@@ -1,4 +1,7 @@
-import type { KeyringService } from "./keyring-service.js";
+import {
+  type KeyringService,
+  rethrowKeychainReadTimeout,
+} from "./keyring-service.js";
 
 /**
  * Conservative chunk size for Windows Credential Manager.
@@ -113,8 +116,8 @@ export class ChunkingKeyringService implements KeyringService {
     private readonly maxEntrySize: number = WINDOWS_MAX_ENTRY_SIZE,
   ) {}
 
-  getPassword(service: string, account: string): string | null {
-    const value = this.inner.getPassword(service, account);
+  async getPassword(service: string, account: string): Promise<string | null> {
+    const value = await this.inner.getPassword(service, account);
     if (value === null) return null;
     if (!value.startsWith(CHUNKED_PREFIX)) return value;
 
@@ -123,7 +126,7 @@ export class ChunkingKeyringService implements KeyringService {
 
     const chunks: string[] = [];
     for (let i = 0; i < sentinel.count; i++) {
-      const chunk = this.inner.getPassword(
+      const chunk = await this.inner.getPassword(
         service,
         chunkKey(account, sentinel.writeId, i),
       );
@@ -138,13 +141,17 @@ export class ChunkingKeyringService implements KeyringService {
     return chunks.join("");
   }
 
-  setPassword(service: string, account: string, password: string): void {
+  async setPassword(
+    service: string,
+    account: string,
+    password: string,
+  ): Promise<void> {
     // Read old sentinel before writing so we can clean up old chunks afterward.
-    const oldValue = this.readOldSentinel(service, account);
+    const oldValue = await this.readOldSentinel(service, account);
 
     if (password.length <= this.maxEntrySize) {
       // Value fits in a single entry — write directly.
-      this.inner.setPassword(service, account, password);
+      await this.inner.setPassword(service, account, password);
     } else {
       // Split into chunks with a new writeId namespace.
       const chunks = splitIntoChunks(password, this.maxEntrySize);
@@ -159,11 +166,15 @@ export class ChunkingKeyringService implements KeyringService {
       // Write chunks first — if we crash here, the old sentinel still
       // points to the old (valid) chunks.
       for (const [i, chunk] of chunks.entries()) {
-        this.inner.setPassword(service, chunkKey(account, writeId, i), chunk);
+        await this.inner.setPassword(
+          service,
+          chunkKey(account, writeId, i),
+          chunk,
+        );
       }
 
       // Commit: write sentinel last so reads are atomic.
-      this.inner.setPassword(
+      await this.inner.setPassword(
         service,
         account,
         `${CHUNKED_PREFIX}${writeId}:${chunks.length}`,
@@ -172,15 +183,15 @@ export class ChunkingKeyringService implements KeyringService {
 
     // Best-effort cleanup of old chunks (if any).
     if (oldValue !== null) {
-      this.deleteChunkEntries(service, account, oldValue);
+      await this.deleteChunkEntries(service, account, oldValue);
     }
   }
 
-  deletePassword(service: string, account: string): boolean {
+  async deletePassword(service: string, account: string): Promise<boolean> {
     // Read sentinel before deleting so we know which chunks to clean up.
-    const oldValue = this.readOldSentinel(service, account);
+    const oldValue = await this.readOldSentinel(service, account);
     if (oldValue !== null) {
-      this.deleteChunkEntries(service, account, oldValue);
+      await this.deleteChunkEntries(service, account, oldValue);
     }
     return this.inner.deletePassword(service, account);
   }
@@ -188,18 +199,19 @@ export class ChunkingKeyringService implements KeyringService {
   /**
    * Read the current main key value and parse it as a sentinel.
    * Returns the parsed sentinel if the value is chunked, null otherwise.
-   * Swallows errors from the inner service since this is used for
-   * best-effort cleanup.
+   * Other keyring errors are best-effort during cleanup. A timed-out
+   * read prevents the subsequent mutation.
    */
-  private readOldSentinel(
+  private async readOldSentinel(
     service: string,
     account: string,
-  ): { writeId: string; count: number } | null {
+  ): Promise<{ writeId: string; count: number } | null> {
     try {
-      const value = this.inner.getPassword(service, account);
+      const value = await this.inner.getPassword(service, account);
       if (value === null) return null;
       return parseChunkedSentinel(value);
-    } catch {
+    } catch (error) {
+      rethrowKeychainReadTimeout(error);
       return null;
     }
   }
@@ -209,14 +221,14 @@ export class ChunkingKeyringService implements KeyringService {
    * on individual failures since orphaned chunks are harmless and will
    * be cleaned up on the next write or delete.
    */
-  private deleteChunkEntries(
+  private async deleteChunkEntries(
     service: string,
     account: string,
     sentinel: { writeId: string; count: number },
-  ): void {
+  ): Promise<void> {
     for (let i = 0; i < sentinel.count; i++) {
       try {
-        this.inner.deletePassword(
+        await this.inner.deletePassword(
           service,
           chunkKey(account, sentinel.writeId, i),
         );

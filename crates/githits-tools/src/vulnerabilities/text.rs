@@ -1,10 +1,14 @@
 use super::project::{
-    advisory_dates, advisory_summary, severity_band, severity_counts, upgrade_paths,
+    advisory_dates, advisory_summary, bundled_scores, bundled_severity_counts, severity_band,
+    severity_counts, upgrade_paths,
 };
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
 use crate::format::sanitize;
+use githits_api::VulnerabilityCoverageGap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,7 +26,7 @@ pub struct VulnerabilityTextOptions {
 }
 
 impl VulnerabilityOutcome {
-    /// Render regular findings alongside separately grouped, unrated bundled evidence.
+    /// Render regular findings alongside separately rated bundled evidence.
     pub fn text(&self, mut options: VulnerabilityTextOptions) -> String {
         options.width = if options.width == 0 {
             80
@@ -118,9 +122,14 @@ impl VulnerabilityOutcome {
             }
         }
         self.assessment_hint(&mut lines, scope, options);
+        let release_check = !options.verbose
+            && self.query.target.version.is_some()
+            && scope == VulnerabilityScope::Affected
+            && self.query.min_severity.is_none()
+            && self.query.include_withdrawn != Some(true);
         let mut blocks = vec![lines.join("\n")];
         if !self.advisories.is_empty() {
-            blocks.push(advisory_list(&self.advisories, options));
+            blocks.push(advisory_list(&self.advisories, options, release_check));
         }
         if !self.bundled.is_empty()
             && matches!(
@@ -131,29 +140,44 @@ impl VulnerabilityOutcome {
             blocks.push(self.bundled_text(options));
         }
         let paths = upgrade_paths(&self.upgrade_paths);
-        if count > 0 && !paths.is_empty() {
-            let versions = paths
-                .iter()
-                .map(|value| sanitize(value))
-                .collect::<Vec<_>>()
-                .join(", ");
-            blocks.push(format!(
-                "Candidate fix {}: {versions}.\n{}",
-                plural(paths.len() as u64, "version", "versions"),
-                wrap_indented(
-                    "Upgrade targets unverified. Review proposed upgrades separately.",
-                    options.width
-                )
-            ));
-        } else if self
-            .advisories
-            .iter()
-            .any(|a| a.assessment_status == "affected")
+        if count > 0
+            && (!paths.is_empty()
+                || self
+                    .advisories
+                    .iter()
+                    .any(|a| a.assessment_status == "affected"))
         {
-            blocks.push(wrap_indented(
-                "Range bounds do not verify a fix or target. Review proposed upgrades separately.",
-                options.width,
-            ));
+            let mut guidance = Vec::new();
+            if paths.is_empty() {
+                guidance.push(wrap_indented(
+                    "Range bounds do not verify a fix or target.",
+                    options.width,
+                ));
+            } else {
+                let repeated = release_check
+                    && self.advisories.len() == 1
+                    && self.advisories[0].fixed_in_versions.len() == paths.len()
+                    && paths
+                        .iter()
+                        .all(|v| self.advisories[0].fixed_in_versions.iter().any(|f| f == v));
+                if !repeated {
+                    let versions = paths
+                        .iter()
+                        .map(|value| sanitize(value))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    guidance.push(format!(
+                        "Candidate fix {}: {versions}.",
+                        plural(paths.len() as u64, "version", "versions")
+                    ));
+                }
+                guidance.push(wrap_indented("Upgrade targets unverified.", options.width));
+            }
+            guidance.push(match options.syntax {
+                VulnerabilitySyntax::Cli => "Upgrade review: pkg upgrade-review".into(),
+                VulnerabilitySyntax::Mcp => "Upgrade review: pkg_upgrade_review".into(),
+            });
+            blocks.push(guidance.join("\n"));
         }
         let reasons = self
             .summary
@@ -165,11 +189,46 @@ impl VulnerabilityOutcome {
             })
             .map(|reason| assessment_reason(reason))
             .collect::<Vec<_>>();
-        if !reasons.is_empty() {
+        if !reasons.is_empty() && (options.verbose || self.summary.coverage_gaps.is_empty()) {
             blocks.push(wrap_indented(
-                &format!("{}.", reasons.join("; ")),
+                &format!("{}.", reasons.join(". ")),
                 options.width,
             ));
+        }
+        if !self.summary.coverage_gaps.is_empty() && !options.verbose {
+            let mut summary = compact_coverage_gaps(&self.summary.coverage_gaps);
+            summary.push(match options.syntax {
+                VulnerabilitySyntax::Cli => "Use --verbose for complete evidence.".into(),
+                VulnerabilitySyntax::Mcp => "Use verbose=true for complete evidence.".into(),
+            });
+            blocks.push(
+                summary
+                    .iter()
+                    .map(|line| wrap_indented(line, options.width))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        } else if !self.summary.coverage_gaps.is_empty() {
+            let mut lines = vec!["Advisory coverage gaps".into()];
+            let mut recovery = Vec::new();
+            for gap in &self.summary.coverage_gaps {
+                lines.push(prose(&gap.message));
+                let next_step = gap.retry_at.as_ref().map_or_else(
+                    || prose(&gap.next_step),
+                    |retry_at| prose(&format!("{} Scheduled retry: {retry_at}.", gap.next_step)),
+                );
+                if !recovery.contains(&next_step) {
+                    recovery.push(next_step);
+                }
+            }
+            lines.extend(recovery);
+            blocks.push(
+                lines
+                    .iter()
+                    .map(|line| wrap_indented(line, options.width))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
         }
         format!("{}\n", blocks.join("\n\n"))
     }
@@ -209,6 +268,19 @@ impl VulnerabilityOutcome {
     ) {
         let summary = &self.summary;
         let unknown = summary.unknown_vulnerability_count;
+        if !summary.coverage_gaps.is_empty() && unknown > 0 {
+            let advisory = plural(unknown, "advisory", "advisories");
+            let action = match (scope, options.syntax) {
+                (VulnerabilityScope::Unknown, _) => "",
+                (_, VulnerabilitySyntax::Cli) => " Use --scope unknown to list.",
+                (_, VulnerabilitySyntax::Mcp) => " Use advisory_scope=\"unknown\" to list.",
+            };
+            lines.push(wrap_indented(
+                &format!("{unknown} package {advisory} unresolved.{action}"),
+                options.width,
+            ));
+            return;
+        }
         let uncertainty = match summary.assessment_status.as_str() {
             "affected" if summary.affected_vulnerability_count > 0 => None,
             "non_affecting" if summary.affected_vulnerability_count == 0 => None,
@@ -249,6 +321,7 @@ impl VulnerabilityOutcome {
 
     fn bundled_text(&self, options: VulnerabilityTextOptions) -> String {
         let mut lines = vec!["Potentially applicable advisories for bundled components".into()];
+        let mut previous_artifact = None;
         for group in &self.bundled {
             let platform = if group.platform == "linux-x64" {
                 "Linux x64".into()
@@ -257,31 +330,129 @@ impl VulnerabilityOutcome {
             };
             let members = group.member_paths.len() as u64;
             let count = group.advisory_count;
-            lines.push(format!(
-                "  unrated {} {} ({platform})",
+            let noun = plural(count, "advisory", "advisories");
+            let distribution = bundled_severity_counts(group)
+                .into_iter()
+                .filter(|(_, count)| *count > 0)
+                .map(|(band, count)| format!("{count} {}", prose(band)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let highest = group
+                .component_severity
+                .highest_score
+                .map_or_else(String::new, |score| format!(" (highest {score})"));
+            let group_count = format!("{count} {noun}: {distribution}{highest}");
+            let mut proof = Vec::new();
+            if let Some(basis) = &group.match_basis {
+                proof.push(match basis.as_str() {
+                    "linked_code" => "linked into the binary".into(),
+                    "verified_nested_package" => "nested package verified".into(),
+                    "declared_source_release" => "package declares this source release".into(),
+                    "verified_native_identity" => "identified from the binary".into(),
+                    _ => prose(basis).to_ascii_lowercase().replace('_', " "),
+                });
+            }
+            if let Some(commit) = &group.upstream_commit {
+                let short: String = sanitize(commit).chars().take(12).collect();
+                proof.push(format!("upstream commit {short}"));
+            }
+            let identity = format!(
+                "{} {} ({platform})",
                 prose(&group.component),
-                sanitize(&group.component_version)
-            ));
+                sanitize(&group.component_version),
+            );
+            let uncertainty = group
+                .uncertainty_flags
+                .iter()
+                .flatten()
+                .map(|flag| match flag.as_str() {
+                    "downstream_patch_state" => "vendor patches not checked".into(),
+                    "optional_feature_applicability" => {
+                        "requires an optional feature that may be disabled".into()
+                    }
+                    _ => {
+                        let label = prose(flag).to_ascii_lowercase().replace('_', " ");
+                        format!("{label} unverified")
+                    }
+                })
+                .collect::<Vec<_>>();
+            if !options.verbose {
+                let mut heading = format!("  {identity}");
+                if !proof.is_empty() {
+                    heading.push_str(" | ");
+                    heading.push_str(&proof.join(", "));
+                }
+                let artifact = (heading, group.artifact_path.as_str());
+                if previous_artifact.as_ref() != Some(&artifact) {
+                    lines.push(artifact.0.clone());
+                }
+                previous_artifact = Some(artifact);
+                let mut row = format!("    {group_count}");
+                if !uncertainty.is_empty() {
+                    row.push_str(" | ");
+                    row.push_str(&uncertainty.join(", "));
+                }
+                lines.push(row);
+                let mut ranked = bundled_scores(group).collect::<Vec<_>>();
+                ranked.sort_by(|(left_id, left), (right_id, right)| {
+                    right
+                        .score
+                        .unwrap_or(f64::NEG_INFINITY)
+                        .total_cmp(&left.score.unwrap_or(f64::NEG_INFINITY))
+                        .then_with(|| left_id.cmp(right_id))
+                });
+                let ids = ranked.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+                if !ids.is_empty() {
+                    let label = if ids.len() > COMPACT_ADVISORY_ID_LIMIT {
+                        "Top advisories"
+                    } else {
+                        "Advisories"
+                    };
+                    lines.push(format!("    {label}: {}", format_advisory_ids(&ids)));
+                }
+                continue;
+            }
+            proof.extend(uncertainty);
+            let mut line = format!(
+                "  {identity} | {group_count}, {members} matching {}",
+                plural(members, "file", "files")
+            );
+            if !proof.is_empty() {
+                line.push_str(" | ");
+                line.push_str(&proof.join(", "));
+            }
             lines.push(format!(
-                "    {members} matching {}, {count} potentially applicable {}",
-                plural(members, "executable", "executables"),
-                plural(count, "advisory", "advisories")
+                "{line} | artifact {}",
+                sanitize(&group.artifact_path)
             ));
-            if options.verbose {
-                if !group.artifact_path.is_empty() {
-                    lines.push(format!("    Archive: {}", sanitize(&group.artifact_path)));
-                }
-                for id in &group.advisory_ids {
-                    let summary = self
-                        .bundled_advisories
-                        .get(id)
-                        .and_then(advisory_summary)
-                        .map_or_else(String::new, |value| format!(" {}", prose(value)));
-                    lines.push(format!("    {}{summary}", sanitize(id)));
-                }
+            let scores: HashMap<_, _> = bundled_scores(group).collect();
+            for id in &group.advisory_ids {
+                let summary = self
+                    .bundled_advisories
+                    .get(id)
+                    .and_then(advisory_summary)
+                    .map_or_else(String::new, |value| format!(" {}", prose(value)));
+                let score = scores.get(id.as_str()).map_or_else(String::new, |row| {
+                    let band = prose(&row.band).to_ascii_lowercase().replace('_', " ");
+                    let value = row
+                        .score
+                        .map_or_else(String::new, |score| format!(" {score}"));
+                    let label = if row.score_type.as_deref() == Some("SEVERITY_LABEL") {
+                        " (publisher label)"
+                    } else {
+                        ""
+                    };
+                    format!(" | {band}{value}{label}")
+                });
+                let separator = if score.is_empty() || summary.is_empty() {
+                    ""
+                } else {
+                    " -"
+                };
+                lines.push(format!("    {}{score}{separator}{summary}", sanitize(id)));
             }
         }
-        if !options.verbose {
+        if !options.verbose && self.summary.coverage_gaps.is_empty() {
             lines.push(match options.syntax {
                 VulnerabilitySyntax::Cli => "Use --verbose for bundled advisory evidence.".into(),
                 VulnerabilitySyntax::Mcp => {
@@ -295,6 +466,21 @@ impl VulnerabilityOutcome {
             .collect::<Vec<_>>()
             .join("\n")
     }
+}
+
+const COMPACT_ADVISORY_ID_LIMIT: usize = 3;
+
+fn format_advisory_ids(ids: &[&str]) -> String {
+    let mut list = ids
+        .iter()
+        .take(COMPACT_ADVISORY_ID_LIMIT)
+        .map(|id| sanitize(id))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if ids.len() > COMPACT_ADVISORY_ID_LIMIT {
+        list.push_str(&format!(" +{} more", ids.len() - COMPACT_ADVISORY_ID_LIMIT));
+    }
+    list
 }
 
 fn breakdown(
@@ -327,7 +513,11 @@ fn breakdown(
     }
 }
 
-fn advisory_list(rows: &[VulnerabilityAdvisory], options: VulnerabilityTextOptions) -> String {
+fn advisory_list(
+    rows: &[VulnerabilityAdvisory],
+    options: VulnerabilityTextOptions,
+    release_check: bool,
+) -> String {
     let count = if options.verbose || options.syntax == VulnerabilitySyntax::Cli {
         rows.len()
     } else {
@@ -338,7 +528,7 @@ fn advisory_list(rows: &[VulnerabilityAdvisory], options: VulnerabilityTextOptio
     let mut blocks: Vec<_> = rows[..count]
         .iter()
         .zip(labels)
-        .map(|(row, label)| advisory_text(row, &label, label_width, options))
+        .map(|(row, label)| advisory_text(row, &label, label_width, options, release_check))
         .collect();
     let hidden = rows.len() - count;
     if hidden > 0 {
@@ -359,6 +549,7 @@ fn advisory_text(
     label: &str,
     label_width: usize,
     options: VulnerabilityTextOptions,
+    release_check: bool,
 ) -> String {
     let (published, modified, withdrawn) = advisory_dates(row);
     let color = match (
@@ -377,11 +568,23 @@ fn advisory_text(
         "unknown" => "unknown",
         status => status,
     };
-    let mut metadata = vec![sanitize(&row.osv_id), format!("[{}]", sanitize(assessment))];
+    let concise = release_check && row.assessment_status == "affected";
+    let mut metadata = vec![sanitize(&row.osv_id)];
+    if !concise {
+        metadata.push(format!("[{}]", sanitize(assessment)));
+    } else if !row.aliases.is_empty() {
+        let mut aliases = list(&row.aliases[..row.aliases.len().min(2)]);
+        if row.aliases.len() > 2 {
+            aliases.push_str(&format!(", +{} aliases", row.aliases.len() - 2));
+        }
+        metadata.push(aliases);
+    }
     if withdrawn.is_some() {
         metadata.push("[withdrawn]".into());
     }
-    metadata.extend(published.iter().cloned());
+    if !concise {
+        metadata.extend(published.iter().cloned());
+    }
     let metadata = metadata.join("  ");
     let label = format!("{label:<label_width$}");
     let header_width = 4 + label.width() + metadata.width();
@@ -414,7 +617,11 @@ fn advisory_text(
         );
     }
     let ranges = row.affected_version_display.as_ref();
+    let show_match = concise
+        && !row.matched_affected_version_ranges.is_empty()
+        && ranges.is_none_or(|r| !r.truncated);
     if let Some(ranges) = ranges
+        && !show_match
         && !ranges.ranges.is_empty()
     {
         let hidden = if ranges.truncated {
@@ -430,7 +637,8 @@ fn advisory_text(
     if affecting
         && !matched.is_empty()
         && ranges.is_none_or(|ranges| {
-            ranges.truncated
+            show_match
+                || ranges.truncated
                 || ranges.ranges.len() != matched.len()
                 || !matched.iter().all(|range| ranges.ranges.contains(range))
         })
@@ -579,6 +787,165 @@ fn list(items: &[String]) -> String {
         .join(", ")
 }
 
+fn compact_coverage_gaps(gaps: &[VulnerabilityCoverageGap]) -> Vec<String> {
+    let mut by_advisory = BTreeMap::<&str, Vec<&VulnerabilityCoverageGap>>::new();
+    let mut report_wide = BTreeSet::new();
+    let mut advisory_checks = 0;
+    for gap in gaps {
+        if let Some(id) = gap.advisory_id.as_deref() {
+            advisory_checks += 1;
+            by_advisory.entry(id).or_default().push(gap);
+        } else {
+            report_wide.insert(compact_gap_guidance(&mut [gap]));
+        }
+    }
+
+    let mut lines = Vec::new();
+    if advisory_checks > 0 {
+        lines.push(format!(
+            "{advisory_checks} unresolved advisory {}",
+            plural(advisory_checks, "check", "checks")
+        ));
+    }
+    // Keep the groups in the order of their first advisory ID.
+    let mut by_guidance = BTreeMap::<String, Vec<&str>>::new();
+    for (id, mut checks) in by_advisory {
+        by_guidance
+            .entry(compact_gap_guidance(&mut checks))
+            .or_default()
+            .push(id);
+    }
+    let mut groups = by_guidance.into_iter().collect::<Vec<_>>();
+    groups.sort_by_key(|(_, ids)| ids[0]);
+    for (guidance, ids) in groups {
+        let list = format_advisory_ids(&ids);
+        let label = if ids.len() > COMPACT_ADVISORY_ID_LIMIT {
+            format!("{} ({list})", ids.len())
+        } else {
+            list
+        };
+        lines.push(format!("  {label}: {guidance}"));
+    }
+    lines.extend(report_wide);
+    lines
+}
+
+#[derive(Clone, Copy)]
+enum GapAction {
+    Check(&'static str),
+    NextStep(&'static str),
+}
+
+fn gap_wording(reason: &str) -> Option<(&'static str, GapAction)> {
+    use GapAction::{Check, NextStep};
+    match reason {
+        "diverged_git_fix_boundary" => Some((
+            "fix status uncertain",
+            Check("affected releases or patch history"),
+        )),
+        "invalid_range" => Some((
+            "affected versions unclear",
+            Check("the publisher's release ranges"),
+        )),
+        "related_component_unproved" => Some((
+            "component inclusion unverified",
+            Check("the shipped files and patches"),
+        )),
+        "exact_publisher_unproved" => Some((
+            "repository identity unverified",
+            NextStep("Retry when it is available."),
+        )),
+        "source_unavailable" => Some((
+            "release source unavailable",
+            Check("the package and maintainer advisories"),
+        )),
+        _ => None,
+    }
+}
+
+fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
+    gaps.sort_by(|left, right| left.reason.cmp(&right.reason));
+    let mut conditions = Vec::new();
+    let mut checks = Vec::new();
+    let mut steps = Vec::new();
+    let mut details = Vec::new();
+    for gap in gaps {
+        let known = gap_wording(&gap.reason);
+        let retry = gap
+            .retry_at
+            .as_deref()
+            .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok());
+        if let (Some((condition, action)), None) = (known, retry) {
+            push_unique(&mut conditions, condition);
+            match action {
+                GapAction::Check(check) => push_unique(&mut checks, check),
+                GapAction::NextStep(step) => push_unique(&mut steps, step),
+            }
+            continue;
+        }
+
+        let mut guidance = if let Some((condition, action)) = known {
+            let sentence = coverage_condition_sentence(condition);
+            match action {
+                GapAction::Check(check) => format!("{sentence} Check {check}."),
+                GapAction::NextStep(step) => format!("{sentence} {step}"),
+            }
+        } else {
+            // The compact heading already shows the ID prefixed by the backend.
+            let message = gap
+                .advisory_id
+                .as_deref()
+                .and_then(|id| gap.message.strip_prefix(id)?.strip_prefix(" — "))
+                .unwrap_or(&gap.message);
+            prose(&format!("{message} {}", gap.next_step))
+        };
+        if let Some(timestamp) = retry {
+            let utc = timestamp.to_offset(UtcOffset::UTC);
+            if guidance.ends_with('.') {
+                guidance.pop();
+            }
+            guidance.push_str(&format!(
+                " (retry after {:02}:{:02} UTC).",
+                utc.hour(),
+                utc.minute()
+            ));
+        }
+        push_unique(&mut details, guidance);
+    }
+
+    let mut sentences = Vec::new();
+    if !conditions.is_empty() {
+        sentences.push(coverage_condition_sentence(&join_gap_phrases(&conditions)));
+    }
+    if !checks.is_empty() {
+        sentences.push(format!("Check {}.", join_gap_phrases(&checks)));
+    }
+    sentences.extend(steps.into_iter().map(str::to_owned));
+    sentences.extend(details);
+    sentences.join(" ")
+}
+
+fn push_unique<T: PartialEq>(values: &mut Vec<T>, value: T) {
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+fn coverage_condition_sentence(condition: &str) -> String {
+    let mut chars = condition.chars();
+    let first = chars.next().expect("nonempty coverage condition");
+    format!("{}{}.", first.to_ascii_uppercase(), chars.as_str())
+}
+
+fn join_gap_phrases(phrases: &[&str]) -> String {
+    match phrases {
+        [] => String::new(),
+        [one] => (*one).into(),
+        [first, second] => format!("{first} and {second}"),
+        [head @ .., last] => format!("{}, and {last}", head.join(", ")),
+    }
+}
+
 fn prose(value: &str) -> String {
     sanitize(&value.split_whitespace().collect::<Vec<_>>().join(" "))
         .split_whitespace()
@@ -595,5 +962,54 @@ fn paint(value: &str, code: u8, color: bool) -> String {
         format!("\x1b[{code}m{value}\x1b[0m")
     } else {
         value.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_labels_count_only_truncated_advisory_id_lists() {
+        let cases = [
+            (1, "CVE-fixture-1"),
+            (2, "CVE-fixture-1, CVE-fixture-2"),
+            (3, "CVE-fixture-1, CVE-fixture-2, CVE-fixture-3"),
+            (4, "4 (CVE-fixture-1, CVE-fixture-2, CVE-fixture-3 +1 more)"),
+        ];
+        for (count, label) in cases {
+            let gaps = (1..=count)
+                .map(|index| VulnerabilityCoverageGap {
+                    check: "shipped_components".into(),
+                    reason: "diverged_git_fix_boundary".into(),
+                    message: "The fix status is uncertain.".into(),
+                    next_step: "Check affected releases or patch history.".into(),
+                    retry_at: None,
+                    advisory_id: Some(format!("CVE-fixture-{index}")),
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                compact_coverage_gaps(&gaps)[1],
+                format!(
+                    "  {label}: Fix status uncertain. Check affected releases or patch history."
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn report_wide_gap_does_not_create_an_advisory_header() {
+        let import = VulnerabilityCoverageGap {
+            check: "cve_list_package_claims".into(),
+            reason: "projection_incomplete".into(),
+            message: "GitHits is still importing CVE List package claims.".into(),
+            next_step: "Retry when the import finishes.".into(),
+            retry_at: None,
+            advisory_id: None,
+        };
+        assert_eq!(
+            compact_coverage_gaps(&[import]),
+            ["GitHits is still importing CVE List package claims. Retry when the import finishes."]
+        );
     }
 }

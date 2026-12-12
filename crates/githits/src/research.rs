@@ -1,5 +1,6 @@
 mod progress;
 
+use crate::mcp::RequestProgress;
 use crate::{AutoLogin, Environment, Failure, client};
 use clap::Args;
 use githits_tools::{
@@ -7,7 +8,6 @@ use githits_tools::{
     ResearchSourceFormat, has_retry_guidance, research_output, run_research,
     sanitize_research_text,
 };
-use rmcp::service::{RequestContext, RoleServer};
 use serde_json::Value;
 use std::{
     io::{IsTerminal, Write, stderr, stdout},
@@ -144,28 +144,28 @@ async fn authenticated_client() -> Result<ApiClient, Failure> {
 
 pub(super) async fn execute(
     input: ResearchInput,
-    context: &RequestContext<RoleServer>,
+    progress: Option<&RequestProgress>,
 ) -> Result<String, ResearchFailure> {
     let format = input.format;
     let request = input.prepare(ResearchSourceFormat::Mcp)?;
-    let display = execute_mcp(&request, context).await?;
+    let display = execute_mcp(&request, progress).await?;
     Ok(research_output(&display, format, false))
 }
 
 async fn execute_mcp(
     request: &ResearchRequest,
-    context: &RequestContext<RoleServer>,
+    progress: Option<&RequestProgress>,
 ) -> Result<ResearchDisplay, ResearchFailure> {
     let client = authenticated_client();
-    if context.meta.get_progress_token().is_none() {
+    let Some(progress) = progress else {
         return run_research(&client.await?, request, |_| {}, false).await;
-    }
+    };
     let (on_progress, updates) = progress::updates();
     let display = async { run_research(&client.await?, request, on_progress, false).await };
     tokio::pin!(display);
     tokio::select! {
         biased;
-        () = progress::mcp(context, request.target.as_deref(), updates) => display.await,
+        () = progress::mcp(progress, request.target.as_deref(), updates) => display.await,
         result = &mut display => result,
     }
 }

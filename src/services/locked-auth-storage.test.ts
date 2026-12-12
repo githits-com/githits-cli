@@ -561,15 +561,15 @@ describe("LockedAuthStorage", () => {
     });
     let oldSentinel: string | null = null;
     const raw = createMockKeyringService({
-      getPassword: mock((_service, key) =>
+      getPassword: mock(async (_service, key) =>
         key === account && oldSentinel !== null
           ? oldSentinel
           : (values.get(key) ?? null),
       ),
-      setPassword: mock((_service, key, password) => {
+      setPassword: mock(async (_service, key, password) => {
         values.set(key, password);
       }),
-      deletePassword: mock((_service, key) => values.delete(key)),
+      deletePassword: mock(async (_service, key) => values.delete(key)),
     });
     const keychain = new KeychainAuthStorage(
       new ChunkingKeyringService(raw, 64),

@@ -219,6 +219,18 @@ storage = "keychain"
 
 Invalid `GITHITS_AUTH_STORAGE` or `auth.storage` values fail fast with a message that includes the expected values. Runtime keychain-unavailable errors include the exact config file path and the `[auth] storage = "file"` snippet, plus a plaintext-storage warning.
 
+The TypeScript and native Rust clients allow one OS credential read at a time
+per process. Reads for the same key share the result. A pending read keeps its
+slot until the OS returns, even if a caller has already timed out. After about
+half a second the CLI prints a platform-specific waiting notice to stderr.
+Local MCP sends it as request progress when the client supplies a progress
+token and as a protocol log otherwise.
+
+Interactive CLI reads give the user up to 60 seconds to respond to a keychain
+prompt. Other CLI reads and local MCP reads time out after ten seconds. JSON
+errors use `KEYCHAIN_TIMEOUT`. Approve the keychain access prompt or unlock the
+keychain, then retry.
+
 Both runtimes require `auth` to be a TOML table and `auth.storage` to be a
 string when present. Doctor applies the same shape check and names the field
 without quoting the configured value. The environment storage override takes

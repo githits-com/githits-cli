@@ -79,7 +79,7 @@ export class KeychainAuthStorage implements AuthStorage {
 
   async loadTokens(baseUrl: string): Promise<TokenData | null> {
     const key = `${TOKEN_PREFIX}${normalizeBaseUrl(baseUrl)}`;
-    const json = this.keyring.getPassword(SERVICE_NAME, key);
+    const json = await this.keyring.getPassword(SERVICE_NAME, key);
     const data = parseJsonOrNull<TokenData>(json);
     if (data !== null && !isValidTokenData(data)) return null;
     return data;
@@ -87,7 +87,7 @@ export class KeychainAuthStorage implements AuthStorage {
 
   async saveTokens(baseUrl: string, data: TokenData): Promise<void> {
     const key = `${TOKEN_PREFIX}${normalizeBaseUrl(baseUrl)}`;
-    this.keyring.setPassword(SERVICE_NAME, key, JSON.stringify(data));
+    await this.keyring.setPassword(SERVICE_NAME, key, JSON.stringify(data));
   }
 
   async saveTokensIfUnchanged(
@@ -103,7 +103,7 @@ export class KeychainAuthStorage implements AuthStorage {
 
   async clearTokens(baseUrl: string): Promise<void> {
     const key = `${TOKEN_PREFIX}${normalizeBaseUrl(baseUrl)}`;
-    this.keyring.deletePassword(SERVICE_NAME, key);
+    await this.keyring.deletePassword(SERVICE_NAME, key);
   }
 
   async clearTokensIfUnchanged(
@@ -126,7 +126,7 @@ export class KeychainAuthStorage implements AuthStorage {
 
   async loadClient(baseUrl: string): Promise<ClientRegistration | null> {
     const key = `${CLIENT_PREFIX}${normalizeBaseUrl(baseUrl)}`;
-    const json = this.keyring.getPassword(SERVICE_NAME, key);
+    const json = await this.keyring.getPassword(SERVICE_NAME, key);
     const data = parseJsonOrNull<ClientRegistration>(json);
     if (data !== null && !isValidClientRegistration(data)) return null;
     return data;
@@ -134,12 +134,12 @@ export class KeychainAuthStorage implements AuthStorage {
 
   async saveClient(baseUrl: string, data: ClientRegistration): Promise<void> {
     const key = `${CLIENT_PREFIX}${normalizeBaseUrl(baseUrl)}`;
-    this.keyring.setPassword(SERVICE_NAME, key, JSON.stringify(data));
+    await this.keyring.setPassword(SERVICE_NAME, key, JSON.stringify(data));
   }
 
   async clearClient(baseUrl: string): Promise<void> {
     const key = `${CLIENT_PREFIX}${normalizeBaseUrl(baseUrl)}`;
-    this.keyring.deletePassword(SERVICE_NAME, key);
+    await this.keyring.deletePassword(SERVICE_NAME, key);
   }
 
   // Single-backend store: the active backend is the only backend.
