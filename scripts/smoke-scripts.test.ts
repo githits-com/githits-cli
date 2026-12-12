@@ -1905,7 +1905,8 @@ it("isolates missing REST sample fields while preserving the negative decision",
   const native = [base, caveat].join("\n");
   const reference = [
     base,
-    "Non-affecting examples: [1]",
+    "Non-affecting examples:",
+    "  GHSA-example [1] | Source-reported fixes: 1.0.0",
     "Publishers in sample: OSV",
     "Latest advisory edit: 2026-03-01",
     caveat,
@@ -1951,9 +1952,10 @@ it("checks native record locators when a project publication is available only i
 });
 
 it("accounts for inline publisher links without masking range changes", () => {
-  const native = "    matched  >=1\n\nUpgrade review: pkg upgrade-review";
+  const native =
+    "    matched  >=1\n\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
   const reference =
-    "    matched  >=1\n    GITHUB_PROJECT\n      https://example.org/advisory\n\nDetails: --details | Upgrade review: pkg upgrade-review";
+    "    matched  >=1\n    GITHUB_PROJECT\n      https://example.org/advisory\n\nDetails: --details\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
   expect(compareVulnerabilityText(native, reference).unexpected).toEqual([]);
   expect(
     compareVulnerabilityText(native.replace(">=1", ">=2"), reference)

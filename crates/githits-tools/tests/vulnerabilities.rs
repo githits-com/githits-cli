@@ -607,6 +607,9 @@ async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
         ..options
     });
     assert!(cli.contains("advisory-5"));
+    assert!(cli.contains("githits pkg upgrade-review 'npm:fixture@2.0.0' --to TARGET"));
+    assert!(mcp.contains(r#"pkg_upgrade_review registry="npm" package_name="fixture""#));
+    assert!(mcp.contains(r#"target_version="TARGET""#));
     assert!(!cli.contains("githits vulns"));
     assert!(
         report

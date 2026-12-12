@@ -164,6 +164,7 @@ interface ExcludedAdvisory
     | "advisoryUrl"
   > {
   id: string;
+  matchingFix?: string;
 }
 
 export interface LeanVulnerabilitySummary {
@@ -480,7 +481,7 @@ function compactExample(
   return {
     id: row.id,
     ...citation(row.id, row.advisoryPublications),
-    ...(fixed && version ? { fixedIn: [version] } : {}),
+    ...(fixed && version ? { matchingFix: version } : {}),
   };
 }
 
@@ -1304,11 +1305,20 @@ export function formatPackageVulnerabilitiesTerminal(
       : undefined;
   const sample = payload.summary.nonAffectingExamples;
   const excluded = verbose
-    ? sample?.map(
-        (row) =>
-          sanitizeIdentity(row.id) +
-          publicationLinks.references(row.id, row.advisoryPublications),
-      )
+    ? sample?.flatMap((row) => {
+        const references = publicationLinks.references(
+          row.id,
+          row.advisoryPublications,
+        );
+        const fixes = row.fixedIn?.length
+          ? ` | Source-reported fixes: ${row.fixedIn.map(sanitizeIdentity).join(", ")}`
+          : "";
+        return wrapTerminalProse(
+          `  ${sanitizeIdentity(row.id)}${references}${fixes}`,
+          width,
+          "    ",
+        );
+      })
     : undefined;
   const publicationsBlock = publicationLinks.format(width).join("\n");
 
@@ -1319,13 +1329,7 @@ export function formatPackageVulnerabilitiesTerminal(
     lines.push(
       ...wrapTerminalProse(formatNoAffectedVulnerabilitiesLine(payload), width),
     );
-    if (excluded?.length)
-      lines.push(
-        ...wrapTerminalProse(
-          `Non-affecting examples: ${excluded.join(", ")}`,
-          width,
-        ),
-      );
+    if (excluded?.length) lines.push("Non-affecting examples:", ...excluded);
     if (!verbose && sample?.length) {
       const example = compactExample(sample, payload.version);
       const identity = sanitizeIdentity(example.id);
@@ -1335,10 +1339,10 @@ export function formatPackageVulnerabilitiesTerminal(
       lines.push(
         ...wrapTerminalProse(`Excluded example: ${identity}${source}`, width),
       );
-      if (example.fixedIn?.[0])
+      if (example.matchingFix)
         lines.push(
           ...wrapTerminalProse(
-            `Source-reported fix: ${sanitizeIdentity(example.fixedIn[0])}`,
+            `Source-reported fix: ${sanitizeIdentity(example.matchingFix)}`,
             width,
           ),
         );
@@ -1420,16 +1424,15 @@ export function formatPackageVulnerabilitiesTerminal(
     const guidance = upgradeFooter
       ? "Upgrade targets unverified."
       : "Range bounds do not verify a fix or target.";
-    const review =
-      surface === "cli" ? "pkg upgrade-review" : "pkg_upgrade_review";
     const details = inlineDetails
-      ? `Details: ${surface === "cli" ? "--details" : "details=true"} | `
-      : "";
+      ? `Details: ${surface === "cli" ? "--details" : "details=true"}`
+      : undefined;
     blocks.push(
       [
         repeated ? undefined : upgradeFooter,
         ...wrapTerminalProse(guidance, width),
-        `${details}Upgrade review: ${review}`,
+        details,
+        upgradeReviewAction(payload, surface, width),
       ]
         .filter(Boolean)
         .join("\n"),
@@ -2988,6 +2991,23 @@ function resolveAffectedRangesLimit(terminalWidth: number | undefined): number {
 // --------------------------------------------------------------------
 // Upgrade footer
 // --------------------------------------------------------------------
+
+/** Only the caller knows the proposed target. Never choose one from source fixes. */
+function upgradeReviewAction(
+  payload: LeanVulnerabilityReport,
+  surface: VulnerabilitiesTextSurface,
+  width: number,
+): string | undefined {
+  const { registry, name, version } = payload;
+  if (!registry || !version) return undefined;
+  if (surface === "cli")
+    return `githits pkg upgrade-review ${shellQuoteExact(`${registry}:${name}@${version}`)} --to TARGET`;
+  return wrapTerminalProse(
+    `pkg_upgrade_review registry=${JSON.stringify(registry)} package_name=${JSON.stringify(name)} current_version=${JSON.stringify(version)} target_version="TARGET"`,
+    width,
+    "  ",
+  ).join("\n");
+}
 
 function formatUpgradeFooter(paths: string[] | undefined): string | undefined {
   if (!paths || paths.length === 0) return undefined;

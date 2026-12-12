@@ -2965,8 +2965,12 @@ it("cites the primary project publication once and keeps extensive proof in verb
     expect(text).toContain(url);
     expect(text).toContain("CVE-example");
     expect(text).toContain(
-      surface === "cli" ? "pkg upgrade-review" : "pkg_upgrade_review",
+      surface === "cli"
+        ? "githits pkg upgrade-review 'npm:clean@1.0.0' --to TARGET"
+        : 'pkg_upgrade_review registry="npm" package_name="clean"',
     );
+    if (surface === "mcp")
+      expect(text).toContain('current_version="1.0.0" target_version="TARGET"');
     expect(text).not.toContain("Candidate fix version");
     expect(text).not.toContain("<0.5");
   }
@@ -2989,15 +2993,23 @@ it("prefers an exact source fix within the exclusion sample and never infers it 
   expect(compact()).toEqual([
     {
       id: "GHSA-1",
-      fixedIn: ["1.0.0"],
+      matchingFix: "1.0.0",
       advisoryUrl: "https://github.com/advisories/GHSA-1",
     },
   ]);
   expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
     "Source-reported fix: 1.0.0",
   );
+  const verbose = formatPackageVulnerabilitiesTerminal(report, {
+    verbose: true,
+  });
+  expect(verbose).toContain("GHSA-1 | Source-reported fixes: 1.0.0, 3");
+  expect(
+    buildPackageVulnerabilitiesSuccessPayload(report).summary
+      .nonAffectingExamples,
+  ).toEqual(sample);
   report.package.version = "1.1";
-  expect(compact()?.[0]?.fixedIn).toBeUndefined();
+  expect(compact()?.[0]?.matchingFix).toBeUndefined();
   expect(formatPackageVulnerabilitiesTerminal(report)).not.toContain(
     "Source-reported fix:",
   );

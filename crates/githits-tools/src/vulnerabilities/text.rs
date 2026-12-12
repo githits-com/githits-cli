@@ -5,7 +5,7 @@ use super::project::{
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
-use crate::format::sanitize;
+use crate::format::{sanitize, shell_quote};
 use githits_api::VulnerabilityCoverageGap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -173,10 +173,14 @@ impl VulnerabilityOutcome {
                 }
                 guidance.push(wrap_indented("Upgrade targets unverified.", options.width));
             }
-            guidance.push(match options.syntax {
-                VulnerabilitySyntax::Cli => "Upgrade review: pkg upgrade-review".into(),
-                VulnerabilitySyntax::Mcp => "Upgrade review: pkg_upgrade_review".into(),
-            });
+            if let Some(version) = &package.version
+                && package.registry != "pub"
+            {
+                guidance.push(match options.syntax {
+                    VulnerabilitySyntax::Cli => format!("githits pkg upgrade-review {} --to TARGET",shell_quote(&format!("{}:{}@{version}", package.registry, package.name))),
+                    VulnerabilitySyntax::Mcp => wrap_words(&format!(r#"pkg_upgrade_review registry={} package_name={} current_version={} target_version="TARGET""#,serde_json::json!(package.registry),serde_json::json!(package.name),serde_json::json!(version)),options.width,"","  "),
+                });
+            }
             blocks.push(guidance.join("\n"));
         }
         let reasons = self

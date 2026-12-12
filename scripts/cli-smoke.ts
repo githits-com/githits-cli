@@ -4069,13 +4069,10 @@ export function compareVulnerabilityText(
   }
   if (
     !actual.includes("Details: ") &&
-    /Details: (?:--details|details=true) \| Upgrade review:/.test(expected)
+    /^Details: (?:--details|details=true)$/m.test(expected)
   ) {
     known.push("direct report details action");
-    expected = expected.replace(
-      /^Details: (?:--details|details=true) \| /m,
-      "",
-    );
+    expected = expected.replace(/^Details: (?:--details|details=true)\n/m, "");
   }
   const inlinePublication =
     /^ {4}[A-Z_]+(?: [^\s]+)?(?: +|\n +)https?:\/\/\S+\n/gm;
@@ -4089,7 +4086,7 @@ export function compareVulnerabilityText(
   ) {
     known.push("excluded advisory sample");
     expected = expected.replace(
-      /^Non-affecting examples: .*\n(?:Publishers in sample: .*\n)?/m,
+      /^Non-affecting examples:\n(?: {2}[^\n]*\n)+(?:Publishers in sample: .*\n)?/m,
       "",
     );
   }
