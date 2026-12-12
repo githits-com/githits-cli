@@ -1442,6 +1442,7 @@ function projectTargetGroups(
       input.snapshot,
     );
     if (recovery) group.recovery = recovery;
+    // Trim only after choosing a retry. The first replayable ref may be beyond the display limit.
     if (group.alternatives) {
       group.alternatives.refs = group.alternatives.refs.slice(
         0,
