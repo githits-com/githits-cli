@@ -86,7 +86,10 @@ silently admit an encoded host or erase a port. These rules match backend
 provider canonicalization from PR 3815 at `ab4e8e9`.
 
 TypeScript search, navigation, resolve canonical-input recognition and code-diff
-target identity all share this grammar. Native code diff follows the public API's
+target identity all share this grammar. Native search and canonical target
+recognition use the same kernel.org rules. Native Research uses the shared
+parser to suggest `@ref` for legacy `#ref` before starting a run.
+Native code diff follows the public API's
 [supported repository providers](rust-workspace.md#embedding).
 Canonical full URLs do not need fuzzy resolve. Resolver output uses the
 backend searchTarget HTTPS address while preserving its distinct canonicalKey

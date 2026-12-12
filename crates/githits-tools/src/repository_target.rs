@@ -40,6 +40,7 @@ impl From<RepositoryTargetError> for ToolError {
 pub(crate) fn parse_repository_target(
     spec: &str,
 ) -> Option<Result<RepositoryTarget, RepositoryTargetError>> {
+    let spec = spec.trim();
     let lowercase = spec.to_ascii_lowercase();
     for (prefix, host) in [
         ("github:", "github.com"),
@@ -97,14 +98,20 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
                 && authority.eq_ignore_ascii_case(host)
                 && subdomain.split('.').all(|label| valid_dns_label(label, 63))
         });
+    // URL parsing folds case and default ports. This provider requires a literal origin.
+    if host == "git.kernel.org" && !raw.starts_with("https://git.kernel.org/") {
+        return Err(ToolError::argument(
+            "Expected an exact kernel.org HTTPS origin. Use https://git.kernel.org/pub/scm/<namespace...>/<project>.git with optional @gitRef.",
+        ).into());
+    }
     let supported = matches!(
         host,
-        "github.com" | "codeberg.org" | "gitlab.com" | "git.launchpad.net"
+        "github.com" | "codeberg.org" | "gitlab.com" | "git.launchpad.net" | "git.kernel.org"
     ) || google;
     if !supported || (url.port().is_some() && !(url.scheme() == "git" && url.port() == Some(9418)))
     {
         return Err(ToolError::argument(
-            "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource URLs do not accept any explicit port.",
+            "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), git.kernel.org, or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource and kernel.org URLs do not accept any explicit port.",
         ).into());
     }
     let (provider, prefix, form) = match host {
@@ -112,6 +119,7 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
         "codeberg.org" => ("Codeberg", Some("codeberg:"), "owner/repo"),
         "gitlab.com" => ("GitLab", Some("gitlab:"), "group[/subgroup...]/project"),
         "git.launchpad.net" => ("Launchpad", None, ""),
+        "git.kernel.org" => ("kernel.org", None, "pub/scm/<namespace...>/<project>.git"),
         _ => ("Googlesource", None, "project[/subproject...]"),
     };
     let guidance = match (provider, prefix) {
@@ -186,6 +194,18 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
 }
 
 fn normalized_path(host: &str, scheme: &str, path: &str) -> Result<Option<String>, ToolError> {
+    if host == "git.kernel.org" {
+        let valid = path
+            .strip_prefix("pub/scm/")
+            .and_then(|tail| tail.rsplit_once('/'))
+            .is_some_and(|(namespace, project)| {
+                namespace
+                    .split('/')
+                    .all(|part| valid_component(part) && !part.ends_with(".git"))
+                    && project.strip_suffix(".git").is_some_and(valid_component)
+            });
+        return Ok(valid.then(|| path.to_owned()));
+    }
     let path = path.strip_suffix('/').unwrap_or(path);
     let google = host.ends_with(".googlesource.com");
     let path = if google {

@@ -324,6 +324,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn kernel_org_keeps_origins_and_opaque_refs_in_multi_target_search() {
+        let origin = "https://git.kernel.org/pub/scm/Team.A/Sub_1-2/Foo.git.git";
+        let values = [
+            "github:owner/project".into(),
+            format!(" {origin}@feature/a@b "),
+        ];
+        for syntax in [SearchSyntax::Cli, SearchSyntax::Mcp] {
+            let parsed = targets(None, &values, syntax).unwrap();
+            assert_eq!(parsed.len(), 2);
+            assert_eq!(
+                parsed[1],
+                SearchTarget::Repository {
+                    repo_url: origin.into(),
+                    git_ref: Some("feature/a@b".into()),
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn kernel_org_requires_a_literal_port_free_origin() {
+        for authority in [
+            "git.kernel.org:443",
+            "git.kernel.org:",
+            "git.kernel.org:8443",
+            "GIT.kernel.org",
+            "%67it.kernel.org",
+        ] {
+            let error =
+                parse_target(&format!("https://{authority}/pub/scm/git/git.git")).unwrap_err();
+            assert!(
+                error
+                    .message
+                    .contains("Use https://git.kernel.org/pub/scm/"),
+                "{}",
+                error.message
+            );
+        }
+        for spec in [
+            "http://git.kernel.org/pub/scm/git/git.git",
+            "HTTPS://git.kernel.org/pub/scm/git/git.git",
+            "git://git.kernel.org/pub/scm/git/git.git",
+            "kernel_org:pub/scm/git/git.git",
+            "git.kernel.org/pub/scm/git/git.git",
+            "https://git.kernel.org/scm/git/git.git",
+        ] {
+            assert!(parse_target(spec).is_err(), "{spec}");
+        }
+        for path in [
+            "git.git",
+            "git/git",
+            "git/git.GIT",
+            "git/git.git/",
+            "git/git.git/@main",
+            "git//git.git",
+            "./git.git",
+            "git/../git.git",
+            "git/.git",
+            "git/..git",
+            "git/...git",
+            "git.git/sub.git",
+            "git/git.git/tree",
+            "g%69t/git.git",
+            "git/g+it.git",
+            "git/gít.git",
+            "git/git.git?",
+            "git/git.git@",
+        ] {
+            assert!(
+                parse_target(&format!("https://git.kernel.org/pub/scm/{path}")).is_err(),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
     fn canonicalizes_repository_aliases_and_keeps_refs_opaque() {
         let values = [
             "https://go.googlesource.com/sync.git/",
