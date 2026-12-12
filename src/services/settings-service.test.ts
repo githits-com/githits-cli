@@ -254,3 +254,28 @@ it("retains the Accounts retry window", async () => {
     retryAfterSeconds: 9,
   });
 });
+
+it.each([
+  [401, { source: "server" }],
+  [429, { status: 429, retryAfterSeconds: 14 }],
+  [403, { code: "ACCESS_DENIED", retryable: false }],
+  [404, { code: "NOT_FOUND", retryable: false }],
+] as const)(
+  "keeps Accounts %i when the error body breaks",
+  async (status, expected) => {
+    const result = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.error(new TypeError("reset"));
+        },
+      }),
+      { status, headers: { "Retry-After": "14" } },
+    );
+    const service = new SettingsServiceImpl(
+      DEFAULT_ACCOUNTS_URL,
+      createMockTokenProvider(),
+      (async () => result) as unknown as typeof fetch,
+    );
+    await expect(service.getSettings()).rejects.toMatchObject(expected);
+  },
+);

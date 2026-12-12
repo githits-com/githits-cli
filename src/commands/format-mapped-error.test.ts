@@ -292,3 +292,14 @@ it("separates timing from an unpunctuated sibling error", () => {
     "Repository provider rate limit exceeded, Source unavailable. Try again in 2 seconds.",
   );
 });
+
+it("keeps the original backend hint on a GraphQL 503", () => {
+  expect(
+    formatMappedErrorForTerminal({
+      code: "BACKEND_ERROR",
+      message: "Search unavailable.",
+      retryable: true,
+      details: { status: 503, hint: "Check status." },
+    }),
+  ).toBe("Search unavailable.\n  hint: Check status.");
+});

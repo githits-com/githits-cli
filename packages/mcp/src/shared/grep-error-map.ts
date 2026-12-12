@@ -11,6 +11,7 @@ import {
   parseVersionRefRecovery,
 } from "@githits/core-internal";
 import { buildUpdateRequiredError } from "./code-navigation-error-map.js";
+import { mapCredentialError } from "./githits-service-error-map.js";
 import {
   grepIssueTargetLabel,
   grepPreparationReason,
@@ -28,6 +29,8 @@ import { mapVersionRefRecovery } from "./version-ref-recovery.js";
 
 /** Classify failures without interpreting backend prose or retrying requests. */
 export function mapGrepError(error: unknown): MappedError {
+  const credentialError = mapCredentialError(error);
+  if (credentialError) return credentialError;
   const sessionError = mapSessionIdError(error);
   if (sessionError) return sessionError;
   const terms = mapTermsAcceptanceError(error);

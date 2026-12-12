@@ -73,15 +73,19 @@ Answers can take from about half a minute to a few minutes.
 (`AGENTIC_ASK_REQUEST_TIMEOUT_MS`) and aborts on the caller's abort signal, such
 as an MCP request cancellation. Servers embedding the public tool should keep
 their request and MCP client timeouts above that deadline or construct the
-service with a lower `timeoutMs`. MCP clients with a short default request
-timeout need a longer per-tool timeout for research.
+service with a lower `timeoutMs`. For example, a host with a 240-second gateway
+deadline should explicitly set `timeoutMs: 210_000` to leave time for
+authentication and delivery of the recovery message. MCP clients with a
+short default request timeout need a longer per-tool timeout for research.
 
 A proven connection failure permits retry. After a response interruption,
 client deadline or ambiguous gateway failure, the run may have completed.
 Check existing results before resubmitting. An injected Research service throwing a bare `FetchTimeoutError` gets the same uncertain outcome. The clients retain known run
 identifiers. A typed TIMEOUT permits retry only with explicit `retryable: true`
-confirming rollback. A missing flag or an untyped 504 is uncertain. A 503
-admission refusal remains retryable.
+confirming rollback. A missing flag or an untyped 504 is uncertain. A confirmed 503
+admission refusal remains retryable. The direct `/ask` route also returns 503
+after execution starts. For a 503 on that route, only the admission refusal
+detail without run identifiers permits retry.
 
 ## Rate limits
 

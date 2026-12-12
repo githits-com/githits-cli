@@ -98,6 +98,7 @@ export class SettingsServiceImpl implements SettingsService {
       "GITHITS_ACCOUNTS_URL",
     ).replace(/\/+$/, "");
     let response: Response;
+    let rejected: Response | undefined;
     let text: string;
     try {
       ({ response, text } = await fetchWithTimeout(
@@ -115,16 +116,28 @@ export class SettingsServiceImpl implements SettingsService {
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         },
         { fetchFn: this.fetchFn },
-        async (response) => ({ response, text: await response.text() }),
+        async (response) => {
+          if (response.status === 401 || response.status === 429) {
+            void response.body?.cancel().catch(() => undefined);
+            return { response, text: "" };
+          }
+          if (!response.ok) rejected = response;
+          return { response, text: await response.text() };
+        },
       ));
     } catch (cause) {
-      if (isFetchTimeoutError(cause)) throw cause;
-      throw new SettingsError(
-        "NETWORK",
-        "Could not reach GitHits account settings. Check your connection and GITHITS_ACCOUNTS_URL, then try again.",
-      );
+      // The rejection is authoritative even when its optional detail stalls.
+      if (rejected) {
+        response = rejected;
+        text = "";
+      } else {
+        if (isFetchTimeoutError(cause)) throw cause;
+        throw new SettingsError(
+          "NETWORK",
+          "Could not reach GitHits account settings. Check your connection and GITHITS_ACCOUNTS_URL, then try again.",
+        );
+      }
     }
-
     if (response.status === 401) {
       throw new AuthenticationError(
         SERVER_AUTHENTICATION_REJECTED_MESSAGE,

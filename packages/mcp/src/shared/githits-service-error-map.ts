@@ -19,9 +19,7 @@ import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
  * Classify errors from the GitHits API service into the shared envelope used
  * by CLI and MCP callers.
  */
-export function mapKeychainReadTimeout(
-  error: unknown,
-): MappedError | undefined {
+export function mapCredentialError(error: unknown): MappedError | undefined {
   if (error instanceof KeychainReadTimeoutError) {
     return {
       code: "KEYCHAIN_TIMEOUT",
@@ -29,6 +27,20 @@ export function mapKeychainReadTimeout(
       retryable: true,
     };
   }
+  if (error instanceof ApiRateLimitError) {
+    return {
+      code: "RATE_LIMITED",
+      message: error.message,
+      retryable: true,
+      details: {
+        status: error.status,
+        ...(error.retryAfterSeconds !== undefined
+          ? { retryAfterSeconds: error.retryAfterSeconds }
+          : {}),
+      },
+    };
+  }
+
   return undefined;
 }
 
@@ -43,28 +55,14 @@ export function mapGitHitsServiceError(
   if (sessionError) return sessionError;
   const termsError = mapTermsAcceptanceError(error);
   if (termsError) return termsError;
-  const keychainError = mapKeychainReadTimeout(error);
-  if (keychainError) return keychainError;
+  const credentialError = mapCredentialError(error);
+  if (credentialError) return credentialError;
   if (error instanceof AuthenticationError) {
     return {
       code: "AUTH_REQUIRED",
       message: error.message,
       retryable: false,
       details: { authSource: error.source },
-    };
-  }
-
-  if (error instanceof ApiRateLimitError) {
-    return {
-      code: "RATE_LIMITED",
-      message: error.message,
-      retryable: true,
-      details: {
-        status: error.status,
-        ...(error.retryAfterSeconds !== undefined
-          ? { retryAfterSeconds: error.retryAfterSeconds }
-          : {}),
-      },
     };
   }
 

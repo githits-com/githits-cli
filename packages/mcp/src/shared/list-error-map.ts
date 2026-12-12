@@ -10,6 +10,7 @@ import {
 } from "@githits/core-internal";
 import { DEFAULT_WAIT_TIMEOUT_MS } from "./code-navigation-defaults.js";
 import { buildUpdateRequiredError } from "./code-navigation-error-map.js";
+import { mapCredentialError } from "./githits-service-error-map.js";
 import type {
   MappedError,
   MappedErrorCode,
@@ -89,6 +90,8 @@ export function mapListError(
   error: unknown,
   context?: ListErrorContext,
 ): MappedError {
+  const credentialError = mapCredentialError(error);
+  if (credentialError) return credentialError;
   if (error instanceof ListGraphQLError && error.recovery)
     return mapVersionRefRecovery(error.message, error.recovery);
   const sessionError = mapSessionIdError(error);

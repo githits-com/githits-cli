@@ -645,6 +645,34 @@ describe("researchAction", () => {
     });
   });
 
+  it("preserves the retry delay for a confirmed admission refusal", async () => {
+    const error = spyOn(console, "error").mockImplementation(() => undefined);
+    spyOn(process, "exit").mockImplementation(() => {
+      throw new Error("process.exit");
+    });
+    const refusal = new AgenticAskHttpError(
+      "SERVICE_UNAVAILABLE",
+      "Research is temporarily unavailable.",
+      503,
+      undefined,
+      17,
+      true,
+    );
+    await expect(
+      researchAction(
+        "npm:example",
+        "How?",
+        {},
+        createDeps(
+          mock(async () => {
+            throw refusal;
+          }),
+        ),
+      ),
+    ).rejects.toThrow("process.exit");
+    expect(error.mock.calls[0]?.[0]).toContain("Try again in 17 seconds.");
+  });
+
   it("omits a failure run ID when the service supplies none", async () => {
     const error = spyOn(console, "error").mockImplementation(() => undefined);
     spyOn(process, "exit").mockImplementation(() => {

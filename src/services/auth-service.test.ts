@@ -1066,3 +1066,32 @@ it("preserves refresh rate limiting without the response body", async () => {
     }),
   ).rejects.toMatchObject({ status: 429, retryAfterSeconds: 14 });
 });
+
+it.each(["discover", "refresh"])(
+  "preserves OAuth %s throttling before a stalled body",
+  async (mode) => {
+    const auth = new AuthServiceImpl(
+      asFetchFn(
+        async () =>
+          new Response(new ReadableStream(), {
+            status: 429,
+            headers: { "Retry-After": "14" },
+          }),
+      ),
+      20,
+    );
+    const request =
+      mode === "discover"
+        ? auth.discoverEndpoints("https://example.test")
+        : auth.refreshAccessToken({
+            tokenEndpoint: "https://example.test",
+            clientId: "id",
+            clientSecret: "fixture",
+            refreshToken: "fixture",
+          });
+    await expect(request).rejects.toMatchObject({
+      status: 429,
+      retryAfterSeconds: 14,
+    });
+  },
+);

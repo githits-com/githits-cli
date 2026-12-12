@@ -22,7 +22,7 @@ import {
   PackageIntelligenceVersionNotFoundError,
 } from "@githits/core-internal/browser";
 import { buildUpdateRequiredError } from "./code-navigation-error-map.js";
-import { mapKeychainReadTimeout } from "./githits-service-error-map.js";
+import { mapCredentialError } from "./githits-service-error-map.js";
 import type {
   MappedError,
   MappedErrorCode,
@@ -49,8 +49,8 @@ export function mapPackageIntelligenceError(error: unknown): MappedError {
 }
 
 function classify(error: unknown): MappedError {
-  const keychainError = mapKeychainReadTimeout(error);
-  if (keychainError) return keychainError;
+  const credentialError = mapCredentialError(error);
+  if (credentialError) return credentialError;
   if (
     (error instanceof PackageIntelligenceVersionNotFoundError ||
       error instanceof PackageIntelligenceBackendError) &&

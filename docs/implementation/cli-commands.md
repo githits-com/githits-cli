@@ -415,8 +415,8 @@ public package or repository.
 Explicit targets remain supported, including documentation-site targets supported
 by the backend. `--thread` continues the existing bound scope and cannot be
 combined with an explicit target. Use it only when the previous answer needs a
-follow-up. Source formatting, structured run/thread IDs, authentication, and the
-existing 210-second client timeout are unchanged. Human text labels the run ID
+follow-up. Each authenticated Research attempt has a 250-second client deadline.
+Credential lookup and refresh use separate timeouts. Human text labels the run ID
 "Research run ID". The MCP tool is named `research` in both the local and public
 inventories. A rate-limit error says "Try again in N seconds."; a daily-limit
 error is not retryable before 00:00 UTC; see [research](research.md#rate-limits).

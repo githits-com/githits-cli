@@ -19,7 +19,7 @@ import {
   MalformedCodeNavigationResponseError,
   parsePkgseerErrorDetails,
 } from "@githits/core-internal/browser";
-import { mapKeychainReadTimeout } from "./githits-service-error-map.js";
+import { mapCredentialError } from "./githits-service-error-map.js";
 import type {
   MappedError,
   MappedErrorCode,
@@ -52,8 +52,8 @@ export function mapCodeNavigationError(error: unknown): MappedError {
 }
 
 function classify(error: unknown): MappedError {
-  const keychainError = mapKeychainReadTimeout(error);
-  if (keychainError) return keychainError;
+  const credentialError = mapCredentialError(error);
+  if (credentialError) return credentialError;
   if (
     error instanceof CodeNavigationVersionNotFoundError ||
     error instanceof CodeNavigationRefNotFoundError

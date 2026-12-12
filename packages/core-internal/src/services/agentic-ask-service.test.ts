@@ -669,7 +669,12 @@ describe("AgenticAskServiceImpl", () => {
       false,
       "Research failed. The run may have completed. Do not resubmit automatically. Check existing results first.",
     ],
-    [503, "SERVICE_UNAVAILABLE", true, "Research is temporarily unavailable."],
+    [
+      503,
+      "SERVICE_UNAVAILABLE",
+      false,
+      "Research is temporarily unavailable. The run may have completed. Do not resubmit automatically. Check existing results first.",
+    ],
     [
       504,
       "TIMEOUT",
@@ -1188,7 +1193,8 @@ it.each([
   [504, { detail: "Request timed out" }, false],
   [502, {}, false],
   [505, {}, false],
-  [503, {}, true],
+  [503, {}, false],
+  [503, { detail: "Agentic Ask is temporarily unavailable" }, false],
 ] as const)(
   "respects Research rollback evidence %i %j",
   async (status, body, retryable) => {
@@ -1251,3 +1257,25 @@ it("retains Research response IDs on a body deadline", async () => {
     message: expect.stringContaining("may have completed"),
   });
 });
+
+it.each([
+  ["Agentic Ask admission is temporarily unavailable", true],
+  ["Agentic Ask is temporarily unavailable", false],
+] as const)(
+  "distinguishes Research 503 before and after admission: %s",
+  async (detail, retryable) => {
+    const service = createService((async () =>
+      jsonResponse(
+        { detail },
+        { status: 503, headers: { "Retry-After": "17" } },
+      )) as unknown as typeof fetch);
+    await expect(
+      service.ask({ target: "npm:example", question: "How?" }),
+    ).rejects.toMatchObject({
+      retryable,
+      ...(retryable
+        ? { retryAfterSeconds: 17 }
+        : { message: expect.stringContaining("may have completed") }),
+    });
+  },
+);

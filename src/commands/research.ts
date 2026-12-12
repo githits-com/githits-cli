@@ -6,6 +6,7 @@ import {
   AuthRequiredError,
   buildAuthRequiredErrorPayload,
   extractAgenticAskDisplay,
+  formatMappedErrorText,
   isRepositoryTargetSpec,
   LegacyRepositoryRefError,
   type MappedError,
@@ -121,7 +122,7 @@ export async function researchAction(
         }),
       );
     } else {
-      const diagnostic = formatMappedErrorForTerminal({
+      const mapped = {
         ...failure.mapped,
         message: sanitizeTerminalText(failure.mapped.message),
         details: {
@@ -130,7 +131,11 @@ export async function researchAction(
             ? { hint: sanitizeTerminalText(failure.mapped.details.hint) }
             : {}),
         },
-      });
+      };
+      const diagnostic =
+        mapped.code === "BACKEND_ERROR" && mapped.details.status === 503
+          ? formatMappedErrorText(mapped, { width: process.stderr.columns })
+          : formatMappedErrorForTerminal(mapped);
       const identifiers = [
         ...(failure.toolCallId
           ? [`Research run ID: ${sanitizeTerminalText(failure.toolCallId)}`]

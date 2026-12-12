@@ -497,9 +497,11 @@ semantics. No new automatic retries.
      and explicit rollback signal. TypeScript calls /ask directly and needs
      that endpoint to return a typed TIMEOUT with retryable true on rollback.
      Both clients can ship first because untyped timeouts remain uncertain.
-     Never infer rollback from status or prose alone. Keep 503 retryable.
+     Never infer rollback from status or prose alone. Keep native 503 retryable.
+     Direct /ask also returns 503 after execution starts. Permit retry only
+     for its explicit admission refusal with no run identifiers.
    - Only proven connection failures are retryable NETWORK errors. Lost
-     responses, local deadlines, 502 and other untyped 5xx except 503
+     responses, local deadlines, 502 and other untyped 5xx except native 503
      (including untyped 504) warn the run may have completed and set
      retryable false. Preserve known run identifiers. Use TIMEOUT for 504
      and local deadlines, BACKEND_ERROR for other gateway failures.

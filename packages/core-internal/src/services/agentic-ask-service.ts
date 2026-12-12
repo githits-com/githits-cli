@@ -273,7 +273,7 @@ export class AgenticAskServiceImpl implements AgenticAskService {
     deadline.toolCallId = toolCallId;
     deadline.threadId = threadId;
     if (!response.ok) {
-      let rolledBack = false;
+      let safeToRetry = false;
       let targetError: TargetErrorDetail | undefined;
       let rateLimitScope: AgenticAskRateLimitScope | undefined;
       if (
@@ -281,6 +281,7 @@ export class AgenticAskServiceImpl implements AgenticAskService {
         response.status === 403 ||
         response.status === 400 ||
         response.status === 429 ||
+        response.status === 503 ||
         response.status === 504
       ) {
         let body = "";
@@ -303,8 +304,15 @@ export class AgenticAskServiceImpl implements AgenticAskService {
         else {
           try {
             const problem = JSON.parse(body);
-            rolledBack =
-              problem?.code === "TIMEOUT" && problem.retryable === true;
+            // /ask also emits 503 after execution starts. Only an admission
+            // refusal establishes that no work was submitted.
+            safeToRetry =
+              response.status === 503
+                ? !toolCallId &&
+                  !threadId &&
+                  problem?.detail ===
+                    "Agentic Ask admission is temporarily unavailable"
+                : problem?.code === "TIMEOUT" && problem.retryable === true;
           } catch {
             /* Untyped gateway response. */
           }
@@ -319,7 +327,7 @@ export class AgenticAskServiceImpl implements AgenticAskService {
         request,
         targetError,
         rateLimitScope,
-        rolledBack,
+        safeToRetry,
       );
     }
 
@@ -444,7 +452,7 @@ function createHttpError(
   request: AgenticAskRequest,
   targetError?: TargetErrorDetail,
   rateLimitScope?: AgenticAskRateLimitScope,
-  rolledBack = false,
+  safeToRetry = false,
 ): AgenticAskHttpError {
   const status = response.status;
   switch (status) {
@@ -557,21 +565,25 @@ function createHttpError(
     case 503:
       return new AgenticAskHttpError(
         "SERVICE_UNAVAILABLE",
-        "Research is temporarily unavailable.",
+        safeToRetry
+          ? "Research is temporarily unavailable."
+          : `Research is temporarily unavailable. ${UNCERTAIN}`,
         status,
         toolCallId,
-        undefined,
-        true,
+        parseRetryAfterSeconds(response.headers.get("Retry-After"), Date.now()),
+        safeToRetry,
         threadId,
       );
     case 504:
       return new AgenticAskHttpError(
         "TIMEOUT",
-        rolledBack ? "Research timed out." : `Research timed out. ${UNCERTAIN}`,
+        safeToRetry
+          ? "Research timed out."
+          : `Research timed out. ${UNCERTAIN}`,
         status,
         toolCallId,
         undefined,
-        rolledBack,
+        safeToRetry,
         threadId,
       );
     default:

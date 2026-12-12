@@ -1301,8 +1301,8 @@ in-flight HTTP request or response body and signals the transport to abort.
   the request is cancelled and rejects with the caller's abort reason. The
   cancelled request skips any remaining authentication steps and backend
   retries. The token provider can finish an already-started lookup or refresh
-  and share the result with other callers. Research also applies its service
-  deadline while waiting for authentication.
+  and share the result with other callers. Research starts its 250-second service
+  deadline for each authenticated attempt after credential lookup or refresh.
 
 ## Browser-callable surface
 

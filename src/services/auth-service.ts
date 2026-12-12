@@ -439,14 +439,6 @@ export class AuthServiceImpl implements AuthService {
     });
 
     if (!response.ok) {
-      if (response.status === 429)
-        throw new ApiRateLimitError(
-          "GitHits OAuth request rate limited.",
-          parseRetryAfterSeconds(
-            response.headers.get("Retry-After"),
-            Date.now(),
-          ),
-        );
       throw new TokenRefreshError(response.status, text);
     }
 
@@ -464,7 +456,19 @@ export class AuthServiceImpl implements AuthService {
         url,
         init,
         { fetchFn: this.fetchFn, timeoutMs: this.fetchTimeoutMs },
-        async (response) => ({ response, text: await response.text() }),
+        async (response) => {
+          if (response.status === 429) {
+            void response.body?.cancel().catch(() => undefined);
+            throw new ApiRateLimitError(
+              "GitHits OAuth request rate limited.",
+              parseRetryAfterSeconds(
+                response.headers.get("Retry-After"),
+                Date.now(),
+              ),
+            );
+          }
+          return { response, text: await response.text() };
+        },
       );
     } catch (error) {
       if (error instanceof TypeError) throw new OAuthNetworkError();
