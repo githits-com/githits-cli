@@ -86,7 +86,11 @@ export async function exampleAction(
       console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
     } else {
       console.error(
-        mapped.code === "TIMEOUT"
+        mapped.code === "TIMEOUT" ||
+          mapped.code === "NETWORK" ||
+          mapped.code === "BACKEND_ERROR" ||
+          mapped.code === "INVALID_ARGUMENT" ||
+          mapped.code === "ACCESS_DENIED"
           ? formatMappedErrorText(mapped, { width: process.stderr.columns })
           : formatMappedErrorForTerminal(mapped),
       );

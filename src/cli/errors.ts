@@ -1,8 +1,11 @@
 import {
+  ApiRateLimitError,
   AuthenticationError,
   FetchTimeoutError,
   isTokenRefreshTimeout,
   normalizeSingleLineText,
+  OAuthNetworkError,
+  ServiceUrlConfigError,
   SessionIdConfigError,
 } from "@githits/core-internal";
 import {
@@ -21,6 +24,7 @@ import { ExperimentalConfigError } from "../services/experimental-config.js";
 import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
 import { AuthStoragePolicyError } from "../services/mode-aware-file-auth-storage.js";
+import { SettingsError } from "../services/settings-service.js";
 import { authNamespaceForDisplay } from "../shared/auth-namespace.js";
 import { isDebugAreaEnabled } from "../shared/debug-log.js";
 
@@ -62,8 +66,17 @@ export function handleCliError(
     deps.exit(1);
   }
 
-  if (error instanceof FetchTimeoutError || isTokenRefreshTimeout(error)) {
-    const mapped = mapGitHitsServiceError("run command", error, "cli");
+  if (
+    error instanceof SettingsError ||
+    error instanceof ApiRateLimitError ||
+    error instanceof OAuthNetworkError ||
+    error instanceof FetchTimeoutError ||
+    isTokenRefreshTimeout(error)
+  ) {
+    const mapped =
+      error instanceof SettingsError
+        ? error
+        : mapGitHitsServiceError("run command", error, "cli");
     const output = deps.json
       ? JSON.stringify(buildCliMappedErrorPayload(mapped))
       : formatMappedErrorText(mapped);
@@ -146,6 +159,7 @@ function formatAuthRequiredForTerminal(error: AuthRequiredError): string {
 
 function isUserFacingError(error: unknown): error is Error {
   return (
+    error instanceof ServiceUrlConfigError ||
     error instanceof AuthConfigError ||
     error instanceof SessionIdConfigError ||
     error instanceof ExperimentalConfigError ||
@@ -158,6 +172,7 @@ function isUserFacingError(error: unknown): error is Error {
 function isJsonArgumentError(error: unknown): error is Error {
   return (
     error instanceof CommanderError ||
+    error instanceof ServiceUrlConfigError ||
     error instanceof AuthConfigError ||
     error instanceof SessionIdConfigError ||
     error instanceof ExperimentalConfigError ||

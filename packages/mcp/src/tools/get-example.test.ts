@@ -251,3 +251,34 @@ describe("getExampleTool", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 });
+
+it.each([
+  [400, "INVALID_ARGUMENT"],
+  [403, "ACCESS_DENIED"],
+  [500, "BACKEND_ERROR"],
+  [502, "BACKEND_ERROR"],
+  [503, "BACKEND_ERROR"],
+  [0, "NETWORK"],
+] as const)("classifies example response %i", async (status, code) => {
+  const fetchFn = mock(async () => {
+    if (!status) throw new TypeError("reset");
+    return Response.json({ detail: "Language refused" }, { status });
+  });
+  const result = await createGetExampleTool(
+    new GitHitsServiceImpl(
+      "https://api-dev.githits.com/",
+      "fixture",
+      fetchFn as unknown as typeof fetch,
+    ),
+  ).handler({ query: "test", format: "json" });
+  const payload = JSON.parse(result.content[0]?.text ?? "{}");
+  expect(payload).toMatchObject({ code, retryable: false });
+  expect(payload.error).toContain(
+    status === 400 || status === 403
+      ? "Language refused"
+      : "may already have been saved",
+  );
+  if (!status || status >= 500)
+    expect(payload.error).toContain("https://dev.githits.com/");
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+});

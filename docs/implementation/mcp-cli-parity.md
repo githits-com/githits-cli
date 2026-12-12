@@ -80,7 +80,7 @@ validation is conditional and skips with `AUTH_REQUIRED` when unavailable.
 The shared `@githits/mcp/smoke-test` (also used against hosted MCP) checks the
 `research` inventory, guide and request validation without requesting an answer,
 so it spends no daily allowance. The local `scripts/mcp-smoke.ts` research
-registration and live calls give the MCP SDK the 210-second agentic-ask budget.
+registration and live calls give the MCP SDK the 250-second agentic-ask budget.
 The SDK's 60-second default can otherwise cancel a valid long-running research
 reply before the service's own deadline. This allowance applies only to those
 smoke calls; other calls and production service budgets are unchanged.

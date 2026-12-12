@@ -2,7 +2,10 @@ import { expect, it } from "bun:test";
 import {
   AgenticAskHttpError,
   AgenticAskResponseTooLargeError,
+  ApiRateLimitError,
+  KeychainReadTimeoutError,
   MalformedAgenticAskResponseError,
+  OAuthTimeoutError,
 } from "@githits/core-internal";
 import { mapAgenticAskError } from "./agentic-ask-error-map.js";
 
@@ -104,4 +107,18 @@ it("uses Research wording for an unexpected failure", () => {
     message: "Research failed unexpectedly.",
     retryable: false,
   });
+});
+
+it("preserves pre-submission failures without paid run guidance", () => {
+  for (const [error, code] of [
+    [new OAuthTimeoutError(10), "TIMEOUT"],
+    [new KeychainReadTimeoutError(), "KEYCHAIN_TIMEOUT"],
+    [new ApiRateLimitError("OAuth throttled", 12), "RATE_LIMITED"],
+  ] as const) {
+    const { mapped } = mapAgenticAskError(error);
+    expect(mapped).toMatchObject({ code, retryable: true });
+    expect(mapped.message).not.toContain("may have completed");
+    if (code === "RATE_LIMITED")
+      expect(mapped.details?.retryAfterSeconds).toBe(12);
+  }
 });

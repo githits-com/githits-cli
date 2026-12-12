@@ -1,4 +1,8 @@
 import {
+  isFetchTimeoutError,
+  OAuthTimeoutError,
+} from "../shared/fetch-timeout.js";
+import {
   AuthenticationError,
   LOCAL_AUTHENTICATION_MISSING_MESSAGE,
 } from "./githits-service.js";
@@ -64,7 +68,16 @@ async function callerFirst<T>(
   step: () => Promise<T>,
 ): Promise<T> {
   signal?.throwIfAborted();
-  if (!signal) return step();
+  const credential = async (): Promise<T> => {
+    try {
+      return await step();
+    } catch (error) {
+      if (isFetchTimeoutError(error))
+        throw new OAuthTimeoutError(error.timeoutMs, { cause: error });
+      throw error;
+    }
+  };
+  if (!signal) return credential();
 
   let rejectOnAbort!: (reason: unknown) => void;
   const aborted = new Promise<never>((_resolve, reject) => {
@@ -76,7 +89,7 @@ async function callerFirst<T>(
   const onAbort = () => rejectOnAbort(signal.reason);
   signal.addEventListener("abort", onAbort, { once: true });
   try {
-    return await Promise.race([step(), aborted]);
+    return await Promise.race([credential(), aborted]);
   } catch (error) {
     signal.throwIfAborted();
     throw error;

@@ -220,6 +220,12 @@ If the Accounts API rejects the bearer, Settings exits with `AUTH_REQUIRED`
 and `details.authSource` set to `server` in JSON. Terminal output gives sign-in
 guidance. The rejected account request ends after the first response.
 
+Accounts throttling returns `RATE_LIMITED` with the supplied retry delay.
+Accounts network failures, deadlines and server errors return retryable
+`NETWORK`, `TIMEOUT` and `BACKEND_ERROR`. Invalid settings, missing confirmation
+and invalid service URLs return `INVALID_ARGUMENT`. Access refusals return
+`ACCESS_DENIED`. These local and access errors do not invite a retry.
+
 Downstream REST and GraphQL clients recognize the structured
 `TERMS_ACCEPTANCE_REQUIRED` response, refresh OAuth at most once, and retry at
 most once. A still-gated request returns the stable
@@ -255,7 +261,7 @@ API rate-limit and timeout responses use the shared structured error envelope.
 Example requests use a longer client deadline than shorter metadata operations.
 When the API supplies `Retry-After`, JSON output preserves it as
 `details.retryAfterSeconds`; terminal output provides the same retry timing in
-plain language. A timed-out generation may already be saved. Check saved
+plain language. A generation interrupted by a timeout, network failure or server error may already be saved. Check saved
 examples before submitting another request.
 
 ### `githits search`

@@ -5515,7 +5515,7 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
     );
     const startupPayload = JSON.parse(startupFailure.stderr) as ErrorEnvelope;
     assert(
-      startupPayload.code === "UNKNOWN",
+      startupPayload.code === "INVALID_ARGUMENT",
       "JSON startup failure: wrong code",
     );
     assert(

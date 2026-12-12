@@ -830,7 +830,7 @@ existing deadlines remain independent of the 30,000 ms readiness default:
 | --- | --- |
 | Resolve, package info/vulnerabilities/dependencies/upgrade review/changelog, legacy docs list/read, and code diff | 120000 ms per GraphQL request |
 | Example generation | 240000 ms per REST request |
-| Research | 210000 ms for the whole operation, including body reads and token refresh |
+| Research | 250000 ms per authenticated attempt, including body reads and excluding token refresh |
 | Auth and network settings | 120000 ms per HTTP request |
 | Login callback | 300000 ms |
 | Update check | 1000 ms metadata request |
@@ -1331,7 +1331,8 @@ than being converted to a `ToolResult`; service deadlines and ordinary service
 errors retain their existing mapping behavior.
 
 The public `/tools` entry exports the neutral `AuthenticationError`,
-`ApiRateLimitError`, `FetchTimeoutError`, `ProviderReauthenticationRequiredError`, and `TermsAcceptanceRequiredError`
+`ApiRateLimitError`, `FetchTimeoutError`, `GitHitsRequestTimeoutError`,
+`ProviderReauthenticationRequiredError`, and `TermsAcceptanceRequiredError`
 constructors. An injected browser service should throw one of these exact
 constructors when it wants `get_example` to produce the corresponding
 structured `AUTH_REQUIRED`, `REAUTH_REQUIRED`, `RATE_LIMITED`, `TIMEOUT`, or
@@ -1340,6 +1341,15 @@ contract, not automatic HTTP response classification. Callable execution
 supplies the host-neutral authentication action `Authenticate with GitHits,
 then retry.`; terms errors use their canonical `acceptanceUrl` action, and
 arbitrary errors remain `UNKNOWN`.
+
+For an injected `get_example` service, throw
+`new GitHitsRequestTimeoutError(timeoutMs, cause, appUrl)` when the request
+may have reached the server. Supply the web app URL for that deployment.
+A bare `FetchTimeoutError` from `search` gets the same non-retryable TIMEOUT
+and Agent sessions guidance without a URL. Both preserve `details.timeoutMs`.
+The built-in token provider boundary distinguishes retryable credential
+deadlines from possible submissions. A lost connection or 5xx after generation
+starts also requires checking Agent sessions before resubmission.
 
 Example search and Research return `REAUTH_REQUIRED` with `retryable: false` when
 sign-in is required. `details.action` contains guidance and `details.reauthUrl`

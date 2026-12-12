@@ -1,3 +1,4 @@
+import { connectionFailureCode } from "@githits/core-internal";
 import { type Dispatcher, ProxyAgent, fetch as undiciFetch } from "undici";
 
 export interface CliFetchOptions {
@@ -343,9 +344,10 @@ function createSanitizedProxyRequestError(
   error: unknown,
 ): Error {
   const reason = sanitizeErrorMessage(error);
-  return new Error(
-    `Proxy request failed using ${proxy.name} (${redactProxyUrl(proxy.value)})${reason ? `: ${reason}` : "."}`,
-  );
+  const message = `Proxy request failed using ${proxy.name} (${redactProxyUrl(proxy.value)})${reason ? `: ${reason}` : "."}`;
+  if (!(error instanceof TypeError)) return new Error(message);
+  const code = connectionFailureCode(error);
+  return new TypeError(message, code ? { cause: { code } } : undefined);
 }
 
 function sanitizeErrorMessage(error: unknown): string {

@@ -291,7 +291,9 @@ describe("GitHitsServiceImpl", () => {
       );
 
       expect(error.timeoutMs).toBe(1);
-      expect(error.message).toBe("Request to GitHits timed out. Try again.");
+      expect(error.message).toBe(
+        "Request to GitHits timed out. A result may already have been saved.",
+      );
     });
 
     it("uses the extended default request timeout", async () => {
@@ -341,7 +343,7 @@ describe("GitHitsServiceImpl", () => {
       } catch (error) {
         expect(error).toBeInstanceOf(Error);
         expect((error as Error).message).toBe(
-          "Request to GitHits timed out. Try again.",
+          "Request to GitHits timed out. A result may already have been saved.",
         );
         expect((error as Error & { cause?: unknown }).cause).toBe(cause);
       }
@@ -360,10 +362,10 @@ describe("GitHitsServiceImpl", () => {
         throw new Error("Expected request to fail");
       } catch (error) {
         expect(error).toBeInstanceOf(Error);
-        expect((error as Error).message).toContain(
-          "Could not connect to GitHits",
-        );
-        expect((error as Error).message).toContain("GITHITS_API_URL");
+        expect(error).toMatchObject({
+          code: "NETWORK",
+          appUrl: "https://app.githits.com/",
+        });
         expect((error as Error & { cause?: unknown }).cause).toBe(cause);
       }
     });
@@ -520,15 +522,13 @@ describe("GitHitsServiceImpl", () => {
         await service.search({ query: "test", language: "js" });
         throw new Error("Expected request to fail");
       } catch (error) {
-        expect((error as Error).message).toBe(
-          "Server error (502). Try again shortly.",
-        );
+        expect((error as Error).message).toBe("Server error (502).");
         expect((error as Error).message).not.toContain("doctype");
         expect((error as Error).message).not.toContain("database");
       }
     });
 
-    it("includes safe JSON detail in 500 errors", async () => {
+    it("omits backend retry advice in 500 errors", async () => {
       mockFetch(() =>
         Promise.resolve(
           new Response(JSON.stringify({ detail: "Backend unavailable" }), {
@@ -538,7 +538,7 @@ describe("GitHitsServiceImpl", () => {
       );
 
       await expect(service.search({ query: "test" })).rejects.toThrow(
-        "Server error (503). Try again shortly. Backend unavailable",
+        "Server error (503).",
       );
     });
 
@@ -571,7 +571,7 @@ describe("GitHitsServiceImpl", () => {
       await expect(
         service.search({ query: "test", language: "pythn" }),
       ).rejects.toThrow(
-        "Request failed with status 400. Language 'pythn' could not be resolved. Retry with one of these names: python (Python). If none match, omit language.",
+        "Language 'pythn' could not be resolved. Retry with one of these names: python (Python). If none match, omit language.",
       );
     });
   });
@@ -614,7 +614,7 @@ describe("GitHitsServiceImpl", () => {
       );
 
       await expect(service.search({ query: "test" })).rejects.toThrow(
-        "Server error (500). Try again shortly.",
+        "Server error (500).",
       );
     });
   });

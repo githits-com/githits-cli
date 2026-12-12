@@ -627,8 +627,8 @@ async function verifyMcpToolsRuntime(appDirectory: string): Promise<void> {
   const runtimeCheckPath = join(appDirectory, "tools-runtime-check.mjs");
   await writeFile(
     runtimeCheckPath,
-    `import { ApiRateLimitError, AuthenticationError, FetchTimeoutError, ProviderReauthenticationRequiredError, TermsAcceptanceRequiredError, createGetExampleTool, createResearchTool, createResolveTargetTool, toCallableTool } from "@githits/mcp/tools";
-for (const [name, value] of Object.entries({ ApiRateLimitError, AuthenticationError, FetchTimeoutError, TermsAcceptanceRequiredError })) {
+    `import { ApiRateLimitError, AuthenticationError, GitHitsRequestTimeoutError, FetchTimeoutError, ProviderReauthenticationRequiredError, TermsAcceptanceRequiredError, createGetExampleTool, createResearchTool, createResolveTargetTool, toCallableTool } from "@githits/mcp/tools";
+for (const [name, value] of Object.entries({ ApiRateLimitError, AuthenticationError, GitHitsRequestTimeoutError, FetchTimeoutError, TermsAcceptanceRequiredError })) {
   if (typeof value !== "function") throw new Error("missing packed public error constructor: " + name);
 }
 const signal = new AbortController().signal;
@@ -645,6 +645,15 @@ const callable = toCallableTool(createGetExampleTool(service));
 const result = await callable.execute({ query: "packed callable" }, { signal });
 if (result.isError === true) throw new Error("packed callable returned an error");
 if (result.content?.[0]?.text !== "packed result") throw new Error("packed callable result was incorrect");
+for(const [error,location] of [
+  [new GitHitsRequestTimeoutError(1000,undefined,"https://app.example/"),"https://app.example/"],
+  [new FetchTimeoutError(1000),"in the GitHits app"],
+]){
+  const tool = createGetExampleTool({search:async()=>{throw error;}});
+  const result = await toCallableTool(tool).execute({query:"packed timeout",format:"json"});
+  const payload = JSON.parse(result.content?.[0]?.text ?? "{}");
+  if (!result.isError || payload.code !== "TIMEOUT" || payload.retryable !== false || payload.details?.timeoutMs !== 1000 || !payload.error.includes(location)) throw new Error("packed example timeout recovery was lost");
+}
 const authService = {
   search: async () => {
     throw new AuthenticationError();
@@ -884,14 +893,14 @@ void new GrepServiceImpl("https://example.invalid", createStaticTokenProvider("t
   );
   await writeFile(
     join(appDirectory, "tools-check.ts"),
-    `import { ApiRateLimitError, AuthenticationError, FetchTimeoutError, TermsAcceptanceRequiredError, createGetExampleTool, toCallableTool, type CallableTool, type CallableToolExecutionOptions, type GetExampleInput, type GetExampleRequestOptions, type GetExampleSearchParams, type GetExampleService } from "@githits/mcp/tools";
+    `import { ApiRateLimitError, AuthenticationError, GitHitsRequestTimeoutError, FetchTimeoutError, TermsAcceptanceRequiredError, createGetExampleTool, toCallableTool, type CallableTool, type CallableToolExecutionOptions, type GetExampleInput, type GetExampleRequestOptions, type GetExampleSearchParams, type GetExampleService } from "@githits/mcp/tools";
 const searchOnlyService: GetExampleService = {
   search: async (_params: GetExampleSearchParams, _options?: GetExampleRequestOptions) => "ok",
 };
 const callableTool: CallableTool = toCallableTool(createGetExampleTool(searchOnlyService));
 const callableInput: GetExampleInput = { query: "packed tools" };
 const callableOptions: CallableToolExecutionOptions = { signal: new AbortController().signal };
-const publicErrors: Error[] = [new AuthenticationError(), new ApiRateLimitError(), new FetchTimeoutError(1_000), new TermsAcceptanceRequiredError()];
+const publicErrors: Error[] = [new AuthenticationError(), new ApiRateLimitError(), new FetchTimeoutError(1_000), new GitHitsRequestTimeoutError(1000,undefined,"https://app.example/"), new TermsAcceptanceRequiredError()];
 void callableTool.execute(callableInput, callableOptions);
 void publicErrors;
 `,

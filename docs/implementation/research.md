@@ -69,12 +69,19 @@ shared sentence as prose; tests keep its whitespace-normalized text identical.
 ## Timeouts and cancellation
 
 Answers can take from about half a minute to a few minutes.
-`AgenticAskServiceImpl` enforces a 210-second deadline
+`AgenticAskServiceImpl` enforces a 250-second deadline per authenticated attempt
 (`AGENTIC_ASK_REQUEST_TIMEOUT_MS`) and aborts on the caller's abort signal, such
 as an MCP request cancellation. Servers embedding the public tool should keep
 their request and MCP client timeouts above that deadline or construct the
 service with a lower `timeoutMs`. MCP clients with a short default request
 timeout need a longer per-tool timeout for research.
+
+A proven connection failure permits retry. After a response interruption,
+client deadline or ambiguous gateway failure, the run may have completed.
+Check existing results before resubmitting. An injected Research service throwing a bare `FetchTimeoutError` gets the same uncertain outcome. The clients retain known run
+identifiers. A typed TIMEOUT permits retry only with explicit `retryable: true`
+confirming rollback. A missing flag or an untyped 504 is uncertain. A 503
+admission refusal remains retryable.
 
 ## Rate limits
 

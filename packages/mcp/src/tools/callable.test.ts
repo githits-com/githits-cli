@@ -1,10 +1,12 @@
 import { describe, expect, it, mock } from "bun:test";
 import type { GitHitsService } from "@githits/core-internal";
-import { GitHitsRequestTimeoutError } from "@githits/core-internal/browser";
 import { z } from "zod";
 import {
   ApiRateLimitError,
   AuthenticationError,
+  createResearchTool,
+  FetchTimeoutError,
+  GitHitsRequestTimeoutError,
   TermsAcceptanceRequiredError,
 } from "../tools.js";
 import { toCallableTool } from "./callable.js";
@@ -232,5 +234,39 @@ describe("toCallableTool", () => {
     ): GetExampleService => service;
 
     expect(acceptsGetExampleService(existingService)).toBe(existingService);
+  });
+});
+
+it("never resubmits after an injected example deadline without a known app URL", async () => {
+  const tool = toCallableTool(
+    createGetExampleTool({
+      search: async () => {
+        throw new FetchTimeoutError(1000);
+      },
+    }),
+  );
+  const result = await tool.execute({ query: "test", format: "json" });
+  expect(JSON.parse(result.content[0]?.text ?? "{}")).toMatchObject({
+    code: "TIMEOUT",
+    retryable: false,
+    error: expect.stringContaining("may already have been saved"),
+    details: { timeoutMs: 1000 },
+  });
+});
+
+it("treats a deadline from an injected Research service as possibly completed", async () => {
+  const tool = toCallableTool(
+    createResearchTool({
+      ask: async () => {
+        throw new FetchTimeoutError(1000);
+      },
+    }),
+  );
+  const result = await tool.execute({ question: "How?", format: "json" });
+  expect(JSON.parse(result.content[0]?.text ?? "{}")).toMatchObject({
+    code: "TIMEOUT",
+    retryable: false,
+    error: expect.stringContaining("may have completed"),
+    details: { timeoutMs: 1000 },
   });
 });

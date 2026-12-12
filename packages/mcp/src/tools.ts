@@ -2,6 +2,7 @@ import {
   ApiRateLimitError as CoreApiRateLimitError,
   AuthenticationError as CoreAuthenticationError,
   FetchTimeoutError as CoreFetchTimeoutError,
+  GitHitsRequestTimeoutError as CoreGitHitsRequestTimeoutError,
   ProviderReauthenticationRequiredError as CoreProviderReauthenticationRequiredError,
   TermsAcceptanceRequiredError as CoreTermsAcceptanceRequiredError,
 } from "@githits/core-internal/browser";
@@ -72,6 +73,13 @@ export const ApiRateLimitError: ApiRateLimitErrorConstructor =
 /** Request deadline failure raised by a GitHits service. */
 export const FetchTimeoutError: FetchTimeoutErrorConstructor =
   CoreFetchTimeoutError;
+/** A submitted example may be saved even though its deadline elapsed. */
+export const GitHitsRequestTimeoutError: new (
+  timeoutMs: number,
+  cause: unknown,
+  appUrl: string,
+) => FetchTimeoutErrorInstance & { readonly appUrl: string } =
+  CoreGitHitsRequestTimeoutError;
 /** Terms gate raised by a GitHits service. */
 export const TermsAcceptanceRequiredError: TermsAcceptanceRequiredErrorConstructor =
   CoreTermsAcceptanceRequiredError;
