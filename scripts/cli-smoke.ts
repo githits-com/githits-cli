@@ -4027,7 +4027,7 @@ export function compareVulnerabilityJson(
   expected: unknown,
 ): PackageComparison {
   return compareJsonFields(actual, expected, (path) =>
-    /^(?:summary\.assessmentComplete|registryRepository|related|transitive|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
+    /^(?:summary\.(?:assessmentComplete|latestAdvisoryModifiedAt|nonAffectingExamples)|registryRepository|related|transitive|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
       path,
     ),
   );
@@ -4038,6 +4038,23 @@ export function compareVulnerabilityText(
   expected: string,
 ): PackageComparison {
   const known: string[] = [];
+  if (
+    !actual.includes("Non-affecting examples:") &&
+    expected.includes("Non-affecting examples:")
+  ) {
+    known.push("excluded advisory sample");
+    expected = expected.replace(
+      /^Non-affecting examples: .*\n(?:Publishers in sample: .*\n)?/m,
+      "",
+    );
+  }
+  if (
+    !actual.includes("Latest advisory edit:") &&
+    expected.includes("Latest advisory edit:")
+  ) {
+    known.push("latest advisory edit");
+    expected = expected.replace(/^Latest advisory edit: .*\n/m, "");
+  }
   if (
     !actual.includes("Advisory sources\n") &&
     expected.includes("Advisory sources\n")
@@ -6599,7 +6616,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "pkg vulns scoped terminal missing scope echo",
   );
   assert(
-    scopedVulnsText.includes("No active vulnerabilities affect this version"),
+    scopedVulnsText.includes("No known direct vulnerabilities found"),
     "pkg vulns scoped terminal missing current-risk statement",
   );
 

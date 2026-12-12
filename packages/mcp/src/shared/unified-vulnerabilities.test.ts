@@ -435,7 +435,7 @@ describe("ordinary package and Related output", () => {
     expect(text).toContain("No confirmed");
     expect(text).toContain("pagination");
     expect(text).toContain("Related vulnerabilities");
-    expect(text).not.toContain("No active vulnerabilities");
+    expect(text).not.toContain("No known direct vulnerabilities");
   });
 });
 
@@ -511,7 +511,7 @@ it.each(["cli", "mcp"] as const)(
         verbose,
         filter: { advisoryScope: "all" },
       });
-      expect(text).toContain("No active vulnerabilities affect this version");
+      expect(text).toContain("No known direct vulnerabilities found");
       expect(text).toContain("GHSA-fixed");
       expect(text).not.toMatch(
         /Coverage|Review|package applicability|--scope all --verbose|Some advisory/,

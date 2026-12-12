@@ -1877,3 +1877,30 @@ it("reports only estimate-driven wait drift for the same search action", () => {
     "progress.next",
   ]);
 });
+
+it("isolates missing REST sample fields while preserving the negative decision", () => {
+  const base = "No known direct vulnerabilities found.";
+  const caveat = "Source coverage and feed freshness unavailable.";
+  const native = [base, caveat].join("\n");
+  const reference = [
+    base,
+    "Non-affecting examples: [1]",
+    "Publishers in sample: OSV",
+    "Latest advisory edit: 2026-03-01",
+    caveat,
+    "",
+    "Advisory sources",
+    "  [1] a source",
+  ].join("\n");
+  expect(compareVulnerabilityText(native, reference)).toEqual({
+    known: [
+      "excluded advisory sample",
+      "latest advisory edit",
+      "advisory publications",
+    ],
+    unexpected: [],
+  });
+  expect(compareVulnerabilityText(base, reference).unexpected).toEqual([
+    "terminal text",
+  ]);
+});

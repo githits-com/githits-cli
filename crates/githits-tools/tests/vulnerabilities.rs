@@ -443,7 +443,7 @@ async fn compact_text_separates_the_unrated_component_from_regular_findings() {
         report.text(options),
         concat!(
             "fixture @ 2.0.0 | npm\n",
-            "0 regular package advisories affect this version\n\n",
+            "0 regular package advisories affect this version (direct package)\n\n",
             "Potentially applicable advisories for bundled components\n",
             "  unrated Go standard library 1.22.10 (Linux x64)\n",
             "    1 matching executable, 1 potentially applicable advisory\n",
@@ -464,9 +464,11 @@ async fn compact_text_separates_the_unrated_component_from_regular_findings() {
 async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
-    let rows: Vec<_> = (0..6).map(|i| row(&format!("advisory-{i}"))).collect();
+    let mut rows: Vec<_> = (0..6).map(|i| row(&format!("advisory-{i}"))).collect();
+    rows[0]["fixed_in_versions"] = json!([]);
     let mut regular = page(&rows, 6, None, false);
     summary(&mut regular, 6, &[]);
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
     let api = Fixture::new([Ok(regular)]);
     let report = input("npm:fixture@2.0.0", Format::Text)
         .prepare()
@@ -482,6 +484,13 @@ async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
     };
     let mcp = report.text(options);
     assert!(mcp.contains("6 vulnerabilities affect this version"));
+    assert!(mcp.contains("none reported"));
+    assert!(mcp.contains("2.1.0 (source-reported)"));
+    assert!(mcp.contains("Range bounds do not verify a fix or target"));
+    assert_eq!(
+        report.json()["advisories"][0]["fixEvidence"],
+        "not_reported"
+    );
     assert!(mcp.contains("(+1 more; use verbose=true or format=json)"));
     assert!(!mcp.contains("advisory-5"));
     let cli = report.text(VulnerabilityTextOptions {
@@ -532,6 +541,9 @@ async fn report_orders_active_malware_severity_dates_and_withdrawal() {
         .iter()
         .map(|row| row["id"].as_str().unwrap())
         .collect();
+    assert_eq!(report["summary"]["scope"], "direct_package");
+    assert_eq!(report["advisories"][0]["fixEvidence"], "source_reported");
+    assert_eq!(report["upgradePathsStatus"], "candidates_only");
     assert_eq!(ids, ["malware", "newer", "older", "unrated", "withdrawn"]);
     assert_eq!(
         report["summary"]["bySeverity"],
@@ -581,7 +593,7 @@ async fn text_keeps_reported_assessment_reasons_without_inferring_completeness()
         .await
         .unwrap()
         .text(options);
-    assert!(text.contains("No active vulnerabilities affect this version."));
+    assert!(text.contains("No known direct vulnerabilities found."));
     assert!(text.contains("Related findings are not established as affecting this package."));
 
     let mut query = input("npm:fixture@2.0.0", Format::Text);

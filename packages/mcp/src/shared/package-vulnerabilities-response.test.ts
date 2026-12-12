@@ -614,6 +614,9 @@ describe("buildPackageVulnerabilitiesSuccessPayload — omission rules", () => {
       zeroVulnsFixture(),
     );
     expect(payload.summary).toEqual({
+      scope: "direct_package",
+      sourceCoverage: "unknown",
+      feedFreshness: "unknown",
       total: 0,
       affectedVulnerabilityCount: 0,
       nonAffectingVulnerabilityCount: 0,
@@ -979,7 +982,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       { useColors: false, terminalWidth: 120 },
     );
     expect(output).toContain(
-      "No active vulnerabilities affect this version.\n\nResolved dependencies",
+      "No known direct vulnerabilities found.\nSource coverage and feed freshness unavailable.\n\nResolved dependencies",
     );
     expect(output).toContain(
       "7 affected advisory occurrences in 3 dependency packages; 49 resolved package versions checked.",
@@ -992,7 +995,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(output).toContain("            matched         >= 1.0.0, < 2.0.0");
     expect(output).toContain("            nearest fix     2.0.0");
     expect(output.indexOf("Resolved dependencies")).toBeGreaterThan(
-      output.indexOf("No active vulnerabilities affect this version."),
+      output.indexOf("No known direct vulnerabilities found."),
     );
   });
 
@@ -1559,7 +1562,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       useColors: false,
     });
     expect(output).toBe(
-      "clean @ 1.0.0 | npm\nNo active vulnerabilities affect this version.\n",
+      "clean @ 1.0.0 | npm\nNo known direct vulnerabilities found.\nSource coverage and feed freshness unavailable.\n",
     );
   });
 
@@ -1573,7 +1576,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       useColors: false,
     });
     expect(output).toBe(
-      "clean @ 1.0.0 | npm\nNo active vulnerabilities affect this version (2 advisories do not apply).\n",
+      "clean @ 1.0.0 | npm\nNo known direct vulnerabilities found (2 advisories do not apply).\nSource coverage and feed freshness unavailable.\n",
     );
   });
 
@@ -1587,7 +1590,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       useColors: false,
     });
     expect(output).toBe(
-      "clean @ 1.0.0 | npm\nNo active vulnerabilities affect this version (1 advisory does not apply).\n",
+      "clean @ 1.0.0 | npm\nNo known direct vulnerabilities found (1 advisory does not apply).\nSource coverage and feed freshness unavailable.\n",
     );
   });
 
@@ -1627,8 +1630,8 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       filter: { advisoryScope: "non_affecting" },
     });
     expect(output).toContain("Scope   non-affecting advisories only");
-    expect(output).toContain(
-      "No active vulnerabilities affect this version; non-affecting advisories are listed below.",
+    expect(output.replace(/\s+/g, " ")).toContain(
+      "No known direct vulnerabilities found; non-affecting advisories are listed below.",
     );
     expect(output).toContain("GHSA-old-old-old");
     expect(output).toContain("affected < 1.0.0");
@@ -2107,7 +2110,7 @@ describe("direct assessment evidence", () => {
       filter: { advisoryScope: "unknown" },
     });
     expect(text).toContain("No confirmed vulnerabilities affect this version");
-    expect(text).not.toContain("No active vulnerabilities");
+    expect(text).not.toContain("No known direct vulnerabilities");
     expect(text).toContain("[unknown]");
     expect(text).not.toContain("[non-affecting]");
     expect(text).toContain("Advisory range could not be evaluated");
@@ -2276,7 +2279,7 @@ describe("status-only report wording", () => {
       terminalWidth: 200,
     });
     expect(text).toContain(message!);
-    expect(text).not.toContain("No active vulnerabilities");
+    expect(text).not.toContain("No known direct vulnerabilities");
     expect(text).not.toContain("--scope unknown");
   });
 });
@@ -2792,3 +2795,59 @@ it.each([
     expect(buildPackageVulnerabilitiesSuccessPayload(report)).toEqual(before);
   },
 );
+
+it("distinguishes a bound from an explicit fix and keeps independent findings", () => {
+  const report = zeroVulnsFixture();
+  report.package = { registry: "NPM", name: "axios", version: "1.21.0" };
+  report.security = {
+    affectedVulnerabilityCount: 2,
+    allVulnerabilityCount: 2,
+    nonAffectingVulnerabilityCount: 0,
+    currentVersionAffected: true,
+    vulnerabilities: [
+      {
+        osvId: "CVE-2026-144616",
+        affectsInspectedVersion: true,
+        matchedAffectedVersionRanges: [">=1.0.0 <1.22.0"],
+      },
+      {
+        osvId: "GHSA-5gxj-9r28-x6r4",
+        affectsInspectedVersion: true,
+        affectedVersionRanges: [">=1.16.0"],
+      },
+    ],
+  };
+  const payload = buildPackageVulnerabilitiesSuccessPayload(report);
+  expect(payload.advisories?.map((a) => a.fixEvidence)).toEqual([
+    "not_reported",
+    "not_reported",
+  ]);
+  expect(payload.upgradePaths).toBeUndefined();
+  const text = formatPackageVulnerabilitiesTerminal(report);
+  expect(text).toContain("<1.22.0");
+  expect(text).toContain(">=1.16.0");
+  expect(text).toContain("Range bounds do not verify a fix or target");
+  expect(text).not.toContain("fixed in");
+  report.security.vulnerabilities![0]!.fixedInVersions = ["1.22.0"];
+  report.security.upgradePaths = ["1.23.0"];
+  expect(buildPackageVulnerabilitiesSuccessPayload(report)).toMatchObject({
+    upgradePathsStatus: "candidates_only",
+    advisories: expect.arrayContaining([
+      expect.objectContaining({
+        fixEvidence: "source_reported",
+        fixedIn: ["1.22.0"],
+      }),
+    ]),
+  });
+  expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
+    "Upgrade targets unverified",
+  );
+});
+
+it("does not turn a missing security object into a negative assessment", () => {
+  expect(
+    formatPackageVulnerabilitiesTerminal({
+      package: zeroVulnsFixture().package,
+    }),
+  ).toContain("assessment unavailable");
+});

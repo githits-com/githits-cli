@@ -225,6 +225,10 @@ IDs are trimmed, case-preserving, 1–512 UTF-8 bytes, with no embedded whitespa
 control or format characters. Exact IDs win over aliases. Invalid IDs produce
 per-input errors while valid inputs continue. NOT_FOUND offers a casing hint
 only for well-shaped CVE/GHSA IDs; the CLI never changes input or silently retries.
+When no casing correction or server hint applies, the diagnostic explains that
+missing OSV details leave other publications possible. The package report can
+cite a project advisory even when standalone lookup lacks its ID. Resolving
+that ID to its primary publication requires backend identity retrieval.
 Producer enum strings and timestamps remain open/verbatim in JSON.
 
 Each input independently drains its opaque cursor sequentially. Successful groups

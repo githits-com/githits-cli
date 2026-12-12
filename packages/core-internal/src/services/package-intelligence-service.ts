@@ -335,6 +335,11 @@ export interface BundledAdvisoryGroup {
 }
 
 export interface VulnerabilitySecurityDetails {
+  latestAdvisoryModifiedAt?: string;
+  nonAffectingExamples?: {
+    id: string;
+    advisoryPublications?: AdvisoryPublication[];
+  }[];
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
   unknownVulnerabilityCount?: number;

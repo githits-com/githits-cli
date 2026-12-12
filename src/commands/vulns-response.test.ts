@@ -623,3 +623,14 @@ it("attributes typed source metadata to verbose advisory only, preserving roles 
     credits: item.lookup!.advisory!.credits,
   });
 });
+
+it("distinguishes missing OSV details from an absent publication", () => {
+  const output = report({
+    inputId: "GHSA-5gxj-9r28-x6r4",
+    status: "error",
+    error: { code: "NOT_FOUND", error: "No OSV advisory", retryable: false },
+  });
+  expect(output.diagnostics?.[0]?.hint).toContain(
+    "original publication in pkg vulns",
+  );
+});

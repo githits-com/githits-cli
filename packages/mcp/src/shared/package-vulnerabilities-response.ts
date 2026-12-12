@@ -71,6 +71,7 @@ export type VulnSeverityLabel = "critical" | "high" | "medium" | "low";
 export type VulnBucket = "malware" | VulnSeverityLabel | "unrated";
 
 export interface LeanAdvisory {
+  fixEvidence?: "source_reported" | "not_reported";
   advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
@@ -146,6 +147,13 @@ export interface LeanTransitiveVulnerabilityOccurrence {
 }
 
 export interface LeanVulnerabilitySummary {
+  scope: "direct_package";
+  latestAdvisoryModifiedAt?: string;
+  nonAffectingExamples?: NonNullable<
+    VulnerabilityReport["security"]
+  >["nonAffectingExamples"];
+  sourceCoverage?: "unknown";
+  feedFreshness?: "unknown";
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
   /** Affected advisories for the inspected version. Kept for compatibility. */
@@ -202,6 +210,7 @@ export interface LeanVulnerabilityReport {
   bundledAdvisoryGroups?: LeanBundledAdvisoryGroup[];
   bundledSourceDetails?: VulnerabilitySourceEntry[];
   upgradePaths?: string[];
+  upgradePathsStatus?: "candidates_only";
   transitive?: LeanTransitiveVulnerabilityAudit;
 }
 
@@ -291,6 +300,7 @@ export function buildPackageVulnerabilitiesSuccessPayload(
     const unique = Array.from(new Set(upgradePaths));
     unique.sort(compareVersionsAscending);
     payload.upgradePaths = unique;
+    payload.upgradePathsStatus = "candidates_only";
   }
 
   if (report.transitive !== undefined) {
@@ -343,7 +353,15 @@ function buildSummary(
   security: VulnerabilityReport["security"],
   advisories: readonly VulnerabilityDetail[],
 ): LeanVulnerabilitySummary {
-  const summary: LeanVulnerabilitySummary = { total };
+  const summary: LeanVulnerabilitySummary = { total, scope: "direct_package" };
+  if (total === 0) {
+    summary.sourceCoverage = "unknown";
+    summary.feedFreshness = "unknown";
+    if (security?.latestAdvisoryModifiedAt)
+      summary.latestAdvisoryModifiedAt = security.latestAdvisoryModifiedAt;
+    if (security?.nonAffectingExamples?.length)
+      summary.nonAffectingExamples = security.nonAffectingExamples;
+  }
   if (security) {
     summary.affectedVulnerabilityCount = security.affectedVulnerabilityCount;
     if (security.regularAffectedVulnerabilityCount !== undefined)
@@ -646,6 +664,16 @@ export function vulnSeverityLabel(
 
 function buildAdvisory(advisory: VulnerabilityDetail): LeanAdvisory {
   const lean: LeanAdvisory = {};
+  if (
+    advisory.relationship !== "RELATED" &&
+    (advisory.assessmentStatus === "AFFECTED" ||
+      (advisory.assessmentStatus === undefined &&
+        advisory.affectsInspectedVersion === true))
+  ) {
+    lean.fixEvidence = advisory.fixedInVersions?.length
+      ? "source_reported"
+      : "not_reported";
+  }
   if (advisory.advisoryPublications?.length)
     lean.advisoryPublications = advisory.advisoryPublications;
   if (advisory.relationship) lean.relationship = advisory.relationship;
@@ -924,7 +952,10 @@ export function formatPackageVulnerabilitiesTerminal(
             surface === "mcp"
               ? `Full advisory report: use details=true for ${fullReportScope}.`
               : [
-                  directId
+                  directId &&
+                  !payload.advisories?.some(
+                    (a) => a.id === directId && a.advisoryPublications?.length,
+                  )
                     ? `Full advisory report: ${advisoryReportCommand(directId)}`
                     : undefined,
                   `Full reports: add --details for ${fullReportScope}.`,
@@ -1011,13 +1042,65 @@ export function formatPackageVulnerabilitiesTerminal(
           publicationLinks,
         })
       : undefined;
+  const publishers = new Set<string>();
+  const excluded = payload.summary.nonAffectingExamples?.map(
+    ({ id, advisoryPublications }) => {
+      for (const publication of advisoryPublications ?? []) {
+        if (publication.advisoryId === id)
+          publishers.add(sanitizeIdentity(publication.sourcePublisher));
+      }
+      const ordered = [...(advisoryPublications ?? [])].sort(
+        (a, b) => Number(b.originalId === id) - Number(a.originalId === id),
+      );
+      const references = publicationLinks.references(
+        id,
+        ordered,
+        verbose ? Infinity : 1,
+      );
+      return references.trim() || sanitizeIdentity(id);
+    },
+  );
   const publicationsBlock = publicationLinks.format(width).join("\n");
 
   if (payload.summary.total === 0) {
     const lines = [headerLine];
     if (requestedLine) lines.push(requestedLine);
     lines.push(...filterLines);
-    lines.push(formatNoAffectedVulnerabilitiesLine(payload));
+    lines.push(
+      ...wrapTerminalProse(formatNoAffectedVulnerabilitiesLine(payload), width),
+    );
+    if (excluded?.length)
+      lines.push(
+        ...wrapTerminalProse(
+          `Non-affecting examples: ${excluded.join(", ")}`,
+          width,
+        ),
+      );
+    if (publishers.size)
+      lines.push(
+        ...wrapTerminalProse(
+          `Publishers in sample: ${[...publishers].join(", ")}`,
+          width,
+        ),
+      );
+    if (payload.summary.latestAdvisoryModifiedAt)
+      lines.push(
+        ...wrapTerminalProse(
+          `Latest advisory edit: ${sanitizeIdentity(payload.summary.latestAdvisoryModifiedAt)}`,
+          width,
+        ),
+      );
+    if (
+      !payload.filter &&
+      payload.version &&
+      payload.summary.assessmentStatus !== "UNSUPPORTED"
+    )
+      lines.push(
+        ...wrapTerminalProse(
+          "Source coverage and feed freshness unavailable.",
+          width,
+        ),
+      );
     lines.push(
       ...formatAssessmentLines(payload, surface, options.terminalWidth),
     );
@@ -1056,7 +1139,16 @@ export function formatPackageVulnerabilitiesTerminal(
   if (bundledBlock) blocks.push(bundledBlock);
 
   const upgradeFooter = formatUpgradeFooter(payload.upgradePaths);
-  if (upgradeFooter) blocks.push(upgradeFooter);
+  if (upgradeFooter || payload.advisories?.some((a) => a.fixEvidence)) {
+    const guidance = upgradeFooter
+      ? "Upgrade targets unverified. Review proposed upgrades separately."
+      : "Range bounds do not verify a fix or target. Review proposed upgrades separately.";
+    blocks.push(
+      [upgradeFooter, ...wrapTerminalProse(guidance, width)]
+        .filter(Boolean)
+        .join("\n"),
+    );
+  }
   if (relatedBlock) blocks.push(relatedBlock);
   if (assessmentNotice) blocks.push(assessmentNotice);
   if (transitiveBlock) blocks.push(transitiveBlock);
@@ -1238,7 +1330,7 @@ function formatSummaryLine(
         ? "regular package advisory"
         : "regular package advisories";
   const verb = n === 1 ? "affects" : "affect";
-  const base = `${n} ${noun} ${verb} this version`;
+  const base = `${n} ${noun} ${verb} this version (direct package)`;
   // Colour reflects caller risk: yellow/warn when the inspected version
   // is affected; plain text when clean.
   if (n > 0 && payload.summary.affected === true) {
@@ -1320,6 +1412,12 @@ function formatAssessmentHintLines(
 function formatNoAffectedVulnerabilitiesLine(
   payload: LeanVulnerabilityReport,
 ): string {
+  if (payload.summary.assessmentStatus === "UNSUPPORTED")
+    return "Direct vulnerability assessment unsupported.";
+  if (!payload.version || payload.summary.assessmentStatus === "NOT_ASSESSED")
+    return "Direct vulnerability assessment unavailable.";
+  if (payload.summary.affectedVulnerabilityCount === undefined)
+    return "Direct vulnerability assessment unavailable.";
   const selectedAdvisoryCount = payload.advisories?.length ?? 0;
   if (
     payload.summary.assessmentComplete === false ||
@@ -1330,15 +1428,15 @@ function formatNoAffectedVulnerabilitiesLine(
   }
   if (payload.filter?.advisoryScope === "non_affecting") {
     if (selectedAdvisoryCount > 0) {
-      return "No active vulnerabilities affect this version; non-affecting advisories are listed below.";
+      return "No known direct vulnerabilities found; non-affecting advisories are listed below.";
     }
-    return "No active vulnerabilities affect this version; no non-affecting advisories match the current filter.";
+    return "No known direct vulnerabilities found; no non-affecting advisories match the current filter.";
   }
   if (payload.filter?.advisoryScope === "all") {
     if (selectedAdvisoryCount > 0) {
-      return "No active vulnerabilities affect this version; package advisories are listed below.";
+      return "No known direct vulnerabilities found; package advisories are listed below.";
     }
-    return "No active vulnerabilities affect this version; no package advisories match the current filter.";
+    return "No known direct vulnerabilities found; no package advisories match the current filter.";
   }
   if (payload.filter !== undefined) {
     return "No vulnerabilities matching the filter affect this version.";
@@ -1347,9 +1445,9 @@ function formatNoAffectedVulnerabilitiesLine(
   if (nonAffecting > 0) {
     const noun = nonAffecting === 1 ? "advisory" : "advisories";
     const verb = nonAffecting === 1 ? "does" : "do";
-    return `No active vulnerabilities affect this version (${nonAffecting} ${noun} ${verb} not apply).`;
+    return `No known direct vulnerabilities found (${nonAffecting} ${noun} ${verb} not apply).`;
   }
-  return "No active vulnerabilities affect this version.";
+  return "No known direct vulnerabilities found.";
 }
 
 function formatSelectedAdvisoryCountLine(
@@ -1672,7 +1770,12 @@ function formatAdvisoryLines(
     );
   }
   if (advisory.fixedIn && advisory.fixedIn.length > 0) {
-    pushRow("fixed in", advisory.fixedIn.map(sanitizeIdentity).join(", "));
+    pushRow(
+      "fixed in",
+      `${advisory.fixedIn.map(sanitizeIdentity).join(", ")} (source-reported)`,
+    );
+  } else if (advisory.fixEvidence === "not_reported") {
+    pushRow("fix", "none reported");
   }
   const sourceFix = advisory.verifiedSourceFix;
   if (sourceFix) {
