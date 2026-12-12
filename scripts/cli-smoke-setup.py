@@ -138,6 +138,10 @@ def main():
         cases.extend([(True, False), (False, True), (True, True)])
         for color in (False, True):
             expected = run(typescript, ["mcp"], True, True, color)
+            if color:
+                assert b"\x1b[1m\x1b[36mClaude Code" in expected
+            else:
+                assert b"\x1b" not in expected
             assert run(native, ["mcp"], True, True, color) == expected
             print(f"PASS terminal setup color={color}")
 
