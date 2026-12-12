@@ -32,6 +32,7 @@ export type MappedErrorCode =
   | "RAW_DIFF_UNAVAILABLE"
   | "BACKEND_ERROR"
   | "TIMEOUT"
+  | "KEYCHAIN_TIMEOUT"
   | "RATE_LIMITED"
   | "PROTOCOL_ERROR"
   | "UPDATE_REQUIRED"

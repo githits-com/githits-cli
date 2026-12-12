@@ -74,6 +74,9 @@ export async function pkgVulnsAction(
       ...builtParams,
       includeVulnerabilityEvidence:
         options.json === true || options.verbose === true,
+      ...(options.verbose !== true && options.details !== true
+        ? { compactEvidence: true }
+        : {}),
       includeTransitiveAdvisoryDetails:
         options.json === true ||
         (options.verbose === true &&
@@ -129,8 +132,9 @@ function handlePkgVulnsCommandError(error: unknown, json: boolean): never {
 
 const PKG_VULNS_DESCRIPTION = `Show known vulnerabilities for a package, with severity, affected ranges and fix evidence.
 CLI text shows every selected direct and transitive advisory row. --verbose expands
-assessment fields, including aliases, dates and complete range/fix evidence; row
-count is unchanged. --json returns structured assessment data.
+assessment fields without changing the advisory row count. --json returns compact
+structured assessments. Add --verbose in either mode for bundled evidence and
+full coverage gaps with recovery steps and retry times when available.
 
 Use --details to include full advisory text and source metadata from OSV for every
 selected direct advisory. This adds live source reads and can produce long output;
@@ -182,7 +186,7 @@ export function registerPkgVulnsCommand(pkgCommand: Command): Command {
     )
     .option(
       "-v, --verbose",
-      "Expand assessment fields: aliases, dates, malicious-advisory markers and complete range/fix evidence; row count is unchanged",
+      "Show complete range/fix evidence, bundled evidence and coverage gap recovery steps in text or JSON",
     )
     .option(
       "--details",

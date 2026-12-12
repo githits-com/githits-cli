@@ -24,6 +24,7 @@ import { version } from "../../package.json";
 import { createContainer } from "../container.js";
 import { loadExperimentalSettings } from "../services/experimental-config.js";
 import { FileSystemServiceImpl } from "../services/filesystem-service.js";
+import { keychainWaitNotice } from "../services/keyring-service.js";
 import { updateInstalledMcpSkill } from "../services/mcp-skill-update.js";
 
 const LOCAL_MCP_SERVER_METADATA = { name: "githits", version };
@@ -76,6 +77,7 @@ export async function startMcpServer(
         termsRemediation: options.termsRemediation ?? LOCAL_TERMS_REMEDIATION,
         progress: options.progress,
         traceTool: options.traceTool,
+        withToolNotices: (report, run) => keychainWaitNotice.run(report, run),
       });
       if (era === "modern") skill.attach(server);
       return server;

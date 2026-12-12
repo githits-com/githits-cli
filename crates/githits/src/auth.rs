@@ -15,6 +15,7 @@ use crate::{Failure, auth_failure, configuration, service_url};
 pub(crate) use auto_login::AutoLogin;
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, ApiError, BearerToken, Url};
+pub(crate) use keychain::read::{KEYCHAIN_WAIT_NOTICE, WAIT_MESSAGE, WaitNotice};
 pub(crate) use login::{LoginArgs, PORT_REQUIREMENT};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,6 +36,15 @@ pub(crate) fn add_terms_action(error: &mut Failure) {
         error.message = format!("Terms acceptance required. Run `{ACTION}`, then retry.");
         details.insert("action".into(), json!(ACTION));
     }
+}
+
+#[cfg(test)]
+pub(crate) async fn stalled_keychain_fixture_error() -> Failure {
+    let (_home, store) = storage::tests::stalled_keychain_fixture();
+    session::resolve(Arc::new(store))
+        .await
+        .err()
+        .expect("a stalled keychain read returns a failure")
 }
 
 pub struct Environment {
@@ -151,6 +161,11 @@ impl Credential {
             async move {
                 let fresh = match credential.force_refresh().await {
                     Ok(Some(fresh)) => fresh,
+                    Err(error) if error.code == keychain::READ_TIMEOUT_CODE => {
+                        return Err(ApiError::KeychainReadTimeout {
+                            message: error.message,
+                        });
+                    }
                     Err(error) if matches!(error.code, "TIMEOUT" | "NETWORK") => {
                         return Err(ApiError::AuthenticationRefreshTimeout {
                             message: error.message,

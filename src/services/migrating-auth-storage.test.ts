@@ -1,5 +1,8 @@
 import { describe, expect, it, mock } from "bun:test";
-import { KeychainUnavailableError } from "./keyring-service.js";
+import {
+  KeychainReadTimeoutError,
+  KeychainUnavailableError,
+} from "./keyring-service.js";
 import { MigratingAuthStorage } from "./migrating-auth-storage.js";
 import { AuthStoragePolicyError } from "./mode-aware-file-auth-storage.js";
 import {
@@ -60,6 +63,22 @@ describe("MigratingAuthStorage", () => {
 
     await expect(storage.loadTokens(BASE_URL)).resolves.toEqual(token);
     expect(metadata.saveFromTokens).toHaveBeenCalledWith(BASE_URL, token);
+  });
+
+  it("preserves a keychain read deadline when clearing credentials", async () => {
+    const timeout = new KeychainReadTimeoutError();
+    const primary = createMockAuthStorage({
+      clearAuthSession: mock(async () => {
+        throw timeout;
+      }),
+    });
+    const storage = new MigratingAuthStorage(
+      primary,
+      createMockAuthStorage(),
+      createMockAuthStorage(),
+      "keychain",
+    );
+    await expect(storage.clearAuthSession(BASE_URL)).rejects.toBe(timeout);
   });
 
   it("clears metadata when clearing auth session", async () => {

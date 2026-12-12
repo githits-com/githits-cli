@@ -1,4 +1,4 @@
-use super::{McpServer, mcp_skill, quick_start_guide};
+use super::{McpServer, ProgressSequence, mcp_skill, quick_start_guide};
 use githits_tools::PkgInfoInput;
 use rmcp::ServiceExt;
 use serde_json::{Value, json};
@@ -30,9 +30,18 @@ struct Peer {
 
 impl Peer {
     fn start() -> Self {
+        Self::start_with_package_handler(|_: PkgInfoInput| async {
+            panic!("no API calls for MCP bootstrap")
+        })
+    }
+
+    fn start_with_package_handler<F, Output>(handler: F) -> Self
+    where
+        F: Fn(PkgInfoInput) -> Output + Send + Sync + 'static,
+        Output: Future<Output = Result<crate::PackageOutput, crate::Failure>> + Send + 'static,
+    {
         let (client, transport) = tokio::io::duplex(16_384);
-        let server =
-            McpServer(|_: PkgInfoInput| async { panic!("no API calls for MCP bootstrap") });
+        let server = McpServer(handler);
         let task = tokio::spawn(async move {
             server
                 .serve(transport)
@@ -72,14 +81,18 @@ impl Peer {
         }
         self.transmit(json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}))
             .await;
+        let reply = self.receive().await;
+        assert_eq!(reply["id"], self.id);
+        reply
+    }
+
+    async fn receive(&mut self) -> Value {
         let reply = timeout(TEST_TIMEOUT, self.output.next_line())
             .await
             .expect("server answers")
             .unwrap()
             .expect("server stays connected");
-        let reply: Value = serde_json::from_str(&reply).unwrap();
-        assert_eq!(reply["id"], self.id);
-        reply
+        serde_json::from_str(&reply).unwrap()
     }
 
     async fn initialize(&mut self, revision: &str) {
@@ -96,7 +109,7 @@ impl Peer {
         assert_eq!(reply["result"]["protocolVersion"], revision, "{reply}");
         assert_eq!(
             reply["result"]["capabilities"],
-            json!({"tools": {"listChanged": true}})
+            json!({"tools": {"listChanged": true}, "logging": {}})
         );
         self.transmit(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
             .await;
@@ -122,6 +135,77 @@ impl Peer {
     }
 }
 
+#[test]
+fn keychain_notice_preserves_research_progress_order() {
+    let mut progress = ProgressSequence {
+        latest: -1.0,
+        offset: 0.0,
+    };
+    assert_eq!(progress.next(Some(0.0)), 0.0);
+    assert_eq!(progress.next(Some(0.5)), 0.5);
+    assert_eq!(progress.next(None), 1.5);
+    assert_eq!(progress.next(Some(2.0)), 3.0);
+}
+
+#[tokio::test]
+async fn keychain_wait_notice_reaches_stdio_clients_before_the_typed_timeout() {
+    for version in [MODERN, LEGACY[4]] {
+        let mut peer = Peer::start_with_package_handler(|_: PkgInfoInput| async {
+            Err(crate::auth::stalled_keychain_fixture_error().await)
+        });
+        if version == MODERN {
+            let discovery = peer.call("server/discover", json!({})).await;
+            assert_eq!(discovery["result"]["capabilities"]["logging"], json!({}));
+        } else {
+            peer.initialize(version).await;
+        }
+        for progress_token in [None, Some(0)] {
+            let mut meta = json!({});
+            if version == MODERN {
+                meta["io.modelcontextprotocol/protocolVersion"] = json!(version);
+                meta["io.modelcontextprotocol/clientCapabilities"] = json!({});
+            }
+            if let Some(token) = progress_token {
+                meta["progressToken"] = json!(token);
+            }
+            peer.id += 1;
+            peer.transmit(json!({
+                "jsonrpc": "2.0", "id": peer.id, "method": "tools/call", "params": {
+                    "name": "pkg_info", "arguments": {"target": "pypi:apsw", "format": "json"},
+                    "_meta": meta,
+                }
+            }))
+            .await;
+            let notice = peer.receive().await;
+            let message = crate::auth::WAIT_MESSAGE;
+            if let Some(token) = progress_token {
+                assert_eq!(notice["method"], "notifications/progress");
+                assert_eq!(notice["params"]["progressToken"], token);
+                assert_eq!(notice["params"]["message"], message);
+            } else {
+                assert_eq!(notice["method"], "notifications/message");
+                assert_eq!(notice["params"]["logger"], "githits.keychain");
+                assert_eq!(notice["params"]["data"], message);
+            }
+            let response = peer.receive().await;
+            assert_eq!(response["id"], peer.id);
+            assert_eq!(response["result"]["isError"], true);
+            let error: Value =
+                serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(error["code"], "KEYCHAIN_TIMEOUT");
+            assert_eq!(error["retryable"], true);
+            assert!(
+                error["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("unlock the keychain, then retry")
+            );
+        }
+        peer.finish().await;
+    }
+}
+
 #[tokio::test]
 async fn discovery_keeps_legacy_initialize_available_and_catalogs_agree() {
     let mut modern = Peer::start();
@@ -131,6 +215,7 @@ async fn discovery_keeps_legacy_initialize_available_and_catalogs_agree() {
         discovery["result"]["capabilities"],
         json!({
             "tools": {"listChanged": true},
+            "logging": {},
             "resources": {"listChanged": true},
             "extensions": {"io.modelcontextprotocol/skills": {"directoryRead": true}}
         })

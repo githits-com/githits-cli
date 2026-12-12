@@ -22,7 +22,7 @@ describe("KeychainAuthStorage", () => {
     it("returns parsed TokenData for valid JSON", async () => {
       const tokenData = createValidTokenData();
       const keyring = createMockKeyringService({
-        getPassword: mock(() => JSON.stringify(tokenData)),
+        getPassword: mock(async () => JSON.stringify(tokenData)),
       });
       const storage = new KeychainAuthStorage(keyring);
 
@@ -32,7 +32,7 @@ describe("KeychainAuthStorage", () => {
 
     it("returns null for corrupt JSON in keyring", async () => {
       const keyring = createMockKeyringService({
-        getPassword: mock(() => "not valid json{{{"),
+        getPassword: mock(async () => "not valid json{{{"),
       });
       const storage = new KeychainAuthStorage(keyring);
 
@@ -42,7 +42,7 @@ describe("KeychainAuthStorage", () => {
 
     it("returns null for JSON missing required fields", async () => {
       const keyring = createMockKeyringService({
-        getPassword: mock(() => JSON.stringify({ accessToken: "abc" })),
+        getPassword: mock(async () => JSON.stringify({ accessToken: "abc" })),
       });
       const storage = new KeychainAuthStorage(keyring);
 
@@ -52,7 +52,7 @@ describe("KeychainAuthStorage", () => {
 
     it("returns null for empty-string fields", async () => {
       const keyring = createMockKeyringService({
-        getPassword: mock(() =>
+        getPassword: mock(async () =>
           JSON.stringify({
             accessToken: "",
             refreshToken: "valid",
@@ -69,7 +69,7 @@ describe("KeychainAuthStorage", () => {
 
     it("returns null for non-object JSON values", async () => {
       const keyring = createMockKeyringService({
-        getPassword: mock(() => '"just a string"'),
+        getPassword: mock(async () => '"just a string"'),
       });
       const storage = new KeychainAuthStorage(keyring);
 
@@ -79,7 +79,7 @@ describe("KeychainAuthStorage", () => {
 
     it("normalizes trailing slashes on base URL", async () => {
       const tokenData = createValidTokenData();
-      const getPassword = mock(() => JSON.stringify(tokenData));
+      const getPassword = mock(async () => JSON.stringify(tokenData));
       const keyring = createMockKeyringService({ getPassword });
       const storage = new KeychainAuthStorage(keyring);
 
@@ -95,7 +95,7 @@ describe("KeychainAuthStorage", () => {
   describe("saveTokens", () => {
     it("serializes and stores with correct key", async () => {
       const setPassword = mock(
-        (_service: string, _account: string, _password: string) => {},
+        async (_service: string, _account: string, _password: string) => {},
       );
       const keyring = createMockKeyringService({ setPassword });
       const storage = new KeychainAuthStorage(keyring);
@@ -113,7 +113,9 @@ describe("KeychainAuthStorage", () => {
 
   describe("clearTokens", () => {
     it("calls deletePassword with correct key", async () => {
-      const deletePassword = mock((_service: string, _account: string) => true);
+      const deletePassword = mock(
+        async (_service: string, _account: string) => true,
+      );
       const keyring = createMockKeyringService({ deletePassword });
       const storage = new KeychainAuthStorage(keyring);
 
@@ -127,7 +129,7 @@ describe("KeychainAuthStorage", () => {
 
     it("propagates KeychainUnavailableError from deletePassword", async () => {
       const keyring = createMockKeyringService({
-        deletePassword: mock(() => {
+        deletePassword: mock(async () => {
           throw new KeychainUnavailableError("access denied");
         }),
       });
@@ -140,9 +142,9 @@ describe("KeychainAuthStorage", () => {
 
     it("clearActiveTokensIfUnchanged delegates to the single-backend CAS clear", async () => {
       const token = createValidTokenData();
-      const deletePassword = mock(() => true);
+      const deletePassword = mock(async () => true);
       const keyring = createMockKeyringService({
-        getPassword: mock(() => JSON.stringify(token)),
+        getPassword: mock(async () => JSON.stringify(token)),
         deletePassword,
       });
       const storage = new KeychainAuthStorage(keyring);
@@ -157,7 +159,7 @@ describe("KeychainAuthStorage", () => {
     });
 
     it("clearActiveClient delegates to clearClient", async () => {
-      const deletePassword = mock(() => true);
+      const deletePassword = mock(async () => true);
       const keyring = createMockKeyringService({ deletePassword });
       const storage = new KeychainAuthStorage(keyring);
 
@@ -171,7 +173,7 @@ describe("KeychainAuthStorage", () => {
 
   describe("clearAuthSession", () => {
     it("attempts client cleanup even when token cleanup fails", async () => {
-      const deletePassword = mock((_service: string, account: string) => {
+      const deletePassword = mock(async (_service: string, account: string) => {
         if (account.startsWith("v1:tokens:")) {
           throw new KeychainUnavailableError("token delete failed");
         }
@@ -202,7 +204,9 @@ describe("KeychainAuthStorage", () => {
 
     it("returns parsed ClientRegistration for valid JSON", async () => {
       const keyring = createMockKeyringService({
-        getPassword: mock(() => JSON.stringify(defaultClientRegistration)),
+        getPassword: mock(async () =>
+          JSON.stringify(defaultClientRegistration),
+        ),
       });
       const storage = new KeychainAuthStorage(keyring);
 
@@ -212,7 +216,9 @@ describe("KeychainAuthStorage", () => {
 
     it("returns null for JSON missing required fields", async () => {
       const keyring = createMockKeyringService({
-        getPassword: mock(() => JSON.stringify({ clientId: "only-this" })),
+        getPassword: mock(async () =>
+          JSON.stringify({ clientId: "only-this" }),
+        ),
       });
       const storage = new KeychainAuthStorage(keyring);
 
@@ -222,7 +228,7 @@ describe("KeychainAuthStorage", () => {
 
     it("returns null for empty-string fields", async () => {
       const keyring = createMockKeyringService({
-        getPassword: mock(() =>
+        getPassword: mock(async () =>
           JSON.stringify({
             clientId: "",
             clientSecret: "valid",
@@ -238,7 +244,7 @@ describe("KeychainAuthStorage", () => {
     });
 
     it("uses correct key prefix for clients", async () => {
-      const getPassword = mock(() => null);
+      const getPassword = mock(async () => null);
       const keyring = createMockKeyringService({ getPassword });
       const storage = new KeychainAuthStorage(keyring);
 
@@ -254,7 +260,7 @@ describe("KeychainAuthStorage", () => {
   describe("saveClient", () => {
     it("serializes and stores with correct key", async () => {
       const setPassword = mock(
-        (_service: string, _account: string, _password: string) => {},
+        async (_service: string, _account: string, _password: string) => {},
       );
       const keyring = createMockKeyringService({ setPassword });
       const storage = new KeychainAuthStorage(keyring);
@@ -271,7 +277,9 @@ describe("KeychainAuthStorage", () => {
 
   describe("clearClient", () => {
     it("calls deletePassword with correct key", async () => {
-      const deletePassword = mock((_service: string, _account: string) => true);
+      const deletePassword = mock(
+        async (_service: string, _account: string) => true,
+      );
       const keyring = createMockKeyringService({ deletePassword });
       const storage = new KeychainAuthStorage(keyring);
 
@@ -285,7 +293,7 @@ describe("KeychainAuthStorage", () => {
 
     it("propagates KeychainUnavailableError from deletePassword", async () => {
       const keyring = createMockKeyringService({
-        deletePassword: mock(() => {
+        deletePassword: mock(async () => {
           throw new KeychainUnavailableError("access denied");
         }),
       });

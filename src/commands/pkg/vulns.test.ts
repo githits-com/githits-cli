@@ -77,10 +77,15 @@ describe("pkg vulns help", () => {
       "CLI text shows every selected direct and transitive advisory row",
     );
     expect(singleLineDescription).toContain(
-      "row count is unchanged. --json returns structured assessment data",
+      "without changing the advisory row count. --json returns compact structured assessments",
     );
-    expect(verboseOption?.description).toContain("complete range/fix evidence");
-    expect(verboseOption?.description).toContain("row count is unchanged");
+    expect(singleLineDescription).toContain(
+      "full coverage gaps with recovery steps and retry times",
+    );
+    expect(verboseOption?.description).toContain("bundled evidence");
+    expect(verboseOption?.description).toContain(
+      "coverage gap recovery steps in text or JSON",
+    );
   });
 
   it("registers --transitive with truthful opt-in guidance", () => {
@@ -357,6 +362,7 @@ describe("pkgVulnsAction", () => {
       includeTransitive?: boolean;
       includeTransitiveAdvisoryDetails?: boolean;
       includeVulnerabilityEvidence?: boolean;
+      compactEvidence?: boolean;
     };
     expect(params).toEqual({
       registry: "NPM",
@@ -368,6 +374,7 @@ describe("pkgVulnsAction", () => {
       advisoryScope: "ALL",
       includeTransitiveAdvisoryDetails: true,
       includeVulnerabilityEvidence: true,
+      compactEvidence: true,
     });
     const payload = JSON.parse(logSpy.mock.calls[0]?.[0] as string) as {
       filter?: unknown;
@@ -399,19 +406,44 @@ describe("pkgVulnsAction", () => {
     logSpy.mockRestore();
   });
 
-  it("--json --verbose matches --json", async () => {
+  it("expands JSON coverage gap counts into recovery evidence with --verbose", async () => {
     const logSpy = spyOn(console, "log").mockImplementation(() => {});
+    const gapKey = {
+      check: "shipped_components",
+      reason: "diverged_git_fix_boundary",
+    };
+    const gap = {
+      ...gapKey,
+      message: "The upstream fix history diverges.",
+      nextStep: "Check the publisher's affected releases.",
+      retryAt: "2026-12-10T18:30:00+02:00",
+    };
+    const packageIntelligenceService = createMockPackageIntelligenceService({
+      packageVulnerabilities: async ({ compactEvidence }) => ({
+        ...defaultVulnerabilityReport,
+        security: {
+          affectedVulnerabilityCount: 0,
+          nonAffectingVulnerabilityCount: 0,
+          allVulnerabilityCount: 0,
+          ...(compactEvidence
+            ? { coverageGapCounts: [{ ...gapKey, count: 1 }] }
+            : { coverageGaps: [gap] }),
+        },
+      }),
+    });
+    const deps = createDeps({ packageIntelligenceService });
 
-    await pkgVulnsAction("npm:express", { json: true }, createDeps());
-    await pkgVulnsAction(
-      "npm:express",
-      { json: true, verbose: true },
-      createDeps(),
-    );
+    await pkgVulnsAction("npm:express", { json: true }, deps);
+    await pkgVulnsAction("npm:express", { json: true, verbose: true }, deps);
 
-    expect(JSON.parse(logSpy.mock.calls[1]?.[0] as string)).toEqual(
-      JSON.parse(logSpy.mock.calls[0]?.[0] as string),
-    );
+    const compact = JSON.parse(logSpy.mock.calls[0]?.[0] as string);
+    const expanded = JSON.parse(logSpy.mock.calls[1]?.[0] as string);
+    expect(compact).toHaveProperty("summary.coverageGapCounts", [
+      { ...gapKey, count: 1 },
+    ]);
+    expect(compact).not.toHaveProperty("summary.coverageGaps");
+    expect(expanded).toHaveProperty("summary.coverageGaps", [gap]);
+    expect(expanded).not.toHaveProperty("summary.coverageGapCounts");
     logSpy.mockRestore();
   });
 

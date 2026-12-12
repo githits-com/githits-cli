@@ -166,8 +166,8 @@ async function main(): Promise<void> {
     NO_COLOR: "1",
   };
 
-  function chunks(account: string, expected: boolean): string[] {
-    const value = raw.getPassword(SERVICE, account);
+  async function chunks(account: string, expected: boolean): Promise<string[]> {
+    const value = await raw.getPassword(SERVICE, account);
     ok(value !== null, "Missing Windows keychain record");
     const sentinel = parseChunkedSentinel(value);
     if (!expected) {
@@ -181,21 +181,23 @@ async function main(): Promise<void> {
       sentinel && sentinel.count > 1 && sentinel.count <= 100,
       "Expected a Windows chunked record",
     );
-    return Array.from({ length: sentinel.count }, (_, index) => {
+    const keys: string[] = [];
+    for (let index = 0; index < sentinel.count; index++) {
       const key = chunkKey(account, sentinel.writeId, index);
       knownChunks.add(key);
       ok(
-        raw.getPassword(SERVICE, key) !== null,
+        (await raw.getPassword(SERVICE, key)) !== null,
         "Missing Windows credential chunk",
       );
-      return key;
-    });
+      keys.push(key);
+    }
+    return keys;
   }
 
-  function verifyRemoved(keys: readonly string[]): void {
+  async function verifyRemoved(keys: readonly string[]): Promise<void> {
     for (const key of keys) {
       ok(
-        raw.getPassword(SERVICE, key) === null,
+        (await raw.getPassword(SERVICE, key)) === null,
         "Windows retained a retired credential chunk",
       );
       knownChunks.delete(key);
@@ -212,7 +214,9 @@ async function main(): Promise<void> {
       accessToken: before,
       expiresAt: CREATED_AT,
     });
-    const previous = windows ? chunks(tokensAccount, before === long) : [];
+    const previous = windows
+      ? await chunks(tokensAccount, before === long)
+      : [];
     nextAccess = after;
     const discoveryBefore = discoveryRequests;
     const tokensBefore = tokenRequests;
@@ -251,9 +255,9 @@ async function main(): Promise<void> {
           ),
         "Native Windows auth lock did not record a TypeScript-compatible process timestamp",
       );
-      chunks(tokensAccount, after === long);
+      await chunks(tokensAccount, after === long);
     } else verifySecretServiceItem(tokensAccount, true);
-    verifyRemoved(previous);
+    await verifyRemoved(previous);
   }
 
   try {
@@ -277,8 +281,8 @@ async function main(): Promise<void> {
     }
     await storage.saveAuthSession(scope, client, initial);
     if (windows) {
-      chunks(tokensAccount, false);
-      chunks(clientAccount, true);
+      await chunks(tokensAccount, false);
+      await chunks(clientAccount, true);
     } else {
       verifySecretServiceItem(tokensAccount, true);
       verifySecretServiceItem(clientAccount, true);
@@ -308,7 +312,7 @@ async function main(): Promise<void> {
         (await storage.loadClient(scope)) === null,
       "Native logout did not remove both fixture records",
     );
-    if (windows) verifyRemoved([...knownChunks]);
+    if (windows) await verifyRemoved([...knownChunks]);
     else {
       verifySecretServiceItem(tokensAccount, false);
       verifySecretServiceItem(clientAccount, false);
@@ -322,7 +326,7 @@ async function main(): Promise<void> {
     try {
       await storage.clearAuthSession(scope);
       if (creationTest) await storage.clearTokens(createScope);
-      for (const key of knownChunks) raw.deletePassword(SERVICE, key);
+      for (const key of knownChunks) await raw.deletePassword(SERVICE, key);
     } finally {
       await oauth.stop(true);
       isolated.cleanup();

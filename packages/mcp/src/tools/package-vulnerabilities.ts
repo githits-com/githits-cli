@@ -70,7 +70,7 @@ const schema: ZodRawShape = {
     .boolean()
     .optional()
     .describe(
-      "Text output only. Show every selected assessment row and expand its fields (aliases, dates, ranges and fixes). Full source reports require details=true, including with format=json.",
+      "Expand bundled evidence and coverage gaps in text or JSON, and show all selected assessment rows in text. Use details=true for full OSV source reports.",
     ),
   format: z
     .enum(["text", "json"])
@@ -120,6 +120,9 @@ export function createPackageVulnerabilitiesTool(
           ...builtParams,
           includeVulnerabilityEvidence:
             args.format === "json" || args.verbose === true,
+          ...(args.verbose !== true && args.details !== true
+            ? { compactEvidence: true }
+            : {}),
           includeTransitiveAdvisoryDetails:
             args.format === "json" ||
             (args.verbose === true &&

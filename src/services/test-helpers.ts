@@ -1195,9 +1195,9 @@ export function createMockKeyringService(
   impl: Partial<KeyringService> = {},
 ): KeyringService {
   return {
-    getPassword: mock(() => null),
-    setPassword: mock(() => {}),
-    deletePassword: mock(() => false),
+    getPassword: mock(async () => null),
+    setPassword: mock(async () => {}),
+    deletePassword: mock(async () => false),
     ...impl,
   };
 }

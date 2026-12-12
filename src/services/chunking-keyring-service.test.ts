@@ -6,7 +6,10 @@ import {
   parseChunkedSentinel,
   splitIntoChunks,
 } from "./chunking-keyring-service.js";
-import type { KeyringService } from "./keyring-service.js";
+import {
+  KeychainReadTimeoutError,
+  type KeyringService,
+} from "./keyring-service.js";
 import { createMockKeyringService } from "./test-helpers.js";
 
 /**
@@ -19,12 +22,12 @@ function createInMemoryKeyring(): KeyringService {
   const compositeKey = (service: string, account: string): string =>
     `${service}::${account}`;
   return {
-    getPassword: (service: string, account: string) =>
+    getPassword: async (service: string, account: string) =>
       store.get(compositeKey(service, account)) ?? null,
-    setPassword: (service: string, account: string, password: string) => {
+    setPassword: async (service: string, account: string, password: string) => {
       store.set(compositeKey(service, account), password);
     },
-    deletePassword: (service: string, account: string) =>
+    deletePassword: async (service: string, account: string) =>
       store.delete(compositeKey(service, account)),
   };
 }
@@ -107,28 +110,45 @@ describe("pure helpers", () => {
 });
 
 describe("ChunkingKeyringService", () => {
+  it("preserves a timed-out sentinel read and skips keychain mutations", async () => {
+    const timeout = new KeychainReadTimeoutError();
+    const inner = createMockKeyringService({
+      getPassword: mock(async () => {
+        throw timeout;
+      }),
+    });
+    const keyring = new ChunkingKeyringService(inner);
+    await expect(keyring.setPassword(SERVICE, ACCOUNT, "fixture")).rejects.toBe(
+      timeout,
+    );
+    await expect(keyring.deletePassword(SERVICE, ACCOUNT)).rejects.toBe(
+      timeout,
+    );
+    expect(inner.setPassword).not.toHaveBeenCalled();
+    expect(inner.deletePassword).not.toHaveBeenCalled();
+  });
   const SERVICE = "githits";
   const ACCOUNT = "v1:tokens:https://mcp.githits.com";
 
   describe("getPassword", () => {
-    it("returns null when inner returns null", () => {
+    it("returns null when inner returns null", async () => {
       const inner = createMockKeyringService();
       const chunking = new ChunkingKeyringService(inner);
 
-      expect(chunking.getPassword(SERVICE, ACCOUNT)).toBeNull();
+      expect(await chunking.getPassword(SERVICE, ACCOUNT)).toBeNull();
     });
 
-    it("returns value directly when not chunked", () => {
+    it("returns value directly when not chunked", async () => {
       const json = '{"accessToken":"abc"}';
       const inner = createMockKeyringService({
-        getPassword: mock(() => json),
+        getPassword: mock(async () => json),
       });
       const chunking = new ChunkingKeyringService(inner);
 
-      expect(chunking.getPassword(SERVICE, ACCOUNT)).toBe(json);
+      expect(await chunking.getPassword(SERVICE, ACCOUNT)).toBe(json);
     });
 
-    it("reassembles chunked value from multiple entries", () => {
+    it("reassembles chunked value from multiple entries", async () => {
       const store = new Map<string, string>();
       store.set(ACCOUNT, "CHUNKED:wid123:3");
       store.set(`${ACCOUNT}:chunk:wid123:0`, "aaa");
@@ -136,22 +156,22 @@ describe("ChunkingKeyringService", () => {
       store.set(`${ACCOUNT}:chunk:wid123:2`, "ccc");
       const inner = createMockKeyringService({
         getPassword: mock(
-          (_s: string, account: string) => store.get(account) ?? null,
+          async (_s: string, account: string) => store.get(account) ?? null,
         ),
       });
       const chunking = new ChunkingKeyringService(inner);
 
-      expect(chunking.getPassword(SERVICE, ACCOUNT)).toBe("aaabbbccc");
+      expect(await chunking.getPassword(SERVICE, ACCOUNT)).toBe("aaabbbccc");
     });
 
-    it("returns null when a chunk is missing", () => {
+    it("returns null when a chunk is missing", async () => {
       const store = new Map<string, string>();
       store.set(ACCOUNT, "CHUNKED:wid123:2");
       store.set(`${ACCOUNT}:chunk:wid123:0`, "aaa");
       // chunk:1 missing
       const inner = createMockKeyringService({
         getPassword: mock(
-          (_s: string, account: string) => store.get(account) ?? null,
+          async (_s: string, account: string) => store.get(account) ?? null,
         ),
       });
       const chunking = new ChunkingKeyringService(inner);
@@ -159,20 +179,20 @@ describe("ChunkingKeyringService", () => {
       const originalError = console.error;
       console.error = mock(() => {});
       try {
-        const result = chunking.getPassword(SERVICE, ACCOUNT);
+        const result = await chunking.getPassword(SERVICE, ACCOUNT);
         expect(result).toBeNull();
       } finally {
         console.error = originalError;
       }
     });
 
-    it("logs warning when a chunk is missing", () => {
+    it("logs warning when a chunk is missing", async () => {
       const store = new Map<string, string>();
       store.set(ACCOUNT, "CHUNKED:wid123:2");
       store.set(`${ACCOUNT}:chunk:wid123:0`, "aaa");
       const inner = createMockKeyringService({
         getPassword: mock(
-          (_s: string, account: string) => store.get(account) ?? null,
+          async (_s: string, account: string) => store.get(account) ?? null,
         ),
       });
       const chunking = new ChunkingKeyringService(inner);
@@ -181,7 +201,7 @@ describe("ChunkingKeyringService", () => {
       const originalError = console.error;
       console.error = errorFn;
       try {
-        chunking.getPassword(SERVICE, ACCOUNT);
+        await chunking.getPassword(SERVICE, ACCOUNT);
       } finally {
         console.error = originalError;
       }
@@ -191,69 +211,69 @@ describe("ChunkingKeyringService", () => {
       expect(firstCallArg).toContain("Incomplete chunked");
     });
 
-    it("returns null for invalid sentinel format", () => {
+    it("returns null for invalid sentinel format", async () => {
       const inner = createMockKeyringService({
-        getPassword: mock(() => "CHUNKED:badformat"),
+        getPassword: mock(async () => "CHUNKED:badformat"),
       });
       const chunking = new ChunkingKeyringService(inner);
 
-      expect(chunking.getPassword(SERVICE, ACCOUNT)).toBeNull();
+      expect(await chunking.getPassword(SERVICE, ACCOUNT)).toBeNull();
     });
   });
 
   describe("setPassword", () => {
-    it("stores directly when value fits within limit", () => {
+    it("stores directly when value fits within limit", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner, 100);
 
-      chunking.setPassword(SERVICE, ACCOUNT, "small-value");
+      await chunking.setPassword(SERVICE, ACCOUNT, "small-value");
 
-      expect(inner.getPassword(SERVICE, ACCOUNT)).toBe("small-value");
+      expect(await inner.getPassword(SERVICE, ACCOUNT)).toBe("small-value");
     });
 
-    it("chunks large values into multiple entries", () => {
+    it("chunks large values into multiple entries", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner, 10);
       const value = "a".repeat(25);
 
-      chunking.setPassword(SERVICE, ACCOUNT, value);
+      await chunking.setPassword(SERVICE, ACCOUNT, value);
 
-      const sentinel = inner.getPassword(SERVICE, ACCOUNT);
+      const sentinel = await inner.getPassword(SERVICE, ACCOUNT);
       expect(sentinel).toMatch(/^CHUNKED:[a-z0-9]+:3$/);
 
       // Parse sentinel to find writeId and verify chunks
       const parsed = parseChunkedSentinel(sentinel as string);
       expect(parsed).not.toBeNull();
       expect(
-        inner.getPassword(SERVICE, chunkKey(ACCOUNT, parsed!.writeId, 0)),
+        await inner.getPassword(SERVICE, chunkKey(ACCOUNT, parsed!.writeId, 0)),
       ).toBe("a".repeat(10));
       expect(
-        inner.getPassword(SERVICE, chunkKey(ACCOUNT, parsed!.writeId, 1)),
+        await inner.getPassword(SERVICE, chunkKey(ACCOUNT, parsed!.writeId, 1)),
       ).toBe("a".repeat(10));
       expect(
-        inner.getPassword(SERVICE, chunkKey(ACCOUNT, parsed!.writeId, 2)),
+        await inner.getPassword(SERVICE, chunkKey(ACCOUNT, parsed!.writeId, 2)),
       ).toBe("a".repeat(5));
     });
 
-    it("cleans up old chunks when replacing chunked value with small value", () => {
+    it("cleans up old chunks when replacing chunked value with small value", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner, 10);
 
       // Write a chunked value
-      chunking.setPassword(SERVICE, ACCOUNT, "a".repeat(25));
+      await chunking.setPassword(SERVICE, ACCOUNT, "a".repeat(25));
       const oldSentinel = parseChunkedSentinel(
-        inner.getPassword(SERVICE, ACCOUNT) as string,
+        (await inner.getPassword(SERVICE, ACCOUNT)) as string,
       );
       expect(oldSentinel).not.toBeNull();
 
       // Overwrite with a small value
-      chunking.setPassword(SERVICE, ACCOUNT, "tiny");
+      await chunking.setPassword(SERVICE, ACCOUNT, "tiny");
 
-      expect(inner.getPassword(SERVICE, ACCOUNT)).toBe("tiny");
+      expect(await inner.getPassword(SERVICE, ACCOUNT)).toBe("tiny");
       // Old chunks should be cleaned up
       for (let i = 0; i < oldSentinel!.count; i++) {
         expect(
-          inner.getPassword(
+          await inner.getPassword(
             SERVICE,
             chunkKey(ACCOUNT, oldSentinel!.writeId, i),
           ),
@@ -261,27 +281,27 @@ describe("ChunkingKeyringService", () => {
       }
     });
 
-    it("cleans up old chunks when replacing with new chunked value", () => {
+    it("cleans up old chunks when replacing with new chunked value", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner, 10);
 
       // Write 3-chunk value
-      chunking.setPassword(SERVICE, ACCOUNT, "a".repeat(25));
+      await chunking.setPassword(SERVICE, ACCOUNT, "a".repeat(25));
       const oldSentinel = parseChunkedSentinel(
-        inner.getPassword(SERVICE, ACCOUNT) as string,
+        (await inner.getPassword(SERVICE, ACCOUNT)) as string,
       );
 
       // Overwrite with 2-chunk value
-      chunking.setPassword(SERVICE, ACCOUNT, "b".repeat(15));
+      await chunking.setPassword(SERVICE, ACCOUNT, "b".repeat(15));
       const newSentinel = parseChunkedSentinel(
-        inner.getPassword(SERVICE, ACCOUNT) as string,
+        (await inner.getPassword(SERVICE, ACCOUNT)) as string,
       );
       expect(newSentinel!.count).toBe(2);
 
       // Old chunks should be cleaned up
       for (let i = 0; i < oldSentinel!.count; i++) {
         expect(
-          inner.getPassword(
+          await inner.getPassword(
             SERVICE,
             chunkKey(ACCOUNT, oldSentinel!.writeId, i),
           ),
@@ -289,146 +309,155 @@ describe("ChunkingKeyringService", () => {
       }
       // New chunks should exist
       expect(
-        inner.getPassword(SERVICE, chunkKey(ACCOUNT, newSentinel!.writeId, 0)),
+        await inner.getPassword(
+          SERVICE,
+          chunkKey(ACCOUNT, newSentinel!.writeId, 0),
+        ),
       ).toBe("b".repeat(10));
       expect(
-        inner.getPassword(SERVICE, chunkKey(ACCOUNT, newSentinel!.writeId, 1)),
+        await inner.getPassword(
+          SERVICE,
+          chunkKey(ACCOUNT, newSentinel!.writeId, 1),
+        ),
       ).toBe("b".repeat(5));
     });
 
-    it("throws when chunk count exceeds maximum", () => {
+    it("throws when chunk count exceeds maximum", async () => {
       const inner = createInMemoryKeyring();
       // maxEntrySize=1 with a 101-char string would need 101 chunks
       const chunking = new ChunkingKeyringService(inner, 1);
 
-      expect(() =>
+      await expect(
         chunking.setPassword(SERVICE, ACCOUNT, "x".repeat(101)),
-      ).toThrow(/exceeding maximum of 100/);
+      ).rejects.toThrow(/exceeding maximum of 100/);
     });
 
-    it("uses different writeId per call", () => {
+    it("uses different writeId per call", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner, 10);
 
-      chunking.setPassword(SERVICE, ACCOUNT, "a".repeat(15));
+      await chunking.setPassword(SERVICE, ACCOUNT, "a".repeat(15));
       const first = parseChunkedSentinel(
-        inner.getPassword(SERVICE, ACCOUNT) as string,
+        (await inner.getPassword(SERVICE, ACCOUNT)) as string,
       );
 
-      chunking.setPassword(SERVICE, ACCOUNT, "b".repeat(15));
+      await chunking.setPassword(SERVICE, ACCOUNT, "b".repeat(15));
       const second = parseChunkedSentinel(
-        inner.getPassword(SERVICE, ACCOUNT) as string,
+        (await inner.getPassword(SERVICE, ACCOUNT)) as string,
       );
 
       expect(first!.writeId).not.toBe(second!.writeId);
     });
 
-    it("preserves old value when chunk write fails mid-write", () => {
+    it("preserves old value when chunk write fails mid-write", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner, 10);
 
       // Establish a known initial small value
-      chunking.setPassword(SERVICE, ACCOUNT, "old-value");
-      expect(inner.getPassword(SERVICE, ACCOUNT)).toBe("old-value");
+      await chunking.setPassword(SERVICE, ACCOUNT, "old-value");
+      expect(await inner.getPassword(SERVICE, ACCOUNT)).toBe("old-value");
 
       // Create a faulty wrapper that throws on the 2nd setPassword call
       // (1st call reads old sentinel via getPassword, so 2nd call is
       // the first chunk write)
       let writeCount = 0;
       const originalSet = inner.setPassword.bind(inner);
-      inner.setPassword = (
+      inner.setPassword = async (
         service: string,
         account: string,
         password: string,
       ) => {
         writeCount++;
         if (writeCount === 2) throw new Error("simulated disk full");
-        originalSet(service, account, password);
+        await originalSet(service, account, password);
       };
 
       // The chunked write should throw
-      expect(() =>
+      await expect(
         chunking.setPassword(SERVICE, ACCOUNT, "x".repeat(25)),
-      ).toThrow("simulated disk full");
+      ).rejects.toThrow("simulated disk full");
 
       // Old value should still be readable (sentinel was never written)
       // Restore original setPassword for the read
       inner.setPassword = originalSet;
-      expect(chunking.getPassword(SERVICE, ACCOUNT)).toBe("old-value");
+      expect(await chunking.getPassword(SERVICE, ACCOUNT)).toBe("old-value");
     });
   });
 
   describe("deletePassword", () => {
-    it("deletes non-chunked value", () => {
+    it("deletes non-chunked value", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner, 100);
-      chunking.setPassword(SERVICE, ACCOUNT, "small");
+      await chunking.setPassword(SERVICE, ACCOUNT, "small");
 
-      const result = chunking.deletePassword(SERVICE, ACCOUNT);
+      const result = await chunking.deletePassword(SERVICE, ACCOUNT);
 
       expect(result).toBe(true);
-      expect(inner.getPassword(SERVICE, ACCOUNT)).toBeNull();
+      expect(await inner.getPassword(SERVICE, ACCOUNT)).toBeNull();
     });
 
-    it("deletes chunked value and all its chunks", () => {
+    it("deletes chunked value and all its chunks", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner, 10);
-      chunking.setPassword(SERVICE, ACCOUNT, "a".repeat(25));
+      await chunking.setPassword(SERVICE, ACCOUNT, "a".repeat(25));
       const sentinel = parseChunkedSentinel(
-        inner.getPassword(SERVICE, ACCOUNT) as string,
+        (await inner.getPassword(SERVICE, ACCOUNT)) as string,
       );
 
-      const result = chunking.deletePassword(SERVICE, ACCOUNT);
+      const result = await chunking.deletePassword(SERVICE, ACCOUNT);
 
       expect(result).toBe(true);
-      expect(inner.getPassword(SERVICE, ACCOUNT)).toBeNull();
+      expect(await inner.getPassword(SERVICE, ACCOUNT)).toBeNull();
       for (let i = 0; i < sentinel!.count; i++) {
         expect(
-          inner.getPassword(SERVICE, chunkKey(ACCOUNT, sentinel!.writeId, i)),
+          await inner.getPassword(
+            SERVICE,
+            chunkKey(ACCOUNT, sentinel!.writeId, i),
+          ),
         ).toBeNull();
       }
     });
 
-    it("returns false when main key does not exist", () => {
+    it("returns false when main key does not exist", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner);
 
-      expect(chunking.deletePassword(SERVICE, ACCOUNT)).toBe(false);
+      expect(await chunking.deletePassword(SERVICE, ACCOUNT)).toBe(false);
     });
   });
 
   describe("edge cases", () => {
-    it("does not chunk value exactly at MAX_CHUNK_SIZE boundary", () => {
+    it("does not chunk value exactly at MAX_CHUNK_SIZE boundary", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner, 100);
       const value = "x".repeat(100);
 
-      chunking.setPassword(SERVICE, ACCOUNT, value);
+      await chunking.setPassword(SERVICE, ACCOUNT, value);
 
       // Should be stored directly, not as a sentinel
-      expect(inner.getPassword(SERVICE, ACCOUNT)).toBe(value);
+      expect(await inner.getPassword(SERVICE, ACCOUNT)).toBe(value);
     });
 
-    it("chunks value one character over MAX_CHUNK_SIZE", () => {
+    it("chunks value one character over MAX_CHUNK_SIZE", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner, 100);
       const value = "x".repeat(101);
 
-      chunking.setPassword(SERVICE, ACCOUNT, value);
+      await chunking.setPassword(SERVICE, ACCOUNT, value);
 
-      const sentinel = inner.getPassword(SERVICE, ACCOUNT);
+      const sentinel = await inner.getPassword(SERVICE, ACCOUNT);
       expect(sentinel).toMatch(/^CHUNKED:/);
       const parsed = parseChunkedSentinel(sentinel as string);
       expect(parsed?.count).toBe(2);
     });
 
-    it("round-trips a chunked value through set and get", () => {
+    it("round-trips a chunked value through set and get", async () => {
       const inner = createInMemoryKeyring();
       const chunking = new ChunkingKeyringService(inner, 10);
       const value = `{"accessToken":"${"a".repeat(50)}","refreshToken":"b"}`;
 
-      chunking.setPassword(SERVICE, ACCOUNT, value);
-      const result = chunking.getPassword(SERVICE, ACCOUNT);
+      await chunking.setPassword(SERVICE, ACCOUNT, value);
+      const result = await chunking.getPassword(SERVICE, ACCOUNT);
 
       expect(result).toBe(value);
     });

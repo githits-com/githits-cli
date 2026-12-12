@@ -73,14 +73,18 @@ async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure> {
         ));
     };
     if let Some(expired_at) = tokens.expiry().filter(|expiry| *expiry < now) {
-        if let Ok(Some(refreshed)) = session::refresh(store.clone(), RefreshWhen::Expired).await {
-            return Ok(current_status(
-                "Authenticated (token refreshed).",
-                &scope,
-                &location,
-                &refreshed,
-                OffsetDateTime::now_utc(),
-            ));
+        match session::refresh(store.clone(), RefreshWhen::Expired).await {
+            Ok(Some(refreshed)) => {
+                return Ok(current_status(
+                    "Authenticated (token refreshed).",
+                    &scope,
+                    &location,
+                    &refreshed,
+                    OffsetDateTime::now_utc(),
+                ));
+            }
+            Err(error) if error.code == super::keychain::READ_TIMEOUT_CODE => return Err(error),
+            _ => {}
         }
         let date = expiry_date(expired_at);
         return Ok(format!(
@@ -191,7 +195,7 @@ pub(crate) async fn logout() -> ExitCode {
         session::blocking(|| {
             Arc::new(LocalAuth::open(auth_scope(), StorageMode::Keychain)?)
                 .acquire()?
-                .logout();
+                .logout()?;
             Ok("Logged out.\n".into())
         })
         .await,

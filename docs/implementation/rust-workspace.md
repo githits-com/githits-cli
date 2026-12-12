@@ -158,18 +158,28 @@ names without expanding all group rows.
 
 `VulnerabilityApi` reads package advisories through
 `GET /v1/packages/{registry}/{name}/vulnerabilities`. The shared tool requests
-the regular-only page. For npm it also selects the bundled component groups.
-Compact reports use the group summaries directly. JSON and verbose reports
-can select advisory metadata from the combined affected page and join it by
-group member ID. The public API owns the distinct counts, group membership and
-row classification. The client preserves the resolved version, filter and
-opaque cursor across pages. It reports regular severity separately from
-unrated bundled groups and omits unavailable artifact and assessment evidence.
-The native `pkg vulns` command and `pkg_vulns` MCP tool share this report.
+the regular-only page and bundled component groups for every supported registry.
+Compact text displays the match basis, uncertainty
+flags, and abbreviated upstream commit when the public API supplies them.
+JSON preserves the corresponding fields, including the artifact path and full
+commit, and lists advisory IDs. Verbose reports can select advisory metadata from the combined affected page
+and join it by group member ID. The public API owns registry admission, distinct
+counts, group membership and row classification. It supplies each bundled
+group's highest score and advisory IDs grouped by severity band, score and
+score type under `component_severity`. The client counts advisory IDs per band
+and uses those groups to project each advisory's severity. It preserves the
+resolved version, filter and opaque cursor across pages. The native
+`pkg vulns` command and `pkg_vulns` MCP tool share this report.
+When the REST summary supplies `coverage_gaps`, compact text groups unresolved
+advisory IDs by shared guidance and shows report-wide notices separately.
+Compact JSON counts gaps by check and reason under `summary.coverageGapCounts`
+and includes available advisory IDs. Verbose text shows the messages and
+recovery steps. Verbose JSON preserves the check, reason, message, next step,
+and any advisory ID and retry time under `summary.coverageGaps`.
 Both offer a typed retry when the API supplies published version alternatives.
 The native report currently covers direct evidence and bundled groups. Full
 advisory source details and transitive assessments are unavailable through the
-native adapters. Native vulnerability reports reject Pub and vcpkg targets.
+native adapters.
 
 Use the `pkg_changelog` definition and deserialize tool arguments as
 `ChangelogInput`. Call `prepare()` and run the resulting query with the host's

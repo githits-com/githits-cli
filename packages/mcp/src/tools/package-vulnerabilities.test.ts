@@ -180,6 +180,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
       advisoryScope: undefined,
       includeTransitiveAdvisoryDetails: false,
       includeVulnerabilityEvidence: false,
+      compactEvidence: true,
     });
   });
 
@@ -203,6 +204,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
       advisoryScope: undefined,
       includeTransitiveAdvisoryDetails: false,
       includeVulnerabilityEvidence: false,
+      compactEvidence: true,
     });
   });
 
@@ -229,6 +231,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
       advisoryScope: undefined,
       includeTransitiveAdvisoryDetails: false,
       includeVulnerabilityEvidence: false,
+      compactEvidence: true,
     });
   });
 
@@ -255,6 +258,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
       advisoryScope: undefined,
       includeTransitiveAdvisoryDetails: false,
       includeVulnerabilityEvidence: false,
+      compactEvidence: true,
     });
   });
 
@@ -281,6 +285,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
       advisoryScope: undefined,
       includeTransitiveAdvisoryDetails: false,
       includeVulnerabilityEvidence: false,
+      compactEvidence: true,
     });
   });
 

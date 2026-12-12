@@ -1,4 +1,46 @@
-import { Entry } from "@napi-rs/keyring";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { KeychainReadTimeoutError } from "@githits/core-internal";
+import { AsyncEntry, Entry } from "@napi-rs/keyring";
+
+export { KeychainReadTimeoutError };
+
+type WaitNotice = (message: string) => void;
+
+export const keychainWaitNotice = new AsyncLocalStorage<WaitNotice>();
+
+const stderrWaitNotice: WaitNotice = (message) => console.error(message);
+
+interface CredentialRead {
+  service: string;
+  account: string;
+  result: Promise<string | null>;
+  waiters: Set<WaitNotice>;
+  slow: boolean;
+  timedOut: boolean;
+}
+
+// One OS prompt can outlive a caller deadline. Keep the slot until the native
+// operation settles, including after a timeout.
+let activeRead: CredentialRead | undefined;
+
+export function keychainReadDeadline(
+  stderrIsTerminal: boolean,
+  mcp: boolean,
+): number {
+  return stderrIsTerminal && !mcp ? 60_000 : 10_000;
+}
+
+function waitMessage(): string {
+  const store =
+    process.platform === "darwin"
+      ? "macOS Keychain"
+      : process.platform === "win32"
+        ? "Windows Credential Manager"
+        : process.platform === "linux"
+          ? "Secret Service"
+          : "system keychain";
+  return `Waiting for ${store} access. Approve the prompt or unlock the keychain.`;
+}
 
 /**
  * Service interface for system keychain operations.
@@ -6,13 +48,17 @@ import { Entry } from "@napi-rs/keyring";
  */
 export interface KeyringService {
   /** Get a password from the keychain. Returns null if not found. */
-  getPassword(service: string, account: string): string | null;
+  getPassword(service: string, account: string): Promise<string | null>;
 
   /** Set a password in the keychain. Throws KeychainUnavailableError on failure. */
-  setPassword(service: string, account: string, password: string): void;
+  setPassword(
+    service: string,
+    account: string,
+    password: string,
+  ): Promise<void>;
 
   /** Delete a password from the keychain. Returns false if not found. */
-  deletePassword(service: string, account: string): boolean;
+  deletePassword(service: string, account: string): Promise<boolean>;
 }
 
 /**
@@ -26,6 +72,11 @@ export class KeychainUnavailableError extends Error {
     this.name = "KeychainUnavailableError";
     this.cause = cause;
   }
+}
+
+/** Preserve deadline failures when other keychain errors are best-effort. */
+export function rethrowKeychainReadTimeout(error: unknown): void {
+  if (error instanceof KeychainReadTimeoutError) throw error;
 }
 
 /**
@@ -42,19 +93,83 @@ function wrapKeyringError(error: unknown): never {
 }
 
 /**
- * Production implementation using @napi-rs/keyring sync Entry class.
- * Creates a new Entry per operation (stateless, sub-millisecond local IPC).
+ * Read off the JS thread so an OS prompt or stalled credential service cannot
+ * indefinitely block credential acquisition. Writes still complete under the
+ * auth storage lock before the caller can continue.
  */
 export class KeyringServiceImpl implements KeyringService {
-  getPassword(service: string, account: string): string | null {
-    try {
-      return new Entry(service, account).getPassword();
-    } catch (error) {
-      wrapKeyringError(error);
+  constructor(
+    private readonly noticeAfterMs = 500,
+    private readonly deadlineMs?: number,
+    private readonly onWait: WaitNotice = stderrWaitNotice,
+  ) {}
+
+  async getPassword(service: string, account: string): Promise<string | null> {
+    const notify = keychainWaitNotice.getStore() ?? this.onWait;
+    while (true) {
+      const current = activeRead ?? this.startRead(service, account);
+      if (!current.timedOut && !current.waiters.has(notify)) {
+        current.waiters.add(notify);
+        if (current.slow) notify(waitMessage());
+      }
+      if (current.service === service && current.account === account) {
+        return current.result;
+      }
+      // A different key must wait for the OS operation without taking its
+      // value or its account-specific error. A pending prompt blocks both.
+      await current.result.catch(rethrowKeychainReadTimeout);
     }
   }
 
-  setPassword(service: string, account: string, password: string): void {
+  private startRead(service: string, account: string): CredentialRead {
+    const waiters = new Set<WaitNotice>();
+    const native = Promise.resolve().then(async () => {
+      try {
+        return (await new AsyncEntry(service, account).getPassword()) ?? null;
+      } catch (error) {
+        wrapKeyringError(error);
+      }
+    });
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      deadlineTimer = setTimeout(() => {
+        current.timedOut = true;
+        reject(new KeychainReadTimeoutError());
+      }, this.deadlineMs ??
+        keychainReadDeadline(
+          !!process.stderr.isTTY,
+          !!keychainWaitNotice.getStore(),
+        ));
+    });
+    const notice = setTimeout(() => {
+      current.slow = true;
+      for (const notify of waiters) notify(waitMessage());
+    }, this.noticeAfterMs);
+    const current: CredentialRead = {
+      service,
+      account,
+      waiters,
+      slow: false,
+      timedOut: false,
+      result: Promise.race([native, deadline]).finally(() => {
+        clearTimeout(deadlineTimer);
+        clearTimeout(notice);
+        waiters.clear();
+      }),
+    };
+    activeRead = current;
+    const release = (): void => {
+      activeRead = undefined;
+    };
+    void native.then(release, release);
+    return current;
+  }
+
+  async setPassword(
+    service: string,
+    account: string,
+    password: string,
+  ): Promise<void> {
     try {
       new Entry(service, account).setPassword(password);
     } catch (error) {
@@ -62,7 +177,7 @@ export class KeyringServiceImpl implements KeyringService {
     }
   }
 
-  deletePassword(service: string, account: string): boolean {
+  async deletePassword(service: string, account: string): Promise<boolean> {
     try {
       return new Entry(service, account).deleteCredential();
     } catch (error) {

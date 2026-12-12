@@ -21,6 +21,7 @@ import { describe, expect, it, mock, spyOn } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
 import type {
   PackageIntelligenceService,
+  VulnerabilityCoverageGap,
   VulnerabilityReport,
 } from "@githits/core-internal";
 import {
@@ -456,6 +457,7 @@ describe("package_vulnerabilities parity", () => {
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
           includeVulnerabilityEvidence: true,
+          compactEvidence: true,
         },
       ],
       [
@@ -469,6 +471,7 @@ describe("package_vulnerabilities parity", () => {
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
           includeVulnerabilityEvidence: true,
+          compactEvidence: true,
         },
       ],
     ]);
@@ -510,6 +513,7 @@ describe("package_vulnerabilities parity", () => {
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
           includeVulnerabilityEvidence: true,
+          compactEvidence: true,
         },
       ],
       [
@@ -523,6 +527,7 @@ describe("package_vulnerabilities parity", () => {
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
           includeVulnerabilityEvidence: true,
+          compactEvidence: true,
         },
       ],
     ]);
@@ -1354,15 +1359,143 @@ it.each([undefined, true])(
 );
 
 describe("unified findings parity and exit status", () => {
-  it.each([true, false])(
-    "shows the same bundled finding on CLI and MCP with replacement=%s",
-    async (hasReplacement) => {
-      const target = "npm:@bufbuild/buf-linux-x64@1.49.0";
+  const go = {
+    registry: "NPM",
+    name: "@bufbuild/buf-linux-x64",
+    version: "1.49.0",
+    component: "Go standard library",
+    componentVersion: "1.22.10",
+    platform: "linux-x64",
+    path: "/buf-linux-x64-1.49.0.tgz",
+    artifactDigest: "sha512:fixture-affected",
+    summary: "Proxy handling in net/http",
+    matchBasis: "LINKED_CODE",
+    uncertaintyFlags: [],
+    upstreamCommit: null,
+    proof: "linked code",
+  };
+  const openssl = {
+    registry: "PYPI",
+    name: "cryptography",
+    version: "50.0.0",
+    component: "OpenSSL",
+    componentVersion: "4.0.1",
+    platform: "manylinux_2_28_x86_64",
+    path: "cryptography-50.0.0-cp311-abi3-manylinux_2_28_x86_64.whl",
+    artifactDigest: "sha256:fixture-affected",
+    summary: "OpenSSL source release advisory",
+    matchBasis: "DECLARED_SOURCE_RELEASE",
+    uncertaintyFlags: ["DOWNSTREAM_PATCH_STATE"],
+    upstreamCommit: "0123456789abcdef0123456789abcdef01234567",
+    proof:
+      "declared source release, upstream commit 0123456789ab, downstream patch state unverified",
+  };
+  const sqlite = {
+    ...openssl,
+    name: "sqlite-wheel-fixture",
+    version: "1.0.0",
+    component: "SQLite",
+    componentVersion: "3.51.0",
+    path: "sqlite_wheel_fixture-1.0.0-cp311-abi3-manylinux_x86_64.whl",
+    summary: "SQLite optional extension advisory",
+    matchBasis: "VERIFIED_NATIVE_IDENTITY",
+    uncertaintyFlags: ["OPTIONAL_FEATURE_APPLICABILITY"],
+    upstreamCommit: "fedcba9876543210fedcba9876543210fedcba98",
+    proof:
+      "verified native identity, upstream commit fedcba987654, optional feature applicability unverified",
+  };
+  it.each([
+    { ...go, hasReplacement: true },
+    { ...go, hasReplacement: false },
+    { ...openssl, hasReplacement: false },
+    { ...sqlite, hasReplacement: false },
+    {
+      ...sqlite,
+      matchBasis: "NEW_BACKEND_PROOF",
+      uncertaintyFlags: ["NEW_EVIDENCE_LIMIT"],
+      proof:
+        "new backend proof, upstream commit fedcba987654, new evidence limit unverified",
+      hasReplacement: false,
+    },
+  ])(
+    "shows $component bundled findings in CLI and MCP with replacement=$hasReplacement",
+    async (fixture) => {
+      const {
+        hasReplacement,
+        componentVersion,
+        upstreamCommit,
+        matchBasis,
+        uncertaintyFlags,
+      } = fixture;
+      const target = `${fixture.registry.toLowerCase()}:${fixture.name}@${fixture.version}`;
       const packageIdentity = {
-        registry: "NPM",
-        name: "@bufbuild/buf-linux-x64",
-        version: "1.49.0",
+        registry: fixture.registry,
+        name: fixture.name,
+        version: fixture.version,
       };
+      const retryAt = "2026-12-10T18:30:00+02:00";
+      const advisoryRetryAt = "2026-12-10T19:45:00+02:00";
+      const nextStep = "Check the publisher's affected releases.";
+      const importingGap = {
+        check: "cve_list_package_claims",
+        reason: "projection_incomplete",
+        message:
+          "GitHits is still importing CVE List package claims. Current findings are shown.",
+        nextStep: "Retry when the import finishes.",
+        retryAt,
+      };
+      const newGapMessage =
+        "The release archive check could not establish component ownership.";
+      const newGapStep = "Verify the component's publisher.";
+      const newGaps = ["CVE-fixture-future", "CVE-fixture-other"].map((id) => ({
+        check: "shipped_components",
+        reason: "unknown_registry_observation",
+        advisoryId: id,
+        message: `${id} — ${newGapMessage}`,
+        nextStep: newGapStep,
+      }));
+      const coverageGaps: VulnerabilityCoverageGap[] =
+        fixture.name === "cryptography"
+          ? [
+              ...["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"].map(
+                (id) => ({
+                  check: "shipped_components",
+                  reason: "diverged_git_fix_boundary",
+                  advisoryId: id,
+                  divergedFixBoundary: {
+                    subject: openssl.upstreamCommit,
+                    fixes: ["fixture-fix"],
+                  },
+                  message: `${id} has a diverged upstream fix boundary.`,
+                  nextStep,
+                  ...(id === "CVE-fixture" ? { retryAt: advisoryRetryAt } : {}),
+                }),
+              ),
+              {
+                check: "package_version_ranges",
+                reason: "invalid_range",
+                message: "The package version range could not be evaluated.",
+                nextStep,
+              },
+              {
+                check: "package_version_ranges",
+                reason: "invalid_range",
+                advisoryId: "CVE-2026-144970",
+                message:
+                  "An advisory range for this release could not be evaluated.",
+                nextStep,
+              },
+              {
+                check: "shipped_components",
+                reason: "related_component_unproved",
+                advisoryId: "CVE-2026-144970",
+                message: "The affected component's inclusion is unverified.",
+                nextStep,
+              },
+              importingGap,
+              ...newGaps,
+            ]
+          : [];
       const replacement = hasReplacement
         ? {
             version: "1.53.0",
@@ -1370,30 +1503,58 @@ describe("unified findings parity and exit status", () => {
             sha512: "fixture-fixed",
           }
         : null;
+      const members =
+        fixture.component === go.component
+          ? [
+              {
+                path: "package/bin/buf",
+                version: componentVersion,
+                symbols: ["net/http.ProxyFromEnvironment"],
+                upstreamCommit,
+              },
+              {
+                path: "package/bin/protoc-gen-buf-breaking",
+                version: componentVersion,
+                symbols: [
+                  "net/http.ProxyFromEnvironment",
+                  "net/http.envProxyFunc",
+                ],
+                upstreamCommit,
+              },
+            ]
+          : [
+              {
+                path: "package/.libs/component.so",
+                version: componentVersion,
+                symbols: [],
+                upstreamCommit,
+              },
+            ];
       const artifact = {
-        platform: "linux-x64",
-        component: "Go standard library",
-        path: "/buf-linux-x64-1.49.0.tgz",
+        platform: fixture.platform,
+        component: fixture.component,
+        path: fixture.path,
         sha512: "fixture-affected",
-        members: [
-          {
-            path: "package/bin/buf",
-            version: "1.22.10",
-            symbols: ["net/http.ProxyFromEnvironment"],
-          },
-          {
-            path: "package/bin/protoc-gen-buf-breaking",
-            version: "1.22.10",
-            symbols: ["net/http.ProxyFromEnvironment", "net/http.envProxyFunc"],
-          },
-        ],
+        artifactDigest: fixture.artifactDigest,
+        matchBasis,
+        uncertaintyFlags,
+        members: upstreamCommit
+          ? [
+              ...members,
+              {
+                ...members[0],
+                path: "package/.libs/other.so",
+                upstreamCommit: "other-commit",
+              },
+            ]
+          : members,
         replacement,
       };
       const evidence = {
         kind: "BUNDLED_COMPONENT",
         bundledArtifact: artifact,
         relationship: "PACKAGE",
-        sourceId: "GO-2025-3503",
+        sourceId: "OSV-fixture",
         assessmentStatus: "AFFECTED",
         complete: true,
         reasons: [],
@@ -1409,18 +1570,34 @@ describe("unified findings parity and exit status", () => {
         sourceStale: null,
         withdrawnAt: null,
       };
-      const group = {
+      const compactGroup = {
         component: artifact.component,
-        componentVersion: "1.22.10",
+        componentVersion,
         platform: artifact.platform,
-        memberPaths: artifact.members.map((member) => member.path),
+        artifactPath: artifact.path,
+        matchBasis,
+        uncertaintyFlags,
+        upstreamCommit,
         advisoryCount: 1,
       };
-      const groupDetails = {
-        artifactPath: artifact.path,
-        artifactDigest: `sha512:${artifact.sha512}`,
-        advisoryIds: [evidence.sourceId],
+      const componentSeverity = {
+        severityScore: 8.5,
+        severityType: "CVSS_V3",
+        severityBand: "HIGH",
       };
+      const severitySummary = {
+        highestScore: 8.5,
+        high: 1,
+        critical: 0,
+        medium: 0,
+        low: 0,
+        unscored: 0,
+      };
+      const group = {
+        ...compactGroup,
+        memberPaths: members.map((member) => member.path),
+      };
+      const groupDetails = { artifactDigest: artifact.artifactDigest };
       const pageInfo = { hasNextPage: false, endCursor: null, totalCount: 1 };
       const emptyPage = {
         entries: [],
@@ -1430,15 +1607,41 @@ describe("unified findings parity and exit status", () => {
         const { query, variables } = JSON.parse(String(init?.body));
         expect(variables).toMatchObject(packageIdentity);
         const drilldown = query.includes("bundledAdvisories: advisories");
+        const compactGaps = query.includes(
+          "coverageGapKeys: coverageGaps { check reason advisoryId }",
+        );
+        const compactGuidance = query.includes(
+          "coverageGaps { check reason message nextStep retryAt advisoryId }",
+        );
+        const compactGroups = compactGaps || compactGuidance;
+        const detailedSeverity = query.includes(
+          "componentAdvisories { advisoryId severityScore severityType severityBand }",
+        );
         expect(query.includes("includeBundledOnly: false")).toBe(!drilldown);
+        expect(query.includes("coverageGaps {")).toBe(!drilldown);
         if (drilldown) {
-          expect(query).toContain("members { path version symbols }");
+          expect(query).toContain("artifactDigest matchBasis uncertaintyFlags");
+          expect(query).toContain(
+            "members { path version symbols upstreamCommit }",
+          );
           expect(query).toContain("replacement { version path sha512 }");
+        } else {
+          expect(query).toContain(
+            "artifactPath matchBasis uncertaintyFlags upstreamCommit",
+          );
+          expect(query.split("related: advisories")[1]).not.toContain(
+            "bundledArtifact",
+          );
+          expect(query.includes("memberPaths")).toBe(!compactGroups);
+          expect(query).not.toContain("advisoryIds");
+          expect(detailedSeverity).toBe(
+            !compactGroups || query.includes("artifactDigest"),
+          );
         }
         const entries = [
           {
             osvId: evidence.sourceId,
-            summary: "Proxy handling in net/http",
+            summary: fixture.summary,
             relationship: "PACKAGE",
             assessmentComplete: true,
             affectsInspectedVersion: true,
@@ -1470,6 +1673,7 @@ describe("unified findings parity and exit status", () => {
               security: {
                 assessmentStatus: "AFFECTED",
                 assessmentReasons: [],
+                // Bundled scope gaps can accompany a complete package assessment.
                 assessmentComplete: true,
                 unknownVulnerabilityCount: 0,
                 affectedVulnerabilityCount: 1,
@@ -1482,10 +1686,44 @@ describe("unified findings parity and exit status", () => {
                       bundledAdvisories: { entries, pageInfo },
                     }
                   : {
+                      ...(compactGaps
+                        ? {
+                            coverageGapKeys: coverageGaps.map(
+                              ({ check, reason, advisoryId }) => ({
+                                check,
+                                reason,
+                                advisoryId,
+                              }),
+                            ),
+                          }
+                        : {
+                            coverageGaps: coverageGaps.map((gap) => ({
+                              ...gap,
+                              ...(compactGuidance
+                                ? { divergedFixBoundary: undefined }
+                                : {}),
+                              retryAt: gap.retryAt ?? null,
+                            })),
+                          }),
                       bundledAdvisoryGroups: [
                         {
-                          ...group,
-                          ...(query.includes("advisoryIds")
+                          ...compactGroup,
+                          componentAdvisories: [
+                            {
+                              advisoryId: evidence.sourceId,
+                              ...(detailedSeverity
+                                ? componentSeverity
+                                : {
+                                    severityScore:
+                                      componentSeverity.severityScore,
+                                  }),
+                            },
+                          ],
+                          componentSeveritySummary: severitySummary,
+                          ...(compactGaps
+                            ? {}
+                            : { memberPaths: group.memberPaths }),
+                          ...(query.includes("artifactDigest")
                             ? groupDetails
                             : {}),
                         },
@@ -1523,7 +1761,8 @@ describe("unified findings parity and exit status", () => {
         const mcp = await tool.handler({ target, verbose }, {});
         expect(mcp.isError).toBeUndefined();
         for (const output of [writes.join(""), mcp.content[0]?.text ?? ""]) {
-          const text = stripVTControlCharacters(output).replace(/\s+/g, " ");
+          const plain = stripVTControlCharacters(output);
+          const text = plain.replace(/\s+/g, " ");
           expect(text).toContain(
             "0 regular package advisories affect this version",
           );
@@ -1531,51 +1770,150 @@ describe("unified findings parity and exit status", () => {
             "Potentially applicable advisories for bundled components",
           );
           expect(text).not.toContain("1 vulnerability affects this version");
-          expect(text.includes("GO-2025-3503")).toBe(verbose);
-          expect(text).toContain(
-            "unrated Go standard library 1.22.10 (Linux x64)",
-          );
-          expect(text).toContain(
-            "2 matching executables, 1 potentially applicable advisory",
-          );
+          expect(text).toContain(evidence.sourceId);
+          expect(text.includes("high 8.5")).toBe(verbose);
+          expect(text).not.toContain("unrated");
+          expect(text).toContain(`${fixture.component} ${componentVersion}`);
+          expect(text.includes(`artifact ${fixture.path}`)).toBe(verbose);
+          expect(text).toContain("1 advisory: 1 high (highest 8.5)");
+          for (const phrase of fixture.proof.split(", "))
+            expect(text).toContain(phrase);
           expect(
             text.includes(
               "Verified fix for this advisory on Linux x64: 1.53.0.",
             ),
           ).toBe(hasReplacement && verbose);
-          expect(
-            text.includes("package/bin/buf (Go 1.22.10, 1 matching symbol)"),
-          ).toBe(verbose);
-          expect(
-            text.includes(
-              "package/bin/protoc-gen-buf-breaking (Go 1.22.10, 2 matching symbols)",
-            ),
-          ).toBe(verbose);
+          for (const member of members) {
+            expect(text.includes(`File: ${member.path}`)).toBe(verbose);
+          }
+          expect(text).not.toContain("package/.libs/other.so");
+          expect(text.includes("Advisory coverage gaps")).toBe(
+            verbose && coverageGaps.length > 0,
+          );
+          for (const gap of coverageGaps)
+            expect(text.includes(gap.message)).toBe(
+              verbose || gap === importingGap,
+            );
+          if (coverageGaps.length) {
+            if (verbose) {
+              expect(text.split(nextStep)).toHaveLength(3);
+              expect(text).toContain(
+                `${nextStep} Scheduled retry: ${advisoryRetryAt}.`,
+              );
+            } else {
+              expect(text).toContain("7 unresolved advisory checks");
+              expect(plain).toContain("\nGitHits is still importing ");
+              expect(text).toContain(
+                `${importingGap.message} Retry when the import finishes (retry after 16:30 UTC).`,
+              );
+              expect(text).toContain(
+                `CVE-fixture-future, CVE-fixture-other: ${newGapMessage} ${newGapStep}`,
+              );
+              expect(text).not.toContain("Check incomplete");
+              expect(text).not.toContain("projection incomplete");
+              expect(text).toContain(
+                "Fix status uncertain. Check affected releases or patch history.",
+              );
+              expect(text).toContain(
+                "CVE-2025-9230, CVE-2026-2673: Fix status uncertain.",
+              );
+              expect(text).toContain(
+                "CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC).",
+              );
+              expect(text).toContain(
+                "Affected versions unclear. Check the publisher's release ranges.",
+              );
+              const combined =
+                "CVE-2026-144970: Affected versions unclear and component inclusion unverified. Check the publisher's release ranges and the shipped files and patches.";
+              expect(text).toContain(combined);
+              expect(text.match(/CVE-2026-144970/g)).toHaveLength(1);
+              expect(text.indexOf(combined)).toBeLessThan(
+                text.indexOf(importingGap.message),
+              );
+              expect(text.indexOf(newGapMessage)).toBeLessThan(
+                text.indexOf(importingGap.message),
+              );
+              expect(text).not.toContain("1 (CVE-");
+              expect(text).not.toContain(nextStep);
+            }
+          }
           expect(text).not.toMatch(
             /Candidate fix version|fixed in|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
           );
         }
       }
 
-      const cli = await cliJson(target, {}, deps);
-      const mcp = await tool.handler({ target, format: "json" }, {});
+      fetchFn.mockClear();
+      const compact = await cliJson(target, {}, deps);
+      const compactMcp = await tool.handler({ target, format: "json" }, {});
+      expect(compact).toEqual(JSON.parse(compactMcp.content[0]?.text ?? ""));
+      expect(compact).not.toHaveProperty("summary.coverageGaps");
+      if (coverageGaps.length) {
+        expect(compact).toHaveProperty("summary.coverageGapCounts", [
+          { check: importingGap.check, reason: importingGap.reason, count: 1 },
+          {
+            check: "package_version_ranges",
+            reason: "invalid_range",
+            count: 2,
+            advisoryIds: ["CVE-2026-144970"],
+          },
+          {
+            check: "shipped_components",
+            reason: "diverged_git_fix_boundary",
+            count: 3,
+            advisoryIds: ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"],
+          },
+          {
+            check: "shipped_components",
+            reason: "related_component_unproved",
+            count: 1,
+            advisoryIds: ["CVE-2026-144970"],
+          },
+          {
+            check: "shipped_components",
+            reason: "unknown_registry_observation",
+            count: 2,
+            advisoryIds: ["CVE-fixture-future", "CVE-fixture-other"],
+          },
+        ]);
+      }
+      expect(compact).toHaveProperty("bundledAdvisoryGroups", [
+        {
+          ...compactGroup,
+          componentSeveritySummary: severitySummary,
+          artifactDigest: groupDetails.artifactDigest,
+          advisories: [{ id: evidence.sourceId, ...componentSeverity }],
+        },
+      ]);
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+      const cli = await cliJson(target, { verbose: true }, deps);
+      const mcp = await tool.handler(
+        { target, format: "json", verbose: true },
+        {},
+      );
       expect(mcp.isError).toBeUndefined();
       expect(cli).toEqual(JSON.parse(mcp.content[0]?.text ?? ""));
       expect(cli).toMatchObject({
         summary: { total: 1, regularAffectedVulnerabilityCount: 0 },
       });
+      if (coverageGaps.length) {
+        expect(cli).toHaveProperty("summary.coverageGaps", coverageGaps);
+      } else {
+        expect(cli).not.toHaveProperty("summary.coverageGaps");
+      }
       expect(cli).toHaveProperty("bundledAdvisoryGroups", [
         {
           ...group,
-          artifactPath: groupDetails.artifactPath,
+          componentSeveritySummary: severitySummary,
           artifactDigest: groupDetails.artifactDigest,
           advisories: [
             {
               id: evidence.sourceId,
-              summary: "Proxy handling in net/http",
+              ...componentSeverity,
+              summary: fixture.summary,
               matches: [
                 {
-                  members: artifact.members.map(({ path, symbols }) => ({
+                  members: members.map(({ path, symbols }) => ({
                     path,
                     symbols,
                   })),

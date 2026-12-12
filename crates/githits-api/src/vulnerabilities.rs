@@ -103,6 +103,28 @@ pub struct VulnerabilitySummary {
     pub current_version_affected: Option<bool>,
     pub assessment_status: String,
     pub assessment_reasons: Vec<String>,
+    #[serde(default)]
+    pub coverage_gaps: Vec<VulnerabilityCoverageGap>,
+}
+
+/// An unresolved advisory check and the available recovery step.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityCoverageGap {
+    pub check: String,
+    pub reason: String,
+    pub message: String,
+    pub next_step: String,
+    #[serde(
+        deserialize_with = "Deserialize::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub retry_at: Option<String>,
+    #[serde(
+        deserialize_with = "Deserialize::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub advisory_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -157,8 +179,30 @@ pub struct VulnerabilityBundledGroup {
     pub component_version: String,
     pub platform: String,
     pub artifact_path: String,
+    pub artifact_digest: Option<String>,
+    pub match_basis: Option<String>,
+    pub uncertainty_flags: Option<Vec<String>>,
+    pub upstream_commit: Option<String>,
     pub member_paths: Vec<String>,
     pub advisory_count: u64,
+    pub advisory_ids: Vec<String>,
+    pub component_severity: VulnerabilityBundledComponentSeverity,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityBundledComponentSeverity {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub highest_score: Option<f64>,
+    pub scores: Vec<VulnerabilityBundledComponentScoreGroup>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityBundledComponentScoreGroup {
+    pub band: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub score: Option<f64>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub score_type: Option<String>,
     pub advisory_ids: Vec<String>,
 }
 
@@ -202,6 +246,38 @@ impl VulnerabilityApi for ApiClient {
             serde_json::from_slice(&response.bytes).map_err(|_| ApiError::MalformedResponse)
         } else {
             Err(response.into_api_error())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn coverage_gap_requires_nullable_advisory_and_retry_fields() {
+        let payload = json!({
+            "check":"package_version_ranges",
+            "reason":"invalid_range",
+            "message":"The advisory range could not be evaluated.",
+            "next_step":"Check the publisher's affected releases.",
+            "retry_at":null,
+            "advisory_id":null,
+        });
+        let gap: VulnerabilityCoverageGap = serde_json::from_value(payload.clone()).unwrap();
+        assert!(gap.advisory_id.is_none());
+        assert!(gap.retry_at.is_none());
+
+        for field in ["advisory_id", "retry_at"] {
+            let mut missing = payload.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                serde_json::from_value::<VulnerabilityCoverageGap>(missing)
+                    .unwrap_err()
+                    .to_string()
+                    .contains(field)
+            );
         }
     }
 }

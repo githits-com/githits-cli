@@ -18,6 +18,10 @@ import type { ExecService } from "../../services/exec-service.js";
 import { ExecServiceImpl } from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import { FileSystemServiceImpl } from "../../services/filesystem-service.js";
+import {
+  KeychainReadTimeoutError,
+  rethrowKeychainReadTimeout,
+} from "../../services/keyring-service.js";
 import type {
   CheckboxChoice,
   PromptService,
@@ -2245,7 +2249,7 @@ function hasUsableInstallOutcome(outcomes: AgentOutcome[]): boolean {
 
 async function getStagedInstallAuthStatus(
   createLoginDeps: InitDependencies["createLoginDeps"],
-): Promise<StagedInstallAuthStatus> {
+): Promise<StagedInstallAuthStatus | KeychainReadTimeoutError> {
   if (!createLoginDeps) return "not_checked";
   try {
     const loginDeps = await createLoginDeps();
@@ -2257,7 +2261,8 @@ async function getStagedInstallAuthStatus(
       ? new Date(tokens.expiresAt) < new Date()
       : false;
     return tokens && !expired ? "authenticated" : "required";
-  } catch {
+  } catch (error) {
+    if (error instanceof KeychainReadTimeoutError) return error;
     return "not_checked";
   }
 }
@@ -2609,10 +2614,11 @@ async function runInstallAgentsMode(
     (mcpSetupRequested &&
       !hostManagedOnly &&
       hasUsableInstallOutcome(mcpOutcomes));
-  const authStatus =
+  const authCheck =
     canAuthenticate && mcpSetupRequested && !hostManagedOnly
       ? await getStagedInstallAuthStatus(createLoginDeps)
       : "not_checked";
+  const authStatus = typeof authCheck === "string" ? authCheck : "not_checked";
   if (failed.length > 0) {
     process.exitCode = 1;
   }
@@ -2630,6 +2636,7 @@ async function runInstallAgentsMode(
       setupProfile,
       selectedAgents,
     );
+    rethrowKeychainReadTimeout(authCheck);
     return;
   }
 
@@ -2715,6 +2722,7 @@ async function runInstallAgentsMode(
   }
   printTroubleshootingLink();
   console.log();
+  rethrowKeychainReadTimeout(authCheck);
 }
 
 function printAuthExplanation(options: InitOptions): void {
@@ -2820,6 +2828,7 @@ async function runInitAuthentication(
         createInitLoginOutput(),
       );
     } catch (error) {
+      if (error instanceof KeychainReadTimeoutError) throw error;
       const msg = error instanceof Error ? error.message : String(error);
       loginResult = { status: "failed", message: msg };
     }

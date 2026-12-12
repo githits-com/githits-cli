@@ -570,25 +570,29 @@ fn api_fixture_server(
     let url = format!("http://{}", listener.local_addr().unwrap());
     let body = body.into();
     let server = std::thread::spawn(move || {
-        listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let mut client = loop {
-            match listener.accept() {
-                Ok((client, _)) => break client,
-                Err(error)
-                    if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => panic!("the API fixture did not receive a request: {error}"),
-            }
-        };
-        client.set_nonblocking(false).unwrap();
+        let mut client = accept_fixture_client(&listener);
         let request = read_request(&mut client);
         respond(&mut client, status, &body);
         request
     });
     (url, server)
+}
+
+fn accept_fixture_client(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match listener.accept() {
+            Ok((client, _)) => {
+                client.set_nonblocking(false).unwrap();
+                return client;
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("the API fixture did not receive a request: {error}"),
+        }
+    }
 }
 
 #[test]
@@ -826,6 +830,307 @@ fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
     assert!(child.wait().unwrap().success());
     assert_eq!(response["id"], 2);
     response["result"].clone()
+}
+
+#[test]
+fn pypi_bundled_evidence_reaches_cli_and_mcp() {
+    use serde_json::json;
+
+    for (name, version, component, component_version, basis, flag, proof) in [
+        (
+            "cryptography",
+            "50.0.0",
+            "OpenSSL",
+            "4.0.1",
+            "declared_source_release",
+            "downstream_patch_state",
+            "declared source release, upstream commit 0123456789ab, downstream patch state unverified",
+        ),
+        (
+            "sqlite-wheel-fixture",
+            "1.0.0",
+            "SQLite",
+            "3.51.0",
+            "verified_native_identity",
+            "optional_feature_applicability",
+            "verified native identity, upstream commit 0123456789ab, optional feature applicability unverified",
+        ),
+    ] {
+        let target = format!("pypi:{name}@{version}");
+        let artifact = format!("{name}-{version}-fixture.whl");
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let next_step = "Check the publisher's affected releases.";
+        let retry_at = "2026-12-10T18:30:00+02:00";
+        let advisory_retry_at = "2026-12-10T19:45:00+02:00";
+        let mut coverage_gaps: Vec<_> = ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"]
+            .into_iter()
+            .filter(|_| name == "cryptography")
+            .map(|id| {
+                json!({
+                    "check":"shipped_components","reason":"diverged_git_fix_boundary",
+                    "message":format!("{id} has a diverged upstream fix boundary."),
+                    "next_step":next_step,"retry_at":(id == "CVE-fixture").then_some(advisory_retry_at),
+                    "advisory_id":id,
+                })
+            })
+            .collect();
+        let importing_message =
+            "GitHits is still importing CVE List package claims. Current findings are shown.";
+        let importing_step = "Retry when the import finishes.";
+        let new_gap_message = "The release archive check could not establish component ownership.";
+        let new_gap_step = "Verify the component's publisher.";
+        if name == "cryptography" {
+            coverage_gaps.push(json!({
+                "check":"cve_list_package_claims","reason":"projection_incomplete",
+                "message":importing_message,"next_step":importing_step,"retry_at":retry_at,"advisory_id":null,
+            }));
+            coverage_gaps.push(json!({
+                "check":"package_version_ranges","reason":"invalid_range",
+                "message":"The package version range could not be evaluated.","next_step":next_step,
+                "retry_at":null,"advisory_id":null,
+            }));
+            coverage_gaps.extend([
+                json!({
+                    "check":"package_version_ranges","reason":"invalid_range","advisory_id":"CVE-2026-144970",
+                    "message":"An advisory range for this release could not be evaluated.","next_step":next_step,"retry_at":null,
+                }),
+                json!({
+                    "check":"shipped_components","reason":"related_component_unproved","advisory_id":"CVE-2026-144970",
+                    "message":"The affected component's inclusion is unverified.","next_step":next_step,"retry_at":null,
+                }),
+            ]);
+            coverage_gaps.extend(["CVE-fixture-future", "CVE-fixture-other"].map(|id| {
+                json!({
+                    "check":"shipped_components","reason":"unknown_registry_observation",
+                    "message":format!("{id} — {new_gap_message}"),"next_step":new_gap_step,"advisory_id":id,"retry_at":null,
+                })
+            }));
+        }
+        let (score, score_type, band) = if name == "cryptography" {
+            (Some(8.5), Some("CVSS_V3"), "high")
+        } else {
+            (None, None, "unscored")
+        };
+        let mut first = json!({
+            "package":{"registry":"pypi","name":name,"version":version},
+            "filters":{"advisory_scope":"affected","include_withdrawn":false,"include_bundled_only_findings":false},
+            "vulnerabilities":{
+                "summary":{
+                    "affected_vulnerability_count":1,"regular_affected_vulnerability_count":0,
+                    "bundled_group_count":1,"bundled_advisory_count":1,"non_affecting_vulnerability_count":0,
+                    "all_vulnerability_count":1,"unknown_vulnerability_count":0,"current_version_affected":true,
+                    "assessment_status":"affected","assessment_reasons":[],
+                },
+                "advisories":{"entries":[],"page_info":{"total_count":0,"has_next_page":false}},
+                "bundled":{"groups":[{
+                    "component":component,"component_version":component_version,"platform":"linux-x64",
+                    "artifact_path":artifact,"artifact_digest":"sha256:fixture","match_basis":basis,
+                    "uncertainty_flags":[flag],"upstream_commit":commit,
+                    "member_paths":["package/.libs/component.so"],"advisory_count":1,"advisory_ids":["OSV-fixture"],
+                    "component_severity":{
+                        "highest_score":score,
+                        "scores":[{"band":band,"score":score,"score_type":score_type,"advisory_ids":["OSV-fixture"]}],
+                    },
+                }]},
+            },
+        });
+        if !coverage_gaps.is_empty() {
+            first["vulnerabilities"]["summary"]["coverage_gaps"] = json!(coverage_gaps);
+        }
+        let mut combined = first.clone();
+        combined["filters"]["include_bundled_only_findings"] = json!(true);
+        combined["vulnerabilities"] = json!({
+            "advisories":{
+                "entries":[{
+                    "osv_id":"OSV-fixture","affects_inspected_version":true,"assessment_status":"affected",
+                    "assessment_reasons":[],"matched_affected_version_ranges":[],"duplicate_ids":[],
+                }],
+                "page_info":{"total_count":1,"has_next_page":false},
+            },
+        });
+        for (as_json, verbose) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut outputs = Vec::new();
+            for mcp in [false, true] {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let url = format!("http://{}", listener.local_addr().unwrap());
+                let first = first.to_string();
+                let combined = combined.to_string();
+                let request_prefix = format!("GET /v1/packages/pypi/{name}/vulnerabilities?");
+                let server = std::thread::spawn(move || {
+                    let mut client = accept_fixture_client(&listener);
+                    let request = read_request(&mut client);
+                    assert!(request.starts_with(&request_prefix));
+                    assert!(request.contains("vulnerabilities.bundled"));
+                    assert!(request.contains("include_bundled_only_findings=false"));
+                    respond(&mut client, "200 OK", &first);
+                    if verbose {
+                        let mut client = accept_fixture_client(&listener);
+                        let request = read_request(&mut client);
+                        assert!(request.starts_with(&request_prefix));
+                        assert!(request.contains("include_bundled_only_findings=true"));
+                        respond(&mut client, "200 OK", &combined);
+                    }
+                });
+                let mut command = without_npm_update_check();
+                command
+                    .env("GITHITS_ENV", "prod")
+                    .env("GITHITS_PUBLIC_API_URL", url)
+                    .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+                    .env("NO_COLOR", "1")
+                    .env("COLUMNS", "72");
+                let output = if mcp {
+                    let format = if as_json { "json" } else { "text" };
+                    let result = call_mcp_tool(
+                        &mut command,
+                        "pkg_vulns",
+                        json!({
+                            "target":target,"format":format,"verbose":verbose,
+                        }),
+                    );
+                    assert_ne!(result["isError"], true, "{result}");
+                    result["content"][0]["text"].as_str().unwrap().to_owned()
+                } else {
+                    command.args(["pkg", "vulns", &target]);
+                    if as_json {
+                        command.arg("--json");
+                    }
+                    if verbose {
+                        command.arg("--verbose");
+                    }
+                    let output = command.output().unwrap();
+                    assert!(
+                        output.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    String::from_utf8(output.stdout).unwrap()
+                };
+                server.join().unwrap();
+                outputs.push(output);
+            }
+            if as_json {
+                let cli: Value = serde_json::from_str(&outputs[0]).unwrap();
+                let mcp: Value = serde_json::from_str(&outputs[1]).unwrap();
+                assert_eq!(cli, mcp);
+                assert_eq!(cli["summary"]["regularAffectedVulnerabilityCount"], 0);
+                if name == "cryptography" && verbose {
+                    let gaps = cli["summary"]["coverageGaps"].as_array().unwrap();
+                    assert_eq!(gaps.len(), coverage_gaps.len());
+                    for (projected, wire) in gaps.iter().zip(&coverage_gaps) {
+                        let mut expected = json!({
+                            "check":wire["check"],"reason":wire["reason"],
+                            "message":wire["message"],"nextStep":wire["next_step"],
+                        });
+                        for (source, field) in
+                            [("retry_at", "retryAt"), ("advisory_id", "advisoryId")]
+                        {
+                            if !wire[source].is_null() {
+                                expected[field] = wire[source].clone();
+                            }
+                        }
+                        assert_eq!(*projected, expected);
+                    }
+                } else {
+                    assert!(cli["summary"].get("coverageGaps").is_none());
+                    if name == "cryptography" {
+                        assert_eq!(
+                            cli["summary"]["coverageGapCounts"],
+                            json!([
+                                {"check":"cve_list_package_claims","reason":"projection_incomplete","count":1},
+                                {"check":"package_version_ranges","reason":"invalid_range","count":2,"advisoryIds":["CVE-2026-144970"]},
+                                {"check":"shipped_components","reason":"diverged_git_fix_boundary","count":3,"advisoryIds":["CVE-2025-9230","CVE-2026-2673","CVE-fixture"]},
+                                {"check":"shipped_components","reason":"related_component_unproved","count":1,"advisoryIds":["CVE-2026-144970"]},
+                                {"check":"shipped_components","reason":"unknown_registry_observation","count":2,"advisoryIds":["CVE-fixture-future","CVE-fixture-other"]}
+                            ])
+                        );
+                    }
+                }
+                assert!(cli.get("advisories").is_none());
+                let group = &cli["bundledAdvisoryGroups"][0];
+                assert_eq!(group.get("memberPaths").is_some(), verbose);
+                assert_eq!(group["matchBasis"], basis.to_ascii_uppercase());
+                assert_eq!(
+                    group["uncertaintyFlags"],
+                    json!([flag.to_ascii_uppercase()])
+                );
+                assert_eq!(group["upstreamCommit"], commit);
+                assert_eq!(group["artifactDigest"], "sha256:fixture");
+                assert_eq!(
+                    group["componentSeveritySummary"]["highestScore"],
+                    json!(score)
+                );
+                assert_eq!(group["componentSeveritySummary"][band], 1);
+                assert_eq!(
+                    group["advisories"],
+                    json!([{"id":"OSV-fixture","severityScore":score,"severityType":score_type,"severityBand":band.to_ascii_uppercase()}])
+                );
+            } else {
+                for output in outputs {
+                    let flat = output.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(flat.contains("0 regular package advisories affect this version"));
+                    assert!(flat.contains(&format!("{component} {component_version}")));
+                    assert_eq!(
+                        flat.contains("Advisory coverage gaps"),
+                        verbose && name == "cryptography"
+                    );
+                    for gap in &coverage_gaps {
+                        assert_eq!(
+                            flat.contains(gap["message"].as_str().unwrap()),
+                            verbose || gap["reason"] == "projection_incomplete"
+                        );
+                    }
+                    if name == "cryptography" && verbose {
+                        assert_eq!(flat.matches(next_step).count(), 2);
+                        assert!(flat.contains(&format!(
+                            "{next_step} Scheduled retry: {advisory_retry_at}."
+                        )));
+                    }
+                    if name == "cryptography" && !verbose {
+                        assert!(flat.contains(
+                            "CVE-2025-9230, CVE-2026-2673: Fix status uncertain. Check affected releases or patch history."
+                        ));
+                    }
+                    if name == "cryptography" && !verbose {
+                        assert!(flat.contains("7 unresolved advisory checks"));
+                        assert!(
+                            output
+                                .lines()
+                                .any(|line| line.starts_with("GitHits is still importing "))
+                        );
+                        assert!(flat.contains("CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC)."));
+                        assert!(flat.contains(&format!(
+                            "{importing_message} Retry when the import finishes (retry after 16:30 UTC)."
+                        )));
+                        assert!(flat.contains(&format!(
+                            "CVE-fixture-future, CVE-fixture-other: {new_gap_message} {new_gap_step}"
+                        )));
+                        assert!(flat.contains(
+                            "Affected versions unclear. Check the publisher's release ranges."
+                        ));
+                        let combined = "CVE-2026-144970: Affected versions unclear and component inclusion unverified. Check the publisher's release ranges and the shipped files and patches.";
+                        assert!(flat.contains(combined));
+                        assert_eq!(flat.matches("CVE-2026-144970").count(), 1);
+                        let report_wide_start = flat.find(importing_message).unwrap();
+                        assert!(flat.find(combined).unwrap() < report_wide_start);
+                        assert!(flat.find(new_gap_message).unwrap() < report_wide_start);
+                        assert!(!flat.contains("1 (CVE-"));
+                        assert!(!flat.contains(next_step));
+                        assert!(!flat.contains("projection incomplete"));
+                    }
+                    assert_eq!(flat.contains(&artifact), verbose);
+                    if name == "cryptography" {
+                        assert!(flat.contains("1 advisory: 1 high (highest 8.5)"));
+                        assert_eq!(flat.contains("high 8.5"), verbose);
+                    } else {
+                        assert!(flat.contains("1 advisory: 1 unscored"));
+                    }
+                    for phrase in proof.split(", ") {
+                        assert!(flat.contains(phrase));
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

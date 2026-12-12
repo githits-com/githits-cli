@@ -8,6 +8,7 @@ import {
   type LocalExperimentalToolGuidance,
 } from "./instructions.js";
 import {
+  type CreateMcpServerWithFactoriesOptions,
   createDescriptorServices,
   createMcpServerWithFactories,
   createStableMcpToolFactories,
@@ -56,6 +57,7 @@ export interface CreateLocalMcpServerOptions<TExtra = unknown> {
   authAction?: McpAuthAction;
   termsRemediation?: ToolTermsRemediation;
   traceTool?: McpToolExecutionHook;
+  withToolNotices?: CreateMcpServerWithFactoriesOptions<LocalMcpToolServices>["withToolNotices"];
   /** Optional progress source; used only when the client sends a progress token. */
   progress?: McpProgressHook;
   /** Local animation of progress messages; defaults to on with `progress`. */
@@ -87,6 +89,7 @@ export function createLocalMcpServer<TExtra = unknown>(
     authAction: options.authAction,
     termsRemediation: options.termsRemediation,
     traceTool: options.traceTool,
+    withToolNotices: options.withToolNotices,
     progress: options.progress,
     progressAnimation: options.progressAnimation,
   });
