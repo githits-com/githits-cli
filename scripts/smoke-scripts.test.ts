@@ -1927,6 +1927,26 @@ it("isolates missing REST sample fields while preserving the negative decision",
   ]);
 });
 
+it("compares wrapped exclusion samples with or without publisher metadata", () => {
+  const base = "No known direct vulnerabilities found.";
+  const caveat = "Source coverage and feed freshness unavailable.";
+  const native = [base, caveat].join("\n");
+  for (const sample of [
+    "Excluded example: GHSA-example\nhttps://github.com/advisories/GHSA-example",
+    "Excluded example: GHSA-example\n(GITHUB_PROJECT)\nSource-reported fix: 2.0.0\nhttps://example.org/a\nPublishers in sample: CVE_LIST,\nGITHUB_PROJECT",
+    "Non-affecting examples:\n  GHSA-example\nPublishers in sample: CVE_LIST,\nGITHUB_PROJECT",
+  ]) {
+    const reference = [base, sample, caveat].join("\n");
+    expect(compareVulnerabilityText(native, reference)).toEqual({
+      known: ["excluded advisory sample"],
+      unexpected: [],
+    });
+    expect(compareVulnerabilityText(base, reference).unexpected).toEqual([
+      "terminal text",
+    ]);
+  }
+});
+
 it("checks native record locators when a project publication is available only in GraphQL", () => {
   const id = "GHSA-example";
   const reference = {

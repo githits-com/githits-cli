@@ -4054,12 +4054,12 @@ export function compareVulnerabilityText(
   expected: string,
 ): PackageComparison {
   const known: string[] = [];
-  if (
-    !actual.includes("Publishers in sample:") &&
-    expected.includes("Publishers in sample:")
-  ) {
+  // REST lacks the whole sample. Its optional publishers and prose may wrap
+  // without indentation. Keep the edit date and coverage caveat independent.
+  const sampleHeading = /^(?:Excluded example:|Non-affecting examples:)/m;
+  if (!sampleHeading.test(actual) && sampleHeading.test(expected)) {
     const stripped = expected.replace(
-      /^Excluded example: .*\n(?:Source-reported fix: .*\n)?https?:\/\/\S+\nPublishers in sample: .*\n/m,
+      /^(?:Excluded example:|Non-affecting examples:)[\s\S]*?\n(?=Latest advisory edit:|Source coverage and feed freshness)/m,
       "",
     );
     if (stripped !== expected) {
@@ -4081,21 +4081,11 @@ export function compareVulnerabilityText(
     expected = expected.replace(inlinePublication, "");
   }
   if (
-    !actual.includes("Non-affecting examples:") &&
-    expected.includes("Non-affecting examples:")
-  ) {
-    known.push("excluded advisory sample");
-    expected = expected.replace(
-      /^Non-affecting examples:\n(?: {2}[^\n]*\n)+(?:Publishers in sample: .*\n)?/m,
-      "",
-    );
-  }
-  if (
     !actual.includes("Latest advisory edit:") &&
     expected.includes("Latest advisory edit:")
   ) {
     known.push("latest advisory edit");
-    expected = expected.replace(/^Latest advisory edit: .*\n/m, "");
+    expected = expected.replace(/^Latest advisory edit:\s+\S+\n/m, "");
   }
   if (
     !actual.includes("Advisory sources\n") &&
