@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
+import { stripVTControlCharacters } from "node:util";
 import {
   type AgenticAskService,
   AuthenticationError,
@@ -943,6 +944,32 @@ describe("createMcpCommandStartup", () => {
           ).rejects.toMatchObject({ code: "commander.helpDisplayed" });
         else await program.parseAsync(["node", "test", ...args]);
       }
+      const lines = stripVTControlCharacters(
+        log.mock.calls.map(([line]) => line).join("\n"),
+      ).split("\n");
+      function example(host: string): unknown {
+        const heading = lines.indexOf(host);
+        expect(heading).toBeGreaterThan(-1);
+        const json = lines
+          .slice(heading + 1)
+          .find((line) => line.trim().startsWith("{"));
+        return JSON.parse(json ?? "");
+      }
+      expect(example("Cursor")).toEqual({
+        mcpServers: { GitHits: { url: "https://mcp.githits.com" } },
+      });
+      expect(lines.join(" ").replace(/\s+/g, " ")).toContain(
+        "Customize > MCPs, select GitHits",
+      );
+      expect(example("VS Code")).toEqual({
+        servers: {
+          GitHits: {
+            type: "stdio",
+            command: "githits",
+            args: ["mcp", "start"],
+          },
+        },
+      });
       expect(createStartup).not.toHaveBeenCalled();
     } finally {
       log.mockRestore();
