@@ -1106,6 +1106,7 @@ async function assertMcpContractComparison(
         "pkg_vulns",
         "quick_start",
         "read",
+        "research",
         "resolve_target",
         "search",
         "search_status",

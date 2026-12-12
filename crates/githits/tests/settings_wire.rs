@@ -229,7 +229,7 @@ fn local_settings_failures_keep_public_arguments_and_skip_network() {
         ),
         (
             vec!["terms", "accept", "--json"],
-            "UNKNOWN",
+            "INVALID_ARGUMENT",
             "Confirmation required. Review the Terms of Service, then run `githits settings terms accept --yes`.",
         ),
     ] {
@@ -276,6 +276,7 @@ fn local_settings_failures_keep_public_arguments_and_skip_network() {
         .env("GITHITS_ACCOUNTS_URL", "http://remote.invalid")
         .output()
         .unwrap();
+    assert_eq!(json_stderr(&bad_origin)["code"], "INVALID_ARGUMENT");
     assert_eq!(
         json_stderr(&bad_origin)["error"],
         "Invalid GITHITS_ACCOUNTS_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1]."
@@ -366,9 +367,9 @@ fn account_failures_validate_the_entire_response_and_do_not_retry_rejected_crede
             .unwrap()
     };
     for expected in [
-        json!({"error":"GitHits returned an invalid settings response.","code":"UNKNOWN","retryable":false}),
+        json!({"error":"GitHits returned an invalid settings response.","code":"PROTOCOL_ERROR","retryable":false}),
         json!({"error":REJECTED,"code":"AUTH_REQUIRED","retryable":false,"details":{"authSource":"server"}}),
-        json!({"error":"Account settings request failed with status 503.","code":"UNKNOWN","retryable":false}),
+        json!({"error":"Account settings request failed with status 503.","code":"BACKEND_ERROR","retryable":true}),
     ] {
         assert_eq!(json_stderr(&run(&["--json"])), expected);
     }
@@ -477,6 +478,81 @@ fn accepted_terms_stays_successful_when_oauth_refresh_succeeds_or_fails() {
                 BEARER
             }
         );
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn settings_distinguishes_a_reset_after_headers_from_invalid_json() {
+    let home = tempfile::tempdir().unwrap();
+    let fixture = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", fixture.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = fixture.accept().unwrap();
+        request(&mut socket, "GET", SETTINGS, true);
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\nConnection: close\r\n\r\n{")
+            .unwrap();
+    });
+    let output = command(home.path())
+        .arg("--json")
+        .env("GITHITS_API_TOKEN", BEARER)
+        .env("GITHITS_ACCOUNTS_URL", base)
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    let error = json_stderr(&output);
+    assert_eq!(error["code"], "NETWORK");
+    assert_eq!(error["retryable"], true);
+}
+
+#[test]
+fn settings_reports_rejections_and_retry_delays_without_issue_footer() {
+    let home = tempfile::tempdir().unwrap();
+    let fixture = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", fixture.local_addr().unwrap());
+    let cases = [
+        ("400 Bad Request", "INVALID_ARGUMENT", false),
+        ("403 Forbidden", "ACCESS_DENIED", false),
+        ("404 Not Found", "NOT_FOUND", false),
+        (
+            "429 Too Many Requests\r\nRetry-After: 13",
+            "RATE_LIMITED",
+            true,
+        ),
+        ("502 Bad Gateway", "BACKEND_ERROR", true),
+    ];
+    let server = std::thread::spawn(move || {
+        for (status, _, _) in cases {
+            for _ in 0..2 {
+                let (mut socket, _) = fixture.accept().unwrap();
+                request(&mut socket, "GET", SETTINGS, true);
+                reply(&mut socket, status, &json!({"message":"Account failure."}));
+            }
+        }
+    });
+    let run = |json: bool| {
+        let mut cmd = command(home.path());
+        if json {
+            cmd.arg("--json");
+        }
+        cmd.env("GITHITS_API_TOKEN", BEARER)
+            .env("GITHITS_ACCOUNTS_URL", &base)
+            .output()
+            .unwrap()
+    };
+    for (_, code, retryable) in cases {
+        let error = json_stderr(&run(true));
+        assert_eq!(error["code"], code);
+        assert_eq!(error["retryable"], retryable);
+        let text = String::from_utf8(run(false).stderr).unwrap();
+        assert!(!text.contains("report this"));
+        if code == "RATE_LIMITED" {
+            assert_eq!(error["details"]["retryAfterSeconds"], 13);
+            assert!(text.contains("13 seconds"));
+        } else {
+            assert!(text.contains("Account failure."));
+        }
     }
     server.join().unwrap();
 }

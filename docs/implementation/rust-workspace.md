@@ -493,8 +493,10 @@ example can take 5-10 minutes to appear. Both JSON envelopes mark the example
 timeout as non-retryable. An OAuth client deadline or HTTP 504 from the token
 exchange reports a retryable `TIMEOUT` before an example request can be
 accepted. On the Rust forced-refresh path after a bearer rejection, a refresh
-network failure also reports a retryable `TIMEOUT`. OAuth credential rejection
-and other forced-refresh failures keep the original 401 as `AUTH_REQUIRED`. A
+network failure also reports a retryable `TIMEOUT`. OAuth throttling reports
+`RATE_LIMITED` with any Retry-After delay. A failed credential exchange that
+does not yield a transport, keychain or rate-limit error keeps the original
+authentication or terms rejection. A
 failed refresh never triggers a second example POST. The Rust hosts also direct
 users to Agent sessions for other failures where the example may have been
 saved. `--explain` exits before sending a request while the public API lacks that

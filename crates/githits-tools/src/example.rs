@@ -85,7 +85,7 @@ fn example_error(failure: ExampleError, recovery: Option<&str>) -> ToolError {
         ExampleError::Problem(problem) => example_problem(&problem, recovery),
         ExampleError::Api(ApiError::RateLimited {
             retry_after_seconds,
-        }) => rate_limit(retry_after_seconds),
+        }) => ToolError::rate_limited("Request rate limited.", retry_after_seconds),
         ExampleError::Api(ApiError::Timeout) => {
             uncertainty("TIMEOUT", "The request timed out.", recovery)
         }
@@ -126,7 +126,7 @@ fn example_problem(problem: &PublicProblem, recovery: Option<&str>) -> ToolError
         ),
         (403, "TERMS_ACCEPTANCE_REQUIRED") => error::source_terms(problem, false),
         (403, _) => ToolError::new("ACCESS_DENIED", "Access denied.", false),
-        (429, _) => rate_limit(problem.retry_after_seconds),
+        (429, _) => ToolError::rate_limited("Request rate limited.", problem.retry_after_seconds),
         (504, _) => uncertainty("TIMEOUT", "The request timed out.", recovery),
         (500..=599, _) => uncertainty("BACKEND_ERROR", &problem.detail, recovery),
         (400, _) => ToolError {
@@ -134,17 +134,6 @@ fn example_problem(problem: &PublicProblem, recovery: Option<&str>) -> ToolError
             ..ToolError::argument(&problem.detail)
         },
         _ => ToolError::new("BACKEND_ERROR", &problem.detail, false),
-    }
-}
-
-fn rate_limit(retry_after_seconds: Option<u64>) -> ToolError {
-    let mut details = json!({"status":429});
-    if let Some(seconds) = retry_after_seconds {
-        details["retryAfterSeconds"] = json!(seconds);
-    }
-    ToolError {
-        details: Some(details),
-        ..ToolError::new("RATE_LIMITED", "Request rate limited.", true)
     }
 }
 

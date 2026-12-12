@@ -155,7 +155,7 @@ impl SettingsArgs {
             Err(error) => {
                 if self.json {
                     eprintln!("{}", error.json());
-                } else if matches!(error.code, "AUTH_REQUIRED" | "REAUTH_REQUIRED") {
+                } else if !matches!(error.code, "UNKNOWN" | "INVALID_ARGUMENT") {
                     eprintln!(
                         "{}",
                         crate::error_text(&error, crate::terminal::stderr_width(80))
@@ -325,7 +325,7 @@ impl SettingsArgs {
 
 fn confirm() -> Result<bool, Failure> {
     if !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
-        return Err(unknown(
+        return Err(configuration(
             "Confirmation required. Review the Terms of Service, then run `githits settings terms accept --yes`.",
         ));
     }
@@ -447,11 +447,11 @@ fn accounts_url() -> Result<String, Failure> {
         Ok("dev") => true,
         Ok("prod") | Err(_) => false,
         Ok(value) if value.trim().is_empty() => false,
-        Ok(_) => return Err(unknown("Invalid GITHITS_ENV: use prod or dev.")),
+        Ok(_) => return Err(configuration("Invalid GITHITS_ENV: use prod or dev.")),
     };
     let base = std::env::var("GITHITS_ACCOUNTS_URL")
         .unwrap_or_else(|_| default_accounts_url(development).into());
-    service_url::parse(&base, "GITHITS_ACCOUNTS_URL").map_err(unknown)?;
+    service_url::parse(&base, "GITHITS_ACCOUNTS_URL").map_err(|message| configuration(&message))?;
     Ok(base)
 }
 
@@ -461,7 +461,7 @@ impl<'a> Accounts<'a> {
             .timeout(Duration::from_secs(120))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| unknown(CONNECTION_ERROR))?;
+            .map_err(|_| configuration(CONNECTION_ERROR))?;
         Ok(Self {
             client,
             base,
@@ -489,10 +489,10 @@ impl<'a> Accounts<'a> {
         body: Option<Value>,
     ) -> Result<Settings, Failure> {
         let endpoint = format!("{}{PATH}{suffix}", self.base.trim_end_matches('/'));
-        let url = Url::parse(&endpoint).map_err(|_| unknown(CONNECTION_ERROR))?;
+        let url = Url::parse(&endpoint).map_err(|_| configuration(CONNECTION_ERROR))?;
         // Fetch rejects service URLs with embedded credentials before sending.
         if !url.username().is_empty() || url.password().is_some() {
-            return Err(unknown(CONNECTION_ERROR));
+            return Err(configuration(CONNECTION_ERROR));
         }
         let mut request = self
             .client
@@ -506,13 +506,7 @@ impl<'a> Accounts<'a> {
             .authorize_request(request)
             .send()
             .await
-            .map_err(|error| {
-                if error.is_timeout() {
-                    unknown("GitHits account settings request timed out.")
-                } else {
-                    unknown(CONNECTION_ERROR)
-                }
-            })?;
+            .map_err(transport_failure)?;
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED {
             return Err(crate::auth_failure(
@@ -521,13 +515,27 @@ impl<'a> Accounts<'a> {
                 "server",
             ));
         }
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return Err(crate::rate_limited(
+                "GitHits account settings request rate limited.",
+                &response,
+            ));
+        }
+        let bytes = response.bytes().await.map_err(transport_failure)?;
         if !status.is_success() {
-            let value = response.json::<Value>().await.unwrap_or_default();
+            let value = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
             let detail = [&value["error"], &value["message"], &value["reason"]]
                 .into_iter()
                 .find(|value| !value.is_null())
                 .and_then(Value::as_str);
-            return Err(unknown(
+            let code = match status {
+                StatusCode::FORBIDDEN => "ACCESS_DENIED",
+                StatusCode::NOT_FOUND => "NOT_FOUND",
+                _ if status.is_server_error() => "BACKEND_ERROR",
+                _ => "INVALID_ARGUMENT",
+            };
+            return Err(Failure::new(
+                code,
                 detail
                     .filter(|detail| !detail.trim().is_empty())
                     .map_or_else(
@@ -539,17 +547,28 @@ impl<'a> Accounts<'a> {
                         },
                         normalize_error_detail,
                     ),
+                status.is_server_error(),
             ));
         }
-        let settings: Settings = response
-            .json()
-            .await
-            .map_err(|_| unknown(INVALID_RESPONSE))?;
+        let settings: Settings = serde_json::from_slice(&bytes)
+            .map_err(|_| Failure::new("PROTOCOL_ERROR", INVALID_RESPONSE, false))?;
         if settings.valid() {
             Ok(settings)
         } else {
-            Err(unknown(INVALID_RESPONSE))
+            Err(Failure::new("PROTOCOL_ERROR", INVALID_RESPONSE, false))
         }
+    }
+}
+
+fn transport_failure(error: reqwest::Error) -> Failure {
+    if error.is_timeout() {
+        Failure::new(
+            "TIMEOUT",
+            "GitHits account settings request timed out.",
+            true,
+        )
+    } else {
+        Failure::new("NETWORK", CONNECTION_ERROR, true)
     }
 }
 

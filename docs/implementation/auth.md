@@ -273,10 +273,12 @@ auth lock during an exchange. If an expired session cannot refresh because
 OAuth transport is unavailable, the call reports a retryable network, timeout,
 or backend error without clearing the stored credentials. A terminal OAuth
 rejection clears the rejected session and asks the user to sign in again.
-After the public API explicitly rejects the
-GitHits credential, a host-supplied callback can refresh and retry the
-request once. The request keeps its client and session attribution.
-Provider reconnect, terms and transport failures follow their own paths.
+For HTTP 401 `AUTHENTICATION_REQUIRED` or 403 `TERMS_ACCEPTANCE_REQUIRED`,
+the native host can refresh OAuth and retry once with the same client and
+session attribution. A fresh token can reflect terms accepted in the app.
+Environment tokens, provider reconnect and unrelated denials do not trigger
+refresh. Refresh throttling returns retryable `RATE_LIMITED` with the supplied
+delay, including after a bearer rejection.
 A cancelled call stops waiting. An in-flight exchange can finish saving a
 rotated credential under the lock, so another request can use it.
 

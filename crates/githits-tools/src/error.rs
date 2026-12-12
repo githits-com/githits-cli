@@ -27,6 +27,18 @@ impl ToolError {
         }
     }
 
+    /// Keep the service-specific rate-limit message and optional retry window.
+    pub fn rate_limited(message: impl Into<String>, retry_after_seconds: Option<u64>) -> Self {
+        let mut details = json!({"status":429});
+        if let Some(seconds) = retry_after_seconds {
+            details["retryAfterSeconds"] = json!(seconds);
+        }
+        Self {
+            details: Some(details),
+            ..Self::new("RATE_LIMITED", message, true)
+        }
+    }
+
     pub fn json(&self) -> String {
         serde_json::to_string(self).expect("serializable tool error")
     }
@@ -226,6 +238,10 @@ impl ToolError {
                 )
             },
             ApiError::InvalidConfiguration => Self::argument(message),
+            ApiError::AuthenticationRefreshRateLimited {
+                retry_after_seconds,
+                ..
+            } => ToolError::rate_limited(message, retry_after_seconds),
             ApiError::RateLimited {
                 retry_after_seconds,
             } => Self {
@@ -332,6 +348,10 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
             details: code.map(|code| json!({"apiCode": code})),
             ..ToolError::argument(detail.unwrap_or(message))
         },
+        ApiError::AuthenticationRefreshRateLimited {
+            retry_after_seconds,
+            ..
+        } => ToolError::rate_limited(message, retry_after_seconds),
         ApiError::RateLimited {
             retry_after_seconds,
         } => ToolError {

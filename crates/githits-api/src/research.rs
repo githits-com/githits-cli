@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 /// Time budget for a Research response, including delivery after the server deadline.
-pub const RESEARCH_TIMEOUT: Duration = Duration::from_secs(215);
+pub const RESEARCH_TIMEOUT: Duration = Duration::from_secs(250);
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 const MAX_PROBLEM: usize = 64 * 1024;
 const DISPLAY: &str = "application/vnd.githits.research-display+json";
@@ -72,7 +72,26 @@ pub enum ResearchError {
     #[error(transparent)]
     Stream(Box<ResearchProblem>),
     #[error("The Research response was interrupted before completion")]
+    Incomplete {
+        reason: IncompleteReason,
+        tool_call_id: Option<String>,
+        thread_id: Option<String>,
+    },
+}
+
+#[derive(Debug)]
+pub enum IncompleteReason {
     Interrupted,
+    Deadline,
+    Gateway(u16),
+}
+
+fn incomplete(reason: IncompleteReason, headers: Option<&header::HeaderMap>) -> ResearchError {
+    ResearchError::Incomplete {
+        reason,
+        tool_call_id: headers.and_then(|h| header_id(h, "x-githits-tool-call-id")),
+        thread_id: headers.and_then(|h| header_id(h, "x-githits-thread-id")),
+    }
 }
 
 impl ApiClient {
@@ -96,7 +115,7 @@ impl ApiClient {
                 (404, "ROUTE_NOT_FOUND") | (405, "METHOD_NOT_ALLOWED") if stream => {
                     stream = false;
                 }
-                (401, "AUTHENTICATION_REQUIRED") if can_refresh => {
+                (status, code) if can_refresh && crate::refreshable_rejection(status, code) => {
                     let Some(refresh) = &self.refresh_authentication else {
                         return result;
                     };
@@ -134,12 +153,27 @@ impl ApiClient {
             .authorized_request(builder, token)
             .send()
             .await
-            .map_err(network)?;
+            .map_err(|error| {
+                if error.is_timeout() {
+                    incomplete(IncompleteReason::Deadline, None)
+                } else if error.is_connect() {
+                    ApiError::Network.into()
+                } else {
+                    incomplete(IncompleteReason::Interrupted, None)
+                }
+            })?;
         diagnostics.status = Some(response.status().as_u16());
         if !response.status().is_success() {
-            return Err(ResearchError::Http(Box::new(
-                read_problem(&mut response, &mut diagnostics.bytes).await?,
-            )));
+            return Err(
+                match read_problem(&mut response, &mut diagnostics.bytes).await {
+                    Ok(problem) => ResearchError::Http(Box::new(problem)),
+                    Err(_) if response.status().is_server_error() => incomplete(
+                        IncompleteReason::Gateway(response.status().as_u16()),
+                        Some(response.headers()),
+                    ),
+                    Err(error) => body_failure(error.into(), response.headers()),
+                },
+            );
         }
         let expected = if stream { "text/event-stream" } else { DISPLAY };
         if response
@@ -151,17 +185,27 @@ impl ApiClient {
         {
             return Err(ApiError::MalformedResponse.into());
         }
-        if stream {
+        let result = if stream {
             read_stream(&mut response, on_progress, &mut diagnostics).await
         } else {
-            let body = read_body(&mut response, MAX_FRAME, &mut diagnostics.bytes)
+            read_body(&mut response, MAX_FRAME, &mut diagnostics.bytes)
                 .await
-                .map_err(|error| match error {
-                    ApiError::Network => ResearchError::Interrupted,
-                    error => error.into(),
-                })?;
-            display(&body).map_err(Into::into)
+                .and_then(|body| display(&body))
+                .map_err(Into::into)
+        };
+        result.map_err(|error| body_failure(error, response.headers()))
+    }
+}
+
+fn body_failure(error: ResearchError, headers: &header::HeaderMap) -> ResearchError {
+    match error {
+        ResearchError::Api(ApiError::Network) => {
+            incomplete(IncompleteReason::Interrupted, Some(headers))
         }
+        ResearchError::Api(ApiError::Timeout) => {
+            incomplete(IncompleteReason::Deadline, Some(headers))
+        }
+        other => other,
     }
 }
 
@@ -304,7 +348,7 @@ async fn read_stream(
             // A fully framed terminal can survive a transport failure during close.
             Err(_) if parser.terminal.is_some() => break,
             Err(error) if error.is_timeout() => return Err(ApiError::Timeout.into()),
-            Err(_) => return Err(ResearchError::Interrupted),
+            Err(_) => return Err(ApiError::Network.into()),
         };
         diagnostics.bytes = diagnostics.bytes.saturating_add(chunk.len());
         let mut remaining = chunk.as_ref();
@@ -329,7 +373,7 @@ async fn read_stream(
             .ignored_trailing_bytes
             .saturating_add(remaining.len());
     }
-    parser.terminal.ok_or(ResearchError::Interrupted)?
+    parser.terminal.ok_or(ApiError::Network)?
 }
 
 #[derive(Default)]

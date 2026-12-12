@@ -166,6 +166,15 @@ impl Credential {
                             message: error.message,
                         });
                     }
+                    Err(error) if error.code == "RATE_LIMITED" => {
+                        return Err(ApiError::AuthenticationRefreshRateLimited {
+                            message: error.message,
+                            retry_after_seconds: error
+                                .details
+                                .as_ref()
+                                .and_then(|d| d["retryAfterSeconds"].as_u64()),
+                        });
+                    }
                     Err(error) if matches!(error.code, "TIMEOUT" | "NETWORK") => {
                         return Err(ApiError::AuthenticationRefreshTimeout {
                             message: error.message,
