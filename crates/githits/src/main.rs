@@ -33,7 +33,7 @@ use githits_tools::{
 use serde_json::json;
 use std::env;
 use std::ffi::OsString;
-use std::io::{Write, stdout};
+use std::io::{IsTerminal, Write, stdin, stdout};
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -84,10 +84,10 @@ legacy auth file storage.")]
         #[command(subcommand)]
         command: CodeCommand,
     },
-    /// Run GitHits as an MCP server.
+    /// Show MCP setup instructions or start the local MCP server.
     Mcp {
         #[command(subcommand)]
-        command: McpCommand,
+        command: Option<McpCommand>,
     },
 }
 
@@ -227,9 +227,11 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
                 }
             }
         }
-        Command::Mcp {
-            command: McpCommand::Start,
-        } => match mcp::serve_stdio().await {
+        Command::Mcp { command: None } if stdin().is_terminal() && stdout().is_terminal() => {
+            show_mcp_setup();
+            ExitCode::SUCCESS
+        }
+        Command::Mcp { .. } => match mcp::serve_stdio().await {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("{}", error.message);
@@ -237,6 +239,31 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
             }
         },
     }
+}
+
+fn show_mcp_setup() {
+    let (highlight, dim, reset) = if terminal::stdout_color() {
+        ("\x1b[1m\x1b[36m", "\x1b[2m", "\x1b[0m")
+    } else {
+        ("", "", "")
+    };
+    println!(
+        r#"MCP Server Setup
+────────────────
+
+Add GitHits to your AI assistant's MCP configuration.
+
+For agents that support skills, prefer `githits init` so the githits-mcp skill and a short instruction pointer are installed too. Use `--no-guidance` only for plain MCP setup.
+
+{highlight}Claude Code{reset} {dim}(recommended){reset}
+  claude mcp add githits -- githits mcp start
+
+{highlight}Cursor / VS Code{reset}
+  Add to your MCP settings JSON:
+{dim}  {{ "mcpServers": {{ "githits": {{ "command": "githits", "args": ["mcp", "start"] }} }} }}{reset}
+
+Learn more at https://githits.com"#
+    );
 }
 
 fn auto_login_continuation(path: &[&str]) -> Option<&'static str> {
@@ -717,6 +744,7 @@ mod tests {
                 "doctor",
                 "Diagnoses local configuration and credential storage.",
             ),
+            ("mcp", "Setup instructions and stdio never start sign-in."),
             (
                 "mcp start",
                 "Agent hosts start stdio MCP without interactive sign-in.",
@@ -837,6 +865,7 @@ mod tests {
             "login",
             "logout",
             "doctor --json",
+            "mcp",
             "mcp start",
         ] {
             let argv = ["githits"].into_iter().chain(command.split_whitespace());

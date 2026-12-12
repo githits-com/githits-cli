@@ -23,6 +23,11 @@ and applies `NO_COLOR` to stdout. Commands retain their existing defaults for
 redirected output. The tool library accepts width and color as formatter inputs,
 so embedding hosts can supply their own terminal policy.
 
+Bare `githits mcp` prints setup instructions when both stdin and stdout are
+terminals. Redirect either stream to serve stdio instead. Explicit
+`githits mcp start` always serves stdio. Both entry points share startup,
+including installed skill maintenance. Interactive help skips server startup.
+
 The stdio MCP adapter uses `rmcp` for both the legacy `initialize` lifecycle
 and `2026-07-28` discovery with per-request metadata. Legacy negotiation
 includes the `2024-10-07` revision echoed by the TypeScript local host. Both
@@ -408,6 +413,12 @@ limit in both directions. The no-libdbus check inspects the Linux release ELF
 and runs help, version and a loopback API request in a pinned stock image.
 
 ## Local checks
+
+After `bun run build` and the release build, run
+`python3 scripts/cli-smoke-setup.py target/release/githits` from the repository
+root. It checks setup output and stdio discovery in isolated homes and projects.
+On Windows pass `target/release/githits.exe` for the redirected cases. Unix
+pseudo-terminals additionally cover terminal help and mixed input/output.
 
 The Rust toolchain file pins the compiler and installs rustfmt and Clippy.
 Install `cargo-nextest` and `cargo-deny` to run the same checks as CI.
