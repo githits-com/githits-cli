@@ -180,15 +180,18 @@ export async function settingsTermsAcceptAction(
 /** Registers settings and returns the commands that defer auto-login until after local checks. */
 export function registerSettingsCommand(
   program: Command,
-  dependenciesFactory: SettingsDependenciesFactory = createSettingsDependencies,
+  dependenciesFactory: (
+    accountsUrl: string,
+  ) => Promise<SettingsCommandDependencies> = createSettingsDependencies,
   { autoLogin, termsConfirmation }: SettingsRegistrationOptions = {},
 ): readonly Command[] {
-  const loadAfterLocalChecks =
-    (command: Command): SettingsDependenciesFactory =>
-    async () => {
-      await autoLogin?.(command);
-      return dependenciesFactory();
-    };
+  const loadAfterLocalChecks = async (
+    command: Command,
+  ): Promise<SettingsCommandDependencies> => {
+    const accountsUrl = getAccountsUrl();
+    await autoLogin?.(command);
+    return dependenciesFactory(accountsUrl);
+  };
   const settings = program
     .command("settings")
     .summary("View and update account settings")
@@ -199,7 +202,7 @@ export function registerSettingsCommand(
     .action(async (_options: SettingsOptions, command: Command) => {
       await settingsAction(
         settingsOptions(command),
-        await dependenciesFactory(),
+        await loadAfterLocalChecks(command),
       );
     });
 
@@ -211,7 +214,7 @@ export function registerSettingsCommand(
     .action(async (_options: SettingsOptions, command: Command) => {
       await settingsAction(
         settingsOptions(command),
-        await dependenciesFactory(),
+        await loadAfterLocalChecks(command),
       );
     });
 
@@ -230,12 +233,12 @@ export function registerSettingsCommand(
         await settingsGetAction(
           key,
           settingsOptions(command),
-          await dependenciesFactory(),
+          await loadAfterLocalChecks(command),
         );
       },
     );
 
-  const set = settings
+  settings
     .command("set")
     .summary("Set one account setting")
     .description("Set one writable account setting using its public name.")
@@ -266,10 +269,7 @@ export function registerSettingsCommand(
         _options: SettingsOptions,
         command: Command,
       ) => {
-        await settingsSetAction(
-          key,
-          values,
-          settingsOptions(command),
+        await settingsSetAction(key, values, settingsOptions(command), () =>
           loadAfterLocalChecks(command),
         );
       },
@@ -296,7 +296,7 @@ export function registerSettingsCommand(
         await settingsClearAction(
           key,
           settingsOptions(command),
-          await dependenciesFactory(),
+          await loadAfterLocalChecks(command),
         );
       },
     );
@@ -309,7 +309,7 @@ export function registerSettingsCommand(
     .action(async (_options: SettingsOptions, command: Command) => {
       await settingsTermsAction(
         settingsOptions(command),
-        await dependenciesFactory(),
+        await loadAfterLocalChecks(command),
       );
     });
 
@@ -322,12 +322,12 @@ export function registerSettingsCommand(
     .action(async (_options: SettingsTermsAcceptOptions, command: Command) => {
       await settingsTermsAcceptAction(
         settingsTermsAcceptOptions(command),
-        loadAfterLocalChecks(command),
+        () => loadAfterLocalChecks(command),
         termsConfirmation,
       );
     });
 
-  return [set, accept];
+  return [settings, ...settings.commands, accept];
 }
 
 function settingsOptions(command: Command): SettingsOptions {
@@ -391,8 +391,9 @@ function formatList(values: string[] | null): string {
   return values?.length ? values.join(", ") : "None";
 }
 
-async function createSettingsDependencies(): Promise<SettingsCommandDependencies> {
-  const accountsUrl = getAccountsUrl();
+async function createSettingsDependencies(
+  accountsUrl: string,
+): Promise<SettingsCommandDependencies> {
   const container = await createContainer();
   return {
     settingsService: new SettingsServiceImpl(

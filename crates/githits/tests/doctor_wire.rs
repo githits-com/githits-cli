@@ -173,7 +173,7 @@ fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
     let text = output(&mut cli);
     assert!(text.contains("Runtime: rust"));
     assert!(text.contains("API URL: Invalid GITHITS_PUBLIC_API_URL:"));
-    assert!(text.contains("Accounts URL: overridden: https://accounts.example.test/x"));
+    assert!(text.contains("Accounts URL: Invalid GITHITS_ACCOUNTS_URL:"));
     assert!(text.contains("auth.json: invalid: Invalid JSON"));
     assert!(text.contains("client.json: invalid: Unexpected JSON shape"));
     assert!(text.contains(&format!("updatedAt={NEWER}")));
@@ -198,7 +198,7 @@ fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
     assert_eq!(report["environment"]["httpsProxy"]["value"], "set");
     assert_eq!(
         report["services"]["accountsUrl"],
-        json!({"source":"env","value":"https://accounts.example.test/x"})
+        json!({"source":"env","error":{"message":"Invalid GITHITS_ACCOUNTS_URL: remove userinfo, query and fragment."}})
     );
     assert_eq!(
         report["services"]["apiUrl"],

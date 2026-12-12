@@ -210,6 +210,23 @@ describe("doctor", () => {
     });
   });
 
+  it.each([
+    "https://user@accounts.example.test",
+    "https://accounts.example.test?private",
+    "https://accounts.example.test#private",
+  ])("rejects unsafe Accounts bases without echoing %s", async (base) => {
+    const report = await buildDoctorReport(
+      createDeps({ env: { GITHITS_ACCOUNTS_URL: base } }),
+    );
+    expect(report.services.accountsUrl).toEqual({
+      source: "env",
+      error: {
+        message:
+          "Invalid GITHITS_ACCOUNTS_URL: remove userinfo, query and fragment.",
+      },
+    });
+  });
+
   it("names rejected service overrides in both output formats", async () => {
     const deps = createDeps({
       env: {

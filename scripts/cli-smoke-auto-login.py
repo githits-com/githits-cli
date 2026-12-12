@@ -167,7 +167,7 @@ def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out):
 
 
 def run(server, entry, args, *, mode="success", tty=(True, True),
-        confirmation=None, seed=None):
+        confirmation=None, seed=None, accounts_url=None):
     server.mode, server.requests = mode, []
     with tempfile.TemporaryDirectory(prefix="githits-auto-login-") as root:
         home = Path(root)
@@ -187,6 +187,8 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
                 "MCP", "API", "CODE_NAV", "PUBLIC_API", "ACCOUNTS",
             )},
         }
+        if accounts_url is not None:
+            env["GITHITS_ACCOUNTS_URL"] = accounts_url
         auth = home / "githits" / "auth"
         server.token_path = auth / "auth.json"
         if seed == "env":
@@ -218,6 +220,24 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
         if any(path == "/token" for _, path in server.requests) and mode == "success":
             assert (auth / "auth.json").is_file(), "Successful sign-in did not save its session"
         return code, output["stdout"], output["stderr"], server.requests
+
+
+def check_accounts_config(server, entry):
+    for args, base in [
+        (["settings"], "http://remote.invalid"),
+        (["settings", "show"], "https://user@accounts.invalid"),
+        (["settings", "get", "license-mode"], "https://accounts.invalid?query"),
+        (["settings", "set", "license-mode", "safe"], "https://accounts.invalid#fragment"),
+        (["settings", "clear", "default-language-id"], "http://remote.invalid"),
+        (TERMS, "http://remote.invalid"),
+        ([*TERMS_ACCEPT, "--yes"], "http://remote.invalid"),
+    ]:
+        code, stdout, stderr, calls = run(
+            server, entry, [*args, "--json"], accounts_url=base,
+        )
+        assert not calls, (args, calls)
+        assert code == 1 and stdout == "" and base not in stderr, args
+        assert "Invalid GITHITS_ACCOUNTS_URL" in json.loads(stderr)["error"], args
 
 
 def check(server, entry, research_path):
@@ -340,6 +360,7 @@ def main():
                 ("TypeScript", [bun, str(typescript)], "/ask"),
                 ("Rust", [str(native)], RESEARCH_STREAM),
             ]:
+                check_accounts_config(server, entry)
                 check(server, entry, research_path)
                 print(f"{name} automatic sign-in parity cases passed")
             origin = "https://git.kernel.org/pub/scm/git/git.git"

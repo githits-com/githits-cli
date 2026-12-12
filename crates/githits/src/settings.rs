@@ -212,6 +212,7 @@ impl SettingsArgs {
                 command: Some(TermsCommand::Accept { .. }),
             }) => "Authentication complete. Accepting terms...",
         };
+        let base = accounts_url()?;
         let auto_login = auth::AutoLogin {
             continuation,
             json: self.json,
@@ -219,7 +220,6 @@ impl SettingsArgs {
         if let Err(exit) = auto_login.run().await {
             return Ok(exit);
         }
-        let base = accounts_url()?;
         let credential = auth::credential_for_request(&auth::auth_scope()).await?;
         let accounts = Accounts::new(base, credential.bearer())?;
         match &self.command {

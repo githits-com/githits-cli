@@ -7,6 +7,7 @@ import {
   LOCAL_AUTHENTICATION_MISSING_MESSAGE,
   parseRetryAfterSeconds,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
+  ServiceUrlConfigError,
   type TokenProvider,
   validateServiceUrl,
 } from "@githits/core-internal";
@@ -93,10 +94,10 @@ export class SettingsServiceImpl implements SettingsService {
       );
     }
 
-    const accountsUrl = validateServiceUrl(
-      this.accountsUrl,
-      "GITHITS_ACCOUNTS_URL",
-    ).replace(/\/+$/, "");
+    const accountsUrl = validateAccountsUrl(this.accountsUrl).replace(
+      /\/+$/,
+      "",
+    );
     let response: Response;
     let rejected: Response | undefined;
     let text: string;
@@ -193,10 +194,23 @@ export function getAccountsUrl(
     getGitHitsEnvironment(env) === "dev"
       ? "https://zcwquvryvmjuwckxdevg.supabase.co"
       : DEFAULT_ACCOUNTS_URL;
-  return validateServiceUrl(
-    env.GITHITS_ACCOUNTS_URL ?? defaultUrl,
-    "GITHITS_ACCOUNTS_URL",
-  );
+  return validateAccountsUrl(env.GITHITS_ACCOUNTS_URL ?? defaultUrl);
+}
+
+/** Settings appends its route to the configured Accounts base. */
+export function validateAccountsUrl(value: string): string {
+  const url = new URL(validateServiceUrl(value, "GITHITS_ACCOUNTS_URL"));
+  if (
+    url.username ||
+    url.password ||
+    url.href.includes("?") ||
+    url.href.includes("#")
+  ) {
+    throw new ServiceUrlConfigError(
+      "Invalid GITHITS_ACCOUNTS_URL: remove userinfo, query and fragment.",
+    );
+  }
+  return value;
 }
 
 function parseSettingsError(status: number, text: string): string {
