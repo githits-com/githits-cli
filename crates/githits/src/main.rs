@@ -274,16 +274,19 @@ fn show_mcp_setup() {
         }
         output
     };
-    let intro = paragraph("Add GitHits to your AI assistant's MCP configuration.");
+    let intro = paragraph(
+        "Use guided setup to connect your agent or migrate an existing entry. Choose the same scope as the existing entry.",
+    );
     let guidance = paragraph(
-        "For agents that support skills, prefer `githits init` so the githits-mcp skill and a short instruction pointer are installed too. Use `--no-guidance` only for plain MCP setup.",
+        "For agents that support skills, include the githits-mcp skill and instructions. Use `--no-guidance` for MCP alone.",
+    );
+    let manual = paragraph(
+        "Use the manual examples only if GitHits is absent. Keep other servers and avoid duplicate entries, including lowercase `githits`.",
     );
     let local = paragraph(
-        "The Claude Code and VS Code examples require githits on PATH. If you haven't signed in, run `githits login`.",
+        "The Claude Code and VS Code examples require githits on PATH. If you haven't signed in, run:",
     );
-    let migration = paragraph(
-        "In each JSON file, replace any existing GitHits entry (including lowercase `githits`) and keep other servers.",
-    );
+    let verify = paragraph("Open a new session and check that GitHits tools are available.");
     let sign_in = paragraph(
         "  In Cursor, open Customize > MCPs, select GitHits and follow the sign-in prompts.",
     );
@@ -293,17 +296,22 @@ fn show_mcp_setup() {
 
 {intro}
 
+  npx githits@latest init
+
 {guidance}
+
+{manual}
 
 {local}
 
-{migration}
+  githits login
 
 {highlight}Claude Code{reset} {dim}(recommended){reset}
   claude mcp add githits -- githits mcp start
 
 {highlight}Cursor{reset}
-  Add to .cursor/mcp.json:
+  User: ~/.cursor/mcp.json
+  Project: .cursor/mcp.json
 {dim}  {{ "mcpServers": {{ "GitHits": {{ "url": "https://mcp.githits.com" }} }} }}{reset}
 {sign_in}
 
@@ -314,7 +322,10 @@ fn show_mcp_setup() {
   Add to .vscode/mcp.json:
 {dim}  {{ "servers": {{ "GitHits": {{ "type": "stdio", "command": "githits", "args": ["mcp", "start"] }} }} }}{reset}
 
-Learn more at https://githits.com"#
+{verify}
+
+Troubleshooting:
+  https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md"#
     );
 }
 

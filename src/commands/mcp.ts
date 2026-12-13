@@ -194,17 +194,20 @@ function showMcpSetupInstructions(): void {
     console.log("");
   }
 
-  paragraph("Add GitHits to your AI assistant's MCP configuration.");
   paragraph(
-    "For agents that support skills, prefer `githits init` so the githits-mcp skill and a short instruction pointer are installed too. Use `--no-guidance` only for plain MCP setup.",
+    "Use guided setup to connect your agent or migrate an existing entry. Choose the same scope as the existing entry.",
   );
-
+  console.log("  npx githits@latest init\n");
   paragraph(
-    "The Claude Code and VS Code examples require githits on PATH. If you haven't signed in, run `githits login`.",
+    "For agents that support skills, include the githits-mcp skill and instructions. Use `--no-guidance` for MCP alone.",
   );
   paragraph(
-    "In each JSON file, replace any existing GitHits entry (including lowercase `githits`) and keep other servers.",
+    "Use the manual examples only if GitHits is absent. Keep other servers and avoid duplicate entries, including lowercase `githits`.",
   );
+  paragraph(
+    "The Claude Code and VS Code examples require githits on PATH. If you haven't signed in, run:",
+  );
+  console.log("  githits login\n");
 
   console.log(
     `${highlight("Claude Code", useColors)} ${dim("(recommended)", useColors)}`,
@@ -212,7 +215,8 @@ function showMcpSetupInstructions(): void {
   console.log("  claude mcp add githits -- githits mcp start\n");
 
   console.log(highlight("Cursor", useColors));
-  console.log("  Add to .cursor/mcp.json:");
+  console.log("  User: ~/.cursor/mcp.json");
+  console.log("  Project: .cursor/mcp.json");
   console.log(
     dim(
       `  { "mcpServers": { "GitHits": { "url": "${DEFAULT_MCP_URL}" } } }`,
@@ -232,7 +236,11 @@ function showMcpSetupInstructions(): void {
     ),
   );
   console.log("");
-  console.log("Learn more at https://githits.com");
+  paragraph("Open a new session and check that GitHits tools are available.");
+  console.log("Troubleshooting:");
+  console.log(
+    "  https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md",
+  );
 }
 
 /**

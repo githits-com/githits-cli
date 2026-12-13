@@ -1078,7 +1078,11 @@ describe("createMcpCommandStartup", () => {
       const prose = lines.join(" ").replace(/\s+/g, " ");
       expect(prose).toContain("githits on PATH");
       expect(prose).toContain("githits login");
-      expect(prose).toContain("replace any existing GitHits entry");
+      expect(prose).toContain("only if GitHits is absent");
+      expect(prose).toContain("~/.cursor/mcp.json");
+      expect(prose).toContain("new session");
+      expect(lines).toContain("  npx githits@latest init");
+      expect(lines).toContain("  githits login");
       expect(prose).toContain("agent mcp login GitHits");
       expect(example("Cursor")).toEqual({
         mcpServers: { GitHits: { url: "https://mcp.githits.com" } },
