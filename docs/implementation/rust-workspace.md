@@ -519,7 +519,8 @@ Hosts own credentials and output framing. Embedders can inject `ExampleApi`
 and use `ExampleInput::run` without an MCP dependency.
 
 Example generation can consume credits and save a result, even when delivery
-fails. When the example request times out, the CLI points to Agent sessions in
+fails. A failure during connection setup precedes submission and returns a
+retryable `NETWORK` error. When a submitted example request times out, the CLI points to Agent sessions in
 the selected web app and tells users to allow 5-10 minutes for the example to
 appear before running again. MCP tells the agent to avoid automatic resubmission
 and ask the user to check Agent sessions in the same app. It also says the

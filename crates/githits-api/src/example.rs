@@ -4,7 +4,7 @@ use std::{future::Future, str::FromStr, time::Duration};
 use thiserror::Error;
 
 // Leave room for the public API's 240-second generation deadline to deliver
-// its response. Shorter lookup deadlines still apply to other routes.
+// its response.
 pub const EXAMPLE_REQUEST_TIMEOUT: Duration = Duration::from_secs(245);
 
 /// Generate and save one example. An uncertain outcome must not be retried automatically.

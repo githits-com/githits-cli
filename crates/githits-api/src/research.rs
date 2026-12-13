@@ -555,38 +555,8 @@ mod tests {
 #[cfg(test)]
 mod timeout_tests {
     use super::*;
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
     async fn stalled(connect: bool) -> ResearchError {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let scheme = if connect { "https" } else { "http" };
-        let mut api = ApiClient::new(
-            format!("{scheme}://{}/", listener.local_addr().unwrap())
-                .parse()
-                .unwrap(),
-            || BearerToken::new("local-fixture"),
-            |_| {},
-        )
-        .unwrap();
-        api.http = reqwest::Client::builder()
-            .no_proxy()
-            .connect_timeout(Duration::from_millis(300))
-            .read_timeout(Duration::from_secs(1))
-            .build()
-            .unwrap();
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            if !connect {
-                socket.readable().await.unwrap();
-                socket
-                    .write_all(b"HTTP/1.1 503 Error\r\nContent-Length: 40\r\n\r\n{")
-                    .await
-                    .unwrap();
-            }
-            socket.read_to_end(&mut vec![]).await.unwrap();
-        });
+        let (api, server) = crate::tests::stalled_client(connect).await;
         let error = api
             .research(
                 &ResearchRequest {

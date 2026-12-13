@@ -258,7 +258,9 @@ automatically. Text output removes terminal controls while preserving Markdown
 layout; JSON keeps the returned Markdown verbatim.
 
 API rate-limit and timeout responses use the shared structured error envelope.
-Example requests use a longer client deadline than shorter metadata operations.
+The TypeScript CLI allows more time for example generation than for metadata
+lookups. The [native client](rust-workspace.md) allows 245 seconds for examples
+and 250 seconds for metadata.
 When the API supplies `Retry-After`, JSON output preserves it as
 `details.retryAfterSeconds`; terminal output provides the same retry timing in
 plain language. A generation interrupted by a timeout, network failure or server error may already be saved. Check saved

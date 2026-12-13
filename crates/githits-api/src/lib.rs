@@ -133,6 +133,9 @@ pub enum ApiError {
     MalformedResponse,
     #[error("The public API could not be reached.")]
     Network,
+    /// Connection setup failed before the request could be submitted.
+    #[error("The public API connection could not be established.")]
+    Connect,
 }
 
 impl ApiError {
@@ -437,6 +440,7 @@ impl ApiClient {
                 retry_after_seconds,
                 bytes,
             }),
+            Err(error) if error.is_connect() => Err(ApiError::Connect),
             Err(error) if error.is_timeout() => Err(ApiError::Timeout),
             Err(_) => Err(ApiError::Network),
         }
@@ -616,6 +620,60 @@ mod tests {
             };
             assert_eq!(response.rejected_bearer(), rejected);
         }
+    }
+
+    pub(super) async fn stalled_client(connect: bool) -> (ApiClient, tokio::task::JoinHandle<()>) {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let scheme = if connect { "https" } else { "http" };
+        let mut api = ApiClient::new(
+            format!("{scheme}://{}/", listener.local_addr().unwrap())
+                .parse()
+                .unwrap(),
+            || BearerToken::new("local-fixture"),
+            |_| {},
+        )
+        .unwrap();
+        api.http = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_millis(300))
+            .read_timeout(Duration::from_secs(1))
+            .build()
+            .unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            if !connect {
+                socket.readable().await.unwrap();
+                socket
+                    .write_all(b"HTTP/1.1 503 Error\r\nContent-Length: 40\r\n\r\n{")
+                    .await
+                    .unwrap();
+            }
+            socket.read_to_end(&mut vec![]).await.unwrap();
+        });
+        (api, server)
+    }
+
+    #[tokio::test]
+    async fn example_connect_timeout_precedes_submission() {
+        let (api, server) = stalled_client(true).await;
+        let error = api
+            .generate_example(&ExampleRequest {
+                query: "fixture".into(),
+                language: None,
+                license_mode: None,
+            })
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        assert!(
+            matches!(error, ExampleError::Api(ApiError::Connect)),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]
