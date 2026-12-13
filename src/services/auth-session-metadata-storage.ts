@@ -1,6 +1,10 @@
 import { getAuthFileStorageDir } from "./app-config-paths.js";
-import type { TokenData } from "./auth-storage.js";
-import { normalizeBaseUrl } from "./auth-storage.js";
+import {
+  type ClearAuthSessionOptions,
+  normalizeBaseUrl,
+  readAuthDocument,
+  type TokenData,
+} from "./auth-storage.js";
 import type { FileSystemService } from "./filesystem-service.js";
 
 export interface AuthSessionMetadata {
@@ -12,7 +16,7 @@ export interface AuthSessionMetadata {
 export interface AuthSessionMetadataStore {
   load(baseUrl: string): Promise<AuthSessionMetadata | null>;
   saveFromTokens(baseUrl: string, tokens: TokenData): Promise<void>;
-  clear(baseUrl: string): Promise<void>;
+  clear(baseUrl: string, options?: ClearAuthSessionOptions): Promise<void>;
 }
 
 interface StoredAuthSessionMetadata {
@@ -66,8 +70,11 @@ export class AuthSessionMetadataStorage implements AuthSessionMetadataStore {
     );
   }
 
-  async clear(baseUrl: string): Promise<void> {
-    const stored = await this.loadFile();
+  async clear(
+    baseUrl: string,
+    options?: ClearAuthSessionOptions,
+  ): Promise<void> {
+    const stored = await this.loadFile(options?.confirmPlaintextRemoval);
     const key = normalizeBaseUrl(baseUrl);
     if (!stored || !Object.hasOwn(stored.sessions, key)) return;
 
@@ -85,16 +92,15 @@ export class AuthSessionMetadataStorage implements AuthSessionMetadataStore {
     );
   }
 
-  private async loadFile(): Promise<StoredAuthSessionMetadata | null> {
-    if (!(await this.fs.exists(this.metadataPath))) return null;
-    try {
-      const content = await this.fs.readFile(this.metadataPath);
-      const data = JSON.parse(content);
-      if (data.version !== 1 || !data.sessions) return null;
-      return data as StoredAuthSessionMetadata;
-    } catch {
-      return null;
-    }
+  private loadFile(
+    requiredForClear = false,
+  ): Promise<StoredAuthSessionMetadata | null> {
+    return readAuthDocument<StoredAuthSessionMetadata>(
+      this.fs,
+      this.metadataPath,
+      "sessions",
+      requiredForClear,
+    );
   }
 }
 

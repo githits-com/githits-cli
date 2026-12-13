@@ -535,8 +535,10 @@ mod tests {
         assert_eq!(error.code, keychain::READ_TIMEOUT_CODE);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn proactive_refresh_surfaces_file_failure_after_terminal_rejection() {
+        use std::{fs, os::unix::fs::PermissionsExt};
         use tokio::net::TcpListener;
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -550,12 +552,21 @@ mod tests {
         transaction.save_tokens(&token).unwrap();
         drop(transaction);
 
-        let metadata = home.path().join("config/auth/metadata.json");
+        let directory = home.path().join("config/auth");
+        let permissions = fs::metadata(&directory).unwrap().permissions();
+        let read_only = fs::Permissions::from_mode(0o500);
+        fs::set_permissions(&directory, read_only.clone()).unwrap();
+        let can_write = tempfile::tempfile_in(&directory).is_ok();
+        fs::set_permissions(&directory, permissions.clone()).unwrap();
+        if can_write {
+            return;
+        }
+        let blocked = directory.clone();
         let error = resolve_after_rejected_refresh(listener, &url, store, move || {
-            std::fs::remove_file(&metadata).unwrap();
-            std::fs::create_dir(&metadata).unwrap();
+            fs::set_permissions(&blocked, read_only).unwrap();
         })
         .await;
+        fs::set_permissions(&directory, permissions).unwrap();
         assert_eq!(error.code, "UNKNOWN");
     }
 

@@ -887,6 +887,31 @@ describe("MigratingAuthStorage", () => {
       clear: mock(() => Promise.resolve()),
     });
 
+    it("reports a failed removal of file-mode login probe metadata", async () => {
+      const probe = `${BASE_URL}/__githits_storage_probe__`;
+      const metadata = makeMetadata();
+      metadata.clear.mockRejectedValue(
+        new Error("could not delete probe metadata"),
+      );
+      const store = new MigratingAuthStorage(
+        createMockAuthStorage(),
+        createMockAuthStorage(),
+        createMockAuthStorage(),
+        "file",
+        "test-config.toml",
+        () => {},
+        metadata,
+      );
+      await store.saveAuthSession(
+        probe,
+        defaultClientRegistration,
+        createValidTokenData(),
+      );
+      await expect(store.clearAuthSession(probe)).rejects.toThrow(
+        "could not delete probe metadata",
+      );
+    });
+
     it("reports a file-mode logout that cannot remove trusted session metadata", async () => {
       const file = createMockAuthStorage();
       const primary = createMockAuthStorage({

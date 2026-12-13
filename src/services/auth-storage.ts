@@ -283,52 +283,57 @@ export class AuthStorageImpl implements AuthStorage {
   }
 
   private loadAuthFile(requiredForClear = false): Promise<StoredAuth | null> {
-    return this.loadFile<StoredAuth>(this.authPath, "tokens", requiredForClear);
+    return readAuthDocument<StoredAuth>(
+      this.fs,
+      this.authPath,
+      "tokens",
+      requiredForClear,
+    );
   }
 
   private loadClientFile(
     requiredForClear = false,
   ): Promise<StoredClients | null> {
-    return this.loadFile<StoredClients>(
+    return readAuthDocument<StoredClients>(
+      this.fs,
       this.clientPath,
       "clients",
       requiredForClear,
     );
   }
+}
 
-  private async loadFile<T extends StoredAuth | StoredClients>(
-    path: string,
-    field: "tokens" | "clients",
-    requiredForClear: boolean,
-  ): Promise<T | null> {
-    if (!requiredForClear && !(await this.fs.exists(path))) return null;
-    let content: string;
-    try {
-      content = await this.fs.readFile(path);
-    } catch (error) {
-      if (
-        requiredForClear &&
-        (error as NodeJS.ErrnoException)?.code !== "ENOENT"
-      )
-        throw unconfirmedCredentialRemoval(path);
-      return null;
-    }
-    try {
-      const data = JSON.parse(content);
-      const records = data?.[field];
-      if (
-        data?.version === 1 &&
-        records &&
-        typeof records === "object" &&
-        !Array.isArray(records)
-      )
-        return data as T;
-    } catch {
-      // Preserve the document. Logout cannot prove the selected session is gone.
-    }
-    if (requiredForClear) throw unconfirmedCredentialRemoval(path);
+/** Read the versioned plaintext auth format, confirming removal only on logout. */
+export async function readAuthDocument<T extends { version: 1 }>(
+  fs: FileSystemService,
+  path: string,
+  field: keyof T,
+  requiredForClear = false,
+): Promise<T | null> {
+  if (!requiredForClear && !(await fs.exists(path))) return null;
+  let content: string;
+  try {
+    content = await fs.readFile(path);
+  } catch (error) {
+    if (requiredForClear && (error as NodeJS.ErrnoException)?.code !== "ENOENT")
+      throw unconfirmedCredentialRemoval(path);
     return null;
   }
+  try {
+    const data = JSON.parse(content);
+    const records = data?.[field];
+    if (
+      data?.version === 1 &&
+      records &&
+      typeof records === "object" &&
+      !Array.isArray(records)
+    )
+      return data as T;
+  } catch {
+    // Preserve the document. Logout cannot prove the selected session is gone.
+  }
+  if (requiredForClear) throw unconfirmedCredentialRemoval(path);
+  return null;
 }
 
 function unconfirmedCredentialRemoval(path: string): Error {

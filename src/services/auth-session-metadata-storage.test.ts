@@ -96,6 +96,19 @@ describe("AuthSessionMetadataStorage", () => {
     await expect(storage.load(BASE_URL)).resolves.toBeNull();
   });
 
+  it("requires readable metadata when confirming explicit logout", async () => {
+    const fs = createMockFileSystemService({
+      readFile: mock(async () => "{truncated"),
+    });
+    const storage = new AuthSessionMetadataStorage(fs, "/test/auth");
+
+    await expect(
+      storage.clear(BASE_URL, { confirmPlaintextRemoval: true }),
+    ).rejects.toThrow(/metadata.json.* retry logout/);
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    expect(fs.deleteFile).not.toHaveBeenCalled();
+  });
+
   it("clears the metadata file when last session is removed", async () => {
     const metadata = {
       version: 1,
