@@ -35,6 +35,7 @@ import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
 import { formatCompactNumber } from "./format-number.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
+import { SUPPORTED_VULN_REGISTRY_ARGS } from "./pkgseer-capabilities.js";
 import { shellQuoteExact } from "./shell-quote.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
 import { terminalWidth } from "./terminal-width.js";
@@ -674,7 +675,11 @@ function formatAdvisoryCoverage(
         wrapText("Some advisory results could not be determined.", width),
       );
   }
-  if (assessment.unknownVulnerabilityCount && lean.version) {
+  if (
+    assessment.unknownVulnerabilityCount &&
+    lean.version &&
+    SUPPORTED_VULN_REGISTRY_ARGS.some((registry) => registry === lean.registry)
+  ) {
     const target = `${lean.registry}:${lean.name}@${lean.version}`;
     const call =
       surface === "cli"

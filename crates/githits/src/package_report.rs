@@ -16,6 +16,15 @@ pub(crate) async fn run_cli(
         run(environment, credential).await
     }
     .await;
+    print_cli_result(spec, format, width, result)
+}
+
+pub(crate) fn print_cli_result(
+    spec: &str,
+    format: Format,
+    width: usize,
+    result: Result<String, Failure>,
+) -> ExitCode {
     match result {
         Ok(output) => {
             let mut out = stdout().lock();

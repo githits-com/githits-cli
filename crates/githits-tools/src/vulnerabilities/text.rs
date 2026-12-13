@@ -905,7 +905,8 @@ fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
                 guidance.pop();
             }
             guidance.push_str(&format!(
-                " (retry after {:02}:{:02} UTC).",
+                " (retry after {} {:02}:{:02} UTC).",
+                utc.date(),
                 utc.hour(),
                 utc.minute()
             ));
@@ -995,6 +996,23 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn compact_retry_guidance_distinguishes_different_utc_dates() {
+        let gaps = ["2026-12-10T00:15:00+02:00", "2026-12-11T00:15:00+02:00"].map(|retry_at| {
+            VulnerabilityCoverageGap {
+                check: "cve_list_package_claims".into(),
+                reason: "projection_incomplete".into(),
+                message: "GitHits is still importing CVE List package claims.".into(),
+                next_step: "Retry when the import finishes.".into(),
+                retry_at: Some(retry_at.into()),
+                advisory_id: None,
+            }
+        });
+        let lines = compact_coverage_gaps(&gaps).join(" ");
+        assert!(lines.contains("retry after 2026-12-09 22:15 UTC"));
+        assert!(lines.contains("retry after 2026-12-10 22:15 UTC"));
     }
 
     #[test]

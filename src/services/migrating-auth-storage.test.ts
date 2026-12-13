@@ -99,6 +99,27 @@ describe("MigratingAuthStorage", () => {
     },
   );
 
+  it.each(["clearTokens", "clearClient", "clearAuthSession"] as const)(
+    "%s surfaces file cleanup failure despite an inactive keychain timeout",
+    async (operation) => {
+      const denied = new Error("fixture file access denied");
+      const primary = createMockAuthStorage({
+        [operation]: mock(async () => {
+          throw new KeychainReadTimeoutError();
+        }),
+      });
+      const file = createMockAuthStorage({
+        [operation]: mock(async () => {
+          throw denied;
+        }),
+      });
+      const legacy = createMockAuthStorage();
+      const storage = new MigratingAuthStorage(primary, file, legacy, "file");
+      await expect(storage[operation](BASE_URL)).rejects.toBe(denied);
+      expect(legacy[operation]).toHaveBeenCalledWith(BASE_URL);
+    },
+  );
+
   it("clears metadata when clearing auth session", async () => {
     const metadata = {
       load: mock(() => Promise.resolve(null)),

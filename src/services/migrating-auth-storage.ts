@@ -94,14 +94,13 @@ export class MigratingAuthStorage implements AuthStorage {
     const primaryError = await this.clearPrimaryBestEffort(() =>
       this.primary.clearTokens(baseUrl),
     );
-    await this.clearBestEffort(() => this.file.clearTokens(baseUrl));
-    await this.clearBestEffort(() => this.legacy.clearTokens(baseUrl));
-    for (const legacy of this.additionalLegacyStores) {
-      await this.clearBestEffort(() => legacy.clearTokens(baseUrl));
-    }
+    const fileError = await this.clearPlaintextStores((store) =>
+      store.clearTokens(baseUrl),
+    );
     await this.clearBestEffort(
       () => this.metadata?.clear(baseUrl) ?? Promise.resolve(),
     );
+    if (this.mode === "file" && fileError) throw fileError;
     if (primaryError && !(primaryError instanceof KeychainUnavailableError)) {
       throw primaryError;
     }
@@ -180,11 +179,10 @@ export class MigratingAuthStorage implements AuthStorage {
     const primaryError = await this.clearPrimaryBestEffort(() =>
       this.primary.clearClient(baseUrl),
     );
-    await this.clearBestEffort(() => this.file.clearClient(baseUrl));
-    await this.clearBestEffort(() => this.legacy.clearClient(baseUrl));
-    for (const legacy of this.additionalLegacyStores) {
-      await this.clearBestEffort(() => legacy.clearClient(baseUrl));
-    }
+    const fileError = await this.clearPlaintextStores((store) =>
+      store.clearClient(baseUrl),
+    );
+    if (this.mode === "file" && fileError) throw fileError;
     if (primaryError && !(primaryError instanceof KeychainUnavailableError)) {
       throw primaryError;
     }
@@ -231,14 +229,13 @@ export class MigratingAuthStorage implements AuthStorage {
     const primaryError = await this.clearPrimaryBestEffort(() =>
       this.primary.clearAuthSession(baseUrl),
     );
-    await this.clearBestEffort(() => this.file.clearAuthSession(baseUrl));
-    await this.clearBestEffort(() => this.legacy.clearAuthSession(baseUrl));
-    for (const legacy of this.additionalLegacyStores) {
-      await this.clearBestEffort(() => legacy.clearAuthSession(baseUrl));
-    }
+    const fileError = await this.clearPlaintextStores((store) =>
+      store.clearAuthSession(baseUrl),
+    );
     await this.clearBestEffort(
       () => this.metadata?.clear(baseUrl) ?? Promise.resolve(),
     );
+    if (this.mode === "file" && fileError) throw fileError;
     if (primaryError && !(primaryError instanceof KeychainUnavailableError)) {
       throw primaryError;
     }
@@ -432,6 +429,17 @@ export class MigratingAuthStorage implements AuthStorage {
     } catch (error) {
       throw this.toPolicyError(error);
     }
+  }
+
+  private async clearPlaintextStores(
+    clear: (store: AuthStorage) => Promise<void>,
+  ): Promise<unknown> {
+    let firstError: unknown;
+    for (const store of [this.file, ...this.getLegacyStores()]) {
+      const error = await this.clearBestEffort(() => clear(store));
+      firstError ??= error;
+    }
+    return firstError;
   }
 
   private async clearPrimaryBestEffort(

@@ -330,6 +330,49 @@ describe("TokenManager", () => {
       },
     );
 
+    it("uses the replacement bearer after its registration read times out", async () => {
+      const current = createValidTokenData({
+        createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 2 * 60_000).toISOString(),
+      });
+      const replacement = { ...current, accessToken: "fixture-new-account" };
+      const { manager } = createTokenManager({
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(async () => replacement).mockResolvedValueOnce(
+            current,
+          ),
+          loadClient: mock(async () => {
+            throw new KeychainReadTimeoutError();
+          }),
+        }),
+      });
+      await expect(manager.getToken()).resolves.toBe(replacement.accessToken);
+    });
+
+    it("surfaces a cleanup timeout after proactive OAuth rejection", async () => {
+      const current = createValidTokenData({
+        createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 2 * 60_000).toISOString(),
+      });
+      const timeout = new KeychainReadTimeoutError();
+      const { manager } = createTokenManager({
+        authService: createMockAuthService({
+          refreshAccessToken: mock(async () => {
+            throw new TokenRefreshError(400, '{"error":"invalid_client"}');
+          }),
+        }),
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(async () => current),
+          loadClient: mock(async () => defaultClientRegistration),
+          clearActiveTokensIfUnchanged: mock(async () => true),
+          clearActiveClient: mock(async () => {
+            throw timeout;
+          }),
+        }),
+      });
+      await expect(manager.getToken()).rejects.toBe(timeout);
+    });
+
     it("returns the current token when non-throwing proactive refresh fails", async () => {
       const tokenData = createValidTokenData({
         createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),

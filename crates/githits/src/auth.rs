@@ -524,6 +524,51 @@ mod tests {
         assert_eq!(submitted.load(Ordering::Relaxed), 1);
     }
 
+    #[tokio::test]
+    async fn proactive_refresh_surfaces_timeout_after_terminal_rejection() {
+        use tokio::{io::AsyncWriteExt, net::TcpListener};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (_home, store) = storage::tests::session_fixture_with_client_clear_timeout(&url);
+        let metadata = json!({
+            "authorization_endpoint": format!("{url}/authorize"),
+            "registration_endpoint": format!("{url}/register"),
+            "token_endpoint": format!("{url}/token")
+        });
+        let server = tokio::spawn(async move {
+            for (route, status, body) in [
+                (
+                    "GET /.well-known/oauth-authorization-server HTTP/1.1",
+                    "200 OK",
+                    metadata.to_string(),
+                ),
+                (
+                    "POST /token HTTP/1.1",
+                    "400 Bad Request",
+                    r#"{"error":"invalid_client"}"#.to_owned(),
+                ),
+            ] {
+                let mut socket = read_fixture_request(&listener, route).await;
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let result =
+            tokio::time::timeout(std::time::Duration::from_secs(5), session::resolve(store))
+                .await
+                .unwrap();
+        server.await.unwrap();
+        assert_eq!(
+            result.err().expect("rejected bearer cannot be reused").code,
+            keychain::READ_TIMEOUT_CODE
+        );
+    }
+
     async fn read_fixture_request(
         listener: &tokio::net::TcpListener,
         route: &str,

@@ -232,6 +232,36 @@ async fn unresolved_advisories_include_the_host_action_for_the_resolved_release(
 }
 
 #[tokio::test]
+async fn zig_overview_keeps_unresolved_counts_without_a_dead_end_action() {
+    let mut fixture: Value = serde_json::from_str(EXPRESS).unwrap();
+    fixture["package"]["registry"] = json!("zig");
+    fixture["package"]["name"] = json!("gh/fixture/demo");
+    fixture["security"]["assessment_status"] = json!("unsupported");
+    fixture["security"]["unknown_vulnerability_count"] = json!(1);
+    let result = Target::parse("zig:gh/fixture/demo")
+        .unwrap()
+        .run(
+            &TestApi {
+                groups: COMPACT,
+                fixture: &fixture.to_string(),
+            },
+            Format::Text,
+            false,
+        )
+        .await
+        .unwrap();
+    let text = format_text(
+        &result,
+        TextOptions {
+            unresolved_advisory_action: Some(|target| format!("fixture action {target}")),
+            ..TextOptions::default()
+        },
+    );
+    assert!(text.contains("1 advisory could not be evaluated"));
+    assert!(!text.contains("Inspect unresolved advisories:"));
+}
+
+#[tokio::test]
 async fn compact_and_verbose_share_lifecycle_projection_and_use_distinct_groups() {
     let target = Target::parse("npm:core-js@2.6.12").unwrap();
     let compact = target

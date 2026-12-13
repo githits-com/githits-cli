@@ -1,3 +1,4 @@
+use crate::auth::AutoLogin;
 use crate::{Environment, Failure, client, package_report};
 use clap::Args;
 use githits_tools::{
@@ -36,7 +37,7 @@ pub(crate) struct VulnerabilityArgs {
 }
 
 impl VulnerabilityArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<AutoLogin>) -> ExitCode {
         let options = VulnerabilityTextOptions {
             syntax: VulnerabilitySyntax::Cli,
             verbose: self.verbose,
@@ -58,15 +59,28 @@ impl VulnerabilityArgs {
             verbose: self.verbose.then_some(true),
             format,
         };
+        let query = match input.prepare() {
+            Ok(query) => query,
+            Err(error) => {
+                return package_report::print_cli_result(
+                    &self.spec,
+                    format,
+                    options.width,
+                    Err(error),
+                );
+            }
+        };
+        if let Some(auto_login) = auto_login
+            && let Err(exit) = auto_login.run().await
+        {
+            return exit;
+        }
         package_report::run_cli(
             &self.spec,
             format,
             options.width,
             async |environment, credential| {
-                let report = input
-                    .prepare()?
-                    .run(&client(environment, credential)?)
-                    .await?;
+                let report = query.run(&client(environment, credential)?).await?;
                 Ok(render(&report, format, options))
             },
         )

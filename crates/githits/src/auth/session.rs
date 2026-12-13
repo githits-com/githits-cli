@@ -9,7 +9,7 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 
 pub(super) enum RefreshWhen {
-    Proactive,
+    Proactive(StoredToken),
     Expired,
     Rejected(BearerToken),
 }
@@ -20,12 +20,28 @@ impl RefreshWhen {
             return true;
         }
         match self {
-            Self::Proactive => proactive_due(tokens, now),
+            Self::Proactive(_) => proactive_due(tokens, now),
             Self::Expired => false,
             Self::Rejected(rejected) => {
                 BearerToken::new(&tokens.access_token).is_ok_and(|token| token == *rejected)
             }
         }
+    }
+
+    fn keychain_timeout_before_exchange(
+        &self,
+        error: Failure,
+        current: Option<&StoredToken>,
+    ) -> Result<Option<StoredToken>, Failure> {
+        if let Self::Proactive(loaded) = self
+            && error.code == super::keychain::READ_TIMEOUT_CODE
+        {
+            let candidate = current.unwrap_or(loaded);
+            if !candidate.is_expired(OffsetDateTime::now_utc()) {
+                return Ok(Some(candidate.clone()));
+            }
+        }
+        Err(error)
     }
 }
 
@@ -45,12 +61,16 @@ pub(super) async fn refresh(
     when: RefreshWhen,
 ) -> Result<Option<StoredToken>, Failure> {
     let scope = store.scope.clone();
-    let (transaction, before) = blocking(move || {
+    let (transaction, before) = match blocking(move || {
         let transaction = store.acquire()?;
         let tokens = transaction.tokens()?;
         Ok((transaction, tokens))
     })
-    .await?;
+    .await
+    {
+        Ok(candidate) => candidate,
+        Err(error) => return when.keychain_timeout_before_exchange(error, None),
+    };
     let Some(before) = before else {
         return Ok(None);
     };
@@ -61,11 +81,15 @@ pub(super) async fn refresh(
         .refresh_token
         .clone()
         .ok_or_else(|| oauth_failure("Stored GitHits credentials are missing a refresh token."))?;
-    let (transaction, client) = blocking(move || {
+    let (transaction, client) = match blocking(move || {
         let client = transaction.client()?;
         Ok((transaction, client))
     })
-    .await?;
+    .await
+    {
+        Ok(candidate) => candidate,
+        Err(error) => return when.keychain_timeout_before_exchange(error, Some(&before)),
+    };
     let client = client.filter(super::ClientRegistration::is_complete).ok_or_else(|| {
         oauth_failure(
             "Stored GitHits credentials cannot be refreshed because the OAuth client registration is missing or unreadable.",
@@ -141,13 +165,18 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Crede
         return Ok(None);
     };
     let (tokens, source) = if proactive_due(&loaded, OffsetDateTime::now_utc()) {
-        match refresh(store.clone(), RefreshWhen::Proactive).await {
+        match refresh(store.clone(), RefreshWhen::Proactive(loaded.clone())).await {
             Ok(Some(tokens)) if !tokens.is_expired(OffsetDateTime::now_utc()) => {
                 (tokens, RefreshSource::Local(store))
             }
             Ok(Some(_)) => return Err(expired_credential()),
             Ok(None) => return Ok(None),
-            Err(error) if loaded.is_expired(OffsetDateTime::now_utc()) => return Err(error),
+            Err(error)
+                if error.code == super::keychain::READ_TIMEOUT_CODE
+                    || loaded.is_expired(OffsetDateTime::now_utc()) =>
+            {
+                return Err(error);
+            }
             // Try the valid bearer, but don't repeat a throttled exchange if
             // this same request is rejected.
             Err(error) if error.code == "RATE_LIMITED" => (loaded, RefreshSource::Throttled(error)),

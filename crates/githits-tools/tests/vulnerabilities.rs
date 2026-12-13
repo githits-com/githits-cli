@@ -292,6 +292,45 @@ async fn continues_regular_pages_with_resolved_identity_and_filters() {
 }
 
 #[tokio::test]
+async fn follows_valid_cursors_on_empty_regular_and_related_pages() {
+    fn related_page(mut response: Value) -> Value {
+        response["filters"]
+            .as_object_mut()
+            .unwrap()
+            .remove("include_bundled_only_findings");
+        response["vulnerabilities"]["related"] = response["vulnerabilities"]["advisories"].take();
+        response
+    }
+
+    let mut first = page(&[], 1, Some("regular-next"), false);
+    summary(&mut first, 1, &[]);
+    first["vulnerabilities"]["related"] =
+        related_page(page(&[], 1, Some("related-next"), false))["vulnerabilities"]["related"]
+            .take();
+    let api = Fixture::new([
+        Ok(first),
+        Ok(page(&[row("regular")], 1, Some("regular-end"), false)),
+        Ok(page(&[], 1, None, false)),
+        Ok(related_page(page(&[row("related")], 1, None, false))),
+    ]);
+
+    let report = input("npm:fixture@2", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(report["advisories"][0]["id"], "regular");
+    assert_eq!(report["related"]["advisories"][0]["id"], "related");
+    let calls = api.calls.lock().unwrap();
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[1].after.as_deref(), Some("regular-next"));
+    assert_eq!(calls[2].after.as_deref(), Some("regular-end"));
+    assert_eq!(calls[3].after.as_deref(), Some("related-next"));
+}
+
+#[tokio::test]
 async fn rejects_combined_rows_and_repeated_cursors_in_regular_collection() {
     let mut wrong_filter = page(&[row("combined")], 1, None, true);
     summary(&mut wrong_filter, 1, &[]);

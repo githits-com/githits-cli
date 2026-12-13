@@ -142,39 +142,38 @@ export class TokenManager implements TokenProvider {
         if (!this.cachedToken) return undefined;
       }
 
-      const currentToken = this.cachedToken;
-      const refreshState = (): ReturnType<typeof shouldRefreshToken> =>
-        shouldRefreshToken(currentToken, PROACTIVE_REFRESH_RATIO, new Date());
+      const { shouldRefresh } = shouldRefreshToken(
+        this.cachedToken,
+        PROACTIVE_REFRESH_RATIO,
+        new Date(),
+      );
+      if (!shouldRefresh) return this.cachedToken.accessToken;
 
-      if (!refreshState().shouldRefresh) {
-        return currentToken.accessToken;
-      }
-
-      // Recheck expiry after the refresh attempt. A token can expire while
-      // the OS is waiting for a keychain prompt.
+      // Refresh may load a different session or invalidate the current one.
+      // Use the current cache and recheck expiry after the attempt.
       let refresh: RefreshResult;
       try {
         refresh = await this.refreshFromGetToken();
       } catch (error) {
-        if (!refreshState().expired) return currentToken.accessToken;
+        const bearer = this.validCachedBearer();
+        if (bearer) return bearer;
         throw error;
       }
 
-      if (refresh.accessToken) {
-        return refresh.accessToken;
-      }
-
-      if (refresh.invalidatedCurrentToken) {
-        return undefined;
-      }
-
-      if (!refreshState().expired) {
-        return currentToken.accessToken;
-      }
-
-      // Token expired and refresh failed
-      return undefined;
+      return (
+        refresh.accessToken ??
+        (refresh.invalidatedCurrentToken ? undefined : this.validCachedBearer())
+      );
     });
+  }
+
+  private validCachedBearer(): string | undefined {
+    const current = this.cachedToken;
+    if (
+      current &&
+      !shouldRefreshToken(current, PROACTIVE_REFRESH_RATIO, new Date()).expired
+    )
+      return current.accessToken;
   }
 
   async forceRefresh(): Promise<string | undefined> {
@@ -274,6 +273,7 @@ export class TokenManager implements TokenProvider {
           );
         } catch (error) {
           const terminalFailure = classifyTerminalRefreshError(error);
+          if (terminalFailure) this.cachedToken = null;
           const reloadedToken = await this.loadExternallyUpdatedToken(tokens);
           if (reloadedToken)
             return refreshResult(reloadedToken.accessToken, false);

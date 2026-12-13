@@ -863,6 +863,8 @@ fn zig_vulnerability_report_is_rejected_by_cli_and_mcp() {
     };
     for spec in ["zig:foo", "zig:foo@v1.0.0"] {
         let output = command()
+            .env("GITHITS_ENV", "invalid-mode")
+            .env_remove("GITHITS_API_TOKEN")
             .args(["pkg", "vulns", spec, "--json"])
             .output()
             .unwrap();

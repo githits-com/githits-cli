@@ -1039,6 +1039,23 @@ describe("effective overview assessment facts", () => {
       "githits pkg vulns 'npm:express@4.18.2' --scope unknown",
     );
   });
+  it("keeps Zig advisory counts without suggesting a report Zig cannot run", () => {
+    const fixture = happyFixture();
+    fixture.package.registry = "ZIG";
+    fixture.package.name = "gh/fixture/demo";
+    fixture.security = {
+      vulnerabilityCount: 0,
+      hasCurrentVulnerabilities: false,
+      assessmentStatus: "UNSUPPORTED",
+      assessmentComplete: false,
+      unknownVulnerabilityCount: 1,
+    };
+    const text = formatPackageSummaryTerminal(fixture).replace(/\s+/g, " ");
+    expect(text).toContain(
+      "1 advisory could not be evaluated for this release.",
+    );
+    expect(text).not.toContain("Inspect unresolved advisories:");
+  });
   it("renders a resolved zero as the result without caveats or manual remedies", () => {
     const fixture = happyFixture();
     Object.assign(fixture.security!, {
