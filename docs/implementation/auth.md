@@ -266,8 +266,9 @@ stored token. `githits logout` clears the selected MCP URL from the keychain,
 canonical and legacy files, and session metadata. Both clients use the
 configured mode and fall back to keychain mode if auth configuration is
 invalid. In file mode, keychain cleanup is best effort when a read times out.
-The active file store and legacy file stores must be readable and cleared for
-logout to succeed.
+File-mode logout reports failures clearing the active and legacy credential files
+and session metadata. An unreadable or invalid credential document is preserved
+and reported as a cleanup failure.
 Logout leaves a non-secret diagnostic and performs no server revocation.
 
 Authenticated native tool calls also refresh at 90 percent of the stored

@@ -348,9 +348,9 @@ impl LockedAuth {
             let client = CLIENTS.update(directory, &store.namespace, None);
             files = files.and(tokens).and(client);
         }
-        let _ = SESSIONS.update(&store.canonical, &store.namespace, None);
+        let metadata = SESSIONS.update(&store.canonical, &store.namespace, None);
         match store.mode {
-            StorageMode::File => files.map_err(file_error)?,
+            StorageMode::File => files.and(metadata).map_err(file_error)?,
             StorageMode::Keychain => tokens.and(client)?,
         }
         store.record_clear(ClearReason::Logout);
@@ -525,6 +525,34 @@ pub(super) mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn file_mode_logout_reports_unknown_credential_document_format() {
+        let (_home, store) = session_fixture();
+        let auth_file = store.canonical.join("auth.json");
+        let fixture = r#"{"version":2,"tokens":{}}"#;
+        std::fs::write(&auth_file, fixture).unwrap();
+
+        let error = store.clone().acquire().unwrap().logout().unwrap_err();
+        assert_eq!(error.code, "UNKNOWN");
+        assert_eq!(std::fs::read_to_string(auth_file).unwrap(), fixture);
+        assert!(!CLIENTS.read(&store.canonical).unwrap().contains_key(SCOPE));
+    }
+
+    #[test]
+    fn file_mode_logout_reports_failure_to_remove_session_metadata() {
+        use std::fs;
+
+        let (_home, store) = session_fixture();
+        let metadata = store.canonical.join("metadata.json");
+        // A directory in place of the metadata file makes its removal fail.
+        fs::remove_file(&metadata).unwrap();
+        fs::create_dir(&metadata).unwrap();
+        let result = store.clone().acquire().unwrap().logout();
+        assert_eq!(result.unwrap_err().code, "UNKNOWN");
+        assert!(!TOKENS.read(&store.canonical).unwrap().contains_key(SCOPE));
+        assert!(!CLIENTS.read(&store.canonical).unwrap().contains_key(SCOPE));
     }
 
     #[cfg(unix)]

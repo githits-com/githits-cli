@@ -208,6 +208,19 @@ describe("AuthStorageImpl", () => {
     });
   });
 
+  it("preserves an existing credential file with an unrecognized format on clear", async () => {
+    const file = createMockFileSystemService({
+      readFile: mock(async () => '{"version":2,"tokens":{}}'),
+    });
+    const storage = new AuthStorageImpl(file, "/test/.githits");
+
+    await expect(storage.clearTokens(BASE_URL)).rejects.toThrow(
+      "invalid credential file",
+    );
+    expect(file.atomicWriteFile).not.toHaveBeenCalled();
+    expect(file.deleteFile).not.toHaveBeenCalled();
+  });
+
   it("reports unreadable credentials when clearing an auth session", async () => {
     const readError = Object.assign(new Error("Fixture file is unreadable"), {
       code: "EACCES",

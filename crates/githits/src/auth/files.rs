@@ -185,13 +185,12 @@ impl Records {
         let path = dir.join(self.file);
         let mut doc = match self.read_document(dir) {
             Ok(document) => document,
-            Err(error @ (DocumentError::Unreadable | DocumentError::Unavailable))
-                if record.is_none() =>
-            {
-                let kind = if matches!(error, DocumentError::Unreadable) {
-                    io::ErrorKind::PermissionDenied
-                } else {
-                    io::ErrorKind::Other
+            Err(DocumentError::Missing) if record.is_none() => return Ok(()),
+            Err(error) if record.is_none() => {
+                let kind = match error {
+                    DocumentError::Unreadable => io::ErrorKind::PermissionDenied,
+                    DocumentError::Unavailable => io::ErrorKind::Other,
+                    _ => io::ErrorKind::InvalidData,
                 };
                 return Err(io::Error::new(kind, "cannot read existing credential file"));
             }

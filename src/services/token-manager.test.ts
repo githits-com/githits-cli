@@ -399,6 +399,33 @@ describe("TokenManager", () => {
       await expect(manager.getToken()).rejects.toBe(timeout);
     });
 
+    it("does not return an expired replacement bearer after refresh fails", async () => {
+      const current = createValidTokenData({
+        createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const replacement = {
+        ...current,
+        accessToken: "fixture-expired-replacement",
+        expiresAt: new Date(Date.now() - 60_000).toISOString(),
+      };
+      const { manager } = createTokenManager({
+        authService: createMockAuthService({
+          refreshAccessToken: mock(async () => {
+            throw new TokenRefreshError(503, "{}");
+          }),
+        }),
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(async (): Promise<TokenData> => replacement)
+            .mockResolvedValueOnce(current)
+            .mockResolvedValueOnce(current),
+          loadClient: mock(async () => defaultClientRegistration),
+        }),
+      });
+
+      await expect(manager.getToken()).resolves.toBeUndefined();
+    });
+
     it("does not revive a rejected session on a later call with a keychain deadline", async () => {
       const current = createValidTokenData({
         createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),

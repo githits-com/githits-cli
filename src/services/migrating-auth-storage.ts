@@ -232,10 +232,11 @@ export class MigratingAuthStorage implements AuthStorage {
     const fileError = await this.clearPlaintextStores((store) =>
       store.clearAuthSession(baseUrl),
     );
-    await this.clearBestEffort(
+    const metadataError = await this.clearBestEffort(
       () => this.metadata?.clear(baseUrl) ?? Promise.resolve(),
     );
-    if (this.mode === "file" && fileError) throw fileError;
+    const localError = fileError ?? metadataError;
+    if (this.mode === "file" && localError) throw localError;
     if (primaryError && !(primaryError instanceof KeychainUnavailableError)) {
       throw primaryError;
     }

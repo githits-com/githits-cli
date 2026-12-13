@@ -304,11 +304,20 @@ export class AuthStorageImpl implements AuthStorage {
     }
     try {
       const data = JSON.parse(content);
-      if (data.version !== 1 || !data[field]) return null;
-      return data as T;
+      const records = data?.[field];
+      if (
+        data?.version === 1 &&
+        records &&
+        typeof records === "object" &&
+        !Array.isArray(records)
+      )
+        return data as T;
     } catch {
-      return null;
+      // Preserve the document. Logout cannot prove the selected session is gone.
     }
+    if (requiredForClear)
+      throw new Error("Cannot clear an invalid credential file.");
+    return null;
   }
 }
 

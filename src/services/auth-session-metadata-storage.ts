@@ -68,9 +68,10 @@ export class AuthSessionMetadataStorage implements AuthSessionMetadataStore {
 
   async clear(baseUrl: string): Promise<void> {
     const stored = await this.loadFile();
-    if (!stored) return;
+    const key = normalizeBaseUrl(baseUrl);
+    if (!stored || !Object.hasOwn(stored.sessions, key)) return;
 
-    delete stored.sessions[normalizeBaseUrl(baseUrl)];
+    delete stored.sessions[key];
 
     if (Object.keys(stored.sessions).length === 0) {
       await this.fs.deleteFile(this.metadataPath);

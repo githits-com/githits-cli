@@ -857,6 +857,33 @@ describe("MigratingAuthStorage", () => {
       clear: mock(() => Promise.resolve()),
     });
 
+    it("reports a file-mode logout that cannot remove trusted session metadata", async () => {
+      const file = createMockAuthStorage();
+      const primary = createMockAuthStorage({
+        clearAuthSession: mock(async () => {
+          throw new KeychainReadTimeoutError();
+        }),
+      });
+      const metadata = makeMetadata();
+      metadata.clear.mockRejectedValue(
+        new Error("session metadata is read-only"),
+      );
+      const store = new MigratingAuthStorage(
+        primary,
+        file,
+        createMockAuthStorage(),
+        "file",
+        "test-config.toml",
+        () => {},
+        metadata,
+      );
+
+      await expect(store.clearAuthSession(BASE_URL)).rejects.toThrow(
+        "session metadata is read-only",
+      );
+      expect(file.clearAuthSession).toHaveBeenCalledWith(BASE_URL);
+    });
+
     it("file mode clears file (and legacy) tokens but preserves keychain", async () => {
       const token = createValidTokenData();
       const primary = createMockAuthStorage({

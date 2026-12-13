@@ -162,10 +162,9 @@ export class TokenManager implements TokenProvider {
         throw error;
       }
 
-      return (
-        refresh.accessToken ??
-        (refresh.invalidatedCurrentToken ? undefined : this.validCachedBearer())
-      );
+      return refresh.invalidatedCurrentToken
+        ? undefined
+        : this.validCachedBearer();
     });
   }
 
