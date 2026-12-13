@@ -8,6 +8,7 @@ mod error;
 mod example;
 mod format;
 mod grep;
+mod indexing;
 mod list;
 mod pkg_info;
 mod read;

@@ -15,7 +15,6 @@ import {
   assertSearchTerminalText,
   assertTransitiveVulnerabilityText,
   buildMcpParityCommand,
-  compareActiveSearchStatusText,
   compareChangelogJson,
   compareChangelogText,
   compareCodeDiffJson,
@@ -1753,7 +1752,7 @@ it("reports absent read suggestions without overlooking candidate differences", 
   ).toEqual({ known: ["suggestions", "message"], unexpected: ["candidates"] });
 });
 
-it("reports only absent list evidence as a known gap", () => {
+it("detects absent list evidence and changed cursors", () => {
   expect(parseCliSmokeArgs(["--case", "list"]).caseName).toBe("list");
   const expected = {
     nextCursor: "opaque",
@@ -1772,8 +1771,13 @@ it("reports only absent list evidence as a known gap", () => {
       expected,
     ),
   ).toEqual({
-    known: ["hint", "indexingEstimates", "targetResolution.served.committedAt"],
-    unexpected: ["nextCursor"],
+    known: [],
+    unexpected: [
+      "nextCursor",
+      "hint",
+      "indexingEstimates",
+      "targetResolution.served.committedAt",
+    ],
   });
   expect(compareListJson({ ...expected, hint: "other" }, expected)).toEqual({
     known: [],
@@ -1798,8 +1802,13 @@ it("reports missing search facts and still detects changed evidence and refs", (
     result: { results: [{ title: "Wrong" }] },
   };
   expect(compareSearchJson(actual, expected, true)).toEqual({
-    known: ["progress.indexingEstimates", "result.results.0.followUp"],
-    unexpected: ["searchRef", "result.results.0.title"],
+    known: [],
+    unexpected: [
+      "searchRef",
+      "progress.indexingEstimates",
+      "result.results.0.title",
+      "result.results.0.followUp",
+    ],
   });
   expect(compareSearchJson(expected, expected)).toEqual({
     known: [],
@@ -1822,12 +1831,8 @@ it("reports source-only search text gaps without hiding changed hit coordinates"
     "More results:\n  Continue with:\n  --offset 3",
   ].join("\n\n");
   expect(compareSearchText(native, baseline)).toEqual({
-    known: [
-      "exact producer read action",
-      "source commit dates",
-      "matched repository source and semantic context",
-    ],
-    unexpected: [],
+    known: [],
+    unexpected: ["search text"],
   });
   expect(
     compareSearchText(native.replace(":9-11", ":10-11"), baseline).unexpected,
@@ -1840,34 +1845,6 @@ it("reports source-only search text gaps without hiding changed hit coordinates"
     known: [],
     unexpected: [],
   });
-});
-
-it("reports missing preparation estimates without losing poll action or target context", () => {
-  const followUp =
-    "\n\nFollow-up:\n  githits search-status open-search --wait 30000";
-  const target = {
-    requested: "npm:example@1",
-    resolvedRequested: "1",
-    availableVersions: [{ version: "2", ref: "v2" }],
-  };
-  const output = `No results available yet.\n  Requested target is being indexed; no current snapshot is available yet.\n\n- npm:example@1 -> 1\n  indexed: versions 2${followUp}`;
-  const baseline = `No results available yet.\n\nPreparing:\n  - example (indexing, estimated total: 15s)\n    Requested: npm:example@1${followUp}`;
-  expect(compareActiveSearchStatusText(output, baseline, target)).toEqual({
-    known: ["search preparation estimates and attribution"],
-    unexpected: [],
-  });
-  for (const [from, to] of [
-    ["open-search", "other-search"],
-    ["npm:example@1", "npm:unrelated@999"],
-    ["indexed: versions 2", "unavailable: code"],
-    ["indexed: versions 2", "pending"],
-    ["versions 2", "versions 123"],
-  ] as const) {
-    expect(
-      compareActiveSearchStatusText(output.replace(from, to), baseline, target)
-        .unexpected,
-    ).toEqual(["search text"]);
-  }
 });
 
 it("reports only estimate-driven wait drift for the same search action", () => {
@@ -1884,11 +1861,8 @@ it("reports only estimate-driven wait drift for the same search action", () => {
     },
   };
   expect(compareSearchJson(actual, expected, true)).toEqual({
-    known: [
-      "progress.indexingEstimates",
-      "progress.next estimate-based wait (Rust 30000 ms, TypeScript 50000 ms)",
-    ],
-    unexpected: [],
+    known: [],
+    unexpected: ["progress.next", "progress.indexingEstimates"],
   });
   actual.progress.next = actual.progress.next.replace(
     "open-search",
@@ -1896,6 +1870,7 @@ it("reports only estimate-driven wait drift for the same search action", () => {
   );
   expect(compareSearchJson(actual, expected, true).unexpected).toEqual([
     "progress.next",
+    "progress.indexingEstimates",
   ]);
 });
 

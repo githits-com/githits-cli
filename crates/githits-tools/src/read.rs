@@ -1,14 +1,14 @@
 mod error;
 mod output;
 
-use crate::{Format, Target, ToolError, repository_target::parse_repository_target};
+use crate::{Format, ToolError};
 use githits_api::{MAX_READ_WAIT_TIMEOUT_MS, ReadApi, ReadRequest, ReadResponse};
 use serde::Deserialize;
 
 pub const MAX_READ_LINE: u32 = i32::MAX as u32;
 pub const DEFAULT_READ_WAIT_MS: u32 = 30_000;
 const DEFAULT_SPAN: u32 = 150;
-const MAX_SPAN: u32 = 300;
+pub(crate) const MAX_SPAN: u32 = 300;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ReadSyntax {
@@ -70,6 +70,11 @@ impl ReadInput {
                 };
                 return Err(ToolError::argument(message));
             }
+            if selector.chars().any(char::is_control) {
+                return Err(ToolError::argument(
+                    "Selector cannot contain control characters.",
+                ));
+            }
             if self.target.contains('#') {
                 return Err(ToolError::argument(
                     "Provide selector or a target fragment, not both.",
@@ -108,10 +113,6 @@ impl ReadInput {
                 "`wait_timeout_ms` must be an integer between 0 and {MAX_READ_WAIT_TIMEOUT_MS}. Got {wait}."
             )));
         }
-        let target = match self.selector.as_deref() {
-            Some(selector) => symbol_target(&self.target, selector)?,
-            None => self.target.clone(),
-        };
         let (start_line, end_line, capped) = if syntax == ReadSyntax::Mcp && exact_file {
             let start_line = start.unwrap_or(1);
             let ceiling = (start_line + span(end) - 1).min(MAX_READ_LINE);
@@ -125,7 +126,8 @@ impl ReadInput {
         };
         Ok(ReadQuery {
             request: ReadRequest {
-                target,
+                target: self.target.clone(),
+                selector: self.selector.clone(),
                 path,
                 start_line,
                 end_line,
@@ -140,37 +142,6 @@ impl ReadInput {
             capped,
         })
     }
-}
-
-fn symbol_target(target: &str, selector: &str) -> Result<String, ToolError> {
-    // The resolver decodes the target fragment after the HTTP query is decoded.
-    let selector = selector.replace('%', "%25").replace('#', "%23");
-    if Target::parse(target).is_ok() {
-        return Ok(format!("{target}#{selector}"));
-    }
-    if let Some(Ok(repo)) = parse_repository_target(target.trim()) {
-        if !target.contains("://") {
-            return Ok(format!("{target}#{selector}"));
-        }
-        // A scheme and fragment makes the public resolver treat a repository as
-        // documentation. The bare GitHub locator also preserves slash-bearing refs.
-        if let Some(path) = repo.url.strip_prefix("https://github.com/") {
-            let reference = repo
-                .git_ref
-                .map_or_else(String::new, |reference| format!("@{reference}"));
-            return Ok(format!("github.com/{path}{reference}#{selector}"));
-        }
-        return Err(ToolError::new(
-            "UNRESOLVABLE",
-            "Use a compact repository target if supported by this provider, or read an exact file path and line range.",
-            false,
-        ));
-    }
-    Err(ToolError::new(
-        "UNRESOLVABLE",
-        "The public API does not support explicit documentation heading selectors. Use a documentation URL with its returned heading fragment.",
-        false,
-    ))
 }
 
 impl ReadQuery {

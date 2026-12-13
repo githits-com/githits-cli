@@ -1,4 +1,4 @@
-use crate::{ApiClient, ApiError, PublicProblem, indexing_deadline};
+use crate::{ApiClient, ApiError, IndexingWorkEstimate, indexing_deadline};
 use serde::{Deserialize, Serialize};
 use std::{future::Future, time::Duration};
 use thiserror::Error;
@@ -16,6 +16,8 @@ pub const MAX_LIST_WAIT_TIMEOUT_MS: u32 = 210_000;
 
 #[derive(Debug, Serialize)]
 pub struct ListRequest {
+    #[serde(skip)]
+    pub fields: Vec<ListGroup>,
     pub target: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
@@ -49,6 +51,9 @@ pub enum ListIntent {
 
 #[derive(Debug, Deserialize)]
 pub struct ListResponse {
+    pub hint: Option<String>,
+    #[serde(default)]
+    pub indexing_estimates: Vec<IndexingWorkEstimate>,
     pub inventory_kind: String,
     pub requested_target: String,
     pub canonical_target: Option<String>,
@@ -119,31 +124,16 @@ pub struct ListTargetResolution {
     pub suggested_refs: Vec<ListAvailableVersion>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct ListIdentity {
-    pub kind: Option<String>,
-    pub registry: Option<String>,
-    pub package_name: Option<String>,
-    pub version: Option<String>,
-    pub repo_url: Option<String>,
-    pub git_ref: Option<String>,
-    pub commit_sha: Option<String>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListGroup {
+    Hint,
+    IndexingEstimates,
+    ResolutionDetails,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct ListAvailableVersion {
-    pub version: Option<String>,
-    pub r#ref: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct ListIndexingEstimate {
-    pub lower_seconds: Option<u64>,
-    pub upper_seconds: Option<u64>,
-    pub elapsed_seconds: Option<u64>,
-    pub sample_count: Option<u64>,
-    pub source: Option<String>,
-}
+pub type ListIdentity = crate::SourceIdentity;
+pub type ListAvailableVersion = crate::SourceAlternative;
+pub type ListIndexingEstimate = crate::IndexingDuration;
 
 #[derive(Debug, Deserialize)]
 pub struct ListPreparation {
@@ -169,15 +159,7 @@ pub struct ListPreparationWait {
     pub status: String,
 }
 
-#[derive(Debug, Deserialize, Error)]
-#[error("{common}")]
-pub struct ListProblem {
-    #[serde(flatten)]
-    pub common: PublicProblem,
-    pub indexing_ref: Option<String>,
-    pub repo_url: Option<String>,
-    pub commit_sha: Option<String>,
-}
+pub type ListProblem = crate::RepositoryProblem;
 
 #[derive(Debug, Error)]
 pub enum ListError {
@@ -199,6 +181,21 @@ impl ListApi for ApiClient {
             .post(url.clone())
             .timeout(list_timeout(request.wait_timeout_ms))
             .json(request);
+        let http_request = if request.fields.is_empty() {
+            http_request
+        } else {
+            let fields = request
+                .fields
+                .iter()
+                .map(|field| match field {
+                    ListGroup::Hint => "hint",
+                    ListGroup::IndexingEstimates => "indexing_estimates",
+                    ListGroup::ResolutionDetails => "resolution_details",
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            http_request.query(&[("fields", fields)])
+        };
         let response = self.send(http_request, "POST", url.path()).await?;
         if response.status.is_success() {
             let page: ListResponse =

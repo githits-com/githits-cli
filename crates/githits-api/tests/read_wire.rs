@@ -61,6 +61,7 @@ const PREPARING: &str = r#"{
 fn request(target: &str) -> ReadRequest {
     ReadRequest {
         target: target.into(),
+        selector: None,
         path: None,
         start_line: None,
         end_line: None,
@@ -267,12 +268,15 @@ async fn exposes_public_problem_facts_and_http_retry_after() {
         let ReadError::Problem(problem) = result.unwrap_err() else {
             panic!("expected public read problem");
         };
-        assert_eq!(problem.status, status);
-        assert_eq!(problem.code, code);
-        assert_eq!(problem.retry_after_seconds, retry_after);
+        assert_eq!(problem.common.status, status);
+        assert_eq!(problem.common.code, code);
+        assert_eq!(problem.common.retry_after_seconds, retry_after);
         if status == 503 {
-            assert_eq!(problem.retryable, Some(true));
-            assert_eq!(problem.instance.as_deref(), Some("urn:request:fixture"));
+            assert_eq!(problem.common.retryable, Some(true));
+            assert_eq!(
+                problem.common.instance.as_deref(),
+                Some("urn:request:fixture")
+            );
         }
     }
 }
@@ -287,4 +291,32 @@ async fn treats_an_unknown_success_variant_as_a_protocol_failure() {
         result,
         Err(ReadError::Transport(ApiError::MalformedResponse))
     ));
+}
+
+#[tokio::test]
+async fn sends_selector_as_one_exact_query_value_with_site_path_and_bounds() {
+    let (url, wire) = server(200, DOCS).await;
+    let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+    let selector = " C++ #a%20b &/? ";
+    client
+        .read(ReadRequest {
+            selector: Some(selector.into()),
+            path: Some("guide".into()),
+            start_line: Some(1),
+            end_line: Some(8),
+            ..request("site:docs.example.test")
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        query(&wire.await.unwrap()),
+        BTreeMap::from([
+            ("target".into(), "site:docs.example.test".into()),
+            ("path".into(), "guide".into()),
+            ("selector".into(), selector.into()),
+            ("start_line".into(), "1".into()),
+            ("end_line".into(), "8".into()),
+            ("wait_timeout_ms".into(), "0".into())
+        ])
+    );
 }

@@ -203,7 +203,12 @@ impl Context<'_> {
                 .any(|lane| lane.state == State::Ready)
     }
 
-    pub(super) fn render(&self, lines: &mut Vec<String>, options: SearchTextOptions) {
+    pub(super) fn render(
+        &self,
+        lines: &mut Vec<String>,
+        options: SearchTextOptions,
+        observation: &SearchObservation,
+    ) {
         if !self.records.is_empty() {
             lines.push(String::new());
             lines.push("Sources:".into());
@@ -220,8 +225,71 @@ impl Context<'_> {
             }
         }
         let historical = !matches!(self.lifecycle, Lifecycle::Active(_));
+        let estimates = observation
+            .progress
+            .as_ref()
+            .map_or(&[][..], |p| p.indexing_estimates.as_slice());
+        if !estimates.is_empty() {
+            lines.push(String::new());
+            lines.push("Preparing:".into());
+            for entry in estimates {
+                crate::indexing::preparation(
+                    lines,
+                    entry,
+                    options.width,
+                    historical,
+                    self.groups
+                        .iter()
+                        .filter_map(|g| g.resolution)
+                        .map(|r| (r.requested.as_ref(), r.resolved_requested.as_ref())),
+                );
+                for group in &self.groups {
+                    if let Some(target) = group.progress
+                        && entry.targets.contains(&target.progress.requested)
+                        && group
+                            .recovery(self.lifecycle, self.empty_snapshot)
+                            .is_none()
+                        && let Some(summary) = indexed_summary(target, &RefChoices::new(target))
+                    {
+                        let suffix = if entry.targets.len() > 1 {
+                            format!(" for {}", sanitize(&target.progress.requested))
+                        } else {
+                            String::new()
+                        };
+                        lines.extend(prose(
+                            &format!("Indexed alternatives{suffix}: {summary}"),
+                            "    ",
+                            options.width,
+                        ));
+                    }
+                }
+            }
+        }
+        let covered = |group: &Group<'_>| {
+            group.lanes.is_empty()
+                && group
+                    .recovery(self.lifecycle, self.empty_snapshot)
+                    .is_none()
+                && group.progress.is_some_and(|p| {
+                    matches!(
+                        p.progress.freshness.as_deref(),
+                        Some("indexing" | "pending")
+                    ) && p.suggested_refs.is_empty()
+                        && estimates.iter().any(|e| {
+                            e.targets.contains(&p.progress.requested)
+                                && group
+                                    .resolution
+                                    .and_then(|scope| scope.resolved_requested.as_ref())
+                                    .and_then(repository_identity)
+                                    .is_none_or(|(repo, sha)| {
+                                        e.repo_url.as_deref() == Some(repo)
+                                            && e.commit_sha.as_deref() == Some(sha)
+                                    })
+                        })
+                })
+        };
         let mut notes = HashSet::new();
-        for group in &self.groups {
+        for group in self.groups.iter().filter(|group| !covered(group)) {
             if let Some(resolution) = group.resolution {
                 for note in preparation_notes(resolution, historical) {
                     if notes.insert(note.clone()) {
@@ -230,7 +298,7 @@ impl Context<'_> {
                 }
             }
         }
-        for group in &self.groups {
+        for group in self.groups.iter().filter(|group| !covered(group)) {
             render_group(
                 lines,
                 group,
@@ -374,7 +442,7 @@ fn add_row<'a, 'b>(
     let first = records.len();
     if contributors.is_empty() {
         let lane = source_lane(row, &group.target);
-        if lane.state == State::Searched
+        if (lane.state == State::Searched || row.result_count.is_some_and(|count| count > 0))
             && row.result_count != Some(0)
             && !snapshot.results.is_empty()
         {
@@ -392,6 +460,26 @@ fn add_row<'a, 'b>(
                 records.push(contributor_source(contributor, served, &group.target));
             }
             group.lanes.push(lane);
+        }
+    }
+    if let Some(served) = resolution.and_then(|scope| scope.served.as_ref())
+        && let Some(identity) = repository_identity(served)
+    {
+        for record in &mut records[first..] {
+            if record
+                .repository
+                .as_ref()
+                .is_some_and(|(repo, sha)| (repo.as_str(), sha.as_str()) == identity)
+            {
+                if let Some(date) = served.committed_at.as_deref().and_then(|v| v.get(..10)) {
+                    record.qualifiers.insert(0, format!("committed {date}"));
+                }
+                if let Some(release) = &served.release_correspondence {
+                    record
+                        .qualifiers
+                        .push(crate::format::source::release_label(release));
+                }
+            }
         }
     }
     group.sources_shown |= records.len() > first;
@@ -423,7 +511,11 @@ fn target_label(raw: &str, resolution: Option<&SearchResolution>) -> String {
 }
 
 fn source_lane(row: &SearchSourceStatus, target: &str) -> Lane {
-    let status = row.code_index_state.as_deref();
+    let status = row
+        .indexing_status
+        .as_deref()
+        .filter(|state| *state != "indexed")
+        .or(row.code_index_state.as_deref());
     let state = match status {
         None | Some("current" | "indexed" | "provisional" | "stale") => State::Searched,
         Some("indexing" | "pending") => State::Waiting,
@@ -440,18 +532,21 @@ fn source_lane(row: &SearchSourceStatus, target: &str) -> Lane {
         source => (LaneKind::Docs, source.into()),
     };
     let coverage = coverage(row.coverage.as_ref());
-    let provisional = status == Some("provisional");
+    let provisional = row.code_index_state.as_deref() == Some("provisional");
     let limited = coverage.is_some()
         || !row.incompatible_filters.is_empty()
         || !row.incompatible_query_features.is_empty()
-        || matches!(status, Some("stale" | "provisional"));
+        || matches!(
+            row.code_index_state.as_deref(),
+            Some("stale" | "provisional")
+        );
     Lane {
         kind,
         label: qualify(label, coverage, provisional),
         state,
         limited,
         result_count: row.result_count,
-        stale: status == Some("stale"),
+        stale: row.code_index_state.as_deref() == Some("stale"),
         terminal: status
             .filter(|status| matches!(*status, "not_found" | "unresolvable"))
             .map(str::to_owned),
@@ -742,17 +837,25 @@ fn preparation_notes(resolution: &SearchResolution, historical: bool) -> Vec<Str
         && repository_identity(requested).is_some()
         && repository_identity(requested)
             != resolution.served.as_ref().and_then(repository_identity)
-        && let Some(requested) = identity_label(requested)
+        && let Some(label) = identity_label(requested)
     {
         let observed = resolution
             .requested
             .as_ref()
             .and_then(|identity| identity.kind.as_deref())
             .is_some_and(|kind| matches!(kind, "repo_head" | "repo_default_branch"));
-        notes.push(format!(
-            "Requested: {requested}{}",
-            if observed { " (observed HEAD)" } else { "" }
-        ));
+        let mut details = Vec::new();
+        if let Some(date) = requested.committed_at.as_deref().and_then(|v| v.get(..10)) {
+            details.push(format!("committed {date}"));
+        }
+        if observed {
+            details.push("observed HEAD".into());
+        }
+        notes.push(if details.is_empty() {
+            format!("Requested: {label}")
+        } else {
+            format!("Requested: {label} ({})", details.join(", "))
+        });
     }
     let reason = resolution.freshness_reason.as_deref();
     if matches!(
@@ -778,6 +881,23 @@ fn preparation_notes(resolution: &SearchResolution, historical: bool) -> Vec<Str
         }
     }
     notes
+}
+
+fn indexed_summary(progress: &SearchTargetDetails, refs: &RefChoices<'_>) -> Option<String> {
+    let versions = unique(
+        progress
+            .available_versions
+            .iter()
+            .filter_map(|v| v.version.as_deref()),
+    );
+    let mut indexed = Vec::new();
+    if !versions.is_empty() {
+        indexed.push(format!("versions {}", limited(&versions, 3)));
+    }
+    if !refs.indexed.is_empty() {
+        indexed.push(format!("refs {}", limited(&refs.indexed, 3)));
+    }
+    (!indexed.is_empty()).then(|| indexed.join(", "))
 }
 
 fn render_group(
@@ -880,23 +1000,9 @@ fn render_group(
                         ..
                     }
             )
-        ) {
-            let versions = unique(
-                progress
-                    .available_versions
-                    .iter()
-                    .filter_map(|v| v.version.as_deref()),
-            );
-            let mut indexed = Vec::new();
-            if !versions.is_empty() {
-                indexed.push(format!("versions {}", limited(&versions, 3)));
-            }
-            if !refs.indexed.is_empty() {
-                indexed.push(format!("refs {}", limited(&refs.indexed, 3)));
-            }
-            if !indexed.is_empty() {
-                details.push(format!("indexed: {}", indexed.join(", ")));
-            }
+        ) && let Some(summary) = indexed_summary(progress, &refs)
+        {
+            details.push(format!("indexed: {summary}"));
         }
         if matches!(
             recovery,

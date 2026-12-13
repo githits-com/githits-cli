@@ -232,9 +232,7 @@ TypeScript's `latestVersion` detail and missing-version recovery message.
 Production deployment is pending. Select it in Rust after deployment and
 include a mixed-result batch with an unavailable version in the comparison.
 The [read field contract](https://github.com/githits-com/githits-cli/pull/608)
-tracks documentation heading selectors, symbol suggestions and messages,
-explicit symbol selectors on full non-GitHub URLs, continuation actions,
-release correspondence and typed recovery.
+covers documentation and symbol selectors, continuation and recovery.
 The [list field contract](https://github.com/githits-com/githits-cli/pull/611)
 tracks guidance, aggregate estimates, source provenance and structured preparation
 and error recovery details.
@@ -249,6 +247,30 @@ the TypeScript and Rust commands.
 Each tool's field contract table feeds the public API work, so gaps can close
 while later tools are ported. Phases 4 and 5 can run as parallel lanes.
 Phases 4–8 get tactical detail at reorientation.
+
+#### Native read, list and search evidence
+
+The [native discovery contract](../implementation/rust-workspace.md#read)
+covers explicit read selectors, typed ref recovery, inventory guidance,
+timing, resolution details, hit evidence and search progress. The wire
+catalogues are shared across native hosts. Compare the same retained search
+reference, include partial results and keep paired comparisons strict for
+these fields. Recheck the following gaps when the public API changes.
+
+- Read still lacks symbol suggestions and explanatory messages, release
+  correspondence, continuation actions and structured indexing ref and
+  timing on preparation failures.
+- Inventory preparation errors can provide an indexing ref but lack structured
+  duration, package, versions and hint. Avoid parsing these facts out of prose.
+- Recheck missing-version alternatives across discovery operations. A search
+  may still serve hosted documentation when code resolution fails.
+
+Align TypeScript title highlighting with the producer's grapheme offsets in
+a TypeScript change. Keep previews and matched lines grapheme-based. Compare
+long MCP text actions with the bounded JSON follow-up, preserve candidate
+identity when there is no enclosing definition and use the preferred path
+with its inspection window. Check singular inventory timing when aggregate
+evidence is absent.
 
 ## Phase 1: Spike part 1, workspace, library boundary and `pkg info`
 

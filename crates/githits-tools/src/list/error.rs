@@ -19,7 +19,7 @@ pub(super) fn map(
             return source_transport(error, "Malformed response from the list service.");
         }
     };
-    let common = problem.common;
+    let common = &problem.common;
     if common.status == 401 {
         return source_auth(
             "GitHits could not accept the authentication token.",
@@ -27,10 +27,10 @@ pub(super) fn map(
         );
     }
     if common.code == "TERMS_ACCEPTANCE_REQUIRED" {
-        return source_terms(&common, options.syntax == ListSyntax::Cli);
+        return source_terms(common, options.syntax == ListSyntax::Cli);
     }
     let code = match (common.code.as_str(), common.status) {
-        ("LIST_TARGET_NOT_FOUND", _) => "NOT_FOUND",
+        ("LIST_TARGET_NOT_FOUND" | "REPOSITORY_NOT_FOUND", _) => "NOT_FOUND",
         ("REF_NOT_FOUND" | "AMBIGUOUS_REF", _) => "REF_NOT_FOUND",
         ("VERSION_NOT_FOUND", _) => "VERSION_NOT_FOUND",
         ("PACKAGE_INDEXING", _) => "INDEXING",
@@ -43,8 +43,13 @@ pub(super) fn map(
         (_, 504) => "TIMEOUT",
         _ => "BACKEND_ERROR",
     };
-    let mut details = json!({});
-    if code != "ACCESS_DENIED" && !matches!(code, "REF_NOT_FOUND" | "VERSION_NOT_FOUND") {
+    let mut details = crate::error::repository_details(&problem, |target| {
+        Some(scope_retry(target, request, format, options))
+    });
+    if common.code != "REPOSITORY_NOT_FOUND"
+        && code != "ACCESS_DENIED"
+        && !matches!(code, "REF_NOT_FOUND" | "VERSION_NOT_FOUND")
+    {
         let diagnostic = if common.code == "LIST_TARGET_NOT_FOUND" {
             "apiCode"
         } else {
@@ -58,13 +63,11 @@ pub(super) fn map(
     if let Some(value) = problem.indexing_ref {
         details["indexingRef"] = json!(value);
     }
-    if let Some(value) = &problem.repo_url {
-        details["repoUrl"] = json!(value);
-    }
+
     if let Some(value) = &problem.commit_sha {
         details["commitSha"] = json!(value);
     }
-    let mut message = common.detail;
+    let mut message = common.detail.clone();
     match code {
         "INVALID_ARGUMENT" => message.push_str(if request.after.is_some() {
             " Retry once without `after`; if validation still fails, correct the request."
@@ -75,7 +78,8 @@ pub(super) fn map(
             details["action"] = json!(output::retry_action(
                 options.syntax,
                 false,
-                request.after.is_some()
+                request.after.is_some(),
+                DEFAULT_LIST_WAIT_MS
             ))
         }
         "SOURCE_INVENTORY_SCOPE_UNAVAILABLE" => {

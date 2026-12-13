@@ -1,5 +1,5 @@
 use super::{repository_name, wrap};
-use githits_api::{ListIdentity, ListTargetResolution, ReadCodeIdentity, ReadCodeResolution};
+use githits_api::{ListTargetResolution, ReadCodeIdentity, ReadCodeResolution, SourceIdentity};
 
 #[derive(Clone, Copy)]
 struct Identity<'a> {
@@ -11,6 +11,7 @@ struct Identity<'a> {
     git_ref: Option<&'a str>,
     commit_sha: Option<&'a str>,
     committed_at: Option<&'a str>,
+    release: Option<&'a str>,
 }
 
 impl<'a> From<&'a ReadCodeIdentity> for Identity<'a> {
@@ -24,12 +25,13 @@ impl<'a> From<&'a ReadCodeIdentity> for Identity<'a> {
             git_ref: identity.git_ref.as_deref(),
             commit_sha: identity.commit_sha.as_deref(),
             committed_at: identity.committed_at.as_deref(),
+            release: None,
         }
     }
 }
 
-impl<'a> From<&'a ListIdentity> for Identity<'a> {
-    fn from(identity: &'a ListIdentity) -> Self {
+impl<'a> From<&'a SourceIdentity> for Identity<'a> {
+    fn from(identity: &'a SourceIdentity) -> Self {
         Self {
             kind: identity.kind.as_deref(),
             registry: identity.registry.as_deref(),
@@ -38,7 +40,8 @@ impl<'a> From<&'a ListIdentity> for Identity<'a> {
             repo_url: identity.repo_url.as_deref(),
             git_ref: identity.git_ref.as_deref(),
             commit_sha: identity.commit_sha.as_deref(),
-            committed_at: None,
+            committed_at: identity.committed_at.as_deref(),
+            release: identity.release_correspondence.as_deref(),
         }
     }
 }
@@ -125,6 +128,13 @@ impl SourceResolution<'_> {
         {
             details.push(format!("indexed from ref {reference}"));
         }
+        if let Some(release) = served.release.or_else(|| {
+            self.resolved
+                .filter(|id| id.same_commit(served))
+                .and_then(|id| id.release)
+        }) {
+            details.push(release_label(release));
+        }
         let freshness = match self.freshness {
             Some("fallback_recent") => Some("older snapshot"),
             Some("provisional") => Some("provisional"),
@@ -159,6 +169,9 @@ impl SourceResolution<'_> {
             let mut identity_details = Vec::new();
             if let Some(date) = requested.commit_date() {
                 identity_details.push(format!("committed {date}"));
+            }
+            if let Some(release) = requested.release {
+                identity_details.push(release_label(release));
             }
             if observed {
                 identity_details.push("observed HEAD".into());
@@ -230,4 +243,20 @@ pub(crate) fn effective_width(width: usize) -> usize {
 pub(crate) fn source_bullet(text: &str, width: usize) -> String {
     let prose = wrap(text, effective_width(width) - 4, false);
     format!("  - {}", prose.replace('\n', "\n    "))
+}
+
+pub(crate) fn release_label(value: &str) -> String {
+    format!("release: {}", super::sanitize(value).replace('_', " "))
+}
+
+pub(crate) fn identity_json(value: &SourceIdentity) -> serde_json::Value {
+    let mut result = serde_json::json!({
+        "kind": value.kind, "registry": value.registry, "packageName": value.package_name,
+        "version": value.version, "repoUrl": value.repo_url, "gitRef": value.git_ref,
+        "commitSha": value.commit_sha, "releaseCorrespondence": value.release_correspondence,
+    });
+    if let Some(date) = &value.committed_at {
+        result["committedAt"] = serde_json::json!(date);
+    }
+    result
 }

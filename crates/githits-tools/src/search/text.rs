@@ -1,7 +1,7 @@
 mod context;
 mod hits;
 
-use super::{SearchOutcome, SearchSyntax, active, input::DEFAULT_WAIT_MS};
+use super::{SearchOutcome, SearchSyntax, active};
 use crate::format::{sanitize, shell_control, shell_quote, wrap};
 use githits_api::{SearchEvidence, SearchHit, SearchObservation, SearchSource};
 use serde_json::json;
@@ -51,7 +51,7 @@ pub(super) fn render(outcome: &SearchOutcome, mut options: SearchTextOptions) ->
     ) {
         lines.extend(prose(&notice, "", options.width));
     }
-    context.render(&mut lines, options);
+    context.render(&mut lines, options, observation);
     let warnings = snapshot.map_or(&observation.query_warnings, |snapshot| {
         &snapshot.query_warnings
     });
@@ -64,7 +64,24 @@ pub(super) fn render(outcome: &SearchOutcome, mut options: SearchTextOptions) ->
     }
     if !hits.is_empty() {
         lines.push(String::new());
-        hits::render(&mut lines, hits, options);
+        let query = outcome
+            .initial
+            .as_ref()
+            .map(|initial| initial.raw_query.as_str())
+            .or_else(|| snapshot.map(|s| s.query.as_str()))
+            .unwrap_or_default();
+        hits::render(&mut lines, hits, query, options);
+        if let Some(action) = hits
+            .iter()
+            .find_map(|hit| super::evidence::action(hit, options.syntax))
+        {
+            footer(
+                &mut lines,
+                "Read:",
+                vec![color(&action, "\x1b[2m", options.color)],
+                options.color,
+            );
+        }
     }
     if has_more && let Some(evidence) = snapshot {
         let next_offset = evidence.page.offset + evidence.page.returned;
@@ -197,9 +214,17 @@ fn follow_up(
     let use_results = snapshot.is_some_and(|snapshot| !snapshot.results.is_empty());
     let mut lines = Vec::new();
     let wrapped = |value: &str| prose(value, "", options.width - 2);
+    let entries = observation
+        .progress
+        .as_ref()
+        .map_or(&[][..], |progress| progress.indexing_estimates.as_slice());
+    let wait = crate::indexing::wait(entries, None);
+    let has_read = snapshot.is_some_and(|s| s.results.iter().any(|hit| hit.read.is_some()));
     if matches!(lifecycle, Lifecycle::Active(_)) {
         if use_results {
-            lines.extend(wrapped("Use the results above."));
+            if !has_read {
+                lines.extend(wrapped("Use the results above."));
+            }
             lines.extend(wrapped("For newer results (order may change):"));
         }
         if let Some(reference) = observation
@@ -214,16 +239,16 @@ fn follow_up(
                         .all(|ch| ch.is_ascii_alphanumeric() || b"-._".contains(&ch))
                         && !reference.starts_with('-')
                     {
-                        format!("githits search-status {reference} --wait {DEFAULT_WAIT_MS}")
+                        format!("githits search-status {reference} --wait {wait}")
                     } else {
                         format!(
-                            "githits search-status --wait {DEFAULT_WAIT_MS} -- {}",
+                            "githits search-status --wait {wait} -- {}",
                             shell_quote(reference)
                         )
                     }
                 }
                 SearchSyntax::Mcp => format!(
-                    "search_status search_ref={} wait_timeout_ms={DEFAULT_WAIT_MS}",
+                    "search_status search_ref={} wait_timeout_ms={wait}",
                     json!(reference)
                 ),
             };
@@ -232,12 +257,12 @@ fn follow_up(
         return lines;
     }
     if context.preparing() {
-        if use_results {
+        if use_results && !has_read {
             lines.extend(wrapped("Use the results above."));
         }
         let wait = match options.syntax {
-            SearchSyntax::Cli => format!("--wait {DEFAULT_WAIT_MS}"),
-            SearchSyntax::Mcp => format!("wait_timeout_ms={DEFAULT_WAIT_MS}"),
+            SearchSyntax::Cli => format!("--wait {wait}"),
+            SearchSyntax::Mcp => format!("wait_timeout_ms={wait}"),
         };
         lines.extend(wrapped(&format!(
             "Repeat the search for targets still preparing, with {wait}."
@@ -251,7 +276,9 @@ fn follow_up(
         || snapshot.is_some_and(|snapshot| snapshot.evidence_notice.is_some())
     {
         if use_results {
-            lines.extend(wrapped("Use the results above."));
+            if !has_read {
+                lines.extend(wrapped("Use the results above."));
+            }
             lines.extend(wrapped("For updated results, search again."));
         } else {
             lines.extend(wrapped("Search again later."));

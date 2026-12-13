@@ -158,7 +158,7 @@ async fn code_text_keeps_served_and_requested_commit_dates_separate() {
 
 #[tokio::test]
 async fn renders_symbol_candidates_for_fragment_and_explicit_selector() {
-    let api = Source {
+    let mut api = Source {
         expected_target: "github:lodash/lodash@c6e281b#map",
         expected_path: None,
         expected_range: (None, None),
@@ -188,6 +188,7 @@ async fn renders_symbol_candidates_for_fragment_and_explicit_selector() {
             "More matches exist; narrow with an exact path or qualified selector.",
         ),
     ] {
+        api.expected_target = target;
         for format in ["text", "json"] {
             let input: ReadInput = serde_json::from_value(json!({
                 "target":target,"selector":selector,"format":format,
@@ -227,7 +228,7 @@ async fn renders_symbol_candidates_for_fragment_and_explicit_selector() {
 async fn full_github_url_symbol_read_preserves_the_slash_ref_and_caller_locator() {
     let target = "https://github.com/lodash/lodash@refs/tags/4.17.21";
     let api = Source {
-        expected_target: "github.com/lodash/lodash@refs/tags/4.17.21#missing",
+        expected_target: target,
         expected_path: None,
         expected_range: (None, None),
         expected_wait: 0,
@@ -255,33 +256,28 @@ async fn full_github_url_symbol_read_preserves_the_slash_ref_and_caller_locator(
 }
 
 #[test]
-fn unsupported_full_repo_and_documentation_selectors_have_distinct_guidance() {
-    for (target, guidance) in [
-        (
-            "https://codeberg.org/owner/repo",
-            "Use a compact repository target",
-        ),
-        (
-            "https://docs.example.test/guide",
-            "documentation URL with its returned heading fragment",
-        ),
+fn accepts_full_urls_and_site_paths_but_rejects_conflicting_or_invalid_selectors() {
+    for target in [
+        "https://gitlab.com/group/repo@main",
+        "https://docs.example.test/guide",
+        "site:docs.example.test",
     ] {
-        let input: ReadInput =
-            serde_json::from_value(json!({"target":target,"selector":"title"})).unwrap();
-        let Err(error) = input.prepare(ReadSyntax::Mcp) else {
-            panic!("expected an unsupported selector");
-        };
-        assert_eq!(error.code, "UNRESOLVABLE");
-        assert!(error.message.contains(guidance));
+        for selector in ["title", " ", "a\nb"] {
+            let input: ReadInput =
+                serde_json::from_value(json!({"target":target,"path":"guide","selector":selector}))
+                    .unwrap();
+            assert_eq!(input.prepare(ReadSyntax::Mcp).is_ok(), selector == "title");
+        }
     }
+    let input: ReadInput =
+        serde_json::from_value(json!({"target":"npm:demo#a","selector":"b"})).unwrap();
+    assert!(input.prepare(ReadSyntax::Cli).is_err());
 }
 
 #[tokio::test]
-async fn encodes_literal_selector_fragment_bytes_without_changing_the_output() {
-    for (selector, expected_target) in [
-        ("a#b", "npm:demo@1.2.3#a%23b"),
-        ("a%20b", "npm:demo@1.2.3#a%2520b"),
-    ] {
+async fn keeps_literal_selector_bytes_without_changing_the_target() {
+    for selector in ["a#b", "a%20b"] {
+        let expected_target = "npm:demo@1.2.3";
         let api = Source {
             expected_target,
             expected_path: None,
@@ -352,7 +348,7 @@ async fn unsupported_symbol_snapshot_suggests_search_then_an_exact_read() {
 #[tokio::test]
 async fn missing_symbol_search_replays_the_base_target_and_selector() {
     let api = Source {
-        expected_target: "npm:demo@1.2.3#non'existent",
+        expected_target: "npm:demo@1.2.3",
         expected_path: None,
         expected_range: (None, None),
         expected_wait: 30_000,
@@ -443,9 +439,9 @@ struct Problems {
 
 impl ReadApi for Problems {
     async fn read(&self, _: ReadRequest) -> Result<ReadResponse, ReadError> {
-        let mut problem: githits_api::PublicProblem =
+        let mut problem: githits_api::RepositoryProblem =
             serde_json::from_value(json!({"code": self.code, "detail": self.detail})).unwrap();
-        problem.status = self.status;
+        problem.common.status = self.status;
         Err(ReadError::Problem(Box::new(problem)))
     }
 }

@@ -2,7 +2,7 @@ mod error;
 mod output;
 
 use crate::{Format, ToolError};
-use githits_api::{ListApi, ListIntent, ListRequest, MAX_LIST_WAIT_TIMEOUT_MS};
+use githits_api::{ListApi, ListGroup, ListIntent, ListRequest, MAX_LIST_WAIT_TIMEOUT_MS};
 use serde::Deserialize;
 
 pub use error::format_list_error;
@@ -142,6 +142,7 @@ impl ListInput {
         }
         Ok(ListQuery {
             request: ListRequest {
+                fields: vec![],
                 target: self.target,
                 // The public API strips the site slash. Keep each original operand on the wire.
                 paths: self.paths,
@@ -160,10 +161,21 @@ impl ListInput {
 
 impl ListQuery {
     pub async fn run(
-        self,
+        mut self,
         api: &impl ListApi,
         options: ListTextOptions,
     ) -> Result<String, ToolError> {
+        let json = matches!(self.format, Format::Json);
+        if json || !options.silent {
+            let site = self.request.target.trim().starts_with("site:");
+            if json || (!site && !self.request.paths.is_empty()) {
+                self.request.fields.push(ListGroup::Hint);
+            }
+            self.request.fields.push(ListGroup::IndexingEstimates);
+            if !site {
+                self.request.fields.push(ListGroup::ResolutionDetails);
+            }
+        }
         let response = api
             .list(&self.request)
             .await

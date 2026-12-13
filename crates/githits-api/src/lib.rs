@@ -4,9 +4,11 @@
 mod changelog;
 mod code_diff;
 mod dependencies;
+mod discovery;
 mod example;
 mod grep;
 mod list;
+pub use discovery::*;
 mod package;
 mod read;
 mod research;

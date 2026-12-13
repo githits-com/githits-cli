@@ -390,6 +390,44 @@ pub(crate) fn source_terms(problem: &PublicProblem, cli: bool) -> ToolError {
     }
 }
 
+/// Preserve the server's ordered ref alternatives. Never invent a default branch.
+pub(crate) fn repository_details(
+    problem: &githits_api::RepositoryProblem,
+    retry: impl FnOnce(&str) -> Option<String>,
+) -> Value {
+    let mut details = json!({});
+    if let Some(repo) = &problem.repo_url {
+        details["repoUrl"] = json!(repo);
+    }
+    if let Some(reference) = &problem.git_ref {
+        details["requestedRef"] = json!(reference);
+        if problem.common.code == "REPOSITORY_NOT_FOUND" {
+            details["gitRef"] = json!(reference);
+        }
+    }
+    if let Some(refs) = &problem.available_refs {
+        details["availableRefs"] = json!(refs);
+    }
+    if let Some(refs) = &problem.suggested_refs {
+        details["suggestedRefs"] = json!(refs);
+    }
+    if matches!(
+        problem.common.code.as_str(),
+        "REF_NOT_FOUND" | "AMBIGUOUS_REF"
+    ) && let Some(repo) = &problem.repo_url
+        && let Some(reference) = problem
+            .suggested_refs
+            .iter()
+            .chain(&problem.available_refs)
+            .flatten()
+            .next()
+        && let Some(action) = retry(&format!("{repo}@{}", reference.r#ref))
+    {
+        details["action"] = json!(action);
+    }
+    details
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
