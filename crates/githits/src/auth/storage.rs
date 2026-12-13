@@ -587,7 +587,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn proactive_refresh_only_surfaces_keychain_timeout_after_expiry() {
+    async fn proactive_refresh_surfaces_keychain_timeout_at_any_expiry() {
         struct StalledRegistration(FakeKeyring);
 
         impl Keyring for StalledRegistration {
@@ -624,19 +624,9 @@ pub(super) mod tests {
             store.mode = StorageMode::Keychain;
             store.keyring = Box::new(StalledRegistration(keyring));
             let result = crate::auth::session::resolve(Arc::new(store)).await;
-            if remains_valid {
-                let credential = result.unwrap().expect("valid bearer survives the timeout");
-                assert!(
-                    credential.bearer
-                        == githits_tools::BearerToken::new(&token.access_token).unwrap()
-                );
-            } else {
-                let error = result
-                    .err()
-                    .expect("expired token surfaces the keychain timeout");
-                assert_eq!(error.code, keychain::READ_TIMEOUT_CODE);
-                assert!(error.retryable);
-            }
+            let error = result.err().expect("refresh surfaces the keychain timeout");
+            assert_eq!(error.code, keychain::READ_TIMEOUT_CODE);
+            assert!(error.retryable);
         }
     }
 
