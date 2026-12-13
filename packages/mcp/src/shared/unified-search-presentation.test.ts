@@ -2070,7 +2070,9 @@ describe("projectUnifiedSearchPresentation", () => {
               requested: "npm:express latest",
               availableVersions: versions,
               availableRefs: refs,
-              suggestedRefs: refs,
+              suggestedRefs: refs.map(({ ref }) => ({
+                ref: `suggested-${ref}`,
+              })),
             },
           ],
         },
@@ -2084,7 +2086,9 @@ describe("projectUnifiedSearchPresentation", () => {
         versionsRemaining: 2,
         refs: refs.slice(0, 3),
         refsRemaining: 2,
-        suggestedRefs: refs.slice(0, 3),
+        suggestedRefs: refs
+          .slice(0, 3)
+          .map(({ ref }) => ({ ref: `suggested-${ref}` })),
         suggestedRefsRemaining: 2,
       },
     ]);

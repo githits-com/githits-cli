@@ -175,7 +175,14 @@ export interface UnifiedSearchTargetGroup {
 export type UnifiedSearchTargetRecovery =
   | {
       kind: "try";
-      category: "version" | "ref" | "site";
+      category: "ref" | "suggested_ref";
+      target: string;
+      additionalRefs: string[];
+      remaining: number;
+    }
+  | {
+      kind: "try";
+      category: "version" | "site";
       target: string;
       additionalTargets: string[];
       truncated: boolean;
@@ -1270,7 +1277,7 @@ function projectAlternatives(
     )
     .map((candidate) => ({
       target: candidate.target,
-      ...boundedAlternatives(
+      ...distinctAlternatives(
         candidate.versions,
         candidate.refs,
         candidate.suggestedRefs,
@@ -1435,6 +1442,17 @@ function projectTargetGroups(
       input.snapshot,
     );
     if (recovery) group.recovery = recovery;
+    // Trim only after choosing a retry. The first replayable ref may be beyond the display limit.
+    if (group.alternatives) {
+      group.alternatives.refs = group.alternatives.refs.slice(
+        0,
+        MAX_ALTERNATIVES,
+      );
+      group.alternatives.suggestedRefs = group.alternatives.suggestedRefs.slice(
+        0,
+        MAX_ALTERNATIVES,
+      );
+    }
   }
   return groups.filter(
     (group) =>
@@ -1586,44 +1604,44 @@ function mergeAlternativeCandidates(
   return merged;
 }
 
-function boundedAlternatives(
+function distinctAlternatives(
   versions: UnifiedSearchAlternative[],
   refs: UnifiedSearchAlternative[],
   suggestedRefs: UnifiedSearchAlternative[],
 ): Omit<UnifiedSearchAlternativeFacts, "target"> {
-  const bounded = (
+  const unique = (
     values: UnifiedSearchAlternative[],
-  ): {
-    values: UnifiedSearchAlternative[];
-    remaining: number;
-  } => {
+    keyOf: (value: UnifiedSearchAlternative) => string,
+  ): UnifiedSearchAlternative[] => {
     const seen = new Set<string>();
-    const display: UnifiedSearchAlternative[] = [];
-    let remaining = 0;
-    for (const value of values) {
-      const key = `${value.version ?? ""}\u0000${value.ref}`;
-      if (seen.has(key)) continue;
+    return values.filter((value) => {
+      const key = keyOf(value);
+      if (seen.has(key)) return false;
       seen.add(key);
-      if (display.length < MAX_ALTERNATIVES) display.push(value);
-      else remaining++;
-    }
-    return { values: display, remaining };
+      return true;
+    });
   };
-  const versionFacts = bounded(
-    versions.filter((alternative) => alternative.version !== undefined),
+  const releases = unique(
+    versions.filter((entry) => entry.version !== undefined),
+    (value) => `${value.version}\u0000${value.ref}`,
   );
-  const refFacts = bounded([
-    ...refs,
-    ...versions.filter((alternative) => alternative.version === undefined),
-  ]);
-  const suggestedRefFacts = bounded(suggestedRefs);
+  const indexedRefs = unique(
+    [...refs, ...versions.filter((entry) => entry.version === undefined)],
+    ({ ref }) => ref,
+  );
+  const indexed = new Set(indexedRefs.map(({ ref }) => ref));
+  const suggestions = unique(
+    suggestedRefs.filter(({ ref }) => !indexed.has(ref)),
+    ({ ref }) => ref,
+  );
+  // Keep the full ref lists until recovery has picked a replayable target.
   return {
-    versions: versionFacts.values,
-    versionsRemaining: versionFacts.remaining,
-    refs: refFacts.values,
-    refsRemaining: refFacts.remaining,
-    suggestedRefs: suggestedRefFacts.values,
-    suggestedRefsRemaining: suggestedRefFacts.remaining,
+    versions: releases.slice(0, MAX_ALTERNATIVES),
+    versionsRemaining: Math.max(0, releases.length - MAX_ALTERNATIVES),
+    refs: indexedRefs,
+    refsRemaining: Math.max(0, indexedRefs.length - MAX_ALTERNATIVES),
+    suggestedRefs: suggestions,
+    suggestedRefsRemaining: Math.max(0, suggestions.length - MAX_ALTERNATIVES),
   };
 }
 
@@ -1793,21 +1811,30 @@ function projectAlternativeRecovery(
     };
   }
   if (family === "repository") {
-    const refs = [...alternatives.refs, ...alternatives.suggestedRefs]
-      .map((alternative) => composeRepositoryTarget(identity, alternative.ref))
-      .filter((target): target is string => target !== undefined);
-    const unique = [...new Set(refs)];
-    const target = unique[0];
-    if (!target) return undefined;
-    return {
-      kind: "try",
-      category: "ref",
-      target,
-      additionalTargets: unique.slice(1),
-      truncated:
-        alternatives.refsRemaining > 0 ||
-        alternatives.suggestedRefsRemaining > 0,
-    };
+    for (const [category, refs, remaining] of [
+      ["ref", alternatives.refs, alternatives.refsRemaining],
+      [
+        "suggested_ref",
+        alternatives.suggestedRefs,
+        alternatives.suggestedRefsRemaining,
+      ],
+    ] as const) {
+      for (const { ref } of refs) {
+        const target = composeRepositoryTarget(identity, ref);
+        if (!target) continue;
+        return {
+          kind: "try",
+          category,
+          target,
+          additionalRefs: refs
+            .slice(0, MAX_ALTERNATIVES)
+            .filter((entry) => entry.ref !== ref)
+            .slice(0, MAX_ALTERNATIVES - 1)
+            .map((entry) => entry.ref),
+          remaining,
+        };
+      }
+    }
   }
   return undefined;
 }
@@ -1940,7 +1967,11 @@ function composeRepositoryTarget(
     const parsed = parseRepositoryTargetSpec(identity);
     if (!parsed.repoUrl || !isCanonicalRepositoryUrl(parsed.repoUrl))
       return undefined;
-    return formatRepositoryTarget(parsed.repoUrl, ref);
+    const target = formatRepositoryTarget(parsed.repoUrl, ref);
+    // Git permits refs such as release#2 that the target grammar cannot replay.
+    return parseRepositoryTargetSpec(target).gitRef === ref
+      ? target
+      : undefined;
   } catch {
     return undefined;
   }

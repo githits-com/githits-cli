@@ -111,6 +111,141 @@ function resolution(payload: UnifiedSearchIncompletePresentation) {
   return payload.sourceStatus![0]!.targetResolution!;
 }
 
+describe("repository ref recovery", () => {
+  function unresolved(
+    available: string[],
+    suggested: string[],
+  ): UnifiedSearchIncompletePresentation {
+    return {
+      completed: false,
+      query: { raw: "Session" },
+      partialResults: false,
+      searchRef: "recorded-search",
+      hasMore: false,
+      results: [],
+      progress: {
+        status: "INDEXING",
+        targetsReady: 0,
+        targetsTotal: 1,
+        elapsedMs: 100,
+      },
+      sourceStatus: [
+        {
+          source: "code",
+          targetLabel: "github:owner/repo@bad",
+          codeIndexState: "UNRESOLVABLE",
+          resultCount: 0,
+          targetResolution: {
+            availableVersions: [],
+            availableRefs: available.map((ref) => ({ ref })),
+            suggestedRefs: suggested.map((ref) => ({ ref })),
+          },
+        },
+      ],
+    };
+  }
+
+  it("keeps suggestions separate from indexed retries on CLI and MCP", () => {
+    const payload = unresolved(
+      ["main", "stable", "one", "two"],
+      ["main", "two", "dev", "next", "test", "wip"],
+    );
+    for (const syntax of ["cli", "mcp"] as const) {
+      for (const text of both(payload, syntax)) {
+        const flat = text.replace(/\s+/g, " ");
+        expect(flat).toContain(
+          "Try: github:owner/repo@main (also indexed: stable, one (+1 more))",
+        );
+        expect(flat).toContain(
+          "suggested refs (may need indexing): dev, next, test (+1 more)",
+        );
+      }
+    }
+  });
+
+  it("counts each ref once even when version metadata differs", () => {
+    const payload = unresolved(["main"], []);
+    resolution(payload).suggestedRefs = [
+      { ref: "release" },
+      { ref: "release", version: "1" },
+      { ref: "release", version: "2" },
+      { ref: "next" },
+    ];
+    for (const text of both(payload)) {
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "suggested refs (may need indexing): release, next",
+      );
+      expect(text).not.toContain("+1 more");
+    }
+  });
+
+  it("finds a replayable indexed ref beyond the display limit", () => {
+    const payload = unresolved(["tag#1", "tag#2", "tag#3", "main"], ["next"]);
+    for (const text of both(payload)) {
+      expect(text).toContain("Try: github:owner/repo@main");
+      expect(text).not.toContain("Try: github:owner/repo@next");
+    }
+  });
+
+  it("keeps ref evidence when neither list offers a replayable target", () => {
+    for (const text of both(unresolved(["release#2"], ["release#3"]))) {
+      const flat = text.replace(/\s+/g, " ");
+      expect(flat).toContain("indexed: refs release#2");
+      expect(flat).toContain("suggested refs (may need indexing): release#3");
+      expect(flat).not.toContain("Try:");
+    }
+  });
+
+  it("retains indexed evidence beside a suggestion when a timed-out search has an estimate", () => {
+    const payload = unresolved(["release#2"], ["next"]);
+    payload.progress!.status = "TIMEOUT";
+    payload.progress!.indexingEstimates = [
+      {
+        kind: "REPOSITORY",
+        repositoryUrl: "https://github.com/owner/repo",
+        commitSha: headSha,
+        targets: ["github:owner/repo@bad"],
+        estimate: { lowerSeconds: 100, upperSeconds: 120 },
+      },
+    ];
+    for (const text of both(payload)) {
+      expect(text.match(/release#2/g)).toHaveLength(1);
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "Try: github:owner/repo@next (may need indexing)",
+      );
+    }
+  });
+
+  it("tries a suggestion when the indexed ref cannot be replayed", () => {
+    const payload = unresolved(["release#2"], ["release#3", "next"]);
+    for (const text of both(payload)) {
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "Try: github:owner/repo@next (may need indexing)",
+      );
+      expect(text).not.toContain("Try: github:owner/repo@release#");
+      expect(text).toContain("indexed: refs release#2");
+    }
+  });
+
+  it("bounds suggestion-only retries without claiming any are indexed", () => {
+    for (const text of both(unresolved([], ["dev", "next", "test", "wip"]))) {
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "Try: github:owner/repo@dev (may need indexing). Also suggested: next, test (+1 more)",
+      );
+      expect(text).not.toContain("also indexed");
+    }
+  });
+
+  it("qualifies a suggestion even when it is the only replayable target", () => {
+    for (const text of both(unresolved([], ["feature/a@b"]))) {
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "Try: github:owner/repo@feature/a@b (may need indexing)",
+      );
+      expect(text).not.toContain("also indexed");
+    }
+  });
+});
+
 describe("snapshot search text received by agents", () => {
   it.each(["PENDING", "INDEXING"])(
     "discloses the searched commit while same-snapshot work is %s",
@@ -704,7 +839,10 @@ describe("indexed alternatives in matching preparation rows", () => {
         expect(text).not.toContain(
           "Indexed alternatives: versions 1.0.4, refs HEAD, suggested",
         );
-        expect(text).toContain("suggested refs unindexed-branch");
+        expect(text).toContain(
+          "suggested refs (may need indexing): unindexed-branch",
+        );
+        expect(text).not.toContain("indexed: suggested refs");
       }
   });
   it("does not move another request's alternatives under a coalesced job", () => {
