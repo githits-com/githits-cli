@@ -133,6 +133,9 @@ pub enum ApiError {
     MalformedResponse,
     #[error("The public API could not be reached.")]
     Network,
+    /// Connection setup failed before the request could be submitted.
+    #[error("The public API connection could not be established.")]
+    Connect,
 }
 
 impl ApiError {
@@ -206,7 +209,9 @@ pub fn retry_after(value: &header::HeaderValue) -> Option<u64> {
     Some(remaining.ceil().max(0.0) as u64)
 }
 
-const REQUEST_ALLOWANCE: Duration = Duration::from_secs(30);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(250);
+const INDEXING_BASE_ALLOWANCE: Duration = Duration::from_secs(30);
 
 type CredentialProvider = dyn Fn() -> Result<BearerToken, ApiError> + Send + Sync;
 type RefreshFuture = std::pin::Pin<
@@ -252,7 +257,8 @@ impl ApiClient {
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .timeout(REQUEST_ALLOWANCE)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(DEFAULT_REQUEST_TIMEOUT)
             .build()
             .map_err(|_| ApiError::InvalidConfiguration)?;
         Ok(Self {
@@ -434,6 +440,7 @@ impl ApiClient {
                 retry_after_seconds,
                 bytes,
             }),
+            Err(error) if error.is_connect() => Err(ApiError::Connect),
             Err(error) if error.is_timeout() => Err(ApiError::Timeout),
             Err(_) => Err(ApiError::Network),
         }
@@ -514,7 +521,7 @@ fn grep_timeout(wait_ms: Option<u32>, cursor: Option<&str>) -> Duration {
 fn indexing_deadline(wait_ms: u32) -> Duration {
     // Leave time for the server to deliver its own deadline response and
     // retain the TypeScript client's minimum for ordinary requests.
-    (REQUEST_ALLOWANCE + Duration::from_millis(u64::from(wait_ms)) + Duration::from_secs(5))
+    (INDEXING_BASE_ALLOWANCE + Duration::from_millis(u64::from(wait_ms)) + Duration::from_secs(5))
         .max(Duration::from_secs(120))
 }
 
@@ -615,6 +622,74 @@ mod tests {
         }
     }
 
+    pub(super) async fn stalled_client(connect: bool) -> (ApiClient, tokio::task::JoinHandle<()>) {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let scheme = if connect { "https" } else { "http" };
+        let mut api = ApiClient::new(
+            format!("{scheme}://{}/", listener.local_addr().unwrap())
+                .parse()
+                .unwrap(),
+            || BearerToken::new("local-fixture"),
+            |_| {},
+        )
+        .unwrap();
+        api.http = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_millis(300))
+            .read_timeout(Duration::from_secs(1))
+            .build()
+            .unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            if !connect {
+                socket.readable().await.unwrap();
+                socket
+                    .write_all(b"HTTP/1.1 503 Error\r\nContent-Length: 40\r\n\r\n{")
+                    .await
+                    .unwrap();
+            }
+            socket.read_to_end(&mut vec![]).await.unwrap();
+        });
+        (api, server)
+    }
+
+    async fn stalled_example(connect: bool) -> ExampleError {
+        let (api, server) = stalled_client(connect).await;
+        let error = api
+            .generate_example(&ExampleRequest {
+                query: "fixture".into(),
+                language: None,
+                license_mode: None,
+            })
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        error
+    }
+
+    #[tokio::test]
+    async fn example_body_timeout_keeps_submission_uncertain() {
+        let error = stalled_example(false).await;
+        assert!(
+            matches!(error, ExampleError::Api(ApiError::Timeout)),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn example_connect_timeout_precedes_submission() {
+        let error = stalled_example(true).await;
+        assert!(
+            matches!(error, ExampleError::Api(ApiError::Connect)),
+            "{error:?}"
+        );
+    }
+
     #[tokio::test]
     async fn request_deadline_stays_active_after_receiving_headers() {
         use std::sync::{Arc, Mutex};
@@ -661,6 +736,12 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[test]
+    fn public_api_deadlines_allow_slow_responses_but_bound_connection_setup() {
+        assert_eq!(CONNECT_TIMEOUT, Duration::from_secs(30));
+        assert_eq!(DEFAULT_REQUEST_TIMEOUT, Duration::from_secs(250));
     }
 
     #[test]

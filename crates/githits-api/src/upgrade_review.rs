@@ -1,6 +1,6 @@
 use crate::{ApiClient, ApiError, VulnerabilitySeverity};
 use serde::{Deserialize, Serialize};
-use std::{future::Future, time::Duration};
+use std::future::Future;
 
 /// Review a batch of package upgrades through the public aggregate endpoint.
 pub trait UpgradeReviewApi: Send + Sync {
@@ -228,12 +228,7 @@ impl UpgradeReviewApi for ApiClient {
         request: UpgradeReviewRequest<'_>,
     ) -> Result<UpgradeReviewBatch, ApiError> {
         let url = self.url(["v1", "package-upgrade-reviews"])?;
-        let mut http_request = self
-            .http
-            .post(url.clone())
-            // The aggregate has the same 120-second request budget as TypeScript.
-            .timeout(Duration::from_secs(120))
-            .json(&request);
+        let mut http_request = self.http.post(url.clone()).json(&request);
         if !request.fields.is_empty() {
             let selectors = request
                 .fields

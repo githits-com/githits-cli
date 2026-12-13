@@ -164,6 +164,14 @@ mod tests {
     }
 
     #[test]
+    fn connection_failure_before_submission_allows_retry_without_saved_result_guidance() {
+        let error = example_error(ApiError::Connect.into(), Some("Check Agent sessions."));
+        assert_eq!(error.code, "NETWORK");
+        assert!(error.retryable);
+        assert_eq!(error.message, ApiError::Connect.to_string());
+    }
+
+    #[test]
     fn uncertain_generation_failures_include_host_recovery_without_recommending_retry() {
         let recovery = "Find this request in the host's session history.";
         for (failure, code) in [

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 /// Time budget for a Research response, including delivery after the server deadline.
-pub const RESEARCH_TIMEOUT: Duration = Duration::from_secs(250);
+pub const RESEARCH_TIMEOUT: Duration = crate::DEFAULT_REQUEST_TIMEOUT;
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 const MAX_PROBLEM: usize = 64 * 1024;
 const DISPLAY: &str = "application/vnd.githits.research-display+json";
@@ -146,7 +146,6 @@ impl ApiClient {
         let builder = self
             .http
             .post(url.clone())
-            .timeout(RESEARCH_TIMEOUT)
             .header(
                 header::ACCEPT,
                 if stream { "text/event-stream" } else { DISPLAY },
@@ -556,38 +555,8 @@ mod tests {
 #[cfg(test)]
 mod timeout_tests {
     use super::*;
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
     async fn stalled(connect: bool) -> ResearchError {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let scheme = if connect { "https" } else { "http" };
-        let mut api = ApiClient::new(
-            format!("{scheme}://{}/", listener.local_addr().unwrap())
-                .parse()
-                .unwrap(),
-            || BearerToken::new("local-fixture"),
-            |_| {},
-        )
-        .unwrap();
-        api.http = reqwest::Client::builder()
-            .no_proxy()
-            .connect_timeout(Duration::from_millis(300))
-            .read_timeout(Duration::from_secs(1))
-            .build()
-            .unwrap();
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            if !connect {
-                socket.readable().await.unwrap();
-                socket
-                    .write_all(b"HTTP/1.1 503 Error\r\nContent-Length: 40\r\n\r\n{")
-                    .await
-                    .unwrap();
-            }
-            socket.read_to_end(&mut vec![]).await.unwrap();
-        });
+        let (api, server) = crate::tests::stalled_client(connect).await;
         let error = api
             .research(
                 &ResearchRequest {
