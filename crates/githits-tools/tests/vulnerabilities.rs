@@ -331,6 +331,26 @@ async fn follows_valid_cursors_on_empty_regular_and_related_pages() {
 }
 
 #[tokio::test]
+async fn follows_history_cursor_without_a_resolved_release() {
+    let mut first = page(&[], 1, Some("history-next"), false);
+    summary(&mut first, 0, &[]);
+    let mut next = page(&[row("history-advisory")], 1, None, false);
+    for response in [&mut first, &mut next] {
+        response["package"]["version"] = Value::Null;
+        response["filters"]["advisory_scope"] = json!("all");
+    }
+    let api = Fixture::new([Ok(first), Ok(next)]);
+    let mut args = input("npm:fixture", Format::Json);
+    args.advisory_scope = Some("all".into());
+
+    let report = args.prepare().unwrap().run(&api).await.unwrap().json();
+    assert_eq!(report["advisories"][0]["id"], "history-advisory");
+    let calls = api.calls.lock().unwrap();
+    assert_eq!(calls[1].version, None);
+    assert_eq!(calls[1].after.as_deref(), Some("history-next"));
+}
+
+#[tokio::test]
 async fn rejects_combined_rows_and_repeated_cursors_in_regular_collection() {
     let mut wrong_filter = page(&[row("combined")], 1, None, true);
     summary(&mut wrong_filter, 1, &[]);

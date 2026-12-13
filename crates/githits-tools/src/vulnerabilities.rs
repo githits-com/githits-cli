@@ -285,7 +285,7 @@ impl VulnerabilityQuery {
                 .end_cursor
                 .filter(|cursor| !cursor.trim().is_empty())
                 .ok_or_else(malformed)?;
-            if !cursors.insert(after.clone()) || package.version.is_none() {
+            if !cursors.insert(after.clone()) {
                 return Err(malformed());
             }
             let next = self
