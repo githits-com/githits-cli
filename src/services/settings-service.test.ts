@@ -212,3 +212,70 @@ describe("getAccountsUrl", () => {
     ).toThrow("GITHITS_ACCOUNTS_URL");
   });
 });
+
+it.each([
+  [502, "BACKEND_ERROR"],
+  [400, "INVALID_ARGUMENT"],
+  [403, "ACCESS_DENIED"],
+  [0, "NETWORK"],
+] as const)("classifies Accounts failure %i", async (status, code) => {
+  const service = new SettingsServiceImpl(
+    DEFAULT_ACCOUNTS_URL,
+    createMockTokenProvider(),
+    (async () =>
+      status
+        ? response({}, status)
+        : new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.error(new TypeError("reset"));
+              },
+            }),
+          )) as unknown as typeof fetch,
+  );
+  await expect(service.getSettings()).rejects.toMatchObject({
+    code,
+    retryable: status === 502 || !status,
+  });
+});
+
+it("retains the Accounts retry window", async () => {
+  const fetchFn = mock(
+    async () =>
+      new Response(null, { status: 429, headers: { "Retry-After": "9" } }),
+  );
+  const service = new SettingsServiceImpl(
+    DEFAULT_ACCOUNTS_URL,
+    createMockTokenProvider(),
+    fetchFn as unknown as typeof fetch,
+  );
+  await expect(service.getSettings()).rejects.toMatchObject({
+    status: 429,
+    retryAfterSeconds: 9,
+  });
+});
+
+it.each([
+  [401, { source: "server" }],
+  [429, { status: 429, retryAfterSeconds: 14 }],
+  [403, { code: "ACCESS_DENIED", retryable: false }],
+  [404, { code: "NOT_FOUND", retryable: false }],
+] as const)(
+  "keeps Accounts %i when the error body breaks",
+  async (status, expected) => {
+    const result = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.error(new TypeError("reset"));
+        },
+      }),
+      { status, headers: { "Retry-After": "14" } },
+    );
+    const service = new SettingsServiceImpl(
+      DEFAULT_ACCOUNTS_URL,
+      createMockTokenProvider(),
+      (async () => result) as unknown as typeof fetch,
+    );
+    await expect(service.getSettings()).rejects.toMatchObject(expected);
+  },
+);

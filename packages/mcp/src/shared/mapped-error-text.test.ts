@@ -444,3 +444,16 @@ it.each([
     `${mapped.message}${/[.!?]$/.test(message) ? "" : "."} Try again in 2 seconds.`,
   );
 });
+
+it.each([true, false])(
+  "advises waiting only on retryable Research 503 (retryable=%j)",
+  (retryable) => {
+    const text = formatMappedErrorText({
+      code: "BACKEND_ERROR",
+      message: "Research is temporarily unavailable.",
+      retryable,
+      details: { status: 503, retryAfterSeconds: 17 },
+    });
+    expect(text.includes("Try again in 17 seconds.")).toBe(retryable);
+  },
+);

@@ -1,6 +1,9 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
 import { ApiRateLimitError, AuthenticationError } from "@githits/core-internal";
-import { GitHitsRequestTimeoutError } from "@githits/core-internal/browser";
+import {
+  ExampleRequestError,
+  GitHitsRequestTimeoutError,
+} from "@githits/core-internal/browser";
 import { AuthRequiredError } from "@githits/mcp/internal";
 import { createMockGitHitsService } from "../services/test-helpers.js";
 import { type ExampleDependencies, exampleAction } from "./example.js";
@@ -224,6 +227,48 @@ describe("exampleAction", () => {
     exitSpy.mockRestore();
   });
 
+  it.each(["NETWORK", "BACKEND_ERROR"] as const)(
+    "wraps %s recovery on narrow terminals",
+    async (code) => {
+      const original = Object.getOwnPropertyDescriptor(
+        process.stderr,
+        "columns",
+      );
+      const errors = spyOn(console, "error").mockImplementation(() => {});
+      const exit = spyOn(process, "exit").mockImplementation(() => {
+        throw new Error("exit");
+      });
+      try {
+        Object.defineProperty(process.stderr, "columns", {
+          value: 48,
+          configurable: true,
+        });
+        const deps = createDeps({
+          githitsService: createMockGitHitsService({
+            search: mock(async () => {
+              throw new ExampleRequestError(
+                code,
+                "Failed.",
+                "https://app.githits.com/",
+              );
+            }),
+          }),
+        });
+        await expect(exampleAction("test", {}, deps)).rejects.toThrow("exit");
+        const text = String(errors.mock.calls[0]?.[0]);
+        expect(text.replace(/\s+/g, " ")).toContain(
+          "may already have been saved",
+        );
+        expect(text.split("\n").every((line) => line.length <= 48)).toBe(true);
+      } finally {
+        if (original)
+          Object.defineProperty(process.stderr, "columns", original);
+        else Reflect.deleteProperty(process.stderr, "columns");
+        errors.mockRestore();
+        exit.mockRestore();
+      }
+    },
+  );
   it("prints Agent sessions timeout guidance in terminal output", async () => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
     const exitSpy = spyOn(process, "exit").mockImplementation(() => {

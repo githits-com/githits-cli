@@ -1,3 +1,4 @@
+import { connectionFailureCode } from "../shared/fetch-timeout.js";
 import { parseHttpErrorDetail } from "../shared/http-error-detail.js";
 import { throwIfProviderReauthenticationRequired } from "../shared/provider-reauthentication.js";
 import type { ClientHeaderBuilder } from "../shared/request-headers.js";
@@ -19,7 +20,7 @@ import {
 } from "./runtime-diagnostics.js";
 import type { TokenProvider } from "./token-provider.js";
 
-export const AGENTIC_ASK_REQUEST_TIMEOUT_MS = 210_000;
+export const AGENTIC_ASK_REQUEST_TIMEOUT_MS = 250_000;
 export const AGENTIC_ASK_MAX_RESPONSE_BYTES: number = 4 * 1024 * 1024;
 const ERROR_DETAIL_MAX_BYTES = 16_384;
 
@@ -114,11 +115,22 @@ export class AgenticAskHttpError extends Error {
   }
 }
 
+const UNCERTAIN =
+  "The run may have completed. Do not resubmit automatically. Check existing results first.";
+export class AgenticAskInterruptedError extends Error {
+  constructor(
+    readonly toolCallId?: string,
+    readonly threadId?: string,
+  ) {
+    super(`The Research response was interrupted. ${UNCERTAIN}`);
+  }
+}
+
 export class AgenticAskRequestTimeoutError extends Error {
+  toolCallId?: string;
+  threadId?: string;
   constructor(readonly timeoutMs: number) {
-    super(
-      "Research timed out. Reuse existing results or a direct lookup where sufficient; retry only if still needed and the caller allows enough execution time.",
-    );
+    super(`Research timed out. ${UNCERTAIN}`);
     this.name = "AgenticAskRequestTimeoutError";
   }
 }
@@ -181,22 +193,28 @@ export class AgenticAskServiceImpl implements AgenticAskService {
       this.runtime.diagnostics,
       "agentic-ask.request",
       () =>
-        withRequestDeadline(
-          (signal) =>
-            executeWithTokenRefresh({
-              getToken: () => this.tokenProvider.getToken(),
-              forceRefresh: () => this.tokenProvider.forceRefresh(),
-              shouldRefresh: (error) =>
-                (error instanceof AgenticAskHttpError &&
-                  error.code === "AUTH_REQUIRED") ||
-                isTokenRefreshableError(error),
-              signal,
-              executeWithToken: (token) =>
-                this.executeAsk(token, request, signal, options.progress),
-            }),
-          options.signal,
-          this.runtime.timeoutMs ?? AGENTIC_ASK_REQUEST_TIMEOUT_MS,
-        ),
+        executeWithTokenRefresh({
+          getToken: () => this.tokenProvider.getToken(),
+          forceRefresh: () => this.tokenProvider.forceRefresh(),
+          shouldRefresh: (error) =>
+            (error instanceof AgenticAskHttpError &&
+              error.code === "AUTH_REQUIRED") ||
+            isTokenRefreshableError(error),
+          signal: options.signal,
+          executeWithToken: (token) =>
+            withRequestDeadline(
+              (signal, deadline) =>
+                this.executeAsk(
+                  token,
+                  request,
+                  signal,
+                  deadline,
+                  options.progress,
+                ),
+              options.signal,
+              this.runtime.timeoutMs ?? AGENTIC_ASK_REQUEST_TIMEOUT_MS,
+            ),
+        }),
     );
   }
 
@@ -204,6 +222,7 @@ export class AgenticAskServiceImpl implements AgenticAskService {
     token: string,
     request: AgenticAskRequest,
     signal: AbortSignal,
+    deadline: AgenticAskRequestTimeoutError,
     progress?: ProgressRequest,
   ): Promise<AgenticAskResponse> {
     const apiUrl = validateServiceUrl(this.apiUrl, "GITHITS_API_URL");
@@ -230,7 +249,9 @@ export class AgenticAskServiceImpl implements AgenticAskService {
     } catch (cause) {
       if (signal.aborted || isAbortError(cause)) throw cause;
       if (cause instanceof TypeError) {
-        throw new AgenticAskConnectionError({ cause });
+        if (connectionFailureCode(cause))
+          throw new AgenticAskConnectionError({ cause });
+        throw new AgenticAskInterruptedError();
       }
       throw cause;
     }
@@ -240,7 +261,7 @@ export class AgenticAskServiceImpl implements AgenticAskService {
       // Rejected before admission: nothing ran, so resend without progress.
       progress.rejected(progressRejection);
       await discardResponseBody(response);
-      return this.executeAsk(token, request, signal);
+      return this.executeAsk(token, request, signal, deadline);
     }
 
     const toolCallId = readAgenticAskResponseId(
@@ -249,14 +270,19 @@ export class AgenticAskServiceImpl implements AgenticAskService {
     const threadId = readAgenticAskResponseId(
       response.headers.get("X-GitHits-Thread-Id"),
     );
+    deadline.toolCallId = toolCallId;
+    deadline.threadId = threadId;
     if (!response.ok) {
+      let safeToRetry = false;
       let targetError: TargetErrorDetail | undefined;
       let rateLimitScope: AgenticAskRateLimitScope | undefined;
       if (
         response.status === 401 ||
         response.status === 403 ||
         response.status === 400 ||
-        response.status === 429
+        response.status === 429 ||
+        response.status === 503 ||
+        response.status === 504
       ) {
         let body = "";
         try {
@@ -273,7 +299,24 @@ export class AgenticAskServiceImpl implements AgenticAskService {
           throwIfProviderReauthenticationRequired(body);
         else if (response.status === 403) throwIfTermsAcceptanceRequired(body);
         else if (response.status === 400) targetError = parseTargetError(body);
-        else rateLimitScope = parseRateLimitScope(body);
+        else if (response.status === 429)
+          rateLimitScope = parseRateLimitScope(body);
+        else {
+          try {
+            const problem = JSON.parse(body);
+            // /ask also emits 503 after execution starts. Only an admission
+            // refusal establishes that no work was submitted.
+            safeToRetry =
+              response.status === 503
+                ? !toolCallId &&
+                  !threadId &&
+                  problem?.detail ===
+                    "Agentic Ask admission is temporarily unavailable"
+                : problem?.code === "TIMEOUT" && problem.retryable === true;
+          } catch {
+            /* Untyped gateway response. */
+          }
+        }
       } else {
         await response.body?.cancel().catch(() => undefined);
       }
@@ -284,6 +327,7 @@ export class AgenticAskServiceImpl implements AgenticAskService {
         request,
         targetError,
         rateLimitScope,
+        safeToRetry,
       );
     }
 
@@ -294,7 +338,7 @@ export class AgenticAskServiceImpl implements AgenticAskService {
       if (signal.aborted || cause instanceof AgenticAskResponseTooLargeError) {
         throw cause;
       }
-      throw new AgenticAskConnectionError({ cause });
+      throw new AgenticAskInterruptedError(toolCallId, threadId);
     }
     try {
       // The API owns the response contract. Preserve its JSON, including new
@@ -408,6 +452,7 @@ function createHttpError(
   request: AgenticAskRequest,
   targetError?: TargetErrorDetail,
   rateLimitScope?: AgenticAskRateLimitScope,
+  safeToRetry = false,
 ): AgenticAskHttpError {
   const status = response.status;
   switch (status) {
@@ -510,7 +555,7 @@ function createHttpError(
     case 500:
       return new AgenticAskHttpError(
         "EXECUTION_FAILED",
-        "Research failed.",
+        `Research failed. ${UNCERTAIN}`,
         status,
         toolCallId,
         undefined,
@@ -520,38 +565,45 @@ function createHttpError(
     case 503:
       return new AgenticAskHttpError(
         "SERVICE_UNAVAILABLE",
-        "Research is temporarily unavailable.",
+        safeToRetry
+          ? "Research is temporarily unavailable."
+          : `Research is temporarily unavailable. ${UNCERTAIN}`,
         status,
         toolCallId,
-        undefined,
-        true,
+        parseRetryAfterSeconds(response.headers.get("Retry-After"), Date.now()),
+        safeToRetry,
         threadId,
       );
     case 504:
       return new AgenticAskHttpError(
         "TIMEOUT",
-        "Research timed out.",
+        safeToRetry
+          ? "Research timed out."
+          : `Research timed out. ${UNCERTAIN}`,
         status,
         toolCallId,
         undefined,
-        true,
+        safeToRetry,
         threadId,
       );
     default:
       return new AgenticAskHttpError(
         "HTTP_ERROR",
-        `Research request failed with status ${status}.`,
+        `Research request failed with status ${status}.${status >= 500 ? ` ${UNCERTAIN}` : ""}`,
         status,
         toolCallId,
         undefined,
-        status >= 500,
+        false,
         threadId,
       );
   }
 }
 
 async function withRequestDeadline<T>(
-  operation: (signal: AbortSignal) => Promise<T>,
+  operation: (
+    signal: AbortSignal,
+    deadline: AgenticAskRequestTimeoutError,
+  ) => Promise<T>,
   callerSignal: AbortSignal | undefined,
   timeoutMs: number,
 ): Promise<T> {
@@ -570,7 +622,7 @@ async function withRequestDeadline<T>(
   });
 
   try {
-    return await Promise.race([operation(signal), timeout]);
+    return await Promise.race([operation(signal, timeoutError), timeout]);
   } catch (cause) {
     if (callerSignal?.aborted) {
       throw callerSignal.reason ?? cause;

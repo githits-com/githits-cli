@@ -50,7 +50,7 @@ generations continue to expose `quick_start` for clients that use it.
 The public inventory includes `research` by default. It answers one question
 about a public package or repository with a verified, source-cited answer, can
 identify the target from the question, and continues threads by `thread_id`.
-Answers can take a few minutes; `AgenticAskServiceImpl` applies a 210-second
+Answers can take a few minutes; `AgenticAskServiceImpl` applies a 250-second
 deadline (`AGENTIC_ASK_REQUEST_TIMEOUT_MS`) and honors the MCP request's abort
 signal. Hosts should keep their request and MCP client timeouts above that
 deadline, or pass a lower `timeoutMs`.
@@ -114,7 +114,8 @@ the released package before hosted clients receive the tool.
 - `@githits/mcp/tools` exports the browser-callable `get_example` factory and
   its structural service contract, plus `toCallableTool()` and the stable
   callable result/schema types. It also exports the neutral
-  `AuthenticationError`, `ApiRateLimitError`, `FetchTimeoutError`, and
+  `AuthenticationError`, `ApiRateLimitError`, `FetchTimeoutError`,
+  `GitHitsRequestTimeoutError`, and
   `TermsAcceptanceRequiredError` constructors used by the callable error
   boundary.
 

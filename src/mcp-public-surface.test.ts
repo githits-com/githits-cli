@@ -294,7 +294,7 @@ describe("public MCP package surface", () => {
     expect(publicMcpClient.ListServiceImpl).toBeDefined();
     expect(publicMcpClient.ResolveTargetServiceImpl).toBeDefined();
     expect(publicMcpClient.AgenticAskServiceImpl).toBeDefined();
-    expect(publicMcpClient.AGENTIC_ASK_REQUEST_TIMEOUT_MS).toBe(210_000);
+    expect(publicMcpClient.AGENTIC_ASK_REQUEST_TIMEOUT_MS).toBe(250_000);
   });
 
   it("contains the APIs needed by a remote MCP server without internal imports", () => {

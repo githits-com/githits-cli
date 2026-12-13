@@ -2,6 +2,7 @@ export { isTokenRefreshTimeout } from "./auth/token-refresh-error.js";
 export {
   AgenticAskConnectionError,
   AgenticAskHttpError,
+  AgenticAskInterruptedError,
   type AgenticAskRateLimitScope,
   AgenticAskRequestTimeoutError,
   AgenticAskResponseTooLargeError,
@@ -35,6 +36,7 @@ export {
   ApiRateLimitError,
   AUTHENTICATION_REQUIRED_MESSAGE,
   AuthenticationError,
+  ExampleRequestError,
   ExampleResponseTimeoutError,
   GitHitsRequestTimeoutError,
   KeychainReadTimeoutError,
@@ -61,6 +63,8 @@ export * from "./services/version-ref-recovery.js";
 export {
   DEFAULT_WAIT_TIMEOUT_MS,
   FetchTimeoutError,
+  OAuthNetworkError,
+  OAuthTimeoutError,
 } from "./shared/fetch-timeout.js";
 export * from "./shared/pkgseer-error-details.js";
 export {

@@ -14,6 +14,7 @@ import { getAppUrlForApiUrl, validateServiceUrl } from "./config.js";
 import {
   ApiRateLimitError,
   AuthenticationError,
+  ExampleRequestError,
   ExampleResponseTimeoutError,
   GitHitsRequestTimeoutError,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
@@ -240,8 +241,10 @@ export class GitHitsServiceImpl implements GitHitsService {
         );
       }
       if (cause instanceof TypeError) {
-        throw new Error(
-          "Could not connect to GitHits. Check your connection and GITHITS_API_URL, then try again.",
+        throw new ExampleRequestError(
+          "NETWORK",
+          "The connection could not be completed.",
+          this.exampleAppUrl(),
           { cause },
         );
       }
@@ -261,8 +264,16 @@ export class GitHitsServiceImpl implements GitHitsService {
           SERVER_AUTHENTICATION_REJECTED_MESSAGE,
           "server",
         );
+      case 400:
+        return new ExampleRequestError(
+          "INVALID_ARGUMENT",
+          detail || "Invalid request.",
+        );
       case 403:
-        return new Error("Access denied.");
+        return new ExampleRequestError(
+          "ACCESS_DENIED",
+          detail || "Access denied.",
+        );
       case 404:
         return new Error(detail || "Resource not found.");
       case 429:
@@ -277,8 +288,10 @@ export class GitHitsServiceImpl implements GitHitsService {
         return new ExampleResponseTimeoutError(this.exampleAppUrl());
       default: {
         if (status >= 500) {
-          return new Error(
-            `Server error (${status}). Try again shortly.${detail ? ` ${detail}` : ""}`,
+          return new ExampleRequestError(
+            "BACKEND_ERROR",
+            `Server error (${status}).`,
+            this.exampleAppUrl(),
           );
         }
         return new Error(

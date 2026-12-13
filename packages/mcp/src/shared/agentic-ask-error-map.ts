@@ -1,11 +1,19 @@
 import {
   AgenticAskConnectionError,
   AgenticAskHttpError,
+  AgenticAskInterruptedError,
   AgenticAskRequestTimeoutError,
   AgenticAskResponseTooLargeError,
+  ApiRateLimitError,
   AuthenticationError,
+  FetchTimeoutError,
+  isTokenRefreshTimeout,
+  KeychainReadTimeoutError,
   MalformedAgenticAskResponseError,
+  OAuthNetworkError,
+  OAuthTimeoutError,
 } from "@githits/core-internal/browser";
+import { mapGitHitsServiceError } from "./githits-service-error-map.js";
 import type { MappedError } from "./mapped-error.js";
 import { mapProviderReauthenticationError } from "./provider-reauthentication-error-map.js";
 import { mapSessionIdError } from "./session-id-error-map.js";
@@ -26,6 +34,20 @@ export function mapAgenticAskError(error: unknown): AgenticAskMappedError {
   const termsError = mapTermsAcceptanceError(error);
   if (termsError) return { mapped: termsError };
 
+  if (error instanceof AgenticAskInterruptedError)
+    return {
+      mapped: { code: "NETWORK", message: error.message, retryable: false },
+      threadId: error.threadId,
+      toolCallId: error.toolCallId,
+    };
+  if (
+    error instanceof OAuthTimeoutError ||
+    error instanceof OAuthNetworkError ||
+    error instanceof ApiRateLimitError ||
+    error instanceof KeychainReadTimeoutError ||
+    isTokenRefreshTimeout(error)
+  )
+    return { mapped: mapGitHitsServiceError("authenticate", error) };
   if (error instanceof AgenticAskHttpError) {
     return {
       mapped: {
@@ -68,14 +90,18 @@ export function mapAgenticAskError(error: unknown): AgenticAskMappedError {
       },
     };
   }
+  if (error instanceof FetchTimeoutError)
+    error = new AgenticAskRequestTimeoutError(error.timeoutMs);
   if (error instanceof AgenticAskRequestTimeoutError) {
     return {
       mapped: {
         code: "TIMEOUT",
         message: error.message,
-        retryable: true,
+        retryable: false,
         details: { timeoutMs: error.timeoutMs },
       },
+      toolCallId: error.toolCallId,
+      threadId: error.threadId,
     };
   }
   if (error instanceof AgenticAskConnectionError) {

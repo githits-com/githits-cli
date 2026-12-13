@@ -141,3 +141,29 @@ export async function fetchTextWithDiagnostics(
     });
   }
 }
+
+/** Only these transport codes establish failure before submission. */
+export function connectionFailureCode(error: TypeError): string | undefined {
+  const cause = error.cause;
+  const code =
+    cause && typeof cause === "object" && "code" in cause
+      ? cause.code
+      : "code" in error
+        ? error.code
+        : undefined;
+  return code === "ECONNREFUSED" ||
+    code === "ENOTFOUND" ||
+    code === "EAI_AGAIN" ||
+    code === "ENETUNREACH" ||
+    code === "EHOSTUNREACH" ||
+    code === "UND_ERR_CONNECT_TIMEOUT"
+    ? code
+    : undefined;
+}
+
+export class OAuthTimeoutError extends FetchTimeoutError {}
+export class OAuthNetworkError extends TypeError {
+  constructor() {
+    super("Could not reach GitHits OAuth. Check your connection.");
+  }
+}

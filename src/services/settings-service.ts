@@ -1,9 +1,11 @@
 import {
+  ApiRateLimitError,
   AuthenticationError,
   fetchWithTimeout,
   getGitHitsEnvironment,
   isFetchTimeoutError,
   LOCAL_AUTHENTICATION_MISSING_MESSAGE,
+  parseRetryAfterSeconds,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
   type TokenProvider,
   validateServiceUrl,
@@ -38,6 +40,24 @@ export interface SettingsService {
   getSettings(): Promise<Settings>;
   updateSettings(patch: SettingsPatch): Promise<Settings>;
   acceptTerms(): Promise<Settings>;
+}
+
+export class SettingsError extends Error {
+  constructor(
+    readonly code:
+      | "NETWORK"
+      | "BACKEND_ERROR"
+      | "INVALID_ARGUMENT"
+      | "ACCESS_DENIED"
+      | "NOT_FOUND"
+      | "PROTOCOL_ERROR",
+    message: string,
+  ) {
+    super(message);
+  }
+  get retryable(): boolean {
+    return this.code === "NETWORK" || this.code === "BACKEND_ERROR";
+  }
 }
 
 /** CLI-only client for the self-scoped canonical account settings API. */
@@ -78,8 +98,10 @@ export class SettingsServiceImpl implements SettingsService {
       "GITHITS_ACCOUNTS_URL",
     ).replace(/\/+$/, "");
     let response: Response;
+    let rejected: Response | undefined;
+    let text: string;
     try {
-      response = await fetchWithTimeout(
+      ({ response, text } = await fetchWithTimeout(
         `${accountsUrl}/functions/v1/settings/me${suffix}`,
         {
           method,
@@ -94,19 +116,28 @@ export class SettingsServiceImpl implements SettingsService {
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         },
         { fetchFn: this.fetchFn },
-      );
+        async (response) => {
+          if (response.status === 401 || response.status === 429) {
+            void response.body?.cancel().catch(() => undefined);
+            return { response, text: "" };
+          }
+          if (!response.ok) rejected = response;
+          return { response, text: await response.text() };
+        },
+      ));
     } catch (cause) {
-      if (isFetchTimeoutError(cause)) {
-        throw new Error("GitHits account settings request timed out.", {
-          cause,
-        });
+      // The rejection is authoritative even when its optional detail stalls.
+      if (rejected) {
+        response = rejected;
+        text = "";
+      } else {
+        if (isFetchTimeoutError(cause)) throw cause;
+        throw new SettingsError(
+          "NETWORK",
+          "Could not reach GitHits account settings. Check your connection and GITHITS_ACCOUNTS_URL, then try again.",
+        );
       }
-      throw new Error(
-        "Could not reach GitHits account settings. Check your connection and GITHITS_ACCOUNTS_URL, then try again.",
-        { cause },
-      );
     }
-
     if (response.status === 401) {
       throw new AuthenticationError(
         SERVER_AUTHENTICATION_REJECTED_MESSAGE,
@@ -114,22 +145,42 @@ export class SettingsServiceImpl implements SettingsService {
       );
     }
     if (!response.ok) {
-      throw new Error(await parseSettingsError(response));
+      const status = response.status;
+      if (status === 429)
+        throw new ApiRateLimitError(
+          "GitHits account settings request rate limited.",
+          parseRetryAfterSeconds(
+            response.headers.get("Retry-After"),
+            Date.now(),
+          ),
+        );
+      throw new SettingsError(
+        status >= 500
+          ? "BACKEND_ERROR"
+          : status === 403
+            ? "ACCESS_DENIED"
+            : status === 404
+              ? "NOT_FOUND"
+              : "INVALID_ARGUMENT",
+        parseSettingsError(status, text),
+      );
     }
 
     let payload: unknown;
     try {
-      payload = await response.json();
-    } catch (cause) {
-      throw new Error("GitHits returned an invalid settings response.", {
-        cause,
-      });
+      payload = JSON.parse(text);
+    } catch {
+      throw new SettingsError(
+        "PROTOCOL_ERROR",
+        "GitHits returned an invalid settings response.",
+      );
     }
     const parsed = SETTINGS_SCHEMA.safeParse(payload);
     if (!parsed.success) {
-      throw new Error("GitHits returned an invalid settings response.", {
-        cause: parsed.error,
-      });
+      throw new SettingsError(
+        "PROTOCOL_ERROR",
+        "GitHits returned an invalid settings response.",
+      );
     }
     return parsed.data;
   }
@@ -148,11 +199,11 @@ export function getAccountsUrl(
   );
 }
 
-async function parseSettingsError(response: Response): Promise<string> {
-  const fallback = `Account settings request failed with status ${response.status}.`;
+function parseSettingsError(status: number, text: string): string {
+  const fallback = `Account settings request failed with status ${status}.`;
   let payload: unknown;
   try {
-    payload = await response.json();
+    payload = JSON.parse(text);
   } catch {
     return fallback;
   }

@@ -1,6 +1,6 @@
 import { TERMS_URL, type TokenProvider } from "@githits/core-internal";
 import { requireAuth } from "@githits/mcp/internal";
-import type { Command } from "commander";
+import { type Command, InvalidArgumentError } from "commander";
 import { createContainer } from "../container.js";
 import type { PromptService } from "../services/prompt-service.js";
 import { PromptServiceImpl } from "../services/prompt-service.js";
@@ -125,7 +125,7 @@ export async function settingsTermsAcceptAction(
 ): Promise<void> {
   if (!options.yes) {
     if (!stdinIsTTY || !stdoutIsTTY) {
-      throw new Error(
+      throw new InvalidArgumentError(
         "Confirmation required. Review the Terms of Service, then run `githits settings terms accept --yes`.",
       );
     }

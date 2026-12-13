@@ -16,6 +16,7 @@ import { ExperimentalConfigError } from "../services/experimental-config.js";
 import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
 import { AuthStoragePolicyError } from "../services/mode-aware-file-auth-storage.js";
+import { SettingsError } from "../services/settings-service.js";
 import { handleCliError, runCliMain } from "./errors.js";
 
 const configHomeEnvKey =
@@ -366,7 +367,7 @@ describe("handleCliError", () => {
     expect(exitCodes).toEqual([1]);
   });
 
-  it("renders unexpected action failures once in a real CLI process", async () => {
+  it("renders invalid service configuration once in a real CLI process", async () => {
     const xdgConfigHome = mkdtempSync(join(tmpdir(), "githits-cli-errors-"));
     mkdirSync(join(xdgConfigHome, "githits"), { recursive: true });
     writeFileSync(
@@ -405,7 +406,7 @@ describe("handleCliError", () => {
       expect(stdout).toBe("");
       expect(stderr.match(/Invalid GITHITS_API_URL/g)).toHaveLength(1);
       expect(JSON.parse(stderr)).toMatchObject({
-        code: "UNKNOWN",
+        code: "INVALID_ARGUMENT",
         retryable: false,
       });
       expect(stderr).not.toContain("\n    at ");
@@ -769,3 +770,15 @@ function captureCliError(
 
   return { output: stderrWrites.join(""), exitCodes };
 }
+
+it("renders Settings failures without a bug-report footer", () => {
+  const error = new SettingsError(
+    "BACKEND_ERROR",
+    "Account settings request failed with status 502.",
+  );
+  expect(JSON.parse(captureCliError(error, true).output)).toMatchObject({
+    code: "BACKEND_ERROR",
+    retryable: true,
+  });
+  expect(captureCliError(error).output).not.toContain("report this");
+});

@@ -210,7 +210,10 @@ describe("settings commands", () => {
 
     await expect(
       settingsTermsAcceptAction({ json: true }, load, deps),
-    ).rejects.toThrow("Confirmation required.");
+    ).rejects.toMatchObject({
+      code: "commander.invalidArgument",
+      message: expect.stringContaining("Confirmation required."),
+    });
     expect(load).not.toHaveBeenCalled();
   });
 

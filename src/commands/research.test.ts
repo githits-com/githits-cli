@@ -638,11 +638,39 @@ describe("researchAction", () => {
 
     expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toEqual({
       error:
-        "Research timed out. Reuse existing results or a direct lookup where sufficient; retry only if still needed and the caller allows enough execution time.",
+        "Research timed out. The run may have completed. Do not resubmit automatically. Check existing results first.",
       code: "TIMEOUT",
-      retryable: true,
+      retryable: false,
       details: { timeoutMs: 210_000 },
     });
+  });
+
+  it("preserves the retry delay for a confirmed admission refusal", async () => {
+    const error = spyOn(console, "error").mockImplementation(() => undefined);
+    spyOn(process, "exit").mockImplementation(() => {
+      throw new Error("process.exit");
+    });
+    const refusal = new AgenticAskHttpError(
+      "SERVICE_UNAVAILABLE",
+      "Research is temporarily unavailable.",
+      503,
+      undefined,
+      17,
+      true,
+    );
+    await expect(
+      researchAction(
+        "npm:example",
+        "How?",
+        {},
+        createDeps(
+          mock(async () => {
+            throw refusal;
+          }),
+        ),
+      ),
+    ).rejects.toThrow("process.exit");
+    expect(error.mock.calls[0]?.[0]).toContain("Try again in 17 seconds.");
   });
 
   it("omits a failure run ID when the service supplies none", async () => {

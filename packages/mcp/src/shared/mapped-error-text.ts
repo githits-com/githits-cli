@@ -233,7 +233,9 @@ export function formatMappedErrorText(
       ? details.retryAfterSeconds
       : details.retryAfterMs / 1000;
   const rateLimitAdvice =
-    mapped.code === "RATE_LIMITED" && retryAfterSeconds !== undefined;
+    (mapped.code === "RATE_LIMITED" ||
+      (mapped.code === "BACKEND_ERROR" && details.status === 503)) &&
+    retryAfterSeconds !== undefined;
   if (
     details.hint &&
     !(mapped.code === "INDEXING" && issue) &&

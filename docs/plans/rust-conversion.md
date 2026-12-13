@@ -471,6 +471,94 @@ cover attribution, cancellation and the delayed-body deadline.
 Native local MCP startup refreshes recognized installed guidance and honors
 the shared update policy. See the [installed MCP skill lifecycle](../implementation/init-guidance-and-expanded-agent-support.md#installed-mcp-skill-lifecycle).
 
+### Error classification and paid request recovery
+
+Pair two separately reviewed PRs against main, one per language. The verified
+baseline is ce2e36d. Assume a transport failure cannot prove whether a paid run
+finished. Retry requires proof of a connection failure, pre-admission
+rejection or rollback. Preserve cancellation and existing server rejection
+semantics. No new automatic retries.
+
+1. TypeScript CLI and MCP
+   - Core owns HTTP and transport classification because the host
+     cannot infer delivery from a message. Make sanitized proxy failures retain
+     TypeError and only allowlisted connection codes, never raw proxy causes.
+     For get_example,
+     even refused connections follow native example recovery. Transport
+     errors and 5xx use NETWORK and BACKEND_ERROR with the existing 504
+     possibly-saved action and retryable false. Keep TIMEOUT for deadlines and 504.
+     Preserve 400 and 403 detail as INVALID_ARGUMENT and ACCESS_DENIED after
+     terms handling. Share CLI and MCP mapping.
+   - Raise Research deadlines from 210 seconds (TypeScript) and 215
+     seconds (Rust) to 250 seconds, below the 270-second idle limit.
+     For a Research TIMEOUT problem in HTTP or an SSE error event, honor
+     retryable only when explicitly true. False or absent means the run
+     may have completed. Native needs the public API's 240-second deadline
+     and explicit rollback signal. TypeScript calls /ask directly and needs
+     that endpoint to return a typed TIMEOUT with retryable true on rollback.
+     Both clients can ship first because untyped timeouts remain uncertain.
+     Never infer rollback from status or prose alone. Keep native 503 retryable.
+     Direct /ask also returns 503 after execution starts. Permit retry only
+     for its explicit admission refusal with no run identifiers.
+   - Only proven connection failures are retryable NETWORK errors. Lost
+     responses, local deadlines, 502 and other untyped 5xx except native 503
+     (including untyped 504) warn the run may have completed and set
+     retryable false. Preserve known run identifiers. Use TIMEOUT for 504
+     and local deadlines, BACKEND_ERROR for other gateway failures.
+     Read bounded error bodies to distinguish typed from untyped timeouts.
+   - Consume OAuth bodies inside fetchWithTimeout, isolate JSON
+     parsing, classify transport failures separately and map refresh 429 to
+     retryable RATE_LIMITED with parsed Retry-After. Verify login, token
+     refresh and tool propagation without exposing response bodies.
+     Apply the paid Research deadline to the request, excluding credential
+     acquisition and refresh. Preserve cancellation. Map OAuth and keychain
+     timeouts and refresh throttling separately in Research and example.
+   - Distinguish pre-submission OAuth timeouts at the OAuth boundary
+     before mapping a bare public FetchTimeoutError from get_example as
+     possibly saved. Without an app URL ask users to check Agent sessions
+     in the GitHits app and allow 5-10 minutes. Do not guess the deployment.
+     Keep other operations retryable. Expose the existing
+     GitHitsRequestTimeoutError through @githits/mcp/tools for injected
+     services specifying an app URL, with a browser-safe constructor signature.
+     Remove retry advice from the exported error message.
+     Document both cases and test through the public callable and packed entry
+     in tools.md and package tests. An opt-in constructor alone leaves existing
+     callers with unsafe retry guidance.
+   - The CLI-only Settings service owns Accounts network and backend
+     errors. Map them and FetchTimeoutError in the CLI handler as retryable
+     NETWORK, BACKEND_ERROR (5xx) and TIMEOUT. Consume response bodies
+     inside the deadline and separate JSON parsing from transport errors.
+     Treat missing confirmation and invalid service configuration as user
+     input errors without a bug footer. Map Accounts validation and access
+     denials to INVALID_ARGUMENT and ACCESS_DENIED with no retry or footer.
+     The separate validation change owns Accounts URL checks before sign-in.
+2. Native CLI and MCP
+   - In the API client distinguish connect, timeout and interrupted
+     Research sends. Match TypeScript interruption and deadline policy in the
+     tool mapper, covering typed and untyped HTTP errors and in-band
+     stream failures. Separate gateway 504 from local deadline metadata.
+     Include details.apiCode for validation and invalid session
+     errors while leaving thread conflict unchanged.
+   - Share the 401 authentication and 403 terms status/code predicate
+     across ordinary and Research requests. Reuse the single OAuth refresh
+     budget. No refresh for environment credentials or unrelated denials.
+   - Match Settings and OAuth classifications above using
+     native Failure and existing delay parsing. Carry refresh throttling
+     and delay through the authentication callback to the tool instead of
+     dropping it as missing credentials. Test both initial and forced refresh.
+
+For each finding first reproduce on main with focused failing tests. Exercise
+HTTP and SSE TIMEOUT with true, false and absent retryability, lost responses
+after send, proxy refusal and reset, OAuth body stalls versus
+malformed JSON, 429 delay, terms replay limits, Accounts body stalls, resets
+and 5xx, and local refusals. Check text, JSON and MCP envelopes where applicable.
+Update tools,
+Research, auth and CLI command contracts and release fragments with each PR.
+Run focused Bun or Rust tests, build, CLI and MCP smoke (native release binary
+for Rust), and targeted agent evaluation for changed tool behavior. Record
+review receipts and CI on the PRs. Hosted changes require a package release
+and host update.
+
 ## Distribution (Phase 6)
 
 The release-binary credential proof, terminal-session attribution, system TLS

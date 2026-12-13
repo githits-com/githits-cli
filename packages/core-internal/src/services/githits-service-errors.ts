@@ -74,6 +74,22 @@ export class GitHitsRequestTimeoutError extends FetchTimeoutError {
   ) {
     super(timeoutMs, { cause });
     this.name = "GitHitsRequestTimeoutError";
-    this.message = "Request to GitHits timed out. Try again.";
+    this.message =
+      "Request to GitHits timed out. A result may already have been saved.";
+  }
+}
+
+export class ExampleRequestError extends Error {
+  constructor(
+    readonly code:
+      | "NETWORK"
+      | "BACKEND_ERROR"
+      | "INVALID_ARGUMENT"
+      | "ACCESS_DENIED",
+    message: string,
+    readonly appUrl?: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
   }
 }

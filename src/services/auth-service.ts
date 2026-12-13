@@ -1,14 +1,17 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import {
+  ApiRateLimitError,
   DEFAULT_FETCH_TIMEOUT_MS,
   fetchWithTimeout,
   generateCodeChallenge,
   generateCodeVerifier,
   generateState,
   OAUTH_ERROR_DETAIL_FIELDS,
+  OAuthNetworkError,
   parseHttpErrorDetail,
   parseOAuthErrorBody,
+  parseRetryAfterSeconds,
   TokenRefreshError,
   validateServiceUrl,
 } from "@githits/core-internal";
@@ -200,7 +203,7 @@ export class AuthServiceImpl implements AuthService {
     url.pathname = `${url.pathname.replace(/\/+$/, "")}/.well-known/oauth-authorization-server`;
     url.search = "";
     url.hash = "";
-    const response = await fetchWithTimeout(url.href, {}, this.fetchOptions());
+    const { response, text } = await this.oauthRequest(url.href, {});
 
     if (!response.ok) {
       throw new Error(
@@ -208,8 +211,8 @@ export class AuthServiceImpl implements AuthService {
       );
     }
 
-    const data = await readJsonResponse(
-      response,
+    const data = parseJsonResponse(
+      text,
       "OAuth metadata response was not valid JSON.",
     );
     const parsed = OAUTH_METADATA_SCHEMA.safeParse(data);
@@ -240,32 +243,28 @@ export class AuthServiceImpl implements AuthService {
       params.registrationEndpoint,
       "OAuth registration endpoint",
     );
-    const response = await fetchWithTimeout(
-      registrationEndpoint,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          client_name: "GitHits CLI",
-          redirect_uris: params.redirectUris,
-          grant_types: ["authorization_code", "refresh_token"],
-          response_types: ["code"],
-          token_endpoint_auth_method: "client_secret_post",
-        }),
-      },
-      this.fetchOptions(),
-    );
+    const { response, text } = await this.oauthRequest(registrationEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_name: "GitHits CLI",
+        redirect_uris: params.redirectUris,
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "client_secret_post",
+      }),
+    });
 
     if (!response.ok) {
-      const body = await response.text().catch(() => "");
+      const body = text;
       const detail = parseHttpErrorDetail(body, OAUTH_ERROR_DETAIL_FIELDS);
       throw new Error(
         `Client registration failed with HTTP ${response.status}.${detail ? ` ${detail}` : ""}`,
       );
     }
 
-    const data = await readJsonResponse(
-      response,
+    const data = parseJsonResponse(
+      text,
       "Client registration response was not valid JSON.",
     );
     const parsed = CLIENT_REGISTRATION_SCHEMA.safeParse(data);
@@ -403,26 +402,19 @@ export class AuthServiceImpl implements AuthService {
       params.tokenEndpoint,
       "OAuth token endpoint",
     );
-    const response = await fetchWithTimeout(
-      tokenEndpoint,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: body.toString(),
-      },
-      this.fetchOptions(),
-    );
+    const { response, text } = await this.oauthRequest(tokenEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    });
 
     if (!response.ok) {
-      const body = await response.text().catch(() => "");
+      const body = text;
       throw new TokenExchangeError(response.status, body);
     }
 
     return parseTokenResponse(
-      await readJsonResponse(
-        response,
-        "Token exchange response was not valid JSON.",
-      ),
+      parseJsonResponse(text, "Token exchange response was not valid JSON."),
     );
   }
 
@@ -440,37 +432,48 @@ export class AuthServiceImpl implements AuthService {
       params.tokenEndpoint,
       "OAuth token endpoint",
     );
-    const response = await fetchWithTimeout(
-      tokenEndpoint,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: body.toString(),
-      },
-      this.fetchOptions(),
-    );
+    const { response, text } = await this.oauthRequest(tokenEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    });
 
     if (!response.ok) {
-      const error = await response.text();
-      throw new TokenRefreshError(response.status, error);
+      throw new TokenRefreshError(response.status, text);
     }
 
     return parseRefreshTokenResponse(
-      await readJsonResponse(
-        response,
-        "Token refresh response was not valid JSON.",
-      ),
+      parseJsonResponse(text, "Token refresh response was not valid JSON."),
     );
   }
 
-  private fetchOptions(): {
-    fetchFn?: typeof fetch;
-    timeoutMs: number;
-  } {
-    return {
-      fetchFn: this.fetchFn,
-      timeoutMs: this.fetchTimeoutMs,
-    };
+  private async oauthRequest(
+    url: string,
+    init: RequestInit,
+  ): Promise<{ response: Response; text: string }> {
+    try {
+      return await fetchWithTimeout(
+        url,
+        init,
+        { fetchFn: this.fetchFn, timeoutMs: this.fetchTimeoutMs },
+        async (response) => {
+          if (response.status === 429) {
+            void response.body?.cancel().catch(() => undefined);
+            throw new ApiRateLimitError(
+              "GitHits OAuth request rate limited.",
+              parseRetryAfterSeconds(
+                response.headers.get("Retry-After"),
+                Date.now(),
+              ),
+            );
+          }
+          return { response, text: await response.text() };
+        },
+      );
+    } catch (error) {
+      if (error instanceof TypeError) throw new OAuthNetworkError();
+      throw error;
+    }
   }
 }
 
@@ -565,12 +568,9 @@ const REFRESH_TOKEN_RESPONSE_SCHEMA = z.object({
   expires_in: EXPIRES_IN_SCHEMA.optional(),
 });
 
-async function readJsonResponse(
-  response: Response,
-  message: string,
-): Promise<unknown> {
+function parseJsonResponse(text: string, message: string): unknown {
   try {
-    return await response.json();
+    return JSON.parse(text);
   } catch (cause) {
     throw new Error(message, { cause });
   }

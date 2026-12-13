@@ -276,3 +276,22 @@ function asUndiciFetch(
 ): NonNullable<CliFetchOptions["undiciFetch"]> {
   return value as NonNullable<CliFetchOptions["undiciFetch"]>;
 }
+
+it("retains only the safe connection code through proxy sanitization", async () => {
+  const request = createCliFetch({
+    env: { HTTP_PROXY: "http://proxy.example" },
+    undiciFetch: asUndiciFetch(
+      mock(async () => {
+        throw new TypeError("failed", {
+          cause: { code: "ECONNREFUSED", detail: "private" },
+        });
+      }),
+    ),
+    createProxyAgent: mock(() => fakeDispatcher()),
+  });
+  const failure = await request("http://target.example").catch(
+    (error: unknown) => error,
+  );
+  expect(failure).toBeInstanceOf(TypeError);
+  expect((failure as Error).cause).toEqual({ code: "ECONNREFUSED" });
+});

@@ -4,8 +4,8 @@ import {
   AGENTIC_ASK_DAILY_LIMIT_MESSAGE,
   AGENTIC_ASK_MAX_RESPONSE_BYTES,
   AGENTIC_ASK_REQUEST_RATE_LIMIT_MESSAGE,
-  AgenticAskConnectionError,
   AgenticAskHttpError,
+  AgenticAskInterruptedError,
   AgenticAskRequestTimeoutError,
   type AgenticAskResponse,
   AgenticAskResponseTooLargeError,
@@ -617,7 +617,7 @@ describe("AgenticAskServiceImpl", () => {
     });
   });
 
-  it("maps a successful-response stream reset to a connection error", async () => {
+  it("reports an interrupted run after a successful-response stream reset", async () => {
     const service = createService(
       mock(() =>
         Promise.resolve(
@@ -634,7 +634,7 @@ describe("AgenticAskServiceImpl", () => {
 
     await expect(
       service.ask({ target: "npm:example", question: "How?" }),
-    ).rejects.toBeInstanceOf(AgenticAskConnectionError);
+    ).rejects.toBeInstanceOf(AgenticAskInterruptedError);
   });
 
   it.each([
@@ -663,9 +663,24 @@ describe("AgenticAskServiceImpl", () => {
     ],
     [422, "INVALID_REQUEST", false, "GitHits rejected the Research request."],
     [429, "RATE_LIMITED", true, AGENTIC_ASK_REQUEST_RATE_LIMIT_MESSAGE],
-    [500, "EXECUTION_FAILED", false, "Research failed."],
-    [503, "SERVICE_UNAVAILABLE", true, "Research is temporarily unavailable."],
-    [504, "TIMEOUT", true, "Research timed out."],
+    [
+      500,
+      "EXECUTION_FAILED",
+      false,
+      "Research failed. The run may have completed. Do not resubmit automatically. Check existing results first.",
+    ],
+    [
+      503,
+      "SERVICE_UNAVAILABLE",
+      false,
+      "Research is temporarily unavailable. The run may have completed. Do not resubmit automatically. Check existing results first.",
+    ],
+    [
+      504,
+      "TIMEOUT",
+      false,
+      "Research timed out. The run may have completed. Do not resubmit automatically. Check existing results first.",
+    ],
     [418, "HTTP_ERROR", false, "Research request failed with status 418."],
   ] as const)(
     "maps HTTP %i to %s",
@@ -801,7 +816,7 @@ describe("AgenticAskServiceImpl", () => {
     expect(timeoutError).toBeInstanceOf(AgenticAskRequestTimeoutError);
     expect(timeoutError).toMatchObject({
       message:
-        "Research timed out. Reuse existing results or a direct lookup where sufficient; retry only if still needed and the caller allows enough execution time.",
+        "Research timed out. The run may have completed. Do not resubmit automatically. Check existing results first.",
     });
     expect(capturedSignal?.aborted).toBe(true);
   });
@@ -853,7 +868,7 @@ describe("AgenticAskServiceImpl", () => {
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
-  it("does not start research after its deadline expires during token lookup", async () => {
+  it("starts the Research deadline after token lookup", async () => {
     let releaseLookup!: (token: string) => void;
     const lookup = new Promise<string>((resolve) => {
       releaseLookup = resolve;
@@ -861,14 +876,13 @@ describe("AgenticAskServiceImpl", () => {
     const fetchFn = mock(async () => jsonResponse()) as unknown as typeof fetch;
     const service = createService(fetchFn, {
       tokenProvider: createMockTokenProvider({ getToken: mock(() => lookup) }),
-      timeoutMs: 1,
+      timeoutMs: 5,
     });
     const request = service.ask({ target: "npm:example", question: "How?" });
-
-    await expect(request).rejects.toBeInstanceOf(AgenticAskRequestTimeoutError);
+    await Bun.sleep(15);
     releaseLookup("token");
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(fetchFn).not.toHaveBeenCalled();
+    await expect(request).resolves.toBeDefined();
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
   it("rejects an oversized declared body before reading it", async () => {
@@ -1171,3 +1185,97 @@ describe("Ask target diagnostics", () => {
     expect(cancelled).toBe(true);
   });
 });
+
+it.each([
+  [504, { code: "TIMEOUT", retryable: true }, true],
+  [504, { code: "TIMEOUT", retryable: false }, false],
+  [504, { code: "TIMEOUT" }, false],
+  [504, { detail: "Request timed out" }, false],
+  [502, {}, false],
+  [505, {}, false],
+  [503, {}, false],
+  [503, { detail: "Agentic Ask is temporarily unavailable" }, false],
+] as const)(
+  "respects Research rollback evidence %i %j",
+  async (status, body, retryable) => {
+    const service = createService((async () =>
+      jsonResponse(body, {
+        status,
+        headers: {
+          "X-GitHits-Thread-Id": THREAD_ID,
+          "X-GitHits-Tool-Call-Id": TOOL_CALL_ID,
+        },
+      })) as unknown as typeof fetch);
+    await expect(
+      service.ask({ target: "npm:example", question: "How?" }),
+    ).rejects.toMatchObject({
+      retryable,
+      threadId: THREAD_ID,
+      toolCallId: TOOL_CALL_ID,
+      ...(!retryable && {
+        message: expect.stringContaining("may have completed"),
+      }),
+    });
+  },
+);
+it.each([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+])("classifies Research transport %s", async (code) => {
+  const service = createService((async () => {
+    throw new TypeError("fetch failed", { cause: { code } });
+  }) as unknown as typeof fetch);
+  await expect(
+    service.ask({ target: "npm:example", question: "How?" }),
+  ).rejects.toThrow(
+    code === "ECONNRESET" ? "may have completed" : "Could not connect",
+  );
+});
+
+it("retains Research response IDs on a body deadline", async () => {
+  const fetchFn = mock(
+    async () =>
+      new Response(new ReadableStream(), {
+        headers: {
+          "X-GitHits-Thread-Id": THREAD_ID,
+          "X-GitHits-Tool-Call-Id": TOOL_CALL_ID,
+        },
+      }),
+  );
+  await expect(
+    createService(fetchFn as unknown as typeof fetch, { timeoutMs: 10 }).ask({
+      question: "How?",
+    }),
+  ).rejects.toMatchObject({
+    threadId: THREAD_ID,
+    toolCallId: TOOL_CALL_ID,
+    message: expect.stringContaining("may have completed"),
+  });
+});
+
+it.each([
+  ["Agentic Ask admission is temporarily unavailable", true],
+  ["Agentic Ask is temporarily unavailable", false],
+] as const)(
+  "distinguishes Research 503 before and after admission: %s",
+  async (detail, retryable) => {
+    const service = createService((async () =>
+      jsonResponse(
+        { detail },
+        { status: 503, headers: { "Retry-After": "17" } },
+      )) as unknown as typeof fetch);
+    await expect(
+      service.ask({ target: "npm:example", question: "How?" }),
+    ).rejects.toMatchObject({
+      retryable,
+      ...(retryable
+        ? { retryAfterSeconds: 17 }
+        : { message: expect.stringContaining("may have completed") }),
+    });
+  },
+);

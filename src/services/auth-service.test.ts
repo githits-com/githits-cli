@@ -1017,3 +1017,81 @@ function jsonResponse(data: unknown, status = 200): Response {
     headers: { "Content-Type": "application/json" },
   });
 }
+
+it.each(["discover", "refresh"])(
+  "keeps OAuth %s body consumption under the deadline",
+  async (mode) => {
+    const auth = new AuthServiceImpl(
+      asFetchFn(
+        async () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                setTimeout(() => controller.error(new TypeError("reset")), 40);
+              },
+            }),
+          ),
+      ),
+      5,
+    );
+    const request =
+      mode === "discover"
+        ? auth.discoverEndpoints("https://example.test")
+        : auth.refreshAccessToken({
+            tokenEndpoint: "https://example.test",
+            clientId: "id",
+            clientSecret: "fixture",
+            refreshToken: "fixture",
+          });
+    await expect(request).rejects.toBeInstanceOf(FetchTimeoutError);
+  },
+  300,
+);
+it("preserves refresh rate limiting without the response body", async () => {
+  const auth = new AuthServiceImpl(
+    asFetchFn(
+      async () =>
+        new Response("private", {
+          status: 429,
+          headers: { "Retry-After": "14" },
+        }),
+    ),
+  );
+  await expect(
+    auth.refreshAccessToken({
+      tokenEndpoint: "https://example.test",
+      clientId: "id",
+      clientSecret: "fixture",
+      refreshToken: "fixture",
+    }),
+  ).rejects.toMatchObject({ status: 429, retryAfterSeconds: 14 });
+});
+
+it.each(["discover", "refresh"])(
+  "preserves OAuth %s throttling before a stalled body",
+  async (mode) => {
+    const auth = new AuthServiceImpl(
+      asFetchFn(
+        async () =>
+          new Response(new ReadableStream(), {
+            status: 429,
+            headers: { "Retry-After": "14" },
+          }),
+      ),
+      20,
+    );
+    const request =
+      mode === "discover"
+        ? auth.discoverEndpoints("https://example.test")
+        : auth.refreshAccessToken({
+            tokenEndpoint: "https://example.test",
+            clientId: "id",
+            clientSecret: "fixture",
+            refreshToken: "fixture",
+          });
+    await expect(request).rejects.toMatchObject({
+      status: 429,
+      retryAfterSeconds: 14,
+    });
+  },
+);
