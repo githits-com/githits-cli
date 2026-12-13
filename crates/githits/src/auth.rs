@@ -526,17 +526,54 @@ mod tests {
 
     #[tokio::test]
     async fn proactive_refresh_surfaces_timeout_after_terminal_rejection() {
-        use tokio::{io::AsyncWriteExt, net::TcpListener};
+        use tokio::net::TcpListener;
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (_home, store) = storage::tests::session_fixture_with_client_clear_timeout(&url);
+        let error = resolve_after_rejected_refresh(listener, &url, store, || {}).await;
+        assert_eq!(error.code, keychain::READ_TIMEOUT_CODE);
+    }
+
+    #[tokio::test]
+    async fn proactive_refresh_surfaces_file_failure_after_terminal_rejection() {
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (home, store) = storage::tests::session_fixture_at_scope(&url);
+        let transaction = store.clone().acquire().unwrap();
+        let mut token = transaction.tokens().unwrap().unwrap();
+        let now = OffsetDateTime::now_utc();
+        token.created_at = format_timestamp(now - time::Duration::minutes(59));
+        token.expires_at = format_timestamp(now + time::Duration::minutes(1));
+        transaction.save_tokens(&token).unwrap();
+        drop(transaction);
+
+        let metadata = home.path().join("config/auth/metadata.json");
+        let error = resolve_after_rejected_refresh(listener, &url, store, move || {
+            std::fs::remove_file(&metadata).unwrap();
+            std::fs::create_dir(&metadata).unwrap();
+        })
+        .await;
+        assert_eq!(error.code, "UNKNOWN");
+    }
+
+    async fn resolve_after_rejected_refresh(
+        listener: tokio::net::TcpListener,
+        url: &str,
+        store: Arc<LocalAuth>,
+        before_rejection: impl FnOnce() + Send + 'static,
+    ) -> Failure {
+        use tokio::io::AsyncWriteExt;
+
         let metadata = json!({
             "authorization_endpoint": format!("{url}/authorize"),
             "registration_endpoint": format!("{url}/register"),
             "token_endpoint": format!("{url}/token")
         });
         let server = tokio::spawn(async move {
+            let mut before_rejection = Some(before_rejection);
             for (route, status, body) in [
                 (
                     "GET /.well-known/oauth-authorization-server HTTP/1.1",
@@ -550,6 +587,9 @@ mod tests {
                 ),
             ] {
                 let mut socket = read_fixture_request(&listener, route).await;
+                if status == "400 Bad Request" {
+                    before_rejection.take().unwrap()();
+                }
                 let response = format!(
                     "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -563,10 +603,7 @@ mod tests {
                 .await
                 .unwrap();
         server.await.unwrap();
-        assert_eq!(
-            result.err().expect("rejected bearer cannot be reused").code,
-            keychain::READ_TIMEOUT_CODE
-        );
+        result.err().expect("rejected bearer cannot be reused")
     }
 
     async fn read_fixture_request(

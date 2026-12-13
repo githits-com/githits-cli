@@ -80,8 +80,8 @@ export function createRootCliPreAction(
       console.error(
         JSON.stringify({
           error: failureMessage,
-          code: "AUTH_REQUIRED",
-          retryable: false,
+          code: authResult.code ?? "AUTH_REQUIRED",
+          retryable: authResult.code === "KEYCHAIN_TIMEOUT",
         }),
       );
       (deps.exit ?? process.exit)(1);

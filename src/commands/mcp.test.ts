@@ -611,9 +611,18 @@ describe("startMcpServer over stdio", () => {
     }
   });
 
-  it.each([undefined, 0])(
-    "sends a keychain notice and typed MCP timeout (progress token %j)",
-    async (progressToken) => {
+  it.each(
+    [modern, "2025-11-25"].flatMap((protocol) =>
+      [
+        { progressToken: undefined, logLevel: undefined, expectNotice: true },
+        { progressToken: undefined, logLevel: "warning", expectNotice: false },
+        { progressToken: 0, logLevel: "warning", expectNotice: true },
+        { progressToken: undefined, logLevel: "info", expectNotice: true },
+      ].map((scenario) => ({ protocol, ...scenario })),
+    ),
+  )(
+    "delivers the typed timeout and appropriate keychain notice for %j",
+    async ({ protocol, progressToken, logLevel, expectNotice }) => {
       const input = new PassThrough();
       const outputStream = new PassThrough();
       const output = createInterface({ input: outputStream });
@@ -634,10 +643,16 @@ describe("startMcpServer over stdio", () => {
           },
         }),
       });
-      const meta = {
-        "io.modelcontextprotocol/protocolVersion": modern,
-        "io.modelcontextprotocol/clientCapabilities": {},
-      };
+      const meta =
+        protocol === modern
+          ? {
+              "io.modelcontextprotocol/protocolVersion": modern,
+              "io.modelcontextprotocol/clientCapabilities": {},
+              ...(logLevel
+                ? { "io.modelcontextprotocol/logLevel": logLevel }
+                : {}),
+            }
+          : {};
       const send = (method: string, params: object, id: number): void => {
         input.write(
           `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`,
@@ -647,8 +662,29 @@ describe("startMcpServer over stdio", () => {
         transport: new StdioServerTransport(input, outputStream),
       });
       try {
-        send("server/discover", { _meta: meta }, 1);
+        if (protocol === modern) {
+          send("server/discover", { _meta: meta }, 1);
+        } else {
+          send(
+            "initialize",
+            {
+              protocolVersion: protocol,
+              capabilities: {},
+              clientInfo: { name: "test", version: "1.0.0" },
+            },
+            1,
+          );
+        }
         expect((await receive()).result.capabilities.logging).toEqual({});
+        if (protocol !== modern) {
+          input.write(
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}\n',
+          );
+        }
+        if (logLevel && protocol !== modern) {
+          send("logging/setLevel", { _meta: meta, level: logLevel }, 2);
+          expect((await receive()).result).toEqual({});
+        }
         send(
           "tools/call",
           {
@@ -656,27 +692,30 @@ describe("startMcpServer over stdio", () => {
             arguments: { target: "pypi:apsw@3.50.1.0", format: "json" },
             _meta: { ...meta, progressToken },
           },
-          2,
+          3,
         );
-        const notice = await receive();
-        const message = "Waiting for the fixture keychain. Approve the prompt.";
-        if (progressToken === undefined) {
-          expect(notice.method).toBe("notifications/message");
-          expect(notice.params).toMatchObject({
-            level: "info",
-            logger: "githits.keychain",
-            data: message,
-          });
-        } else {
-          expect(notice.method).toBe("notifications/progress");
-          expect(notice.params).toMatchObject({
-            progressToken,
-            progress: 0,
-            message,
-          });
+        if (expectNotice) {
+          const notice = await receive();
+          const message =
+            "Waiting for the fixture keychain. Approve the prompt.";
+          if (progressToken === undefined) {
+            expect(notice.method).toBe("notifications/message");
+            expect(notice.params).toMatchObject({
+              level: "info",
+              logger: "githits.keychain",
+              data: message,
+            });
+          } else {
+            expect(notice.method).toBe("notifications/progress");
+            expect(notice.params).toMatchObject({
+              progressToken,
+              progress: 0,
+              message,
+            });
+          }
         }
         const { id, result } = await receive();
-        expect(id).toBe(2);
+        expect(id).toBe(3);
         expect(result.isError).toBe(true);
         expect(JSON.parse(result.content[0].text)).toMatchObject({
           code: "KEYCHAIN_TIMEOUT",

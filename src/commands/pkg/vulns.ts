@@ -59,17 +59,10 @@ export async function pkgVulnsAction(
       );
     }
 
-    const parsed = parsePackageSpec(spec);
-    const { params: builtParams, filter } = buildPackageVulnerabilitiesParams({
-      includeSourceDetails: options.details,
-      registry: parsed.registry,
-      packageName: parsed.name,
-      version: parsed.version,
-      minSeverity: options.severity,
-      includeWithdrawn: options.includeWithdrawn,
-      includeTransitive: options.transitive,
-      advisoryScope: options.scope,
-    });
+    const { params: builtParams, filter } = preparePkgVulnsRequest(
+      spec,
+      options,
+    );
     const compactJson =
       options.json === true && !options.verbose && !options.details;
     const params = {
@@ -118,6 +111,35 @@ export async function pkgVulnsAction(
       terminalWidth: process.stdout.columns,
     });
     process.stdout.write(output);
+  } catch (error) {
+    handlePkgVulnsCommandError(error, options.json ?? false);
+  }
+}
+
+function preparePkgVulnsRequest(
+  spec: string,
+  options: PkgVulnsCommandOptions,
+): ReturnType<typeof buildPackageVulnerabilitiesParams> {
+  const parsed = parsePackageSpec(spec);
+  return buildPackageVulnerabilitiesParams({
+    includeSourceDetails: options.details,
+    registry: parsed.registry,
+    packageName: parsed.name,
+    version: parsed.version,
+    minSeverity: options.severity,
+    includeWithdrawn: options.includeWithdrawn,
+    includeTransitive: options.transitive,
+    advisoryScope: options.scope,
+  });
+}
+
+/** Reject invalid request arguments before the CLI can start signing in. */
+export function validatePkgVulnsBeforeAction(command: Command): void {
+  if (command.name() !== "vulns" || command.parent?.name() !== "pkg") return;
+  const [spec] = command.processedArgs as [string];
+  const options = command.opts<PkgVulnsCommandOptions>();
+  try {
+    preparePkgVulnsRequest(spec, options);
   } catch (error) {
     handlePkgVulnsCommandError(error, options.json ?? false);
   }

@@ -266,7 +266,8 @@ stored token. `githits logout` clears the selected MCP URL from the keychain,
 canonical and legacy files, and session metadata. Both clients use the
 configured mode and fall back to keychain mode if auth configuration is
 invalid. In file mode, keychain cleanup is best effort when a read times out.
-The active file store and legacy file stores must be cleared for logout to succeed.
+The active file store and legacy file stores must be readable and cleared for
+logout to succeed.
 Logout leaves a non-secret diagnostic and performs no server revocation.
 
 Authenticated native tool calls also refresh at 90 percent of the stored
@@ -275,7 +276,7 @@ auth lock during an exchange. If an expired session cannot refresh because
 OAuth transport is unavailable, the call reports a retryable network, timeout,
 or backend error without clearing the stored credentials. A keychain read
 deadline before the exchange can fall back to the latest still-valid token
-read from storage. During settlement, the deadline is returned to the caller.
+read from storage. Both clients surface a deadline during settlement.
 A terminal OAuth
 rejection clears the rejected session and asks the user to sign in again.
 For HTTP 401 `AUTHENTICATION_REQUIRED` or 403 `TERMS_ACCEPTANCE_REQUIRED`,
@@ -313,8 +314,9 @@ flow. Errors resolving the existing session surface before sign-in.
 The CLI writes browser progress and its continuation message to stderr,
 then runs the original command with the saved session. A failed sign-in
 exits without running the command. With `--json`, stderr ends with a
-non-retryable `AUTH_REQUIRED` object. An interactive terms confirmation can
-print its prompt to stdout before sign-in. Terms errors
+non-retryable `AUTH_REQUIRED` object. A keychain read deadline while saving
+exchanged credentials returns retryable `KEYCHAIN_TIMEOUT` and tells the user
+to unlock the keychain and rerun `githits login --force`. An interactive terms confirmation can print its prompt to stdout before sign-in. Terms errors
 returned by the original command keep that command's normal error contract.
 
 ## Key Reference Files

@@ -1,5 +1,6 @@
 import {
   isFetchTimeoutError,
+  KeychainReadTimeoutError,
   normalizeSingleLineText,
 } from "@githits/core-internal";
 import type { Command } from "commander";
@@ -37,6 +38,7 @@ export interface LoginOptions extends OAuthCallbackOptions {
 export interface LoginFlowResult {
   status: "success" | "already_authenticated" | "failed";
   message: string;
+  code?: "KEYCHAIN_TIMEOUT";
 }
 
 export interface LoginOutput {
@@ -344,6 +346,9 @@ export async function loginFlow(
     return {
       status: "failed",
       message: `${FINAL_SAVE_FAILURE_MESSAGE}\n${errorMessage(error)}`,
+      ...(error instanceof KeychainReadTimeoutError && {
+        code: "KEYCHAIN_TIMEOUT",
+      }),
     };
   }
 

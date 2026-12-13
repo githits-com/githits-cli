@@ -330,6 +330,28 @@ describe("TokenManager", () => {
       },
     );
 
+    it("surfaces the keychain deadline after OAuth rotates a proactive token", async () => {
+      const current = createValidTokenData({
+        createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const timeout = new KeychainReadTimeoutError();
+      const saveTokensIfUnchanged = mock(async () => {
+        throw timeout;
+      });
+      const { manager } = createTokenManager({
+        authService: createMockAuthService(),
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(async () => current),
+          loadClient: mock(async () => defaultClientRegistration),
+          saveTokensIfUnchanged,
+        }),
+      });
+
+      await expect(manager.getToken()).rejects.toBe(timeout);
+      expect(saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
+    });
+
     it("uses the replacement bearer after its registration read times out", async () => {
       const current = createValidTokenData({
         createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),

@@ -183,9 +183,20 @@ impl Records {
         record: Option<Value>,
     ) -> io::Result<()> {
         let path = dir.join(self.file);
-        let mut doc = self
-            .read_document(dir)
-            .unwrap_or_else(|_| json!({"version": 1, self.field: {}}));
+        let mut doc = match self.read_document(dir) {
+            Ok(document) => document,
+            Err(error @ (DocumentError::Unreadable | DocumentError::Unavailable))
+                if record.is_none() =>
+            {
+                let kind = if matches!(error, DocumentError::Unreadable) {
+                    io::ErrorKind::PermissionDenied
+                } else {
+                    io::ErrorKind::Other
+                };
+                return Err(io::Error::new(kind, "cannot read existing credential file"));
+            }
+            Err(_) => json!({"version": 1, self.field: {}}),
+        };
         let entries = doc[self.field].as_object_mut().expect("map was validated");
         if let Some(record) = record {
             entries.insert(namespace.to_owned(), record);

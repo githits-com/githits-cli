@@ -305,6 +305,9 @@ export class TokenManager implements TokenProvider {
           throw error;
         }
 
+        // A successful exchange can consume the previous refresh token.
+        // Fall back only while the original credentials still represent the session.
+        this.cachedToken = null;
         const newTokenData: TokenData = {
           accessToken: response.accessToken,
           refreshToken: response.refreshToken ?? tokens.refreshToken,

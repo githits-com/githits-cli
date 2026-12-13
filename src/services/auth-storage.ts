@@ -176,10 +176,11 @@ export class AuthStorageImpl implements AuthStorage {
   }
 
   async clearTokens(baseUrl: string): Promise<void> {
-    const stored = await this.loadAuthFile();
-    if (!stored) return;
+    const stored = await this.loadAuthFile(true);
+    const key = normalizeBaseUrl(baseUrl);
+    if (!stored || !Object.hasOwn(stored.tokens, key)) return;
 
-    delete stored.tokens[normalizeBaseUrl(baseUrl)];
+    delete stored.tokens[key];
 
     if (Object.keys(stored.tokens).length === 0) {
       await this.fs.deleteFile(this.authPath);
@@ -217,10 +218,11 @@ export class AuthStorageImpl implements AuthStorage {
   }
 
   async clearClient(baseUrl: string): Promise<void> {
-    const stored = await this.loadClientFile();
-    if (!stored) return;
+    const stored = await this.loadClientFile(true);
+    const key = normalizeBaseUrl(baseUrl);
+    if (!stored || !Object.hasOwn(stored.clients, key)) return;
 
-    delete stored.clients[normalizeBaseUrl(baseUrl)];
+    delete stored.clients[key];
 
     if (Object.keys(stored.clients).length === 0) {
       await this.fs.deleteFile(this.clientPath);
@@ -269,25 +271,41 @@ export class AuthStorageImpl implements AuthStorage {
     );
   }
 
-  private async loadAuthFile(): Promise<StoredAuth | null> {
-    if (!(await this.fs.exists(this.authPath))) return null;
-    try {
-      const content = await this.fs.readFile(this.authPath);
-      const data = JSON.parse(content);
-      if (data.version !== 1 || !data.tokens) return null;
-      return data as StoredAuth;
-    } catch {
-      return null;
-    }
+  private loadAuthFile(requiredForClear = false): Promise<StoredAuth | null> {
+    return this.loadFile<StoredAuth>(this.authPath, "tokens", requiredForClear);
   }
 
-  private async loadClientFile(): Promise<StoredClients | null> {
-    if (!(await this.fs.exists(this.clientPath))) return null;
+  private loadClientFile(
+    requiredForClear = false,
+  ): Promise<StoredClients | null> {
+    return this.loadFile<StoredClients>(
+      this.clientPath,
+      "clients",
+      requiredForClear,
+    );
+  }
+
+  private async loadFile<T extends StoredAuth | StoredClients>(
+    path: string,
+    field: "tokens" | "clients",
+    requiredForClear: boolean,
+  ): Promise<T | null> {
+    if (!requiredForClear && !(await this.fs.exists(path))) return null;
+    let content: string;
     try {
-      const content = await this.fs.readFile(this.clientPath);
+      content = await this.fs.readFile(path);
+    } catch (error) {
+      if (
+        requiredForClear &&
+        (error as NodeJS.ErrnoException)?.code !== "ENOENT"
+      )
+        throw error;
+      return null;
+    }
+    try {
       const data = JSON.parse(content);
-      if (data.version !== 1 || !data.clients) return null;
-      return data as StoredClients;
+      if (data.version !== 1 || !data[field]) return null;
+      return data as T;
     } catch {
       return null;
     }

@@ -50,7 +50,7 @@ pub struct VulnerabilityOutcome {
 }
 
 pub(crate) fn supports_registry(registry: &str) -> bool {
-    registry != "zig"
+    !registry.eq_ignore_ascii_case("zig")
 }
 
 impl VulnerabilityInput {

@@ -234,7 +234,7 @@ async fn unresolved_advisories_include_the_host_action_for_the_resolved_release(
 #[tokio::test]
 async fn zig_overview_keeps_unresolved_counts_without_a_dead_end_action() {
     let mut fixture: Value = serde_json::from_str(EXPRESS).unwrap();
-    fixture["package"]["registry"] = json!("zig");
+    fixture["package"]["registry"] = json!("ZIG");
     fixture["package"]["name"] = json!("gh/fixture/demo");
     fixture["security"]["assessment_status"] = json!("unsupported");
     fixture["security"]["unknown_vulnerability_count"] = json!(1);

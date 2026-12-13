@@ -528,6 +528,26 @@ pub(super) mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn file_mode_logout_reports_unreadable_auth_file() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let (_home, store) = session_fixture();
+        let auth_file = store.canonical.join("auth.json");
+        let permissions = fs::metadata(&auth_file).unwrap().permissions();
+        fs::set_permissions(&auth_file, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(&auth_file).is_ok() {
+            fs::set_permissions(&auth_file, permissions).unwrap();
+            return;
+        }
+
+        let result = store.clone().acquire().unwrap().logout();
+        fs::set_permissions(&auth_file, permissions).unwrap();
+        assert_eq!(result.unwrap_err().code, "UNKNOWN");
+        assert!(TOKENS.read(&store.canonical).unwrap().contains_key(SCOPE));
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn file_mode_logout_reports_unwritable_credential_storage() {
         use std::{fs, os::unix::fs::PermissionsExt};

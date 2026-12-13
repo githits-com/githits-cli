@@ -26,7 +26,27 @@ use std::{
 #[cfg(test)]
 mod protocol_tests;
 
-struct McpServer<F>(F);
+struct McpServer<F> {
+    package_handler: F,
+    suppress_info_logs: Arc<AtomicBool>,
+}
+
+impl<F> McpServer<F> {
+    fn new(package_handler: F) -> Self {
+        Self {
+            package_handler,
+            suppress_info_logs: Arc::default(),
+        }
+    }
+}
+
+#[allow(deprecated)] // All keychain log notifications are informational.
+fn suppress_info_at(level: model::LoggingLevel) -> bool {
+    !matches!(
+        level,
+        model::LoggingLevel::Debug | model::LoggingLevel::Info
+    )
+}
 
 static SUPPORTED_REVISIONS: LazyLock<Vec<model::ProtocolVersion>> = LazyLock::new(|| {
     // The local TypeScript host also echoes this draft legacy revision.
@@ -96,6 +116,20 @@ where
                 .build(),
         )
         .with_server_info(server_info())
+    }
+
+    #[allow(deprecated)] // Modern clients set the threshold in request metadata.
+    async fn set_level(
+        &self,
+        request: model::SetLevelRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<(), ErrorData> {
+        if context.peer.peer_info().is_none() {
+            return Err(ErrorData::method_not_found::<model::SetLevelRequestMethod>());
+        }
+        self.suppress_info_logs
+            .store(suppress_info_at(request.level), Ordering::Relaxed);
+        Ok(())
     }
 
     fn supported_protocol_versions(&self) -> Cow<'static, [model::ProtocolVersion]> {
@@ -265,7 +299,11 @@ where
             .and_then(|client| attribution::agent_identity(&client.name, &client.version));
         let progress = RequestProgress::new(&context);
         let run = crate::auth::KEYCHAIN_WAIT_NOTICE.scope(
-            Some(keychain_wait_notice(&context, progress.clone())),
+            Some(keychain_wait_notice(
+                &context,
+                progress.clone(),
+                self.suppress_info_logs.clone(),
+            )),
             attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request, progress.as_ref())),
         );
         // rmcp drops the response to a cancelled request. Dropping this
@@ -336,21 +374,27 @@ impl RequestProgress {
 fn keychain_wait_notice(
     context: &RequestContext<RoleServer>,
     progress: Option<RequestProgress>,
+    suppress_info_logs: Arc<AtomicBool>,
 ) -> crate::auth::WaitNotice {
     let peer = context.peer.clone();
     let cancelled = context.ct.clone();
     let notified = AtomicBool::new(false);
+    let request_level = context.meta.log_level();
     crate::auth::WaitNotice::new(move || {
         if cancelled.is_cancelled() || notified.swap(true, Ordering::Relaxed) {
             return;
         }
+        let suppress_log = request_level.map_or_else(
+            || suppress_info_logs.load(Ordering::Relaxed),
+            suppress_info_at,
+        );
         let peer = peer.clone();
         let progress = progress.clone();
         tokio::spawn(async move {
             let message = crate::auth::WAIT_MESSAGE;
             if let Some(progress) = progress {
                 progress.send(None, message.into()).await;
-            } else {
+            } else if !suppress_log {
                 let _ = peer
                     .notify_logging_message(
                         model::LoggingMessageNotificationParam::new(
@@ -506,7 +550,7 @@ where
         };
         let format = input.format;
         let output = match input.specs() {
-            Ok(_) => (self.0)(input).await,
+            Ok(_) => (self.package_handler)(input).await,
             Err(error) => Err(error),
         };
         let result = match output {
@@ -1037,7 +1081,7 @@ fn invalid_tool_input(name: &str, message: &str) -> CallToolResult {
 pub async fn serve_stdio() -> Result<(), Failure> {
     attribution::validate_session_override()?;
     crate::mcp_skill::update_installed();
-    let server = McpServer(|input: PkgInfoInput| async move {
+    let server = McpServer::new(|input: PkgInfoInput| async move {
         let options = TextOptions {
             unresolved_advisory_action: Some(|target| {
                 format!(
@@ -1343,7 +1387,7 @@ mod tests {
     #[tokio::test]
     async fn advertises_and_calls_pkg_info_over_json_rpc() {
         let (client_io, server_io) = tokio::io::duplex(16_384);
-        let server = McpServer(|input: PkgInfoInput| async move {
+        let server = McpServer::new(|input: PkgInfoInput| async move {
             let specs = input.specs().unwrap();
             if specs[0] == "npm:missing-auth" {
                 return Err(crate::auth_failure(

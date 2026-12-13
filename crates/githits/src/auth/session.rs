@@ -172,7 +172,8 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Crede
             Ok(Some(_)) => return Err(expired_credential()),
             Ok(None) => return Ok(None),
             Err(error)
-                if error.code == super::keychain::READ_TIMEOUT_CODE
+                if !error.retryable
+                    || error.code == super::keychain::READ_TIMEOUT_CODE
                     || loaded.is_expired(OffsetDateTime::now_utc()) =>
             {
                 return Err(error);
