@@ -387,6 +387,18 @@ const listResultSchema = z.object({
   preparation: sitePreparationSchema,
 });
 
+// Compact text omits provenance on the wire. Retain the public nullable
+// estimate shape without weakening validation of detailed responses.
+const compactListResultSchema = listResultSchema.extend({
+  indexingEstimate: indexingEstimateSchema
+    .extend({
+      sampleCount: nullableInt.default(null),
+      source: nullableString.default(null),
+    })
+    .nullable()
+    .optional(),
+});
+
 const graphQLErrorSchema = z.object({
   message: z.string(),
   extensions: z.record(z.string(), z.unknown()).optional(),
@@ -519,8 +531,8 @@ query List(
       lowerSeconds
       upperSeconds
       elapsedSeconds
-      sampleCount
-      source
+      sampleCount @include(if: $includeDetailedFields)
+      source @include(if: $includeDetailedFields)
     }
     inventoryState
     crawlStatus
@@ -616,7 +628,10 @@ export class ListServiceImpl implements ListService {
       );
     }
 
-    const resultParsed = listResultSchema.safeParse(parsed.data.data?.list);
+    const schema = params.includeDetailedFields
+      ? listResultSchema
+      : compactListResultSchema;
+    const resultParsed = schema.safeParse(parsed.data.data?.list);
     if (!resultParsed.success) throw new MalformedListResponseError();
     const result: ListResult = resultParsed.data;
     if (

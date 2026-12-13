@@ -71,14 +71,17 @@ pub(super) fn render(outcome: &SearchOutcome, mut options: SearchTextOptions) ->
             .or_else(|| snapshot.map(|s| s.query.as_str()))
             .unwrap_or_default();
         hits::render(&mut lines, hits, query, options);
-        if let Some(action) = hits
+        if let Some(actions) = hits
             .iter()
-            .find_map(|hit| super::evidence::action(hit, options.syntax))
+            .find_map(|hit| super::evidence::read_footer(hit, options.syntax))
         {
             footer(
                 &mut lines,
                 "Read:",
-                vec![color(&action, "\x1b[2m", options.color)],
+                actions
+                    .into_iter()
+                    .map(|action| color(&action, "\x1b[2m", options.color))
+                    .collect(),
                 options.color,
             );
         }

@@ -16,10 +16,11 @@
  */
 
 import { colors, dim, highlight, highlightRanges } from "./colors.js";
-import { buildSearchHitFollowUpCommand } from "./follow-up-command-text.js";
+import { searchReadAction } from "./follow-up-command-text.js";
 import { renderPreparationSection } from "./indexing-estimates-text.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
+import { renderReadTarget } from "./read-target-text.js";
 import { parseRepositoryTargetSpec } from "./repository-target.js";
 import {
   appendSearchGrepFooter,
@@ -33,7 +34,7 @@ import {
   renderSourceSection,
 } from "./source-provenance-text.js";
 import { buildSourceCorrespondenceNotes } from "./target-resolution.js";
-import { wrapTerminalProse } from "./terminal-text.js";
+import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import {
   projectUnifiedSearchPresentation,
   targetDisplayFamilyKey,
@@ -896,10 +897,30 @@ function appendPresentationAction(
   const priorHead = presentation.targetGroups
     .flatMap((group) => group.trustLimits)
     .find((limit) => limit.kind === "repository_snapshot" && limit.priorHead);
-  if (hit?.readTarget) {
-    read.push(
-      operand(buildSearchHitFollowUpCommand(hit, options.actionSyntax)),
-    );
+  const selected = hit?.readTarget;
+  const window = hit && searchReadAction(hit, options.actionSyntax);
+  if (selected && window) {
+    read.push(operand(renderReadTarget(window, options.actionSyntax)));
+    if (
+      selected.startLine !== undefined &&
+      window.startLine !== undefined &&
+      selected.startLine < window.startLine
+    )
+      read.push(
+        operand(
+          `Earlier: start_line=${selected.startLine} end_line=${window.startLine - 1}`,
+        ),
+      );
+    if (
+      selected.endLine !== undefined &&
+      window.endLine !== undefined &&
+      window.endLine < selected.endLine
+    )
+      read.push(
+        operand(
+          `Continue: start_line=${window.endLine + 1} end_line=${selected.endLine}`,
+        ),
+      );
   } else if (useResults) followUp.push(...prose("Use the results above."));
   if (useResults && priorHead?.kind === "repository_snapshot") {
     (read.length ? read : followUp).push(
@@ -1140,10 +1161,9 @@ function graphemeHighlightRanges(
     sourceGraphemeSegmenter.segment(text),
     (segment) => segment.index,
   );
-  offsets.push(text.length);
-  return ranges.map(
-    ([from, to]) => [offsets[from], offsets[to]] as readonly [number, number],
-  );
+  const offset = (index: number): number =>
+    offsets[Math.max(0, index)] ?? text.length;
+  return ranges.map(([from, to]) => [offset(from), offset(to)] as const);
 }
 
 function wrapHighlightedText(
@@ -1283,13 +1303,9 @@ function formatHitHeader(
   }
   const evidence = formatRepositoryEvidence(hit);
   const location = evidence.filePath
-    ? `${evidence.filePath}${formatLineRange(evidence.startLine, evidence.endLine)}`
+    ? `${sanitizeTerminalText(evidence.filePath)}${formatLineRange(evidence.startLine, evidence.endLine)}`
     : "location unavailable";
-  const sourceStatus = candidateHeaderStatus(
-    hit,
-    queryFragments,
-    evidence.filePath,
-  );
+  const sourceStatus = candidateHeaderStatus(hit, queryFragments);
   const type = `[${shortType(hit.type)}${sourceStatus}]`;
   const candidateSymbol = candidateSymbolLabel(hit, evidence);
   const symbolSuffix = candidateSymbol ? ` - ${candidateSymbol}` : "";
@@ -1321,7 +1337,11 @@ function formatHitHeader(
     ],
     title: title.text,
     titleHighlights: offsetHighlightRanges(
-      titleHighlights,
+      hit.type === "repository_code" &&
+        hit.repositoryEvidence &&
+        title.text !== hit.title
+        ? undefined
+        : titleHighlights,
       title.highlightOffset,
     ),
   };
@@ -1364,7 +1384,6 @@ const INDEXED_FIELD_SHORT_NAMES = {
 function candidateHeaderStatus(
   hit: UnifiedSearchHitPresentation,
   queryFragments: string[],
-  displayedPath: string | undefined,
 ): string {
   const evidence = hit.repositoryEvidence;
   if (
@@ -1377,8 +1396,8 @@ function candidateHeaderStatus(
   const visibleValues: string[] = [];
   if (fields?.includes("SYMBOL_NAME") && hit.title)
     visibleValues.push(hit.title.toLowerCase());
-  if (fields?.includes("FILE_PATH") && displayedPath)
-    visibleValues.push(displayedPath.toLowerCase());
+  if (fields?.includes("FILE_PATH") && hit.locator.filePath)
+    visibleValues.push(hit.locator.filePath.toLowerCase());
   const visible = queryFragments.filter((fragment) =>
     visibleValues.some((value) => value.includes(fragment)),
   );
@@ -1447,7 +1466,7 @@ function candidateSymbolLabel(
     definition.endLine < location.endLine
   )
     return undefined;
-  return `${symbol.kind} ${symbol.qualifiedPath}`;
+  return sanitizeTerminalText(`${symbol.kind} ${symbol.qualifiedPath}`);
 }
 
 interface RepositoryHitTitle {
@@ -1466,7 +1485,7 @@ function formatRepositoryHitTitle(
     return {
       text:
         evidence && !evidence.matchedSource && !candidateSymbol
-          ? hit.title || undefined
+          ? sanitizeTerminalText(hit.title ?? "") || undefined
           : undefined,
       highlightOffset: 0,
     };

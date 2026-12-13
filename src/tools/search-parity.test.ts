@@ -824,6 +824,7 @@ describe("usable snapshot presentation parity", () => {
         expect(text).not.toContain("Follow-up:\n  githits search-status");
         expect(text).toContain("For the latest repository version");
       }
+      expect(mcp).toContain("Continue: start_line=477 end_line=1362");
       expect(mcp).toContain(
         `read target="github:anomalyco/opencode@bbd72fb8" path="${path}" start_line=177 end_line=476`,
       );

@@ -212,7 +212,8 @@ MCP use the same structured `followUp` syntax and cap policy.
 Hits with repository evidence but no matched source show a single `candidate`
 header with the preferred target-relative file path and its inspection window
 when supplied. The read action remains independent of this location. For bare identifier queries, the
-header shows literal query fragments visible in contributing indexed fields;
+header checks literal query fragments against the indexed hit path and title,
+independently of the preferred inspection path when those fields contribute;
 otherwise it names known fields. Neither the range nor the visible fragments
 assert an exact backend match. Candidate scope blocks stay out of the body.
 A definition that contains the
@@ -225,7 +226,11 @@ provenance. Both text and JSON callers omit the unused compatibility selection.
 Title highlights use grapheme offsets against the original title before
 qualification and wrapping. Crawled previews use grapheme offsets before
 heading trimming and wrapping. The MCP text read footer uses the same
-300-line cap as JSON. CLI text preserves the full producer range.
+300-line cap as JSON. Only evidence from the selected file centers the window.
+Otherwise it starts at the producer's first line. When the window omits part of
+the selection, the footer gives replacement `start_line` and `end_line`
+arguments for earlier and later lines of the same read. CLI text preserves
+the full producer range.
 Color is optional and the `>` match gutter
 retains meaning in plain text. Source grapheme highlights, whole-line omissions,
 inline crops, missing source, and truncated scope chains have the same semantics

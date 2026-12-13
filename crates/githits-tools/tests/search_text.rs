@@ -496,6 +496,30 @@ async fn indexing_requested_ref_does_not_hide_stale_source_or_tab_matches() {
 }
 
 #[tokio::test]
+async fn path_candidate_keeps_title_but_uses_only_indexed_path_terms_and_preserves_read_bounds() {
+    let hit = json!({"id":"a","result_type":"repository_code","target_label":"npm:demo","title":"send",
+ "read":{"target":"npm:demo","path":"client.ts","start_line":100,"end_line":1000},
+ "locator":{"file_path":"transport.ts"},
+ "repository_evidence":{"matched_fields":["file_path"],"semantic_context":{"scopes":[],"scope_chain_truncated":false,
+ "preferred_location":{"file_path":"client.ts","start_line":60,"end_line":80}}}});
+    let result=status(json!({"completed":true,"selected_fields":[],"query_warnings":[],
+ "result":{"query":"client","query_warnings":[],"sources":["code"],"page":{"offset":0,"limit":1,"returned":1,"has_more":false},"results":[hit],"partial_results":false,"source_status":[]}})).await;
+    let text = result.text(SearchTextOptions {
+        syntax: SearchSyntax::Mcp,
+        ..SearchTextOptions::default()
+    });
+    assert!(text.contains(" - send"), "{text}");
+    assert!(
+        text.contains("client.ts:60-80 [repo code, candidate; indexed: path]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Continue: start_line=400 end_line=1000"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn candidate_shows_unverified_window_and_large_json_action_keeps_the_match() {
     let hit = json!({"id":"a","result_type":"repository_code","target_label":"npm:demo","title":"router",
  "read":{"target":"npm:demo","path":"src:12abc","start_line":1,"end_line":900},

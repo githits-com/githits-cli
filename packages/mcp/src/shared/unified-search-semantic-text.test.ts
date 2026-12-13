@@ -384,6 +384,44 @@ describe("v31 search presentation", () => {
     expect(text).not.toContain("visible terms");
   });
 
+  it("strips terminal controls in candidate titles and inspection paths without shifting highlights", () => {
+    const hit = semanticHit();
+    hit.title = "\u001b[31msend\u001b[0m";
+    hit.highlights = { title: [[0, 4]] };
+    hit.repositoryEvidence!.matchedSource = null;
+    hit.repositoryEvidence!.semanticContext!.preferredRead.filePath =
+      "src/\u001b[2Jclient.ts";
+    for (const width of [40, 200]) {
+      const result = {
+        query: { raw: "send" },
+        completed: true as const,
+        partialResults: false,
+        hasMore: false,
+        results: [hit],
+      };
+      const text = renderUnifiedSearchSuccess(result, { width });
+      expect(text).toContain("src/client.ts:120-165");
+      expect(text).toContain("send");
+      expect(text).not.toContain("\u001b");
+      expect(
+        renderUnifiedSearchSuccess(result, { width, useColors: true }),
+      ).not.toContain(`${colors.yellow}send`);
+    }
+  });
+
+  it("uses the indexed path alone for candidate terms", () => {
+    const hit = semanticHit();
+    hit.locator.filePath = "src/transport.ts";
+    hit.repositoryEvidence!.matchedSource = null;
+    hit.repositoryEvidence!.bm25MatchFields = ["FILE_PATH"];
+    expect(render(hit, false, "client")).toContain(
+      "src/client.ts:120-165 [repo code, candidate; indexed: path]",
+    );
+    expect(render(hit, false, "transport")).toContain(
+      "visible terms: transport",
+    );
+  });
+
   it("pairs the preferred path with its own window only for unproven hits", () => {
     const hit = semanticHit();
     hit.locator.filePath = "old.ts";

@@ -36,6 +36,9 @@ its generic path template without a concrete read descriptor.
 actions, file metadata, detailed source resolution, available refs and versions.
 Normal text opts into service-only `includeTargetProvenance`, which also selects
 the backend-authored empty-package `hint` and singular `indexingEstimate`.
+Text requests lower, upper and elapsed seconds. Only detailed requests fetch
+sample count and source. The compact client returns null for those two members
+of its existing nullable estimate type.
 Silent text and compact service calls without this option omit those fields.
 Detailed mode always selects provenance. The minimal
 block contains requested kind/ref and repository/package identity, so unresolved
