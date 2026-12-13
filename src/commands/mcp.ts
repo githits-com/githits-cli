@@ -207,7 +207,7 @@ function showMcpSetupInstructions(): void {
     "Use the manual examples only if GitHits is absent. Keep other servers and avoid duplicate entries, including lowercase `githits`.",
   );
   paragraph(
-    "Claude Code and VS Code need npx on PATH. Sign in where the MCP server runs, including in remote workspaces:",
+    "Claude Code and VS Code need npx on PATH. Sign in where the MCP server runs. For SSH, see Troubleshooting for port forwarding.",
   );
   console.log("  npx githits@latest login\n");
 
@@ -215,7 +215,7 @@ function showMcpSetupInstructions(): void {
     `${highlight("Claude Code", useColors)} ${dim("(recommended)", useColors)}`,
   );
   console.log(
-    `  claude mcp add --transport stdio --scope user githits -- ${GITHITS_MCP_INVOCATION.join(" ")}\n`,
+    `  claude mcp add --transport stdio githits -- ${GITHITS_MCP_INVOCATION.join(" ")}\n`,
   );
 
   console.log(highlight("Cursor", useColors));
@@ -228,7 +228,7 @@ function showMcpSetupInstructions(): void {
     ),
   );
   paragraph(`  ${CURSOR_MCP_UI_INSTRUCTION}`);
-  paragraph("  Or use Cursor CLI from the project directory:");
+  paragraph("  Or run this in the directory where you use Cursor CLI:");
   console.log(`    ${CURSOR_MCP_LOGIN_COMMAND}\n`);
 
   console.log(highlight("VS Code", useColors));

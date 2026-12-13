@@ -16,11 +16,18 @@ npx githits@latest init --detect-agents
 For project-level setup, add `--project`. This reports configuration status;
 it does not test an authenticated MCP tool call.
 
+## Signing in over SSH
+
+If the MCP server runs remotely and the browser runs locally, follow the
+[SSH forwarding instructions](README.md#authentication). Forward the callback
+port from the browser machine and run `npx githits@latest login --no-browser --port 8765`
+on the server if you used the example port 8765.
+
 ## Cursor
 
 Open **Customize > MCPs**, select **GitHits**, and follow the sign-in prompts.
-Alternatively, use Cursor CLI. For a project connection, run these commands
-from the project directory. Sign in with:
+Alternatively, run these commands in the directory where you use Cursor CLI.
+Sign in with:
 
 ```sh
 agent mcp login GitHits
