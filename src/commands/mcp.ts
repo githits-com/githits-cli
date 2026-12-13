@@ -207,7 +207,7 @@ function showMcpSetupInstructions(): void {
     "Use the manual examples only if GitHits is absent. Keep other servers and avoid duplicate entries, including lowercase `githits`.",
   );
   paragraph(
-    "The Claude Code and VS Code examples require npx on PATH. If you haven't signed in, run:",
+    "Claude Code and VS Code need npx on PATH. Sign in where the MCP server runs, including in remote workspaces:",
   );
   console.log("  npx githits@latest login\n");
 
@@ -228,7 +228,7 @@ function showMcpSetupInstructions(): void {
     ),
   );
   paragraph(`  ${CURSOR_MCP_UI_INSTRUCTION}`);
-  console.log("  Or use Cursor CLI:");
+  paragraph("  Or use Cursor CLI from the project directory:");
   console.log(`    ${CURSOR_MCP_LOGIN_COMMAND}\n`);
 
   console.log(highlight("VS Code", useColors));

@@ -19,7 +19,8 @@ it does not test an authenticated MCP tool call.
 ## Cursor
 
 Open **Customize > MCPs**, select **GitHits**, and follow the sign-in prompts.
-If you use Cursor CLI, sign in with:
+Alternatively, use Cursor CLI. For a project connection, run these commands
+from the project directory. Sign in with:
 
 ```sh
 agent mcp login GitHits

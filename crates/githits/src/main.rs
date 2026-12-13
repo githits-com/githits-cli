@@ -284,8 +284,9 @@ fn show_mcp_setup() {
         "Use the manual examples only if GitHits is absent. Keep other servers and avoid duplicate entries, including lowercase `githits`.",
     );
     let local = paragraph(
-        "The Claude Code and VS Code examples require npx on PATH. If you haven't signed in, run:",
+        "Claude Code and VS Code need npx on PATH. Sign in where the MCP server runs, including in remote workspaces:",
     );
+    let cursor_cli = paragraph("  Or use Cursor CLI from the project directory:");
     let verify = paragraph("Open a new session and check that GitHits tools are available.");
     let sign_in = paragraph(
         "  In Cursor, open Customize > MCPs, select GitHits and follow the sign-in prompts.",
@@ -315,7 +316,8 @@ fn show_mcp_setup() {
 {dim}  {{ "mcpServers": {{ "GitHits": {{ "url": "https://mcp.githits.com" }} }} }}{reset}
 {sign_in}
 
-  Or use Cursor CLI:
+{cursor_cli}
+
     agent mcp login GitHits
 
 {highlight}VS Code{reset}

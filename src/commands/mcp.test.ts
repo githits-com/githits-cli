@@ -1082,6 +1082,8 @@ describe("createMcpCommandStartup", () => {
       }
       const prose = lines.join(" ").replace(/\s+/g, " ");
       expect(prose).toContain("npx on PATH");
+      expect(prose).toContain("where the MCP server runs");
+      expect(prose).toContain("Cursor CLI from the project directory");
       expect(prose).toContain("only if GitHits is absent");
       expect(prose).toContain("~/.cursor/mcp.json");
       expect(prose).toContain("new session");
