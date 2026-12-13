@@ -111,9 +111,10 @@ client limits connection setup to 30 seconds. Its default 250-second request
 deadline includes connection setup and response body consumption. This gives
 the public API up to 240 seconds for backend work and its own response, with
 10 seconds for transport before the client times out. Fly's HTTP idle timeout
-is 270 seconds. Dependency queries, research, code diff and upgrade reviews
-use the default. Example generation uses 245 seconds. Indexing requests use
-the wait-based budgets below.
+is 270 seconds. Every route without its own deadline uses the default,
+including dependency queries, research, code diff and upgrade reviews.
+Example generation uses 245 seconds. Indexing requests use the wait-based
+budgets below.
 
 The binary follows the [local session attribution contract](config.md#request-session-identifiers).
 The host resolves its session once per process at the first request. Linux
