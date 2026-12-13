@@ -338,14 +338,26 @@ fn unambiguous_start_time(
 
 #[cfg(windows)]
 fn inspect_process(pid: i32) -> (bool, Option<String>) {
-    match processkit::process_info(pid as u32) {
-        // A handle can outlive its process. ProcessKit leaves the parent field
-        // absent when the PID is missing from its Windows process snapshot.
-        Ok(Some(process)) if process.ppid().is_some() => {
-            (false, process.start_time().and_then(windows_process_start))
+    use winsafe::{HPROCESS, co};
+
+    let access = co::PROCESS::QUERY_LIMITED_INFORMATION | co::PROCESS::SYNCHRONIZE;
+    let process = match HPROCESS::OpenProcess(access, false, pid as u32) {
+        Ok(process) => process,
+        Err(co::ERROR::INVALID_PARAMETER) => return (true, None),
+        Err(_) => return (false, None),
+    };
+    // An exited process can still appear in a snapshot. Check its termination
+    // signal without blocking and read creation time from the same handle.
+    match process.WaitForSingleObject(Some(0)) {
+        Ok(co::WAIT::OBJECT_0) => (true, None),
+        Ok(co::WAIT::TIMEOUT) => {
+            let start = process
+                .GetProcessTimes()
+                .ok()
+                .and_then(|(created, ..)| windows_process_start(created.into()));
+            (false, start)
         }
-        Ok(_) => (true, None),
-        Err(_) => (false, None),
+        _ => (false, None),
     }
 }
 
@@ -420,6 +432,16 @@ mod tests {
         assert!(child.wait().unwrap().success());
         // The child's process handle remains open until Child is dropped.
         assert_eq!(inspect_process(pid), (true, None));
+
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("auth.lock");
+        secure_dir(&path, false).unwrap();
+        let mut owner = fixture_owner("exited-child");
+        owner.pid = pid;
+        owner.process_started_at = None;
+        set_owner(&path, &owner);
+        reclaim(&path).unwrap();
+        assert!(!path.exists());
         drop(child);
     }
 

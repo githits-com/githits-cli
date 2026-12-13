@@ -48,10 +48,10 @@ secret-service = { version = "6", default-features = false, features = ["rt-toki
 zbus = { version = "6", default-features = false, features = ["tokio"] }
 
 [target.'cfg(windows)'.dependencies]
-processkit = { version = "3.3.4", default-features = false, features = ["process-control"] }
 sys-locale = "0.3"
 windows-native-keyring-store = { version = "1", default-features = false }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+winsafe = { version = "0.0.29", features = ["kernel"] }
 
 [lints]
 workspace = true
