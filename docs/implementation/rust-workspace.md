@@ -521,9 +521,10 @@ and use `ExampleInput::run` without an MCP dependency.
 
 Example generation can consume credits and save a result, even when delivery
 fails. A failure during connection setup precedes submission and returns a
-retryable `NETWORK` error. When a submitted example request times out, the CLI points to Agent sessions in
-the selected web app and tells users to allow 5-10 minutes for the example to
-appear before running again. MCP tells the agent to avoid automatic resubmission
+retryable `NETWORK` error. When a submitted example request times out,
+the CLI points to Agent sessions in the selected web app and tells users
+to allow 5-10 minutes for the example to appear before running again.
+MCP tells the agent to avoid automatic resubmission
 and ask the user to check Agent sessions in the same app. It also says the
 example can take 5-10 minutes to appear. Both JSON envelopes mark the example
 timeout as non-retryable. An OAuth client deadline or HTTP 504 from the token

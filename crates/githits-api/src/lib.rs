@@ -658,9 +658,8 @@ mod tests {
         (api, server)
     }
 
-    #[tokio::test]
-    async fn example_connect_timeout_precedes_submission() {
-        let (api, server) = stalled_client(true).await;
+    async fn stalled_example(connect: bool) -> ExampleError {
+        let (api, server) = stalled_client(connect).await;
         let error = api
             .generate_example(&ExampleRequest {
                 query: "fixture".into(),
@@ -670,6 +669,21 @@ mod tests {
             .await
             .unwrap_err();
         server.await.unwrap();
+        error
+    }
+
+    #[tokio::test]
+    async fn example_body_timeout_keeps_submission_uncertain() {
+        let error = stalled_example(false).await;
+        assert!(
+            matches!(error, ExampleError::Api(ApiError::Timeout)),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn example_connect_timeout_precedes_submission() {
+        let error = stalled_example(true).await;
         assert!(
             matches!(error, ExampleError::Api(ApiError::Connect)),
             "{error:?}"
