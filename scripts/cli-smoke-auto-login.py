@@ -220,7 +220,7 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
         return code, output["stdout"], output["stderr"], server.requests
 
 
-def check(server, entry, research_path, confirmation_code):
+def check(server, entry, research_path):
     code, stdout, stderr, calls = run(server, entry, [*TERMS, "--json"], seed="stale")
     assert code == 0 and json.loads(stdout) == {"terms_required": True}
     assert "Authentication complete. Loading terms status..." in stderr
@@ -276,6 +276,7 @@ def check(server, entry, research_path, confirmation_code):
 
     code, stdout, stderr, calls = run(server, entry, ["research", "--json"])
     assert code == 1 and stdout == "" and not calls
+    assert json.loads(stderr)["code"] == "INVALID_ARGUMENT"
     assert "Provide a question" in stderr
 
     eligible = ["pkg", "info", "npm:express", "--json"]
@@ -313,7 +314,7 @@ def check(server, entry, research_path, confirmation_code):
         (["settings", "get", "unknown"], "INVALID_ARGUMENT"),
         (["settings", "clear", "license-mode"], "INVALID_ARGUMENT"),
         ([*TERMS_ACCEPT, "--yes"], "AUTH_REQUIRED"),
-        (TERMS_ACCEPT, confirmation_code),
+        (TERMS_ACCEPT, "INVALID_ARGUMENT"),
     ]:
         tty = (False, False) if args[:len(TERMS_ACCEPT)] == TERMS_ACCEPT else (True, True)
         code, stdout, stderr, calls = run(server, entry, [*args, "--json"], tty=tty)
@@ -335,11 +336,11 @@ def main():
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            for name, entry, research_path, confirmation_code in [
-                ("TypeScript", [bun, str(typescript)], "/ask", "INVALID_ARGUMENT"),
-                ("Rust", [str(native)], RESEARCH_STREAM, "UNKNOWN"),
+            for name, entry, research_path in [
+                ("TypeScript", [bun, str(typescript)], "/ask"),
+                ("Rust", [str(native)], RESEARCH_STREAM),
             ]:
-                check(server, entry, research_path, confirmation_code)
+                check(server, entry, research_path)
                 print(f"{name} automatic sign-in parity cases passed")
             origin = "https://git.kernel.org/pub/scm/git/git.git"
             for args, path in [
@@ -355,6 +356,7 @@ def main():
                 assert json.loads(stderr.splitlines()[-1])["code"] == "TERMS_ACCEPTANCE_REQUIRED"
                 assert calls == [
                     ("GET", DISCOVER), ("POST", "/register"), ("POST", "/token"), ("POST", path),
+                    ("GET", DISCOVER), ("POST", "/token"), ("POST", path),
                 ]
             for args, guidance in [
                 (["resolve", origin], "Canonical target"),

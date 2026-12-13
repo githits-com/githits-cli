@@ -7,7 +7,7 @@ use std::{fmt, sync::LazyLock};
 
 /// A tool failure shared by CLI and MCP adapters. Hosts supply local
 /// authentication and command-specific recovery instructions.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ToolError {
     #[serde(rename = "error")]
     pub message: String,
@@ -24,6 +24,18 @@ impl ToolError {
             code,
             retryable,
             details: None,
+        }
+    }
+
+    /// Keep the service-specific rate-limit message and optional retry window.
+    pub fn rate_limited(message: impl Into<String>, retry_after_seconds: Option<u64>) -> Self {
+        let mut details = json!({"status":429});
+        if let Some(seconds) = retry_after_seconds {
+            details["retryAfterSeconds"] = json!(seconds);
+        }
+        Self {
+            details: Some(details),
+            ..Self::new("RATE_LIMITED", message, true)
         }
     }
 
@@ -226,6 +238,10 @@ impl ToolError {
                 )
             },
             ApiError::InvalidConfiguration => Self::argument(message),
+            ApiError::AuthenticationRefreshRateLimited {
+                retry_after_seconds,
+                ..
+            } => ToolError::rate_limited(message, retry_after_seconds),
             ApiError::RateLimited {
                 retry_after_seconds,
             } => Self {
@@ -332,6 +348,10 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
             details: code.map(|code| json!({"apiCode": code})),
             ..ToolError::argument(detail.unwrap_or(message))
         },
+        ApiError::AuthenticationRefreshRateLimited {
+            retry_after_seconds,
+            ..
+        } => ToolError::rate_limited(message, retry_after_seconds),
         ApiError::RateLimited {
             retry_after_seconds,
         } => ToolError {

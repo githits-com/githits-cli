@@ -157,8 +157,12 @@ the response through EOF. Trailing bytes are discarded and counted in the
 `GITHITS_DEBUG=http-request` diagnostic. A complete terminal also survives a
 transport failure during close.
 
-Each native HTTP attempt allows 215 seconds, including delivery after the
-service's 210-second deadline. Cancelling the MCP request drops the HTTP
+Each native HTTP attempt allows 250 seconds. A local deadline reports
+`details.timeoutMs`. A server TIMEOUT in an HTTP problem or stream event
+allows retry only with explicit `retryable: true` confirming rollback.
+Missing rollback evidence, a lost or malformed success response and untyped server failures
+except 503 warn that work may have completed. A connection failure before
+submission remains retryable. Cancelling the MCP request drops the HTTP
 response body. The remote run may still complete.
 
 When the public API explicitly reports that the stream route or method is

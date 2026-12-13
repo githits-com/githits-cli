@@ -179,10 +179,10 @@ fn cli_diagnostic(error: &Failure) -> String {
     };
     let detail = |name| error.details.as_ref().and_then(|details| details.get(name));
     match (error.code, error.retryable) {
-        ("RATE_LIMITED", true) => {
+        ("RATE_LIMITED" | "BACKEND_ERROR", true) => {
             if let Some(delay) = detail("retryAfterSeconds").and_then(Value::as_u64) {
                 text.push_str(&format!(" {}", retry_advice(delay)));
-            } else if !has_retry_guidance(&text) {
+            } else if error.code == "RATE_LIMITED" && !has_retry_guidance(&text) {
                 text.push_str(" Try again shortly.");
             }
         }

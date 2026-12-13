@@ -111,6 +111,11 @@ pub enum ApiError {
     },
     #[error("The public API rate limited the request.")]
     RateLimited { retry_after_seconds: Option<u64> },
+    #[error("{message}")]
+    AuthenticationRefreshRateLimited {
+        message: String,
+        retry_after_seconds: Option<u64>,
+    },
     #[error("The public API request timed out.")]
     Timeout,
     /// OAuth could not complete after the public API rejected its bearer token.
@@ -188,7 +193,8 @@ impl ApiError {
     }
 }
 
-fn retry_after(value: &header::HeaderValue) -> Option<u64> {
+/// Parse Retry-After for service and host HTTP clients.
+pub fn retry_after(value: &header::HeaderValue) -> Option<u64> {
     let value = value.to_str().ok()?;
     if let Ok(seconds) = value.parse() {
         return Some(seconds);
@@ -438,11 +444,23 @@ struct ApiResponse {
     bytes: Vec<u8>,
 }
 
+fn refreshable_rejection(status: u16, code: &str) -> bool {
+    matches!(
+        (status, code),
+        (401, "AUTHENTICATION_REQUIRED") | (403, "TERMS_ACCEPTANCE_REQUIRED")
+    )
+}
+
 impl ApiResponse {
     fn rejected_bearer(&self) -> bool {
-        self.status == StatusCode::UNAUTHORIZED
-            && serde_json::from_slice::<serde_json::Value>(&self.bytes)
-                .is_ok_and(|problem| problem["code"] == "AUTHENTICATION_REQUIRED")
+        matches!(
+            self.status,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ) && serde_json::from_slice::<serde_json::Value>(&self.bytes).is_ok_and(|problem| {
+            problem["code"]
+                .as_str()
+                .is_some_and(|code| refreshable_rejection(self.status.as_u16(), code))
+        })
     }
 
     fn into_api_error(self) -> ApiError {
@@ -570,6 +588,16 @@ mod tests {
                 false,
             ),
             (StatusCode::UNAUTHORIZED, br#"{}"#.as_slice(), false),
+            (
+                StatusCode::FORBIDDEN,
+                br#"{"code":"TERMS_ACCEPTANCE_REQUIRED"}"#.as_slice(),
+                true,
+            ),
+            (
+                StatusCode::FORBIDDEN,
+                br#"{"code":"FORBIDDEN"}"#.as_slice(),
+                false,
+            ),
             (
                 StatusCode::FORBIDDEN,
                 br#"{"code":"AUTHENTICATION_REQUIRED"}"#.as_slice(),

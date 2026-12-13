@@ -2452,6 +2452,7 @@ mod research {
     fn cli_research_does_not_repeat_a_failed_or_interrupted_run() {
         for scenario in [
             "thread-missing",
+            "reset-before-headers",
             "eof",
             "body-closed",
             "terminal-http-status",
@@ -2468,6 +2469,7 @@ mod research {
                     }),
                 );
                 match scenario {
+                    "reset-before-headers"=>{},
                     "thread-missing" => respond(
                         &mut client,
                         "404 Not Found",
@@ -2509,11 +2511,12 @@ mod research {
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
             let expected = match scenario {
                 "thread-missing" => "NOT_FOUND",
-                "eof" | "body-closed" => "NETWORK",
+                "eof" | "body-closed" | "reset-before-headers" => "NETWORK",
                 _ => "BACKEND_ERROR",
             };
             assert_eq!(error["code"], expected);
-            if matches!(scenario, "eof" | "body-closed") {
+            if matches!(scenario, "eof" | "body-closed" | "reset-before-headers") {
+                assert_eq!(error["retryable"], false);
                 assert!(
                     error["error"]
                         .as_str()
@@ -2673,6 +2676,175 @@ mod research {
                 assert_eq!(error["code"], "TIMEOUT");
                 assert_eq!(error["tool_call_id"], RUN);
             }
+        }
+    }
+
+    #[test]
+    fn research_refused_connections_are_safe_to_retry() {
+        for proxy in [false, true] {
+            let (refused, listener) = listen();
+            drop(listener);
+            let mut cli = command(if proxy {
+                "https://127.0.0.1:1"
+            } else {
+                &refused
+            });
+            for key in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"] {
+                cli.env_remove(key).env_remove(key.to_ascii_lowercase());
+            }
+            if proxy {
+                cli.env("HTTPS_PROXY", refused);
+            }
+            let output = cli.args(["research", "Why?", "--json"]).output().unwrap();
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "NETWORK");
+            assert_eq!(error["retryable"], true);
+            assert!(
+                error["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Could not connect")
+            );
+        }
+    }
+
+    #[test]
+    fn research_gateway_and_stream_timeouts_require_explicit_rollback() {
+        for stream in [false, true] {
+            for retry in [None, Some(false), Some(true)] {
+                let (url, listener) = listen();
+                let server = std::thread::spawn(move || {
+                    let (mut client, _) = listener.accept().unwrap();
+                    read_request(&mut client);
+                    let mut body = json!({"status":504,"code":"TIMEOUT","detail":"Timed out.","thread_id":THREAD,"tool_call_id":RUN});
+                    if let Some(value) = retry {
+                        body["retryable"] = json!(value);
+                    }
+                    if stream {
+                        reply(&mut client, STREAM, &event("error", body), "");
+                    } else {
+                        let body = body.to_string();
+                        write!(client,"HTTP/1.1 504 Gateway Timeout\r\nX-Githits-Tool-Call-Id: {RUN}\r\nX-Githits-Thread-Id: {THREAD}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+                    }
+                });
+                let output = command(&url)
+                    .args(["research", "Why?", "--json"])
+                    .output()
+                    .unwrap();
+                server.join().unwrap();
+                let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+                assert_eq!(error["code"], "TIMEOUT");
+                assert_eq!(error["retryable"], retry.unwrap_or(false));
+                assert_eq!(error["thread_id"], THREAD);
+                assert_eq!(error["tool_call_id"], RUN);
+                assert!(error["details"].get("timeoutMs").is_none());
+                assert_eq!(
+                    error["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("may have completed"),
+                    retry != Some(true)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn research_broken_rejection_keeps_rate_limit() {
+        let (url, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            read_request(&mut client);
+            client.write_all(b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 23\r\nContent-Length: 99\r\nConnection: close\r\n\r\n{").unwrap();
+        });
+        let output = command(&url)
+            .args(["research", "Why?", "--json"])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "RATE_LIMITED");
+        assert_eq!(error["details"]["retryAfterSeconds"], 23);
+    }
+    #[test]
+    fn research_invalid_success_preserves_locators() {
+        for media in [STREAM, "text/plain"] {
+            let (url, listener) = listen();
+            let server = std::thread::spawn(move || {
+                let (mut client, _) = listener.accept().unwrap();
+                read_request(&mut client);
+                reply(
+                    &mut client,
+                    &format!(
+                        "{media}\r\nX-Githits-Tool-Call-Id: {RUN}\r\nX-Githits-Thread-Id: {THREAD}"
+                    ),
+                    &event("result", json!({})),
+                    "",
+                );
+            });
+            let output = command(&url)
+                .args(["research", "Why?", "--json"])
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "PROTOCOL_ERROR");
+            assert_eq!(error["retryable"], false);
+            assert_eq!(error["thread_id"], THREAD);
+            assert_eq!(error["tool_call_id"], RUN);
+            assert!(
+                error["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("may have completed")
+            );
+        }
+    }
+    #[test]
+    fn research_untyped_gateway_failures_keep_run_identifiers() {
+        for status in [500, 502, 503, 504] {
+            let (url, listener) = listen();
+            let server = std::thread::spawn(move || {
+                let (mut client, _) = listener.accept().unwrap();
+                read_request(&mut client);
+                write!(client,"HTTP/1.1 {status} Error\r\nRetry-After: 17\r\nX-Githits-Tool-Call-Id: {RUN}\r\nX-Githits-Thread-Id: {THREAD}\r\nContent-Length: 4\r\nConnection: close\r\n\r\noops").unwrap();
+            });
+            let output = command(&url)
+                .args(["research", "Why?", "--json"])
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["retryable"], status == 503);
+            if status == 503 {
+                assert_eq!(error["details"]["retryAfterSeconds"], 17);
+            }
+            if matches!(status, 500 | 502) {
+                assert!(
+                    error["error"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("Research failed.")
+                );
+            }
+            assert_eq!(
+                error["code"],
+                if status == 504 {
+                    "TIMEOUT"
+                } else {
+                    "BACKEND_ERROR"
+                }
+            );
+            assert_eq!(error["thread_id"], THREAD);
+            assert_eq!(error["tool_call_id"], RUN);
+            assert!(error["details"].get("timeoutMs").is_none());
+            assert_eq!(
+                error["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("may have completed"),
+                status != 503
+            );
         }
     }
 
@@ -2909,11 +3081,102 @@ mod research {
             json!({
                 "code":"INVALID_ARGUMENT","error":"Could not resolve target. Choose a published version.",
                 "retryable":false,"tool_call_id":RUN,"thread_id":THREAD,"details":{
-                    "status":400,"targetErrorCode":"TARGET_RESOLUTION_FAILED","reason":"unsafe_latest_version",
+                    "status":400,"apiCode":"VALIDATION_ERROR","targetErrorCode":"TARGET_RESOLUTION_FAILED","reason":"unsafe_latest_version",
                     "hint":"Choose a published version."
                 }
             })
         );
         server.join().unwrap();
+    }
+}
+
+#[test]
+fn oauth_refreshes_once_on_terms_for_regular_requests_and_research() {
+    for args in [
+        vec!["example", "query", "--json"],
+        vec!["research", "Why?", "--json"],
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let denial = (
+            "403 Forbidden",
+            r#"{"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Accept terms."}"#.to_owned(),
+        );
+        let (scope, server) = oauth_test_server(|url| {
+            vec![
+                denial.clone(),
+                oauth_metadata(url),
+                ("200 OK", r#"{"access_token":"fake-fresh-access"}"#.into()),
+                denial,
+            ]
+        });
+        save_auth_fixture(&home.path().join("githits/auth"), &scope, None);
+        let output = file_auth_cli(home.path(), &scope)
+            .env("GITHITS_PUBLIC_API_URL", &scope)
+            .env("GITHITS_DISABLE_UPDATE_CHECK", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        let result: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(result["code"], "TERMS_ACCEPTANCE_REQUIRED");
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert_eq!(
+            request_header(&requests[3], "authorization"),
+            Some("Bearer fake-fresh-access")
+        );
+    }
+}
+
+#[test]
+fn oauth_throttle_reaches_tools_before_and_after_a_bearer_rejection() {
+    for tool in ["example", "research"] {
+        let soon = (time::OffsetDateTime::now_utc() + time::Duration::minutes(1))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        for discovery in [true, false] {
+            for expiry in [Some(soon.as_str()), None, Some("2025-01-02T03:04:05.000Z")] {
+                let home = tempfile::tempdir().unwrap();
+                let (scope, server) = oauth_test_server(|url| {
+                    let mut replies = vec![];
+                    if expiry.is_none() {
+                        replies.push((
+                            "401 Unauthorized",
+                            r#"{"code":"AUTHENTICATION_REQUIRED","detail":"Sign in."}"#.into(),
+                        ));
+                    }
+                    if !discovery {
+                        replies.push(oauth_metadata(url));
+                    }
+                    replies.push(("429 Too Many Requests\r\nRetry-After: 19", "{}".into()));
+                    if expiry == Some(soon.as_str()) {
+                        replies.push((
+                            "403 Forbidden",
+                            r#"{"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Accept terms."}"#
+                                .into(),
+                        ));
+                    }
+                    replies
+                });
+                save_auth_fixture(&home.path().join("githits/auth"), &scope, expiry);
+                let output = file_auth_cli(home.path(), &scope)
+                    .env("GITHITS_PUBLIC_API_URL", &scope)
+                    .env("GITHITS_DISABLE_UPDATE_CHECK", "1")
+                    .args([tool, "probe", "--json"])
+                    .output()
+                    .unwrap();
+                let result: Value = serde_json::from_slice(&output.stderr).unwrap();
+                let requests = server.join().unwrap();
+                if expiry == Some(soon.as_str()) {
+                    assert_eq!(
+                        request_header(requests.last().unwrap(), "authorization"),
+                        Some("Bearer fake-oauth-access")
+                    );
+                }
+                assert_eq!(result["code"], "RATE_LIMITED");
+                assert_eq!(result["retryable"], true);
+                assert_eq!(result["details"]["retryAfterSeconds"], 19);
+                assert_eq!(result["error"], "GitHits OAuth request rate limited.");
+            }
+        }
     }
 }

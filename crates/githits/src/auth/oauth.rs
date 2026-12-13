@@ -126,6 +126,12 @@ pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, 
     let discovery = discovery_url(mcp_url).map_err(DiscoveryError::Failed)?;
     let request_error = |error| DiscoveryError::Failed(network_error(error));
     let response = http.get(discovery).send().await.map_err(request_error)?;
+    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        return Err(DiscoveryError::Failed(crate::rate_limited(
+            "GitHits OAuth request rate limited.",
+            &response,
+        )));
+    }
     if !response.status().is_success() {
         return Err(DiscoveryError::Status(response.status()));
     }
@@ -183,6 +189,9 @@ pub(super) async fn refresh(
         .await
         .map_err(network_error)?;
     let status = response.status();
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(crate::rate_limited("GitHits OAuth request rate limited.", &response).into());
+    }
     let bytes = response.bytes().await.map_err(network_error)?;
     if !status.is_success() {
         return Err(match classify_rejection(status, &bytes) {

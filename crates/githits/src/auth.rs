@@ -83,24 +83,26 @@ pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Fa
             .map_err(|_| oauth_failure("The supplied authentication credential is invalid."))?;
         return Ok(Credential {
             bearer,
-            store: None,
+            refresh: RefreshSource::Environment,
         });
     }
     let scope = scope.to_owned();
     let store = session::blocking(move || LocalAuth::configured(scope).map(Arc::new)).await?;
-    let tokens = session::resolve(store.clone())
+    session::resolve(store)
         .await?
-        .ok_or_else(missing_credential)?;
-    let bearer = BearerToken::new(&tokens.access_token).map_err(|_| missing_credential())?;
-    Ok(Credential {
-        bearer,
-        store: Some(store),
-    })
+        .ok_or_else(missing_credential)
+}
+
+#[derive(Clone)]
+enum RefreshSource {
+    Environment,
+    Local(Arc<LocalAuth>),
+    Throttled(Failure),
 }
 
 pub(crate) struct Credential {
     bearer: BearerToken,
-    store: Option<Arc<LocalAuth>>,
+    refresh: RefreshSource,
 }
 
 impl Credential {
@@ -109,12 +111,14 @@ impl Credential {
     }
 
     pub(crate) fn is_environment_override(&self) -> bool {
-        self.store.is_none()
+        matches!(self.refresh, RefreshSource::Environment)
     }
 
     pub(crate) async fn force_refresh(&self) -> Result<Option<BearerToken>, Failure> {
-        let Some(store) = &self.store else {
-            return Ok(None);
+        let store = match &self.refresh {
+            RefreshSource::Environment => return Ok(None),
+            RefreshSource::Throttled(error) => return Err(error.clone()),
+            RefreshSource::Local(store) => store,
         };
         let fresh = session::refresh(
             store.clone(),
@@ -133,7 +137,7 @@ impl Credential {
         diagnostics: impl Fn(githits_tools::RequestDiagnostics<'_>) + Send + Sync + 'static,
     ) -> Result<ApiClient, Failure> {
         let refresh_enabled = !self.is_environment_override();
-        let Self { bearer, store } = self;
+        let Self { bearer, refresh } = self;
         let configuration_error = |_| configuration("Invalid GITHITS_PUBLIC_API_URL.");
         if !refresh_enabled {
             return ApiClient::new(api_url, move || Ok(bearer.clone()), diagnostics)
@@ -155,7 +159,7 @@ impl Credential {
         Ok(api.with_authentication_refresh(move |rejected| {
             let credential = Credential {
                 bearer: rejected,
-                store: store.clone(),
+                refresh: refresh.clone(),
             };
             let bearer = bearer.clone();
             async move {
@@ -164,6 +168,15 @@ impl Credential {
                     Err(error) if error.code == keychain::READ_TIMEOUT_CODE => {
                         return Err(ApiError::KeychainReadTimeout {
                             message: error.message,
+                        });
+                    }
+                    Err(error) if error.code == "RATE_LIMITED" => {
+                        return Err(ApiError::AuthenticationRefreshRateLimited {
+                            message: error.message,
+                            retry_after_seconds: error
+                                .details
+                                .as_ref()
+                                .and_then(|d| d["retryAfterSeconds"].as_u64()),
                         });
                     }
                     Err(error) if matches!(error.code, "TIMEOUT" | "NETWORK") => {
@@ -472,7 +485,7 @@ mod tests {
         let observed = submitted.clone();
         let credential = Credential {
             bearer: BearerToken::new("fake-access").unwrap(),
-            store: Some(store),
+            refresh: RefreshSource::Local(store),
         };
         let client = credential
             .provide(Url::parse(&url).unwrap(), move |_| {

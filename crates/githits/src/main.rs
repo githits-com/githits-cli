@@ -606,6 +606,16 @@ fn quote_cli_arg(argument: &str) -> String {
     }
 }
 
+fn rate_limited(message: &str, response: &reqwest::Response) -> Failure {
+    Failure::rate_limited(
+        message,
+        response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(githits_tools::retry_after),
+    )
+}
+
 fn configuration(message: &str) -> Failure {
     Failure::new("INVALID_ARGUMENT", message, false)
 }

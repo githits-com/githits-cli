@@ -134,26 +134,37 @@ fn settle(
     }
 }
 
-pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<StoredToken>, Failure> {
+pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Credential>, Failure> {
+    use super::{Credential, RefreshSource, missing_credential};
     let reader = store.clone();
     let Some(loaded) = blocking(move || reader.load_tokens()).await? else {
         return Ok(None);
     };
-    if !proactive_due(&loaded, OffsetDateTime::now_utc()) {
-        return Ok(Some(loaded));
-    }
-    match refresh(store, RefreshWhen::Proactive).await {
-        Ok(Some(tokens)) if !tokens.is_expired(OffsetDateTime::now_utc()) => Ok(Some(tokens)),
-        Ok(Some(_)) => Err(expired_credential()),
-        Ok(None) => Ok(None),
-        Err(error)
-            if error.code != super::keychain::READ_TIMEOUT_CODE
-                && !loaded.is_expired(OffsetDateTime::now_utc()) =>
-        {
-            Ok(Some(loaded))
+    let (tokens, source) = if proactive_due(&loaded, OffsetDateTime::now_utc()) {
+        match refresh(store.clone(), RefreshWhen::Proactive).await {
+            Ok(Some(tokens)) if !tokens.is_expired(OffsetDateTime::now_utc()) => {
+                (tokens, RefreshSource::Local(store))
+            }
+            Ok(Some(_)) => return Err(expired_credential()),
+            Ok(None) => return Ok(None),
+            Err(error)
+                if error.code == super::keychain::READ_TIMEOUT_CODE
+                    || loaded.is_expired(OffsetDateTime::now_utc()) =>
+            {
+                return Err(error);
+            }
+            // Try the valid bearer, but don't repeat a throttled exchange if
+            // this same request is rejected.
+            Err(error) if error.code == "RATE_LIMITED" => (loaded, RefreshSource::Throttled(error)),
+            Err(_) => (loaded, RefreshSource::Local(store)),
         }
-        Err(error) => Err(error),
-    }
+    } else {
+        (loaded, RefreshSource::Local(store))
+    };
+    Ok(Some(Credential {
+        bearer: BearerToken::new(&tokens.access_token).map_err(|_| missing_credential())?,
+        refresh: source,
+    }))
 }
 
 pub(super) async fn blocking<T: Send + 'static>(

@@ -1,6 +1,8 @@
 use crate::repository_target::{RepositoryTargetError, parse_repository_target};
 use crate::{ApiClient, ApiError, Format, ToolError, error, format};
-use githits_api::{RESEARCH_TIMEOUT, ResearchError, ResearchProblem, normalize_research_id};
+use githits_api::{
+    IncompleteReason, RESEARCH_TIMEOUT, ResearchError, ResearchProblem, normalize_research_id,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -10,10 +12,11 @@ const DAILY_LIMIT: &str = "Research daily request limit reached for this account
 const REQUEST_LIMIT: &str = "Research request rate limit reached. Wait the returned delay, or pause briefly if none is given, before any Research call, including other targets, questions, or threads. Use direct lookups only for a specific missing fact.";
 const PROVIDER_LIMIT: &str = "Research reached a repository provider rate limit. Respect any returned retry delay. Use a direct lookup for a specific missing fact.";
 const MALFORMED_RESPONSE: &str = "GitHits returned an invalid Research response.";
-const TIMEOUT_MESSAGE: &str = "Research timed out. Reuse existing results or a direct lookup where sufficient; retry only if still needed and the caller allows enough execution time.";
+const GATEWAY_MESSAGE: &str = "Research failed. The run may have completed. Do not resubmit automatically. Check existing results first.";
+const TIMEOUT_MESSAGE: &str = "Research timed out. The run may have completed. Do not resubmit automatically. Check existing results first.";
 const CONNECTION_MESSAGE: &str =
     "Could not connect to GitHits. Check your connection and try again.";
-const INTERRUPTION_MESSAGE: &str = "The Research response was interrupted. The run may have completed. Retry only if still needed.";
+const INTERRUPTION_MESSAGE: &str = "The Research response was interrupted. The run may have completed. Do not resubmit automatically. Check existing results first.";
 
 #[derive(Debug, Deserialize)]
 pub struct ResearchInput {
@@ -79,18 +82,50 @@ pub async fn run_research(
         .map_err(|error| {
             let problem = match error {
                 ResearchError::Http(problem) | ResearchError::Stream(problem) => problem,
-                ResearchError::Api(ApiError::Timeout) => {
-                    return ToolError {
-                        details: Some(json!({"timeoutMs": RESEARCH_TIMEOUT.as_millis()})),
-                        ..ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, true)
-                    }
-                    .into();
+                ResearchError::Incomplete {
+                    reason,
+                    tool_call_id,
+                    thread_id,
+                } => {
+                    let error = match reason {
+                        IncompleteReason::Deadline => ToolError {
+                            details: Some(json!({"timeoutMs":RESEARCH_TIMEOUT.as_millis()})),
+                            ..ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false)
+                        },
+                        IncompleteReason::Interrupted => {
+                            ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false)
+                        }
+                        IncompleteReason::Malformed => ToolError::new(
+                            "PROTOCOL_ERROR",
+                            "GitHits returned an invalid Research response. The run may have completed. Do not resubmit automatically. Check existing results first.",
+                            false,
+                        ),
+                        IncompleteReason::Gateway { status, retry_after_seconds } => {
+                            let mut error = match status {
+                                503 => ToolError::new(
+                                    "BACKEND_ERROR",
+                                    "Research is temporarily unavailable.",
+                                    true,
+                                ),
+                                504 => ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false),
+                                _ => ToolError::new("BACKEND_ERROR", GATEWAY_MESSAGE, false),
+                            };
+                            let mut details = json!({"status":status});
+                            if let Some(delay) = retry_after_seconds {
+                                details["retryAfterSeconds"] = json!(delay);
+                            }
+                            error.details = Some(details);
+                            error
+                        }
+                    };
+                    return ResearchFailure {
+                        error: Box::new(error),
+                        tool_call_id,
+                        thread_id,
+                    };
                 }
                 ResearchError::Api(ApiError::Network) => {
                     return ToolError::new("NETWORK", CONNECTION_MESSAGE, true).into();
-                }
-                ResearchError::Interrupted => {
-                    return ToolError::new("NETWORK", INTERRUPTION_MESSAGE, true).into();
                 }
                 ResearchError::Api(error) => {
                     return error::source_transport(error, MALFORMED_RESPONSE).into();
@@ -215,13 +250,16 @@ fn map_problem(problem: &ResearchProblem, request: &ResearchRequest, cli: bool) 
         ),
         "QUOTA_EXCEEDED" => ("RATE_LIMITED", common.detail.as_str(), false),
         "QUOTA_UNAVAILABLE" => ("BACKEND_ERROR", common.detail.as_str(), true),
-        "TIMEOUT" => ("TIMEOUT", "Research timed out.", true),
+        "TIMEOUT" if common.retryable == Some(true) => ("TIMEOUT", "Research timed out.", true),
+        "TIMEOUT" => ("TIMEOUT", TIMEOUT_MESSAGE, false),
         "UPSTREAM_UNAVAILABLE" => (
             "BACKEND_ERROR",
             "Research is temporarily unavailable.",
             true,
         ),
-        "UPSTREAM_ERROR" => ("BACKEND_ERROR", "Research failed.", false),
+        "UPSTREAM_ERROR" => ("BACKEND_ERROR", GATEWAY_MESSAGE, false),
+        _ if common.status == 502 => ("BACKEND_ERROR", GATEWAY_MESSAGE, false),
+        _ if common.status == 504 => ("TIMEOUT", TIMEOUT_MESSAGE, false),
         _ => (
             "BACKEND_ERROR",
             common.detail.as_str(),
@@ -230,6 +268,12 @@ fn map_problem(problem: &ResearchProblem, request: &ResearchRequest, cli: bool) 
     };
     let mut details = Map::new();
     details.insert("status".into(), json!(common.status));
+    if matches!(
+        common.code.as_str(),
+        "VALIDATION_ERROR" | "INVALID_SESSION_ID"
+    ) {
+        details.insert("apiCode".into(), json!(common.code));
+    }
     for (name, value) in [
         ("targetErrorCode", &problem.target_error_code),
         ("reason", &problem.target_resolution_reason),
