@@ -1,4 +1,4 @@
-use crate::{ApiClient, ApiError, ApiResponse, PublicProblem, indexing_deadline};
+use crate::{ApiClient, ApiError, ApiResponse, RepositoryProblem, indexing_deadline};
 use reqwest::RequestBuilder;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -27,6 +27,13 @@ pub const MAX_SEARCH_WAIT_TIMEOUT_MS: u32 = 210_000;
 pub enum SearchGroup {
     Results,
     ResultsWithHighlights,
+    RepositoryEvidence,
+    DocumentationPreview,
+    Read,
+    LocatorDetails,
+    IndexingStatus,
+    IndexingEstimates,
+    ResolutionDetails,
     Sources,
     Progress,
 }
@@ -35,7 +42,14 @@ impl SearchGroup {
     fn selector(self) -> &'static str {
         match self {
             Self::Results => "results",
-            Self::ResultsWithHighlights => "results.*",
+            Self::ResultsWithHighlights => "results.highlights",
+            Self::RepositoryEvidence => "results.repository_evidence",
+            Self::DocumentationPreview => "results.documentation_preview",
+            Self::Read => "results.read",
+            Self::LocatorDetails => "results.locator_details",
+            Self::IndexingStatus => "sources.indexing_status",
+            Self::IndexingEstimates => "progress.indexing_estimates",
+            Self::ResolutionDetails => "resolution_details",
             Self::Sources => "sources",
             Self::Progress => "progress",
         }
@@ -136,6 +150,9 @@ pub struct SearchPage {
 
 #[derive(Debug, Deserialize)]
 pub struct SearchHit {
+    pub repository_evidence: Option<SearchRepositoryEvidence>,
+    pub documentation_preview: Option<SearchDocumentationPreview>,
+    pub read: Option<SearchRead>,
     pub id: String,
     pub result_type: String,
     pub target_label: String,
@@ -159,6 +176,12 @@ pub struct SearchHighlights {
 
 #[derive(Debug, Deserialize)]
 pub struct SearchLocator {
+    pub indexed_range: Option<SearchLineRange>,
+    pub symbol_context: Option<SearchSymbolContext>,
+    pub qualified_path: Option<String>,
+    pub kind: Option<String>,
+    pub category: Option<String>,
+    pub language: Option<String>,
     pub registry: Option<String>,
     pub package_name: Option<String>,
     pub version: Option<String>,
@@ -198,6 +221,7 @@ pub struct SearchSources {
 
 #[derive(Debug, Deserialize)]
 pub struct SearchSourceStatus {
+    pub indexing_status: Option<String>,
     pub source: String,
     pub target_label: String,
     pub requested_target_label: Option<String>,
@@ -251,6 +275,8 @@ pub struct SearchContributor {
 
 #[derive(Debug, Deserialize)]
 pub struct SearchProgress {
+    #[serde(default)]
+    pub indexing_estimates: Vec<crate::IndexingWorkEstimate>,
     pub targets_ready: u32,
     pub targets_total: u32,
     pub elapsed_ms: u32,
@@ -306,29 +332,15 @@ pub struct SearchResolution {
     pub indexing_ref: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct SearchIdentity {
-    pub kind: Option<String>,
-    pub registry: Option<String>,
-    pub package_name: Option<String>,
-    pub version: Option<String>,
-    pub repo_url: Option<String>,
-    pub git_ref: Option<String>,
-    pub commit_sha: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SearchAlternative {
-    pub version: Option<String>,
-    pub r#ref: String,
-}
+pub type SearchIdentity = crate::SourceIdentity;
+pub type SearchAlternative = crate::SourceAlternative;
 
 #[derive(Debug, Error)]
 pub enum SearchError {
     #[error(transparent)]
     Transport(#[from] ApiError),
     #[error(transparent)]
-    Problem(#[from] Box<PublicProblem>),
+    Problem(#[from] Box<RepositoryProblem>),
 }
 
 impl SearchApi for ApiClient {
@@ -405,6 +417,86 @@ fn decode(response: ApiResponse) -> Result<SearchObservation, SearchError> {
         return serde_json::from_slice(&response.bytes)
             .map_err(|_| ApiError::MalformedResponse.into());
     }
-    let problem = response.public_problem(|problem: &mut PublicProblem| problem)?;
+    let problem = response.public_problem(|problem: &mut RepositoryProblem| &mut problem.common)?;
     Err(Box::new(problem).into())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchRead {
+    pub target: String,
+    pub path: Option<String>,
+    pub selector: Option<String>,
+    pub start_line: Option<u32>,
+    pub end_line: Option<u32>,
+}
+#[derive(Debug, Deserialize)]
+pub struct SearchLineRange {
+    pub start_line: u32,
+    pub end_line: u32,
+}
+#[derive(Debug, Deserialize)]
+pub struct SearchSymbolContext {
+    pub name: String,
+    pub qualified_path: Option<String>,
+    pub kind: Option<String>,
+    pub relation: String,
+    pub definition_range: Option<SearchSymbolDefinition>,
+}
+#[derive(Debug, Deserialize)]
+pub struct SearchSymbolDefinition {
+    pub file_path: String,
+    pub repository_file_path: String,
+    pub start_line: u32,
+    pub end_line: u32,
+}
+#[derive(Debug, Deserialize)]
+pub struct SearchDocumentationPreview {
+    pub text: String,
+    pub highlights: Vec<[u32; 2]>,
+}
+#[derive(Debug, Deserialize)]
+pub struct SearchRepositoryEvidence {
+    pub matched_fields: Option<Vec<String>>,
+    pub matched_source: Option<SearchMatchedSource>,
+    pub semantic_context: Option<SearchSemanticContext>,
+}
+#[derive(Debug, Deserialize)]
+pub struct SearchMatchedSource {
+    #[serde(flatten)]
+    pub range: SearchEvidenceRange,
+    pub lines_omitted_before: bool,
+    pub lines_omitted_after: bool,
+    pub lines: Vec<SearchMatchedLine>,
+}
+#[derive(Debug, Deserialize)]
+pub struct SearchMatchedLine {
+    pub line_number: u32,
+    pub text: String,
+    pub highlights: Vec<[u32; 2]>,
+    pub prefix_truncated: bool,
+    pub suffix_truncated: bool,
+}
+#[derive(Debug, Deserialize)]
+pub struct SearchSemanticContext {
+    pub scopes: Vec<SearchSemanticScope>,
+    pub scope_chain_truncated: bool,
+    pub preferred_location: Option<SearchPreferredLocation>,
+}
+#[derive(Debug, Deserialize)]
+pub struct SearchPreferredLocation {
+    pub file_path: String,
+    pub start_line: u32,
+    pub end_line: u32,
+}
+#[derive(Debug, Deserialize)]
+pub struct SearchSemanticScope {
+    pub name: String,
+    pub qualified_path: String,
+    pub kind: String,
+    pub parent_qualified_path: Option<String>,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub parameter_names: Vec<String>,
+    pub return_type: Option<String>,
+    pub symbol_ref: String,
 }

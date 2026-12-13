@@ -1787,23 +1787,11 @@ function compareSourceDateText(
   return { known: [], unexpected: [label] };
 }
 
-const PUBLIC_API_LIST_GAPS = new Set([
-  "hint",
-  "indexingEstimates",
-  ...["requested", "resolvedRequested", "served"].flatMap((identity) =>
-    ["committedAt", "releaseCorrespondence"].map(
-      (field) => `targetResolution.${identity}.${field}`,
-    ),
-  ),
-]);
-
 export function compareListJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(actual, expected, (path) =>
-    PUBLIC_API_LIST_GAPS.has(path),
-  );
+  return compareJsonFields(actual, expected, () => false);
 }
 
 async function runListCliSubset(options: CliSmokeOptions): Promise<void> {
@@ -1987,11 +1975,7 @@ async function runListCliSubset(options: CliSmokeOptions): Promise<void> {
       const diff =
         format === "json"
           ? compareListJson(actual, expected)
-          : compareSourceDateText(
-              String(actual),
-              String(expected),
-              "list text",
-            );
+          : { known: [], unexpected: actual === expected ? [] : ["list text"] };
       reportToolComparison(context, diff);
     }
   }
@@ -2052,18 +2036,6 @@ function compareSearchDescriptor(
   return { known, unexpected };
 }
 
-const PUBLIC_API_SEARCH_HIT_GAPS = new Set([
-  "documentationPreview",
-  "followUp",
-  "repositoryEvidence",
-  "locator.category",
-  "locator.indexedRange",
-  "locator.kind",
-  "locator.language",
-  "locator.qualifiedPath",
-  "locator.symbolContext",
-]);
-
 export function compareSearchJson(
   actual: unknown,
   expected: unknown,
@@ -2103,231 +2075,14 @@ export function compareSearchJson(
   };
   const actualStable = stable(actual);
   const expectedStable = stable(expected);
-  const diff = compareJsonFields(actualStable, expectedStable, (path) => {
-    if (path === "progress.indexingEstimates") return true;
-    const hit = /^(?:result\.)?results\.\d+\.(.+)$/.exec(path)?.[1];
-    if (hit && PUBLIC_API_SEARCH_HIT_GAPS.has(hit)) return true;
-    return /^(?:(?:result\.)?sourceStatus\.\d+|progress\.targets\.\d+)\.(?:indexingStatus|targetResolution\.(?:requested|resolvedRequested|served)\.(?:committedAt|releaseCorrespondence))$/.test(
-      path,
-    );
-  });
-  const actualProgress = asComparisonRecord(
-    asComparisonRecord(actualStable)?.progress,
-  );
-  const expectedProgress = asComparisonRecord(
-    asComparisonRecord(expectedStable)?.progress,
-  );
-  const estimates = expectedProgress?.indexingEstimates;
-  if (
-    actualProgress?.indexingEstimates === undefined &&
-    Array.isArray(estimates) &&
-    estimates.length &&
-    diff.unexpected.includes("progress.next")
-  ) {
-    const difference = estimatedPollWaitDifference(
-      actualProgress?.next,
-      expectedProgress?.next,
-    );
-    if (difference) {
-      diff.unexpected = diff.unexpected.filter(
-        (path) => path !== "progress.next",
-      );
-      diff.known.push(`progress.next ${difference}`);
-    }
-  }
-  return diff;
+  return compareJsonFields(actualStable, expectedStable, () => false);
 }
 
 export function compareSearchText(
   actual: string,
   expected: string,
 ): PackageComparison {
-  const known = new Set<string>();
-  if (actual === expected) return { known: [], unexpected: [] };
-  const sections = (text: string): string[] =>
-    text.split(/\n\n(?=\[\d+\] |Read:\n|More results:\n|Follow-up:\n)/);
-  const observed = sections(actual);
-  const baseline = sections(expected).filter((entry) => {
-    if (
-      !entry.startsWith("Read:\n") ||
-      observed.some((other) => other.startsWith("Read:\n"))
-    )
-      return true;
-    known.add("exact producer read action");
-    return false;
-  });
-  const same =
-    observed.length === baseline.length &&
-    observed.every((section, index) => {
-      const reference = baseline[index];
-      if (reference === undefined) return false;
-      if (section === reference) return true;
-      if (index === 0) {
-        const sourceDate =
-          / \(committed \d{4}-\d{2}-\d{2}\)$|committed \d{4}-\d{2}-\d{2}, /gm;
-        const foldRows = (value: string): string =>
-          value.replace(/(^ {2}- [^\n]+)\n {4}([^\n]+)/gm, "$1 $2");
-        const withoutDates = reference.replace(sourceDate, "");
-        if (
-          withoutDates !== reference &&
-          foldRows(section) === foldRows(withoutDates)
-        ) {
-          known.add("source commit dates");
-          return true;
-        }
-        return false;
-      }
-      if (
-        section.includes(" [docs page] ") &&
-        reference.startsWith(`${section}\n`)
-      ) {
-        known.add("documentation preview");
-        return true;
-      }
-      const [header, ...body] = reference.split("\n");
-      if (
-        header?.startsWith("[") &&
-        reference.includes("\n") &&
-        body.every((line) => /^(?: {2}- |[ >] +\d+ \|)/.test(line))
-      ) {
-        if (
-          section === header ||
-          (header.endsWith(" [repo code]") &&
-            section.startsWith(`${header} - `) &&
-            !section.includes("\n"))
-        ) {
-          known.add("matched repository source and semantic context");
-          return true;
-        }
-      }
-      return false;
-    });
-  return { known: [...known], unexpected: same ? [] : ["search text"] };
-}
-
-function estimatedPollWaitDifference(
-  actual: unknown,
-  expected: unknown,
-): string | undefined {
-  const command =
-    /^(?:(?:githits search-status .+ --wait )|(?:search_status search_ref="(?:[^"\\]|\\.)*" wait_timeout_ms=))(\d+)$/;
-  const observed =
-    typeof actual === "string" ? command.exec(actual.trim()) : null;
-  const baseline =
-    typeof expected === "string" ? command.exec(expected.trim()) : null;
-  const observedWait = observed?.[1];
-  const baselineWait = baseline?.[1];
-  if (
-    !observed ||
-    !baseline ||
-    observedWait !== "30000" ||
-    !baselineWait ||
-    baselineWait === observedWait
-  )
-    return undefined;
-  if (
-    observed[0].slice(0, -observedWait.length) !==
-    baseline[0].slice(0, -baselineWait.length)
-  )
-    return undefined;
-  return `estimate-based wait (Rust ${observedWait} ms, TypeScript ${baselineWait} ms)`;
-}
-
-export function compareActiveSearchStatusText(
-  actual: string,
-  expected: string,
-  observedTarget: unknown,
-): PackageComparison {
-  const diff = compareSearchText(actual, expected);
-  if (diff.unexpected.length === 0) return diff;
-  const target = asComparisonRecord(observedTarget);
-  if (typeof target?.requested !== "string") return diff;
-  const requested = target.requested;
-  const resolved =
-    typeof target.resolvedRequested === "string"
-      ? target.resolvedRequested
-      : undefined;
-  const compact = resolved?.split("@").at(-1);
-  const headers = [
-    `- ${requested}`,
-    `- ${requested} -> ${resolved}`,
-    `- ${requested} -> ${compact}`,
-  ];
-  const parts = (text: string): string[] => text.split("\n\n");
-  const reference = parts(expected);
-  const prose = parts(actual);
-  if (
-    reference[0] !== "No results available yet." ||
-    prose[0] !==
-      "No results available yet.\n  Requested target is being indexed; no current snapshot is available yet." ||
-    !reference[1]?.startsWith("Preparing:\n") ||
-    !reference[1]
-      .split("\n")
-      .some((line) => line.trim() === `Requested: ${requested}`)
-  )
-    return diff;
-
-  const group = prose[1]?.split("\n");
-  if (!group || !headers.includes(group[0] ?? "")) return diff;
-  const readiness = group
-    .slice(1)
-    .map((line) => line.trim())
-    .join(" ");
-  const alternatives = indexedAlternatives(target);
-  if (
-    alternatives
-      ? readiness !== alternatives
-      : !["indexing", "pending"].includes(readiness)
-  )
-    return diff;
-
-  const actualFooter = prose.slice(2).join("\n\n");
-  const expectedFooter = reference.slice(2).join("\n\n");
-  const poll = "Follow-up:\n";
-  if (!actualFooter.startsWith(poll) || !expectedFooter.startsWith(poll))
-    return diff;
-  const waitDifference = estimatedPollWaitDifference(
-    actualFooter.slice(poll.length),
-    expectedFooter.slice(poll.length),
-  );
-  if (actualFooter !== expectedFooter && !waitDifference) return diff;
-  return {
-    known: [
-      "search preparation estimates and attribution",
-      ...(waitDifference ? [waitDifference] : []),
-    ],
-    unexpected: [],
-  };
-}
-
-function indexedAlternatives(
-  target: Record<string, unknown>,
-): string | undefined {
-  const groups = [
-    ["versions", target.availableVersions],
-    ["refs", target.availableRefs],
-    ["suggested refs", target.suggestedRefs],
-  ] as const;
-  const labels = groups.flatMap(([label, values]) => {
-    if (!Array.isArray(values)) return [];
-    const alternatives = [
-      ...new Set(
-        values.flatMap((value) => {
-          const artifact = asComparisonRecord(value);
-          const name =
-            label === "versions"
-              ? (artifact?.version ?? artifact?.ref)
-              : artifact?.ref;
-          return typeof name === "string" ? [name] : [];
-        }),
-      ),
-    ];
-    if (!alternatives.length) return [];
-    const extra =
-      alternatives.length > 3 ? ` (+${alternatives.length - 3} more)` : "";
-    return [`${label} ${alternatives.slice(0, 3).join(", ")}${extra}`];
-  });
-  return labels.length > 0 ? `indexed: ${labels.join(", ")}` : undefined;
+  return { known: [], unexpected: actual === expected ? [] : ["search text"] };
 }
 
 function searchHelpChoices(help: string, option: string): string {
@@ -2655,11 +2410,7 @@ async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {
         if (baseline !== undefined)
           reportToolComparison(
             `same-ref ${surface} status text`,
-            compareActiveSearchStatusText(
-              rendered,
-              baseline,
-              Array.isArray(progress.targets) ? progress.targets[0] : undefined,
-            ),
+            compareSearchText(rendered, baseline),
           );
       }
     }

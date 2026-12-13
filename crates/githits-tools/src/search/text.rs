@@ -51,7 +51,7 @@ pub(super) fn render(outcome: &SearchOutcome, mut options: SearchTextOptions) ->
     ) {
         lines.extend(prose(&notice, "", options.width));
     }
-    context.render(&mut lines, options);
+    context.render(&mut lines, options, observation);
     let warnings = snapshot.map_or(&observation.query_warnings, |snapshot| {
         &snapshot.query_warnings
     });
@@ -65,6 +65,15 @@ pub(super) fn render(outcome: &SearchOutcome, mut options: SearchTextOptions) ->
     if !hits.is_empty() {
         lines.push(String::new());
         hits::render(&mut lines, hits, options);
+        if let Some(read) = hits.iter().find_map(|hit| hit.read.as_ref()) {
+            let action = super::evidence::action(read, options.syntax);
+            footer(
+                &mut lines,
+                "Read:",
+                vec![color(&action, "\x1b[2m", options.color)],
+                options.color,
+            );
+        }
     }
     if has_more && let Some(evidence) = snapshot {
         let next_offset = evidence.page.offset + evidence.page.returned;
@@ -198,6 +207,11 @@ fn follow_up(
     let mut lines = Vec::new();
     let wrapped = |value: &str| prose(value, "", options.width - 2);
     if matches!(lifecycle, Lifecycle::Active(_)) {
+        let entries = observation
+            .progress
+            .as_ref()
+            .map_or(&[][..], |progress| progress.indexing_estimates.as_slice());
+        let wait = crate::indexing::wait(entries, None);
         if use_results {
             lines.extend(wrapped("Use the results above."));
             lines.extend(wrapped("For newer results (order may change):"));
@@ -214,16 +228,16 @@ fn follow_up(
                         .all(|ch| ch.is_ascii_alphanumeric() || b"-._".contains(&ch))
                         && !reference.starts_with('-')
                     {
-                        format!("githits search-status {reference} --wait {DEFAULT_WAIT_MS}")
+                        format!("githits search-status {reference} --wait {wait}")
                     } else {
                         format!(
-                            "githits search-status --wait {DEFAULT_WAIT_MS} -- {}",
+                            "githits search-status --wait {wait} -- {}",
                             shell_quote(reference)
                         )
                     }
                 }
                 SearchSyntax::Mcp => format!(
-                    "search_status search_ref={} wait_timeout_ms={DEFAULT_WAIT_MS}",
+                    "search_status search_ref={} wait_timeout_ms={wait}",
                     json!(reference)
                 ),
             };

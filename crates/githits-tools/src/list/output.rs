@@ -1,12 +1,11 @@
-use super::{DEFAULT_LIST_WAIT_MS, ListSyntax, ListTextOptions};
+use super::{ListSyntax, ListTextOptions};
 use crate::format::{
     shell_quote,
     source::{SourceResolution, effective_width, source_bullet},
     wrap,
 };
-use githits_api::{
-    ListAvailableVersion, ListEntry, ListIdentity, ListResponse, ListTargetResolution,
-};
+use crate::indexing;
+use githits_api::{ListAvailableVersion, ListEntry, ListResponse, ListTargetResolution};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -39,6 +38,7 @@ pub(super) fn json(result: &ListResponse) -> Value {
     });
     let upper = |value: &Option<String>| value.as_ref().map(|value| value.to_ascii_uppercase());
     json!({
+        "hint":result.hint,"indexingEstimates":indexing::estimates(&result.indexing_estimates),
         "inventoryKind": result.inventory_kind.to_ascii_uppercase(),
         "requestedTarget": result.requested_target,
         "canonicalTarget": result.canonical_target,
@@ -60,33 +60,21 @@ pub(super) fn json(result: &ListResponse) -> Value {
         })),
         "targetResolution": result.target_resolution.as_ref().map(resolution),
         "availableVersions": result.available_versions.as_deref().map(versions),
-        "indexingEstimate": result.indexing_estimate.as_ref().map(|value| json!({
-            "lowerSeconds": value.lower_seconds, "upperSeconds": value.upper_seconds,
-            "elapsedSeconds": value.elapsed_seconds, "sampleCount": value.sample_count,
-            "source": value.source,
-        })),
+        "indexingEstimate":result.indexing_estimate.as_ref().map(indexing::duration),
     })
 }
 
 fn resolution(value: &ListTargetResolution) -> Value {
     json!({
-        "requested": value.requested.as_ref().map(identity),
-        "resolvedRequested": value.resolved_requested.as_ref().map(identity),
-        "served": value.served.as_ref().map(identity),
+        "requested": value.requested.as_ref().map(crate::format::source::identity_json),
+        "resolvedRequested": value.resolved_requested.as_ref().map(crate::format::source::identity_json),
+        "served": value.served.as_ref().map(crate::format::source::identity_json),
         "freshness": value.freshness,
         "freshnessReason": value.freshness_reason,
         "indexingRef": value.indexing_ref,
         "availableVersions": versions(&value.available_versions),
         "availableRefs": versions(&value.available_refs),
         "suggestedRefs": versions(&value.suggested_refs),
-    })
-}
-
-fn identity(value: &ListIdentity) -> Value {
-    json!({
-        "kind": value.kind, "registry": value.registry, "packageName": value.package_name,
-        "version": value.version, "repoUrl": value.repo_url, "gitRef": value.git_ref,
-        "commitSha": value.commit_sha,
     })
 }
 
@@ -118,7 +106,9 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
         .map(SourceResolution::from);
     let site_target = site.then(|| shared_site_target(&result.entries)).flatten();
     let mut lines = Vec::new();
-    if paths.is_empty() {
+    if let Some(hint) = &result.hint {
+        lines.push(wrap(&escape(hint), effective_width(options.width), false));
+    } else if paths.is_empty() {
         lines.push(empty_message(site, pending).into());
     }
     if site {
@@ -162,13 +152,33 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
             .as_ref()
             .is_some_and(|value| !value.is_empty());
     lines.extend(paths);
-    if pending {
-        append_preparing(
-            &mut lines,
-            &result.requested_target,
-            "indexing",
-            options.width,
-        );
+
+    if !result.indexing_estimates.is_empty() {
+        lines.push(String::new());
+        lines.push("Preparing:".into());
+        for entry in &result.indexing_estimates {
+            indexing::preparation(&mut lines, entry, effective_width(options.width));
+        }
+    } else if pending {
+        if let Some(single) = &result.indexing_estimate {
+            lines.push(String::new());
+            lines.push("Preparing:".into());
+            lines.push(source_bullet(
+                &format!(
+                    "{} (indexing, {})",
+                    escape(&result.requested_target),
+                    indexing::timing(single)
+                ),
+                options.width,
+            ));
+        } else {
+            append_preparing(
+                &mut lines,
+                &result.requested_target,
+                "indexing",
+                options.width,
+            );
+        }
     }
     if !site
         && let (Some(provenance), Some(resolution)) = (provenance, &result.target_resolution)
@@ -198,7 +208,15 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
     }
     if pending {
         lines.push(String::new());
-        lines.push(retry_action(options.syntax, refresh, has_after));
+        lines.push(retry_action(
+            options.syntax,
+            refresh,
+            has_after,
+            indexing::wait(
+                &result.indexing_estimates,
+                result.indexing_estimate.as_ref(),
+            ),
+        ));
     }
     lines.join("\n")
 }
@@ -243,18 +261,20 @@ fn recovery_details(resolution: &ListTargetResolution) -> Vec<String> {
     details
 }
 
-pub(super) fn retry_action(syntax: ListSyntax, refresh: bool, has_after: bool) -> String {
+pub(super) fn retry_action(
+    syntax: ListSyntax,
+    refresh: bool,
+    has_after: bool,
+    wait_ms: u32,
+) -> String {
     let retry = if refresh {
         "To check for newer results, retry list"
     } else {
         "Retry this list"
     };
     let (wait, after) = match syntax {
-        ListSyntax::Cli => (format!("--wait {DEFAULT_LIST_WAIT_MS}"), " Omit --after."),
-        ListSyntax::Mcp => (
-            format!("wait_timeout_ms={DEFAULT_LIST_WAIT_MS}"),
-            " Omit after.",
-        ),
+        ListSyntax::Cli => (format!("--wait {wait_ms}"), " Omit --after."),
+        ListSyntax::Mcp => (format!("wait_timeout_ms={wait_ms}"), " Omit after."),
     };
     format!("{retry} with {wait}.{}", if has_after { after } else { "" })
 }

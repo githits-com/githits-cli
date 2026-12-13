@@ -12,6 +12,7 @@ regex = "1"
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 time = { workspace = true, features = ["formatting", "macros"] }
+unicode-segmentation = "1"
 unicode-width = "0.2"
 
 [dev-dependencies]

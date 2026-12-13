@@ -1,5 +1,5 @@
 use super::{
-    SearchOutcome, SearchQuery, active,
+    SearchOutcome, SearchQuery, SearchSyntax, active, evidence,
     input::{DEFAULT_LIMIT, DEFAULT_WAIT_MS},
     source,
 };
@@ -130,7 +130,8 @@ fn hit(hit: &SearchHit) -> Value {
         hit.fresh_target_label.as_deref(),
         hit.served_target_label.as_deref(),
     ) && freshness.is_some_and(source::trust_relevant);
-    compact(json!({
+    let mut result = compact(json!({
+        "followUp":hit.read.as_ref().map(|read|evidence::action(read,SearchSyntax::Mcp)),
         "type": hit.result_type,
         "target": source::label(&hit.target_label, repo),
         "requestedTarget": show_freshness.then(|| source::qualified(hit.requested_target_label.as_deref(), repo)).flatten(),
@@ -146,12 +147,36 @@ fn hit(hit: &SearchHit) -> Value {
             "gitRef": loc.git_ref, "commitSha": loc.commit_sha, "requestedRef": loc.requested_ref,
             "filePath": loc.file_path, "repositoryFilePath": loc.repository_file_path,
             "startLine": loc.start_line, "endLine": loc.end_line,
+            "indexedRange": loc.indexed_range.as_ref().map(|range| json!({
+                "startLine": range.start_line, "endLine": range.end_line,
+            })),
+            "symbolContext": loc.symbol_context.as_ref().map(|symbol| compact(json!({
+                "name": symbol.name, "qualifiedPath": symbol.qualified_path,
+                "relation": symbol.relation, "kind": symbol.kind,
+                "definitionRange": symbol.definition_range.as_ref().map(|range| json!({
+                    "filePath": range.file_path, "repositoryFilePath": range.repository_file_path,
+                    "startLine": range.start_line, "endLine": range.end_line,
+                })),
+            }))),
+            "qualifiedPath": loc.qualified_path.as_ref().filter(|name| Some(*name) != hit.title.as_ref()),
+            "kind": loc.kind, "category": loc.category, "language": loc.language,
             "evidenceRange": loc.evidence_range.as_ref().map(|range| compact(json!({
                 "startLine": range.start_line, "endLine": range.end_line, "matchLine": range.match_line,
                 "rangeKind": range.range_kind, "matchSpansTruncated": range.match_spans_truncated,
             }))),
         })),
-    }))
+    }));
+    result["repositoryEvidence"] = json!(
+        hit.repository_evidence
+            .as_ref()
+            .map(|e| evidence::repository(hit, e))
+    );
+    result["documentationPreview"] = json!(
+        hit.documentation_preview
+            .as_ref()
+            .map(|p| json!({"text":p.text,"highlights":p.highlights}))
+    );
+    result
 }
 
 fn hits_warning(hit: &SearchHit) -> Option<String> {
@@ -167,10 +192,11 @@ fn hits_warning(hit: &SearchHit) -> Option<String> {
 fn progress(obs: &SearchObservation) -> Option<Value> {
     let progress = obs.progress.as_ref()?;
     let status = obs.status.as_deref();
+    let wait = crate::indexing::wait(&progress.indexing_estimates, None);
     let next = status.map(|status| {
         if active(status) {
             format!(
-                "search_status search_ref={} wait_timeout_ms={DEFAULT_WAIT_MS}",
+                "search_status search_ref={} wait_timeout_ms={wait}",
                 json!(obs.search_ref),
             )
         } else {
@@ -179,6 +205,7 @@ fn progress(obs: &SearchObservation) -> Option<Value> {
     });
     Some(compact(json!({
         "status": upper(status),
+        "indexingEstimates":crate::indexing::estimates(&progress.indexing_estimates),
         "targetsReady": progress.targets_ready, "targetsTotal": progress.targets_total,
         "elapsedMs": progress.elapsed_ms, "query": progress.query,
         "requestedSources": nonempty(&progress.requested_sources),

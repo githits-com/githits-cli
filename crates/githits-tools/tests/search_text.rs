@@ -400,3 +400,66 @@ async fn unversioned_scoped_package_keeps_its_registry_and_scope_in_the_resolved
             .contains("- npm:@example/router latest -> npm:@example/router\n  searched: code")
     );
 }
+
+#[tokio::test]
+async fn partial_snapshot_keeps_numbered_source_and_exact_producer_action() {
+    let evidence = json!({
+        "matched_fields":["file_path"],
+        "matched_source":{"start_line":4,"end_line":6,"match_line":5,"range_kind":"syntax_context","match_spans_truncated":true,"lines_omitted_before":true,"lines_omitted_after":true,
+            "lines":[{"line_number":5,"text":"e\u{301}👩‍💻x","highlights":[[1,2]],"prefix_truncated":true,"suffix_truncated":true}]},
+        "semantic_context":{"scopes":[{"name":"router","qualified_path":"Demo.router","kind":"function","start_line":1,"end_line":9,"parameter_names":[],"symbol_ref":"opaque"}],
+            "scope_chain_truncated":true,"preferred_location":{"file_path":"file.rs","start_line":1,"end_line":9}}
+    });
+    let observation = json!({
+       "completed":false,"status":"indexing","search_ref":"fixture/with space","selected_fields":[],"query_warnings":[],
+       "progress":{"targets_ready":1,"targets_total":2,"elapsed_ms":1,"query":"router","sources":["code"],"requested_sources":[],"filters":{},"requested_targets":[],"targets":[],
+           "indexing_estimates":[{"kind":"repository","targets":["npm:other"],"estimate":{"lower_seconds":20,"upper_seconds":45}}]},
+       "result":{"query":"router","query_warnings":[],"sources":["code"],"page":{"offset":0,"limit":1,"returned":1,"has_more":false},
+           "partial_results":true,"source_status":[],"results":[{
+           "id":"a","result_type":"repository_code","target_label":"npm:demo","title":"router",
+           "locator":{"file_path":"file.rs","indexed_range":{"start_line":1,"end_line":9},"language":"rust","qualified_path":"Demo.router"},
+           "read":{"target":"github:example/demo@abc","path":"-file:7","selector":"a'#%","start_line":2,"end_line":8},
+           "repository_evidence":evidence
+       }]}
+    });
+    let outcome = status(observation).await;
+    let json = outcome.json();
+    let hit = &json["result"]["results"][0];
+    assert_eq!(hit["locator"]["indexedRange"]["endLine"], 9);
+    assert_eq!(
+        hit["repositoryEvidence"]["matchedSource"]["lines"][0]["highlights"],
+        json!([[1, 2]])
+    );
+    assert_eq!(
+        hit["repositoryEvidence"]["semanticContext"]["preferredRead"]["startLine"],
+        1
+    );
+    assert_eq!(
+        hit["followUp"],
+        r#"read target="github:example/demo@abc" path="-file:7" selector="a'#%" start_line=2 end_line=8"#
+    );
+    let cli = outcome.text(SearchTextOptions {
+        syntax: SearchSyntax::Cli,
+        width: 42,
+        color: false,
+    });
+    for fact in [
+        "outer scopes omitted",
+        "function Demo.router | lines 1-9",
+        "lines omitted before",
+        "> 5 | ...e\u{301}👩‍💻x...",
+        "lines omitted after",
+        "Some matches are not highlighted",
+        "--literal-path",
+        "--lines 2-8 -- '-file:7'",
+        "--wait 60000",
+    ] {
+        assert!(cli.contains(fact), "{fact} missing from {cli}");
+    }
+    let mcp = outcome.text(SearchTextOptions {
+        color: true,
+        ..SearchTextOptions::default()
+    });
+    assert!(mcp.contains("e\u{301}\x1b[1m\x1b[33m👩‍💻\x1b[0mx"));
+    assert!(mcp.contains(hit["followUp"].as_str().unwrap()));
+}

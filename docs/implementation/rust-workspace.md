@@ -306,20 +306,15 @@ The client uses the same indexing deadline as list.
 
 The CLI supports raw output, verbose metadata, and JSON. For paths emitted by
 grep, pass `--literal-path` before the operands to preserve any line-like
-suffix in the path. Pass documentation URLs and page IDs as targets. For
-package and compact repository reads, an explicit symbol selector becomes a
-target fragment on the public request, with literal percent and hash characters
-encoded for the fragment parser. Full GitHub repository URLs are sent
-without their scheme to select code rather than hosted documentation. For
-other repository providers, use their compact form for a symbol lookup where
-available. Use an exact file path and line range otherwise. Read presents the
-returned candidates and uses the original target and selector in recovery
-guidance. The public API returns
-commit dates for resolved and served identities when known. The native tool
-passes those dates through in JSON and shows them in source provenance.
-Separate documentation heading selectors, symbol suggestions and explanatory
-messages, continuation, preparation estimates and some typed recovery
-evidence still depend on the public API.
+suffix in the path. Documentation URLs and page IDs are valid targets.
+Send an explicit heading or symbol as its own opaque query parameter, keeping
+the original repository scheme, ref, page path and bounds. A target fragment
+also works by itself. Reject blank selectors, controls and selector/fragment
+conflicts before transport. Both content and metadata are needed to distinguish
+binary, empty, bounded and whole reads and to present the served identity.
+Read preserves section and exclusion reasons even for unfamiliar values.
+Symbol suggestions, explanatory messages, code release correspondence,
+continuation and preparation estimates still depend on the public API.
 [Read field contract](https://github.com/githits-com/githits-cli/pull/608#field-contract)
 
 ### List
@@ -331,12 +326,20 @@ and text options. The tool sends a 30000 ms default wait on initial and
 continuation calls. Repeat the same selection and pass `nextCursor` verbatim
 to continue.
 
-Annotated text shows paths and read guidance. CLI `--silent` emits only
-paths. JSON preserves entry order, exact read and browse actions, source
-resolution and public preparation status. A retry to use a pinned repository
-instead of a package keeps the selection and drops the package's cursor.
-The [list field contract](https://github.com/githits-com/githits-cli/pull/611#public-api-field-contract)
-tracks missing guidance, aggregate estimates, provenance and typed recovery.
+Paths-only output requests no optional groups. Annotated text and JSON select
+aggregate indexing estimates and, for source inventories, resolution details.
+Select guidance for source text with path operands and for all JSON output,
+where a null hint is meaningful. JSON wins over CLI `--silent` and preserves
+entry order, read and browse actions, singular and aggregate timing, and
+requested and served identities. Text uses aggregate timing when available
+and labels commit dates and release correspondence by snapshot. Retrying
+another repository ref drops the prior cursor and retains selection filters.
+
+Read, list and search preserve the repository, requested ref and ordered
+indexed and suggested alternatives supplied on lookup errors. Only supplied
+alternatives can produce a replacement target. Preparation errors may include
+less evidence than successful inventory pages.
+[List field contract](https://github.com/githits-com/githits-cli/pull/611#public-api-field-contract)
 
 ### Search and search status
 
@@ -345,17 +348,23 @@ Deserialize arguments as `SearchInput` or `SearchStatusInput`, then call
 request through `SearchApi` and returns a `SearchOutcome`. Its `json()`
 projection preserves the difference between an initial response, a retained
 result snapshot, and progress without any result. Only active sessions offer a
-status action. The public API's exact locator fields are carried through, and
-the [search field contract](https://github.com/githits-com/githits-cli/pull/613#public-api-field-contract)
-tracks the unavailable evidence and follow-up actions.
+status action. Start and status select the same hit highlights, repository
+evidence, documentation previews, read actions, locator details, source
+indexing status, resolution details and aggregate progress estimates. The
+child groups select their parents. The highlights group is atomic even when
+only title spans are consumed. Summary text cannot substitute for a preview.
 
-`SearchOutcome::text()` uses the same typed observation to render source
-attribution, per-target coverage, search readiness, retained-session recovery,
-and result headers. The host chooses CLI or MCP syntax, width and color. The
-formatter retains exact cursor and locator operands and derives recovery from
-known session state. Repository and documentation snippets require the public
-API to supply the producer's evidence, and read actions require its exact
-follow-up locator.
+`SearchOutcome::text()` uses the typed observation to render provenance,
+coverage, preparation, semantic scopes, numbered source and preview text.
+Highlight spans are zero-based, half-open extended grapheme ranges. Text
+offers the first supplied read action in the caller's syntax. JSON carries
+each supplied action as `followUp` in tool syntax. Preserve all returned
+operands together even when the displayed hit has a different range.
+
+List and search base retry guidance on total estimated duration. Round the
+longest upper bound plus ten seconds up to the next ten-second boundary,
+with a 30-second floor for uncovered work and a 120-second cap. Elapsed
+time is informational. Timing alone cannot change a session's lifecycle.
 
 ## CLI and authentication
 

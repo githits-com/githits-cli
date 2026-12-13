@@ -1,4 +1,4 @@
-use crate::{ApiClient, ApiError, PublicProblem, indexing_deadline};
+use crate::{ApiClient, ApiError, RepositoryProblem, indexing_deadline};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use thiserror::Error;
@@ -19,6 +19,8 @@ pub struct ReadRequest {
     pub target: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selector: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_line: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -154,7 +156,7 @@ pub enum ReadError {
     #[error(transparent)]
     Transport(#[from] ApiError),
     #[error(transparent)]
-    Problem(#[from] Box<PublicProblem>),
+    Problem(#[from] Box<RepositoryProblem>),
 }
 
 impl ReadApi for ApiClient {
@@ -180,7 +182,8 @@ impl ReadApi for ApiClient {
             return serde_json::from_slice(&response.bytes)
                 .map_err(|_| ApiError::MalformedResponse.into());
         }
-        let problem = response.public_problem(|problem| problem)?;
+        let problem =
+            response.public_problem(|problem: &mut RepositoryProblem| &mut problem.common)?;
         Err(Box::new(problem).into())
     }
 }

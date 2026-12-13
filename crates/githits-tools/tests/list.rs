@@ -118,8 +118,8 @@ async fn site_paths_and_page_actions_keep_their_own_exact_operands() {
             {"mode":"full","outcome":"FAILED"}, {"mode":"incremental","outcome":"SUPERSEDED"}, {"mode":null,"outcome":"TIMEOUT"},
         ])
     );
-    assert!(payload.get("hint").is_none());
-    assert!(payload.get("indexingEstimates").is_none());
+    assert_eq!(payload.get("hint"), Some(&Value::Null));
+    assert_eq!(payload["indexingEstimates"], json!([]));
     assert!(payload["preparation"].get("repairLimitReached").is_none());
 }
 
@@ -368,7 +368,7 @@ async fn source_inventory_json_preserves_metadata_provenance_and_timing() {
     assert_eq!(
         payload,
         json!({
-            "inventoryKind":"SOURCE","requestedTarget":target,"canonicalTarget":target,
+            "hint":null,"indexingEstimates":[],"inventoryKind":"SOURCE","requestedTarget":target,"canonicalTarget":target,
             "entries":[
                 {"kind":"FILE","path":"src/main.ts","title":null,"language":"typescript","fileType":"source",
                  "intent":"PRODUCTION","byteSize":120,"lineCount":6,"contentHash":"fixture-hash",
@@ -382,10 +382,10 @@ async fn source_inventory_json_preserves_metadata_provenance_and_timing() {
             "resolution":{"requestedVersion":"1.2.3","requestedRef":null,"resolvedRef":"v1.2.3","commitSha":"0123456789abcdef"},
             "targetResolution":{
                 "requested":{"kind":"package_exact_version","registry":"npm","packageName":"demo","version":"1.2.3",
-                             "repoUrl":null,"gitRef":null,"commitSha":null},
+                             "repoUrl":null,"gitRef":null,"commitSha":null,"releaseCorrespondence":null},
                 "resolvedRequested":null,
                 "served":{"kind":null,"registry":null,"packageName":null,"version":null,
-                          "repoUrl":"https://github.com/example/demo","gitRef":"v1.2.3","commitSha":"0123456789abcdef"},
+                          "repoUrl":"https://github.com/example/demo","gitRef":"v1.2.3","commitSha":"0123456789abcdef","releaseCorrespondence":null},
                 "freshness":"fallback_recent","freshnessReason":"requested_ref_indexing","indexingRef":"fixture-indexing",
                 "availableVersions":[{"ref":"v1.2.3","version":"1.2.3"}],"availableRefs":[],"suggestedRefs":[{"ref":"main","version":null}]
             },
@@ -394,4 +394,133 @@ async fn source_inventory_json_preserves_metadata_provenance_and_timing() {
             "inventoryState":null,"crawlStatus":null,"coverageState":null,"coverageReason":null,"preparation":null
         })
     );
+}
+
+#[tokio::test]
+async fn ref_recovery_keeps_the_requested_paths_and_drops_the_cursor() {
+    let target = "github:example/demo@absent";
+    for syntax in [ListSyntax::Mcp, ListSyntax::Cli] {
+        let api = Inventory {
+            expected: json!({"target":target,"paths":["src/"],"wait_timeout_ms":30000,"after":"old"}),
+            response: Err(
+                json!({"status":404,"code":"REF_NOT_FOUND","detail":"Missing ref.","repo_url":"https://github.com/example/demo","git_ref":"absent","available_refs":[],"suggested_refs":[{"ref":"branch/new","version":null}]}),
+            ),
+        };
+        let error = input(json!({"target":target,"paths":["src/"],"after":"old"}))
+            .prepare(syntax)
+            .unwrap()
+            .run(&api, options(syntax, false))
+            .await
+            .unwrap_err();
+        let details = error.details.unwrap();
+        assert_eq!(details["availableRefs"], json!([]));
+        assert_eq!(details["requestedRef"], "absent");
+        let action = details["action"].as_str().unwrap();
+        assert!(
+            action.contains("https://github.com/example/demo@branch/new")
+                && action.contains("src/")
+                && !action.contains("old")
+        );
+    }
+}
+
+#[tokio::test]
+async fn selects_only_the_inventory_groups_consumed_by_the_output() {
+    use githits_api::ListGroup::{self, *};
+    struct Fields(Vec<ListGroup>);
+    impl ListApi for Fields {
+        async fn list(&self, request: &ListRequest) -> Result<ListResponse, ListError> {
+            assert_eq!(request.fields, self.0);
+            Ok(serde_json::from_value(json!({
+                "inventory_kind":"source","requested_target":request.target,"has_more":false,"entries":[]
+            })).unwrap())
+        }
+    }
+    for (target, paths, format, silent, groups) in [
+        ("npm:demo", vec!["src/"], "text", true, vec![]),
+        (
+            "npm:demo",
+            vec![],
+            "json",
+            true,
+            vec![Hint, IndexingEstimates, ResolutionDetails],
+        ),
+        (
+            "npm:demo",
+            vec![],
+            "text",
+            false,
+            vec![IndexingEstimates, ResolutionDetails],
+        ),
+        (
+            "npm:demo",
+            vec!["a/"],
+            "text",
+            false,
+            vec![Hint, IndexingEstimates, ResolutionDetails],
+        ),
+        (
+            "site:docs.example.test",
+            vec!["guide"],
+            "text",
+            false,
+            vec![IndexingEstimates],
+        ),
+        (
+            "site:docs.example.test",
+            vec![],
+            "json",
+            false,
+            vec![Hint, IndexingEstimates],
+        ),
+    ] {
+        let output = input(json!({"target":target,"paths":paths,"format":format}))
+            .prepare(ListSyntax::Cli)
+            .unwrap()
+            .run(&Fields(groups), options(ListSyntax::Cli, silent))
+            .await
+            .unwrap();
+        if format == "json" {
+            assert_eq!(
+                serde_json::from_str::<Value>(&output).unwrap().get("hint"),
+                Some(&Value::Null)
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn aggregate_timing_supersedes_singular_and_distinguishes_requested_from_served() {
+    let target = "npm:demo@2";
+    let mut page = json!({
+       "inventory_kind":"source","requested_target":target,"has_more":false,"entries":[],
+       "code_index_state":"indexing","indexing_estimate":{"lower_seconds":20,"upper_seconds":65},
+       "indexing_estimates":[{"kind":"repository","targets":[target],"estimate":{"lower_seconds":5,"upper_seconds":9}}],
+       "target_resolution":{
+           "freshness":"fallback_recent","available_refs":[],"suggested_refs":[],"available_versions":[],
+           "resolved_requested":{"repo_url":"https://github.com/x/y","commit_sha":"123456789","committed_at":"2026-03-01T10:00:00Z","release_correspondence":"tag_inferred"},
+           "served":{"repo_url":"https://github.com/x/y","commit_sha":"987654321","committed_at":"2025-03-01T10:00:00Z","release_correspondence":"unverified"}
+       }
+    });
+    for (timing, wait) in [("5-9s", 20000), ("20-65s", 80000)] {
+        let api = Inventory {
+            expected: json!({"target":target,"wait_timeout_ms":30000}),
+            response: Ok(page.clone()),
+        };
+        let text = input(json!({"target":target}))
+            .prepare(ListSyntax::Cli)
+            .unwrap()
+            .run(&api, options(ListSyntax::Cli, false))
+            .await
+            .unwrap();
+        for fact in [
+            timing,
+            &format!("--wait {wait}"),
+            "98765432 (committed 2025-03-01, release: unverified",
+            "12345678 (committed 2026-03-01, release: tag inferred",
+        ] {
+            assert!(text.contains(fact), "{fact} missing in {text}");
+        }
+        page["indexing_estimates"] = json!([]);
+    }
 }

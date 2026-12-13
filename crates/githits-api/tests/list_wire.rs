@@ -13,6 +13,7 @@ const SITE: &str = include_str!("fixtures/list-site.json");
 fn request(target: &str) -> ListRequest {
     ListRequest {
         target: target.into(),
+        fields: vec![],
         paths: Vec::new(),
         recursive: None,
         file_types: Vec::new(),
@@ -196,5 +197,38 @@ async fn rejects_a_page_that_cannot_be_continued() {
             failure,
             Err(ListError::Transport(ApiError::MalformedResponse))
         ));
+    }
+}
+
+#[tokio::test]
+async fn optional_inventory_groups_belong_only_in_the_query() {
+    use githits_api::ListGroup::*;
+    for (fields, query) in [
+        (
+            vec![Hint, IndexingEstimates, ResolutionDetails],
+            "hint%2Cindexing_estimates%2Cresolution_details",
+        ),
+        (
+            vec![IndexingEstimates, ResolutionDetails],
+            "indexing_estimates%2Cresolution_details",
+        ),
+        (vec![Hint, IndexingEstimates], "hint%2Cindexing_estimates"),
+        (vec![IndexingEstimates], "indexing_estimates"),
+    ] {
+        let (url, capture) = server(200, SOURCE).await;
+        let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+        client
+            .list(&ListRequest {
+                fields,
+                ..request("npm:demo")
+            })
+            .await
+            .unwrap();
+        let wire = capture.await.unwrap();
+        assert!(wire.starts_with(&format!("POST /v1/list?fields={query} HTTP/1.1")));
+        assert_eq!(
+            serde_json::from_str::<Value>(wire.split_once("\r\n\r\n").unwrap().1).unwrap(),
+            json!({"target":"npm:demo","wait_timeout_ms":0})
+        );
     }
 }

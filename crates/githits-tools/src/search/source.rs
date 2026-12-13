@@ -54,6 +54,14 @@ fn row_payload(
     let unusual_state = row.code_index_state.as_deref().is_some_and(|state| {
         state != "current" && (state != "stale" || stale) && (!completed || !preparing(state))
     });
+    let indexing = row.indexing_status.as_deref().filter(|state| {
+        (empty && extra.is_none_or(|e| e.contributors.is_empty()))
+            || (*state != "indexed" && !(completed && preparing(state)))
+    });
+    let release = [req_identity, fresh_identity, served_identity]
+        .into_iter()
+        .flatten()
+        .any(|id| id.release_correspondence.is_some());
     let contributors = extra.and_then(|extra| nonempty(&extra.contributors));
     let coverage = contributors
         .is_none()
@@ -89,6 +97,8 @@ fn row_payload(
         || contributors.is_some()
         || !notes.is_empty()
         || unusual_state
+        || indexing.is_some()
+        || release
         || coverage.is_some()
         || suggested_sites.is_some()
         || issues.iter().any(|(_, values)| !values.is_empty())
@@ -114,7 +124,7 @@ fn row_payload(
     let payload = compact(json!({
         "source": row.source, "targetLabel": target,
         "requestedTarget": display_requested, "freshTarget": display_fresh, "servedTarget": display_served,
-        "targetResolution": provenance.filter(|p| contributors.is_none() || !resolution_notes(p, None).is_empty()).map(|scope| resolution(scope, None)),
+        "indexingStatus":upper(indexing), "targetResolution": provenance.filter(|p| release || contributors.is_none() || !resolution_notes(p, None).is_empty()).map(|scope| resolution(scope, None)),
         "codeIndexState": if unusual_state || (empty && contributors.is_none()) { upper(row.code_index_state.as_deref()) } else { None },
         "resultCount": row.result_count.filter(|count| contributors.is_none() && (empty || *count > 0)),
         "ignoredFilters": nonempty(&row.ignored_filters), "incompatibleFilters": nonempty(&row.incompatible_filters),
@@ -149,6 +159,12 @@ fn row_payload(
             && let Some(reason) = coverage_warning(row.coverage.as_ref())
         {
             reasons.push(reason);
+        }
+        if let Some(state) = indexing.filter(|state| {
+            !matches!(*state, "indexed" | "stale")
+                && Some(*state) != row.code_index_state.as_deref()
+        }) {
+            reasons.push(format!("indexing status {}", state.to_ascii_uppercase()));
         }
         for (kind, values) in issues {
             if !values.is_empty() {
@@ -247,10 +263,9 @@ pub(super) fn resolution(scope: &SearchResolution, target: Option<&SearchTargetD
 }
 
 fn identity(value: &SearchIdentity) -> Value {
-    compact(json!({
-        "kind": value.kind, "registry": value.registry, "packageName": value.package_name, "version": value.version,
-        "repoUrl": value.repo_url, "gitRef": value.git_ref, "commitSha": value.commit_sha,
-    }))
+    let mut result = compact(crate::format::source::identity_json(value));
+    result["releaseCorrespondence"] = json!(value.release_correspondence);
+    result
 }
 
 pub(super) fn alternatives(values: &[SearchAlternative]) -> Vec<Value> {
@@ -553,10 +568,13 @@ fn identity_label(identity: Option<&SearchIdentity>) -> Option<String> {
             .or(identity.kind.as_deref())
             .map(str::to_owned);
     };
-    Some(sha.filter(|sha| Some(*sha) != git_ref).map_or_else(
-        || target.clone(),
-        |sha| format!("{target} (commit {})", short(sha)),
-    ))
+    Some(
+        sha.filter(|sha| identity.package_name.is_some() || Some(*sha) != git_ref)
+            .map_or_else(
+                || target.clone(),
+                |sha| format!("{target} (commit {})", short(sha)),
+            ),
+    )
 }
 
 #[cfg(test)]

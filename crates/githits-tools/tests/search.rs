@@ -6,8 +6,13 @@ use serde_json::{Value, json};
 
 const GROUPS: &[SearchGroup] = &[
     SearchGroup::ResultsWithHighlights,
-    SearchGroup::Sources,
-    SearchGroup::Progress,
+    SearchGroup::RepositoryEvidence,
+    SearchGroup::DocumentationPreview,
+    SearchGroup::Read,
+    SearchGroup::LocatorDetails,
+    SearchGroup::IndexingStatus,
+    SearchGroup::IndexingEstimates,
+    SearchGroup::ResolutionDetails,
 ];
 
 struct Api {
@@ -107,6 +112,8 @@ async fn start_preserves_order_and_exact_available_locator_evidence() {
             "query_warnings":[],"result":{
                 "query":"guide","query_warnings":["parser warning"],"sources":["docs"],"partial_results":false,
                 "results":[{"id":"fixture","result_type":"documentation_page","target_label":"site:docs.example.test/guide","title":"Guides","highlights":{"title":[[0,6]]},
+                    "read":{"target":"https://docs.example.test/guide/","selector":"a#b"},
+                    "documentation_preview":{"text":"A guide","highlights":[[2,7]]},
                     "summary":"Public summary is not the producer's documentation preview.",
                     "locator":{"page_id":"fixture-page","docs_read_target":"https://docs.example.test/guide/","source_kind":"crawled","start_line":2,"end_line":5}}],
                 "page":{"offset":4,"limit":2,"returned":1,"has_more":true},
@@ -135,6 +142,7 @@ async fn start_preserves_order_and_exact_available_locator_evidence() {
         output["results"],
         json!([{
             "type":"documentation_page","target":"site:docs.example.test/guide","title":"Guides","highlights":{"title":[[0,6]]},
+        "followUp":"read target=\"https://docs.example.test/guide/\" selector=\"a#b\"","documentationPreview":{"text":"A guide","highlights":[[2,7]]},"repositoryEvidence":null,
         "locator":{"pageId":"fixture-page","docsReadTarget":"https://docs.example.test/guide/","sourceKind":"CRAWLED","startLine":2,"endLine":5}
         }])
     );
@@ -157,7 +165,7 @@ async fn status_distinguishes_active_no_snapshot_and_terminal_retained_snapshot(
     let mut observation = json!({
         "completed":false, "search_ref":"reference/with %25", "status":"indexing", "query_warnings":[], "selected_fields":["results","progress"],
         "progress":{
-            "targets_ready":0,"targets_total":1,"elapsed_ms":23,"query":"guide","sources":["docs"],"requested_sources":["auto"],
+            "indexing_estimates":[{"kind":"site","targets":["site:docs.example.test"],"estimate":{"upper_seconds":35}}],"targets_ready":0,"targets_total":1,"elapsed_ms":23,"query":"guide","sources":["docs"],"requested_sources":["auto"],
             "target_mode":"sites","requested_targets":[{"site":"site:docs.example.test"}],"filters":{},"targets":[]
         }
     });
@@ -176,10 +184,13 @@ async fn status_distinguishes_active_no_snapshot_and_terminal_retained_snapshot(
     assert!(active.get("result").is_none());
     assert_eq!(
         active["progress"]["next"],
-        "search_status search_ref=\"reference/with %25\" wait_timeout_ms=30000"
+        "search_status search_ref=\"reference/with %25\" wait_timeout_ms=50000"
     );
     assert_eq!(active["progress"]["targetMode"], "SITES");
-    assert!(active["progress"].get("indexingEstimates").is_none());
+    assert_eq!(
+        active["progress"]["indexingEstimates"][0]["estimate"]["upperSeconds"],
+        35
+    );
 
     observation["status"] = json!("deferred");
     observation["result"] = json!({"query":"guide","query_warnings":[],"sources":["docs"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},"partial_results":true,"source_status":[]});
@@ -209,7 +220,7 @@ async fn keeps_inline_progress_without_an_explicit_session_status() {
         observation: json!({
             "completed":false, "search_ref":"reference/with %25", "status":null, "query_warnings":[], "selected_fields":["results","progress"],
             "progress":{
-                "targets_ready":0,"targets_total":1,"elapsed_ms":23,"query":"guide","sources":["docs"],"requested_sources":["auto"],
+                "indexing_estimates":[{"kind":"site","targets":["site:docs.example.test"],"estimate":{"upper_seconds":35}}],"targets_ready":0,"targets_total":1,"elapsed_ms":23,"query":"guide","sources":["docs"],"requested_sources":["auto"],
                 "target_mode":"sites","requested_targets":[{"site":"site:docs.example.test"}],"filters":{},"targets":[]
             }
         }),
@@ -288,7 +299,7 @@ async fn preserves_projected_freshness_contributors_and_coverage() {
                 "fresh_target_label":"npm:example@2","served_target_label":"npm:example@1","freshness":"stale","locator":{}
             }],"page":{"offset":0,"limit":10,"returned":1,"has_more":false},"partial_results":true,"source_status":[source]},
             "sources":{"sources":["docs"],"partial_results":true,"source_status":[expanded]},
-            "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":23,"query":"guide","sources":["docs"],"requested_sources":["docs"],"requested_targets":[],"filters":{},"targets":[{
+            "progress":{"indexing_estimates":[{"kind":"site","targets":["site:docs.example.test"],"estimate":{"upper_seconds":35}}],"targets_ready":0,"targets_total":1,"elapsed_ms":23,"query":"guide","sources":["docs"],"requested_sources":["docs"],"requested_targets":[],"filters":{},"targets":[{
                 "requested":"npm:example@2","resolved_requested":"npm:example@2","served":"npm:example@1","freshness":"stale","requested_ref_kind":"exact_version",
                 "available_versions":[{"ref":"v1","version":"1"}],"available_refs":[],"suggested_refs":[]
             }]}

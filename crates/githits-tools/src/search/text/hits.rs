@@ -2,6 +2,7 @@ use super::{SearchTextOptions, color};
 use crate::format::sanitize;
 use crate::search::source::label;
 use githits_api::SearchHit;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 pub(super) fn render(lines: &mut Vec<String>, hits: &[SearchHit], options: SearchTextOptions) {
@@ -9,7 +10,20 @@ pub(super) fn render(lines: &mut Vec<String>, hits: &[SearchHit], options: Searc
         if index != 0 {
             lines.push(String::new());
         }
-        let raw_title = hit.title.as_deref().filter(|title| !title.is_empty());
+        let raw_title =
+            hit.title
+                .as_deref()
+                .filter(|title| !title.is_empty())
+                .filter(|title| {
+                    !hit.repository_evidence.as_ref().is_some_and(|evidence| {
+                        hit.result_type == "repository_code"
+                            || evidence.semantic_context.as_ref().is_some_and(|context| {
+                                context.scopes.iter().any(|scope| {
+                                    *title == scope.name || *title == scope.qualified_path
+                                })
+                            })
+                    })
+                });
         let title = raw_title
             .map(|title| {
                 title
@@ -44,10 +58,102 @@ pub(super) fn render(lines: &mut Vec<String>, hits: &[SearchHit], options: Searc
                 lines.push(format!("{rank} - {}", title_style(&title, spans, 0)));
             } else {
                 lines.push(format!("{rank} -"));
-                title_lines(lines, &title, spans, options.width - 2);
+                title_lines(lines, &title, spans, options.width - 2, 0);
             }
         } else {
             lines.push(rank);
+        }
+        render_evidence(lines, hit, options);
+    }
+}
+
+fn render_evidence(lines: &mut Vec<String>, hit: &SearchHit, options: SearchTextOptions) {
+    if let Some(evidence) = &hit.repository_evidence {
+        if evidence.matched_source.is_some()
+            && let Some(context) = &evidence.semantic_context
+        {
+            if context.scope_chain_truncated {
+                lines.push("  ... outer scopes omitted".into());
+            }
+            for (index, scope) in context.scopes.iter().enumerate() {
+                let range = if scope.start_line == scope.end_line {
+                    format!("line {}", scope.start_line)
+                } else {
+                    format!("lines {}-{}", scope.start_line, scope.end_line)
+                };
+                lines.push(format!(
+                    "{}- {} {} | {range}",
+                    "  ".repeat(index + 1),
+                    sanitize(&scope.kind),
+                    sanitize(&scope.qualified_path)
+                ));
+            }
+        }
+        if let Some(source) = &evidence.matched_source {
+            if source.lines_omitted_before {
+                lines.push("  ... lines omitted before".into());
+            }
+            let digits = source.range.end_line.to_string().len();
+            for line in &source.lines {
+                let text = sanitize(&line.text);
+                let spans = if options.color && text == line.text {
+                    &line.highlights[..]
+                } else {
+                    &[]
+                };
+                let marker = if line.highlights.iter().any(|[start, end]| start < end) {
+                    ">"
+                } else {
+                    " "
+                };
+                let before = if line.prefix_truncated { "..." } else { "" };
+                let after = if line.suffix_truncated { "..." } else { "" };
+                lines.push(format!(
+                    "{marker} {:>digits$} | {before}{}{after}",
+                    line.line_number,
+                    title_style(&text, spans, 0)
+                ));
+            }
+            if source.lines_omitted_after {
+                lines.push("  ... lines omitted after".into());
+            }
+            if source.range.match_spans_truncated {
+                lines.push("  Some matches are not highlighted".into());
+            }
+        }
+    }
+    if let Some(preview) = &hit.documentation_preview {
+        let text = preview
+            .text
+            .split('\n')
+            .map(sanitize)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let spans = if options.color && text == preview.text {
+            &preview.highlights[..]
+        } else {
+            &[]
+        };
+        let mut body = text.as_str();
+        if let Some((heading, rest)) = text.split_once('\n')
+            && hit
+                .title
+                .as_deref()
+                .is_some_and(|title| heading.trim_start_matches('#').trim() == title.trim())
+        {
+            body = rest;
+            if let Some((underline, rest)) = rest.split_once('\n')
+                && (underline.starts_with("---") || underline.starts_with("==="))
+                && underline.trim_matches(['=', '-']).is_empty()
+            {
+                body = rest;
+            }
+        }
+        let body = body.trim_start_matches('\n');
+        let offset = text[..text.len() - body.len()].graphemes(true).count();
+        let body = body.trim_end_matches('\n');
+        if !body.is_empty() {
+            title_lines(lines, body, spans, options.width - 2, offset);
         }
     }
 }
@@ -145,19 +251,17 @@ fn title_style(text: &str, highlights: &[[u32; 2]], offset: usize) -> String {
     }
     let mut styled = String::new();
     let mut highlighted = false;
-    let mut position = offset;
-    for character in text.chars() {
-        let next = position + character.len_utf16();
+    for (index, character) in text.graphemes(true).enumerate() {
+        let position = offset + index;
         let inside = highlights.iter().any(|[start, end]| {
             let (start, end) = (*start as usize, *end as usize);
-            start < end && start < next && end > position
+            start <= position && end > position
         });
         if inside != highlighted {
             styled.push_str(if inside { "\x1b[1m\x1b[33m" } else { "\x1b[0m" });
         }
-        styled.push(character);
+        styled.push_str(character);
         highlighted = inside;
-        position = next;
     }
     if highlighted {
         styled.push_str("\x1b[0m");
@@ -165,8 +269,13 @@ fn title_style(text: &str, highlights: &[[u32; 2]], offset: usize) -> String {
     styled
 }
 
-fn title_lines(lines: &mut Vec<String>, title: &str, highlights: &[[u32; 2]], width: usize) {
-    let mut offset = 0;
+fn title_lines(
+    lines: &mut Vec<String>,
+    title: &str,
+    highlights: &[[u32; 2]],
+    width: usize,
+    mut offset: usize,
+) {
     for original in title.split('\n') {
         let mut line = original;
         while line.width() > width {
@@ -189,7 +298,7 @@ fn title_lines(lines: &mut Vec<String>, title: &str, highlights: &[[u32; 2]], wi
             let chunk = line[..split].trim_end();
             lines.push(format!("  {}", title_style(chunk, highlights, offset)));
             let rest = line[split..].trim_start_matches(' ');
-            offset += line[..line.len() - rest.len()].encode_utf16().count();
+            offset += line[..line.len() - rest.len()].graphemes(true).count();
             line = rest;
         }
         if line.is_empty() {
@@ -197,7 +306,7 @@ fn title_lines(lines: &mut Vec<String>, title: &str, highlights: &[[u32; 2]], wi
         } else {
             lines.push(format!("  {}", title_style(line, highlights, offset)));
         }
-        offset += line.encode_utf16().count() + 1;
+        offset += line.graphemes(true).count() + 1;
     }
 }
 
@@ -226,13 +335,17 @@ mod tests {
     }
 
     #[test]
-    fn title_highlights_follow_the_source_utf16_offsets_across_wraps() {
+    fn title_highlights_follow_the_source_grapheme_offsets_across_wraps() {
         assert_eq!(
-            title_style("😀router", &[[2, 5], [5, 8]], 0),
+            title_style("😀router", &[[1, 4], [4, 7]], 0),
             "😀\x1b[1m\x1b[33mrouter\x1b[0m"
         );
+        assert_eq!(
+            title_style("e\u{301}👩‍💻x", &[[0, 2]], 0),
+            "\x1b[1m\x1b[33me\u{301}👩‍💻\x1b[0mx"
+        );
         let mut lines = Vec::new();
-        title_lines(&mut lines, "😀 words router", &[[9, 15]], 8);
+        title_lines(&mut lines, "😀 words router", &[[8, 14]], 8, 0);
         assert_eq!(lines, ["  😀 words", "  \x1b[1m\x1b[33mrouter\x1b[0m"]);
     }
 }

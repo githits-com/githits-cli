@@ -21,12 +21,13 @@ pub(super) fn map(
     exact_file: bool,
     syntax: ReadSyntax,
 ) -> ToolError {
-    let problem = match error {
+    let failure = match error {
         ReadError::Problem(problem) => problem,
         ReadError::Transport(error) => {
             return source_transport(error, "Malformed response from read service.");
         }
     };
+    let problem = &failure.common;
     if problem.status == 401 {
         return source_auth(
             "GitHits could not accept the authentication token.",
@@ -34,9 +35,10 @@ pub(super) fn map(
         );
     }
     if problem.code == "TERMS_ACCEPTANCE_REQUIRED" {
-        return source_terms(&problem, syntax == ReadSyntax::Cli);
+        return source_terms(problem, syntax == ReadSyntax::Cli);
     }
     let code = match (problem.code.as_str(), problem.status) {
+        ("REPOSITORY_NOT_FOUND", _) => "NOT_FOUND",
         ("FILE_NOT_FOUND", _) => "FILE_NOT_FOUND",
         ("FILE_PATH_EXCLUDED", _) => "FILE_PATH_EXCLUDED",
         ("SOURCE_FILE_INVENTORY_UNKNOWN", _) => "SOURCE_FILE_INVENTORY_UNKNOWN",
@@ -58,7 +60,19 @@ pub(super) fn map(
             || (code == "BACKEND_ERROR" && problem.status >= 500),
     );
 
-    let mut details = json!({});
+    let mut details = crate::error::repository_details(&failure, |target| match syntax {
+        ReadSyntax::Cli => format!(
+            "Retry githits read with {} as the target.",
+            shell_quote(target)
+        ),
+        ReadSyntax::Mcp => format!("Retry read with target={}.", json!(target)),
+    });
+    if let Some(reason) = failure.exclusion_reason {
+        details["exclusionReason"] = json!(reason);
+    }
+    if let Some(reason) = failure.reason {
+        details["reason"] = json!(reason);
+    }
     if let Some(seconds) = problem.retry_after_seconds {
         details["retryAfterSeconds"] = json!(seconds);
     }
@@ -108,7 +122,7 @@ pub(super) fn map(
             .expect("public error details")
             .is_empty())
         .then_some(details),
-        ..ToolError::new(code, problem.detail, retryable)
+        ..ToolError::new(code, failure.common.detail, retryable)
     }
 }
 
@@ -118,4 +132,39 @@ pub(super) fn list_command(prefix: &str) -> String {
     }
     let terminator = if prefix.starts_with('-') { "-- " } else { "" };
     format!("githits list <target> {terminator}{}", shell_quote(prefix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn distinguishes_section_and_exclusion_reasons_and_recovers_repository_identity() {
+        for (body, key, value) in [
+            (
+                json!({"code":"DOCUMENTATION_SECTION_UNRESOLVED","reason":"future_reason"}),
+                "reason",
+                "future_reason",
+            ),
+            (
+                json!({"code":"FILE_PATH_EXCLUDED","exclusion_reason":"generated"}),
+                "exclusionReason",
+                "generated",
+            ),
+            (
+                json!({"code":"REPOSITORY_NOT_FOUND","repo_url":"https://github.com/example/demo","git_ref":"HEAD"}),
+                "requestedRef",
+                "HEAD",
+            ),
+        ] {
+            let mut body = body;
+            body["detail"] = json!("Unavailable.");
+            let error = map(
+                ReadError::Problem(serde_json::from_value(body).unwrap()),
+                Some("path"),
+                true,
+                ReadSyntax::Mcp,
+            );
+            assert_eq!(error.details.unwrap()[key], value);
+        }
+    }
 }

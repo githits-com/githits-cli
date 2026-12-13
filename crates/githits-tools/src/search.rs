@@ -1,4 +1,5 @@
 mod error;
+mod evidence;
 mod input;
 mod output;
 mod source;
@@ -14,8 +15,13 @@ pub use text::SearchTextOptions;
 
 const GROUPS: &[SearchGroup] = &[
     SearchGroup::ResultsWithHighlights,
-    SearchGroup::Sources,
-    SearchGroup::Progress,
+    SearchGroup::RepositoryEvidence,
+    SearchGroup::DocumentationPreview,
+    SearchGroup::Read,
+    SearchGroup::LocatorDetails,
+    SearchGroup::IndexingStatus,
+    SearchGroup::IndexingEstimates,
+    SearchGroup::ResolutionDetails,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]

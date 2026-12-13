@@ -11,8 +11,13 @@ use std::sync::{Arc, Mutex};
 const INTERIM: &str = include_str!("fixtures/search-interim.json");
 const GROUPS: &[SearchGroup] = &[
     SearchGroup::ResultsWithHighlights,
-    SearchGroup::Sources,
-    SearchGroup::Progress,
+    SearchGroup::RepositoryEvidence,
+    SearchGroup::DocumentationPreview,
+    SearchGroup::Read,
+    SearchGroup::LocatorDetails,
+    SearchGroup::IndexingStatus,
+    SearchGroup::IndexingEstimates,
+    SearchGroup::ResolutionDetails,
 ];
 
 fn request() -> SearchRequest {
@@ -53,7 +58,7 @@ async fn sends_ordered_scope_and_reads_interim_results_with_all_evidence() {
     let wire = capture.await.unwrap();
     let (headers, body) = wire.split_once("\r\n\r\n").unwrap();
     assert!(
-        headers.starts_with("POST /v1/searches?fields=results.*%2Csources%2Cprogress HTTP/1.1\r\n")
+        headers.starts_with("POST /v1/searches?fields=results.highlights%2Cresults.repository_evidence%2Cresults.documentation_preview%2Cresults.read%2Cresults.locator_details%2Csources.indexing_status%2Cprogress.indexing_estimates%2Cresolution_details HTTP/1.1\r\n")
     );
     let request: Value = serde_json::from_str(body).unwrap();
     assert_eq!(
@@ -119,13 +124,13 @@ async fn polls_the_opaque_ref_once_without_exposing_it_in_diagnostics() {
         .search_status(
             "fixture/ref%2Fwith space?#",
             MAX_SEARCH_WAIT_TIMEOUT_MS,
-            &[],
+            GROUPS,
         )
         .await
         .unwrap();
     let wire = capture.await.unwrap();
     assert!(wire.starts_with(
-        "GET /v1/searches/fixture%2Fref%252Fwith%20space%3F%23?wait_timeout_ms=210000 HTTP/1.1\r\n"
+        "GET /v1/searches/fixture%2Fref%252Fwith%20space%3F%23?wait_timeout_ms=210000&fields=results.highlights%2Cresults.repository_evidence%2Cresults.documentation_preview%2Cresults.read%2Cresults.locator_details%2Csources.indexing_status%2Cprogress.indexing_estimates%2Cresolution_details HTTP/1.1\r\n"
     ));
     assert!(!observation.completed);
     assert_eq!(observation.status.as_deref(), Some("deferred"));
@@ -180,14 +185,14 @@ async fn preserves_status_problems_and_reports_a_malformed_success() {
         ));
         match (status, error) {
             (404, SearchError::Problem(problem)) => {
-                assert_eq!(problem.status, 404);
-                assert_eq!(problem.code, "NOT_FOUND");
-                assert_eq!(problem.retryable, Some(false));
+                assert_eq!(problem.common.status, 404);
+                assert_eq!(problem.common.code, "NOT_FOUND");
+                assert_eq!(problem.common.retryable, Some(false));
             }
             (429, SearchError::Problem(problem)) => {
-                assert_eq!(problem.status, 429);
-                assert_eq!(problem.code, "RATE_LIMITED");
-                assert_eq!(problem.retry_after_seconds, Some(12));
+                assert_eq!(problem.common.status, 429);
+                assert_eq!(problem.common.code, "RATE_LIMITED");
+                assert_eq!(problem.common.retry_after_seconds, Some(12));
             }
             (200, SearchError::Transport(ApiError::MalformedResponse)) => {}
             (_, error) => panic!("Unexpected search result: {error}"),
