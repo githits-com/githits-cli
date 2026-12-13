@@ -90,6 +90,16 @@ jobs:
           test -x "$creation_test"
           bash scripts/linux-keychain-smoke.sh target/release/githits "$creation_test"
 
+      - name: Setup Node.js for setup comparisons
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".node-version"
+
+      - name: Compare TypeScript and native MCP setup in POSIX PTYs
+        run: |
+          bun run build
+          python3 scripts/cli-smoke-setup.py target/release/githits
+
       - name: Test TypeScript and native session attribution in POSIX PTYs
         run: bun scripts/cli-smoke-session.ts --posix --cli-bin target/release/githits
 
@@ -238,6 +248,12 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 2
         run: bun scripts/cli-smoke-keychain.ts target/release/githits.exe
+
+      - name: Compare TypeScript and native MCP setup on Windows
+        if: runner.os == 'Windows'
+        run: |
+          bun run build
+          python scripts/cli-smoke-setup.py target/release/githits.exe
 
       - name: Test TypeScript and native session attribution on Windows
         if: runner.os == 'Windows'

@@ -440,18 +440,133 @@ Distribution version-source changes belong to the cutover rehearsal.
 
 ### Init and setup
 
-After browser login and account settings, port the setup flows from
-`src/commands/init/` using the canonical guidance assets and current agent
-definitions. Match interactive and `--yes` setup, project and user scope,
-`--skip-login`, guidance opt-in and opt-out, and machine-readable
-`--detect-agents` and `--install-agents`. Use isolated agent homes and project
-fixtures to compare setup, repeated runs, and recovery with TypeScript,
-including file changes and the CLI/MCP route selected for each supported
-agent. Reorient against the TypeScript setup PRs before detailing this slice.
-Match the bare `githits mcp` entry point as part of setup parity.
-Before cutover, native setup follows the hosted MCP default if
-[#505](https://github.com/githits-com/githits-cli/pull/505) lands and matches the
-current TypeScript setup routes otherwise.
+Treat [#505](https://github.com/githits-com/githits-cli/pull/505)
+(`464f0cf8`) as the merged baseline. Recheck main before each increment.
+[Setup behavior](../implementation/init-guidance-and-expanded-agent-support.md)
+and [reporting](../implementation/init-setup-output.md) describe the contract.
+The interactive default is hosted MCP. Fresh terminal `--yes` and staged
+runs without a selector prefer local MCP where supported and preserve an
+existing canonical transport. Explicit selectors and interactive choices
+request migration. Never switch transports on failure. Cursor stays hosted,
+including the distinct preserve-mode guidance policy. Claude Desktop gets a
+directory handoff only, retaining legacy config for explicit removal.
+
+#### Delivery order
+
+Keep each PR below about 1,500–2,000 implementation lines. The baseline has
+11,522 non-test lines under `src/commands/init/` and 19 hosts. Keep all
+execution in the native binary. The host crate owns setup because it controls
+terminal interaction, filesystem paths, subprocesses and login. Keep these
+out of the transport-neutral tool library.
+
+1. **Bare MCP entry point and comparison fixtures.** Make the native MCP
+   subcommand optional. Only bare invocation with both stdin and stdout on
+   terminals prints the TypeScript setup instructions and exits before
+   startup. Otherwise use the existing `mcp start` path, including skill
+   upkeep. Compare the terminal output and all three redirected combinations
+   with explicit start as a control, using an initialize and tools/list
+   exchange. The baseline bare help groups Cursor with VS Code under a local
+   command despite Cursor's hosted init policy. It also uses `mcpServers`
+   for VS Code, whose config requires `servers`. Correct both examples in
+   a separate TypeScript PR from main with a CLI change fragment.
+   Match main in Rust and rerun the comparison when the copy fix lands.
+2. **Shared host data and availability.** Use plugin generation
+   checks for canonical guidance assets. Following [#672](https://github.com/githits-com/githits-cli/pull/672),
+   move names, path templates, routes and availability rules from the
+   TypeScript factories into one host data file under `crates/githits/data`
+   consumed directly by both languages. No generated Rust copy. Reuse the
+   installed-skill root map and canonical payloads. Exercise both profiles, scopes, OS path semantics
+   and native command variants against the factories. Functions are not
+   serializable. Keep runtime probes and path resolution in host code, with
+   explicit parity cases for overrides, binary lookup, timeouts and Pi/Q
+   command resolution. Never capture the build machine's home or environment.
+3. **Read-only setup status.** Share config classification between file and
+   command probes, including local command equivalence, canonical HTTP,
+   disabled, malformed, unreadable and unsupported states. Resolve preserve
+   mode per host. Check skills, references, instructions and historical
+   targets. Expose `--detect-agents` text and JSON with matching IDs, manual
+   actions, auth guidance, follow-up commands, option errors and exit codes.
+   Verify plain non-TTY init and rejection of unattended `--yes`.
+4. **Config changes and recovery.** Exercise setup and removal against
+   JSON/JSONC, Codex TOML and Hermes YAML individually. Preserve unrelated
+   data and match formatting, comments, symlinks and atomic replacement
+   behavior for each format. Reuse classification for preflight and recheck.
+   Before native writes, land two separate TypeScript fixes from main,
+   each with a change fragment and commented round-trip regression tests.
+   JSONC currently loses comments through whole-object serialization and
+   Hermes YAML reflows unrelated text through document rendering. Use the
+   existing JSONC edit and YAML source-range APIs to patch only the target.
+   Document the insertion rules in `docs/implementation/` with each fix.
+   Derive indentation and line endings from the file, align with siblings,
+   and specify comma placement and what remains after the last removal.
+   Verify untouched bytes and exact inserted text for add, replacement and
+   removal, including compact, multiline, CRLF and commented fixtures. These fixes
+   do not block bare MCP, the comparison harness or shared host data.
+   Before implementing native edits, prove localized preservation with Rust
+   libraries for each format, including TOML, against the same whole-file
+   expectations. If coverage is missing, report
+   the evidence and propose a minimal editor before proceeding. Never fall
+   back to whole-file serialization. Render from scratch only for missing
+   or empty files.
+5. **Command and composite changes.** Match ordered Claude/Gemini legacy
+   cleanup, scoped replacement, Pi adapter, Q and Codex native command
+   behavior. Verify state after mutations, including shared Claude/Pi
+   project files, failed steps and reruns. Hosted Codex edits TOML directly.
+6. **Guidance lifecycle.** Install and verify the requested skill files and
+   managed blocks, union shared targets by path, and clean historical
+   Cline/Junie files only after successful verification. Reuse native marker
+   and checksum code with explicit enrollment semantics distinct from
+   startup refresh. Test removal and preservation of unrelated content.
+7. **Staged installation.** Wire `--install-agents` text and JSON to the
+   same scan and executors. Match ID validation, selected-only changes,
+   partial results, no-ops, guidance repair, `--skip-login` and recovery.
+   Reuse native login only for eligible local work. No CLI login dependency
+   for hosted, manual or guidance-only selections.
+8. **Terminal setup.** Share staged decisions with terminal `--yes` and
+   interactive profile, scope, agent, guidance and review prompts. Cover
+   cancellation, empty selection, direct CLI skills without MCP probes,
+   explicit guidance flags, login callback options and readiness reporting.
+   Compare hosted status, per-command consent, sequential sign-in and
+   rechecks using stubs only. Split hosted sign-in interaction into its own
+   review if needed.
+9. **Uninstall.** Wire both `uninstall` and `init uninstall` to the same
+   removal path. Match selection, `--keep-guidance`, project and bulk cleanup,
+   shared-root protection, failed removals and CLI-only installs. Exercise
+   `init --yes uninstall`, inherited `--project` and unknown init actions.
+
+Simplify orchestration by resolving each selected host once into typed
+actions shared by review, execution, verification and reporting. Keep
+availability independent for direct CLI skills. Derive human and staged
+results from the same outcomes instead of porting separate branches of
+`init.ts`. Preserve the timing of consent, precondition checks and rechecks.
+
+#### Acceptance and assumptions
+
+Build the TypeScript oracle from the same main revision used as the native
+PR base. Record that SHA and the Node version with the results. Run process
+comparisons on macOS locally and Linux in CI. Use the existing Windows
+runner for redirected runs, native paths, executable lookup and atomic file
+replacement. Use Unix pseudo-terminals for mixed streams and prompt tests.
+Compare the built CLI and release binary with independent, identical temporary
+homes and project trees, allowlisted environment, isolated config overrides
+and stub-only agent PATH. Use a pseudo-terminal for prompts, redirected
+streams for staged runs, fake login dependencies for auth branches and no
+live sign-in or credential access. Check stdout, stderr, status, parsed JSON,
+ordered stub calls, and before/after trees including bytes and link targets.
+Normalize temporary paths and terminal control noise. For parse failures,
+exclude only runtime parser wording. Compare authored text, codes, paths,
+locations where available and unchanged file bytes. Check narrow
+no-color prose and copyable commands. Cover every host and supported scope
+in both profiles plus unsupported scopes, default/preserve, explicit migration,
+repeat runs, broken files, partial failures and repair. Exercise executors
+directly until their command is wired, then replay through the binary.
+Every PR lists the cases it turns green and reruns the previously passing
+cases. Start process comparisons in the first PR. For internal layers, run
+the same fixtures against the TypeScript and Rust operations before public
+command wiring, then retain end-to-end coverage as commands become available.
+Record inherited TypeScript defects separately for paired corrections.
+No setup parity claim until the complete matrix passes or differences are
+identified as inherited defects.
 
 ### Native MCP host parity
 
