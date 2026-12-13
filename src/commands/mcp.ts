@@ -184,7 +184,9 @@ function showMcpSetupInstructions(): void {
   console.log("────────────────\n");
 
   function paragraph(text: string): void {
-    console.log(wrapInitProse(text, process.stdout.columns).join("\n"));
+    console.log(
+      wrapInitProse(text, process.stdout.columns || undefined).join("\n"),
+    );
     console.log("");
   }
 

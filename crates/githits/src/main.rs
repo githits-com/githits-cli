@@ -252,20 +252,54 @@ fn show_mcp_setup() {
     } else {
         ("", "", "")
     };
+    let width = terminal::stdout_width(80).max(40);
+    let paragraph = |text: &str| {
+        let indent = text.len() - text.trim_start().len();
+        let mut column = 0;
+        let mut output = String::new();
+        for word in text.split_ascii_whitespace() {
+            if column > 0 && column + 1 + word.len() > width {
+                output.push('\n');
+                column = 0;
+            }
+            if column == 0 {
+                output.push_str(&text[..indent]);
+                column = indent;
+            } else {
+                output.push(' ');
+                column += 1;
+            }
+            output.push_str(word);
+            column += word.len();
+        }
+        output
+    };
+    let intro = paragraph("Add GitHits to your AI assistant's MCP configuration.");
+    let guidance = paragraph(
+        "For agents that support skills, prefer `githits init` so the githits-mcp skill and a short instruction pointer are installed too. Use `--no-guidance` only for plain MCP setup.",
+    );
+    let sign_in = paragraph(
+        "  In Cursor, open Customize > MCPs, select GitHits and follow the sign-in prompts.",
+    );
     println!(
         r#"MCP Server Setup
 ────────────────
 
-Add GitHits to your AI assistant's MCP configuration.
+{intro}
 
-For agents that support skills, prefer `githits init` so the githits-mcp skill and a short instruction pointer are installed too. Use `--no-guidance` only for plain MCP setup.
+{guidance}
 
 {highlight}Claude Code{reset} {dim}(recommended){reset}
   claude mcp add githits -- githits mcp start
 
-{highlight}Cursor / VS Code{reset}
-  Add to your MCP settings JSON:
-{dim}  {{ "mcpServers": {{ "githits": {{ "command": "githits", "args": ["mcp", "start"] }} }} }}{reset}
+{highlight}Cursor{reset}
+  Add to .cursor/mcp.json:
+{dim}  {{ "mcpServers": {{ "GitHits": {{ "url": "https://mcp.githits.com" }} }} }}{reset}
+{sign_in}
+
+{highlight}VS Code{reset}
+  Add to .vscode/mcp.json:
+{dim}  {{ "servers": {{ "GitHits": {{ "type": "stdio", "command": "githits", "args": ["mcp", "start"] }} }} }}{reset}
 
 Learn more at https://githits.com"#
     );
