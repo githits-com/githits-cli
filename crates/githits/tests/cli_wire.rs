@@ -1165,9 +1165,9 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                                 .lines()
                                 .any(|line| line.starts_with("GitHits is still importing "))
                         );
-                        assert!(flat.contains("CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC)."));
+                        assert!(flat.contains("CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 2026-12-10 17:45 UTC)."));
                         assert!(flat.contains(&format!(
-                            "{importing_message} Retry when the import finishes (retry after 16:30 UTC)."
+                            "{importing_message} Retry when the import finishes (retry after 2026-12-10 16:30 UTC)."
                         )));
                         assert!(flat.contains(&format!(
                             "CVE-fixture-future, CVE-fixture-other: {new_gap_message} {new_gap_step}"

@@ -1813,7 +1813,7 @@ describe("unified findings parity and exit status", () => {
               expect(text).toContain("7 unresolved advisory checks");
               expect(plain).toContain("\nGitHits is still importing ");
               expect(text).toContain(
-                `${importingGap.message} Retry when the import finishes (retry after 16:30 UTC).`,
+                `${importingGap.message} Retry when the import finishes (retry after 2026-12-10 16:30 UTC).`,
               );
               expect(text).toContain(
                 `CVE-fixture-future, CVE-fixture-other: ${newGapMessage} ${newGapStep}`,
@@ -1827,7 +1827,7 @@ describe("unified findings parity and exit status", () => {
                 "CVE-2025-9230, CVE-2026-2673: Fix status uncertain.",
               );
               expect(text).toContain(
-                "CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC).",
+                "CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 2026-12-10 17:45 UTC).",
               );
               expect(text).toContain(
                 "Affected versions unclear. Check the publisher's release ranges.",
