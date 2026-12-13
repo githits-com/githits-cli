@@ -463,6 +463,9 @@ function diagnostic(
         ? `GHSA-${id.slice(5).toLowerCase()}`
         : id;
     if (cased !== id) hint = `IDs are case-sensitive; try ${cased}.`;
+    else
+      hint =
+        "Missing OSV details do not rule out an advisory. Check the original publication in pkg vulns.";
   }
   const retryAfterSeconds =
     typeof details.retryAfterSeconds === "number"

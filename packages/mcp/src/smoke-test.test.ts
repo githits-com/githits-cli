@@ -1753,7 +1753,7 @@ function smokeResponse(
       }
       if (args.advisory_scope === "non_affecting") {
         return textResult(
-          "Scope   non-affecting advisories only\nNo active vulnerabilities affect this version",
+          "Scope   non-affecting advisories only\nNo known direct vulnerabilities found",
         );
       }
       return textResult(

@@ -19,14 +19,21 @@ impl VulnerabilityOutcome {
             .map(|reason| reason.to_ascii_uppercase())
             .collect();
         let mut summary = json!({
+            "scope":"direct_package",
             "total":counts.affected_vulnerability_count,
             "affectedVulnerabilityCount":counts.affected_vulnerability_count,
             "nonAffectingVulnerabilityCount":counts.non_affecting_vulnerability_count,
             "allVulnerabilityCount":counts.all_vulnerability_count,
             "unknownVulnerabilityCount":counts.unknown_vulnerability_count,
             "assessmentStatus":status,
-            "assessmentReasons":reasons,
         });
+        if !compact || !reasons.is_empty() {
+            summary["assessmentReasons"] = json!(reasons);
+        }
+        if counts.affected_vulnerability_count == 0 {
+            summary["sourceCoverage"] = json!("unknown");
+            summary["feedFreshness"] = json!("unknown");
+        }
         if let Some(affected) = counts.current_version_affected {
             summary["affected"] = json!(affected);
         }
@@ -161,6 +168,7 @@ impl VulnerabilityOutcome {
             }).collect());
         }
         if !self.upgrade_paths.is_empty() {
+            result["upgradePathsStatus"] = json!("candidates_only");
             result["upgradePaths"] = json!(upgrade_paths(&self.upgrade_paths));
         }
         result
@@ -204,11 +212,12 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
         "summary":advisory_summary(row),
         "severity":row.severity_score.filter(|score| *score > 0.0),
         "severityLabel":severity_band(row.severity_score),
-        "assessmentStatus":(status != assumed).then_some(status),
+        "assessmentStatus":(status != assumed).then_some(&status),
         "assessmentReasons":(!row.assessment_reasons.is_empty()).then(|| row.assessment_reasons.iter().map(|reason| reason.to_ascii_uppercase()).collect::<Vec<_>>()),
         "affectsInspectedVersion":row.affects_inspected_version,
         "matchedAffectedVersionRanges":some_items(&row.matched_affected_version_ranges),
         "duplicateIds":some_items(&row.duplicate_ids),
+        "fixEvidence":(status == "AFFECTED").then_some(if row.fixed_in_versions.is_empty() { "not_reported" } else { "source_reported" }),
         "fixedIn":some_items(&row.fixed_in_versions),
         "publishedAt":published,
         "modifiedAt":modified,
@@ -218,11 +227,20 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
     if compact {
         result["advisoryUrl"] = json!(advisory_record_url(&row.osv_id));
     }
+    if compact && row.duplicate_ids.iter().all(|id| row.aliases.contains(id)) {
+        result.as_object_mut().unwrap().remove("duplicateIds");
+    }
     if let Some(display) = &row.affected_version_display {
-        if !display.ranges.is_empty() {
+        let matched_only = compact
+            && status == "AFFECTED"
+            && !row.matched_affected_version_ranges.is_empty()
+            && !display.truncated;
+        if !matched_only && !display.ranges.is_empty() {
             result["affectedRanges"] = json!(display.ranges);
         }
-        result["affectedVersionRangesCount"] = json!(display.total_count);
+        if !compact || display.truncated || display.total_count != display.ranges.len() as u64 {
+            result["affectedVersionRangesCount"] = json!(display.total_count);
+        }
         if display.truncated {
             result["affectedVersionRangesTruncated"] = json!(true);
         }

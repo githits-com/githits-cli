@@ -1898,3 +1898,87 @@ it("reports only estimate-driven wait drift for the same search action", () => {
     "progress.next",
   ]);
 });
+
+it("isolates missing REST sample fields while preserving the negative decision", () => {
+  const base = "No known direct vulnerabilities found.";
+  const caveat = "Source coverage and feed freshness unavailable.";
+  const native = [base, caveat].join("\n");
+  const reference = [
+    base,
+    "Non-affecting examples:",
+    "  GHSA-example [1] | Source-reported fixes: 1.0.0",
+    "Publishers in sample: OSV",
+    "Latest advisory edit: 2026-03-01",
+    caveat,
+    "",
+    "Advisory sources",
+    "  [1] a source",
+  ].join("\n");
+  expect(compareVulnerabilityText(native, reference)).toEqual({
+    known: [
+      "excluded advisory sample",
+      "latest advisory edit",
+      "advisory publications",
+    ],
+    unexpected: [],
+  });
+  expect(compareVulnerabilityText(base, reference).unexpected).toEqual([
+    "terminal text",
+  ]);
+});
+
+it("compares wrapped exclusion samples with or without publisher metadata", () => {
+  const base = "No known direct vulnerabilities found.";
+  const caveat = "Source coverage and feed freshness unavailable.";
+  const native = [base, caveat].join("\n");
+  for (const sample of [
+    "Excluded example: GHSA-example\nhttps://github.com/advisories/GHSA-example",
+    "Excluded example: GHSA-example\n(GITHUB_PROJECT)\nSource-reported fix: 2.0.0\nhttps://example.org/a\nPublishers in sample: CVE_LIST,\nGITHUB_PROJECT",
+    "Non-affecting examples:\n  GHSA-example\nPublishers in sample: CVE_LIST,\nGITHUB_PROJECT",
+  ]) {
+    const reference = [base, sample, caveat].join("\n");
+    expect(compareVulnerabilityText(native, reference)).toEqual({
+      known: ["excluded advisory sample"],
+      unexpected: [],
+    });
+    expect(compareVulnerabilityText(base, reference).unexpected).toEqual([
+      "terminal text",
+    ]);
+  }
+});
+
+it("checks native record locators when a project publication is available only in GraphQL", () => {
+  const id = "GHSA-example";
+  const reference = {
+    advisories: [
+      {
+        id,
+        sourcePublisher: "GITHUB_PROJECT",
+        advisoryUrl:
+          "https://github.com/example/repo/security/advisories/GHSA-example",
+      },
+    ],
+  };
+  const native = {
+    advisories: [
+      { id, advisoryUrl: "https://github.com/advisories/GHSA-example" },
+    ],
+  };
+  expect(compareVulnerabilityJson(native, reference).unexpected).toEqual([]);
+  native.advisories[0]!.advisoryUrl = "https://example.org/wrong";
+  expect(compareVulnerabilityJson(native, reference).unexpected).toEqual([
+    "advisories.0.advisoryUrl",
+  ]);
+});
+
+it("accounts for inline publisher links without masking range changes", () => {
+  const native =
+    "    matched  >=1\n\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
+  const reference =
+    "    matched  >=1\n    GITHUB_PROJECT\n      https://example.org/advisory\n\nDetails: --details\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
+  expect(compareVulnerabilityText(native, reference).unexpected).toEqual([]);
+  expect(
+    compareVulnerabilityText(native.replace(">=1", ">=2"), reference)
+      .unexpected,
+  ).toEqual(["terminal text"]);
+});

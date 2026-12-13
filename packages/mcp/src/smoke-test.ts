@@ -1462,7 +1462,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_vulns scoped default missing scope echo",
   );
   assert(
-    scopedVulnsText.includes("No active vulnerabilities affect this version"),
+    scopedVulnsText.includes("No known direct vulnerabilities found"),
     "pkg_vulns scoped default missing current-risk statement",
   );
   assert(

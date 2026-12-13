@@ -9,6 +9,7 @@ import {
   isResolveDirectTargetUnwarned,
 } from "@githits/mcp/smoke-test";
 import exampleDisplayContract from "../packages/core-internal/src/services/fixtures/example-display-contract.json";
+import { advisoryRecordUrl } from "../packages/mcp/src/shared/package-vulnerabilities-response.js";
 import { runAuthLifecycleSmoke } from "./cli-smoke-auth.ts";
 import { runLoginSmoke } from "./cli-smoke-login.ts";
 import { readMcpContract, withMcpClient } from "./mcp-call.ts";
@@ -4026,8 +4027,23 @@ export function compareVulnerabilityJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(actual, expected, (path) =>
-    /^(?:summary\.assessmentComplete|registryRepository|related|transitive|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
+  // REST only has a record locator. Verify that locator, even when GraphQL
+  // has an original publication URL instead.
+  const reference = structuredClone(expected);
+  const nativeRows = asComparisonRecord(actual)?.advisories;
+  const rows = asComparisonRecord(reference)?.advisories;
+  if (Array.isArray(nativeRows) && Array.isArray(rows)) {
+    for (const [index, row] of rows.entries()) {
+      if (
+        row.sourcePublisher &&
+        !nativeRows[index]?.sourcePublisher &&
+        typeof row.id === "string"
+      )
+        row.advisoryUrl = advisoryRecordUrl(row.id);
+    }
+  }
+  return compareJsonFields(actual, reference, (path) =>
+    /^(?:summary\.(?:assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|related|transitive|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
       path,
     ),
   );
@@ -4038,6 +4054,39 @@ export function compareVulnerabilityText(
   expected: string,
 ): PackageComparison {
   const known: string[] = [];
+  // REST lacks the whole sample. Its optional publishers and prose may wrap
+  // without indentation. Keep the edit date and coverage caveat independent.
+  const sampleHeading = /^(?:Excluded example:|Non-affecting examples:)/m;
+  if (!sampleHeading.test(actual) && sampleHeading.test(expected)) {
+    const stripped = expected.replace(
+      /^(?:Excluded example:|Non-affecting examples:)[\s\S]*?\n(?=Latest advisory edit:|Source coverage and feed freshness)/m,
+      "",
+    );
+    if (stripped !== expected) {
+      known.push("excluded advisory sample");
+      expected = stripped;
+    }
+  }
+  if (
+    !actual.includes("Details: ") &&
+    /^Details: (?:--details|details=true)$/m.test(expected)
+  ) {
+    known.push("direct report details action");
+    expected = expected.replace(/^Details: (?:--details|details=true)\n/m, "");
+  }
+  const inlinePublication =
+    /^ {4}[A-Z_]+(?: [^\s]+)?(?: +|\n +)https?:\/\/\S+\n/gm;
+  if (!actual.match(inlinePublication) && expected.match(inlinePublication)) {
+    known.push("inline advisory publications");
+    expected = expected.replace(inlinePublication, "");
+  }
+  if (
+    !actual.includes("Latest advisory edit:") &&
+    expected.includes("Latest advisory edit:")
+  ) {
+    known.push("latest advisory edit");
+    expected = expected.replace(/^Latest advisory edit:\s+\S+\n/m, "");
+  }
   if (
     !actual.includes("Advisory sources\n") &&
     expected.includes("Advisory sources\n")
@@ -6596,7 +6645,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "pkg vulns scoped terminal missing scope echo",
   );
   assert(
-    scopedVulnsText.includes("No active vulnerabilities affect this version"),
+    scopedVulnsText.includes("No known direct vulnerabilities found"),
     "pkg vulns scoped terminal missing current-risk statement",
   );
 

@@ -50,6 +50,21 @@ export class AdvisoryPublicationLinks {
   }
 }
 
+/** Prefer a citable original for the representative over an alias or mirror. */
+export function primaryPublication(
+  id: string,
+  publications?: readonly AdvisoryPublication[],
+): AdvisoryPublication | undefined {
+  const valid = publications?.filter(
+    (p) => p.advisoryId === id && isPublicationUrl(p.url),
+  );
+  return (
+    valid?.find((p) => p.originalId === id && p.sourcePublisher !== "OSV") ??
+    valid?.find((p) => p.originalId === id) ??
+    valid?.[0]
+  );
+}
+
 function isPublicationUrl(value: string): boolean {
   if (
     !/^https?:\/\//i.test(value) ||

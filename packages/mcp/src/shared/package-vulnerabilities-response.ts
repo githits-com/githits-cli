@@ -42,7 +42,10 @@ import type {
   VulnerabilitySourceEntry,
 } from "@githits/core-internal";
 import { toPkgseerRegistryLowercase } from "@githits/core-internal";
-import { AdvisoryPublicationLinks } from "./advisory-publication-links.js";
+import {
+  AdvisoryPublicationLinks,
+  primaryPublication,
+} from "./advisory-publication-links.js";
 import { colorize, dim } from "./colors.js";
 import { toIsoDate } from "./format-date.js";
 import {
@@ -73,6 +76,7 @@ export type VulnSeverityLabel = "critical" | "high" | "medium" | "low";
 export type VulnBucket = "malware" | VulnSeverityLabel | "unrated";
 
 export interface LeanAdvisory {
+  fixEvidence?: "source_reported" | "not_reported";
   advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
@@ -80,6 +84,8 @@ export interface LeanAdvisory {
   verifiedSourceFix?: VulnerabilityDetail["verifiedSourceFix"];
   id?: string;
   advisoryUrl?: string;
+  sourcePublisher?: string;
+  sourceId?: string;
   aliases?: string[];
   summary?: string;
   severity?: number;
@@ -148,7 +154,26 @@ export interface LeanTransitiveVulnerabilityOccurrence {
   isMalicious?: true;
 }
 
+interface ExcludedAdvisory
+  extends Pick<
+    LeanAdvisory,
+    | "advisoryPublications"
+    | "fixedIn"
+    | "sourceId"
+    | "sourcePublisher"
+    | "advisoryUrl"
+  > {
+  id: string;
+  matchingFix?: string;
+}
+
 export interface LeanVulnerabilitySummary {
+  scope: "direct_package";
+  latestAdvisoryModifiedAt?: string;
+  nonAffectingExamples?: ExcludedAdvisory[];
+  samplePublishers?: string[];
+  sourceCoverage?: "unknown";
+  feedFreshness?: "unknown";
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
   coverageGaps?: VulnerabilityCoverageGap[];
@@ -234,6 +259,7 @@ export interface LeanVulnerabilityReport {
   )[];
   bundledSourceDetails?: VulnerabilitySourceEntry[];
   upgradePaths?: string[];
+  upgradePathsStatus?: "candidates_only";
   transitive?: LeanTransitiveVulnerabilityAudit;
 }
 
@@ -268,7 +294,13 @@ export function buildPackageVulnerabilitiesSuccessPayload(
     registry: lowerRegistry(pkg.registry),
     name: pkg.name,
     version: pkg.version,
-    summary: buildSummary(total, security, advisories),
+    summary: buildSummary(
+      total,
+      security,
+      advisories,
+      compactJson,
+      pkg.version,
+    ),
   };
   if (!compactJson && report.sourceDetails !== undefined)
     payload.sourceDetails = report.sourceDetails;
@@ -333,6 +365,7 @@ export function buildPackageVulnerabilitiesSuccessPayload(
     const unique = Array.from(new Set(upgradePaths));
     unique.sort(compareVersionsAscending);
     payload.upgradePaths = unique;
+    payload.upgradePathsStatus = "candidates_only";
   }
 
   if (report.transitive !== undefined) {
@@ -431,12 +464,49 @@ function parseVersionForSort(v: string): { main: number[]; pre?: string } {
 // Summary
 // --------------------------------------------------------------------
 
+/** An explicit fix for the inspected release explains an exclusion without parsing ranges. */
+function compactExample(
+  sample: ExcludedAdvisory[],
+  version: string | null,
+): ExcludedAdvisory {
+  const fixed = version
+    ? sample.find((row) => row.fixedIn?.includes(version))
+    : undefined;
+  const row =
+    fixed ??
+    sample.find(
+      (row) => row.id && primaryPublication(row.id, row.advisoryPublications),
+    ) ??
+    sample[0]!;
+  return {
+    id: row.id,
+    ...citation(row.id, row.advisoryPublications),
+    ...(fixed && version ? { matchingFix: version } : {}),
+  };
+}
+
+function citation(
+  id: string,
+  publications?: AdvisoryPublication[],
+): Pick<LeanAdvisory, "advisoryUrl" | "sourcePublisher" | "sourceId"> {
+  const source = primaryPublication(id, publications);
+  return source
+    ? {
+        advisoryUrl: source.url,
+        sourcePublisher: source.sourcePublisher,
+        ...(source.originalId !== id ? { sourceId: source.originalId } : {}),
+      }
+    : { advisoryUrl: advisoryRecordUrl(id) };
+}
+
 function buildSummary(
   total: number,
   security: VulnerabilityReport["security"],
   advisories: readonly VulnerabilityDetail[],
+  compact: boolean,
+  version: string | null,
 ): LeanVulnerabilitySummary {
-  const summary: LeanVulnerabilitySummary = { total };
+  const summary: LeanVulnerabilitySummary = { scope: "direct_package", total };
   if (security) {
     summary.affectedVulnerabilityCount = security.affectedVulnerabilityCount;
     if (security.regularAffectedVulnerabilityCount !== undefined)
@@ -448,7 +518,8 @@ function buildSummary(
     summary.unknownVulnerabilityCount = security.unknownVulnerabilityCount;
     summary.assessmentStatus = security.assessmentStatus;
     summary.assessmentComplete = security.assessmentComplete;
-    summary.assessmentReasons = security.assessmentReasons;
+    if (!compact || security.assessmentReasons?.length)
+      summary.assessmentReasons = security.assessmentReasons;
     if (security.coverageGaps?.length)
       summary.coverageGaps = security.coverageGaps;
     if (security.coverageGapCounts?.length)
@@ -459,6 +530,27 @@ function buildSummary(
     summary.affected = security.currentVersionAffected;
   }
 
+  if (total === 0) {
+    summary.sourceCoverage = "unknown";
+    summary.feedFreshness = "unknown";
+    if (security?.latestAdvisoryModifiedAt)
+      summary.latestAdvisoryModifiedAt = security.latestAdvisoryModifiedAt;
+    const sample = security?.nonAffectingExamples;
+    if (sample?.length) {
+      const publishers = new Set(
+        sample.flatMap(
+          (row) =>
+            row.advisoryPublications
+              ?.filter((p) => p.advisoryId === row.id)
+              .map((p) => p.sourcePublisher) ?? [],
+        ),
+      );
+      if (publishers.size) summary.samplePublishers = [...publishers];
+      summary.nonAffectingExamples = compact
+        ? [compactExample(sample, version)]
+        : sample;
+    }
+  }
   if (advisories.length === 0) return summary;
 
   const bySeverity = computeBySeverity(advisories);
@@ -746,6 +838,16 @@ function buildAdvisory(
   compact = false,
 ): LeanAdvisory {
   const lean: LeanAdvisory = {};
+  if (
+    advisory.relationship !== "RELATED" &&
+    (advisory.assessmentStatus === "AFFECTED" ||
+      (advisory.assessmentStatus === undefined &&
+        advisory.affectsInspectedVersion === true))
+  ) {
+    lean.fixEvidence = advisory.fixedInVersions?.length
+      ? "source_reported"
+      : "not_reported";
+  }
   if (!compact) {
     if (advisory.advisoryPublications?.length)
       lean.advisoryPublications = advisory.advisoryPublications;
@@ -763,7 +865,11 @@ function buildAdvisory(
   }
   if (advisory.osvId) {
     lean.id = advisory.osvId;
-    if (compact) lean.advisoryUrl = advisoryRecordUrl(advisory.osvId);
+    if (compact)
+      Object.assign(
+        lean,
+        citation(advisory.osvId, advisory.advisoryPublications),
+      );
   }
   if (advisory.aliases && advisory.aliases.length > 0) {
     lean.aliases = advisory.aliases.slice();
@@ -834,10 +940,25 @@ function buildAdvisory(
     lean.isMalicious = true;
   }
 
+  if (compact) {
+    if (
+      !lean.affectedVersionRangesTruncated &&
+      lean.affectedVersionRangesCount === (lean.affectedRanges?.length ?? 0)
+    )
+      delete lean.affectedVersionRangesCount;
+    if (lean.duplicateIds?.every((id) => lean.aliases?.includes(id)))
+      delete lean.duplicateIds;
+    if (
+      lean.fixEvidence &&
+      lean.matchedAffectedVersionRanges?.length &&
+      !lean.affectedVersionRangesTruncated
+    )
+      delete lean.affectedRanges;
+  }
   return lean;
 }
 
-function advisoryRecordUrl(id: string): string {
+export function advisoryRecordUrl(id: string): string {
   const encoded = encodeURIComponent(id);
   if (id.startsWith("CVE-"))
     return `https://www.cve.org/CVERecord?id=${encoded}`;
@@ -1015,6 +1136,12 @@ export function formatPackageVulnerabilitiesTerminal(
   const width = normaliseTerminalWidth(options.terminalWidth);
   const publicationLinks = new AdvisoryPublicationLinks();
   const rangeLimit = resolveAffectedRangesLimit(options.terminalWidth);
+  const releaseCheck =
+    !!options.requestedVersion &&
+    !verbose &&
+    !payload.filter &&
+    !payload.transitive &&
+    !payload.sourceDetails;
   const directBlock = payload.advisories?.length
     ? formatAdvisoryList(
         payload.advisories,
@@ -1024,6 +1151,7 @@ export function formatPackageVulnerabilitiesTerminal(
         surface,
         options.terminalWidth,
         publicationLinks,
+        releaseCheck,
       )
     : undefined;
   const scope = payload.filter?.advisoryScope;
@@ -1042,8 +1170,13 @@ export function formatPackageVulnerabilitiesTerminal(
     ? flattenTransitiveRows(payload.transitive).find((row) => row.occurrence.id)
         ?.occurrence.id
     : undefined;
-  const sourceBlock =
-    payload.sourceDetails !== undefined
+  const inlineDetails =
+    releaseCheck &&
+    !hasRelatedRows &&
+    !!payload.advisories?.some((row) => row.fixEvidence);
+  const sourceBlock = inlineDetails
+    ? undefined
+    : payload.sourceDetails !== undefined
       ? formatPackageSourceDetails(sourceReportDisplay(report, payload), width)
       : report.related?.sourceDetails === undefined &&
           (payload.advisories?.length || hasRelatedRows)
@@ -1051,7 +1184,10 @@ export function formatPackageVulnerabilitiesTerminal(
             surface === "mcp"
               ? `Full advisory report: use details=true for ${fullReportScope}.`
               : [
-                  directId
+                  directId &&
+                  !payload.advisories?.some(
+                    (a) => a.id === directId && a.advisoryPublications?.length,
+                  )
                     ? `Full advisory report: ${advisoryReportCommand(directId)}`
                     : undefined,
                   `Full reports: add --details for ${fullReportScope}.`,
@@ -1167,13 +1303,76 @@ export function formatPackageVulnerabilitiesTerminal(
           publicationLinks,
         })
       : undefined;
+  const sample = payload.summary.nonAffectingExamples;
+  const excluded = verbose
+    ? sample?.flatMap((row) => {
+        const references = publicationLinks.references(
+          row.id,
+          row.advisoryPublications,
+        );
+        const fixes = row.fixedIn?.length
+          ? ` | Source-reported fixes: ${row.fixedIn.map(sanitizeIdentity).join(", ")}`
+          : "";
+        return wrapTerminalProse(
+          `  ${sanitizeIdentity(row.id)}${references}${fixes}`,
+          width,
+          "    ",
+        );
+      })
+    : undefined;
   const publicationsBlock = publicationLinks.format(width).join("\n");
 
   if (payload.summary.total === 0) {
     const lines = [headerLine];
     if (requestedLine) lines.push(requestedLine);
     lines.push(...filterLines);
-    lines.push(formatNoAffectedVulnerabilitiesLine(payload));
+    lines.push(
+      ...wrapTerminalProse(formatNoAffectedVulnerabilitiesLine(payload), width),
+    );
+    if (excluded?.length) lines.push("Non-affecting examples:", ...excluded);
+    if (!verbose && sample?.length) {
+      const example = compactExample(sample, payload.version);
+      const identity = sanitizeIdentity(example.id);
+      const source = example.sourcePublisher
+        ? ` (${sanitizeIdentity(example.sourcePublisher)}${example.sourceId ? ` ${sanitizeIdentity(example.sourceId)}` : ""})`
+        : "";
+      lines.push(
+        ...wrapTerminalProse(`Excluded example: ${identity}${source}`, width),
+      );
+      if (example.matchingFix)
+        lines.push(
+          ...wrapTerminalProse(
+            `Source-reported fix: ${sanitizeIdentity(example.matchingFix)}`,
+            width,
+          ),
+        );
+      if (example.advisoryUrl) lines.push(example.advisoryUrl);
+    }
+    if (payload.summary.samplePublishers)
+      lines.push(
+        ...wrapTerminalProse(
+          `Publishers in sample: ${payload.summary.samplePublishers.map(sanitizeIdentity).join(", ")}`,
+          width,
+        ),
+      );
+    if (payload.summary.latestAdvisoryModifiedAt)
+      lines.push(
+        ...wrapTerminalProse(
+          `Latest advisory edit: ${sanitizeIdentity(verbose ? payload.summary.latestAdvisoryModifiedAt : (toIsoDate(payload.summary.latestAdvisoryModifiedAt) ?? payload.summary.latestAdvisoryModifiedAt))}`,
+          width,
+        ),
+      );
+    if (
+      !payload.filter &&
+      payload.version &&
+      payload.summary.assessmentStatus !== "UNSUPPORTED"
+    )
+      lines.push(
+        ...wrapTerminalProse(
+          "Source coverage and feed freshness unavailable.",
+          width,
+        ),
+      );
     lines.push(
       ...formatAssessmentLines(payload, surface, options.terminalWidth),
     );
@@ -1212,7 +1411,25 @@ export function formatPackageVulnerabilitiesTerminal(
   if (bundledBlock) blocks.push(bundledBlock);
 
   const upgradeFooter = formatUpgradeFooter(payload.upgradePaths);
-  if (upgradeFooter) blocks.push(upgradeFooter);
+  if (upgradeFooter || payload.advisories?.some((a) => a.fixEvidence)) {
+    const fixes =
+      payload.advisories?.length === 1
+        ? payload.advisories[0]?.fixedIn
+        : undefined;
+    const repeated =
+      releaseCheck &&
+      fixes &&
+      fixes.length === payload.upgradePaths?.length &&
+      payload.upgradePaths.every((v) => fixes.includes(v));
+    const actions = [
+      repeated ? undefined : upgradeFooter,
+      inlineDetails
+        ? `Details: ${surface === "cli" ? "--details" : "details=true"}`
+        : undefined,
+      upgradeReviewAction(payload, surface, width),
+    ].filter(Boolean);
+    if (actions.length) blocks.push(actions.join("\n"));
+  }
   if (relatedBlock) blocks.push(relatedBlock);
   if (assessmentNotice) blocks.push(assessmentNotice);
   if (transitiveBlock) blocks.push(transitiveBlock);
@@ -1618,7 +1835,7 @@ function formatSummaryLine(
         ? "regular package advisory"
         : "regular package advisories";
   const verb = n === 1 ? "affects" : "affect";
-  const base = `${n} ${noun} ${verb} this version`;
+  const base = `${n} ${noun} ${verb} this version (direct package)`;
   // Colour reflects caller risk: yellow/warn when the inspected version
   // is affected; plain text when clean.
   if (n > 0 && payload.summary.affected === true) {
@@ -1711,6 +1928,12 @@ function formatAssessmentHintLines(
 function formatNoAffectedVulnerabilitiesLine(
   payload: LeanVulnerabilityReport,
 ): string {
+  if (payload.summary.assessmentStatus === "UNSUPPORTED")
+    return "Direct vulnerability assessment unsupported.";
+  if (!payload.version || payload.summary.assessmentStatus === "NOT_ASSESSED")
+    return "Direct vulnerability assessment unavailable.";
+  if (payload.summary.affectedVulnerabilityCount === undefined)
+    return "Direct vulnerability assessment unavailable.";
   const selectedAdvisoryCount = payload.advisories?.length ?? 0;
   if (
     payload.summary.assessmentComplete === false ||
@@ -1721,15 +1944,15 @@ function formatNoAffectedVulnerabilitiesLine(
   }
   if (payload.filter?.advisoryScope === "non_affecting") {
     if (selectedAdvisoryCount > 0) {
-      return "No active vulnerabilities affect this version; non-affecting advisories are listed below.";
+      return "No known direct vulnerabilities found; non-affecting advisories are listed below.";
     }
-    return "No active vulnerabilities affect this version; no non-affecting advisories match the current filter.";
+    return "No known direct vulnerabilities found; no non-affecting advisories match the current filter.";
   }
   if (payload.filter?.advisoryScope === "all") {
     if (selectedAdvisoryCount > 0) {
-      return "No active vulnerabilities affect this version; package advisories are listed below.";
+      return "No known direct vulnerabilities found; package advisories are listed below.";
     }
-    return "No active vulnerabilities affect this version; no package advisories match the current filter.";
+    return "No known direct vulnerabilities found; no package advisories match the current filter.";
   }
   if (payload.filter !== undefined) {
     return "No vulnerabilities matching the filter affect this version.";
@@ -1738,9 +1961,9 @@ function formatNoAffectedVulnerabilitiesLine(
   if (nonAffecting > 0) {
     const noun = nonAffecting === 1 ? "advisory" : "advisories";
     const verb = nonAffecting === 1 ? "does" : "do";
-    return `No active vulnerabilities affect this version (${nonAffecting} ${noun} ${verb} not apply).`;
+    return `No known direct vulnerabilities found (${nonAffecting} ${noun} ${verb} not apply).`;
   }
-  return "No active vulnerabilities affect this version.";
+  return "No known direct vulnerabilities found.";
 }
 
 function formatSelectedAdvisoryCountLine(
@@ -1841,6 +2064,7 @@ function formatAdvisoryList(
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
   publicationLinks: AdvisoryPublicationLinks,
+  releaseCheck = false,
 ): string {
   const renderedAdvisories =
     verbose || surface === "cli"
@@ -1851,6 +2075,14 @@ function formatAdvisoryList(
   );
   const lines: string[] = [];
   for (const advisory of renderedAdvisories) {
+    const concise =
+      releaseCheck &&
+      !!advisory.fixEvidence &&
+      advisory.assessmentComplete !== false;
+    const primary =
+      concise && advisory.id
+        ? primaryPublication(advisory.id, advisory.advisoryPublications)
+        : undefined;
     lines.push(
       ...formatAdvisoryLines(
         advisory,
@@ -1860,9 +2092,28 @@ function formatAdvisoryList(
         rangeLimit,
         surface,
         terminalWidth,
-        publicationLinks.references(advisory.id, advisory.advisoryPublications),
+        primary
+          ? ""
+          : publicationLinks.references(
+              advisory.id,
+              advisory.advisoryPublications,
+            ),
+        concise,
       ),
     );
+    if (primary) {
+      const alias =
+        primary.originalId !== advisory.id
+          ? ` ${sanitizeIdentity(primary.originalId)}`
+          : "";
+      lines.push(
+        ...wrapTerminalProse(
+          `    ${sanitizeIdentity(primary.sourcePublisher)}${alias}  ${primary.url}`,
+          normaliseTerminalWidth(terminalWidth),
+          "      ",
+        ),
+      );
+    }
     lines.push("");
   }
   const hidden = advisories.length - renderedAdvisories.length;
@@ -1945,6 +2196,7 @@ function formatAdvisoryLines(
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
   publications: string,
+  concise: boolean,
 ): string[] {
   const rawLabel = severityColumnLabel(advisory);
   const padded = rawLabel.padEnd(labelWidth);
@@ -1960,9 +2212,17 @@ function formatAdvisoryLines(
           advisory.assessmentStatus,
           advisory.affectsInspectedVersion,
         );
-  if (assessment !== undefined) parts.push(`[${sanitizeIdentity(assessment)}]`);
+  if (concise && advisory.aliases?.length) {
+    const aliases = advisory.aliases.slice(0, 2).map(sanitizeIdentity);
+    if (advisory.aliases.length > 2)
+      aliases.push(`+${advisory.aliases.length - 2} aliases`);
+    parts.push(aliases.join(", "));
+  }
+  if (!concise && assessment !== undefined)
+    parts.push(`[${sanitizeIdentity(assessment)}]`);
   if (advisory.withdrawnAt) parts.push("[withdrawn]");
-  if (advisory.publishedAt) parts.push(sanitizeIdentity(advisory.publishedAt));
+  if (!concise && advisory.publishedAt)
+    parts.push(sanitizeIdentity(advisory.publishedAt));
 
   const lines = [`  ${parts.join("  ")}`];
   const summary = sanitizeProse(advisory.summary ?? "");
@@ -2016,7 +2276,15 @@ function formatAdvisoryLines(
         .join("; "),
     );
   }
-  if (advisory.affectedRanges && advisory.affectedRanges.length > 0) {
+  const showMatch =
+    concise &&
+    !!advisory.matchedAffectedVersionRanges?.length &&
+    !advisory.affectedVersionRangesTruncated;
+  if (
+    !showMatch &&
+    advisory.affectedRanges &&
+    advisory.affectedRanges.length > 0
+  ) {
     pushRow(
       "affected",
       formatRangeList(
@@ -2041,7 +2309,8 @@ function formatAdvisoryLines(
       advisory.affectsInspectedVersion,
     ) === "affects this version" &&
     matched?.length &&
-    (advisory.affectedVersionRangesTruncated ||
+    (showMatch ||
+      advisory.affectedVersionRangesTruncated ||
       matched.length !== advisory.affectedRanges?.length ||
       matched.some((range) => !advisory.affectedRanges?.includes(range)))
   ) {
@@ -2063,7 +2332,12 @@ function formatAdvisoryLines(
     );
   }
   if (advisory.fixedIn && advisory.fixedIn.length > 0) {
-    pushRow("fixed in", advisory.fixedIn.map(sanitizeIdentity).join(", "));
+    pushRow(
+      "fixed in",
+      `${advisory.fixedIn.map(sanitizeIdentity).join(", ")} (source-reported)`,
+    );
+  } else if (advisory.fixEvidence === "not_reported") {
+    pushRow("fix", "none reported");
   }
   const sourceFix = advisory.verifiedSourceFix;
   if (sourceFix) {
@@ -2709,6 +2983,23 @@ function resolveAffectedRangesLimit(terminalWidth: number | undefined): number {
 // --------------------------------------------------------------------
 // Upgrade footer
 // --------------------------------------------------------------------
+
+/** Only the caller knows the proposed target. Never choose one from source fixes. */
+function upgradeReviewAction(
+  payload: LeanVulnerabilityReport,
+  surface: VulnerabilitiesTextSurface,
+  width: number,
+): string | undefined {
+  const { registry, name, version } = payload;
+  if (!registry || !version) return undefined;
+  if (surface === "cli")
+    return `githits pkg upgrade-review ${shellQuoteExact(`${registry}:${name}@${version}`)} --to TARGET`;
+  return wrapTerminalProse(
+    `pkg_upgrade_review registry=${JSON.stringify(registry)} package_name=${JSON.stringify(name)} current_version=${JSON.stringify(version)} target_version="TARGET"`,
+    width,
+    "  ",
+  ).join("\n");
+}
 
 function formatUpgradeFooter(paths: string[] | undefined): string | undefined {
   if (!paths || paths.length === 0) return undefined;

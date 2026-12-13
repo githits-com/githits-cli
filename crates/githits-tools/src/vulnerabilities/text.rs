@@ -5,7 +5,7 @@ use super::project::{
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
-use crate::format::sanitize;
+use crate::format::{sanitize, shell_quote};
 use githits_api::VulnerabilityCoverageGap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -75,7 +75,20 @@ impl VulnerabilityOutcome {
         if count == 0 {
             let filtered =
                 self.query.min_severity.is_some() || self.query.include_withdrawn == Some(true);
-            lines.push(self.no_affected(scope, filtered));
+            lines.push(wrap_indented(
+                &self.no_affected(scope, filtered),
+                options.width,
+            ));
+            if !filtered
+                && scope == VulnerabilityScope::Affected
+                && package.version.is_some()
+                && self.summary.assessment_status != "unsupported"
+            {
+                lines.push(wrap_indented(
+                    "Source coverage and feed freshness unavailable.",
+                    options.width,
+                ));
+            }
         } else {
             let (regular, noun) = if self.bundled.is_empty() {
                 (count, plural(count, "vulnerability", "vulnerabilities"))
@@ -91,7 +104,7 @@ impl VulnerabilityOutcome {
                 )
             };
             let label = format!(
-                "{regular} {noun} {} this version",
+                "{regular} {noun} {} this version (direct package)",
                 plural(regular, "affects", "affect")
             );
             lines.push(paint(
@@ -109,9 +122,14 @@ impl VulnerabilityOutcome {
             }
         }
         self.assessment_hint(&mut lines, scope, options);
+        let release_check = !options.verbose
+            && self.query.target.version.is_some()
+            && scope == VulnerabilityScope::Affected
+            && self.query.min_severity.is_none()
+            && self.query.include_withdrawn != Some(true);
         let mut blocks = vec![lines.join("\n")];
         if !self.advisories.is_empty() {
-            blocks.push(advisory_list(&self.advisories, options));
+            blocks.push(advisory_list(&self.advisories, options, release_check));
         }
         if !self.bundled.is_empty()
             && matches!(
@@ -122,16 +140,44 @@ impl VulnerabilityOutcome {
             blocks.push(self.bundled_text(options));
         }
         let paths = upgrade_paths(&self.upgrade_paths);
-        if count > 0 && !paths.is_empty() {
-            let versions = paths
-                .iter()
-                .map(|value| sanitize(value))
-                .collect::<Vec<_>>()
-                .join(", ");
-            blocks.push(format!(
-                "Candidate fix {}: {versions}.",
-                plural(paths.len() as u64, "version", "versions")
-            ));
+        if count > 0
+            && (!paths.is_empty()
+                || self
+                    .advisories
+                    .iter()
+                    .any(|a| a.assessment_status == "affected"))
+        {
+            let mut guidance = Vec::new();
+            if !paths.is_empty() {
+                let repeated = release_check
+                    && self.advisories.len() == 1
+                    && self.advisories[0].fixed_in_versions.len() == paths.len()
+                    && paths
+                        .iter()
+                        .all(|v| self.advisories[0].fixed_in_versions.iter().any(|f| f == v));
+                if !repeated {
+                    let versions = paths
+                        .iter()
+                        .map(|value| sanitize(value))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    guidance.push(format!(
+                        "Candidate fix {}: {versions}.",
+                        plural(paths.len() as u64, "version", "versions")
+                    ));
+                }
+            }
+            if let Some(version) = &package.version
+                && package.registry != "pub"
+            {
+                guidance.push(match options.syntax {
+                    VulnerabilitySyntax::Cli => format!("githits pkg upgrade-review {} --to TARGET",shell_quote(&format!("{}:{}@{version}", package.registry, package.name))),
+                    VulnerabilitySyntax::Mcp => wrap_words(&format!(r#"pkg_upgrade_review registry={} package_name={} current_version={} target_version="TARGET""#,serde_json::json!(package.registry),serde_json::json!(package.name),serde_json::json!(version)),options.width,"","  "),
+                });
+            }
+            if !guidance.is_empty() {
+                blocks.push(guidance.join("\n"));
+            }
         }
         let reasons = self
             .summary
@@ -188,6 +234,12 @@ impl VulnerabilityOutcome {
     }
 
     fn no_affected(&self, scope: VulnerabilityScope, filtered: bool) -> String {
+        if self.summary.assessment_status == "unsupported" {
+            return "Direct vulnerability assessment unsupported.".into();
+        }
+        if self.package.version.is_none() || self.summary.assessment_status == "not_assessed" {
+            return "Direct vulnerability assessment unavailable.".into();
+        }
         if self.summary.unknown_vulnerability_count > 0
             || self.summary.assessment_status != "non_affecting"
         {
@@ -195,16 +247,16 @@ impl VulnerabilityOutcome {
         }
         let empty = self.advisories.is_empty();
         match scope {
-            VulnerabilityScope::NonAffecting if empty => "No active vulnerabilities affect this version; no non-affecting advisories match the current filter.".into(),
-            VulnerabilityScope::NonAffecting => "No active vulnerabilities affect this version; non-affecting advisories are listed below.".into(),
-            VulnerabilityScope::All if empty => "No active vulnerabilities affect this version; no package advisories match the current filter.".into(),
-            VulnerabilityScope::All => "No active vulnerabilities affect this version; package advisories are listed below.".into(),
+            VulnerabilityScope::NonAffecting if empty => "No known direct vulnerabilities found; no non-affecting advisories match the current filter.".into(),
+            VulnerabilityScope::NonAffecting => "No known direct vulnerabilities found; non-affecting advisories are listed below.".into(),
+            VulnerabilityScope::All if empty => "No known direct vulnerabilities found; no package advisories match the current filter.".into(),
+            VulnerabilityScope::All => "No known direct vulnerabilities found; package advisories are listed below.".into(),
             _ if filtered || scope == VulnerabilityScope::Unknown => "No vulnerabilities matching the filter affect this version.".into(),
             _ if self.summary.non_affecting_vulnerability_count > 0 => {
                 let n = self.summary.non_affecting_vulnerability_count;
-                format!("No active vulnerabilities affect this version ({n} {} {} not apply).", plural(n, "advisory", "advisories"), plural(n, "does", "do"))
+                format!("No known direct vulnerabilities found ({n} {} {} not apply).", plural(n, "advisory", "advisories"), plural(n, "does", "do"))
             }
-            _ => "No active vulnerabilities affect this version.".into(),
+            _ => "No known direct vulnerabilities found.".into(),
         }
     }
 
@@ -461,7 +513,11 @@ fn breakdown(
     }
 }
 
-fn advisory_list(rows: &[VulnerabilityAdvisory], options: VulnerabilityTextOptions) -> String {
+fn advisory_list(
+    rows: &[VulnerabilityAdvisory],
+    options: VulnerabilityTextOptions,
+    release_check: bool,
+) -> String {
     let count = if options.verbose || options.syntax == VulnerabilitySyntax::Cli {
         rows.len()
     } else {
@@ -472,7 +528,7 @@ fn advisory_list(rows: &[VulnerabilityAdvisory], options: VulnerabilityTextOptio
     let mut blocks: Vec<_> = rows[..count]
         .iter()
         .zip(labels)
-        .map(|(row, label)| advisory_text(row, &label, label_width, options))
+        .map(|(row, label)| advisory_text(row, &label, label_width, options, release_check))
         .collect();
     let hidden = rows.len() - count;
     if hidden > 0 {
@@ -493,6 +549,7 @@ fn advisory_text(
     label: &str,
     label_width: usize,
     options: VulnerabilityTextOptions,
+    release_check: bool,
 ) -> String {
     let (published, modified, withdrawn) = advisory_dates(row);
     let color = match (
@@ -511,11 +568,23 @@ fn advisory_text(
         "unknown" => "unknown",
         status => status,
     };
-    let mut metadata = vec![sanitize(&row.osv_id), format!("[{}]", sanitize(assessment))];
+    let concise = release_check && row.assessment_status == "affected";
+    let mut metadata = vec![sanitize(&row.osv_id)];
+    if !concise {
+        metadata.push(format!("[{}]", sanitize(assessment)));
+    } else if !row.aliases.is_empty() {
+        let mut aliases = list(&row.aliases[..row.aliases.len().min(2)]);
+        if row.aliases.len() > 2 {
+            aliases.push_str(&format!(", +{} aliases", row.aliases.len() - 2));
+        }
+        metadata.push(aliases);
+    }
     if withdrawn.is_some() {
         metadata.push("[withdrawn]".into());
     }
-    metadata.extend(published.iter().cloned());
+    if !concise {
+        metadata.extend(published.iter().cloned());
+    }
     let metadata = metadata.join("  ");
     let label = format!("{label:<label_width$}");
     let header_width = 4 + label.width() + metadata.width();
@@ -548,7 +617,11 @@ fn advisory_text(
         );
     }
     let ranges = row.affected_version_display.as_ref();
+    let show_match = concise
+        && !row.matched_affected_version_ranges.is_empty()
+        && ranges.is_none_or(|r| !r.truncated);
     if let Some(ranges) = ranges
+        && !show_match
         && !ranges.ranges.is_empty()
     {
         let hidden = if ranges.truncated {
@@ -564,7 +637,8 @@ fn advisory_text(
     if affecting
         && !matched.is_empty()
         && ranges.is_none_or(|ranges| {
-            ranges.truncated
+            show_match
+                || ranges.truncated
                 || ranges.ranges.len() != matched.len()
                 || !matched.iter().all(|range| ranges.ranges.contains(range))
         })
@@ -572,7 +646,12 @@ fn advisory_text(
         detail("matched", range_list(matched, 0, options));
     }
     if !row.fixed_in_versions.is_empty() {
-        detail("fixed in", list(&row.fixed_in_versions));
+        detail(
+            "fixed in",
+            format!("{} (source-reported)", list(&row.fixed_in_versions)),
+        );
+    } else if affecting {
+        detail("fix", "none reported".into());
     }
     if options.verbose {
         if !row.aliases.is_empty() {

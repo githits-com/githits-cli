@@ -183,6 +183,10 @@ Both offer a typed retry when the API supplies published version alternatives.
 The native report currently covers direct evidence and bundled groups. Full
 advisory source details and transitive assessments are unavailable through the
 native adapters.
+The native projection shares the direct scope, fix evidence, candidate status
+and unknown feed coverage semantics. The REST projection lacks the GraphQL
+publication sample and latest advisory edit. Native text and JSON omit those
+fields and retain the advisory IDs supplied by REST.
 
 Use the `pkg_changelog` definition and deserialize tool arguments as
 `ChangelogInput`. Call `prepare()` and run the resulting query with the host's

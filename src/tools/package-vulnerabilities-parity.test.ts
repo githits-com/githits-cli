@@ -1640,7 +1640,7 @@ describe("unified findings parity and exit status", () => {
           expect(query).not.toContain("advisoryIds");
           if (compactGaps) {
             expect(query).not.toMatch(
-              /evidence\(|advisoryPublications|registryRepository|sourceModifiedNs/,
+              /evidence\(|registryRepository|sourceModifiedNs/,
             );
           }
           expect(detailedSeverity).toBe(
@@ -2017,4 +2017,87 @@ describe("unified findings parity and exit status", () => {
       }
     },
   );
+});
+
+it("keeps excluded evidence separate from findings on both surfaces", async () => {
+  const report = zeroVulnsReport();
+  const id = "GHSA-example";
+  const url = "https://example.org/advisory";
+  const sample = [
+    {
+      id,
+      advisoryPublications: [
+        {
+          advisoryId: id,
+          originalId: id,
+          sourcePublisher: "GITHUB_PROJECT",
+          url,
+        },
+        {
+          advisoryId: id,
+          originalId: "CVE-other",
+          sourcePublisher: "CVE_LIST",
+          url: "https://example.org/other",
+        },
+      ],
+    },
+  ];
+  Object.assign(report.security!, {
+    nonAffectingVulnerabilityCount: 1,
+    allVulnerabilityCount: 1,
+    nonAffectingExamples: sample,
+    latestAdvisoryModifiedAt: "2026-12-09T21:36:01Z",
+  });
+  const fn = mock(async () => report);
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilities: fn,
+  });
+  const target = "npm:clean@1.0.0";
+  const cli = await cliJson(
+    target,
+    {},
+    cliDeps({ packageIntelligenceService: service }),
+  );
+  expect(cli).toEqual((await mcpJson({ target }, fn)).json);
+  expect(cli).toMatchObject({
+    summary: {
+      scope: "direct_package",
+      total: 0,
+      nonAffectingExamples: [
+        { id, advisoryUrl: url, sourcePublisher: "GITHUB_PROJECT" },
+      ],
+      samplePublishers: ["GITHUB_PROJECT", "CVE_LIST"],
+      sourceCoverage: "unknown",
+      feedFreshness: "unknown",
+    },
+  });
+  expect(cli).not.toHaveProperty("advisories");
+  for (const verbose of [false, true]) {
+    const writes: string[] = [];
+    const spy = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      writes.push(String(chunk));
+      return true;
+    });
+    try {
+      await pkgVulnsAction(
+        target,
+        { verbose },
+        cliDeps({ packageIntelligenceService: service }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    const tool = createParityMcpTool("pkg_vulns", {
+      packageIntelligenceService: service,
+    });
+    const result = await tool.handler({ target, verbose }, {});
+    const text = stripVTControlCharacters(writes.join("")).trim();
+    expect(text).toBe(result.content[0]?.text ?? "");
+    expect(text).toContain("No known direct vulnerabilities found");
+    expect(text).toContain("Publishers in sample: GITHUB_PROJECT, CVE_LIST");
+    expect(text).toContain("Latest advisory edit: 2026-12-09");
+    expect(text).toContain(url);
+    expect(text.includes("https://example.org/other")).toBe(verbose);
+  }
+  expect(fn).toHaveBeenCalledTimes(6);
 });
