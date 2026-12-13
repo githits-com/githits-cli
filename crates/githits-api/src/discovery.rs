@@ -44,10 +44,21 @@ pub struct RepositoryProblem {
     pub common: crate::PublicProblem,
     pub repo_url: Option<String>,
     pub git_ref: Option<String>,
+    #[serde(default, deserialize_with = "ref_inventory")]
     pub available_refs: Option<Vec<SourceAlternative>>,
+    #[serde(default, deserialize_with = "ref_inventory")]
     pub suggested_refs: Option<Vec<SourceAlternative>>,
     pub indexing_ref: Option<String>,
     pub commit_sha: Option<String>,
     pub reason: Option<String>,
     pub exclusion_reason: Option<String>,
+}
+
+/// A malformed optional inventory must not discard the backend problem
+/// or the other independently supplied alternatives.
+fn ref_inventory<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<SourceAlternative>>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }

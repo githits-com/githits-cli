@@ -60,12 +60,14 @@ pub(super) fn map(
             || (code == "BACKEND_ERROR" && problem.status >= 500),
     );
 
-    let mut details = crate::error::repository_details(&failure, |target| match syntax {
-        ReadSyntax::Cli => format!(
-            "Retry githits read with {} as the target.",
-            shell_quote(target)
-        ),
-        ReadSyntax::Mcp => format!("Retry read with target={}.", json!(target)),
+    let mut details = crate::error::repository_details(&failure, |target| {
+        Some(match syntax {
+            ReadSyntax::Cli => format!(
+                "Retry githits read with {} as the target.",
+                shell_quote(target)
+            ),
+            ReadSyntax::Mcp => format!("Retry read with target={}.", json!(target)),
+        })
     });
     if let Some(reason) = failure.exclusion_reason {
         details["exclusionReason"] = json!(reason);

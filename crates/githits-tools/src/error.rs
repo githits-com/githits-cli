@@ -393,7 +393,7 @@ pub(crate) fn source_terms(problem: &PublicProblem, cli: bool) -> ToolError {
 /// Preserve the server's ordered ref alternatives. Never invent a default branch.
 pub(crate) fn repository_details(
     problem: &githits_api::RepositoryProblem,
-    retry: impl FnOnce(&str) -> String,
+    retry: impl FnOnce(&str) -> Option<String>,
 ) -> Value {
     let mut details = json!({});
     if let Some(repo) = &problem.repo_url {
@@ -416,13 +416,14 @@ pub(crate) fn repository_details(
         "REF_NOT_FOUND" | "AMBIGUOUS_REF"
     ) && let Some(repo) = &problem.repo_url
         && let Some(reference) = problem
-            .available_refs
+            .suggested_refs
             .iter()
-            .chain(&problem.suggested_refs)
+            .chain(&problem.available_refs)
             .flatten()
             .next()
+        && let Some(action) = retry(&format!("{repo}@{}", reference.r#ref))
     {
-        details["action"] = json!(retry(&format!("{repo}@{}", reference.r#ref)));
+        details["action"] = json!(action);
     }
     details
 }

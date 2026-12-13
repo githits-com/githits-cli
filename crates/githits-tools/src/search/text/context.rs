@@ -420,7 +420,7 @@ fn add_row<'a, 'b>(
     let first = records.len();
     if contributors.is_empty() {
         let lane = source_lane(row, &group.target);
-        if lane.state == State::Searched
+        if (lane.state == State::Searched || row.result_count.is_some_and(|count| count > 0))
             && row.result_count != Some(0)
             && !snapshot.results.is_empty()
         {
@@ -510,18 +510,21 @@ fn source_lane(row: &SearchSourceStatus, target: &str) -> Lane {
         source => (LaneKind::Docs, source.into()),
     };
     let coverage = coverage(row.coverage.as_ref());
-    let provisional = status == Some("provisional");
+    let provisional = row.code_index_state.as_deref() == Some("provisional");
     let limited = coverage.is_some()
         || !row.incompatible_filters.is_empty()
         || !row.incompatible_query_features.is_empty()
-        || matches!(status, Some("stale" | "provisional"));
+        || matches!(
+            row.code_index_state.as_deref(),
+            Some("stale" | "provisional")
+        );
     Lane {
         kind,
         label: qualify(label, coverage, provisional),
         state,
         limited,
         result_count: row.result_count,
-        stale: status == Some("stale"),
+        stale: row.code_index_state.as_deref() == Some("stale"),
         terminal: status
             .filter(|status| matches!(*status, "not_found" | "unresolvable"))
             .map(str::to_owned),

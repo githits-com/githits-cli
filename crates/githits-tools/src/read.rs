@@ -8,7 +8,7 @@ use serde::Deserialize;
 pub const MAX_READ_LINE: u32 = i32::MAX as u32;
 pub const DEFAULT_READ_WAIT_MS: u32 = 30_000;
 const DEFAULT_SPAN: u32 = 150;
-const MAX_SPAN: u32 = 300;
+pub(crate) const MAX_SPAN: u32 = 300;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ReadSyntax {

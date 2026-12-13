@@ -524,3 +524,56 @@ async fn aggregate_timing_supersedes_singular_and_distinguishes_requested_from_s
         page["indexing_estimates"] = json!([]);
     }
 }
+
+#[tokio::test]
+async fn aggregate_only_preparation_and_multiline_hints_are_mutually_exclusive() {
+    let hint = "No indexed files.\nTry this:\ngithits list 'github:org/repo' 'some  folder/a\\b'";
+    for (target, kind, entries, pending) in [
+        ("npm:demo", "source", json!([]), false),
+        (
+            "npm:demo",
+            "source",
+            json!([{"path":"file","kind":"file"}]),
+            false,
+        ),
+        ("npm:demo", "source", json!([]), true),
+        ("site:docs.example.test", "site", json!([]), true),
+    ] {
+        let estimates = if pending {
+            json!([{"kind":"documentation","targets":[target],"unavailable_reason":"unsupported_work"}])
+        } else {
+            json!([])
+        };
+        let api = Inventory {
+            expected: json!({"target":target,"paths":["guide"],"wait_timeout_ms":30000,"after":"prev"}),
+            response: Ok(json!({
+                "inventory_kind":kind,"requested_target":target,"has_more":false,"entries":entries,"hint":hint,"indexing_estimates":estimates
+            })),
+        };
+        let text = input(json!({"target":target,"paths":["guide"],"after":"prev"}))
+            .prepare(ListSyntax::Cli)
+            .unwrap()
+            .run(
+                &api,
+                ListTextOptions {
+                    width: 26,
+                    ..options(ListSyntax::Cli, false)
+                },
+            )
+            .await
+            .unwrap();
+        if pending {
+            assert!(
+                text.contains("available yet.")
+                    && text.contains("Omit --after.")
+                    && text.contains("--wait 30000"),
+                "{text}"
+            );
+        }
+        if !pending && entries == json!([]) {
+            assert!(text.contains(hint), "{text}");
+        } else {
+            assert!(!text.contains("Try this"), "{text}");
+        }
+    }
+}

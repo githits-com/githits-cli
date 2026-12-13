@@ -131,7 +131,7 @@ fn hit(hit: &SearchHit) -> Value {
         hit.served_target_label.as_deref(),
     ) && freshness.is_some_and(source::trust_relevant);
     let mut result = compact(json!({
-        "followUp":hit.read.as_ref().map(|read|evidence::action(read,SearchSyntax::Mcp)),
+        "followUp":evidence::action(hit,SearchSyntax::Mcp),
         "type": hit.result_type,
         "target": source::label(&hit.target_label, repo),
         "requestedTarget": show_freshness.then(|| source::qualified(hit.requested_target_label.as_deref(), repo)).flatten(),

@@ -5,7 +5,12 @@ use githits_api::SearchHit;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-pub(super) fn render(lines: &mut Vec<String>, hits: &[SearchHit], options: SearchTextOptions) {
+pub(super) fn render(
+    lines: &mut Vec<String>,
+    hits: &[SearchHit],
+    query: &str,
+    options: SearchTextOptions,
+) {
     for (index, hit) in hits.iter().enumerate() {
         if index != 0 {
             lines.push(String::new());
@@ -39,7 +44,7 @@ pub(super) fn render(lines: &mut Vec<String>, hits: &[SearchHit], options: Searc
                 title.or_else(|| Some("title unavailable".into())),
             )
         } else {
-            (repository_header(hit, options.color), title)
+            (repository_header(hit, query, options.color), title)
         };
         let plain_width = sanitize(&prefix).width() + format!("[{}] ", index + 1).len();
         let rank = format!("[{}] {prefix}", index + 1);
@@ -95,7 +100,12 @@ fn render_evidence(lines: &mut Vec<String>, hit: &SearchHit, options: SearchText
             }
             let digits = source.range.end_line.to_string().len();
             for line in &source.lines {
-                let text = sanitize(&line.text);
+                let text = line
+                    .text
+                    .split('\t')
+                    .map(sanitize)
+                    .collect::<Vec<_>>()
+                    .join("\t");
                 let spans = if options.color && text == line.text {
                     &line.highlights[..]
                 } else {
@@ -212,19 +222,39 @@ fn trim_scheme(url: &str) -> &str {
         .unwrap_or(url)
 }
 
-fn repository_header(hit: &SearchHit, use_color: bool) -> String {
+fn repository_header(hit: &SearchHit, query: &str, use_color: bool) -> String {
     let locator = &hit.locator;
     let target = color(
         &sanitize(&label(&hit.target_label, locator.repo_url.as_deref())),
         "\x1b[1m\x1b[36m",
         use_color,
     );
-    let bounds = locator
-        .evidence_range
-        .as_ref()
-        .map(|range| (Some(range.start_line), Some(range.end_line)))
+    let evidence = hit.repository_evidence.as_ref();
+    let candidate = evidence.filter(|e| {
+        e.matched_source.is_none()
+            && matches!(
+                hit.result_type.as_str(),
+                "repository_code" | "repository_doc"
+            )
+    });
+    let preferred =
+        candidate.and_then(|e| e.semantic_context.as_ref()?.preferred_location.as_ref());
+    let path = preferred
+        .map(|p| p.file_path.as_str())
+        .or(locator.file_path.as_deref());
+    let bounds = evidence
+        .and_then(|e| e.matched_source.as_ref())
+        .map(|s| &s.range)
+        .map(|r| (Some(r.start_line), Some(r.end_line)))
+        .or_else(|| preferred.map(|p| (Some(p.start_line), Some(p.end_line))))
+        .or_else(|| {
+            locator
+                .evidence_range
+                .as_ref()
+                .map(|range| (Some(range.start_line), Some(range.end_line)))
+        })
         .unwrap_or((locator.start_line, locator.end_line));
-    let location = if let Some(path) = locator.file_path.as_deref() {
+    let location = if let Some(path) = path {
         let path = sanitize(path);
         match bounds {
             (Some(start), Some(end)) if start != end => format!("{path}:{start}-{end}"),
@@ -241,8 +271,89 @@ fn repository_header(hit: &SearchHit, use_color: bool) -> String {
         other => other,
     };
     let location = color(&location, "\x1b[1m\x1b[36m", use_color);
-    let kind = color(&format!("[{}]", sanitize(kind)), "\x1b[2m", use_color);
+    let mut tag = sanitize(kind);
+    let mut symbol = String::new();
+    if let Some(evidence) = candidate {
+        tag.push_str(", candidate");
+        if let Some(fields) = evidence
+            .matched_fields
+            .as_deref()
+            .filter(|fields| !fields.is_empty())
+        {
+            tag.push_str(&match_basis(fields, query, hit.title.as_deref(), path));
+        }
+        if let Some(context) = &locator.symbol_context
+            && let (Some(kind), Some(name), Some(definition)) = (
+                &context.kind,
+                &context.qualified_path,
+                &context.definition_range,
+            )
+            && let (Some(start), Some(end)) = bounds
+            && (Some(definition.file_path.as_str()) == path
+                || Some(definition.repository_file_path.as_str()) == path)
+            && definition.start_line <= start
+            && end <= definition.end_line
+        {
+            symbol = format!(" - {} {}", sanitize(kind), sanitize(name));
+        } else if hit.result_type == "repository_code"
+            && let Some(title) = &hit.title
+        {
+            symbol = format!(" - {}", sanitize(title));
+        }
+    }
+    let kind = color(&format!("[{tag}]{symbol}"), "\x1b[2m", use_color);
     format!("{target} {location} {kind}")
+}
+
+fn match_basis(fields: &[String], query: &str, title: Option<&str>, path: Option<&str>) -> String {
+    let mut labels = Vec::new();
+    let mut visible = Vec::new();
+    for field in fields {
+        let (label, value) = match field.as_str() {
+            "symbol_name" => ("name", title),
+            "file_path" => ("path", path),
+            "documentation" => ("docs", None),
+            "source_identifier" => ("identifiers", None),
+            other => (other, None),
+        };
+        labels.push(sanitize(label));
+        if let Some(value) = value {
+            visible.push(value.to_ascii_lowercase());
+        }
+    }
+    let mut terms = Vec::new();
+    if !query.starts_with(|c: char| c.is_ascii_digit())
+        && query
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$'))
+    {
+        let mut start = 0;
+        let bytes = query.as_bytes();
+        for end in 1..=bytes.len() {
+            if end == bytes.len()
+                || matches!(bytes[end], b'_' | b'$')
+                || (bytes[end].is_ascii_uppercase()
+                    && (!bytes[end - 1].is_ascii_uppercase()
+                        || bytes.get(end + 1).is_some_and(u8::is_ascii_lowercase)))
+            {
+                let term = query[start..end]
+                    .trim_matches(['_', '$'])
+                    .to_ascii_lowercase();
+                if !term.is_empty()
+                    && visible.iter().any(|value| value.contains(&term))
+                    && !terms.contains(&term)
+                {
+                    terms.push(term);
+                }
+                start = end;
+            }
+        }
+    }
+    if terms.is_empty() {
+        format!("; indexed: {}", labels.join("/"))
+    } else {
+        format!("; visible terms: {}", terms.join(", "))
+    }
 }
 
 fn title_style(text: &str, highlights: &[[u32; 2]], offset: usize) -> String {
@@ -326,7 +437,7 @@ mod tests {
         }))
         .unwrap();
         let mut lines = Vec::new();
-        render(&mut lines, &[docs, code], SearchTextOptions::default());
+        render(&mut lines, &[docs, code], "", SearchTextOptions::default());
         assert!(lines.join("\n").contains("title unavailable"));
         assert_eq!(
             lines.last().map(String::as_str),

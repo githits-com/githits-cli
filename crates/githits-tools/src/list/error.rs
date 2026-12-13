@@ -44,7 +44,7 @@ pub(super) fn map(
         _ => "BACKEND_ERROR",
     };
     let mut details = crate::error::repository_details(&problem, |target| {
-        scope_retry(target, request, format, options)
+        Some(scope_retry(target, request, format, options))
     });
     if common.code != "REPOSITORY_NOT_FOUND"
         && code != "ACCESS_DENIED"

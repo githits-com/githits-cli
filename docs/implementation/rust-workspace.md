@@ -336,8 +336,8 @@ and labels commit dates and release correspondence by snapshot. Retrying
 another repository ref drops the prior cursor and retains selection filters.
 
 Read, list and search preserve the repository, requested ref and ordered
-indexed and suggested alternatives supplied on lookup errors. Only supplied
-alternatives can produce a replacement target. Preparation errors may include
+indexed and suggested alternatives supplied on lookup errors. Use suggested corrections before indexed refs. Status lookups have no
+target operand to replace. Preparation errors may include
 less evidence than successful inventory pages.
 [List field contract](https://github.com/githits-com/githits-cli/pull/611#public-api-field-contract)
 
@@ -358,13 +358,17 @@ only title spans are consumed. Summary text cannot substitute for a preview.
 coverage, preparation, semantic scopes, numbered source and preview text.
 Highlight spans are zero-based, half-open extended grapheme ranges. Text
 offers the first supplied read action in the caller's syntax. JSON carries
-each supplied action as `followUp` in tool syntax. Preserve all returned
-operands together even when the displayed hit has a different range.
+each supplied action as `followUp` in tool syntax. Keep target, path, selector
+and bounds together. For file windows over 300 lines, tool follow-ups
+center the MCP span on the matching evidence within the producer's range.
+CLI text keeps the full range. Repository hits with indexed fields but no
+matched source are labeled as candidates with an inspection window.
 
 List and search base retry guidance on total estimated duration. Round the
 longest upper bound plus ten seconds up to the next ten-second boundary,
 with a 30-second floor for uncovered work and a 120-second cap. Elapsed
-time is informational. Timing alone cannot change a session's lifecycle.
+time is informational. A nonempty inventory estimate list signals pending work. Search lifecycle
+comes from session status.
 
 ## CLI and authentication
 

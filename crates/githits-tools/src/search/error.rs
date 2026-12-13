@@ -44,15 +44,17 @@ pub(super) fn map(error: SearchError, status_request: bool, syntax: SearchSyntax
     let retryable = problem
         .retryable
         .unwrap_or(matches!(code, "RATE_LIMITED" | "TIMEOUT"));
-    let mut details = crate::error::repository_details(&failure, |target| match syntax {
-        SearchSyntax::Cli => format!(
-            "Retry githits search replacing the missing target with --in {}.",
-            crate::format::shell_quote(target)
-        ),
-        SearchSyntax::Mcp => format!(
-            "Retry search replacing the missing entry in targets with {}.",
-            json!(target)
-        ),
+    let mut details = crate::error::repository_details(&failure, |target| {
+        (!status_request).then(|| match syntax {
+            SearchSyntax::Cli => format!(
+                "Retry githits search replacing the missing target with --in {}.",
+                crate::format::shell_quote(target)
+            ),
+            SearchSyntax::Mcp => format!(
+                "Retry search replacing the missing entry in targets with {}.",
+                json!(target)
+            ),
+        })
     });
     if matches!(code, "BACKEND_ERROR" | "RATE_LIMITED" | "TIMEOUT") {
         details["graphqlCode"] = json!(problem.code);
@@ -199,5 +201,37 @@ mod tests {
             assert_eq!(details["acceptanceUrl"], "https://example.test/account");
             assert_eq!(details.get("action").is_some(), syntax == SearchSyntax::Cli);
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    #[test]
+    fn corrections_precede_inventory_and_poll_errors_have_no_operand() {
+        for status in [true, false] {
+            let mut problem:githits_api::RepositoryProblem=serde_json::from_value(json!({"code":"REF_NOT_FOUND","detail":"Missing ref.","repo_url":"https://github.com/x/y","git_ref":"bad","available_refs":[{"ref":"main"}],"suggested_refs":[{"ref":"v2"}]})).unwrap();
+            problem.common.status = 404;
+            let details = map(
+                SearchError::Problem(Box::new(problem)),
+                status,
+                SearchSyntax::Cli,
+            )
+            .details
+            .unwrap();
+            assert_eq!(details["suggestedRefs"][0]["ref"], "v2");
+            if status {
+                assert!(details.get("action").is_none());
+            } else {
+                assert!(details["action"].as_str().unwrap().contains("@v2"));
+            }
+        }
+    }
+    #[test]
+    fn malformed_optional_inventory_keeps_the_message_and_valid_sibling() {
+        let problem:githits_api::RepositoryProblem=serde_json::from_value(json!({"code":"REF_NOT_FOUND","detail":"Missing ref.","repo_url":"https://github.com/x/y","available_refs":[42],"suggested_refs":[{"ref":"v2"}]})).unwrap();
+        assert_eq!(problem.common.detail, "Missing ref.");
+        assert!(problem.available_refs.is_none());
+        assert_eq!(problem.suggested_refs.unwrap()[0].r#ref, "v2");
     }
 }

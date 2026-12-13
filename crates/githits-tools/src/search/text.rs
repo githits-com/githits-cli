@@ -64,9 +64,17 @@ pub(super) fn render(outcome: &SearchOutcome, mut options: SearchTextOptions) ->
     }
     if !hits.is_empty() {
         lines.push(String::new());
-        hits::render(&mut lines, hits, options);
-        if let Some(read) = hits.iter().find_map(|hit| hit.read.as_ref()) {
-            let action = super::evidence::action(read, options.syntax);
+        let query = outcome
+            .initial
+            .as_ref()
+            .map(|initial| initial.raw_query.as_str())
+            .or_else(|| snapshot.map(|s| s.query.as_str()))
+            .unwrap_or_default();
+        hits::render(&mut lines, hits, query, options);
+        if let Some(action) = hits
+            .iter()
+            .find_map(|hit| super::evidence::action(hit, options.syntax))
+        {
             footer(
                 &mut lines,
                 "Read:",

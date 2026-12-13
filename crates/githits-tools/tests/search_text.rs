@@ -463,3 +463,64 @@ async fn partial_snapshot_keeps_numbered_source_and_exact_producer_action() {
     assert!(mcp.contains("e\u{301}\x1b[1m\x1b[33m👩‍💻\x1b[0mx"));
     assert!(mcp.contains(hit["followUp"].as_str().unwrap()));
 }
+
+#[tokio::test]
+async fn indexing_requested_ref_does_not_hide_stale_source_or_tab_matches() {
+    let mut source = row("code", "npm:demo@2", "stale", 1);
+    source["indexing_status"] = json!("indexing");
+    source["target_resolution"] = json!({"served":{"repo_url":"https://github.com/x/y","commit_sha":"123456789","committed_at":"2026-04-04T00:00:00Z","release_correspondence":"tag_inferred"}});
+    let hit = json!({"id":"a","result_type":"repository_code","target_label":"npm:demo@2","locator":{"file_path":"file.rs","repo_url":"https://github.com/x/y","commit_sha":"123456789"},
+ "repository_evidence":{"matched_source":{"start_line":7,"end_line":7,"lines_omitted_before":false,"lines_omitted_after":false,"match_spans_truncated":false,
+ "lines":[{"line_number":7,"text":"\tfn\trouter","highlights":[[4,10]],"prefix_truncated":false,"suffix_truncated":false}]}}});
+    let result=status(json!({"completed":false,"status":"indexing","search_ref":"fixture/with space","selected_fields":[],"query_warnings":[],
+ "result":{"query":"router","query_warnings":[],"sources":["code"],"page":{"offset":0,"limit":1,"returned":1,"has_more":false},"results":[hit],"partial_results":true,"source_status":[source]}})).await;
+    let text = result.text(SearchTextOptions {
+        color: true,
+        ..SearchTextOptions::default()
+    });
+    assert!(
+        text.contains("github:x/y@12345678")
+            && text.contains("committed 2026-04-04")
+            && text.contains("release: tag inferred"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\tfn\t\x1b[1m\x1b[33mrouter\x1b[0m"),
+        "{text}"
+    );
+    assert_eq!(
+        result.json()["result"]["sourceStatus"][0]["indexingStatus"],
+        "INDEXING"
+    );
+}
+
+#[tokio::test]
+async fn candidate_shows_unverified_window_and_large_json_action_keeps_the_match() {
+    let hit = json!({"id":"a","result_type":"repository_code","target_label":"npm:demo","title":"router",
+ "read":{"target":"npm:demo","path":"src:12abc","start_line":1,"end_line":900},
+ "locator":{"file_path":"src:12abc","start_line":2,"end_line":5,
+ "symbol_context":{"name":"router","kind":"function","qualified_path":"Demo.router","relation":"encloses_match",
+ "definition_range":{"file_path":"src:12abc","repository_file_path":"src:12abc","start_line":1,"end_line":900}}},
+ "repository_evidence":{"matched_fields":["symbol_name"],"semantic_context":{"scopes":[],"scope_chain_truncated":false,
+ "preferred_location":{"file_path":"src:12abc","start_line":60,"end_line":80}}}});
+    let result=status(json!({"completed":true,"selected_fields":[],"query_warnings":[],
+ "result":{"query":"router","query_warnings":[],"sources":["code"],"page":{"offset":0,"limit":1,"returned":1,"has_more":false},"results":[hit],"partial_results":false,"source_status":[]}})).await;
+    let text = result.text(SearchTextOptions {
+        syntax: SearchSyntax::Cli,
+        ..SearchTextOptions::default()
+    });
+    assert!(
+        text.contains(
+            "src:12abc:60-80 [repo code, candidate; visible terms: router] - function Demo.router"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("--literal-path"));
+    assert!(text.contains("--lines 1-900"));
+    assert!(
+        result.json()["result"]["results"][0]["followUp"]
+            .as_str()
+            .unwrap()
+            .ends_with("start_line=1 end_line=300")
+    );
+}

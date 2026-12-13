@@ -4,7 +4,8 @@ use githits_api::{SearchHit, SearchRead, SearchRepositoryEvidence};
 use serde_json::{Value, json};
 
 /// Producer actions can point to a different target or range than the displayed hit.
-pub(super) fn action(read: &SearchRead, syntax: SearchSyntax) -> String {
+pub(super) fn action(hit: &SearchHit, syntax: SearchSyntax) -> Option<String> {
+    let read = hit.read.as_ref()?;
     let mut parts = Vec::new();
     match syntax {
         SearchSyntax::Mcp => {
@@ -15,10 +16,11 @@ pub(super) fn action(read: &SearchRead, syntax: SearchSyntax) -> String {
             if let Some(selector) = &read.selector {
                 parts.push(format!("selector={}", json!(selector)));
             }
-            if let Some(start) = read.start_line {
+            let (start, end) = bounded_range(hit, read);
+            if let Some(start) = start {
                 parts.push(format!("start_line={start}"));
             }
-            if let Some(end) = read.end_line {
+            if let Some(end) = end {
                 parts.push(format!("end_line={end}"));
             }
         }
@@ -28,8 +30,14 @@ pub(super) fn action(read: &SearchRead, syntax: SearchSyntax) -> String {
                 parts.push(shell_quote(path));
             }
             if read.path.as_ref().is_some_and(|path| {
-                path.rsplit_once(':')
-                    .is_some_and(|(_, suffix)| suffix.starts_with(|c: char| c.is_ascii_digit()))
+                path.rsplit_once(':').is_some_and(|(_, suffix)| {
+                    let (start, end) = suffix.split_once('-').unwrap_or((suffix, ""));
+                    !start.is_empty()
+                        && start
+                            .bytes()
+                            .chain(end.bytes())
+                            .all(|byte| byte.is_ascii_digit())
+                })
             }) {
                 parts.push("--literal-path".into());
             }
@@ -40,7 +48,7 @@ pub(super) fn action(read: &SearchRead, syntax: SearchSyntax) -> String {
             match (read.start_line, read.end_line) {
                 (Some(start), Some(end)) => parts.push(format!("--lines {start}-{end}")),
                 (Some(start), None) => parts.push(format!("--start {start}")),
-                (None, Some(end)) => parts.push(format!("--end {end}")),
+                (None, Some(end)) => parts.push(format!("--lines -{end}")),
                 _ => {}
             }
             if let Some(path) = read.path.as_deref().filter(|path| path.starts_with('-')) {
@@ -48,7 +56,7 @@ pub(super) fn action(read: &SearchRead, syntax: SearchSyntax) -> String {
             }
         }
     }
-    parts.join(" ")
+    Some(parts.join(" "))
 }
 
 pub(super) fn repository(hit: &SearchHit, evidence: &SearchRepositoryEvidence) -> Value {
@@ -85,4 +93,59 @@ pub(super) fn repository(hit: &SearchHit, evidence: &SearchRepositoryEvidence) -
         "bm25MatchFields": evidence.matched_fields.as_ref().map(|fields|
             fields.iter().map(|field| field.to_ascii_uppercase()).collect::<Vec<_>>()),
     })
+}
+
+/// MCP file reads have a fixed span. Keep the matched lines inside the
+/// producer window instead of letting read truncate from the beginning.
+fn bounded_range(hit: &SearchHit, read: &SearchRead) -> (Option<u32>, Option<u32>) {
+    use crate::read::MAX_SPAN;
+    let bounds = (read.start_line, read.end_line);
+    let (Some(start), Some(end)) = bounds else {
+        return bounds;
+    };
+    if read.path.is_none() || end.saturating_sub(start) < MAX_SPAN {
+        return bounds;
+    }
+    let range = match &hit.repository_evidence {
+        Some(evidence) if evidence.semantic_context.is_some() => {
+            evidence.matched_source.as_ref().map(|source| &source.range)
+        }
+        _ => hit.locator.evidence_range.as_ref(),
+    };
+    let first = range
+        .map_or(start, |range| {
+            let span = range.end_line.saturating_sub(range.start_line) + 1;
+            if span <= MAX_SPAN {
+                range.start_line.saturating_sub((MAX_SPAN - span) / 2)
+            } else {
+                range
+                    .match_line
+                    .unwrap_or(range.start_line)
+                    .saturating_sub((MAX_SPAN - 1) / 2)
+            }
+        })
+        .clamp(start, end - MAX_SPAN + 1);
+    (Some(first), Some(first + (MAX_SPAN - 1)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn large_file_window_follows_the_match_and_end_only_ranges_use_cli_lines() {
+        let mut hit:SearchHit=serde_json::from_value(json!({
+            "id":"a","target_label":"npm:demo","result_type":"repository_code",
+            "read":{"target":"npm:demo","path":"-file:12","start_line":1,"end_line":900},
+            "locator":{"evidence_range":{"start_line":697,"end_line":700,"match_line":698,"match_spans_truncated":false}}
+        })).unwrap();
+        assert_eq!(
+            action(&hit, SearchSyntax::Mcp).unwrap(),
+            r#"read target="npm:demo" path="-file:12" start_line=549 end_line=848"#
+        );
+        hit.read.as_mut().unwrap().start_line = None;
+        assert_eq!(
+            action(&hit, SearchSyntax::Cli).unwrap(),
+            "githits read 'npm:demo' --literal-path --lines -900 -- '-file:12'"
+        );
+    }
 }

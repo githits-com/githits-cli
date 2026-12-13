@@ -95,7 +95,8 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
     if options.silent {
         return paths.join("\n");
     }
-    let pending = result.code_index_state.as_deref() == Some("indexing");
+    let pending = !result.indexing_estimates.is_empty()
+        || result.code_index_state.as_deref() == Some("indexing");
     let source_base = result
         .canonical_target
         .as_deref()
@@ -106,10 +107,15 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
         .map(SourceResolution::from);
     let site_target = site.then(|| shared_site_target(&result.entries)).flatten();
     let mut lines = Vec::new();
-    if let Some(hint) = &result.hint {
-        lines.push(wrap(&escape(hint), effective_width(options.width), false));
-    } else if paths.is_empty() {
-        lines.push(empty_message(site, pending).into());
+    if paths.is_empty() {
+        if !site
+            && !pending
+            && let Some(hint) = result.hint.as_deref().filter(|hint| !hint.is_empty())
+        {
+            lines.extend(hint.split('\n').map(crate::format::sanitize));
+        } else {
+            lines.push(empty_message(site, pending).into());
+        }
     }
     if site {
         if !paths.is_empty() || !pending {
