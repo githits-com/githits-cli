@@ -163,7 +163,16 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
         lines.push(String::new());
         lines.push("Preparing:".into());
         for entry in &result.indexing_estimates {
-            indexing::preparation(&mut lines, entry, effective_width(options.width));
+            indexing::preparation(
+                &mut lines,
+                entry,
+                effective_width(options.width),
+                false,
+                result
+                    .target_resolution
+                    .iter()
+                    .map(|r| (r.requested.as_ref(), r.resolved_requested.as_ref())),
+            );
         }
     } else if pending {
         if let Some(single) = &result.indexing_estimate {
@@ -173,7 +182,7 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
                 &format!(
                     "{} (indexing, {})",
                     escape(&result.requested_target),
-                    indexing::timing(single)
+                    indexing::timing(Some(single), None)
                 ),
                 options.width,
             ));

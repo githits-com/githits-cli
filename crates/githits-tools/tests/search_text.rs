@@ -462,6 +462,7 @@ async fn partial_snapshot_keeps_numbered_source_and_exact_producer_action() {
     });
     assert!(mcp.contains("e\u{301}\x1b[1m\x1b[33m👩‍💻\x1b[0mx"));
     assert!(mcp.contains(hit["followUp"].as_str().unwrap()));
+    assert!(!mcp.contains("Use the results above."));
 }
 
 #[tokio::test]
@@ -522,5 +523,30 @@ async fn candidate_shows_unverified_window_and_large_json_action_keeps_the_match
             .as_str()
             .unwrap()
             .ends_with("start_line=1 end_line=300")
+    );
+}
+
+#[tokio::test]
+async fn terminal_search_keeps_matching_head_date_and_estimated_repeat_wait() {
+    let observation = json!({
+    "completed":false,"status":"timeout","search_ref":"fixture/with space","selected_fields":[],"query_warnings":[],
+    "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":20,"query":"router","sources":["code"],"requested_sources":["code"],
+    "indexing_estimates":[{"kind":"repository","targets":["github:x/y"],"repo_url":"https://github.com/x/y","commit_sha":"0123456789","estimate":{"lower_seconds":23,"upper_seconds":33}}],
+    "requested_targets":[],"filters":{},"targets":[{
+    "requested":"github:x/y","freshness":"pending","available_versions":[],"available_refs":[],"suggested_refs":[],
+    "target_resolution":{"freshness":"indexing","freshness_reason":"no_current_fallback","requested":{"kind":"repo_head"},
+    "resolved_requested":{"repo_url":"https://github.com/x/y","commit_sha":"0123456789","committed_at":"2026-03-01T10:00:00Z"}}
+    }]}
+    });
+    let text = status(observation).await.text(SearchTextOptions {
+        width: 128,
+        ..SearchTextOptions::default()
+    });
+    assert!(text.contains("github:x/y@01234567 (indexing at last check, estimated total: 23-33s, committed 2026-03-01, observed HEAD)"),"{text}");
+    assert!(
+        !text.contains("Requested:")
+            && !text.contains("search_status")
+            && text.contains("wait_timeout_ms=50000"),
+        "{text}"
     );
 }

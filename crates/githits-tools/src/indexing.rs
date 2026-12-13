@@ -47,19 +47,37 @@ pub(crate) fn wait(entries: &[IndexingWorkEstimate], single: Option<&IndexingDur
     })
 }
 
-pub(crate) fn timing(value: &IndexingDuration) -> String {
-    let mut text = match (value.lower_seconds, value.upper_seconds) {
-        (Some(low), Some(high)) => format!("estimated total: {low}-{high}s"),
-        (_, Some(high)) => format!("estimated total up to {high}s"),
-        _ => "no estimate available".into(),
-    };
-    if let Some(elapsed) = value.elapsed_seconds {
-        text.push_str(&format!(", elapsed: {elapsed}s"));
+pub(crate) fn timing(value: Option<&IndexingDuration>, reason: Option<&str>) -> String {
+    let mut parts = Vec::new();
+    if let Some(value) = value {
+        if let (Some(low), Some(high)) = (value.lower_seconds, value.upper_seconds) {
+            parts.push(format!("estimated total: {low}-{high}s"));
+        }
+        if let Some(elapsed) = value.elapsed_seconds {
+            parts.push(format!("elapsed: {elapsed}s"));
+        }
     }
-    text
+    match reason {
+        Some("no_history") => parts.push("no estimate yet".into()),
+        Some("unsupported_work") => parts.push("no estimate available".into()),
+        _ if parts.is_empty() => parts.push("estimate unavailable".into()),
+        _ => {}
+    }
+    parts.join(", ")
 }
 
-pub(crate) fn preparation(lines: &mut Vec<String>, entry: &IndexingWorkEstimate, width: usize) {
+pub(crate) fn preparation<'a>(
+    lines: &mut Vec<String>,
+    entry: &IndexingWorkEstimate,
+    width: usize,
+    historical: bool,
+    resolutions: impl Iterator<
+        Item = (
+            Option<&'a githits_api::SourceIdentity>,
+            Option<&'a githits_api::SourceIdentity>,
+        ),
+    >,
+) {
     use crate::format::{repository_name, source::source_bullet, wrap};
     let requested = sanitize(&entry.targets.join(", "));
     let repo = entry
@@ -79,24 +97,49 @@ pub(crate) fn preparation(lines: &mut Vec<String>, entry: &IndexingWorkEstimate,
     );
     let state = if entry.kind == "documentation" {
         "preparing documentation"
+    } else if historical {
+        "indexing at last check"
     } else {
         "indexing"
     };
-    let timing = entry.estimate.as_ref().map_or_else(
-        || {
-            if entry.unavailable_reason.as_deref() == Some("no_history") {
-                "no estimate yet".into()
-            } else {
-                "no estimate available".into()
+    let mut details = vec![
+        state.to_owned(),
+        timing(entry.estimate.as_ref(), entry.unavailable_reason.as_deref()),
+    ];
+    let mut date = None;
+    let mut head = false;
+    // Preparation describes the requested commit, which can differ from the served snapshot.
+    if let Some((url, sha)) = repo {
+        for (request, identity) in resolutions {
+            if let Some(identity) = identity
+                && identity.repo_url.as_ref() == Some(url)
+                && identity.commit_sha.as_ref() == Some(sha)
+            {
+                date = date.or_else(|| identity.committed_at.as_deref()?.get(..10));
+                head |= matches!(
+                    request.and_then(|r| r.kind.as_deref()),
+                    Some("repo_head" | "repo_default_branch")
+                );
             }
-        },
-        timing,
-    );
+        }
+    }
+    if let Some(date) = date {
+        details.push(format!("committed {date}"));
+    }
+    if head {
+        details.push("observed HEAD".into());
+    }
     lines.push(source_bullet(
-        &format!("{target} ({state}, {timing})"),
+        &format!("{target} ({})", details.join(", ")),
         width,
     ));
-    if repo.is_some() {
+    let implicit_head = head
+        && entry.targets.len() == 1
+        && matches!(
+            crate::repository_target::parse_repository_target(&entry.targets[0]),
+            Some(Ok(_))
+        );
+    if repo.is_some() && !implicit_head {
         let text = wrap(&format!("Requested: {requested}"), width - 4, false);
         lines.push(format!("    {}", text.replace('\n', "\n    ")));
     }

@@ -228,13 +228,21 @@ impl Context<'_> {
         let estimates = observation
             .progress
             .as_ref()
-            .filter(|_| !historical)
             .map_or(&[][..], |p| p.indexing_estimates.as_slice());
         if !estimates.is_empty() {
             lines.push(String::new());
             lines.push("Preparing:".into());
             for entry in estimates {
-                crate::indexing::preparation(lines, entry, options.width);
+                crate::indexing::preparation(
+                    lines,
+                    entry,
+                    options.width,
+                    historical,
+                    self.groups
+                        .iter()
+                        .filter_map(|g| g.resolution)
+                        .map(|r| (r.requested.as_ref(), r.resolved_requested.as_ref())),
+                );
                 for group in &self.groups {
                     if let Some(target) = group.progress
                         && entry.targets.contains(&target.progress.requested)

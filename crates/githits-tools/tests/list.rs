@@ -577,3 +577,27 @@ async fn aggregate_only_preparation_and_multiline_hints_are_mutually_exclusive()
         }
     }
 }
+
+#[tokio::test]
+async fn preparation_suppresses_unrelated_dates_and_shows_only_supplied_timing() {
+    let target = "npm:demo";
+    let page = json!({"inventory_kind":"source","requested_target":target,"has_more":false,"entries":[],
+    "indexing_estimates":[{"kind":"repository","targets":[target],"repo_url":"https://github.com/x/y","commit_sha":"new","estimate":{"elapsed_seconds":12}}],
+    "target_resolution":{"available_versions":[],"available_refs":[],"suggested_refs":[],
+    "resolved_requested":{"repo_url":"https://github.com/x/y","commit_sha":"old","committed_at":"2025-03-01T00:00:00Z"},"freshness":"current"}
+    });
+    let api = Inventory {
+        expected: json!({"target":target,"wait_timeout_ms":30000}),
+        response: Ok(page),
+    };
+    let text = input(json!({"target":target}))
+        .prepare(ListSyntax::Cli)
+        .unwrap()
+        .run(&api, options(ListSyntax::Cli, false))
+        .await
+        .unwrap();
+    assert!(
+        text.contains("github:x/y@new (indexing, elapsed: 12s)") && !text.contains("2025-03-01"),
+        "{text}"
+    );
+}

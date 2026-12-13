@@ -1,7 +1,7 @@
 mod context;
 mod hits;
 
-use super::{SearchOutcome, SearchSyntax, active, input::DEFAULT_WAIT_MS};
+use super::{SearchOutcome, SearchSyntax, active};
 use crate::format::{sanitize, shell_control, shell_quote, wrap};
 use githits_api::{SearchEvidence, SearchHit, SearchObservation, SearchSource};
 use serde_json::json;
@@ -214,14 +214,17 @@ fn follow_up(
     let use_results = snapshot.is_some_and(|snapshot| !snapshot.results.is_empty());
     let mut lines = Vec::new();
     let wrapped = |value: &str| prose(value, "", options.width - 2);
+    let entries = observation
+        .progress
+        .as_ref()
+        .map_or(&[][..], |progress| progress.indexing_estimates.as_slice());
+    let wait = crate::indexing::wait(entries, None);
+    let has_read = snapshot.is_some_and(|s| s.results.iter().any(|hit| hit.read.is_some()));
     if matches!(lifecycle, Lifecycle::Active(_)) {
-        let entries = observation
-            .progress
-            .as_ref()
-            .map_or(&[][..], |progress| progress.indexing_estimates.as_slice());
-        let wait = crate::indexing::wait(entries, None);
         if use_results {
-            lines.extend(wrapped("Use the results above."));
+            if !has_read {
+                lines.extend(wrapped("Use the results above."));
+            }
             lines.extend(wrapped("For newer results (order may change):"));
         }
         if let Some(reference) = observation
@@ -254,12 +257,12 @@ fn follow_up(
         return lines;
     }
     if context.preparing() {
-        if use_results {
+        if use_results && !has_read {
             lines.extend(wrapped("Use the results above."));
         }
         let wait = match options.syntax {
-            SearchSyntax::Cli => format!("--wait {DEFAULT_WAIT_MS}"),
-            SearchSyntax::Mcp => format!("wait_timeout_ms={DEFAULT_WAIT_MS}"),
+            SearchSyntax::Cli => format!("--wait {wait}"),
+            SearchSyntax::Mcp => format!("wait_timeout_ms={wait}"),
         };
         lines.extend(wrapped(&format!(
             "Repeat the search for targets still preparing, with {wait}."
@@ -273,7 +276,9 @@ fn follow_up(
         || snapshot.is_some_and(|snapshot| snapshot.evidence_notice.is_some())
     {
         if use_results {
-            lines.extend(wrapped("Use the results above."));
+            if !has_read {
+                lines.extend(wrapped("Use the results above."));
+            }
             lines.extend(wrapped("For updated results, search again."));
         } else {
             lines.extend(wrapped("Search again later."));
