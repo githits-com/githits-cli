@@ -1,6 +1,6 @@
 use crate::{ApiClient, ApiError, PublicProblem};
 use serde::{Deserialize, Serialize};
-use std::{future::Future, time::Duration};
+use std::future::Future;
 use thiserror::Error;
 
 /// Compare two exact source trees through the public API.
@@ -192,8 +192,6 @@ impl CodeDiffApi for ApiClient {
         let http_request = self
             .http
             .post(url.clone())
-            // Match the source-comparison deadline used by TypeScript.
-            .timeout(Duration::from_secs(120))
             .query(&[("fields", request.fields.selector())])
             .json(request);
         let response = self.send(http_request, "POST", url.path()).await?;

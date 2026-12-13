@@ -206,7 +206,9 @@ pub fn retry_after(value: &header::HeaderValue) -> Option<u64> {
     Some(remaining.ceil().max(0.0) as u64)
 }
 
-const REQUEST_ALLOWANCE: Duration = Duration::from_secs(30);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(250);
+const INDEXING_BASE_ALLOWANCE: Duration = Duration::from_secs(30);
 
 type CredentialProvider = dyn Fn() -> Result<BearerToken, ApiError> + Send + Sync;
 type RefreshFuture = std::pin::Pin<
@@ -252,7 +254,8 @@ impl ApiClient {
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .timeout(REQUEST_ALLOWANCE)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(DEFAULT_REQUEST_TIMEOUT)
             .build()
             .map_err(|_| ApiError::InvalidConfiguration)?;
         Ok(Self {
@@ -514,7 +517,7 @@ fn grep_timeout(wait_ms: Option<u32>, cursor: Option<&str>) -> Duration {
 fn indexing_deadline(wait_ms: u32) -> Duration {
     // Leave time for the server to deliver its own deadline response and
     // retain the TypeScript client's minimum for ordinary requests.
-    (REQUEST_ALLOWANCE + Duration::from_millis(u64::from(wait_ms)) + Duration::from_secs(5))
+    (INDEXING_BASE_ALLOWANCE + Duration::from_millis(u64::from(wait_ms)) + Duration::from_secs(5))
         .max(Duration::from_secs(120))
 }
 
@@ -661,6 +664,12 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[test]
+    fn public_api_deadlines_allow_slow_responses_but_bound_connection_setup() {
+        assert_eq!(CONNECT_TIMEOUT, Duration::from_secs(30));
+        assert_eq!(DEFAULT_REQUEST_TIMEOUT, Duration::from_secs(250));
     }
 
     #[test]

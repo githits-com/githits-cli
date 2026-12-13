@@ -107,7 +107,13 @@ future. Modern clients provide it per request and legacy clients provide it
 during initialization. Without an MCP client identity, the binary uses the
 same agent environment probes as the TypeScript CLI. Caller cancellation drops
 the corresponding tool future and releases its pending HTTP work. The API
-client keeps the `reqwest` request deadline active through body consumption.
+client limits connection setup to 30 seconds. Its default 250-second request
+deadline includes connection setup and response body consumption. This gives
+the public API up to 240 seconds for backend work and its own response, with
+10 seconds for transport before the client times out. Fly's HTTP idle timeout
+is 270 seconds. Dependency queries, research, code diff and upgrade reviews
+use the default. Example generation uses 245 seconds. Indexing requests use
+the wait-based budgets below.
 
 The binary follows the [local session attribution contract](config.md#request-session-identifiers).
 The host resolves its session once per process at the first request. Linux
@@ -256,7 +262,7 @@ They share candidate grouping, evidence and safety gates. The formatter uses
 the host's next-tool syntax, including docs mode for a selected site. The CLI
 returns status 1 when no best identity is found, with the result on stdout.
 
-The `CodeDiffApi` boundary sends one `POST /v1/code/diff` with a 120-second
+The `CodeDiffApi` boundary sends one `POST /v1/code/diff` with the default
 deadline. Set a package registry and name with both versions, or a repository
 URL with both Git refs. Select `files` for inventory, `files.stats` for line
 counts, or `files.patch` for patch content. Successful replies retain the

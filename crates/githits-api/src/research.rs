@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 /// Time budget for a Research response, including delivery after the server deadline.
-pub const RESEARCH_TIMEOUT: Duration = Duration::from_secs(250);
+pub const RESEARCH_TIMEOUT: Duration = crate::DEFAULT_REQUEST_TIMEOUT;
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 const MAX_PROBLEM: usize = 64 * 1024;
 const DISPLAY: &str = "application/vnd.githits.research-display+json";
@@ -146,7 +146,6 @@ impl ApiClient {
         let builder = self
             .http
             .post(url.clone())
-            .timeout(RESEARCH_TIMEOUT)
             .header(
                 header::ACCEPT,
                 if stream { "text/event-stream" } else { DISPLAY },
