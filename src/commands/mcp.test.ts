@@ -55,6 +55,11 @@ import {
   resetTelemetryCollectorForTests,
 } from "../shared/telemetry.js";
 import {
+  agentDefinitions,
+  getAgentSetupConfig,
+} from "./init/agent-definitions.js";
+import { classifyConfigSetupContent } from "./init/setup-handlers.js";
+import {
   type CreateMcpCommandStartupOptions,
   createMcpCommandStartup,
   type McpCommandRegistrationDependencies,
@@ -1076,27 +1081,35 @@ describe("createMcpCommandStartup", () => {
         return JSON.parse(json ?? "");
       }
       const prose = lines.join(" ").replace(/\s+/g, " ");
-      expect(prose).toContain("githits on PATH");
-      expect(prose).toContain("githits login");
+      expect(prose).toContain("npx on PATH");
       expect(prose).toContain("only if GitHits is absent");
       expect(prose).toContain("~/.cursor/mcp.json");
       expect(prose).toContain("new session");
       expect(lines).toContain("  npx githits@latest init");
-      expect(lines).toContain("  githits login");
+      expect(lines).toContain("  npx githits@latest login");
       expect(prose).toContain("agent mcp login GitHits");
       expect(example("Cursor")).toEqual({
         mcpServers: { GitHits: { url: "https://mcp.githits.com" } },
       });
       expect(prose).toContain("Customize > MCPs, select GitHits");
-      expect(example("VS Code")).toEqual({
-        servers: {
-          GitHits: {
-            type: "stdio",
-            command: "githits",
-            args: ["mcp", "start"],
-          },
-        },
-      });
+      for (const [id, label] of [
+        ["cursor", "Cursor"],
+        ["vscode", "VS Code"],
+      ] as const) {
+        const agent = agentDefinitions.find((entry) => entry.id === id);
+        if (!agent) throw new Error(`Missing host ${id}`);
+        const config = getAgentSetupConfig(
+          agent,
+          new FileSystemServiceImpl(),
+          "project",
+        );
+        if (config?.method !== "config-file")
+          throw new Error(`Missing project config for ${id}`);
+        expect(
+          classifyConfigSetupContent(config, JSON.stringify(example(label))),
+        ).toBe("configured");
+      }
+      expect(lines).toContain("  Project: .vscode/mcp.json");
       expect(createStartup).not.toHaveBeenCalled();
     } finally {
       log.mockRestore();

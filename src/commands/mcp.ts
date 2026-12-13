@@ -33,6 +33,8 @@ import { updateInstalledMcpSkill } from "../services/mcp-skill-update.js";
 import {
   CURSOR_MCP_LOGIN_COMMAND,
   CURSOR_MCP_UI_INSTRUCTION,
+  GITHITS_MCP_INVOCATION,
+  getStandardMcpServerConfig,
 } from "./init/agent-definitions.js";
 import { wrapInitProse } from "./init/setup-format.js";
 
@@ -184,7 +186,7 @@ function showMcpSetupInstructions(): void {
   const useColors = shouldUseColors();
 
   console.log("MCP Server Setup");
-  console.log("────────────────\n");
+  console.log("----------------\n");
 
   // Native terminal size detection treats either zero dimension as unknown.
   const columns =
@@ -195,7 +197,7 @@ function showMcpSetupInstructions(): void {
   }
 
   paragraph(
-    "Use guided setup to connect your agent or migrate an existing entry. Choose the same scope as the existing entry.",
+    "Use guided setup for user or project scope. To migrate an existing entry, choose its current scope. Project files may be committed.",
   );
   console.log("  npx githits@latest init\n");
   paragraph(
@@ -205,14 +207,16 @@ function showMcpSetupInstructions(): void {
     "Use the manual examples only if GitHits is absent. Keep other servers and avoid duplicate entries, including lowercase `githits`.",
   );
   paragraph(
-    "The Claude Code and VS Code examples require githits on PATH. If you haven't signed in, run:",
+    "The Claude Code and VS Code examples require npx on PATH. If you haven't signed in, run:",
   );
-  console.log("  githits login\n");
+  console.log("  npx githits@latest login\n");
 
   console.log(
     `${highlight("Claude Code", useColors)} ${dim("(recommended)", useColors)}`,
   );
-  console.log("  claude mcp add githits -- githits mcp start\n");
+  console.log(
+    `  claude mcp add --transport stdio --scope user githits -- ${GITHITS_MCP_INVOCATION.join(" ")}\n`,
+  );
 
   console.log(highlight("Cursor", useColors));
   console.log("  User: ~/.cursor/mcp.json");
@@ -228,12 +232,10 @@ function showMcpSetupInstructions(): void {
   console.log(`    ${CURSOR_MCP_LOGIN_COMMAND}\n`);
 
   console.log(highlight("VS Code", useColors));
-  console.log("  Add to .vscode/mcp.json:");
+  console.log("  Project: .vscode/mcp.json");
+  const server = { type: "stdio", ...getStandardMcpServerConfig() };
   console.log(
-    dim(
-      '  { "servers": { "GitHits": { "type": "stdio", "command": "githits", "args": ["mcp", "start"] } } }',
-      useColors,
-    ),
+    dim(`  ${JSON.stringify({ servers: { GitHits: server } })}`, useColors),
   );
   console.log("");
   paragraph("Open a new session and check that GitHits tools are available.");

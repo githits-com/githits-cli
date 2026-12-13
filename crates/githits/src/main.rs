@@ -275,7 +275,7 @@ fn show_mcp_setup() {
         output
     };
     let intro = paragraph(
-        "Use guided setup to connect your agent or migrate an existing entry. Choose the same scope as the existing entry.",
+        "Use guided setup for user or project scope. To migrate an existing entry, choose its current scope. Project files may be committed.",
     );
     let guidance = paragraph(
         "For agents that support skills, include the githits-mcp skill and instructions. Use `--no-guidance` for MCP alone.",
@@ -284,7 +284,7 @@ fn show_mcp_setup() {
         "Use the manual examples only if GitHits is absent. Keep other servers and avoid duplicate entries, including lowercase `githits`.",
     );
     let local = paragraph(
-        "The Claude Code and VS Code examples require githits on PATH. If you haven't signed in, run:",
+        "The Claude Code and VS Code examples require npx on PATH. If you haven't signed in, run:",
     );
     let verify = paragraph("Open a new session and check that GitHits tools are available.");
     let sign_in = paragraph(
@@ -292,7 +292,7 @@ fn show_mcp_setup() {
     );
     println!(
         r#"MCP Server Setup
-────────────────
+----------------
 
 {intro}
 
@@ -304,10 +304,10 @@ fn show_mcp_setup() {
 
 {local}
 
-  githits login
+  npx githits@latest login
 
 {highlight}Claude Code{reset} {dim}(recommended){reset}
-  claude mcp add githits -- githits mcp start
+  claude mcp add --transport stdio --scope user githits -- npx -y githits@latest mcp start
 
 {highlight}Cursor{reset}
   User: ~/.cursor/mcp.json
@@ -319,8 +319,8 @@ fn show_mcp_setup() {
     agent mcp login GitHits
 
 {highlight}VS Code{reset}
-  Add to .vscode/mcp.json:
-{dim}  {{ "servers": {{ "GitHits": {{ "type": "stdio", "command": "githits", "args": ["mcp", "start"] }} }} }}{reset}
+  Project: .vscode/mcp.json
+{dim}  {{"servers":{{"GitHits":{{"type":"stdio","command":"npx","args":["-y","githits@latest","mcp","start"]}}}}}}{reset}
 
 {verify}
 
