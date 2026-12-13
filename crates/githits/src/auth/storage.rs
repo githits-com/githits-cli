@@ -344,11 +344,11 @@ impl LockedAuth {
         let client = self.clear_keychain_best_effort(Account::Client);
         let mut files = Ok(());
         for directory in store.file_dirs() {
-            let tokens = TOKENS.update(directory, &store.namespace, None);
-            let client = CLIENTS.update(directory, &store.namespace, None);
+            let tokens = TOKENS.clear_confirmed(directory, &store.namespace);
+            let client = CLIENTS.clear_confirmed(directory, &store.namespace);
             files = files.and(tokens).and(client);
         }
-        let metadata = SESSIONS.update(&store.canonical, &store.namespace, None);
+        let metadata = SESSIONS.clear_confirmed(&store.canonical, &store.namespace);
         match store.mode {
             StorageMode::File => files.and(metadata).map_err(file_error)?,
             StorageMode::Keychain => tokens.and(client)?,
@@ -745,6 +745,26 @@ pub(super) mod tests {
             keyring: Box::new(keyring.clone()),
         };
         (home, store, keyring)
+    }
+
+    #[test]
+    fn file_mode_login_probe_preserves_invalid_legacy_documents() {
+        let (_home, store) = session_fixture();
+        let legacy = store.legacy[0].join("client.json");
+        let fixture = "{truncated";
+        std::fs::write(&legacy, fixture).unwrap();
+
+        store
+            .clone()
+            .acquire()
+            .unwrap()
+            .probe_persistence()
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), fixture);
+        let error = store.acquire().unwrap().logout().unwrap_err();
+        assert!(error.message.contains(&legacy.display().to_string()));
+        assert!(error.message.contains("then retry"));
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), fixture);
     }
 
     #[test]

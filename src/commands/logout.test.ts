@@ -17,7 +17,9 @@ describe("logoutAction", () => {
     await logoutAction({ authStorage, mcpUrl });
 
     expect(authStorage.loadTokens).not.toHaveBeenCalled();
-    expect(authStorage.clearAuthSession).toHaveBeenCalledWith(mcpUrl);
+    expect(authStorage.clearAuthSession).toHaveBeenCalledWith(mcpUrl, {
+      confirmPlaintextRemoval: true,
+    });
     consoleSpy.mockRestore();
   });
 
@@ -42,7 +44,9 @@ describe("logoutAction", () => {
     await logoutAction({ authStorage, mcpUrl });
 
     // Idempotent cleanup removes orphaned client registrations.
-    expect(authStorage.clearAuthSession).toHaveBeenCalledWith(mcpUrl);
+    expect(authStorage.clearAuthSession).toHaveBeenCalledWith(mcpUrl, {
+      confirmPlaintextRemoval: true,
+    });
     expect(authStorage.loadTokens).not.toHaveBeenCalled();
     const output = consoleSpy.mock.calls.map((c) => c[0]).join("\n");
     expect(output).toContain("Logged out");
@@ -62,8 +66,12 @@ describe("logoutAction", () => {
     const authStorage = new MigratingAuthStorage(primary, file, legacy, "file");
     try {
       await logoutAction({ authStorage, mcpUrl });
-      expect(file.clearAuthSession).toHaveBeenCalledWith(mcpUrl);
-      expect(legacy.clearAuthSession).toHaveBeenCalledWith(mcpUrl);
+      expect(file.clearAuthSession).toHaveBeenCalledWith(mcpUrl, {
+        confirmPlaintextRemoval: true,
+      });
+      expect(legacy.clearAuthSession).toHaveBeenCalledWith(mcpUrl, {
+        confirmPlaintextRemoval: true,
+      });
       expect(consoleSpy).toHaveBeenCalledWith("Logged out.");
     } finally {
       consoleSpy.mockRestore();
@@ -82,7 +90,9 @@ describe("logoutAction", () => {
       KeychainUnavailableError,
     );
     expect(authStorage.loadTokens).not.toHaveBeenCalled();
-    expect(authStorage.clearAuthSession).toHaveBeenCalledWith(mcpUrl);
+    expect(authStorage.clearAuthSession).toHaveBeenCalledWith(mcpUrl, {
+      confirmPlaintextRemoval: true,
+    });
     consoleSpy.mockRestore();
   });
 });

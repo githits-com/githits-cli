@@ -39,6 +39,11 @@ export interface StoredClients {
   clients: Record<string, ClientRegistration>;
 }
 
+/** Explicit logout confirms removal from readable plaintext stores. */
+export interface ClearAuthSessionOptions {
+  confirmPlaintextRemoval: true;
+}
+
 /**
  * Interface for authentication storage operations.
  * Abstraction allows for easy testing with mock implementations.
@@ -110,7 +115,10 @@ export interface AuthStorage {
   ): Promise<void>;
 
   /** Clear client registration and tokens as one auth session update */
-  clearAuthSession(baseUrl: string): Promise<void>;
+  clearAuthSession(
+    baseUrl: string,
+    options?: ClearAuthSessionOptions,
+  ): Promise<void>;
 
   /** Get a human-readable description of where credentials are stored */
   getStorageLocation(): string;
@@ -175,8 +183,8 @@ export class AuthStorageImpl implements AuthStorage {
     return true;
   }
 
-  async clearTokens(baseUrl: string): Promise<void> {
-    const stored = await this.loadAuthFile(true);
+  async clearTokens(baseUrl: string, confirmReadable = false): Promise<void> {
+    const stored = await this.loadAuthFile(confirmReadable);
     const key = normalizeBaseUrl(baseUrl);
     if (!stored || !Object.hasOwn(stored.tokens, key)) return;
 
@@ -217,8 +225,8 @@ export class AuthStorageImpl implements AuthStorage {
     return stored.clients[normalizeBaseUrl(baseUrl)] ?? null;
   }
 
-  async clearClient(baseUrl: string): Promise<void> {
-    const stored = await this.loadClientFile(true);
+  async clearClient(baseUrl: string, confirmReadable = false): Promise<void> {
+    const stored = await this.loadClientFile(confirmReadable);
     const key = normalizeBaseUrl(baseUrl);
     if (!stored || !Object.hasOwn(stored.clients, key)) return;
 
@@ -264,10 +272,13 @@ export class AuthStorageImpl implements AuthStorage {
     await this.saveTokens(baseUrl, tokens);
   }
 
-  async clearAuthSession(baseUrl: string): Promise<void> {
+  async clearAuthSession(
+    baseUrl: string,
+    options?: ClearAuthSessionOptions,
+  ): Promise<void> {
     await clearAuthSessionBestEffort(
-      () => this.clearTokens(baseUrl),
-      () => this.clearClient(baseUrl),
+      () => this.clearTokens(baseUrl, options?.confirmPlaintextRemoval),
+      () => this.clearClient(baseUrl, options?.confirmPlaintextRemoval),
     );
   }
 
@@ -299,7 +310,7 @@ export class AuthStorageImpl implements AuthStorage {
         requiredForClear &&
         (error as NodeJS.ErrnoException)?.code !== "ENOENT"
       )
-        throw error;
+        throw unconfirmedCredentialRemoval(path);
       return null;
     }
     try {
@@ -315,10 +326,15 @@ export class AuthStorageImpl implements AuthStorage {
     } catch {
       // Preserve the document. Logout cannot prove the selected session is gone.
     }
-    if (requiredForClear)
-      throw new Error("Cannot clear an invalid credential file.");
+    if (requiredForClear) throw unconfirmedCredentialRemoval(path);
     return null;
   }
+}
+
+function unconfirmedCredentialRemoval(path: string): Error {
+  return new Error(
+    `Cannot clear credential file ${JSON.stringify(path)}. Check its permissions or move the unreadable file aside, then retry logout.`,
+  );
 }
 
 /**

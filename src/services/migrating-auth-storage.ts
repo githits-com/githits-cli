@@ -2,6 +2,7 @@ import type { AuthStorageMode } from "./auth-config.js";
 import type { AuthSessionMetadataStore } from "./auth-session-metadata-storage.js";
 import type {
   AuthStorage,
+  ClearAuthSessionOptions,
   ClientRegistration,
   TokenData,
 } from "./auth-storage.js";
@@ -225,17 +226,22 @@ export class MigratingAuthStorage implements AuthStorage {
     }
   }
 
-  async clearAuthSession(baseUrl: string): Promise<void> {
+  async clearAuthSession(
+    baseUrl: string,
+    options?: ClearAuthSessionOptions,
+  ): Promise<void> {
     const primaryError = await this.clearPrimaryBestEffort(() =>
       this.primary.clearAuthSession(baseUrl),
     );
     const fileError = await this.clearPlaintextStores((store) =>
-      store.clearAuthSession(baseUrl),
+      options
+        ? store.clearAuthSession(baseUrl, options)
+        : store.clearAuthSession(baseUrl),
     );
     const metadataError = await this.clearBestEffort(
       () => this.metadata?.clear(baseUrl) ?? Promise.resolve(),
     );
-    const localError = fileError ?? metadataError;
+    const localError = fileError ?? (options ? metadataError : undefined);
     if (this.mode === "file" && localError) throw localError;
     if (primaryError && !(primaryError instanceof KeychainUnavailableError)) {
       throw primaryError;

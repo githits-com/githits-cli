@@ -214,8 +214,10 @@ describe("AuthStorageImpl", () => {
     });
     const storage = new AuthStorageImpl(file, "/test/.githits");
 
-    await expect(storage.clearTokens(BASE_URL)).rejects.toThrow(
-      "invalid credential file",
+    await expect(
+      storage.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
+    ).rejects.toThrow(
+      /Cannot clear credential file .*auth.json.* retry logout/,
     );
     expect(file.atomicWriteFile).not.toHaveBeenCalled();
     expect(file.deleteFile).not.toHaveBeenCalled();
@@ -231,7 +233,11 @@ describe("AuthStorageImpl", () => {
     const fs = createMockFileSystemService({ readFile });
     const storage = new AuthStorageImpl(fs, "/test/.githits");
 
-    await expect(storage.clearAuthSession(BASE_URL)).rejects.toBe(readError);
+    await expect(
+      storage.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
+    ).rejects.toThrow(
+      /Cannot clear credential file .*auth.json.*Check its permissions/,
+    );
     expect(readFile).toHaveBeenCalledTimes(2);
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });

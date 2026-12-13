@@ -21,7 +21,8 @@ export async function logoutAction(deps: LogoutDependencies): Promise<void> {
 
   await withTelemetrySpan(
     "auth.clear",
-    () => authStorage.clearAuthSession(mcpUrl),
+    () =>
+      authStorage.clearAuthSession(mcpUrl, { confirmPlaintextRemoval: true }),
     { reason: "logout" },
   );
   await authDiagnostics?.recordClear(mcpUrl, "logout");

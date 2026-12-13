@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
+import { AuthStorageImpl } from "./auth-storage.js";
 import {
   KeychainReadTimeoutError,
   KeychainUnavailableError,
@@ -7,12 +8,41 @@ import { MigratingAuthStorage } from "./migrating-auth-storage.js";
 import { AuthStoragePolicyError } from "./mode-aware-file-auth-storage.js";
 import {
   createMockAuthStorage,
+  createMockFileSystemService,
   createValidTokenData,
   defaultClientRegistration,
 } from "./test-helpers.js";
 
 describe("MigratingAuthStorage", () => {
   const BASE_URL = "https://mcp.githits.com";
+
+  it("cleans up a file-mode login probe without requiring valid legacy documents", async () => {
+    const fs = createMockFileSystemService({
+      exists: mock(async () => true),
+      readFile: mock(async () => "{truncated"),
+    });
+    const file = createMockAuthStorage();
+    const legacy = new AuthStorageImpl(fs, "/test/legacy");
+    const storage = new MigratingAuthStorage(
+      createMockAuthStorage(),
+      file,
+      legacy,
+      "file",
+    );
+    const probe = `${BASE_URL}/__githits_storage_probe__`;
+    await storage.saveAuthSession(
+      probe,
+      defaultClientRegistration,
+      createValidTokenData(),
+    );
+    await expect(storage.clearAuthSession(probe)).resolves.toBeUndefined();
+    expect(file.clearAuthSession).toHaveBeenCalledWith(probe);
+    await expect(
+      storage.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
+    ).rejects.toThrow(/legacy\/auth.json.* retry logout/);
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    expect(fs.deleteFile).not.toHaveBeenCalled();
+  });
 
   it("requires load locking for both active storage modes", () => {
     const primary = createMockAuthStorage();
@@ -878,10 +908,12 @@ describe("MigratingAuthStorage", () => {
         metadata,
       );
 
-      await expect(store.clearAuthSession(BASE_URL)).rejects.toThrow(
-        "session metadata is read-only",
-      );
-      expect(file.clearAuthSession).toHaveBeenCalledWith(BASE_URL);
+      await expect(
+        store.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
+      ).rejects.toThrow("session metadata is read-only");
+      expect(file.clearAuthSession).toHaveBeenCalledWith(BASE_URL, {
+        confirmPlaintextRemoval: true,
+      });
     });
 
     it("file mode clears file (and legacy) tokens but preserves keychain", async () => {

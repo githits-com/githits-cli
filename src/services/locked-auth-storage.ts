@@ -8,6 +8,7 @@ import { DEFAULT_FETCH_TIMEOUT_MS } from "@githits/core-internal";
 import { getAuthLockDir } from "./app-config-paths.js";
 import type {
   AuthStorage,
+  ClearAuthSessionOptions,
   ClientRegistration,
   TokenData,
 } from "./auth-storage.js";
@@ -207,9 +208,12 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
     );
   }
 
-  clearAuthSession(baseUrl: string): Promise<void> {
+  clearAuthSession(
+    baseUrl: string,
+    options?: ClearAuthSessionOptions,
+  ): Promise<void> {
     return this.withAuthStorageLock(() =>
-      this.storage.clearAuthSession(baseUrl),
+      this.storage.clearAuthSession(baseUrl, options),
     );
   }
 

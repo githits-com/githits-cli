@@ -268,7 +268,9 @@ configured mode and fall back to keychain mode if auth configuration is
 invalid. In file mode, keychain cleanup is best effort when a read times out.
 File-mode logout reports failures clearing the active and legacy credential files
 and session metadata. An unreadable or invalid credential document is preserved
-and reported as a cleanup failure.
+and reported as a cleanup failure. This confirmation is specific to explicit
+logout. The sign-in storage probe and automatic refresh cleanup retain their
+normal handling of legacy documents.
 Logout leaves a non-secret diagnostic and performs no server revocation.
 
 Authenticated native tool calls also refresh at 90 percent of the stored
