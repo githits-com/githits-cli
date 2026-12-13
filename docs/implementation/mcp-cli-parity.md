@@ -210,17 +210,22 @@ target-relative paths and matched source range. Per-hit read commands are omitte
 from both text surfaces. JSON retains the backend-selected read action; CLI and
 MCP use the same structured `followUp` syntax and cap policy.
 Hits with repository evidence but no matched source show a single `candidate`
-header with the backend's inspection window. For bare identifier queries, the
+header with the preferred target-relative file path and its inspection window
+when supplied. The read action remains independent of this location. For bare identifier queries, the
 header shows literal query fragments visible in contributing indexed fields;
 otherwise it names known fields. Neither the range nor the visible fragments
 assert an exact backend match. Candidate scope blocks stay out of the body.
 A definition that contains the
 candidate window in the displayed file adds its kind and qualified name to the
-same header. Older hits without repository
+same header. Other code candidates retain their title, including path-only hits.
+Path-only repository documents omit the heading. Older hits without repository
 evidence use `Source not shown.`.
 A present matched snippet always survives regardless of
 provenance. Both text and JSON callers omit the unused compatibility selection.
-Crawled previews use grapheme offsets before heading trimming and wrapping.
+Title highlights use grapheme offsets against the original title before
+qualification and wrapping. Crawled previews use grapheme offsets before
+heading trimming and wrapping. The MCP text read footer uses the same
+300-line cap as JSON. CLI text preserves the full producer range.
 Color is optional and the `>` match gutter
 retains meaning in plain text. Source grapheme highlights, whole-line omissions,
 inline crops, missing source, and truncated scope chains have the same semantics

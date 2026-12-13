@@ -1503,13 +1503,16 @@ function expectedListSelection(): SelectionTree {
     indexingStatus: null,
     indexingRef: null,
     availableVersions: detailed({ version: null, ref: null }),
-    indexingEstimate: detailed({
-      lowerSeconds: null,
-      upperSeconds: null,
-      elapsedSeconds: null,
-      sampleCount: null,
-      source: null,
-    }),
+    indexingEstimate: {
+      __directive: includeTargetProvenance,
+      __selection: {
+        lowerSeconds: null,
+        upperSeconds: null,
+        elapsedSeconds: null,
+        sampleCount: null,
+        source: null,
+      },
+    },
     inventoryState: null,
     crawlStatus: null,
     coverageState: null,

@@ -16,10 +16,10 @@
  */
 
 import { colors, dim, highlight, highlightRanges } from "./colors.js";
+import { buildSearchHitFollowUpCommand } from "./follow-up-command-text.js";
 import { renderPreparationSection } from "./indexing-estimates-text.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
-import { renderReadTarget } from "./read-target-text.js";
 import { parseRepositoryTargetSpec } from "./repository-target.js";
 import {
   appendSearchGrepFooter,
@@ -897,7 +897,9 @@ function appendPresentationAction(
     .flatMap((group) => group.trustLimits)
     .find((limit) => limit.kind === "repository_snapshot" && limit.priorHead);
   if (hit?.readTarget) {
-    read.push(operand(renderReadTarget(hit.readTarget, options.actionSyntax)));
+    read.push(
+      operand(buildSearchHitFollowUpCommand(hit, options.actionSyntax)),
+    );
   } else if (useResults) followUp.push(...prose("Use the results above."));
   if (useResults && priorHead?.kind === "repository_snapshot") {
     (read.length ? read : followUp).push(
@@ -1246,6 +1248,10 @@ function formatHitHeader(
   queryFragments: string[],
 ): FormattedHitHeader {
   const loc = hit.locator;
+  const titleHighlights =
+    hit.title && hit.highlights?.title
+      ? graphemeHighlightRanges(hit.title, hit.highlights.title)
+      : undefined;
   if (hit.type === "documentation_page") {
     const docsReadTarget =
       hit.readTarget?.target || "documentation target unavailable";
@@ -1272,7 +1278,7 @@ function formatHitHeader(
           : []),
       ],
       title: hit.title || "title unavailable",
-      titleHighlights: hit.highlights?.title,
+      titleHighlights,
     };
   }
   const evidence = formatRepositoryEvidence(hit);
@@ -1292,6 +1298,7 @@ function formatHitHeader(
     hit,
     evidence.startLine,
     evidence.endLine,
+    candidateSymbol,
   );
   return {
     prefix: `${target}${location ? ` ${location}` : ""} ${type}${symbolSuffix}`,
@@ -1314,17 +1321,17 @@ function formatHitHeader(
     ],
     title: title.text,
     titleHighlights: offsetHighlightRanges(
-      hit.highlights?.title,
+      titleHighlights,
       title.highlightOffset,
     ),
   };
 }
 
 /** Field provenance never overrides independently proven source. */
-function isPathOnlyHit(hit: UnifiedSearchHitPresentation): boolean {
+function isPathOnlyDocHit(hit: UnifiedSearchHitPresentation): boolean {
   const evidence = hit.repositoryEvidence;
   return (
-    (hit.type === "repository_code" || hit.type === "repository_doc") &&
+    hit.type === "repository_doc" &&
     !evidence?.matchedSource &&
     evidence?.bm25MatchFields?.length === 1 &&
     evidence.bm25MatchFields[0] === "FILE_PATH"
@@ -1400,7 +1407,7 @@ function formatRepositoryEvidence(
       : undefined;
   // Without producer-proven source, locator bounds can be fallback read windows.
   return {
-    filePath: loc.filePath,
+    filePath: candidateRead?.filePath ?? loc.filePath,
     startLine:
       source?.startLine ??
       candidateRead?.startLine ??
@@ -1452,23 +1459,23 @@ function formatRepositoryHitTitle(
   hit: UnifiedSearchHitPresentation,
   evidenceStartLine: number | undefined,
   evidenceEndLine: number | undefined,
+  candidateSymbol: string | undefined,
 ): RepositoryHitTitle {
-  if (isPathOnlyHit(hit)) return { highlightOffset: 0 };
-  if (
-    hit.repositoryEvidence !== undefined &&
-    (hit.type === "repository_code" || hit.type === "repository_doc")
-  ) {
-    const scopes = hit.repositoryEvidence?.semanticContext?.scopes ?? [];
-    const duplicateTitle = scopes.some(
-      (scope) => hit.title === scope.name || hit.title === scope.qualifiedPath,
-    );
+  const evidence = hit.repositoryEvidence;
+  if (hit.type === "repository_code" && evidence !== undefined) {
     return {
       text:
-        hit.type === "repository_code" || duplicateTitle
-          ? undefined
-          : hit.title || undefined,
+        evidence && !evidence.matchedSource && !candidateSymbol
+          ? hit.title || undefined
+          : undefined,
       highlightOffset: 0,
     };
+  }
+  if (hit.type === "repository_doc" && evidence) {
+    const duplicateTitle = evidence.semanticContext?.scopes.some(
+      (scope) => hit.title === scope.name || hit.title === scope.qualifiedPath,
+    );
+    if (isPathOnlyDocHit(hit) || duplicateTitle) return { highlightOffset: 0 };
   }
   if (hit.type !== "repository_code" && hit.type !== "repository_symbol") {
     return {

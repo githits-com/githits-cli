@@ -279,7 +279,7 @@ describe("semantic search text", () => {
 });
 
 describe("v31 search presentation", () => {
-  it("keeps path-only candidates to a file header", () => {
+  it("identifies path-only code candidates without promoting doc titles", () => {
     const hit = semanticHit();
     hit.repositoryEvidence!.bm25MatchFields = ["FILE_PATH"];
     hit.repositoryEvidence!.matchedSource = null;
@@ -287,10 +287,10 @@ describe("v31 search presentation", () => {
     expect(text).toContain(
       "src/client.ts:120-165 [repo code, candidate; indexed: path]",
     );
-    expect(text).not.toContain("send");
+    expect(text).toContain(" -\n  send");
     expect(text).not.toContain("return response");
     expect(text).not.toContain("Source not shown.");
-    expect(text.split("\n\nRead:")[0]!.split("\n")).toHaveLength(3);
+    expect(text.split("\n\nRead:")[0]!.split("\n")).toHaveLength(4);
     hit.type = "repository_doc";
     hit.title = "Arbitrary heading";
     expect(render(hit)).toContain(
@@ -353,10 +353,10 @@ describe("v31 search presentation", () => {
     ];
     const text = render(hit);
     expect(text).toContain("[repo code, candidate; visible terms: response]");
-    expect(text).not.toContain("responseHandler");
+    expect(text).toContain("responseHandler");
     expect(text).not.toContain("Indexed query terms");
     hit.repositoryEvidence!.bm25MatchFields = ["SOURCE_IDENTIFIER"];
-    expect(render(hit)).not.toContain("responseHandler");
+    expect(render(hit)).toContain("responseHandler");
     expect(render(hit)).toContain(
       "[repo code, candidate; indexed: identifiers]",
     );
@@ -382,6 +382,20 @@ describe("v31 search presentation", () => {
       "src/client.ts:120-165 [repo code, candidate; indexed: path]",
     );
     expect(text).not.toContain("visible terms");
+  });
+
+  it("pairs the preferred path with its own window only for unproven hits", () => {
+    const hit = semanticHit();
+    hit.locator.filePath = "old.ts";
+    expect(render(hit)).toContain("old.ts:142-145");
+    hit.repositoryEvidence!.matchedSource = null;
+    expect(render(hit)).toContain(
+      "src/client.ts:120-165 [repo code, candidate]",
+    );
+    hit.type = "repository_doc";
+    expect(render(hit)).toContain(
+      "src/client.ts:120-165 [repo doc, candidate]",
+    );
   });
 
   it("keeps the candidate file header without proven source", () => {

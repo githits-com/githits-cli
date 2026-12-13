@@ -845,6 +845,52 @@ describe("list source rows", () => {
 });
 
 describe("list preparation outcomes", () => {
+  it("uses singular timing for pending inventory only when no aggregate exists", () => {
+    const pending = sourceResult({
+      codeIndexState: "INDEXING",
+      indexingEstimates: [],
+      indexingEstimate: {
+        lowerSeconds: 33,
+        upperSeconds: 85,
+        elapsedSeconds: 4,
+        sampleCount: null,
+        source: null,
+      },
+    });
+    expect(formatListText(pending, { width: 120 })).toContain(
+      "estimated total: 33-85s, elapsed: 4s",
+    );
+    expect(formatListText(pending)).toContain("--wait 100000");
+    expect(formatListText(pending, { syntax: "mcp" })).toContain(
+      "wait_timeout_ms=100000",
+    );
+    expect(formatListText(pending, { includeHeader: false })).toBe("");
+    expect(
+      formatListText({ ...pending, codeIndexState: "CURRENT" }),
+    ).not.toContain("Preparing:");
+    const upperOnly = {
+      ...pending,
+      indexingEstimate: {
+        ...pending.indexingEstimate!,
+        lowerSeconds: null,
+        elapsedSeconds: null,
+      },
+    };
+    expect(formatListText(upperOnly)).toContain("estimated total up to 85s");
+    const aggregate = formatListText({
+      ...pending,
+      indexingEstimates: [
+        {
+          kind: "REPOSITORY",
+          targets: [pending.requestedTarget],
+          estimate: { lowerSeconds: 5, upperSeconds: 10 },
+        },
+      ],
+    });
+    expect(aggregate).toContain("--wait 20000");
+    expect(aggregate).not.toContain("85s");
+  });
+
   it("distinguishes empty pending inventory from empty ready, with conditional cursor advice", () => {
     const pending = sourceResult({
       codeIndexState: "INDEXING",

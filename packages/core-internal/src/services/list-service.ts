@@ -69,7 +69,7 @@ export interface ListParams {
   after?: string;
   waitTimeoutMs?: number;
   includeDetailedFields: boolean;
-  /** Select source provenance and empty-package guidance for annotated text. */
+  /** Select provenance, indexing timing and empty-package guidance for annotated text. */
   includeTargetProvenance?: boolean;
   /** Select exact read actions for compact site text; detailed fields always include them. */
   includeReadActions?: boolean;
@@ -515,7 +515,7 @@ query List(
       version
       ref
     }
-    indexingEstimate @include(if: $includeDetailedFields) {
+    indexingEstimate @include(if: $includeTargetProvenance) {
       lowerSeconds
       upperSeconds
       elapsedSeconds

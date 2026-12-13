@@ -1,6 +1,7 @@
 import type { ListEntry, ListResult } from "@githits/core-internal";
 import { dim } from "./colors.js";
 import {
+  formatIndexingDuration,
   formatPreparationRetry,
   renderPreparationSection,
 } from "./indexing-estimates-text.js";
@@ -82,6 +83,15 @@ export function formatListText(
           : []),
         ...paths,
       ];
+  const estimate = result.indexingEstimate;
+  const singular =
+    estimate && !result.indexingEstimates?.length
+      ? {
+          lowerSeconds: estimate.lowerSeconds ?? undefined,
+          upperSeconds: estimate.upperSeconds ?? undefined,
+          elapsedSeconds: estimate.elapsedSeconds ?? undefined,
+        }
+      : undefined;
   if (pending) {
     lines.push(
       ...(result.indexingEstimates?.length
@@ -98,7 +108,7 @@ export function formatListText(
             "",
             "Preparing:",
             ...wrapTerminalProse(
-              `  - ${escapeLineValue(result.requestedTarget)} (indexing, no estimate available)`,
+              `  - ${escapeLineValue(result.requestedTarget)} (indexing, ${formatIndexingDuration(singular, "compact") ?? "no estimate available"})`,
               options.width,
             ),
           ]),
@@ -131,7 +141,7 @@ export function formatListText(
         operation: "list",
         syntax: options.syntax ?? "cli",
         refresh: paths.length > 0 || Boolean(result.nextCursor),
-        waitMs: indexingWaitMs(result.indexingEstimates),
+        waitMs: indexingWaitMs(result.indexingEstimates, undefined, singular),
         hasAfter: options.hasAfter,
       }),
     );
