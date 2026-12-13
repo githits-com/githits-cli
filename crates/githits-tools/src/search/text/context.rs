@@ -246,6 +246,9 @@ impl Context<'_> {
                 for group in &self.groups {
                     if let Some(target) = group.progress
                         && entry.targets.contains(&target.progress.requested)
+                        && group
+                            .recovery(self.lifecycle, self.empty_snapshot)
+                            .is_none()
                         && let Some(summary) = indexed_summary(target, &RefChoices::new(target))
                     {
                         let suffix = if entry.targets.len() > 1 {
@@ -264,14 +267,25 @@ impl Context<'_> {
         }
         let covered = |group: &Group<'_>| {
             group.lanes.is_empty()
+                && group
+                    .recovery(self.lifecycle, self.empty_snapshot)
+                    .is_none()
                 && group.progress.is_some_and(|p| {
                     matches!(
                         p.progress.freshness.as_deref(),
                         Some("indexing" | "pending")
                     ) && p.suggested_refs.is_empty()
-                        && estimates
-                            .iter()
-                            .any(|e| e.targets.contains(&p.progress.requested))
+                        && estimates.iter().any(|e| {
+                            e.targets.contains(&p.progress.requested)
+                                && group
+                                    .resolution
+                                    .and_then(|scope| scope.resolved_requested.as_ref())
+                                    .and_then(repository_identity)
+                                    .is_none_or(|(repo, sha)| {
+                                        e.repo_url.as_deref() == Some(repo)
+                                            && e.commit_sha.as_deref() == Some(sha)
+                                    })
+                        })
                 })
         };
         let mut notes = HashSet::new();
@@ -823,17 +837,25 @@ fn preparation_notes(resolution: &SearchResolution, historical: bool) -> Vec<Str
         && repository_identity(requested).is_some()
         && repository_identity(requested)
             != resolution.served.as_ref().and_then(repository_identity)
-        && let Some(requested) = identity_label(requested)
+        && let Some(label) = identity_label(requested)
     {
         let observed = resolution
             .requested
             .as_ref()
             .and_then(|identity| identity.kind.as_deref())
             .is_some_and(|kind| matches!(kind, "repo_head" | "repo_default_branch"));
-        notes.push(format!(
-            "Requested: {requested}{}",
-            if observed { " (observed HEAD)" } else { "" }
-        ));
+        let mut details = Vec::new();
+        if let Some(date) = requested.committed_at.as_deref().and_then(|v| v.get(..10)) {
+            details.push(format!("committed {date}"));
+        }
+        if observed {
+            details.push("observed HEAD".into());
+        }
+        notes.push(if details.is_empty() {
+            format!("Requested: {label}")
+        } else {
+            format!("Requested: {label} ({})", details.join(", "))
+        });
     }
     let reason = resolution.freshness_reason.as_deref();
     if matches!(

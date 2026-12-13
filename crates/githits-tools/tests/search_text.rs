@@ -550,3 +550,29 @@ async fn terminal_search_keeps_matching_head_date_and_estimated_repeat_wait() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn coalesced_estimate_cannot_hide_a_distinct_requested_commit_or_retry() {
+    let observation = json!({
+    "completed":false,"status":"timeout","search_ref":"fixture/with space","selected_fields":[],"query_warnings":[],
+    "progress":{"targets_ready":0,"targets_total":2,"elapsed_ms":20,"query":"router","sources":["code"],"requested_sources":["code"],
+    "indexing_estimates":[{"kind":"repository","targets":["github:x/y","npm:demo@2"],"repo_url":"https://github.com/x/y","commit_sha":"0123456789","estimate":{"lower_seconds":23,"upper_seconds":33}}],
+    "requested_targets":[],"filters":{},"targets":[{
+    "requested":"github:x/y","freshness":"pending","available_versions":[],"available_refs":[],"suggested_refs":[],
+    "target_resolution":{"freshness":"indexing","requested":{"kind":"repo_head"},
+    "resolved_requested":{"repo_url":"https://github.com/x/y","commit_sha":"0123456780","committed_at":"2026-03-01T10:00:00Z"}}
+    },{"requested":"npm:demo@2","freshness":"pending","available_versions":[{"version":"1","ref":"v1"}],"available_refs":[],"suggested_refs":[]}]}
+    });
+    let text = status(observation).await.text(SearchTextOptions {
+        width: 128,
+        ..SearchTextOptions::default()
+    });
+    assert!(
+        text.contains("Requested: github:x/y@01234567 (committed 2026-03-01, observed HEAD)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Try: npm:demo@1") && !text.contains("Indexed alternatives"),
+        "{text}"
+    );
+}

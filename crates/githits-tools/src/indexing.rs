@@ -52,6 +52,8 @@ pub(crate) fn timing(value: Option<&IndexingDuration>, reason: Option<&str>) -> 
     if let Some(value) = value {
         if let (Some(low), Some(high)) = (value.lower_seconds, value.upper_seconds) {
             parts.push(format!("estimated total: {low}-{high}s"));
+        } else if let Some(high) = value.upper_seconds {
+            parts.push(format!("estimated total up to {high}s"));
         }
         if let Some(elapsed) = value.elapsed_seconds {
             parts.push(format!("elapsed: {elapsed}s"));
@@ -165,6 +167,15 @@ mod tests {
                 None
             ),
             120_000
+        );
+    }
+    #[test]
+    fn upper_only_evidence_remains_visible_alongside_elapsed_time() {
+        let estimate: IndexingDuration =
+            serde_json::from_value(json!({"upper_seconds":45,"elapsed_seconds":2})).unwrap();
+        assert_eq!(
+            timing(Some(&estimate), None),
+            "estimated total up to 45s, elapsed: 2s"
         );
     }
 }
