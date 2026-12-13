@@ -576,3 +576,49 @@ async fn coalesced_estimate_cannot_hide_a_distinct_requested_commit_or_retry() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn missing_read_actions_explain_the_missing_fact_without_a_read_footer() {
+    let hits = json!([
+    {"id":"1","target_label":"github:x/y","result_type":"repository_code","locator":{"repo_url":"https://github.com/x/y","file_path":"a.rs"}},
+    {"id":"2","target_label":"npm:demo","result_type":"repository_symbol","locator":{"registry":"npm","package_name":"demo","repo_url":"https://github.com/x/y"}},
+    {"id":"3","target_label":"npm:demo","result_type":"repository_doc","title":"hidden docs title","locator":{
+    "file_path":"README.md","start_line":1,"end_line":2,"symbol_context":{"name":"x","kind":"function","qualified_path":"hidden.label","relation":"encloses_match","definition_range":{"file_path":"README.md","repository_file_path":"README.md","start_line":1,"end_line":4}}},
+    "repository_evidence":{"matched_fields":["file_path"]}}
+    ]);
+    let result=status(json!({"completed":true,"selected_fields":[],"query_warnings":[],
+ "result":{"query":"readme","query_warnings":[],"sources":["code"],"page":{"offset":0,"limit":3,"returned":3,"has_more":false},"results":hits,"partial_results":false,"source_status":[]}})).await;
+    let text = result.text(SearchTextOptions::default());
+    assert_eq!(text.matches("Source not shown.").count(), 1);
+    assert!(!text.contains("hidden") && !text.contains("Read:"));
+    for (index, reason) in ["exact revision", "filePath", "read target"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(
+            result.json()["result"]["results"][index]["followUp"],
+            format!("follow-up unavailable: missing {reason}")
+        );
+    }
+}
+
+#[tokio::test]
+async fn preview_removes_matching_markdown_headings_only() {
+    for (title, preview, expected) in [
+        ("# Heading", "  ## Heading\n  == \n\nBody", "  Body"),
+        ("Heading", "#Heading\nText", "  #Heading\n  Text"),
+        ("Heading", "Heading\n--", ""),
+        ("Heading", "Heading\n    ", ""),
+    ] {
+        let result=status(json!({"completed":true,"selected_fields":[],"query_warnings":[],
+ "result":{"query":"readme","query_warnings":[],"sources":["docs"],"page":{"offset":0,"limit":1,"returned":1,"has_more":false},"results":[
+ {"id":"1","target_label":"site:example.test","result_type":"documentation_page","title":title,"locator":{"docs_read_target":"https://example.test","source_url":"https://example.test"},"documentation_preview":{"text":preview,"highlights":[]}}
+ ],"partial_results":false,"source_status":[]}})).await;
+        let text = result.text(SearchTextOptions {
+            width: 128,
+            ..SearchTextOptions::default()
+        });
+        let (_, body) = text.split_once(&format!(" - {title}")).unwrap();
+        assert_eq!(body.trim_start_matches('\n'), expected);
+    }
+}

@@ -3,6 +3,32 @@ use crate::format::shell_quote;
 use githits_api::{SearchHit, SearchRead, SearchRepositoryEvidence};
 use serde_json::{Value, json};
 
+pub(super) fn follow_up(hit: &SearchHit) -> String {
+    if let Some(action) = action(hit, SearchSyntax::Mcp) {
+        return action;
+    }
+    let locator = &hit.locator;
+    let code = matches!(
+        hit.result_type.as_str(),
+        "repository_code" | "repository_symbol"
+    );
+    let package = locator
+        .registry
+        .as_ref()
+        .zip(locator.package_name.as_ref())
+        .is_some_and(|(registry, name)| {
+            hit.target_label.starts_with(&format!("{registry}:{name}"))
+        });
+    let reason = if code && locator.repo_url.is_some() && locator.commit_sha.is_none() && !package {
+        "exact revision"
+    } else if code && locator.file_path.is_none() && locator.repository_file_path.is_none() {
+        "filePath"
+    } else {
+        "read target"
+    };
+    format!("follow-up unavailable: missing {reason}")
+}
+
 /// Producer actions can point to a different target or range than the displayed hit.
 pub(super) fn action(hit: &SearchHit, syntax: SearchSyntax) -> Option<String> {
     let read = hit.read.as_ref()?;

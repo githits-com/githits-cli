@@ -22,6 +22,8 @@ pub(super) fn render(
                 .filter(|title| {
                     !hit.repository_evidence.as_ref().is_some_and(|evidence| {
                         hit.result_type == "repository_code"
+                            || (hit.result_type=="repository_doc" && evidence.matched_source.is_none()
+                                && matches!(evidence.matched_fields.as_deref(),Some([field]) if field=="file_path"))
                             || evidence.semantic_context.as_ref().is_some_and(|context| {
                                 context.scopes.iter().any(|scope| {
                                     *title == scope.name || *title == scope.qualified_path
@@ -132,6 +134,14 @@ fn render_evidence(lines: &mut Vec<String>, hit: &SearchHit, options: SearchText
             }
         }
     }
+    if hit.repository_evidence.is_none()
+        && matches!(
+            hit.result_type.as_str(),
+            "repository_code" | "repository_doc"
+        )
+    {
+        lines.push("  Source not shown.".into());
+    }
     if let Some(preview) = &hit.documentation_preview {
         let text = preview
             .text
@@ -145,16 +155,15 @@ fn render_evidence(lines: &mut Vec<String>, hit: &SearchHit, options: SearchText
             &[]
         };
         let mut body = text.as_str();
-        if let Some((heading, rest)) = text.split_once('\n')
-            && hit
-                .title
-                .as_deref()
-                .is_some_and(|title| heading.trim_start_matches('#').trim() == title.trim())
-        {
+        let (heading, rest) = body.split_once('\n').unwrap_or((body, ""));
+        if hit.title.as_deref().is_some_and(|title| {
+            !title.is_empty() && normalize_heading(heading) == normalize_heading(title)
+        }) {
             body = rest;
-            if let Some((underline, rest)) = rest.split_once('\n')
-                && (underline.starts_with("---") || underline.starts_with("==="))
-                && underline.trim_matches(['=', '-']).is_empty()
+            let (underline, rest) = body.split_once('\n').unwrap_or((body, ""));
+            let underline = underline.trim();
+            if !underline.is_empty()
+                && (underline.bytes().all(|c| c == b'-') || underline.bytes().all(|c| c == b'='))
             {
                 body = rest;
             }
@@ -162,9 +171,19 @@ fn render_evidence(lines: &mut Vec<String>, hit: &SearchHit, options: SearchText
         let body = body.trim_start_matches('\n');
         let offset = text[..text.len() - body.len()].graphemes(true).count();
         let body = body.trim_end_matches('\n');
-        if !body.is_empty() {
+        if !body.trim().is_empty() {
             title_lines(lines, body, spans, options.width - 2, offset);
         }
+    }
+}
+
+fn normalize_heading(value: &str) -> &str {
+    let text = value.trim();
+    let title = text.trim_start_matches('#');
+    if (1..=6).contains(&(text.len() - title.len())) && title.starts_with(char::is_whitespace) {
+        title.trim_start()
+    } else {
+        text
     }
 }
 
@@ -282,7 +301,8 @@ fn repository_header(hit: &SearchHit, query: &str, use_color: bool) -> String {
         {
             tag.push_str(&match_basis(fields, query, hit.title.as_deref(), path));
         }
-        if let Some(context) = &locator.symbol_context
+        if hit.result_type == "repository_code"
+            && let Some(context) = &locator.symbol_context
             && let (Some(kind), Some(name), Some(definition)) = (
                 &context.kind,
                 &context.qualified_path,
@@ -439,9 +459,10 @@ mod tests {
         let mut lines = Vec::new();
         render(&mut lines, &[docs, code], "", SearchTextOptions::default());
         assert!(lines.join("\n").contains("title unavailable"));
-        assert_eq!(
-            lines.last().map(String::as_str),
-            Some("[2] npm:example lib/router.js [repo code]")
+        assert!(
+            lines
+                .join("\n")
+                .ends_with("[2] npm:example lib/router.js [repo code]\n  Source not shown.")
         );
     }
 

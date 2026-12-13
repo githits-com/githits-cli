@@ -1,5 +1,5 @@
 use super::{
-    SearchOutcome, SearchQuery, SearchSyntax, active, evidence,
+    SearchOutcome, SearchQuery, active, evidence,
     input::{DEFAULT_LIMIT, DEFAULT_WAIT_MS},
     source,
 };
@@ -131,7 +131,7 @@ fn hit(hit: &SearchHit) -> Value {
         hit.served_target_label.as_deref(),
     ) && freshness.is_some_and(source::trust_relevant);
     let mut result = compact(json!({
-        "followUp":evidence::action(hit,SearchSyntax::Mcp),
+        "followUp":evidence::follow_up(hit),
         "type": hit.result_type,
         "target": source::label(&hit.target_label, repo),
         "requestedTarget": show_freshness.then(|| source::qualified(hit.requested_target_label.as_deref(), repo)).flatten(),
