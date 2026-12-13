@@ -330,25 +330,39 @@ describe("TokenManager", () => {
       },
     );
 
-    it("surfaces the keychain deadline after OAuth rotates a proactive token", async () => {
+    it("surfaces a settlement deadline to every caller waiting on proactive rotation", async () => {
       const current = createValidTokenData({
         createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       });
       const timeout = new KeychainReadTimeoutError();
-      const saveTokensIfUnchanged = mock(async () => {
-        throw timeout;
+      const entered = Promise.withResolvers<void>();
+      const settle = Promise.withResolvers<boolean>();
+      const loadTokens = mock(async () => current);
+      const saveTokensIfUnchanged = mock(() => {
+        entered.resolve();
+        return settle.promise;
       });
       const { manager } = createTokenManager({
         authService: createMockAuthService(),
         authStorage: createMockAuthStorage({
-          loadTokens: mock(async () => current),
+          loadTokens,
           loadClient: mock(async () => defaultClientRegistration),
           saveTokensIfUnchanged,
         }),
       });
 
-      await expect(manager.getToken()).rejects.toBe(timeout);
+      const first = manager.getToken();
+      await entered.promise;
+      const second = manager.getToken();
+      const results = Promise.allSettled([first, second]);
+      await Promise.resolve();
+      settle.reject(timeout);
+      expect(await results).toEqual([
+        { status: "rejected", reason: timeout },
+        { status: "rejected", reason: timeout },
+      ]);
+      expect(loadTokens).toHaveBeenCalledTimes(2);
       expect(saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
     });
 

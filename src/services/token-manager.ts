@@ -126,8 +126,9 @@ export class TokenManager implements TokenProvider {
         return (await activeForceRefresh).accessToken;
       }
 
-      // Load from storage on first call
-      if (!this.cachedToken) {
+      // Join an active refresh before loading credentials from storage.
+      // Its exchange may already have consumed the stored refresh token.
+      if (!this.cachedToken && !this.softRefreshPromise) {
         const storedToken = await withTelemetrySpan(
           "token-manager.load-tokens",
           () => this.authStorage.loadTokens(this.mcpUrl),
@@ -136,24 +137,24 @@ export class TokenManager implements TokenProvider {
         if (startedForceRefresh) {
           return (await startedForceRefresh).accessToken;
         }
-        if (!this.cachedToken) {
-          this.cachedToken = storedToken;
-        }
-        if (!this.cachedToken) return undefined;
+        if (!this.softRefreshPromise) this.cachedToken ??= storedToken;
       }
 
-      const { shouldRefresh } = shouldRefreshToken(
-        this.cachedToken,
-        PROACTIVE_REFRESH_RATIO,
-        new Date(),
-      );
-      if (!shouldRefresh) return this.cachedToken.accessToken;
+      if (!this.softRefreshPromise) {
+        const token = this.cachedToken;
+        if (!token) return undefined;
+        if (
+          !shouldRefreshToken(token, PROACTIVE_REFRESH_RATIO, new Date())
+            .shouldRefresh
+        )
+          return token.accessToken;
+      }
 
       // Refresh may load a different session or invalidate the current one.
       // Use the current cache and recheck expiry after the attempt.
       let refresh: RefreshResult;
       try {
-        refresh = await this.refreshFromGetToken();
+        refresh = await this.softRefresh();
       } catch (error) {
         const bearer = this.validCachedBearer();
         if (bearer) return bearer;
@@ -180,10 +181,6 @@ export class TokenManager implements TokenProvider {
     return withTelemetrySpan("token-manager.force-refresh", () =>
       this.refreshAfterAuthFailure(),
     );
-  }
-
-  private refreshFromGetToken(): Promise<RefreshResult> {
-    return this.softRefresh();
   }
 
   private async softRefresh(): Promise<RefreshResult> {
