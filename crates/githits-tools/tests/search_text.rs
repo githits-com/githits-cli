@@ -503,7 +503,7 @@ async fn path_candidate_keeps_title_but_uses_only_indexed_path_terms_and_preserv
  "repository_evidence":{"matched_fields":["file_path"],"semantic_context":{"scopes":[],"scope_chain_truncated":false,
  "preferred_location":{"file_path":"client.ts","start_line":60,"end_line":80}}}});
     let result=status(json!({"completed":true,"selected_fields":[],"query_warnings":[],
- "result":{"query":"client","query_warnings":[],"sources":["code"],"page":{"offset":0,"limit":1,"returned":1,"has_more":false},"results":[hit],"partial_results":false,"source_status":[]}})).await;
+ "result":{"query":"clientTransport","query_warnings":[],"sources":["code"],"page":{"offset":0,"limit":1,"returned":1,"has_more":false},"results":[hit],"partial_results":false,"source_status":[]}})).await;
     let text = result.text(SearchTextOptions {
         syntax: SearchSyntax::Mcp,
         ..SearchTextOptions::default()

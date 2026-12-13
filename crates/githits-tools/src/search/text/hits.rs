@@ -303,7 +303,7 @@ fn repository_header(hit: &SearchHit, query: &str, use_color: bool) -> String {
                 fields,
                 query,
                 hit.title.as_deref(),
-                locator.file_path.as_deref(),
+                path.filter(|value| Some(*value) == locator.file_path.as_deref()),
             ));
         }
         if hit.result_type == "repository_code"

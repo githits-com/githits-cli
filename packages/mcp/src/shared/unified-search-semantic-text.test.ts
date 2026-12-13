@@ -417,9 +417,9 @@ describe("v31 search presentation", () => {
     expect(render(hit, false, "client")).toContain(
       "src/client.ts:120-165 [repo code, candidate; indexed: path]",
     );
-    expect(render(hit, false, "transport")).toContain(
-      "visible terms: transport",
-    );
+    expect(render(hit, false, "transport")).toContain("indexed: path");
+    hit.locator.filePath = "src/client.ts";
+    expect(render(hit, false, "client")).toContain("visible terms: client");
   });
 
   it("pairs the preferred path with its own window only for unproven hits", () => {

@@ -212,8 +212,8 @@ MCP use the same structured `followUp` syntax and cap policy.
 Hits with repository evidence but no matched source show a single `candidate`
 header with the preferred target-relative file path and its inspection window
 when supplied. The read action remains independent of this location. For bare identifier queries, the
-header checks literal query fragments against the indexed hit path and title,
-independently of the preferred inspection path when those fields contribute;
+header checks literal query fragments against contributing indexed fields.
+A path term is visible only when the indexed and displayed paths agree;
 otherwise it names known fields. Neither the range nor the visible fragments
 assert an exact backend match. Candidate scope blocks stay out of the body.
 A definition that contains the

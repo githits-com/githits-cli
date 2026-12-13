@@ -1305,7 +1305,11 @@ function formatHitHeader(
   const location = evidence.filePath
     ? `${sanitizeTerminalText(evidence.filePath)}${formatLineRange(evidence.startLine, evidence.endLine)}`
     : "location unavailable";
-  const sourceStatus = candidateHeaderStatus(hit, queryFragments);
+  const sourceStatus = candidateHeaderStatus(
+    hit,
+    queryFragments,
+    evidence.filePath,
+  );
   const type = `[${shortType(hit.type)}${sourceStatus}]`;
   const candidateSymbol = candidateSymbolLabel(hit, evidence);
   const symbolSuffix = candidateSymbol ? ` - ${candidateSymbol}` : "";
@@ -1384,6 +1388,7 @@ const INDEXED_FIELD_SHORT_NAMES = {
 function candidateHeaderStatus(
   hit: UnifiedSearchHitPresentation,
   queryFragments: string[],
+  displayedPath: string | undefined,
 ): string {
   const evidence = hit.repositoryEvidence;
   if (
@@ -1396,7 +1401,11 @@ function candidateHeaderStatus(
   const visibleValues: string[] = [];
   if (fields?.includes("SYMBOL_NAME") && hit.title)
     visibleValues.push(hit.title.toLowerCase());
-  if (fields?.includes("FILE_PATH") && hit.locator.filePath)
+  if (
+    fields?.includes("FILE_PATH") &&
+    hit.locator.filePath &&
+    hit.locator.filePath === displayedPath
+  )
     visibleValues.push(hit.locator.filePath.toLowerCase());
   const visible = queryFragments.filter((fragment) =>
     visibleValues.some((value) => value.includes(fragment)),
