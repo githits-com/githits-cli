@@ -278,6 +278,12 @@ fn show_mcp_setup() {
     let guidance = paragraph(
         "For agents that support skills, prefer `githits init` so the githits-mcp skill and a short instruction pointer are installed too. Use `--no-guidance` only for plain MCP setup.",
     );
+    let local = paragraph(
+        "The Claude Code and VS Code examples require githits on PATH. If you haven't signed in, run `githits login`.",
+    );
+    let migration = paragraph(
+        "In each JSON file, replace any existing GitHits entry (including lowercase `githits`) and keep other servers.",
+    );
     let sign_in = paragraph(
         "  In Cursor, open Customize > MCPs, select GitHits and follow the sign-in prompts.",
     );
@@ -289,6 +295,10 @@ fn show_mcp_setup() {
 
 {guidance}
 
+{local}
+
+{migration}
+
 {highlight}Claude Code{reset} {dim}(recommended){reset}
   claude mcp add githits -- githits mcp start
 
@@ -296,6 +306,9 @@ fn show_mcp_setup() {
   Add to .cursor/mcp.json:
 {dim}  {{ "mcpServers": {{ "GitHits": {{ "url": "https://mcp.githits.com" }} }} }}{reset}
 {sign_in}
+
+  Or use Cursor CLI:
+    agent mcp login GitHits
 
 {highlight}VS Code{reset}
   Add to .vscode/mcp.json:

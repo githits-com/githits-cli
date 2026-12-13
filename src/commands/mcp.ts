@@ -30,7 +30,10 @@ import { loadExperimentalSettings } from "../services/experimental-config.js";
 import { FileSystemServiceImpl } from "../services/filesystem-service.js";
 import { keychainWaitNotice } from "../services/keyring-service.js";
 import { updateInstalledMcpSkill } from "../services/mcp-skill-update.js";
-import { CURSOR_MCP_UI_INSTRUCTION } from "./init/agent-definitions.js";
+import {
+  CURSOR_MCP_LOGIN_COMMAND,
+  CURSOR_MCP_UI_INSTRUCTION,
+} from "./init/agent-definitions.js";
 import { wrapInitProse } from "./init/setup-format.js";
 
 const LOCAL_MCP_SERVER_METADATA = { name: "githits", version };
@@ -183,16 +186,24 @@ function showMcpSetupInstructions(): void {
   console.log("MCP Server Setup");
   console.log("────────────────\n");
 
+  // Native terminal size detection treats either zero dimension as unknown.
+  const columns =
+    process.stdout.rows === 0 ? undefined : process.stdout.columns || undefined;
   function paragraph(text: string): void {
-    console.log(
-      wrapInitProse(text, process.stdout.columns || undefined).join("\n"),
-    );
+    console.log(wrapInitProse(text, columns).join("\n"));
     console.log("");
   }
 
   paragraph("Add GitHits to your AI assistant's MCP configuration.");
   paragraph(
     "For agents that support skills, prefer `githits init` so the githits-mcp skill and a short instruction pointer are installed too. Use `--no-guidance` only for plain MCP setup.",
+  );
+
+  paragraph(
+    "The Claude Code and VS Code examples require githits on PATH. If you haven't signed in, run `githits login`.",
+  );
+  paragraph(
+    "In each JSON file, replace any existing GitHits entry (including lowercase `githits`) and keep other servers.",
   );
 
   console.log(
@@ -209,6 +220,8 @@ function showMcpSetupInstructions(): void {
     ),
   );
   paragraph(`  ${CURSOR_MCP_UI_INSTRUCTION}`);
+  console.log("  Or use Cursor CLI:");
+  console.log(`    ${CURSOR_MCP_LOGIN_COMMAND}\n`);
 
   console.log(highlight("VS Code", useColors));
   console.log("  Add to .vscode/mcp.json:");
