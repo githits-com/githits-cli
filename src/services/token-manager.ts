@@ -157,6 +157,8 @@ export class TokenManager implements TokenProvider {
         refresh = await this.softRefresh();
       } catch (error) {
         rethrowKeychainReadTimeout(error);
+        if (error instanceof AuthenticationError && error.source === "local")
+          throw error;
         const bearer = this.validCachedBearer();
         if (bearer) return bearer;
         throw error;

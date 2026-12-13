@@ -399,6 +399,23 @@ describe("TokenManager", () => {
       await expect(manager.getToken()).rejects.toBe(timeout);
     });
 
+    it("surfaces missing client registration during proactive refresh", async () => {
+      const current = createValidTokenData({
+        createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const { manager, authService } = createTokenManager({
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(async () => current),
+        }),
+      });
+
+      await expect(manager.getToken()).rejects.toThrow(
+        "OAuth client registration is missing",
+      );
+      expect(authService.refreshAccessToken).not.toHaveBeenCalled();
+    });
+
     it("does not return an expired replacement bearer after refresh fails", async () => {
       const current = createValidTokenData({
         createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),
