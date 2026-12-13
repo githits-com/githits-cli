@@ -559,6 +559,66 @@ for Rust), and targeted agent evaluation for changed tool behavior. Record
 review receipts and CI on the PRs. Hosted changes require a package release
 and host update.
 
+### Local validation, startup and diagnostics before cutover
+
+Assume a signed-out terminal can offer browser login. A local MCP client
+must be able to discover tools without credentials or working network configuration.
+Preserve existing command eligibility, credential namespaces, machine output
+and valid request shapes. Check each eligible command and alias against its
+host's registration, including local-only code paths. Keep these delivery units
+independently reviewable.
+
+1. **Both CLIs, before sign-in.** Reuse each command's argument preparation
+   before automatic login, refresh or service calls. The command owns parsing
+   and the host owns login policy. In TypeScript, register pure preparation on
+   each command for the root hook to invoke before login, including lazy
+   groups. Keep Settings deferred inside its actions because confirming
+   Terms has side effects. In Rust, prepare in the action before invoking
+   automatic login as Research already does. Cover code diff ranges, grep limits,
+   read ranges, mixed package forms, dependency and upgrade options, blank
+   example query or language and blank Research target or question. Check
+   service configuration on the network path before sign-in, including the
+   environment selector and Settings' Accounts base. For Settings, validate after
+   local checks and any confirmation, before login. Share the Accounts
+   base check with doctor in each host. Reject userinfo, query and fragment
+   without echoing values. Use the same normalized base for requests and
+   doctor. Reject non-Unicode native overrides and preserve the invalid
+   selector error code. Render AUTH_REQUIRED as JSON when a parent
+   Settings command carries `--json`. Keep other URL policies and the public MCP
+   client unchanged. Exercise every Settings action in a signed-out
+   terminal and assert zero OAuth or account requests for invalid bases.
+   Test signed-out terminal failures with no login or token
+   refresh, JSON argument errors without a terminal, and valid continuation
+   once. Update the authentication and configuration contracts, including
+   the local OAuth base example without a transport path. Leave discovery
+   behavior unchanged.
+2. **TypeScript host.** Defer local MCP network composition through first
+   use, including proxy, URL selection, runtime defaults and progress relay.
+   Keep the CLI validation boundary above. Test handshake, catalog and local
+   guidance under malformed environment values, then the first affected
+   network operation. Treat EOF as a decline in the shared
+   confirmation prompt and test Terms and an init confirmation under Node.
+   Fix root timeout wrapping and debug stack output. Record rejected
+   status/token refresh clears for doctor. Use the existing prompt, error and session
+   diagnostics owners.
+3. **Both hosts, terminal diagnostics.** In keychain mode, base doctor's
+   recovery advice on session and clear timestamps even with a stale file. Preserve
+   file-mode suppression and newer-session suppression. Wrap doctor advice
+   with hanging indentation on stdout and fit Research progress to one
+   stderr row including the mark and Unicode display widths. Check narrow
+   and ordinary widths, redirected output and unchanged JSON.
+4. **Native host.** Distinguish invalid URL components from insecure
+   transport across service, OAuth and doctor diagnostics. Resolve a bare
+   executable name from the running binary, preserving explicit paths.
+   Wrap all Research error prose at stderr width. Test a conflicting local
+   entry, malformed HTTPS overrides and a long limit error.
+
+For each increment reproduce failures first with isolated inputs, inspect
+narrow plain output and machine envelopes, then run affected unit tests,
+CLI and MCP smoke suites and matching release-binary smoke cases. Record
+review and CI evidence on each PR. Keep paid-request classification and
+Accounts response mapping in their separate error-handling workstream.
+
 ## Distribution (Phase 6)
 
 The release-binary credential proof, terminal-session attribution, system TLS

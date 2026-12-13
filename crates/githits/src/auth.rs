@@ -205,7 +205,7 @@ pub(crate) fn auth_scope() -> String {
     })
 }
 
-fn is_development() -> Result<bool, Failure> {
+pub(crate) fn is_development() -> Result<bool, Failure> {
     match env::var("GITHITS_ENV").ok().as_deref() {
         Some("dev") => Ok(true),
         None | Some("prod") => Ok(false),

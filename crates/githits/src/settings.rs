@@ -212,6 +212,7 @@ impl SettingsArgs {
                 command: Some(TermsCommand::Accept { .. }),
             }) => "Authentication complete. Accepting terms...",
         };
+        let base = accounts_url()?;
         let auto_login = auth::AutoLogin {
             continuation,
             json: self.json,
@@ -219,7 +220,6 @@ impl SettingsArgs {
         if let Err(exit) = auto_login.run().await {
             return Ok(exit);
         }
-        let base = accounts_url()?;
         let credential = auth::credential_for_request(&auth::auth_scope()).await?;
         let accounts = Accounts::new(base, credential.bearer())?;
         match &self.command {
@@ -443,16 +443,11 @@ struct Accounts<'a> {
 }
 
 fn accounts_url() -> Result<String, Failure> {
-    let development = match std::env::var("GITHITS_ENV").as_deref() {
-        Ok("dev") => true,
-        Ok("prod") | Err(_) => false,
-        Ok(value) if value.trim().is_empty() => false,
-        Ok(_) => return Err(configuration("Invalid GITHITS_ENV: use prod or dev.")),
-    };
-    let base = std::env::var("GITHITS_ACCOUNTS_URL")
-        .unwrap_or_else(|_| default_accounts_url(development).into());
-    service_url::parse(&base, "GITHITS_ACCOUNTS_URL").map_err(|message| configuration(&message))?;
-    Ok(base)
+    let development = auth::is_development()?;
+    service_url::accounts_override()
+        .transpose()
+        .map_err(|message| configuration(&message))
+        .map(|base| base.unwrap_or_else(|| default_accounts_url(development).into()))
 }
 
 impl<'a> Accounts<'a> {
@@ -488,12 +483,8 @@ impl<'a> Accounts<'a> {
         suffix: &str,
         body: Option<Value>,
     ) -> Result<Settings, Failure> {
-        let endpoint = format!("{}{PATH}{suffix}", self.base.trim_end_matches('/'));
+        let endpoint = format!("{}{PATH}{suffix}", self.base);
         let url = Url::parse(&endpoint).map_err(|_| configuration(CONNECTION_ERROR))?;
-        // Fetch rejects service URLs with embedded credentials before sending.
-        if !url.username().is_empty() || url.password().is_some() {
-            return Err(configuration(CONNECTION_ERROR));
-        }
         let mut request = self
             .client
             .request(method, url)

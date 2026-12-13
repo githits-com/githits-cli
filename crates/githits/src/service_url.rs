@@ -22,6 +22,24 @@ pub(crate) fn api_url(value: &OsStr) -> Result<Url, String> {
     Ok(url)
 }
 
+/// Keep invalid OS strings distinct from an absent override in Settings and doctor.
+pub(crate) fn accounts_override() -> Option<Result<String, String>> {
+    const NAME: &str = "GITHITS_ACCOUNTS_URL";
+    std::env::var_os(NAME).map(|value| {
+        let url = parse(value.to_str().ok_or_else(|| invalid_url(NAME))?, NAME)?;
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(format!(
+                "Invalid {NAME}: remove userinfo, query and fragment."
+            ));
+        }
+        Ok(url.as_str().trim_end_matches('/').to_owned())
+    })
+}
+
 pub(crate) fn parse(value: &str, name: &str) -> Result<Url, String> {
     let url = Url::parse(value).map_err(|_| invalid_url(name))?;
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));

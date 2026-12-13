@@ -35,7 +35,10 @@ import {
   type FileSystemService,
   FileSystemServiceImpl,
 } from "../services/filesystem-service.js";
-import { getAccountsUrl } from "../services/settings-service.js";
+import {
+  getAccountsUrl,
+  validateAccountsUrl,
+} from "../services/settings-service.js";
 
 type ProbeStatus =
   | "present"
@@ -896,6 +899,9 @@ function serviceProbe(
   const value = env[name];
   if (value !== undefined) {
     try {
+      if (name === "GITHITS_ACCOUNTS_URL") {
+        return { source: "env", value: validateAccountsUrl(value) };
+      }
       const url = new URL(validateServiceUrl(value, name));
       if (url.username || url.password || url.search || url.hash) {
         url.username = "";

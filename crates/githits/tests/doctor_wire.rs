@@ -41,6 +41,28 @@ fn write_json(path: &Path, contents: Value) {
     fs::write(path, contents.to_string()).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn doctor_reports_non_unicode_accounts_override_as_invalid() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = tempfile::tempdir().unwrap();
+    let mut cli = command(home.path());
+    cli.env(
+        "GITHITS_ACCOUNTS_URL",
+        std::ffi::OsStr::from_bytes(b"http://localhost/\xff"),
+    );
+    let report: Value = serde_json::from_str(&output(cli.arg("--json"))).unwrap();
+    let probe = &report["services"]["accountsUrl"];
+    assert_eq!(probe["source"], "env");
+    assert!(probe.get("value").is_none());
+    assert!(
+        probe["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Invalid GITHITS_ACCOUNTS_URL:")
+    );
+}
+
 #[test]
 fn doctor_names_the_selected_native_api_default() {
     let home = tempfile::tempdir().unwrap();
@@ -173,7 +195,7 @@ fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
     let text = output(&mut cli);
     assert!(text.contains("Runtime: rust"));
     assert!(text.contains("API URL: Invalid GITHITS_PUBLIC_API_URL:"));
-    assert!(text.contains("Accounts URL: overridden: https://accounts.example.test/x"));
+    assert!(text.contains("Accounts URL: Invalid GITHITS_ACCOUNTS_URL:"));
     assert!(text.contains("auth.json: invalid: Invalid JSON"));
     assert!(text.contains("client.json: invalid: Unexpected JSON shape"));
     assert!(text.contains(&format!("updatedAt={NEWER}")));
@@ -198,7 +220,7 @@ fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
     assert_eq!(report["environment"]["httpsProxy"]["value"], "set");
     assert_eq!(
         report["services"]["accountsUrl"],
-        json!({"source":"env","value":"https://accounts.example.test/x"})
+        json!({"source":"env","error":{"message":"Invalid GITHITS_ACCOUNTS_URL: remove userinfo, query and fragment."}})
     );
     assert_eq!(
         report["services"]["apiUrl"],

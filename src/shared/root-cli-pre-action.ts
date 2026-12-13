@@ -98,7 +98,9 @@ function shouldRenderJsonAuthFailure(command: Command): boolean {
   const metadata = getAuthenticatedCommandMetadata(
     getCommandPath(command).join(" "),
   );
-  return metadata?.jsonCapable === true && command.opts().json === true;
+  return (
+    metadata?.jsonCapable === true && command.optsWithGlobals().json === true
+  );
 }
 
 function getPostLoginContinuationMessage(command: Command): string | undefined {
