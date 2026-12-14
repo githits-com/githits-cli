@@ -295,7 +295,9 @@ delayed write could overwrite a newer sign-in. The stored record then still
 holds the spent refresh token, and presenting it after the issuer's reuse
 interval revokes the session, so a later refresh fails and the user must run
 `githits login`. `githits auth status` reports such a sign-in as expired,
-because the stored record is. Native keychain writes
+because the stored record is. `githits settings terms accept` still reports
+`token_refreshed: true`, because the exchange succeeded; the stderr report is
+the only sign that the next command needs a new login. Native keychain writes
 and deletes have no deadline. One that is still waiting after half a second
 shows the same waiting notice as a slow read, on stderr or as an MCP progress
 or log notification. The oldest supported TypeScript CLI is 0.6.4, and every
