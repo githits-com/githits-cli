@@ -69,9 +69,9 @@ class Fixture(BaseHTTPRequestHandler):
             if self.server.mode == "interrupt-refresh" and path != DISCOVER:
                 self.reply({"code": "AUTHENTICATION_REQUIRED", "detail": "Refresh sign-in."}, 401)
                 return
-            if self.server.mode == "interrupt-headers":
+            if self.server.mode in ("interrupt-headers", "interrupt-denied"):
                 self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
-                self.send_response(200)
+                self.send_response(403 if self.server.mode == "interrupt-denied" else 200)
                 self.send_header("Content-Type", "text/event-stream" if path == RESEARCH_STREAM else "application/json")
                 self.send_header("X-GitHits-Tool-Call-Id", "01900000-0000-7000-8000-000000000002")
                 self.send_header("X-GitHits-Thread-Id", "01900000-0000-7000-8000-000000000001")
@@ -98,6 +98,10 @@ class Fixture(BaseHTTPRequestHandler):
                 self.reply({"client_id": "fixture-client", "client_secret": "fixture-secret"})
         elif path == "/token":
             form = parse_qs(body.decode())
+            if self.server.mode.startswith("refresh-save") and form["grant_type"] == ["refresh_token"]:
+                # Replace only the test session after the exchange starts.
+                self.server.token_path.unlink()
+                self.server.token_path.mkdir()
             if self.server.mode == "save":
                 # OAuth and the persistence probe completed. Block only the final token write.
                 self.server.token_path.mkdir()
@@ -134,7 +138,7 @@ class Fixture(BaseHTTPRequestHandler):
                 self.reply(RESEARCH_ANSWER)
         elif path in (SETTINGS, ACCEPT):
             assert self.headers["Authorization"] == "Bearer fixture-access"
-            self.reply({**ACCOUNT, "terms_required": path != ACCEPT})
+            self.reply({**ACCOUNT, "terms_required": path != ACCEPT or self.server.mode == "refresh-save-required"})
         else:
             self.reply({"code": "FIXTURE_UNEXPECTED_ROUTE"}, 404)
 
@@ -246,7 +250,7 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
             (auth / "metadata.json").write_text(json.dumps({
                 "version": 1, "sessions": {server.base: metadata},
             }))
-            if seed in ("stored", "expired"):
+            if seed in ("stored", "expired", "proactive"):
                 expires = now + timedelta(hours=-1 if seed == "expired" else 1)
                 (auth / "client.json").write_text(json.dumps({
                     "version": 1, "clients": {server.base: {
@@ -256,13 +260,19 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
                 }))
                 (auth / "auth.json").write_text(json.dumps({
                     "version": 1, "tokens": {server.base: {
-                        "accessToken": TOKENS["access_token"],
+                        "accessToken": "old-access" if seed == "proactive" else TOKENS["access_token"],
                         "refreshToken": TOKENS["refresh_token"],
-                        "createdAt": (now - timedelta(hours=2)).isoformat(),
+                        "createdAt": (now - timedelta(hours=24 if seed == "proactive" else 2)).isoformat(),
                         "expiresAt": expires.isoformat(),
                     }},
                 }))
-        code, output = launch(entry, args, home, env, mode, confirmation, *tty, stderr_width, server.received)
+        if seed == "proactive":
+            auth.chmod(0o500)
+        try:
+            code, output = launch(entry, args, home, env, mode, confirmation, *tty, stderr_width, server.received)
+        finally:
+            if seed == "proactive":
+                auth.chmod(0o700)
         assert not BROWSER_URL.search(output["stdout"].encode()), "OAuth URL on stdout"
         if seed in ("recent", "future"):
             assert not (auth / "metadata.json").exists(), "Missing credentials left a session hint"
@@ -411,12 +421,17 @@ def check_research_interrupt(server, entry, research_path):
                                       seed="stored", tty=(False, False))
     assert code in (-signal.SIGINT, 130) and not stdout and not stderr, (code, stdout, stderr)
     assert calls == [("POST", research_path), ("GET", DISCOVER)], calls
-    code, stdout, stderr, calls = run(server, entry, [*RESEARCH_ARGS, "--json"],
-                                      mode="interrupt-headers", seed="env", tty=(False, False))
-    assert code == 130 and not stdout, (code, stdout, stderr)
-    body = json.loads(stderr)
-    assert body["tool_call_id"] == "01900000-0000-7000-8000-000000000002" and body["thread_id"] == "01900000-0000-7000-8000-000000000001", body
-    assert "GitHits received your Research request." in body["error"], body
+    modes = ["interrupt-headers"]
+    if research_path == "/ask":
+        modes.append("interrupt-denied")
+    for mode in modes:
+        code, stdout, stderr, calls = run(server, entry, [*RESEARCH_ARGS, "--json"],
+                                          mode=mode, seed="env", tty=(False, False))
+        assert code == 130 and not stdout, (code, stdout, stderr)
+        body = json.loads(stderr)
+        assert body["tool_call_id"] == "01900000-0000-7000-8000-000000000002", body
+        assert body["thread_id"] == "01900000-0000-7000-8000-000000000001", body
+        assert "GitHits received your Research request." in body["error"], body
     thread = "018f47a6-7b32-7b1e-8f45-6a2d39c81720"
     for json_mode in (False, True):
         args = ["research", "--thread", thread, "Continue?"]
@@ -435,7 +450,8 @@ def check_research_interrupt(server, entry, research_path):
             assert f"Thread ID: {thread}" in stderr, stderr
             message = " ".join(stderr.split())
         assert "GitHits may have received your Research request." in message
-        assert "Open Agent sessions at https://app.githits.com/" in message
+        assert "Running it again may use more credits." in message
+        assert "If your project saves sessions, open Agent sessions at https://app.githits.com/" in message
 
 
 def check_research_terminal(server, entry, research_path):
@@ -524,6 +540,35 @@ def check(server, entry, research_path):
         code, stdout, stderr, calls = run(server, entry, [*TERMS, "--json"], seed=seed)
         assert code == 0 and json.loads(stdout) == {"terms_required": True}
         assert stderr == "" and calls == [("GET", SETTINGS)], seed
+
+    code, stdout, stderr, calls = run(
+        server, entry, [*TERMS_ACCEPT, "--yes"], mode="refresh-save", seed="stored", tty=(False, False), stderr_width=24,
+    )
+    assert code == 0 and "Terms of Service accepted." in stdout
+    assert "  githits login --force" in stderr.splitlines()
+    assert "the sign-in file could not be written. This command continues." in " ".join(stderr.split())
+    for mode in ("refresh-save", "refresh-save-required"):
+        code, stdout, stderr, calls = run(
+            server, entry, [*TERMS_ACCEPT, "--yes", "--json"], mode=mode,
+        )
+        result = json.loads(JSON_LINE.findall(stdout)[-1])
+        assert code == 0 and result["accepted"] == (mode == "refresh-save")
+        assert result["token_refreshed"] is False
+        assert result["warning"] == "Could not save your refreshed GitHits sign-in: the sign-in file could not be written. Once credential storage is writable, run `githits login --force`."
+        assert stderr.count("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. This command continues. Once credential storage is writable, sign in again:\n  githits login --force") == 1
+        assert calls[-3:] == [("POST", ACCEPT), ("GET", DISCOVER), ("POST", "/token")]
+
+    # A privileged process can still write in the read-only fixture directory.
+    for interactive in ([False, True] if os.geteuid() != 0 else []):
+        code, stdout, stderr, calls = run(
+            server, entry, [*TERMS_ACCEPT, "--yes", "--json"], seed="proactive",
+            tty=(interactive, interactive),
+        )
+        result = json.loads(stdout)
+        assert code == 0 and result["accepted"] is True
+        assert result["token_refreshed"] is False and "the sign-in file could not be written" in result["warning"]
+        assert stderr.count("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. This command continues. Once credential storage is writable, sign in again:\n  githits login --force") == 1
+        assert calls == [("GET", DISCOVER), ("POST", "/token"), ("POST", ACCEPT)]
 
     code, stdout, stderr, calls = run(
         server, entry, [*TERMS_ACCEPT, "--json"], confirmation=b"y\n",

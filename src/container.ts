@@ -354,6 +354,8 @@ export interface Dependencies {
   clientHeaders: ClientHeaderBuilder;
   /** Active credential provider shared by CLI-only account services. */
   tokenProvider: TokenProvider;
+  /** OAuth only. Reports whether the refreshed sign-in was persisted. */
+  refreshSignIn?: TokenManager["refreshSignIn"];
 }
 
 export interface CreateContainerOptions {
@@ -592,6 +594,7 @@ export async function createContainer(
     const local = await createLocalDependencies();
     const clients = networkClients(local, options);
     const api = clients.api();
+    const tokenManager = api.tokenProvider;
     const source = clients.source();
     let apiToken = local.envApiToken || undefined;
     if (!apiToken && (options.resolveStoredToken ?? true)) {
@@ -613,6 +616,10 @@ export async function createContainer(
       ...source,
       apiToken,
       hasValidToken: apiToken !== undefined,
+      refreshSignIn:
+        tokenManager instanceof TokenManager
+          ? () => tokenManager.refreshSignIn()
+          : undefined,
     };
   });
 }

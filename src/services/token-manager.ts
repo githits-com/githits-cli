@@ -12,13 +12,14 @@ import {
 } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
 import {
-  reportCredentialNotice,
+  reportUnsavedSignIn,
   rethrowKeychainReadTimeout,
 } from "./keyring-service.js";
 import {
   type LockingAuthStorage,
   withAuthStorageLock,
 } from "./locked-auth-storage.js";
+import { AuthStoragePolicyError } from "./mode-aware-file-auth-storage.js";
 
 /**
  * Ratio of token lifetime at which proactive refresh triggers.
@@ -137,7 +138,7 @@ export class TokenManager implements TokenProvider {
   private cachedToken: TokenData | null = null;
   private softRefreshPromise: Promise<RefreshResult> | null = null;
   private forceRefreshPromise: Promise<RefreshResult> | null = null;
-  private failedSaveReported = false;
+  private saveFailure?: string;
 
   constructor(deps: TokenManagerDeps) {
     this.authService = deps.authService;
@@ -231,6 +232,12 @@ export class TokenManager implements TokenProvider {
   async refreshExpired(): Promise<ExpiredTokenRefresh | undefined> {
     const { tokens, saved } = await this.forceEndpointRefresh();
     return tokens && { tokens, saved };
+  }
+
+  /** A proactive exchange may already have spent the stored refresh token. */
+  async refreshSignIn(): Promise<{ saveFailure?: string } | undefined> {
+    if (!this.saveFailure && !(await this.refreshExpired())) return undefined;
+    return { saveFailure: this.saveFailure };
   }
 
   private async refreshAfterAuthFailure(): Promise<string | undefined> {
@@ -378,12 +385,12 @@ export class TokenManager implements TokenProvider {
    * the stored sign-in is lost. Say so once; the caller still gets its token.
    */
   private reportFailedSave(error: unknown): void {
-    if (this.failedSaveReported) return;
-    this.failedSaveReported = true;
-    const reason = error instanceof Error ? error.message : String(error);
-    reportCredentialNotice(
-      `Could not save your refreshed GitHits sign-in, so you will need to run \`githits login\` again. This run continues.\n${reason}`,
-    );
+    if (this.saveFailure) return;
+    this.saveFailure =
+      error instanceof AuthStoragePolicyError
+        ? "the system keychain is unavailable"
+        : "the sign-in file could not be written";
+    reportUnsavedSignIn(this.saveFailure);
   }
 
   private async clearTerminalRefreshFailure(

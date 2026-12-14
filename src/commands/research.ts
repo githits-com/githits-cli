@@ -1,8 +1,9 @@
 import {
-  AgenticAskInterruptedError,
   type AgenticAskService,
   normalizeAgenticAskThreadId,
+  parseRetryAfterSeconds,
   readAgenticAskResponseId,
+  readProgressRejection,
 } from "@githits/core-internal";
 import {
   AuthRequiredError,
@@ -110,25 +111,23 @@ export async function researchAction(
     spinner.stop();
     const interrupted = error instanceof ResearchInterrupt;
     if (!interrupted && isCallerCancellation(error, deps.signal)) throw error;
-    const failure = mapAgenticAskError(
-      error,
-      "threadId" in subject ? subject.threadId : undefined,
-      deps.agenticAskService.appUrl,
-    );
+    const threadId = "threadId" in subject ? subject.threadId : undefined;
+    const failure = interrupted
+      ? error.failure(threadId, deps.agenticAskService.appUrl)
+      : mapAgenticAskError(error, threadId, deps.agenticAskService.appUrl);
     const example = buildResearchDiscoveryExample(
       failure.mapped,
       "target" in subject ? subject.target : undefined,
     );
+    let output: string;
     if (options.json) {
       const payload = buildCliMappedErrorPayload(failure.mapped);
-      console.error(
-        JSON.stringify({
-          ...payload,
-          ...(example ? { details: { ...payload.details, example } } : {}),
-          ...(failure.toolCallId ? { tool_call_id: failure.toolCallId } : {}),
-          ...(failure.threadId ? { thread_id: failure.threadId } : {}),
-        }),
-      );
+      output = JSON.stringify({
+        ...payload,
+        ...(example ? { details: { ...payload.details, example } } : {}),
+        ...(failure.toolCallId ? { tool_call_id: failure.toolCallId } : {}),
+        ...(failure.threadId ? { thread_id: failure.threadId } : {}),
+      });
     } else {
       const mapped = {
         ...failure.mapped,
@@ -156,15 +155,21 @@ export async function researchAction(
           ? [`Thread ID: ${sanitizeTerminalText(failure.threadId)}`]
           : []),
       ];
-      console.error(
-        [
-          diagnostic,
-          ...(example ? [`Example: ${example}`] : []),
-          ...identifiers,
-        ].join("\n"),
-      );
+      output = [
+        diagnostic,
+        ...(example ? [`Example: ${example}`] : []),
+        ...identifiers,
+      ].join("\n");
     }
-    process.exit(interrupted ? 130 : 1);
+    if (interrupted) {
+      // Finish the diagnostic before exiting, including on asynchronous Node pipes.
+      await new Promise<void>((resolve) => {
+        process.stderr.write(`${output}\n`, () => resolve());
+      });
+      process.exit(130);
+    }
+    console.error(output);
+    process.exit(1);
   }
 }
 
@@ -310,20 +315,50 @@ const DESCRIPTION = `Answer a question about an open-source package or repositor
 
 If candidates return, retry with the matching project as target; never guess. Reuse \`--thread\` and state scope changes. Respect retry delays and daily resets. After failure, use a direct lookup for a specific gap.`;
 
-class ResearchInterrupt extends AgenticAskInterruptedError {
-  constructor(response?: Response) {
-    super(
-      readAgenticAskResponseId(
-        response?.headers.get("X-GitHits-Tool-Call-Id") ?? null,
-      ),
-      readAgenticAskResponseId(
-        response?.headers.get("X-GitHits-Thread-Id") ?? null,
-      ),
+class ResearchInterrupt extends Error {
+  constructor(private readonly response?: Response) {
+    super("Research interrupted");
+  }
+
+  failure(
+    submittedThread?: string,
+    appUrl?: string,
+  ): ReturnType<typeof mapAgenticAskError> {
+    const headers = this.response?.headers;
+    const toolCallId = readAgenticAskResponseId(
+      headers?.get("X-GitHits-Tool-Call-Id") ?? null,
     );
-    this.message =
-      response?.ok || this.toolCallId || this.threadId
-        ? "GitHits received your Research request. Do not resubmit automatically."
-        : "GitHits may have received your Research request. Do not resubmit automatically.";
+    const threadId = readAgenticAskResponseId(
+      headers?.get("X-GitHits-Thread-Id") ?? null,
+    );
+    if (this.response?.status === 429 && !toolCallId && !threadId) {
+      const retryAfterSeconds = parseRetryAfterSeconds(
+        this.response.headers.get("Retry-After"),
+        Date.now(),
+      );
+      return {
+        mapped: {
+          code: "RATE_LIMITED",
+          message: "Research rate limit reached.",
+          retryable: true,
+          details: { status: 429, retryAfterSeconds },
+        },
+      };
+    }
+    const receipt =
+      this.response?.ok || toolCallId || threadId
+        ? "GitHits received your Research request."
+        : "GitHits may have received your Research request.";
+    const location = appUrl ? `at ${appUrl}` : "in the GitHits app";
+    return {
+      mapped: {
+        code: "NETWORK",
+        message: `${receipt} Running it again may use more credits. If your project saves sessions, open Agent sessions ${location} and select the Research call for your question.`,
+        retryable: false,
+      },
+      toolCallId,
+      threadId: threadId ?? submittedThread,
+    };
   }
 }
 
@@ -369,11 +404,17 @@ export function registerResearchCommand(program: Command): Command {
         const deps = await createContainer({
           onResearchAttempt: (received) => {
             response = received;
-            // Do not suggest a run while refreshing a rejected sign-in.
             process.off("SIGINT", interrupt);
-            if (received?.status !== 401 && received?.status !== 403) {
-              process.once("SIGINT", interrupt);
-            }
+            // Progress rejection proves no run was admitted. A rejected sign-in
+            // can trigger refresh before the next attempt dispatches.
+            if (received && readProgressRejection(received)) return;
+            if (
+              (received?.status === 401 || received?.status === 403) &&
+              !received.headers.get("X-GitHits-Tool-Call-Id") &&
+              !received.headers.get("X-GitHits-Thread-Id")
+            )
+              return;
+            process.once("SIGINT", interrupt);
           },
           openProviderRecovery:
             !options.json &&
