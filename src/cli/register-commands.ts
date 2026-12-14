@@ -1,4 +1,12 @@
+import { getEnvSessionId } from "@githits/core-internal";
 import type { Command } from "commander";
+import { validateCodeDiffBeforeAction } from "../commands/code/diff.js";
+import { validatePkgFilesBeforeAction } from "../commands/code/files.js";
+import { validatePkgGrepBeforeAction } from "../commands/code/grep.js";
+import { validatePkgReadBeforeAction } from "../commands/code/read.js";
+import { validateDocsListBeforeAction } from "../commands/docs/list.js";
+import { validateDocsReadBeforeAction } from "../commands/docs/read.js";
+import { validateGrepBeforeAction } from "../commands/grep.js";
 import {
   registerAuthStatusCommand,
   registerCodeCommandGroup,
@@ -21,15 +29,52 @@ import {
   validateExampleCommandBeforeAction,
   validateResearchCommandBeforeAction,
 } from "../commands/index.js";
+import { validateListBeforeAction } from "../commands/list.js";
 import { loginFlow, stderrLoginOutput } from "../commands/login.js";
+import { validatePkgChangelogBeforeAction } from "../commands/pkg/changelog.js";
+import { validatePkgDepsBeforeAction } from "../commands/pkg/deps.js";
+import { validatePkgInfoBeforeAction } from "../commands/pkg/info.js";
+import { validatePkgUpgradeReviewBeforeAction } from "../commands/pkg/upgrade-review.js";
 import { validatePkgVulnsBeforeAction } from "../commands/pkg/vulns.js";
+import { validateReadBeforeAction } from "../commands/read.js";
+import { validateResolveBeforeAction } from "../commands/resolve.js";
+import {
+  validateSearchBeforeAction,
+  validateSearchStatusBeforeAction,
+} from "../commands/search.js";
 import {
   clearAutoLoginAuthSessionMetadata,
   createContainer,
   loadAutoLoginAuthSessionMetadata,
 } from "../container.js";
+import { getCommandPath } from "../shared/auto-login.js";
 import { registerRootCliPreAction } from "../shared/root-cli-pre-action.js";
 import { withTelemetrySpan } from "../shared/telemetry.js";
+
+/** Canonical Commander paths include the groups registered on demand. */
+export const requestValidators: Readonly<
+  Record<string, (command: Command) => void>
+> = {
+  example: validateExampleCommandBeforeAction,
+  research: validateResearchCommandBeforeAction,
+  "pkg vulns": validatePkgVulnsBeforeAction,
+  grep: validateGrepBeforeAction,
+  list: validateListBeforeAction,
+  resolve: validateResolveBeforeAction,
+  search: validateSearchBeforeAction,
+  "pkg deps": validatePkgDepsBeforeAction,
+  "pkg changelog": validatePkgChangelogBeforeAction,
+  "pkg upgrade-review": validatePkgUpgradeReviewBeforeAction,
+  "pkg info": validatePkgInfoBeforeAction,
+  "docs list": validateDocsListBeforeAction,
+  "docs read": validateDocsReadBeforeAction,
+  "code files": validatePkgFilesBeforeAction,
+  "code read": validatePkgReadBeforeAction,
+  "code grep": validatePkgGrepBeforeAction,
+  "code diff": validateCodeDiffBeforeAction,
+  read: validateReadBeforeAction,
+  "search-status": validateSearchStatusBeforeAction,
+};
 
 /** Register commands available on every invocation, including their sign-in policy. */
 export function registerCliCommands(
@@ -52,18 +97,24 @@ export function registerCliCommands(
       clearAuthSessionMetadata: clearAutoLoginAuthSessionMetadata,
       loginFlow: (options, deps) => loginFlow(options, deps, stderrLoginOutput),
     },
-    (autoLogin) => registerSettingsCommand(program, undefined, { autoLogin }),
+    (autoLogin) => {
+      const settings = registerSettingsCommand(program, undefined, {
+        autoLogin,
+      });
+      registerReadCommand(program);
+      registerListCommand(program);
+      registerGrepCommand(program);
+      return [...settings, registerVulnsCommand(program, autoLogin)];
+    },
     (command) => {
-      validateExampleCommandBeforeAction(command);
-      validateResearchCommandBeforeAction(command);
-      validatePkgVulnsBeforeAction(command);
+      const validate = requestValidators[getCommandPath(command).join(" ")];
+      if (validate) {
+        validate(command);
+        getEnvSessionId();
+      }
       beforeAction?.(command);
     },
   );
-  registerReadCommand(program);
-  registerListCommand(program);
-  registerGrepCommand(program);
-  registerVulnsCommand(program);
 }
 
 /** Register groups for the invocation and append auth last in the help order. */

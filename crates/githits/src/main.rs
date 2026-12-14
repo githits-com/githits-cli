@@ -142,24 +142,6 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Ok(parsed) => parsed,
         Err(exit) => return exit,
     };
-    // These commands validate their requests before offering sign-in.
-    if !matches!(
-        &cli.command,
-        Command::Example(_)
-            | Command::Research(_)
-            | Command::Search(_)
-            | Command::Resolve(_)
-            | Command::Code {
-                command: CodeCommand::Diff(_),
-            }
-            | Command::Pkg {
-                command: PackageCommand::Vulns(_),
-            }
-    ) && let Some(auto_login) = &auto_login
-        && let Err(exit) = auto_login.run().await
-    {
-        return exit;
-    }
     match cli.command {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
@@ -168,27 +150,27 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
             command: CodeCommand::Diff(args),
         } => args.run(auto_login).await,
         Command::Example(args) => args.run(auto_login).await,
-        Command::Grep(args) => args.run().await,
-        Command::List(args) => args.run().await,
-        Command::Read(args) => args.run().await,
+        Command::Grep(args) => args.run(auto_login).await,
+        Command::List(args) => args.run(auto_login).await,
+        Command::Read(args) => args.run(auto_login).await,
         Command::Resolve(args) => args.run(auto_login).await,
         Command::Research(args) => args.run(auto_login).await,
         Command::Search(args) => args.run(auto_login).await,
-        Command::SearchStatus(args) => args.run().await,
+        Command::SearchStatus(args) => args.run(auto_login).await,
         Command::Settings(args) => args.run().await,
         Command::Doctor(args) => args.run().await,
         Command::Pkg {
             command: PackageCommand::Deps(args),
-        } => args.run().await,
+        } => args.run(auto_login).await,
         Command::Pkg {
             command: PackageCommand::Vulns(args),
         } => args.run(auto_login).await,
         Command::Pkg {
             command: PackageCommand::Changelog(args),
-        } => args.run().await,
+        } => args.run(auto_login).await,
         Command::Pkg {
             command: PackageCommand::UpgradeReview(args),
-        } => args.run().await,
+        } => args.run(auto_login).await,
         Command::Pkg {
             command:
                 PackageCommand::Info {
@@ -216,7 +198,11 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
                 ..TextOptions::default()
             };
             let width = options.width;
-            match execute(&input, options, Surface::Cli).await {
+            let request = prepare_package_info(&input, Surface::Cli);
+            if let Err(exit) = crate::AutoLogin::after_validation(auto_login, &request).await {
+                return exit;
+            }
+            match execute(&input, options, Surface::Cli, request).await {
                 Ok(output) => {
                     let mut out = stdout().lock();
                     if writeln!(out, "{}", output.text.trim_end()).is_ok() && output.failed == 0 {
@@ -308,6 +294,7 @@ fn cli_auto_login(mut args: &ArgMatches) -> Option<AutoLogin> {
         return None;
     }
     Some(AutoLogin {
+        service: auth::LoginService::PublicApi,
         continuation,
         json: args.get_flag("json"),
     })
@@ -522,13 +509,10 @@ impl Surface {
     }
 }
 
-async fn execute(
+fn prepare_package_info(
     input: &PkgInfoInput,
-    options: TextOptions,
     surface: Surface,
-) -> Result<PackageOutput, Failure> {
-    let environment = Environment::from_env()?;
-    let credential = environment.credential().await?;
+) -> Result<(&[String], Vec<Target>), Failure> {
     let batch = !input.targets.is_empty();
     if matches!(surface, Surface::Cli) && batch && input.target.is_some() {
         return Err(configuration(
@@ -540,6 +524,19 @@ async fn execute(
         .iter()
         .map(|spec| Target::parse(spec))
         .collect::<Result<Vec<_>, _>>()?;
+    Ok((specs, targets))
+}
+
+async fn execute(
+    input: &PkgInfoInput,
+    options: TextOptions,
+    surface: Surface,
+    request: Result<(&[String], Vec<Target>), Failure>,
+) -> Result<PackageOutput, Failure> {
+    let (specs, targets) = request?;
+    let batch = !input.targets.is_empty();
+    let environment = Environment::from_env()?;
+    let credential = environment.credential().await?;
     let api = client(environment, credential)?;
     let reports: Vec<_> = stream::iter(targets)
         .map(|target| {

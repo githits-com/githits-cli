@@ -31,7 +31,7 @@ pub(crate) struct DependencyArgs {
 }
 
 impl DependencyArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<crate::AutoLogin>) -> ExitCode {
         let options = DependencyTextOptions {
             syntax: DependencySyntax::Cli,
             verbose: self.verbose,
@@ -47,9 +47,10 @@ impl DependencyArgs {
             &self.spec,
             format,
             options.width,
-            async |environment, credential| {
-                let input = self.input()?;
-                let prepared = input.prepare(DependencySyntax::Cli)?;
+            auto_login,
+            self.input()
+                .and_then(|input| input.prepare(DependencySyntax::Cli)),
+            async |prepared, environment, credential| {
                 let api = client(environment, credential)?;
                 let result = prepared.run(&api).await?;
                 Ok(render(result, format, options))

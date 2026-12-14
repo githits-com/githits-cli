@@ -65,24 +65,8 @@ export async function pkgChangelogAction(
       );
     }
 
-    const limit = resolveLimit(options);
-    const { view } = resolvePackageChangelogView({
-      omitBodies: options.body === false || options.noBody === true,
-      verbatim: options.verbatim,
-      verbose: options.verbose,
-      json: options.json,
-    });
-
-    const { params, mode, explicitFilterFields, changes } =
-      buildPackageChangelogParams({
-        target: spec,
-        fromVersion: options.from,
-        toVersion: options.to,
-        limit,
-        view,
-        changes: options.changes,
-      });
-
+    const { params, mode, explicitFilterFields, changes, view } =
+      preparePkgChangelog(spec, options);
     const report = await deps.packageIntelligenceService.packageChangelog({
       ...params,
       includeJsonFields: options.json === true,
@@ -194,4 +178,39 @@ export function registerPkgChangelogCommand(pkgCommand: Command): Command {
         mcpUrl: deps.mcpUrl,
       });
     });
+}
+
+function preparePkgChangelog(
+  spec: string,
+  options: PkgChangelogCommandOptions,
+): ReturnType<typeof buildPackageChangelogParams> & {
+  view: ReturnType<typeof resolvePackageChangelogView>["view"];
+} {
+  const limit = resolveLimit(options);
+  const { view } = resolvePackageChangelogView({
+    omitBodies: options.body === false || options.noBody === true,
+    verbatim: options.verbatim,
+    verbose: options.verbose,
+    json: options.json,
+  });
+
+  const built = buildPackageChangelogParams({
+    target: spec,
+    fromVersion: options.from,
+    toVersion: options.to,
+    limit,
+    view,
+    changes: options.changes,
+  });
+  return { ...built, view };
+}
+
+export function validatePkgChangelogBeforeAction(command: Command): void {
+  const [spec] = command.processedArgs as [string];
+  const options = command.opts<PkgChangelogCommandOptions>();
+  try {
+    preparePkgChangelog(spec, options);
+  } catch (error) {
+    handlePkgChangelogCommandError(error, options.json ?? false);
+  }
 }

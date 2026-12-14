@@ -51,21 +51,7 @@ export async function resolveAction(
   }
 
   try {
-    const params = buildCliResolveTargetParams({
-      name,
-      query: options.query,
-      registry: options.registry,
-      preferKind: options.preferKind,
-      intentHints: options.intentHint,
-      limit: parseIntCliOption(
-        options.limit,
-        "--limit",
-        1,
-        RESOLVE_TARGET_MAX_LIMIT,
-      ),
-      includeDetailedFields: options.json === true,
-      includeNameSimilarity: options.verbose === true || options.json === true,
-    });
+    const params = prepareResolve(name, options);
     const result = await deps.resolveTargetService.resolveTarget(params);
 
     if (options.json) {
@@ -164,4 +150,35 @@ export function registerResolveCommand(program: Command): Command {
         mcpUrl: deps.mcpUrl,
       });
     });
+}
+
+function prepareResolve(
+  name: string,
+  options: ResolveCommandOptions,
+): ReturnType<typeof buildCliResolveTargetParams> {
+  return buildCliResolveTargetParams({
+    name,
+    query: options.query,
+    registry: options.registry,
+    preferKind: options.preferKind,
+    intentHints: options.intentHint,
+    limit: parseIntCliOption(
+      options.limit,
+      "--limit",
+      1,
+      RESOLVE_TARGET_MAX_LIMIT,
+    ),
+    includeDetailedFields: options.json === true,
+    includeNameSimilarity: options.verbose === true || options.json === true,
+  });
+}
+
+export function validateResolveBeforeAction(command: Command): void {
+  const [name] = command.processedArgs as [string];
+  const options = command.opts<ResolveCommandOptions>();
+  try {
+    prepareResolve(name, options);
+  } catch (error) {
+    handleResolveError(error, options.json === true);
+  }
 }

@@ -486,11 +486,11 @@ fn path_executable() -> Probe {
 
 impl Environment {
     fn read(snapshot: &auth::AuthSnapshot) -> Self {
-        let preset = env::var("GITHITS_ENV").ok();
-        let backend_environment = match preset.as_deref().filter(|value| !value.trim().is_empty()) {
-            None => Probe::present("prod", Some("default")),
-            Some(value @ ("prod" | "dev")) => Probe::present(value, Some("env")),
-            Some(_) => Probe::error("invalid", "env", ENVIRONMENT_ERROR),
+        let backend_environment = match env::var("GITHITS_ENV").as_deref() {
+            Err(env::VarError::NotPresent) => Probe::present("prod", Some("default")),
+            Ok(value) if value.trim().is_empty() => Probe::present("prod", Some("default")),
+            Ok(value @ ("prod" | "dev")) => Probe::present(value, Some("env")),
+            _ => Probe::error("invalid", "env", ENVIRONMENT_ERROR),
         };
         let auth_storage_override = if snapshot.config.source == auth::ModeSource::Environment
             && matches!(snapshot.config.mode, auth::Probe::Invalid(_))

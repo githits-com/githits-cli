@@ -71,19 +71,7 @@ export async function listAction(
   let params: ListParams | undefined;
   try {
     requireAuth(deps);
-    params = buildListParams({
-      target,
-      paths,
-      recursive: options.recursive,
-      fileTypes: options.fileType,
-      languages: options.language,
-      intents: options.intent,
-      limit: parseNumericOption(options.limit),
-      after: options.after,
-      waitTimeoutMs: parseNumericOption(options.wait),
-      includeDetailedFields: options.json === true,
-      includeTargetProvenance: !options.silent,
-    });
+    params = prepareList(target, paths, options);
     const spinner =
       deps.createSpinner?.() ??
       startSpinner(SPINNER_MESSAGES.list, !options.json && !options.silent);
@@ -245,4 +233,42 @@ export function registerListCommand(
         await listAction(target, paths, options, deps);
       },
     );
+}
+
+function prepareList(
+  target: string,
+  paths: string[] | undefined,
+  options: ListCommandOptions,
+): ReturnType<typeof buildListParams> {
+  return buildListParams({
+    target,
+    paths,
+    recursive: options.recursive,
+    fileTypes: options.fileType,
+    languages: options.language,
+    intents: options.intent,
+    limit: parseNumericOption(options.limit),
+    after: options.after,
+    waitTimeoutMs: parseNumericOption(options.wait),
+    includeDetailedFields: options.json === true,
+    includeTargetProvenance: !options.silent,
+  });
+}
+
+export function validateListBeforeAction(command: Command): void {
+  const [target, paths] = command.processedArgs as [
+    string,
+    string[] | undefined,
+  ];
+  const options = command.opts<ListCommandOptions>();
+  try {
+    prepareList(target, paths, options);
+  } catch (error) {
+    handleListError(
+      error,
+      options.json === true,
+      hasNonemptyAfter(options.after),
+      target,
+    );
+  }
 }

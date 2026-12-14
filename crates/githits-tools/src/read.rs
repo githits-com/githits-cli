@@ -47,6 +47,16 @@ pub struct ReadQuery {
     capped: bool,
 }
 
+/// Check the CLI's compact package or repository operand without rewriting locator bytes.
+pub fn validate_read_file_target(target: &str) -> Result<(), ToolError> {
+    if let Some(repository) = crate::repository_target::parse_repository_target(target) {
+        repository?;
+    } else {
+        crate::Target::parse(target)?;
+    }
+    Ok(())
+}
+
 pub fn is_exact_file(target: &str, path: Option<&str>, selector: Option<&str>) -> bool {
     selector.is_none()
         && !target.contains('#')
