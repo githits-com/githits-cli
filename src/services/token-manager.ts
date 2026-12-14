@@ -107,7 +107,7 @@ export async function refreshExpiredToken(
   authService: AuthService,
   authStorage: LockingAuthStorage,
   mcpUrl: string,
-  authDiagnostics?: AuthDiagnosticsStore,
+  authDiagnostics: AuthDiagnosticsStore,
 ): Promise<ExpiredTokenRefresh | undefined> {
   const manager = new TokenManager({
     authService,

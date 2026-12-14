@@ -177,11 +177,11 @@ def main():
             (b"Accept the GitHits Terms", b"xno\x01\x04"),
             (b"N) no", b"\r"),
         ], b"Terms were not accepted.")
-        decline_with_ctrl_d(typescript, ["init", "--remote", "--no-guidance", "--skip-login"], [
-            (b"User-level config", b"\r"),
-            (b"Select which tools", b"\r"),
-            (b"Continue with GitHits setup?", b"\x04"),
-        ], b"Setup cancelled. No changes made.")
+        steps = []
+        for prompt in [b"User-level config", b"Select which tools", b"Continue with GitHits setup?"]:
+            decline_with_ctrl_d(typescript, ["init", "--remote", "--no-guidance", "--skip-login"],
+                                [*steps, (prompt, b"\x04")], b"Setup cancelled. No changes made.")
+            steps.append((prompt, b"\r"))
         cases.extend([(True, False), (False, True), (True, True)])
         for color in (False, True):
             expected = run(typescript, ["mcp"], True, True, color)

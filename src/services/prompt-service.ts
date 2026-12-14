@@ -1,6 +1,7 @@
 import type { Key } from "node:readline";
 import checkbox from "@inquirer/checkbox";
 import confirm from "@inquirer/confirm";
+import { ExitPromptError } from "@inquirer/core";
 import select from "@inquirer/select";
 import stringWidth from "fast-string-width";
 
@@ -124,6 +125,32 @@ export function formatPromptAnswer(text: string): string {
   return `\n  ${wrapPromptText(text, (process.stdout.columns || 80) - 2).replaceAll("\n", "\n  ")}`;
 }
 
+async function promptWithEof<T>(
+  start: (signal: AbortSignal) => Promise<T>,
+  onEof?: () => T,
+): Promise<T> {
+  // In raw terminal mode Ctrl-D closes readline without ending stdin.
+  const controller = new AbortController();
+  const decline = (): void => controller.abort();
+  const onKey = (_text: string, key: Key): void => {
+    if (key.ctrl && key.name === "d" && process.stdin.isPaused()) decline();
+  };
+  const answer = start(controller.signal);
+  // Observe the key after readline, which pauses input only on empty-line EOF.
+  process.stdin.on("keypress", onKey);
+  process.stdin.once("end", decline);
+  try {
+    return await answer;
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+    if (onEof) return onEof();
+    throw new ExitPromptError();
+  } finally {
+    process.stdin.off("keypress", onKey);
+    process.stdin.off("end", decline);
+  }
+}
+
 /**
  * Production implementation using Inquirer prompt packages.
  */
@@ -133,71 +160,75 @@ export class PromptServiceImpl implements PromptService {
     choices: SelectChoice<T>[],
     defaultValue?: T,
   ): Promise<T> {
-    return select({
-      message: wrapPromptText(message, (process.stdout.columns || 80) - 2),
-      choices: wrapChoices(choices, 2),
-      default: defaultValue,
-      theme: { style: { answer: formatPromptAnswer } },
-    });
+    return promptWithEof((signal) =>
+      select(
+        {
+          message: wrapPromptText(message, (process.stdout.columns || 80) - 2),
+          choices: wrapChoices(choices, 2),
+          default: defaultValue,
+          theme: { style: { answer: formatPromptAnswer } },
+        },
+        { signal },
+      ),
+    );
   }
 
   async checkbox<T>(
     message: string,
     choices: CheckboxChoice<T>[],
   ): Promise<T[]> {
-    return checkbox({
-      message: wrapPromptText(message, (process.stdout.columns || 80) - 2),
-      choices: wrapChoices(choices, 3),
-      theme: { style: { answer: formatPromptAnswer } },
-    });
+    return promptWithEof((signal) =>
+      checkbox(
+        {
+          message: wrapPromptText(message, (process.stdout.columns || 80) - 2),
+          choices: wrapChoices(choices, 3),
+          theme: { style: { answer: formatPromptAnswer } },
+        },
+        { signal },
+      ),
+    );
   }
 
   async confirm(message: string, defaultValue?: boolean): Promise<boolean> {
-    // In raw terminal mode Ctrl-D closes readline without ending stdin.
-    const controller = new AbortController();
-    const decline = (): void => controller.abort();
-    const onKey = (_text: string, key: Key): void => {
-      if (key.ctrl && key.name === "d" && process.stdin.isPaused()) decline();
-    };
-    const answer = confirm(
-      {
-        message: wrapPromptText(message, (process.stdout.columns || 80) - 8),
-        default: defaultValue,
-        theme: { style: { answer: formatPromptAnswer } },
-      },
-      { signal: controller.signal },
+    return promptWithEof(
+      (signal) =>
+        confirm(
+          {
+            message: wrapPromptText(
+              message,
+              (process.stdout.columns || 80) - 8,
+            ),
+            default: defaultValue,
+            theme: { style: { answer: formatPromptAnswer } },
+          },
+          { signal },
+        ),
+      () => false,
     );
-    // Observe the key after readline, which pauses input only on empty-line EOF.
-    process.stdin.on("keypress", onKey);
-    process.stdin.once("end", decline);
-    try {
-      return await answer;
-    } catch (error) {
-      if (controller.signal.aborted) return false;
-      throw error;
-    } finally {
-      process.stdin.off("keypress", onKey);
-      process.stdin.off("end", decline);
-    }
   }
 
   async confirm3(
     message: string,
     defaultValue?: ConfirmChoice,
   ): Promise<ConfirmChoice> {
-    return select({
-      message,
-      default: defaultValue,
-      theme: { style: { answer: formatPromptAnswer } },
-      choices: [
-        { value: "yes" as ConfirmChoice, name: "Yes" },
-        { value: "no" as ConfirmChoice, name: "No" },
+    return promptWithEof((signal) =>
+      select(
         {
-          value: "always" as ConfirmChoice,
-          name: "Yes to all",
-          description: "Skip confirmation for remaining agents",
+          message,
+          default: defaultValue,
+          theme: { style: { answer: formatPromptAnswer } },
+          choices: [
+            { value: "yes" as ConfirmChoice, name: "Yes" },
+            { value: "no" as ConfirmChoice, name: "No" },
+            {
+              value: "always" as ConfirmChoice,
+              name: "Yes to all",
+              description: "Skip confirmation for remaining agents",
+            },
+          ],
         },
-      ],
-    });
+        { signal },
+      ),
+    );
   }
 }
