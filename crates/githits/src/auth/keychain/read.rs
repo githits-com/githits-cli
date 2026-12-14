@@ -68,6 +68,39 @@ fn read_deadline(stderr_is_terminal: bool, mcp: bool) -> Duration {
     }
 }
 
+/// Runs a keychain write or delete, which has no deadline, and shows the same
+/// notice as a slow read while it waits on the OS.
+pub(super) fn with_wait_notice<T>(operation: impl FnOnce() -> T) -> T {
+    let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
+    notify_while_waiting(NOTICE_AFTER, notice, operation)
+}
+
+fn notify_while_waiting<T>(
+    notice_after: Duration,
+    notice: Option<WaitNotice>,
+    operation: impl FnOnce() -> T,
+) -> T {
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    thread::scope(|scope| {
+        // Without the watcher the operation still runs; only the notice is lost.
+        let _ = thread::Builder::new()
+            .name("githits-keychain-notice".into())
+            .spawn_scoped(scope, move || {
+                if finished.recv_timeout(notice_after)
+                    == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                {
+                    match notice {
+                        Some(notice) => (notice.0)(),
+                        None => eprintln!("{WAIT_MESSAGE}"),
+                    }
+                }
+            });
+        let value = operation();
+        drop(done);
+        value
+    })
+}
+
 impl ReadGate {
     pub(in crate::auth) fn read(
         &self,
@@ -182,6 +215,26 @@ mod tests {
         ] {
             assert_eq!(read_deadline(terminal, mcp), Duration::from_secs(seconds));
         }
+    }
+
+    #[test]
+    fn a_slow_mutation_shows_the_notice_once_and_a_fast_one_stays_silent() {
+        let (notified, notices) = mpsc::channel();
+        let notice = WaitNotice::new(move || notified.send(()).unwrap());
+        let (release, stalled) = mpsc::channel::<()>();
+        let slow = std::thread::spawn({
+            let notice = notice.clone();
+            move || notify_while_waiting(SOON, Some(notice), || stalled.recv().unwrap())
+        });
+        notices.recv_timeout(LIMIT).unwrap();
+        release.send(()).unwrap();
+        slow.join().unwrap();
+
+        assert_eq!(
+            notify_while_waiting(LIMIT, Some(notice), || "saved"),
+            "saved"
+        );
+        assert!(notices.try_recv().is_err());
     }
 
     #[tokio::test]

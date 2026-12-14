@@ -140,12 +140,14 @@ fn write_record(
 ) -> keyring_core::Result<()> {
     let account = kind.name(namespace);
     let value = serde_json::to_string(record).expect("credential record serializes to JSON");
-    #[cfg(windows)]
-    {
-        write_chunked(storage, &account, &value)
-    }
-    #[cfg(not(windows))]
-    storage.write(&account, &value)
+    read::with_wait_notice(|| {
+        #[cfg(windows)]
+        {
+            write_chunked(storage, &account, &value)
+        }
+        #[cfg(not(windows))]
+        storage.write(&account, &value)
+    })
 }
 
 pub(super) fn clear(
@@ -154,12 +156,14 @@ pub(super) fn clear(
     kind: Account,
 ) -> keyring_core::Result<()> {
     let account = kind.name(namespace);
-    #[cfg(windows)]
-    {
-        delete_chunked(storage, &account)
-    }
-    #[cfg(not(windows))]
-    storage.delete(&account)
+    read::with_wait_notice(|| {
+        #[cfg(windows)]
+        {
+            delete_chunked(storage, &account)
+        }
+        #[cfg(not(windows))]
+        storage.delete(&account)
+    })
 }
 
 fn read_record(storage: &dyn Keyring, account: &str) -> keyring_core::Result<Option<String>> {

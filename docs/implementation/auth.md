@@ -286,7 +286,9 @@ token lifetime. The host reloads and updates credentials under the shared
 auth lock during an exchange. After a successful exchange it saves the new
 tokens without reading the store again, because the exchange consumed the
 previous refresh token and a failed or timed-out read must not discard its
-replacement. A failed save is returned to the caller. The oldest supported
+replacement. A failed save is returned to the caller. Native keychain writes and
+deletes have no deadline. One that is still waiting after half a second shows
+the same waiting notice as a slow read, on stderr or as MCP progress. The oldest supported
 TypeScript CLI is 0.6.4, and every writer from 0.4.14 on shares
 `~/.githits/auth.lock`, so a logout or sign-in started during a refresh runs
 after the save and wins. On Windows a chunked write proceeds when the read of
