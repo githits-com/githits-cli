@@ -123,7 +123,7 @@ When a value exceeds `WINDOWS_MAX_ENTRY_SIZE` (1200 characters — a conservativ
 | `<original-key>:chunk:<writeId>:0` | First chunk of the JSON value |
 | `<original-key>:chunk:<writeId>:N` | Nth chunk of the JSON value |
 
-Each write uses a unique `writeId` to namespace chunk keys. This ensures atomicity: new chunks are written before the sentinel is updated, so a crash at any point leaves valid data. Old chunks are cleaned up after the sentinel is committed. The write reads the previous sentinel only to locate those chunks. If that read times out during sign-in, the TypeScript CLI stops before replacing either record so logout can still locate its chunks. Rotation proceeds because the new credential exists nowhere else. A delete stops on the same timeout. Chunks left behind by rotation are not reachable from the sentinel, so a later logout does not remove them. The OAuth issuer rotates the refresh token on every refresh, so after a refresh they hold a refresh token that is already spent.
+Each write uses a unique `writeId` to namespace chunk keys. This ensures atomicity: new chunks are written before the sentinel is updated, so a crash at any point leaves valid data. Old chunks are cleaned up after the sentinel is committed. The write reads the previous sentinel only to locate those chunks. If that read times out during sign-in, both clients stop before replacing either record so logout can still locate its chunks. Rotation proceeds because the new credential exists nowhere else. A delete stops on the same timeout. Chunks left behind by rotation are not reachable from the sentinel, so a later logout does not remove them. The OAuth issuer rotates the refresh token on every refresh, so after a refresh they hold a refresh token that is already spent.
 
 Values under 1200 characters are stored directly with no sentinel, maintaining full backward compatibility with pre-chunking CLI versions. If a user downgrades the CLI after tokens were stored as chunks, the old CLI reads the sentinel as raw text, fails JSON parsing (via `parseJsonOrNull`), and prompts re-login. The same applies to chunked client registrations, which would trigger re-registration. Both are acceptable graceful degradation.
 
@@ -275,9 +275,9 @@ under the shared `auth.lock` before trying the inactive keychain. It removes
 unique unlocked Secret Service matches without opening a prompt. If an item
 requires an unlock or confirmation, logout names the remaining credentials and
 shows how to rerun logout in keychain mode and approve any prompt.
-The TypeScript CLI leaves duplicate matches untouched, names the affected
-credentials and directs the user to remove all matching entries for that
-server in their keychain manager.
+Both clients leave duplicate matches untouched, name the affected credentials
+and direct the user to remove all matching entries for that server in their
+keychain manager.
 The TypeScript CLI loads its D-Bus adapter only on the Linux file-mode logout
 path. Both clients use the kernel keyring for cleanup when the Secret Service
 connection fails.
@@ -325,8 +325,8 @@ shows the same waiting notice as a slow read, on stderr or as an MCP progress
 or log notification. The oldest supported TypeScript CLI is 0.6.4, and every
 writer from 0.4.14 on shares
 `~/.githits/auth.lock`, so a logout or sign-in started during a refresh runs
-after the save and wins. On Windows, native sign-in reads both previous
-sentinels before writing either record. Sign-in and deletion stop on a read
+after the save and wins. On Windows, both clients read the previous
+sentinels before replacing either sign-in record. Sign-in and deletion stop on a read
 timeout. Rotation still saves the replacement on timeout and leaves the
 superseded chunks behind. A later logout does not remove those
 chunks. The OAuth issuer rotates the refresh token on every refresh, so after
