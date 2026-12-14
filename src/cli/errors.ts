@@ -5,7 +5,6 @@ import {
   isTokenRefreshTimeout,
   normalizeSingleLineText,
   OAuthNetworkError,
-  OAuthTimeoutError,
   ServiceUrlConfigError,
   SessionIdConfigError,
   TokenRefreshError,
@@ -82,14 +81,6 @@ export function handleCliError(
       error instanceof SettingsError || error instanceof OAuthResponseError
         ? error
         : mapGitHitsServiceError("run command", error, "cli");
-    if (error instanceof OAuthNetworkError) {
-      mapped.message = "Could not reach the GitHits sign-in service.";
-    } else if (
-      error instanceof OAuthTimeoutError ||
-      isTokenRefreshTimeout(error)
-    ) {
-      mapped.message = "The GitHits sign-in service did not respond in time.";
-    }
     const output = deps.json
       ? JSON.stringify(buildCliMappedErrorPayload(mapped))
       : formatMappedErrorText(mapped, {
