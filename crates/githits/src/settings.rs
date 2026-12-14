@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 const PATH: &str = "/functions/v1/settings/me";
 const TERMS_URL: &str = "https://githits.com/legal/terms-of-service/";
-const SAVE_WARNING: &str = "Terms acceptance was saved, but the refreshed sign-in could not be saved. Run `githits login` again.";
+const SAVE_WARNING: &str = "Could not save your refreshed GitHits sign-in. Once credential storage is writable, run `githits login --force`.";
 const REFRESH_WARNING: &str = "Terms acceptance was saved, but authentication refresh failed. Run `githits login --force` before retrying other commands.";
 const KEYS: &str = "default-language-id, license-mode, blocked-license-ids, marketing-emails";
 const CLEARABLE_KEYS: &str = "default-language-id, blocked-license-ids";
@@ -268,11 +268,11 @@ impl SettingsArgs {
                 let (refreshed, warning) = if credential.is_environment_override() {
                     (None, None)
                 } else {
-                    match credential.force_refresh().await {
-                        Ok(Some((_, true))) => (Some(true), None),
+                    match credential.refresh_after_terms().await {
+                        Some(true) => (Some(true), None),
                         // The session already reports a failed save on stderr.
-                        Ok(Some((_, false))) => (Some(false), self.json.then_some(SAVE_WARNING)),
-                        _ => (Some(false), Some(REFRESH_WARNING)),
+                        Some(false) => (Some(false), self.json.then_some(SAVE_WARNING)),
+                        None => (Some(false), Some(REFRESH_WARNING)),
                     }
                 };
                 if self.json {

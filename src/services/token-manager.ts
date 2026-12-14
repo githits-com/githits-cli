@@ -228,6 +228,12 @@ export class TokenManager implements TokenProvider {
     return tokens && { tokens, saved };
   }
 
+  /** A proactive exchange may already have spent the stored refresh token. */
+  async refreshAfterTerms(): Promise<boolean | undefined> {
+    if (this.failedSaveReported) return false;
+    return (await this.refreshExpired())?.saved;
+  }
+
   private async refreshAfterAuthFailure(): Promise<string | undefined> {
     const result = await this.forceEndpointRefresh();
     return result.tokens?.accessToken;
@@ -377,7 +383,7 @@ export class TokenManager implements TokenProvider {
     this.failedSaveReported = true;
     const reason = error instanceof Error ? error.message : String(error);
     reportCredentialNotice(
-      `Could not save your refreshed GitHits sign-in, so you will need to run \`githits login\` again. This run continues.\n${reason}`,
+      `Could not save your refreshed GitHits sign-in. Once credential storage is writable, run \`githits login --force\`. This run continues.\n${reason}`,
     );
   }
 

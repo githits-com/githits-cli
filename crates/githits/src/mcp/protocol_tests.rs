@@ -279,7 +279,7 @@ async fn an_unsaved_refresh_is_reported_to_stdio_clients() {
                 assert_eq!(notice["params"]["level"], "warning");
                 assert_eq!(
                     notice["params"]["data"],
-                    "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nfixture storage error"
+                    "Could not save your refreshed GitHits sign-in. Once credential storage is writable, run `githits login --force`. This run continues.\nfixture storage error"
                 );
             }
             let response = peer.receive().await;

@@ -48,7 +48,7 @@ function createDeps(
 ): TestDependencies {
   return {
     settingsService: createSettingsService(),
-    refreshSession: mock(() => Promise.resolve({ saved: true })),
+    refreshAfterTerms: mock(() => Promise.resolve(true)),
     promptService: createMockPromptService(),
     hasValidToken: true,
     mcpUrl: "https://mcp.githits.com",
@@ -286,7 +286,7 @@ describe("settings commands", () => {
     const saveTerms = mock(() =>
       Promise.resolve({ ...SETTINGS, terms_required: false }),
     );
-    const forceRefresh = mock(() => Promise.resolve({ saved: true }));
+    const forceRefresh = mock(() => Promise.resolve(true));
     const confirm = mock(() => Promise.resolve(true));
     const output = spyOn(console, "log").mockImplementation(() => {});
 
@@ -294,7 +294,7 @@ describe("settings commands", () => {
       { json: true },
       createDeps({
         settingsService: createSettingsService({ acceptTerms: saveTerms }),
-        refreshSession: forceRefresh,
+        refreshAfterTerms: forceRefresh,
         promptService: createMockPromptService({ confirm }),
       }),
     );
@@ -328,7 +328,7 @@ describe("settings commands", () => {
 
     await runTermsAcceptance(
       { yes: true, json: true },
-      createDeps({ refreshSession: undefined }),
+      createDeps({ refreshAfterTerms: undefined }),
     );
 
     expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject({
@@ -344,7 +344,7 @@ describe("settings commands", () => {
     await runTermsAcceptance(
       { yes: true, json: true },
       createDeps({
-        refreshSession: mock(() => Promise.reject(new Error("offline"))),
+        refreshAfterTerms: mock(() => Promise.reject(new Error("offline"))),
       }),
     );
 

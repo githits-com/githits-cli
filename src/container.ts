@@ -355,7 +355,7 @@ export interface Dependencies {
   /** Active credential provider shared by CLI-only account services. */
   tokenProvider: TokenProvider;
   /** OAuth only. Reports whether the refreshed sign-in was persisted. */
-  refreshSession?: () => Promise<{ saved: boolean } | undefined>;
+  refreshAfterTerms?: () => Promise<boolean | undefined>;
 }
 
 export interface CreateContainerOptions {
@@ -605,7 +605,7 @@ export async function createContainer(
       ...source,
       apiToken,
       hasValidToken: apiToken !== undefined,
-      refreshSession: tokenManager instanceof TokenManager ? () => tokenManager.refreshExpired() : undefined,
+      refreshAfterTerms: tokenManager instanceof TokenManager ? () => tokenManager.refreshAfterTerms() : undefined,
     };
   });
 }

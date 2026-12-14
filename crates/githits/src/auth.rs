@@ -124,6 +124,8 @@ enum RefreshSource {
     Environment,
     Local(Arc<LocalAuth>),
     Throttled(Failure),
+    // A proactive exchange spent the refresh token still on disk.
+    Unsaved,
 }
 
 pub(crate) struct Credential {
@@ -140,23 +142,28 @@ impl Credential {
         matches!(self.refresh, RefreshSource::Environment)
     }
 
-    pub(crate) async fn force_refresh(&self) -> Result<Option<(BearerToken, bool)>, Failure> {
+    pub(crate) async fn refresh_after_terms(&self) -> Option<bool> {
+        if matches!(self.refresh, RefreshSource::Unsaved) {
+            return Some(false);
+        }
+        self.force_refresh()
+            .await
+            .ok()
+            .flatten()
+            .map(|fresh| fresh.saved)
+    }
+
+    async fn force_refresh(&self) -> Result<Option<session::Refreshed>, Failure> {
         let store = match &self.refresh {
-            RefreshSource::Environment => return Ok(None),
+            RefreshSource::Environment | RefreshSource::Unsaved => return Ok(None),
             RefreshSource::Throttled(error) => return Err(error.clone()),
             RefreshSource::Local(store) => store,
         };
-        let fresh = session::refresh(
+        session::refresh(
             store.clone(),
             session::RefreshWhen::Rejected(self.bearer().clone()),
         )
-        .await?;
-        match fresh {
-            Some(fresh) => {
-                Ok(session::usable_bearer(&fresh.tokens)?.map(|bearer| (bearer, fresh.saved)))
-            }
-            None => Ok(None),
-        }
+        .await
     }
 
     pub(crate) fn provide(
@@ -199,7 +206,10 @@ impl Credential {
             let bearer = bearer.clone();
             async move {
                 let fresh = match credential.force_refresh().await {
-                    Ok(Some((fresh, _))) => fresh,
+                    Ok(Some(fresh)) => match session::usable_bearer(&fresh.tokens) {
+                        Ok(Some(bearer)) => bearer,
+                        _ => return Ok(None),
+                    },
                     Err(error) if error.code == keychain::READ_TIMEOUT_CODE => {
                         return Err(ApiError::KeychainReadTimeout {
                             message: error.message,

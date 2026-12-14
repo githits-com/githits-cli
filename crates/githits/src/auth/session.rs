@@ -169,7 +169,7 @@ fn report_unsaved(error: &Failure) {
 
 pub(super) fn unsaved_message(error: &Failure) -> String {
     format!(
-        "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\n{}",
+        "Could not save your refreshed GitHits sign-in. Once credential storage is writable, run `githits login --force`. This run continues.\n{}",
         error.message
     )
 }
@@ -199,6 +199,7 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Crede
     };
     let (tokens, source) = if proactive_due(&loaded, OffsetDateTime::now_utc()) {
         match refresh(store.clone(), RefreshWhen::Proactive).await {
+            Ok(Some(fresh)) if !fresh.saved => (fresh.tokens, RefreshSource::Unsaved),
             Ok(Some(fresh)) => (fresh.tokens, RefreshSource::Local(store)),
             Ok(None) => return Ok(None),
             Err(error) if loaded.is_expired(OffsetDateTime::now_utc()) => return Err(error),
@@ -316,7 +317,7 @@ mod tests {
         assert!(reports.try_recv().is_err());
         assert!(
             report.starts_with(
-                "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nSystem keychain is unavailable."
+                "Could not save your refreshed GitHits sign-in. Once credential storage is writable, run `githits login --force`. This run continues.\nSystem keychain is unavailable."
             ),
             "{report}"
         );
