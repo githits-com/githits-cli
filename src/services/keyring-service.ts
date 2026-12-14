@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { KeychainReadTimeoutError } from "@githits/core-internal";
-import { AsyncEntry, Entry } from "@napi-rs/keyring";
+import { AsyncEntry } from "@napi-rs/keyring";
 
 export { KeychainReadTimeoutError };
 
@@ -182,7 +182,7 @@ export class KeyringServiceImpl implements KeyringService {
 
   async deletePassword(service: string, account: string): Promise<boolean> {
     try {
-      return new Entry(service, account).deleteCredential();
+      return await new AsyncEntry(service, account).deleteCredential();
     } catch (error) {
       wrapKeyringError(error);
     }
