@@ -448,6 +448,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_local_refresh_deadlines_include_a_duration_in_both_tool_mappings() {
+        for timeout_ms in [Some(120_000), None] {
+            let timeout = || ApiError::AuthenticationRefreshTimeout {
+                message: "Sign-in timed out.".into(),
+                timeout_ms,
+            };
+            for error in [
+                ToolError::from_batch_api(timeout()),
+                source_transport(timeout(), "invalid response"),
+            ] {
+                assert_eq!(error.code, "TIMEOUT");
+                assert!(error.retryable);
+                assert_eq!(
+                    error.details,
+                    timeout_ms.map(|ms| serde_json::json!({"timeoutMs": ms}))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn research_transport_guidance_is_not_repeated_in_tool_text() {
         for message in [
             "Could not connect to GitHits. Check your connection and try again.",
