@@ -5,7 +5,7 @@ use super::{ConfigFormat, Method, Route, Shape};
 use crate::auth::DEFAULT_MCP_URL as URL;
 use serde_json::{Value, json};
 
-const INVOCATION: [&str; 5] = ["npx", "-y", "githits@latest", "mcp", "start"];
+pub(super) const INVOCATION: [&str; 5] = ["npx", "-y", "githits@latest", "mcp", "start"];
 const URL_KEYS: [&str; 3] = ["url", "serverUrl", "httpUrl"];
 
 impl Shape {

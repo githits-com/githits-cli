@@ -11,6 +11,16 @@ use tokio::process::Command;
 mod config;
 #[cfg(test)]
 mod config_tests;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "staged and terminal setup will consume command plans"
+    )
+)]
+mod executor;
+#[cfg(test)]
+mod executor_tests;
 mod status;
 #[cfg(test)]
 mod tests;
