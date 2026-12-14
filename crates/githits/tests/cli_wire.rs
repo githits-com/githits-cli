@@ -2612,6 +2612,7 @@ mod research {
         for scenario in [
             "thread-missing",
             "rejected",
+            "upstream",
             "reset-before-headers",
             "eof",
             "body-closed",
@@ -2630,6 +2631,11 @@ mod research {
                 );
                 match scenario {
                     "reset-before-headers"=>{},
+                    "upstream" => respond(
+                        &mut client,
+                        "502 Bad Gateway",
+                        r#"{"code":"UPSTREAM_ERROR","detail":"Gateway failure."}"#,
+                    ),
                     "rejected" => respond(
                         &mut client,
                         "422 Unprocessable Entity",
@@ -2681,7 +2687,10 @@ mod research {
                 _ => "BACKEND_ERROR",
             };
             assert_eq!(error["code"], expected);
-            if matches!(scenario, "eof" | "body-closed" | "reset-before-headers") {
+            if matches!(
+                scenario,
+                "eof" | "body-closed" | "reset-before-headers" | "upstream"
+            ) {
                 assert_eq!(error["thread_id"], THREAD);
                 assert!(
                     error["error"]
@@ -2917,6 +2926,10 @@ mod research {
                 assert_eq!(error["thread_id"], THREAD);
                 assert_eq!(error["tool_call_id"], RUN);
                 assert!(error["details"].get("timeoutMs").is_none());
+                assert_eq!(
+                    error["error"].as_str().unwrap().contains("Agent sessions"),
+                    retry != Some(true)
+                );
                 assert_eq!(
                     error["error"]
                         .as_str()

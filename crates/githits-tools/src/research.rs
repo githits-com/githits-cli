@@ -104,29 +104,27 @@ pub async fn run_research(
         request.thread_id.as_deref(),
         cli,
     )?;
-    let recover = |mut error: ToolError,
-                   tool_call_id,
-                   thread_id: Option<String>,
-                   can_have_run: bool| {
-        let uncertain = can_have_run
-            && !error.retryable
-            && matches!(
-                error.code,
-                "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
-            );
-        let mut thread_id = thread_id;
-        if uncertain {
-            error.message.push_str(&format!(
+    let recover =
+        |mut error: ToolError, tool_call_id, thread_id: Option<String>, can_have_run: bool| {
+            let uncertain = can_have_run
+                && !error.retryable
+                && matches!(
+                    error.code,
+                    "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
+                );
+            let mut thread_id = thread_id;
+            if uncertain {
+                error.message.push_str(&format!(
                 " Open Agent sessions at {app_url} and select the Research call for your question."
             ));
-            thread_id = thread_id.or_else(|| request.thread_id.clone());
-        }
-        ResearchFailure {
-            error: Box::new(error),
-            tool_call_id,
-            thread_id,
-        }
-    };
+                thread_id = thread_id.or_else(|| request.thread_id.clone());
+            }
+            ResearchFailure {
+                error: Box::new(error),
+                tool_call_id,
+                thread_id,
+            }
+        };
     client
         .research(request, on_progress)
         .await
