@@ -267,6 +267,7 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let callback = Callback(tokio::spawn(serve(listener, "fixture-state".into())));
+            let listener_task = callback.0.abort_handle();
             let mut socket = TcpStream::connect(address).await.unwrap();
             // Leave an incomplete HTTP request so the socket is still open at shutdown.
             socket.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
@@ -279,10 +280,11 @@ mod tests {
                 assert_eq!(error.message, TIMEOUT_MESSAGE);
                 assert_eq!(begin.elapsed(), Duration::from_secs(300));
             }
-            // The socket closes once the aborted listener task is dropped.
+            // Observe the task that owns this listener. Once it exits, another
+            // test can bind the same port before a reconnect probe runs.
             let read = socket.read(&mut [0]).await;
             assert!(read.is_err() || read.unwrap() == 0);
-            assert!(TcpStream::connect(address).await.is_err());
+            assert!(listener_task.is_finished());
         }
     }
 
@@ -291,6 +293,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let callback = Callback(tokio::spawn(serve(listener, "fixture-state".into())));
+        let listener_task = callback.0.abort_handle();
         let mut held = TcpStream::connect(address).await.unwrap();
         held.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
         let browser = reqwest::get(format!(
@@ -304,7 +307,7 @@ mod tests {
             success_page("You're signed in")
         );
         assert_eq!(callback.finish().await.unwrap().unwrap(), "fixture-code");
-        assert!(TcpStream::connect(address).await.is_err());
+        assert!(listener_task.is_finished());
         let read = held.read(&mut [0]).await;
         assert!(read.is_err() || read.unwrap() == 0);
     }
