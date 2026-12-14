@@ -3152,6 +3152,79 @@ mod research {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn cli_research_interrupt_only_warns_after_submission() {
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::Pid;
+        use std::os::unix::process::ExitStatusExt;
+
+        for mode in ["auth", "text", "json"] {
+            let home = tempfile::tempdir().unwrap();
+            let (url, listener) = listen();
+            let mut cli = if mode == "auth" {
+                save_auth_fixture(
+                    &home.path().join("githits/auth"),
+                    &url,
+                    Some("2025-01-02T03:04:05.000Z"),
+                );
+                file_auth_cli(home.path(), &url)
+            } else {
+                command(&url)
+            };
+            cli.env("GITHITS_PUBLIC_API_URL", &url).args([
+                "research",
+                "--thread",
+                THREAD,
+                "Continue?",
+            ]);
+            if mode == "json" {
+                cli.arg("--json");
+            }
+            let child = cli
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut socket = accept_fixture_client(&listener);
+            let request = read_request(&mut socket);
+            if mode == "auth" {
+                assert!(request.starts_with("GET /.well-known/oauth-authorization-server "));
+            } else {
+                check(
+                    &request,
+                    true,
+                    json!({"thread_id":THREAD,"question":"Continue?", "source_format":"cli"}),
+                );
+            }
+            kill(Pid::from_raw(child.id() as i32), Signal::SIGINT).unwrap();
+            let result = child.wait_with_output().unwrap();
+            assert!(result.stdout.is_empty());
+            if mode == "auth" {
+                assert_eq!(result.status.signal(), Some(2));
+                assert!(result.stderr.is_empty());
+                continue;
+            }
+            assert_eq!(result.status.code(), Some(130));
+            let message = if mode == "json" {
+                let body: Value = serde_json::from_slice(&result.stderr).unwrap();
+                assert_eq!(body["thread_id"], THREAD);
+                assert_eq!(body["retryable"], false);
+                assert_eq!(body["code"], "NETWORK");
+                body["error"].as_str().unwrap().to_owned()
+            } else {
+                let text = String::from_utf8(result.stderr).unwrap();
+                assert!(text.contains(&format!("Thread ID: {THREAD}")));
+                text.split_whitespace().collect::<Vec<_>>().join(" ")
+            };
+            assert!(message.contains("The run may have completed. Do not resubmit automatically."));
+            assert!(message.contains("Open Agent sessions at https://app.githits.com/"));
+            assert!(
+                matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock)
+            );
+        }
+    }
+
     #[test]
     fn cli_research_does_not_repeat_a_failed_or_interrupted_run() {
         for scenario in [

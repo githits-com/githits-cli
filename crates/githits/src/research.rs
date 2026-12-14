@@ -104,6 +104,7 @@ impl ResearchArgs {
                 .prepare(ResearchSourceFormat::Cli)
                 .map(|request| (request, format))
         });
+        let mut failure_exit = ExitCode::FAILURE;
         let result = match prepared {
             Ok((request, format)) => {
                 if let Some(auto_login) = auto_login
@@ -111,7 +112,19 @@ impl ResearchArgs {
                 {
                     return exit;
                 }
-                execute_cli(&request, format).await
+                // Keep the default SIGINT behavior through login and credential refresh.
+                // Prefer a completed answer over an interrupt in the same poll.
+                match authenticated_client().await {
+                    Err(error) => Err(error.into()),
+                    Ok((client, app_url)) => tokio::select! {
+                        biased;
+                        result = execute_cli(&client, app_url, &request, format) => result,
+                        Ok(()) = tokio::signal::ctrl_c() => {
+                            failure_exit = ExitCode::from(130);
+                            Err(ResearchFailure::interrupted(&request, app_url))
+                        }
+                    },
+                }
             }
             Err(error) => Err(error.into()),
         };
@@ -138,17 +151,21 @@ impl ResearchArgs {
                     failure.text(diagnostic, true)
                 };
                 eprintln!("{output}");
-                ExitCode::FAILURE
+                failure_exit
             }
         }
     }
 }
 
-async fn execute_cli(request: &ResearchRequest, format: Format) -> Result<String, ResearchFailure> {
-    let (client, app_url) = authenticated_client().await?;
+async fn execute_cli(
+    client: &ApiClient,
+    app_url: &str,
+    request: &ResearchRequest,
+    format: Format,
+) -> Result<String, ResearchFailure> {
     let display = if format == Format::Text && stdout().is_terminal() && stderr().is_terminal() {
         let (on_progress, updates) = progress::updates();
-        let result = run_research(&client, request, on_progress, true, app_url);
+        let result = run_research(client, request, on_progress, true, app_url);
         tokio::pin!(result);
         tokio::select! {
             biased;
@@ -156,7 +173,7 @@ async fn execute_cli(request: &ResearchRequest, format: Format) -> Result<String
             result = &mut result => result,
         }
     } else {
-        run_research(&client, request, |_| {}, true, app_url).await
+        run_research(client, request, |_| {}, true, app_url).await
     }?;
     Ok(research_output(&display, format, true))
 }

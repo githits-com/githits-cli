@@ -176,6 +176,11 @@ the response through EOF. Trailing bytes are discarded and counted in the
 `GITHITS_DEBUG=http-request` diagnostic. A complete terminal also survives a
 transport failure during close.
 
+After dispatch, Ctrl-C stops the native CLI with exit status 130 and prints
+the interrupted-response guidance on stderr. The server may finish the run.
+JSON mode keeps the structured error and any submitted thread ID. Interrupts
+during initial sign-in do not suggest looking for a submitted run.
+
 Each native HTTP attempt allows 250 seconds. A local deadline reports
 `details.timeoutMs`. A server TIMEOUT in an HTTP problem or stream event
 allows retry only with explicit `retryable: true` confirming rollback.

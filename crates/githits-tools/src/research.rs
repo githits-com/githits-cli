@@ -112,12 +112,7 @@ pub async fn run_research(
                 );
             let mut thread_id = thread_id;
             if uncertain {
-                error
-                    .message
-                    .push_str(" The run may have completed. Do not resubmit automatically.");
-                error.message.push_str(&format!(
-                " Open Agent sessions at {app_url} and select the Research call for your question."
-            ));
+                append_recovery(&mut error, app_url);
                 thread_id = thread_id.or_else(|| request.thread_id.clone());
             }
             ResearchFailure {
@@ -233,7 +228,27 @@ impl From<ToolError> for ResearchFailure {
     }
 }
 
+fn append_recovery(error: &mut ToolError, app_url: &str) {
+    error
+        .message
+        .push_str(" The run may have completed. Do not resubmit automatically.");
+    error.message.push_str(&format!(
+        " Open Agent sessions at {app_url} and select the Research call for your question."
+    ));
+}
+
 impl ResearchFailure {
+    /// A caller stopped waiting after dispatch, before a result was available.
+    pub fn interrupted(request: &ResearchRequest, app_url: &str) -> Self {
+        let mut error = ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false);
+        append_recovery(&mut error, app_url);
+        Self {
+            error: Box::new(error),
+            tool_call_id: None,
+            thread_id: request.thread_id.clone(),
+        }
+    }
+
     pub fn json(&self) -> String {
         serde_json::to_string(self).expect("serializable Research failure")
     }

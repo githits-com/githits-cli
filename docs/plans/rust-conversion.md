@@ -388,7 +388,7 @@ explicit `--explain` is rejected before generation. See the
 Rust `research` uses the public event stream and authored display through the
 CLI and stdio MCP. Both preserve thread continuation and typed recovery. The
 blocking display route handles explicit stream unavailability. Loopback fakes
-cover these paths. On Ctrl-C after submission, both CLIs still need to show
+cover these paths. On Ctrl-C after submission, the TypeScript CLI still needs to show
 the Agent sessions recovery instructions and preserve exit status 130.
 An interrupt before submission should stay silent.
 See [Native Research](../implementation/research.md#native-cli-and-mcp).
