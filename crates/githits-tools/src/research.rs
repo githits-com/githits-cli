@@ -14,6 +14,7 @@ const DAILY_LIMIT: &str = "Research daily request limit reached for this account
 const REQUEST_LIMIT: &str = "Research request rate limit reached. Wait the returned delay, or pause briefly if none is given, before any Research call, including other targets, questions, or threads. Use direct lookups only for a specific missing fact.";
 const PROVIDER_LIMIT: &str = "Research reached a repository provider rate limit. Respect any returned retry delay. Use a direct lookup for a specific missing fact.";
 const MALFORMED_RESPONSE: &str = "GitHits returned an invalid Research response.";
+const ACCESS_DENIED: &str = "Access to Research is denied. Run `githits settings terms` to check whether you need to accept the GitHits terms, and confirm that your project has Research access.";
 const GATEWAY_MESSAGE: &str = "Research failed.";
 const TIMEOUT_MESSAGE: &str = "Research timed out.";
 const CONNECTION_MESSAGE: &str =
@@ -130,34 +131,41 @@ pub async fn run_research_with_state(
         .map_err(|error| map_failure(error, request, cli, app_url))
 }
 
+fn session_guidance(app_url: &str) -> String {
+    format!(
+        "If your project saves sessions, open Agent sessions at {app_url} and select the Research call for your question."
+    )
+}
+
 fn map_failure(
     error: ResearchError,
     request: &ResearchRequest,
     cli: bool,
     app_url: &str,
 ) -> ResearchFailure {
-    let recover = |mut error: ToolError,
-                   tool_call_id,
-                   thread_id: Option<String>,
-                   can_have_run: bool| {
-        let uncertain = can_have_run
-            && !error.retryable
-            && matches!(
-                error.code,
-                "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
-            );
-        let mut thread_id = thread_id;
-        if uncertain {
-            error.message.push_str(" The run may have completed.");
-            error.message.push_str(&format!(" Do not resubmit automatically. Open Agent sessions at {app_url} and select the Research call for your question."));
-            thread_id = thread_id.or_else(|| request.thread_id.clone());
-        }
-        ResearchFailure {
-            error: Box::new(error),
-            tool_call_id,
-            thread_id,
-        }
-    };
+    let recover =
+        |mut error: ToolError, tool_call_id, thread_id: Option<String>, can_have_run: bool| {
+            let uncertain = can_have_run
+                && !error.retryable
+                && matches!(
+                    error.code,
+                    "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
+                );
+            let mut thread_id = thread_id;
+            if uncertain {
+                error.message.push_str(" The run may have completed.");
+                error.message.push_str(&format!(
+                    " Do not resubmit automatically. {}",
+                    session_guidance(app_url)
+                ));
+                thread_id = thread_id.or_else(|| request.thread_id.clone());
+            }
+            ResearchFailure {
+                error: Box::new(error),
+                tool_call_id,
+                thread_id,
+            }
+        };
     let problem = match error {
         ResearchError::Http(problem) | ResearchError::Stream(problem) => problem,
         ResearchError::Incomplete {
@@ -296,7 +304,8 @@ pub fn interrupted_research(
     };
     let recovery = || {
         format!(
-            "{receipt} Running it again may use more credits. If your project saves sessions, open Agent sessions at {app_url} and select the Research call for your question."
+            "{receipt} Running it again may use more credits. {}",
+            session_guidance(app_url)
         )
     };
     let error = match status {
@@ -308,11 +317,7 @@ pub fn interrupted_research(
                     false,
                 )
             } else if status == Some(403) {
-                ToolError::new(
-                    "ACCESS_DENIED",
-                    "Access to Research is denied. Run `githits settings terms` to check whether you need to accept the GitHits terms, and confirm that your project has Research access.",
-                    false,
-                )
+                ToolError::new("ACCESS_DENIED", ACCESS_DENIED, false)
             } else {
                 ToolError::new(
                     "ACCESS_DENIED",
@@ -409,7 +414,7 @@ fn map_problem(problem: &ResearchProblem, request: &ResearchRequest, cli: bool) 
             false,
         ),
         "REAUTH_REQUIRED" => ("REAUTH_REQUIRED", common.detail.as_str(), false),
-        "FORBIDDEN" => ("ACCESS_DENIED", "Access to Research is denied.", false),
+        "FORBIDDEN" => ("ACCESS_DENIED", ACCESS_DENIED, false),
         "RATE_LIMITED" => (
             "RATE_LIMITED",
             match scope {

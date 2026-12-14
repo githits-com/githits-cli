@@ -3913,6 +3913,24 @@ mod research {
     }
 
     #[test]
+    fn research_denied_suggests_checking_terms_and_project_access() {
+        let (url, server) = super::api_fixture_server(
+            "403 Forbidden",
+            r#"{"code":"FORBIDDEN","detail":"Access denied."}"#,
+        );
+        let output = command(&url)
+            .args(["research", "Why?", "--json"])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "ACCESS_DENIED");
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains("githits settings terms"));
+        assert!(message.contains("project has Research access"));
+    }
+
+    #[test]
     fn research_503_retry_after_does_not_authorize_another_submission() {
         let (url, listener) = listen();
         let server = std::thread::spawn(move || {
@@ -3927,7 +3945,9 @@ mod research {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        assert!(message.contains("Agent sessions at https://app.githits.com/"));
+        assert!(message.contains(
+            "If your project saves sessions, open Agent sessions at https://app.githits.com/"
+        ));
         assert!(!message.contains("Try again"));
     }
 
@@ -4193,12 +4213,9 @@ mod research {
             serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(error["thread_id"], THREAD);
         assert_eq!(error["retryable"], false);
-        assert!(
-            error["error"]
-                .as_str()
-                .unwrap()
-                .contains("Agent sessions at https://dev.githits.com/")
-        );
+        assert!(error["error"].as_str().unwrap().contains(
+            "If your project saves sessions, open Agent sessions at https://dev.githits.com/"
+        ));
     }
 
     #[test]
