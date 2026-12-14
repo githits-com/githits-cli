@@ -125,6 +125,13 @@ describe("wrapInitProse", () => {
     ]);
   });
 
+  it("does not substitute whitespace in a copyable path", () => {
+    const path = "`./My\u00a0Profiles/Codex Files/config.toml`";
+    expect(wrapInitProse(`Check the disabled entry in ${path}`, 48)).toContain(
+      path,
+    );
+  });
+
   it("keeps host names and inline commands copyable", () => {
     const lines = wrapInitProse(
       "    Remote MCP at https://mcp.githits.com for Codex CLI. Sign in later with `npx githits@latest login`.",

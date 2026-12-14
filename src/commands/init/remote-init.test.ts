@@ -112,7 +112,7 @@ function fixture(ids: string[], seed: Record<string, string> = {}) {
     fileSystemService: fs,
     promptService: createMockPromptService(),
     execService: createMockExecService({
-      exec: mock(async (command: string, args: string[]) => {
+      exec: mock(async (command, args, options) => {
         const binaries: Record<string, string> = {
           "amazon-q-cli": "q",
           "codex-cli": "codex",
@@ -127,7 +127,13 @@ function fixture(ids: string[], seed: Record<string, string> = {}) {
         if (command === "codex" && args[0] === "--version")
           return { exitCode: 0, stdout: "codex 0.163.0", stderr: "" };
         if (command === "codex" && args[0] === "mcp" && args[1] === "get") {
-          const source = files["/home/remote-test/.codex/config.toml"];
+          const source =
+            files[
+              posix.join(
+                options?.env?.CODEX_HOME ?? "/home/remote-test/.codex",
+                "config.toml",
+              )
+            ];
           const entry = source
             ? (
                 parseToml(source).mcp_servers as Record<
@@ -214,6 +220,68 @@ describe("disabled project setup", () => {
     expect(output).not.toContain("failed to configure");
     expect(f.files[path]).toBe(seed);
     expect(process.exitCode).toBe(0);
+  });
+
+  for (const json of [true, false]) {
+    it(`keeps staged recovery scoped and prints one path (json=${json})`, async () => {
+      const f = fixture(ids, { [path]: seed });
+      const output = await f.run({
+        ...options,
+        installAgents: "codex-cli",
+        json,
+      });
+      expect(output.match(/\.codex\/config\.toml/g)).toHaveLength(1);
+      expect(output).toContain(
+        "init --project --install-agents codex-cli --remote --no-guidance" +
+          (json ? " --json" : ""),
+      );
+      expect(f.files[path]).toBe(seed);
+      expect(process.exitCode).toBe(1);
+    });
+  }
+
+  it("does not start local sign-in solely for a disabled selection", async () => {
+    const f = fixture(["codex-cli"], { [path]: seed });
+    f.deps.promptService.checkbox = mock(async () => [
+      "codex-cli",
+    ]) as typeof f.deps.promptService.checkbox;
+    f.deps.promptService.select = mock(
+      async () => "cancel",
+    ) as typeof f.deps.promptService.select;
+    const output = await f.run({ project: true, local: true, guidance: false });
+    expect(f.createLoginDeps).not.toHaveBeenCalled();
+    expect(output).toContain("1 tool failed to configure.");
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("names the local CLI probe's effective Codex home", async () => {
+    const old = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = "Personal Profiles/Codex";
+    try {
+      const f = fixture(["codex-cli"], {
+        "/repo/Personal Profiles/Codex/config.toml": seed,
+      });
+      const output = await f.run({ local: true, guidance: false });
+      expect(output).toContain("./Personal Profiles/Codex/config.toml");
+    } finally {
+      if (old === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = old;
+    }
+  });
+
+  it("preserves spaces in a malformed config location", async () => {
+    const old = process.env.CODEX_HOME;
+    process.env.CODEX_HOME =
+      "/home/remote-test/Personal Profiles/My Codex Folder";
+    try {
+      const path = `${process.env.CODEX_HOME}/config.toml`;
+      const f = fixture(["codex-cli"], { [path]: "[" });
+      const output = await f.run({ remote: true, guidance: false });
+      expect(output).toContain(path);
+    } finally {
+      if (old === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = old;
+    }
   });
 
   for (const width of [48, 55, 80]) {
@@ -323,7 +391,9 @@ describe("remote init profile", () => {
     expect(output).toContain("Setup completed with errors");
     expect(output).toContain("codex mcp login githits");
     expect(output).toContain(CLINE);
-    expect(output).toMatch(/Check file\s+permissions, syntax/);
+    expect(output.replace(/\s+/g, " ")).toContain(
+      "Check file permissions, syntax",
+    );
     expect(f.files[CLINE]).toBe("{ malformed");
     expect(process.exitCode).toBe(1);
     expect(f.createLoginDeps).not.toHaveBeenCalled();
@@ -1137,7 +1207,7 @@ describe("staged mixed host auth disclosures", () => {
     );
 
     expect(output).toContain(
-      "Cursor: Failed to configure: Simulated Cursor config write failure",
+      "Cursor failed Failed to configure: Simulated Cursor config write failure",
     );
     expect(output).toContain(
       "OpenCode created ~/.config/opencode/opencode.json",

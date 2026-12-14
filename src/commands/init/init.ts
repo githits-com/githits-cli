@@ -649,6 +649,7 @@ function printNonInteractiveYesRejected(
     console.error(
       `  ${formatCommand(`${getAgentInstallCommand(scope)} <ids>${guidanceCommandSuffix(commandOptions)}`, useColors)}`,
     );
+    console.error(`  ${getAgenticVerifyInstruction(scope, commandOptions)}`);
   }
   process.exitCode = 1;
 }
@@ -807,7 +808,7 @@ const AUTH_RECOVERY_CHOICES: SelectChoice<InitAuthRecoveryChoice>[] = [
   {
     name: "Continue setup without signing in",
     value: "continue_without_auth",
-    description: `Sign in later with \`${INTERACTIVE_LOGIN_COMMAND}\`.`,
+    description: `Sign in later with\n\`${INTERACTIVE_LOGIN_COMMAND}\`.`,
   },
   { name: "Cancel setup", value: "cancel" },
 ];
@@ -821,7 +822,7 @@ const AUTH_START_CHOICES: SelectChoice<InitAuthStartChoice>[] = [
   {
     name: "Skip for now",
     value: "skip",
-    description: `Sign in later with \`${INTERACTIVE_LOGIN_COMMAND}\`.`,
+    description: `Sign in later with\n\`${INTERACTIVE_LOGIN_COMMAND}\`.`,
   },
   { name: "Cancel setup", value: "cancel" },
 ];
@@ -2620,6 +2621,14 @@ async function runInstallAgentsMode(
     false,
     scope,
   );
+  for (const agent of mcpTargets) {
+    if (!isSetupBlocked(agent)) continue;
+    const outcome = outcomes.find((item) => item.id === agent.id);
+    if (outcome) {
+      const retry = formatInstallCommand([agent.id], scope, commandOptions);
+      outcome.message += ` Retry with \`${retry}${options.json ? " --json" : ""}\`.`;
+    }
+  }
   outcomes.push(...manualAgents.map(manualOutcome));
   const guidance = guidanceRequested
     ? await installGuidance(agents, fileSystemService, execService, scope)
@@ -2714,9 +2723,6 @@ async function runInstallAgentsMode(
     }
   } else {
     console.log("GitHits MCP installation completed with errors.");
-    for (const outcome of failed) {
-      console.log(`  ${outcome.name}: ${outcome.message ?? "Unknown error"}`);
-    }
   }
   console.log();
   const sharedGuidanceReady = hasSharedGuidanceOutcome(
@@ -4055,10 +4061,20 @@ async function verifyAgentConfigured(
   };
 }
 
+/** These probe outcomes stop setup before any MCP writes. */
+function isSetupBlocked(agent: AgentDefinition): boolean {
+  return (
+    agent.resolvedSetupCheckStatus === "disabled" ||
+    agent.resolvedSetupCheckStatus === "probe_failed"
+  );
+}
+
 function setupConfigPaths(config: SetupConfig): string[] {
   const paths = getConfigFileSetups(config).map((setup) => setup.configPath);
-  if (config.method === "cli" && config.check?.kind === "file")
-    paths.push(config.check.path);
+  if (config.method === "cli") {
+    if (config.check?.kind === "file") paths.push(config.check.path);
+    else if (config.configPath) paths.push(config.configPath);
+  }
   return paths;
 }
 
@@ -4070,7 +4086,7 @@ function disabledEntryMessage(
     (path) => `\`${formatConfigPath(path, fs)}\``,
   );
   const location = paths.length ? ` in ${paths.join(", ")}` : "";
-  return `Re-enable or remove the disabled githits entry${location}, then run init again.`;
+  return `Re-enable or remove the disabled githits entry${location}.`;
 }
 
 async function executeAgentSetupWithVerification(
@@ -4089,10 +4105,12 @@ async function executeAgentSetupWithVerification(
   }
   if (agent.resolvedSetupCheckStatus === "probe_failed") {
     const paths = setupConfigPaths(config);
-    const location = paths.length ? ` for ${paths.join(", ")}` : "";
+    const location = paths.length
+      ? ` for ${paths.map((path) => `\`${path}\``).join(", ")}`
+      : "";
     return {
       status: "failed",
-      message: `${agent.name} configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry, then rerun init. The existing configuration was left unchanged.`,
+      message: `${agent.name} configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry. The existing configuration was left unchanged.`,
       changes: [],
     };
   }
@@ -5458,9 +5476,11 @@ export async function initAction(
   }
 
   let authStatus: InitAuthStatus = "unavailable";
-  const hostManagedOnly =
-    selection.mcpAgents.length > 0 && selection.mcpAgents.every(usesHostedMcp);
-  if (selection.mcpAgents.length > 0 && !hostManagedOnly) {
+  if (
+    selection.mcpAgents.some(
+      (agent) => !usesHostedMcp(agent) && !isSetupBlocked(agent),
+    )
+  ) {
     printSection("Sign in", useColors);
     authStatus = await runInitAuthentication(
       options,

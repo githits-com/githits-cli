@@ -31,15 +31,18 @@ export function wrapInitProse(
   keepTogether: readonly string[] = [],
 ): string[] {
   const width = normalizeInitProseWidth(columns);
-  // Protect spaces inside host names and inline commands only while wrapping.
-  const protect = (value: string): string => value.replaceAll(" ", "\u00a0");
-  let prose = text.replace(/`[^`\n]+`/g, protect);
-  for (const name of keepTogether)
-    prose = prose.replaceAll(name, protect(name));
-  return prose
+  // Match intact spans in the original text so even nonbreaking spaces in
+  // a copied path survive. Host names are literal, not regex patterns.
+  const names = keepTogether.map((name) =>
+    name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+  );
+  const tokens = new RegExp(
+    [`\`[^\`]+\`\\S*`, ...names.map((name) => `${name}\\S*`), "\\S+"].join("|"),
+    "g",
+  );
+  return text
     .split(/\r?\n/)
-    .flatMap((line) => wrapInitProseLine(line, width))
-    .map((line) => line.replaceAll("\u00a0", " "));
+    .flatMap((line) => wrapInitProseLine(line, width, tokens));
 }
 
 function normalizeInitProseWidth(columns: number | undefined): number {
@@ -49,7 +52,11 @@ function normalizeInitProseWidth(columns: number | undefined): number {
   return Math.max(MIN_INIT_PROSE_WIDTH, Math.floor(columns));
 }
 
-function wrapInitProseLine(line: string, width: number): string[] {
+function wrapInitProseLine(
+  line: string,
+  width: number,
+  tokens: RegExp,
+): string[] {
   if (line.trim().length === 0) return [line];
 
   const bullet = line.match(/^(\s*)((?:[-*•]|\d+[.)])\s+)(.*)$/);
@@ -64,7 +71,7 @@ function wrapInitProseLine(line: string, width: number): string[] {
   let prefix = firstPrefix;
   let current = "";
 
-  for (const word of content.trim().split(/[ \t]+/)) {
+  for (const word of content.match(tokens) ?? []) {
     if (current.length === 0) {
       current = word;
       continue;

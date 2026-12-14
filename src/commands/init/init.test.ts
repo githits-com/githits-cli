@@ -480,7 +480,10 @@ describe("initAction", () => {
       const commands = lines.filter((line) =>
         line.includes("npx -y githits@latest init"),
       );
-      expect(commands).toHaveLength(yes ? 2 : 3);
+      expect(commands).toHaveLength(3);
+      expect(commands[2]).toContain(
+        "--detect-agents --remote --no-guidance --json",
+      );
       for (const line of commands)
         expect(line).toMatch(
           /init --project --(?:detect-agents|install-agents <ids>) --remote --no-guidance/,

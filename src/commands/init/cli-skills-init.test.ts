@@ -10,7 +10,10 @@ import {
 import { readFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { ExitPromptError } from "@inquirer/core";
-import type { PromptService } from "../../services/prompt-service.js";
+import {
+  type PromptService,
+  wrapPromptText,
+} from "../../services/prompt-service.js";
 import {
   createMockAuthService,
   createMockAuthStorage,
@@ -301,6 +304,15 @@ describe("direct CLI setup", () => {
               : (defaultValue ?? choices[0]!.value),
       ) as PromptService["select"];
       const output = await f.run();
+      const signIn = (
+        f.prompts.select as ReturnType<typeof mock>
+      ).mock.calls.find(([message]) => String(message).includes("sign-in"));
+      const skip = (
+        signIn![1] as { value: string; description: string }[]
+      ).find((choice) => choice.value === "skip");
+      expect(wrapPromptText(skip!.description, 39)).toContain(
+        "npx githits@latest login",
+      );
       expect(Object.keys(f.files)).toHaveLength(choice === "cancel" ? 0 : 4);
       expect(output).not.toContain("CLI is ready");
       assertNoMcpCalls(f);

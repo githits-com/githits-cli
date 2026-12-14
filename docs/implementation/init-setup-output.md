@@ -21,8 +21,8 @@ compatibility alias for `githits uninstall`.
   boundary. It wraps natural-language lines at terminal width with an 80-column
   fallback and 40-column minimum, preserving indentation and hanging bullets.
   Scan and review keep host names together. Backtick-delimited commands,
-  standalone paths, command lines and JSON stay intact. Long failure messages
-  wrap below the change row.
+  standalone paths, command lines and JSON stay intact. Long install failure
+  messages wrap below the change row.
 
 Setup handlers preserve partial changes and verification failures. Composite
 setups report each executed step and synthesize unchanged rows only for steps
@@ -179,7 +179,10 @@ does not claim to disconnect that account-level connector.
 Interactive init shows disabled entries unchecked. Skipped entries get a
 recovery hint after selection. Explicitly selecting one warns before confirmation
 and reports recovery in its failure row. Both use the resolved config path
-when available. The final counts do not repeat per-target errors.
+when available. Disabled targets alone cannot trigger CLI sign-in. Staged
+install failures for disabled or unreadable entries include a retry command
+for the affected ID with the original scope, profile, guidance and JSON
+choices. The final counts do not repeat per-target errors.
 Noninteractive `--project` instructions keep detection, installation and
 verification scoped to the project.
 
