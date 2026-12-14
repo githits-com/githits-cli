@@ -237,12 +237,13 @@ describe("MigratingAuthStorage", () => {
         [],
         async (): Promise<InactiveKeychainCleanup> => ({
           prompts: [],
-          duplicates: ["OAuth tokens"],
+          duplicates: ["v1:tokens:"],
         }),
       );
       await storage.clearAuthSession(url, { confirmPlaintextRemoval: true });
       const warning = onWarning.mock.lastCall?.[0];
       expect(warning).toContain("GITHITS_MCP_URL");
+      expect(warning).toContain("v1:tokens:<server>");
       expect(warning).not.toContain("mcp.example.test");
       expect(warning).not.toContain("tenant=fixture");
     },
@@ -265,8 +266,8 @@ describe("MigratingAuthStorage", () => {
           options,
         );
         return {
-          prompts: ["OAuth tokens"],
-          duplicates: ["client registration"],
+          prompts: ["v1:tokens:"],
+          duplicates: ["v1:client:"],
         };
       },
     );
@@ -290,10 +291,10 @@ describe("MigratingAuthStorage", () => {
     expect(primary.clearAuthSession).toHaveBeenCalledTimes(1);
     expect(clearInactiveKeychain).toHaveBeenCalledWith(BASE_URL);
     expect(onWarning).toHaveBeenCalledTimes(2);
-    expect(onWarning.mock.calls[0]?.[0]).toContain(
-      "duplicate entries for your client registration",
+    expect(onWarning.mock.calls[0]?.[0]).toContain(`v1:client:${BASE_URL}`);
+    expect(onWarning.mock.lastCall?.[0]).toContain(
+      "GITHITS_AUTH_STORAGE=keychain",
     );
-    expect(onWarning.mock.lastCall?.[0]).toContain("OAuth tokens");
   });
 
   it("keychain mode ignores legacy plaintext tokens instead of migrating across storage modes", async () => {

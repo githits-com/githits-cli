@@ -24,14 +24,14 @@ PROMPT_PATH = ROOT + "/prompt/fixture"
 SCOPE = "http://127.0.0.1:51345"
 OTHER = SCOPE + "/other"
 WARNING = textwrap.fill(
-    "The system keychain still holds your OAuth tokens. Unlock it and rerun "
-    "your logout command with GITHITS_AUTH_STORAGE=keychain. "
-    "Approve any prompt to finish keychain cleanup.", 80
+    "Your system keychain still contains part of your GitHits sign-in. "
+    "Unlock the keychain and rerun your logout command with `GITHITS_AUTH_STORAGE=keychain`. "
+    "Approve any prompts.", 80, break_on_hyphens=False
 ) + "\n"
 DUPLICATES = ("duplicate", "duplicate-locked", "duplicate-unlocked")
 DUPLICATE_WARNING = textwrap.fill(
-    "The system keychain holds duplicate entries for your OAuth tokens. "
-    f"In your keychain manager, remove all matching GitHits entries for {SCOPE}.", 80
+    "Your system keychain has duplicate entries for your GitHits sign-in. "
+    f"In your keychain manager, remove all entries under `githits` for `v1:tokens:{SCOPE}`.", 80, break_on_hyphens=False
 ) + "\n"
 INVALID_DOCUMENT = '{"version":2,"tokens":{}}'
 REQUIRES_INTERACTION = (

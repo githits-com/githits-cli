@@ -249,16 +249,21 @@ export class MigratingAuthStorage implements AuthStorage {
       // manual cleanup at a different stored account.
       const namespace = normalizeBaseUrl(baseUrl);
       const target =
-        authNamespaceForDisplay(baseUrl) === namespace
-          ? namespace
-          : "the exact GITHITS_MCP_URL value without trailing slashes";
+        authNamespaceForDisplay(baseUrl) === namespace ? namespace : "<server>";
+      const accounts = pending.duplicates
+        .map((prefix) => `\`${prefix}${target}\``)
+        .join(" and ");
+      const advice =
+        target === "<server>"
+          ? " Replace <server> with the value of GITHITS_MCP_URL, omitting trailing slashes."
+          : "";
       this.onWarning(
-        `The system keychain holds duplicate entries for your ${pending.duplicates.join(" and ")}. In your keychain manager, remove all matching GitHits entries for ${target}.`,
+        `Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries under \`githits\` for ${accounts}.${advice}`,
       );
     }
     if (pending?.prompts.length) {
       this.onWarning(
-        `The system keychain still holds your ${pending.prompts.join(" and ")}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.`,
+        "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain and rerun your logout command with `GITHITS_AUTH_STORAGE=keychain`. Approve any prompts.",
       );
     }
     const localError = fileError ?? metadataError;

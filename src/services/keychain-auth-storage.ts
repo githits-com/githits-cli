@@ -179,18 +179,18 @@ export class KeychainAuthStorage implements AuthStorage {
     );
     const namespace = normalizeBaseUrl(baseUrl);
     const accounts = [
-      [`${TOKEN_PREFIX}${namespace}`, "OAuth tokens"],
-      [`${CLIENT_PREFIX}${namespace}`, "client registration"],
+      [`${TOKEN_PREFIX}${namespace}`, TOKEN_PREFIX],
+      [`${CLIENT_PREFIX}${namespace}`, CLIENT_PREFIX],
     ] as const;
     const pending = await clearLinuxKeychainWithoutPrompt(
       SERVICE_NAME,
       accounts.map(([account]) => account),
     );
-    const labels = (reason: "prompt" | "duplicate"): string[] =>
+    const prefixes = (reason: "prompt" | "duplicate"): string[] =>
       accounts
         .filter(([account]) => pending.get(account) === reason)
-        .map(([, label]) => label);
-    return { prompts: labels("prompt"), duplicates: labels("duplicate") };
+        .map(([, prefix]) => prefix);
+    return { prompts: prefixes("prompt"), duplicates: prefixes("duplicate") };
   }
 
   getStorageLocation(): string {
