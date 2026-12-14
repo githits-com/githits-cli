@@ -156,7 +156,7 @@ pub async fn run_research(
                                 503 => ToolError::new(
                                     "BACKEND_ERROR",
                                     "Research is temporarily unavailable.",
-                                    true,
+                                    false,
                                 ),
                                 504 => ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false),
                                 _ => ToolError::new("BACKEND_ERROR", GATEWAY_MESSAGE, false),
@@ -300,10 +300,12 @@ fn map_problem(problem: &ResearchProblem, request: &ResearchRequest, cli: bool) 
         "QUOTA_UNAVAILABLE" => ("BACKEND_ERROR", common.detail.as_str(), true),
         "TIMEOUT" if common.retryable == Some(true) => ("TIMEOUT", TIMEOUT_MESSAGE, true),
         "TIMEOUT" => ("TIMEOUT", TIMEOUT_MESSAGE, false),
+        // The public API uses this for both admission refusals and failures
+        // during execution. Neither a missing run ID nor Retry-After rules out a run.
         "UPSTREAM_UNAVAILABLE" => (
             "BACKEND_ERROR",
             "Research is temporarily unavailable.",
-            true,
+            common.retryable == Some(true),
         ),
         "UPSTREAM_ERROR" => ("BACKEND_ERROR", GATEWAY_MESSAGE, false),
         _ if matches!(common.status, 400 | 422) => {

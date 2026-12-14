@@ -3007,6 +3007,65 @@ mod research {
         }
     }
     #[test]
+    fn research_503_requires_explicit_retry_evidence() {
+        for (code, retry, safe) in [
+            ("UPSTREAM_UNAVAILABLE", None, false),
+            ("UPSTREAM_UNAVAILABLE", Some(false), false),
+            ("UPSTREAM_UNAVAILABLE", Some(true), true),
+            ("QUOTA_UNAVAILABLE", Some(true), true),
+        ] {
+            for stream in [false, true] {
+                let (url, listener) = listen();
+                let server = std::thread::spawn(move || {
+                    let (mut client, _) = listener.accept().unwrap();
+                    read_request(&mut client);
+                    let mut body = json!({"status":503,"code":code,"detail":"Unavailable."});
+                    if let Some(value) = retry {
+                        body["retryable"] = json!(value);
+                    }
+                    if stream {
+                        reply(&mut client, STREAM, &event("error", body), "");
+                    } else {
+                        respond(&mut client, "503 Service Unavailable", &body.to_string());
+                    }
+                });
+                let result = call_mcp_tool(
+                    &mut command(&url),
+                    "research",
+                    json!({"question":"Why?", "thread_id":THREAD,"format":"json"}),
+                );
+                server.join().unwrap();
+                let error: Value =
+                    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(error["retryable"], safe, "{code} {retry:?} stream={stream}");
+                let message = error["error"].as_str().unwrap();
+                assert_eq!(message.contains("Do not resubmit automatically."), !safe);
+                assert_eq!(message.contains("Agent sessions"), !safe);
+                assert_eq!(error["thread_id"].as_str(), (!safe).then_some(THREAD));
+            }
+        }
+    }
+
+    #[test]
+    fn research_503_retry_after_does_not_authorize_another_submission() {
+        let (url, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            read_request(&mut client);
+            client.write_all(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 17\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let output = command(&url).args(["research", "Why?"]).output().unwrap();
+        server.join().unwrap();
+        let message = String::from_utf8(output.stderr)
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(message.contains("Agent sessions at https://app.githits.com/"));
+        assert!(!message.contains("Try again"));
+    }
+
+    #[test]
     fn research_untyped_gateway_failures_keep_run_identifiers() {
         for status in [500, 502, 503, 504] {
             let (url, listener) = listen();
@@ -3021,7 +3080,7 @@ mod research {
                 .unwrap();
             server.join().unwrap();
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-            assert_eq!(error["retryable"], status == 503);
+            assert_eq!(error["retryable"], false);
             if status == 503 {
                 assert_eq!(error["details"]["retryAfterSeconds"], 17);
             }
@@ -3044,13 +3103,9 @@ mod research {
             assert_eq!(error["thread_id"], THREAD);
             assert_eq!(error["tool_call_id"], RUN);
             assert!(error["details"].get("timeoutMs").is_none());
-            assert_eq!(
-                error["error"]
-                    .as_str()
-                    .unwrap()
-                    .contains("may have completed"),
-                status != 503
-            );
+            let message = error["error"].as_str().unwrap();
+            assert!(message.contains("may have completed"));
+            assert!(message.contains("Agent sessions"));
         }
     }
 
