@@ -35,10 +35,11 @@ pub(super) const LOCAL_FILES: &[(&str, &[u8])] = skill_files!(
 );
 
 fn skill_current(root: &Path, profile: Profile) -> bool {
-    let Ok(installed) = fs::read_to_string(root.join("githits-mcp/SKILL.md")) else {
+    let Ok(installed) = fs::read(root.join("githits-mcp/SKILL.md")) else {
         return false;
     };
-    mcp_skill::inspect_managed(&installed).is_some_and(|(_, body)| body == mcp_skill::BUNDLED)
+    mcp_skill::inspect_managed(&String::from_utf8_lossy(&installed))
+        .is_some_and(|(_, body)| body == mcp_skill::BUNDLED)
         && (profile == Profile::Remote
             || LOCAL_FILES.iter().all(|(path, bytes)| {
                 fs::read(root.join(path)).is_ok_and(|content| content == *bytes)
@@ -46,9 +47,11 @@ fn skill_current(root: &Path, profile: Profile) -> bool {
 }
 
 fn instruction_current(path: &Path) -> bool {
-    let Ok(text) = fs::read_to_string(path) else {
+    let Ok(text) = fs::read(path) else {
         return false;
     };
+    // User-authored bytes outside the managed block may use a legacy encoding.
+    let text = String::from_utf8_lossy(&text);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let marker = &GUIDANCE.marker;
     let block = format!("{marker}\n{}\n{marker}", GUIDANCE.block.trim());

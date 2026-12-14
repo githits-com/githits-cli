@@ -354,6 +354,9 @@ def compare_init(commands):
         data = json.loads(Path("crates/githits/data/init-guidance.json").read_text())
         write(home / ".claude/CLAUDE.md", "\n".join(("user text", data["marker"], data["block"], data["marker"], "")))
         detect()
+        instructions = home / ".claude/CLAUDE.md"
+        instructions.write_bytes(b"caf\xe9\n" + instructions.read_bytes())
+        detect("--remote")
         detect("--project --remote")
         detect("--project --local --no-guidance")
         if os.name != "nt":
