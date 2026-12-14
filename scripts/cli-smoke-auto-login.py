@@ -283,6 +283,25 @@ def check(server, entry, research_path):
     assert code == 0 and json.loads(JSON_LINE.findall(stdout)[-1]) == {"accepted": False}
     assert stderr == "" and not calls
 
+    for args, field in [
+        (["example", ""], "query"),
+        (["example", "   "], "query"),
+        (["example", "\n"], "query"),
+        (["example", "fixture query", "--lang", ""], "--lang"),
+        (["example", "fixture query", "-l", "  "], "--lang"),
+        (["research", "", "fixture question"], "target"),
+        (["research", "  ", "fixture question"], "target"),
+        (["research", "  "], "question"),
+    ]:
+        for terminal in (True, False):
+            code, stdout, stderr, calls = run(
+                server, entry, [*args, "--json"], tty=(terminal, terminal), mode="cancel",
+            )
+            assert code == 1 and stdout == "" and not calls, (args, calls)
+            error = json.loads(stderr)
+            assert error["code"] == "INVALID_ARGUMENT" and field in error["error"], args
+            assert "\n" not in error["error"] and error["retryable"] is False, args
+
     code, stdout, stderr, calls = run(server, entry, ["example", "fixture query", "--json"])
     assert code == 1 and stdout == ""
     assert "Authentication complete. Running example search..." in stderr

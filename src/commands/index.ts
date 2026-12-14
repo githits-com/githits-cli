@@ -19,6 +19,7 @@ export {
   type ExampleOptions,
   exampleAction,
   registerExampleCommand,
+  validateExampleCommandBeforeAction,
 } from "./example.js";
 export { grepAction, registerGrepCommand } from "./grep.js";
 export {

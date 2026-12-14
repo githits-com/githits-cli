@@ -54,6 +54,14 @@ impl ResearchArgs {
                 ));
             }
         };
+        if target
+            .as_deref()
+            .is_some_and(|value| value.trim().is_empty())
+        {
+            return Err(crate::configuration(
+                "Provide a non-empty target or omit it.",
+            ));
+        }
         Ok(ResearchInput {
             target,
             question,

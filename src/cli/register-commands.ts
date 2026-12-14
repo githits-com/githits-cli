@@ -18,6 +18,7 @@ import {
   registerSettingsCommand,
   registerUnifiedSearchCommands,
   registerVulnsCommand,
+  validateExampleCommandBeforeAction,
   validateResearchCommandBeforeAction,
 } from "../commands/index.js";
 import { loginFlow, stderrLoginOutput } from "../commands/login.js";
@@ -53,6 +54,7 @@ export function registerCliCommands(
     },
     (autoLogin) => registerSettingsCommand(program, undefined, { autoLogin }),
     (command) => {
+      validateExampleCommandBeforeAction(command);
       validateResearchCommandBeforeAction(command);
       validatePkgVulnsBeforeAction(command);
       beforeAction?.(command);

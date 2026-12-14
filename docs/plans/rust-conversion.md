@@ -698,56 +698,65 @@ and valid request shapes. Check each eligible command and alias against its
 host's registration, including local-only code paths. Keep these delivery units
 independently reviewable.
 
-1. **Both CLIs, before sign-in.** Reuse each command's argument preparation
-   before automatic login, refresh or service calls. The command owns parsing
-   and the host owns login policy. In TypeScript, register pure preparation on
-   each command for the root hook to invoke before login, including lazy
-   groups. Keep Settings deferred inside its actions because confirming
-   Terms has side effects. In Rust, prepare in the action before invoking
-   automatic login as Research already does. Cover code diff ranges, grep limits,
-   read ranges, mixed package forms, dependency and upgrade options, blank
-   example query or language and blank Research target or question. Check
-   service configuration on the network path before sign-in, including the
-   environment selector and Settings' Accounts base. For Settings, validate after
-   local checks and any confirmation, before login. Share the Accounts
-   base check with doctor in each host. Reject userinfo, query and fragment
-   without echoing values. Use the same normalized base for requests and
-   doctor. Reject non-Unicode native overrides and preserve the invalid
-   selector error code. Render AUTH_REQUIRED as JSON when a parent
-   Settings command carries `--json`. Keep other URL policies and the public MCP
-   client unchanged. Exercise every Settings action in a signed-out
-   terminal and assert zero OAuth or account requests for invalid bases.
-   Test signed-out terminal failures with no login or token
-   refresh, JSON argument errors without a terminal, and valid continuation
-   once. Update the authentication and configuration contracts, including
-   the local OAuth base example without a transport path. Leave discovery
-   behavior unchanged.
-2. **TypeScript host.** Defer local MCP network composition through first
+Settings already defers sign-in through local confirmation and Accounts
+configuration validation in both hosts. Keep that boundary and inherited
+JSON behavior. The remaining increments are grouped by contract.
+
+1. **Both CLIs, paid input.** Reject empty or whitespace-only example
+   queries, explicit languages and Research targets before login. Preserve
+   existing question checks, omitted targets, inferred languages and valid
+   strings. Check parsed Example arguments before login without quoting
+   whitespace in errors. Use Research's positional resolution to distinguish
+   a target from a question.
+   Verify zero requests in signed-out terminals and INVALID_ARGUMENT in
+   piped JSON, plus successful continuation for valid input.
+2. **Both CLIs, request preparation.** Check remaining eligible commands
+   and aliases against registration, including lazy TypeScript groups.
+   Reuse command-owned pure argument preparation before the root login
+   hook or inside deferred actions. In Rust, prepare before invoking login
+   as Example, Research, search, resolve, code diff and `pkg vulns` already
+   do. Cover code diff ranges, grep limits, read ranges, mixed package forms,
+   dependency and upgrade options. In native automatic login preparation
+   (`auth/auto_login.rs::prepare`), validate the required environment before
+   session resolution for every eligible command, including Example, Research,
+   search, resolve, code diff and `pkg vulns`. Argument checks alone do not
+   validate service configuration. Prove no login or token refresh on local
+   errors, including with an invalid selector or public API URL. Keep
+   local-only paths available.
+   Correct the localhost OAuth base example without changing discovery.
+3. **TypeScript local MCP startup.** Defer network composition through first
    use, including proxy, URL selection, runtime defaults and progress relay.
-   Keep the CLI validation boundary above. Test handshake, catalog and local
+   Preserve the TypeScript root sign-in hook's URL and proxy checks before
+   browser login. Test malformed overrides and proxy settings in a signed-out
+   CLI terminal and assert zero OAuth requests. Test handshake, catalog and local
    guidance under malformed environment values, then the first affected
-   network operation. Treat EOF as a decline in the shared
-   confirmation prompt and test Terms and an init confirmation under Node.
-   Fix root timeout wrapping and debug stack output. Record rejected
-   status/token refresh clears for doctor. Use the existing prompt, error and session
-   diagnostics owners.
-3. **Both hosts, terminal diagnostics.** In keychain mode, base doctor's
-   recovery advice on session and clear timestamps even with a stale file. Preserve
-   file-mode suppression and newer-session suppression. Wrap doctor advice
-   with hanging indentation on stdout and fit Research progress to one
-   stderr row including the mark and Unicode display widths. Check narrow
-   and ordinary widths, redirected output and unchanged JSON.
-4. **Native host.** Distinguish invalid URL components from insecure
+   network operation.
+4. **TypeScript terminal and authentication errors.** Treat EOF as a decline
+   in the shared confirmation prompt and test Terms and an init confirmation
+   under Node. Fix root mapped error wrapping at stderr width and debug stack
+   output while keeping JSON parseable. Record rejected status/token refresh
+   clears through the existing session diagnostics store for doctor.
+5. **Both hosts, doctor.** In keychain mode, base recovery advice on session
+   and clear timestamps even with a stale file. Preserve file-mode and newer
+   session suppression. Wrap recommendations with hanging indentation on
+   stdout. Check narrow and ordinary widths and unchanged JSON.
+   In native diagnostics, distinguish invalid URL components from insecure
    transport across service, OAuth and doctor diagnostics. Resolve a bare
    executable name from the running binary, preserving explicit paths.
-   Wrap all Research error prose at stderr width. Test a conflicting local
-   entry, malformed HTTPS overrides and a long limit error.
+   Test a conflicting local entry and malformed HTTPS overrides.
+6. **Both hosts, Research terminal output.** Fit progress to one stderr row
+   including the mark and Unicode display widths. Wrap native error prose
+   at stderr width. Test a long daily-limit error, narrow and ordinary
+   terminals, redirected output and unchanged JSON.
 
 For each increment reproduce failures first with isolated inputs, inspect
 narrow plain output and machine envelopes, then run affected unit tests,
-CLI and MCP smoke suites and matching release-binary smoke cases. Record
-review and CI evidence on each PR. Keep paid-request classification and
-Accounts response mapping in their separate error-handling workstream.
+CLI and MCP smoke suites and matching release-binary smoke cases. Update
+the affected implementation contracts, including the eligible commands in
+`auth.md` and the network validation boundaries in `config.md`. Add release
+fragments with explicit impact on both public packages for each visible
+change. Record review and CI evidence on each PR. Preserve the existing
+paid-request classification and Accounts response mapping.
 
 ## Distribution (Phase 6)
 

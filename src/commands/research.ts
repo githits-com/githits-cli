@@ -258,6 +258,9 @@ export function resolveResearchCommandPositionals(
   if (question === undefined) {
     return { target: undefined, question: targetOrQuestion };
   }
+  if (!targetOrQuestion.trim()) {
+    throw new InvalidArgumentError("Provide a non-empty target or omit it.");
+  }
   return { target: targetOrQuestion, question };
 }
 
