@@ -1692,7 +1692,7 @@ function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {
     const known = COMPACT_GAP_WORDING.get(gap.reason);
     const retryMs = gap.retryAt ? Date.parse(gap.retryAt) : Number.NaN;
     const retry = Number.isFinite(retryMs)
-      ? new Date(retryMs).toISOString().slice(11, 16)
+      ? new Date(retryMs).toISOString().slice(0, 16).replace("T", " ")
       : undefined;
     if (known && !retry) {
       conditions.add(known.condition);

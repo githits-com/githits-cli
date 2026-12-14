@@ -30,6 +30,7 @@ import {
   PackageIntelligenceTargetNotFoundError,
   PackageIntelligenceVersionNotFoundError,
 } from "@githits/core-internal";
+import unsupportedZig from "../../crates/githits-api/tests/fixtures/unsupported-zig-vulnerability.json";
 import {
   type PkgVulnsCommandDependencies,
   pkgVulnsAction,
@@ -969,31 +970,30 @@ describe("package_vulnerabilities parity", () => {
     });
   });
 
-  it("PARITY-ERROR-ENVELOPE: INVALID_ARGUMENT (unsupported registry) — shape match via toMatchObject", async () => {
-    // CLI: parsePackageSpec accepts zig (it's a known registry),
-    // then buildPackageVulnerabilitiesParams rejects via the tool-
-    // local predicate. MCP: schema is permissive; the same builder
-    // runs in-handler and rejects. Same envelope shape, identical
-    // error text because the message is a literal string in the
-    // builder.
-    const cli = await cliJson("zig:foo");
-    const { json, isError } = await mcpJson({ target: "zig:foo" });
-
-    expect(isError).toBe(true);
-    expect(cli).toMatchObject({
-      code: "INVALID_ARGUMENT",
-      retryable: false,
-      error: expect.any(String),
-    });
-    expect(json).toMatchObject({
-      code: "INVALID_ARGUMENT",
-      retryable: false,
-      error: expect.any(String),
-    });
-    expect(Object.keys(cli as object).sort()).toEqual(
-      Object.keys(json as object).sort(),
-    );
-  });
+  it.each(["zig:foo", "zig:foo@v1.0.0"] as const)(
+    "PARITY-ERROR-ENVELOPE: rejects %s before calling the package service",
+    async (spec) => {
+      const packageVulnerabilities = mock(
+        async () => defaultVulnerabilityReport,
+      );
+      const service = createMockPackageIntelligenceService({
+        packageVulnerabilities,
+      });
+      const cli = await cliJson(
+        spec,
+        {},
+        cliDeps({ packageIntelligenceService: service }),
+      );
+      const { json, isError } = await mcpJson(
+        { target: spec },
+        packageVulnerabilities,
+      );
+      expect(isError).toBe(true);
+      expect(cli).toEqual(unsupportedZig);
+      expect(json).toEqual(unsupportedZig);
+      expect(packageVulnerabilities).not.toHaveBeenCalled();
+    },
+  );
 
   it("PARITY-ERROR-ENVELOPE: INVALID_ARGUMENT (tag-style version) — shape match via toMatchObject", async () => {
     const cli = await cliJson("npm:express@v4.18.0");
@@ -1813,7 +1813,7 @@ describe("unified findings parity and exit status", () => {
               expect(text).toContain("7 unresolved advisory checks");
               expect(plain).toContain("\nGitHits is still importing ");
               expect(text).toContain(
-                `${importingGap.message} Retry when the import finishes (retry after 16:30 UTC).`,
+                `${importingGap.message} Retry when the import finishes (retry after 2026-12-10 16:30 UTC).`,
               );
               expect(text).toContain(
                 `CVE-fixture-future, CVE-fixture-other: ${newGapMessage} ${newGapStep}`,
@@ -1827,7 +1827,7 @@ describe("unified findings parity and exit status", () => {
                 "CVE-2025-9230, CVE-2026-2673: Fix status uncertain.",
               );
               expect(text).toContain(
-                "CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC).",
+                "CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 2026-12-10 17:45 UTC).",
               );
               expect(text).toContain(
                 "Affected versions unclear. Check the publisher's release ranges.",

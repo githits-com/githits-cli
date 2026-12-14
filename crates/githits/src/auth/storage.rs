@@ -40,6 +40,12 @@ impl LocalAuth {
         Ok(storage)
     }
 
+    pub(super) fn for_logout(scope: String) -> Result<Self, Failure> {
+        // Keep cleanup available even when auth configuration is malformed.
+        let mode = super::storage_mode().map_or(StorageMode::Keychain, |(mode, _)| mode);
+        Self::open(scope, mode)
+    }
+
     pub(super) fn open(scope: String, mode: StorageMode) -> Result<Self, Failure> {
         let home = env::home_dir()
             .ok_or_else(|| configuration("Could not locate the GitHits auth directory."))?;
@@ -334,15 +340,19 @@ impl LockedAuth {
 
     pub(super) fn logout(&self) -> Result<(), Failure> {
         let store = &self.store;
-        let keychain = self
-            .clear_keychain_best_effort(Account::Tokens)
-            .and_then(|()| self.clear_keychain_best_effort(Account::Client));
+        let tokens = self.clear_keychain_best_effort(Account::Tokens);
+        let client = self.clear_keychain_best_effort(Account::Client);
+        let mut files = Ok(());
         for directory in store.file_dirs() {
-            let _ = TOKENS.update(directory, &store.namespace, None);
-            let _ = CLIENTS.update(directory, &store.namespace, None);
+            let tokens = TOKENS.clear_confirmed(directory, &store.namespace);
+            let client = CLIENTS.clear_confirmed(directory, &store.namespace);
+            files = files.and(tokens).and(client);
         }
-        let _ = SESSIONS.update(&store.canonical, &store.namespace, None);
-        keychain?;
+        let metadata = SESSIONS.clear_confirmed(&store.canonical, &store.namespace);
+        match store.mode {
+            StorageMode::File => files.and(metadata).map_err(file_error)?,
+            StorageMode::Keychain => tokens.and(client)?,
+        }
         store.record_clear(ClearReason::Logout);
         Ok(())
     }
@@ -434,6 +444,220 @@ pub(super) mod tests {
         .unwrap();
     }
 
+    #[test]
+    fn logout_resolves_file_mode_and_recovers_from_invalid_config() {
+        // Run config selection in a child so other auth tests keep their environment.
+        const PROBE: &str = "GITHITS_TEST_LOGOUT_MODE_PROBE";
+        const TEST_NAME: &str =
+            "auth::storage::tests::logout_resolves_file_mode_and_recovers_from_invalid_config";
+        if let Ok(expected) = std::env::var(PROBE) {
+            let store = LocalAuth::for_logout(SCOPE.into()).unwrap();
+            assert_eq!(
+                store.mode,
+                StorageMode::parse(&expected, String::new).unwrap()
+            );
+            return;
+        }
+
+        for (configured, expected) in [("file", "file"), ("invalid", "keychain")] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST_NAME])
+                .env(PROBE, expected)
+                .env("GITHITS_AUTH_STORAGE", configured)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        }
+    }
+
+    #[tokio::test]
+    async fn file_mode_logout_finishes_after_an_inactive_keychain_deadline() {
+        struct RecordingTimeout(Arc<Mutex<Vec<String>>>);
+
+        impl RecordingTimeout {
+            fn record(&self, account: &str) -> keyring_core::Error {
+                self.0.lock().unwrap().push(account.to_owned());
+                keychain::read_timeout()
+            }
+        }
+
+        impl Keyring for RecordingTimeout {
+            fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+                Err(self.record(account))
+            }
+
+            fn write(&self, _account: &str, _password: &str) -> keyring_core::Result<()> {
+                panic!("logout must not write credentials")
+            }
+
+            fn delete(&self, account: &str) -> keyring_core::Result<()> {
+                Err(self.record(account))
+            }
+        }
+
+        let (_home, mut store, _) = set_up();
+        let attempts = Arc::new(Mutex::new(Vec::new()));
+        store.keyring = Box::new(RecordingTimeout(attempts.clone()));
+        crate::auth::session::blocking(move || {
+            let store = Arc::new(store);
+            store.clone().acquire()?.logout()?;
+            assert_eq!(
+                *attempts.lock().unwrap(),
+                [format!("v1:tokens:{SCOPE}"), format!("v1:client:{SCOPE}")]
+            );
+            for directory in store.file_dirs() {
+                assert!(!TOKENS.read(directory).unwrap().contains_key(SCOPE));
+                assert!(!CLIENTS.read(directory).unwrap().contains_key(SCOPE));
+            }
+            assert!(!SESSIONS.read(&store.canonical).unwrap().contains_key(SCOPE));
+            assert!(
+                DIAGNOSTICS
+                    .read(&store.canonical)
+                    .unwrap()
+                    .contains_key(SCOPE)
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn file_mode_logout_reports_unknown_credential_document_format() {
+        let (_home, store) = session_fixture();
+        let auth_file = store.canonical.join("auth.json");
+        let fixture = r#"{"version":2,"tokens":{}}"#;
+        std::fs::write(&auth_file, fixture).unwrap();
+
+        let error = store.clone().acquire().unwrap().logout().unwrap_err();
+        assert_eq!(error.code, "UNKNOWN");
+        assert_eq!(std::fs::read_to_string(auth_file).unwrap(), fixture);
+        assert!(!CLIENTS.read(&store.canonical).unwrap().contains_key(SCOPE));
+    }
+
+    #[test]
+    fn file_mode_logout_reports_failure_to_remove_session_metadata() {
+        use std::fs;
+
+        let (_home, store) = session_fixture();
+        let metadata = store.canonical.join("metadata.json");
+        // A directory in place of the metadata file makes its removal fail.
+        fs::remove_file(&metadata).unwrap();
+        fs::create_dir(&metadata).unwrap();
+        let result = store.clone().acquire().unwrap().logout();
+        assert_eq!(result.unwrap_err().code, "UNKNOWN");
+        assert!(!TOKENS.read(&store.canonical).unwrap().contains_key(SCOPE));
+        assert!(!CLIENTS.read(&store.canonical).unwrap().contains_key(SCOPE));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_mode_logout_reports_unreadable_auth_file() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let (_home, store) = session_fixture();
+        let auth_file = store.canonical.join("auth.json");
+        let permissions = fs::metadata(&auth_file).unwrap().permissions();
+        fs::set_permissions(&auth_file, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(&auth_file).is_ok() {
+            fs::set_permissions(&auth_file, permissions).unwrap();
+            return;
+        }
+
+        let result = store.clone().acquire().unwrap().logout();
+        fs::set_permissions(&auth_file, permissions).unwrap();
+        assert_eq!(result.unwrap_err().code, "UNKNOWN");
+        assert!(TOKENS.read(&store.canonical).unwrap().contains_key(SCOPE));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn file_mode_logout_reports_unwritable_credential_storage() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let (_home, mut store) = stalled_keychain_fixture();
+        store.mode = StorageMode::File;
+        crate::auth::session::blocking(move || {
+            let directory = &store.canonical;
+            let permissions = fs::metadata(directory).unwrap().permissions();
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o500)).unwrap();
+            if tempfile::tempfile_in(directory).is_ok() {
+                fs::set_permissions(directory, permissions).unwrap();
+                return Ok(());
+            }
+            let store = Arc::new(store);
+            let result = store.clone().acquire()?.logout();
+            fs::set_permissions(&store.canonical, permissions).unwrap();
+
+            assert!(
+                result
+                    .unwrap_err()
+                    .message
+                    .contains("Could not access file auth")
+            );
+            assert!(TOKENS.read(&store.canonical).unwrap().contains_key(SCOPE));
+            for directory in &store.legacy {
+                assert!(!TOKENS.read(directory).unwrap().contains_key(SCOPE));
+            }
+            assert!(matches!(
+                DIAGNOSTICS.read(&store.canonical),
+                Err(files::DocumentError::Missing)
+            ));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn proactive_refresh_surfaces_keychain_timeout_at_any_expiry() {
+        struct StalledRegistration(FakeKeyring);
+
+        impl Keyring for StalledRegistration {
+            fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+                if account.starts_with("v1:client:") {
+                    Err(keychain::read_timeout())
+                } else {
+                    self.0.read(account)
+                }
+            }
+
+            fn write(&self, account: &str, password: &str) -> keyring_core::Result<()> {
+                self.0.write(account, password)
+            }
+
+            fn delete(&self, account: &str) -> keyring_core::Result<()> {
+                self.0.delete(account)
+            }
+        }
+
+        for remains_valid in [true, false] {
+            let (_home, mut store, keyring) = set_up();
+            let now = OffsetDateTime::now_utc();
+            let expires_in = if remains_valid { 120 } else { -1 };
+            let token = StoredToken {
+                access_token: "fixture-access".into(),
+                refresh_token: Some("fixture-refresh".into()),
+                expires_at: crate::auth::format_timestamp(
+                    now + time::Duration::seconds(expires_in),
+                ),
+                created_at: crate::auth::format_timestamp(now - time::Duration::minutes(58)),
+            };
+            keychain::save_tokens(&keyring, &store.namespace, &token).unwrap();
+            store.mode = StorageMode::Keychain;
+            store.keyring = Box::new(StalledRegistration(keyring));
+            let result = crate::auth::session::resolve(Arc::new(store)).await;
+            let error = result.err().expect("refresh surfaces the keychain timeout");
+            assert_eq!(error.code, keychain::READ_TIMEOUT_CODE);
+            assert!(error.retryable);
+        }
+    }
+
     #[derive(Clone, Default)]
     struct FakeKeyring(Arc<Mutex<BTreeMap<String, String>>>);
 
@@ -521,6 +745,26 @@ pub(super) mod tests {
             keyring: Box::new(keyring.clone()),
         };
         (home, store, keyring)
+    }
+
+    #[test]
+    fn file_mode_login_probe_preserves_invalid_legacy_documents() {
+        let (_home, store) = session_fixture();
+        let legacy = store.legacy[0].join("client.json");
+        let fixture = "{truncated";
+        std::fs::write(&legacy, fixture).unwrap();
+
+        store
+            .clone()
+            .acquire()
+            .unwrap()
+            .probe_persistence()
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), fixture);
+        let error = store.acquire().unwrap().logout().unwrap_err();
+        assert!(error.message.contains(&legacy.display().to_string()));
+        assert!(error.message.contains("then retry"));
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), fixture);
     }
 
     #[test]
@@ -651,6 +895,60 @@ pub(super) mod tests {
         fs::set_permissions(&store.state_dir, permissions).unwrap();
         assert_eq!(loaded.unwrap().unwrap().access_token, "fake-keyring-access");
         assert_eq!(fs::read(metadata_path).unwrap(), before);
+    }
+
+    pub(in crate::auth) fn session_fixture_with_client_clear_timeout(
+        scope: &str,
+    ) -> (tempfile::TempDir, Arc<LocalAuth>) {
+        struct StalledClientClear {
+            inner: FakeKeyring,
+            token_account: String,
+        }
+
+        impl Keyring for StalledClientClear {
+            fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+                if account.starts_with("v1:client:")
+                    && self.inner.read(&self.token_account)?.is_none()
+                {
+                    return Err(keychain::read_timeout());
+                }
+                self.inner.read(account)
+            }
+
+            fn write(&self, account: &str, password: &str) -> keyring_core::Result<()> {
+                self.inner.write(account, password)
+            }
+
+            fn delete(&self, account: &str) -> keyring_core::Result<()> {
+                if account.starts_with("v1:client:") {
+                    return Err(keychain::read_timeout());
+                }
+                self.inner.delete(account)
+            }
+        }
+
+        let (home, mut store, inner) = set_up_at_scope(scope);
+        let now = OffsetDateTime::now_utc();
+        let token = StoredToken {
+            access_token: "fixture-access".into(),
+            refresh_token: Some("fixture-refresh".into()),
+            expires_at: crate::auth::format_timestamp(now + time::Duration::minutes(2)),
+            created_at: crate::auth::format_timestamp(now - time::Duration::minutes(58)),
+        };
+        let client = ClientRegistration {
+            client_id: "fixture-client".into(),
+            client_secret: "fixture-client-secret".into(),
+            redirect_uri: "http://127.0.0.1:1".into(),
+            registered_at: timestamp(),
+        };
+        keychain::save_tokens(&inner, &store.namespace, &token).unwrap();
+        keychain::save_client(&inner, &store.namespace, &client).unwrap();
+        store.mode = StorageMode::Keychain;
+        store.keyring = Box::new(StalledClientClear {
+            inner,
+            token_account: format!("v1:tokens:{}", store.namespace),
+        });
+        (home, Arc::new(store))
     }
 
     pub(in crate::auth) fn session_fixture() -> (tempfile::TempDir, Arc<LocalAuth>) {

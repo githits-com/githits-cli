@@ -112,26 +112,27 @@ async function withoutProxyEnv<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 describe("container auth dependencies", () => {
-  it("constructs logout dependencies without parsing malformed auth config", async () => {
+  it("constructs logout dependencies despite malformed auth config", async () => {
     const xdgConfigHome = await mkdtemp(
       join(tmpdir(), "githits-logout-config-"),
     );
     const configDir = join(xdgConfigHome, "githits");
     await mkdir(configDir, { recursive: true });
     try {
-      for (const contents of [
-        "[experimental\n",
-        '[auth]\nstorage = "invalid"\n',
-      ]) {
+      const configEnv =
+        process.platform === "win32"
+          ? { APPDATA: xdgConfigHome, XDG_CONFIG_HOME: undefined }
+          : { XDG_CONFIG_HOME: xdgConfigHome, APPDATA: undefined };
+      for (const [contents, envMode] of [
+        ["[experimental\n", undefined],
+        ['[auth]\nstorage = "invalid"\n', undefined],
+        ['[auth]\nstorage = "file"\n', "invalid"],
+      ] as const) {
         await writeFile(join(configDir, "config.toml"), contents);
-        const configEnv =
-          process.platform === "win32"
-            ? { APPDATA: xdgConfigHome, XDG_CONFIG_HOME: undefined }
-            : { XDG_CONFIG_HOME: xdgConfigHome, APPDATA: undefined };
         await withEnvVars(
           {
             ...configEnv,
-            GITHITS_AUTH_STORAGE: "invalid",
+            GITHITS_AUTH_STORAGE: envMode,
             GITHITS_API_TOKEN: undefined,
           },
           async () => {
@@ -155,6 +156,10 @@ describe("container auth dependencies", () => {
         expect(
           deps.authStorage.getStorageLocation().split(/[\\/]/).slice(-2),
         ).toEqual(["githits", "auth"]);
+        const logout = await createLogoutCommandDependencies();
+        expect(logout.authStorage.getStorageLocation()).toBe(
+          deps.authStorage.getStorageLocation(),
+        );
       });
     });
   });

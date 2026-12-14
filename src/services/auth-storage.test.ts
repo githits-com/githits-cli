@@ -208,6 +208,59 @@ describe("AuthStorageImpl", () => {
     });
   });
 
+  it("preserves an existing credential file with an unrecognized format on clear", async () => {
+    const file = createMockFileSystemService({
+      readFile: mock(async () => '{"version":2,"tokens":{}}'),
+    });
+    const storage = new AuthStorageImpl(file, "/test/.githits");
+
+    await expect(
+      storage.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
+    ).rejects.toThrow(
+      /Cannot clear credential file .*auth.json.* retry logout/,
+    );
+    expect(file.atomicWriteFile).not.toHaveBeenCalled();
+    expect(file.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it("reports unreadable credentials when clearing an auth session", async () => {
+    const readError = Object.assign(new Error("Fixture file is unreadable"), {
+      code: "EACCES",
+    });
+    const readFile = mock(async () => {
+      throw readError;
+    });
+    const fs = createMockFileSystemService({ readFile });
+    const storage = new AuthStorageImpl(fs, "/test/.githits");
+
+    await expect(
+      storage.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
+    ).rejects.toThrow(
+      /Cannot clear credential file .*auth.json.*Check its permissions/,
+    );
+    expect(readFile).toHaveBeenCalledTimes(2);
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+  });
+
+  it("does not rewrite unrelated credentials when clearing an absent namespace", async () => {
+    const fs = createMockFileSystemService({
+      exists: mock(async () => true),
+      readFile: mock(async (path: string) =>
+        JSON.stringify({
+          version: 1,
+          [path.endsWith("auth.json") ? "tokens" : "clients"]: {
+            "https://other.invalid": {},
+          },
+        }),
+      ),
+    });
+    const storage = new AuthStorageImpl(fs, "/test/.githits");
+
+    await storage.clearAuthSession(BASE_URL);
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    expect(fs.deleteFile).not.toHaveBeenCalled();
+  });
+
   describe("clearTokens", () => {
     it("deletes file when last token is removed", async () => {
       const stored = {

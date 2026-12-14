@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it, mock, setSystemTime } from "bun:test";
 import { FetchTimeoutError } from "@githits/core-internal";
 import { TokenRefreshError } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
@@ -290,23 +290,209 @@ describe("TokenManager", () => {
       expect(result2).toBe(tokenData.accessToken);
     });
 
-    it("preserves a keychain timeout during proactive refresh", async () => {
+    it.each([
+      "still valid",
+      "already expired",
+      "expires during refresh",
+    ] as const)(
+      "handles a proactive keychain timeout when the access token is %s",
+      async (state) => {
+        const now = new Date("2026-01-01T00:00:00.000Z");
+        setSystemTime(now);
+        try {
+          const timeout = new KeychainReadTimeoutError();
+          const tokenData = createValidTokenData({
+            createdAt: new Date(now.getTime() - 58 * 60_000).toISOString(),
+            expiresAt: new Date(
+              now.getTime() + (state === "already expired" ? -1 : 2 * 60_000),
+            ).toISOString(),
+          });
+          const { manager, authService } = createTokenManager({
+            authService: createMockAuthService(),
+            authStorage: createMockAuthStorage({
+              loadTokens: mock(async () => tokenData),
+              loadClient: mock(async () => {
+                if (state === "expires during refresh")
+                  setSystemTime(new Date(now.getTime() + 2 * 60_000));
+                throw timeout;
+              }),
+            }),
+          });
+          await expect(manager.getToken()).rejects.toBe(timeout);
+          expect(authService.refreshAccessToken).not.toHaveBeenCalled();
+        } finally {
+          setSystemTime();
+        }
+      },
+    );
+
+    it("surfaces a settlement deadline to every caller waiting on proactive rotation", async () => {
+      const current = createValidTokenData({
+        createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
       const timeout = new KeychainReadTimeoutError();
-      const tokenData = createValidTokenData({
+      const entered = Promise.withResolvers<void>();
+      const settle = Promise.withResolvers<boolean>();
+      const loadTokens = mock(async () => current);
+      const saveTokensIfUnchanged = mock(() => {
+        entered.resolve();
+        return settle.promise;
+      });
+      const { manager } = createTokenManager({
+        authService: createMockAuthService(),
+        authStorage: createMockAuthStorage({
+          loadTokens,
+          loadClient: mock(async () => defaultClientRegistration),
+          saveTokensIfUnchanged,
+        }),
+      });
+
+      const first = manager.getToken();
+      await entered.promise;
+      const second = manager.getToken();
+      const results = Promise.allSettled([first, second]);
+      await Promise.resolve();
+      settle.reject(timeout);
+      expect(await results).toEqual([
+        { status: "rejected", reason: timeout },
+        { status: "rejected", reason: timeout },
+      ]);
+      expect(loadTokens).toHaveBeenCalledTimes(2);
+      expect(saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not use a previous-session bearer when the refresh time reload fails", async () => {
+      const current = createValidTokenData({
+        createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const timeout = new KeychainReadTimeoutError();
+      const loadTokens = mock(async (): Promise<TokenData> => {
+        throw timeout;
+      }).mockResolvedValueOnce(current);
+      const { manager, authService } = createTokenManager({
+        authStorage: createMockAuthStorage({ loadTokens }),
+      });
+
+      await expect(manager.getToken()).rejects.toBe(timeout);
+      expect(authService.refreshAccessToken).not.toHaveBeenCalled();
+    });
+
+    it("surfaces the replacement session registration deadline before refresh", async () => {
+      const current = createValidTokenData({
         createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),
         expiresAt: new Date(Date.now() + 2 * 60_000).toISOString(),
       });
-      const { manager, authService } = createTokenManager({
-        authService: createMockAuthService(),
+      const replacement = { ...current, accessToken: "fixture-new-account" };
+      const timeout = new KeychainReadTimeoutError();
+      const { manager } = createTokenManager({
         authStorage: createMockAuthStorage({
-          loadTokens: mock(async () => tokenData),
+          loadTokens: mock(async () => replacement).mockResolvedValueOnce(
+            current,
+          ),
           loadClient: mock(async () => {
             throw timeout;
           }),
         }),
       });
       await expect(manager.getToken()).rejects.toBe(timeout);
+    });
+
+    it("surfaces missing client registration during proactive refresh", async () => {
+      const current = createValidTokenData({
+        createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const { manager, authService } = createTokenManager({
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(async () => current),
+        }),
+      });
+
+      await expect(manager.getToken()).rejects.toThrow(
+        "OAuth client registration is missing",
+      );
       expect(authService.refreshAccessToken).not.toHaveBeenCalled();
+    });
+
+    it("does not return an expired replacement bearer after refresh fails", async () => {
+      const current = createValidTokenData({
+        createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const replacement = {
+        ...current,
+        accessToken: "fixture-expired-replacement",
+        expiresAt: new Date(Date.now() - 60_000).toISOString(),
+      };
+      const { manager } = createTokenManager({
+        authService: createMockAuthService({
+          refreshAccessToken: mock(async () => {
+            throw new TokenRefreshError(503, "{}");
+          }),
+        }),
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(async (): Promise<TokenData> => replacement)
+            .mockResolvedValueOnce(current)
+            .mockResolvedValueOnce(current),
+          loadClient: mock(async () => defaultClientRegistration),
+        }),
+      });
+
+      await expect(manager.getToken()).resolves.toBeUndefined();
+    });
+
+    it("does not revive a rejected session on a later call with a keychain deadline", async () => {
+      const current = createValidTokenData({
+        createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const timeout = new KeychainReadTimeoutError();
+      const loadTokens = mock(async () => current)
+        .mockResolvedValueOnce(current)
+        .mockResolvedValueOnce(current)
+        .mockRejectedValueOnce(timeout);
+      const loadClient = mock(
+        async (): Promise<typeof defaultClientRegistration> => {
+          throw timeout;
+        },
+      ).mockResolvedValueOnce(defaultClientRegistration);
+      const refreshAccessToken = mock(async () => {
+        throw new TokenRefreshError(400, '{"error":"invalid_client"}');
+      });
+      const { manager } = createTokenManager({
+        authService: createMockAuthService({ refreshAccessToken }),
+        authStorage: createMockAuthStorage({ loadTokens, loadClient }),
+      });
+
+      await expect(manager.getToken()).rejects.toBe(timeout);
+      await expect(manager.getToken()).rejects.toBe(timeout);
+      expect(refreshAccessToken).toHaveBeenCalledTimes(1);
+    });
+
+    it("surfaces a cleanup timeout after proactive OAuth rejection", async () => {
+      const current = createValidTokenData({
+        createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 2 * 60_000).toISOString(),
+      });
+      const timeout = new KeychainReadTimeoutError();
+      const { manager } = createTokenManager({
+        authService: createMockAuthService({
+          refreshAccessToken: mock(async () => {
+            throw new TokenRefreshError(400, '{"error":"invalid_client"}');
+          }),
+        }),
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(async () => current),
+          loadClient: mock(async () => defaultClientRegistration),
+          clearActiveTokensIfUnchanged: mock(async () => true),
+          clearActiveClient: mock(async () => {
+            throw timeout;
+          }),
+        }),
+      });
+      await expect(manager.getToken()).rejects.toBe(timeout);
     });
 
     it("returns the current token when non-throwing proactive refresh fails", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
+import { AuthStorageImpl } from "./auth-storage.js";
 import {
   KeychainReadTimeoutError,
   KeychainUnavailableError,
@@ -7,12 +8,41 @@ import { MigratingAuthStorage } from "./migrating-auth-storage.js";
 import { AuthStoragePolicyError } from "./mode-aware-file-auth-storage.js";
 import {
   createMockAuthStorage,
+  createMockFileSystemService,
   createValidTokenData,
   defaultClientRegistration,
 } from "./test-helpers.js";
 
 describe("MigratingAuthStorage", () => {
   const BASE_URL = "https://mcp.githits.com";
+
+  it("cleans up a file-mode login probe without requiring valid legacy documents", async () => {
+    const fs = createMockFileSystemService({
+      exists: mock(async () => true),
+      readFile: mock(async () => "{truncated"),
+    });
+    const file = createMockAuthStorage();
+    const legacy = new AuthStorageImpl(fs, "/test/legacy");
+    const storage = new MigratingAuthStorage(
+      createMockAuthStorage(),
+      file,
+      legacy,
+      "file",
+    );
+    const probe = `${BASE_URL}/__githits_storage_probe__`;
+    await storage.saveAuthSession(
+      probe,
+      defaultClientRegistration,
+      createValidTokenData(),
+    );
+    await expect(storage.clearAuthSession(probe)).resolves.toBeUndefined();
+    expect(file.clearAuthSession).toHaveBeenCalledWith(probe);
+    await expect(
+      storage.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
+    ).rejects.toThrow(/legacy\/auth.json.* retry logout/);
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    expect(fs.deleteFile).not.toHaveBeenCalled();
+  });
 
   it("requires load locking for both active storage modes", () => {
     const primary = createMockAuthStorage();
@@ -65,21 +95,60 @@ describe("MigratingAuthStorage", () => {
     expect(metadata.saveFromTokens).toHaveBeenCalledWith(BASE_URL, token);
   });
 
-  it("preserves a keychain read deadline when clearing credentials", async () => {
-    const timeout = new KeychainReadTimeoutError();
-    const primary = createMockAuthStorage({
-      clearAuthSession: mock(async () => {
-        throw timeout;
-      }),
-    });
-    const storage = new MigratingAuthStorage(
-      primary,
-      createMockAuthStorage(),
-      createMockAuthStorage(),
-      "keychain",
-    );
-    await expect(storage.clearAuthSession(BASE_URL)).rejects.toBe(timeout);
-  });
+  it.each(["clearTokens", "clearClient", "clearAuthSession"] as const)(
+    "%s treats an inactive keychain timeout as best effort",
+    async (operation) => {
+      const timeout = new KeychainReadTimeoutError();
+      const primary = createMockAuthStorage({
+        [operation]: mock(async () => {
+          throw timeout;
+        }),
+      });
+      const file = createMockAuthStorage();
+      const legacy = createMockAuthStorage();
+      const activeKeychain = new MigratingAuthStorage(
+        primary,
+        file,
+        legacy,
+        "keychain",
+      );
+      await expect(activeKeychain[operation](BASE_URL)).rejects.toBe(timeout);
+      expect(file[operation]).toHaveBeenCalledTimes(1);
+      expect(legacy[operation]).toHaveBeenCalledTimes(1);
+
+      const activeFile = new MigratingAuthStorage(
+        primary,
+        file,
+        legacy,
+        "file",
+      );
+      await expect(activeFile[operation](BASE_URL)).resolves.toBeUndefined();
+      expect(primary[operation]).toHaveBeenCalledTimes(2);
+      expect(file[operation]).toHaveBeenCalledTimes(2);
+      expect(legacy[operation]).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(["clearTokens", "clearClient", "clearAuthSession"] as const)(
+    "%s surfaces file cleanup failure despite an inactive keychain timeout",
+    async (operation) => {
+      const denied = new Error("fixture file access denied");
+      const primary = createMockAuthStorage({
+        [operation]: mock(async () => {
+          throw new KeychainReadTimeoutError();
+        }),
+      });
+      const file = createMockAuthStorage({
+        [operation]: mock(async () => {
+          throw denied;
+        }),
+      });
+      const legacy = createMockAuthStorage();
+      const storage = new MigratingAuthStorage(primary, file, legacy, "file");
+      await expect(storage[operation](BASE_URL)).rejects.toBe(denied);
+      expect(legacy[operation]).toHaveBeenCalledWith(BASE_URL);
+    },
+  );
 
   it("clears metadata when clearing auth session", async () => {
     const metadata = {
@@ -816,6 +885,60 @@ describe("MigratingAuthStorage", () => {
       load: mock(() => Promise.resolve(null)),
       saveFromTokens: mock(() => Promise.resolve()),
       clear: mock(() => Promise.resolve()),
+    });
+
+    it("reports a failed removal of file-mode login probe metadata", async () => {
+      const probe = `${BASE_URL}/__githits_storage_probe__`;
+      const metadata = makeMetadata();
+      metadata.clear.mockRejectedValue(
+        new Error("could not delete probe metadata"),
+      );
+      const store = new MigratingAuthStorage(
+        createMockAuthStorage(),
+        createMockAuthStorage(),
+        createMockAuthStorage(),
+        "file",
+        "test-config.toml",
+        () => {},
+        metadata,
+      );
+      await store.saveAuthSession(
+        probe,
+        defaultClientRegistration,
+        createValidTokenData(),
+      );
+      await expect(store.clearAuthSession(probe)).rejects.toThrow(
+        "could not delete probe metadata",
+      );
+    });
+
+    it("reports a file-mode logout that cannot remove trusted session metadata", async () => {
+      const file = createMockAuthStorage();
+      const primary = createMockAuthStorage({
+        clearAuthSession: mock(async () => {
+          throw new KeychainReadTimeoutError();
+        }),
+      });
+      const metadata = makeMetadata();
+      metadata.clear.mockRejectedValue(
+        new Error("session metadata is read-only"),
+      );
+      const store = new MigratingAuthStorage(
+        primary,
+        file,
+        createMockAuthStorage(),
+        "file",
+        "test-config.toml",
+        () => {},
+        metadata,
+      );
+
+      await expect(
+        store.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
+      ).rejects.toThrow("session metadata is read-only");
+      expect(file.clearAuthSession).toHaveBeenCalledWith(BASE_URL, {
+        confirmPlaintextRemoval: true,
+      });
     });
 
     it("file mode clears file (and legacy) tokens but preserves keychain", async () => {

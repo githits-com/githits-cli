@@ -182,10 +182,42 @@ impl Records {
         namespace: &str,
         record: Option<Value>,
     ) -> io::Result<()> {
-        let path = dir.join(self.file);
-        let mut doc = self
+        let doc = self
             .read_document(dir)
             .unwrap_or_else(|_| json!({"version": 1, self.field: {}}));
+        self.update_document(dir, namespace, record, doc)
+    }
+
+    pub(super) fn clear_confirmed(&self, dir: &Path, namespace: &str) -> io::Result<()> {
+        let doc = match self.read_document(dir) {
+            Ok(document) => document,
+            Err(DocumentError::Missing) => return Ok(()),
+            Err(error) => {
+                let kind = match error {
+                    DocumentError::Unreadable => io::ErrorKind::PermissionDenied,
+                    DocumentError::Unavailable => io::ErrorKind::Other,
+                    _ => io::ErrorKind::InvalidData,
+                };
+                return Err(io::Error::new(
+                    kind,
+                    format!(
+                        "Cannot clear credential file {}. Check its permissions or move the unreadable file aside, then retry logout.",
+                        dir.join(self.file).display()
+                    ),
+                ));
+            }
+        };
+        self.update_document(dir, namespace, None, doc)
+    }
+
+    fn update_document(
+        &self,
+        dir: &Path,
+        namespace: &str,
+        record: Option<Value>,
+        mut doc: Value,
+    ) -> io::Result<()> {
+        let path = dir.join(self.file);
         let entries = doc[self.field].as_object_mut().expect("map was validated");
         if let Some(record) = record {
             entries.insert(namespace.to_owned(), record);

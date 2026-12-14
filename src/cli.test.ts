@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { KeychainReadTimeoutError } from "@githits/core-internal";
 import { Command } from "commander";
 import {
   registerCliCommands,
   registerRequestedCliCommands,
 } from "./cli/register-commands.js";
-import type { LoginDependencies } from "./commands/login.js";
+import {
+  loginFlow as executeLoginFlow,
+  type LoginDependencies,
+  silentLoginOutput,
+} from "./commands/login.js";
 import { registerSettingsCommand } from "./commands/settings.js";
 import {
   createMockAuthService,
@@ -461,6 +466,47 @@ describe("root CLI preAction", () => {
     },
   );
 
+  it("reports a retryable keychain deadline after exchanging the sign-in code", async () => {
+    const deadline = new KeychainReadTimeoutError();
+    const saveAuthSession = mock(async (url: string) => {
+      if (!url.endsWith("/__githits_storage_probe__")) throw deadline;
+    });
+    const container = createLoginDeps({
+      authStorage: createMockAuthStorage({ saveAuthSession }),
+    });
+    const exit = mock(() => {
+      throw new Error("process.exit");
+    });
+    const program = createProgramWithRootPreAction({
+      createContainer: async () => container,
+      loginFlow: (options, deps) =>
+        executeLoginFlow({ ...options, port: 8080 }, deps, silentLoginOutput),
+      exit,
+    });
+    const action = mock(() => {});
+    program.command("read").option("--json").action(action);
+    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(
+        program.parseAsync(["node", "githits", "read", "--json"]),
+      ).rejects.toThrow("process.exit");
+      expect(action).not.toHaveBeenCalled();
+      expect(container.authService.exchangeCodeForTokens).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(saveAuthSession).toHaveBeenCalledTimes(2);
+      expect(errorSpy.mock.calls).toHaveLength(1);
+      expect(JSON.parse(String(errorSpy.mock.calls[0]?.[0]))).toEqual({
+        error: expect.stringContaining("run `githits login --force`"),
+        code: "KEYCHAIN_TIMEOUT",
+        retryable: true,
+      });
+      expect(String(errorSpy.mock.calls[0]?.[0])).toContain(deadline.message);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
   it.each(["example", "read"])(
     "emits JSON when interactive %s --json auto-login fails",
     async (command) => {
@@ -503,6 +549,42 @@ describe("root CLI preAction", () => {
       errorSpy.mockRestore();
     },
   );
+});
+
+describe("package vulnerability request validation", () => {
+  it("rejects Zig before resolving authentication or service configuration", async () => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "run",
+        "src/cli.ts",
+        "pkg",
+        "vulns",
+        "zig:foo",
+        "--json",
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          GITHITS_ENV: "invalid-vulnerability-fixture",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [status, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expect(status).toBe(1);
+    expect(stdout).toBe("");
+    expect(JSON.parse(stderr)).toEqual({
+      error: expect.stringContaining("Got: zig."),
+      code: "INVALID_ARGUMENT",
+      retryable: false,
+    });
+  });
 });
 
 describe("CLI help surface", () => {

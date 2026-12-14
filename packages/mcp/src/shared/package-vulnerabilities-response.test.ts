@@ -3042,3 +3042,22 @@ it("keeps a grouped fix separate from the chosen alias publication", () => {
     "Excluded example: GHSA-group (CVE_LIST CVE-other)\nSource-reported fix: 1.0.0\nhttps://example.org/cve",
   );
 });
+
+it("distinguishes scheduled retries at the same UTC time on different dates", () => {
+  const report = zeroVulnsFixture();
+  report.security!.coverageGaps = [
+    "2026-12-10T00:15:00+02:00",
+    "2026-12-11T00:15:00+02:00",
+  ].map((retryAt) => ({
+    check: "cve_list_package_claims",
+    reason: "projection_incomplete",
+    message: "GitHits is still importing CVE List package claims.",
+    nextStep: "Retry when the import finishes.",
+    retryAt,
+  }));
+  const text = formatPackageVulnerabilitiesTerminal(report, {
+    terminalWidth: 200,
+  });
+  expect(text).toContain("retry after 2026-12-09 22:15 UTC");
+  expect(text).toContain("retry after 2026-12-10 22:15 UTC");
+});

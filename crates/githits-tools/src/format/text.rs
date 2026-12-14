@@ -185,6 +185,7 @@ pub(super) fn format_package_text(
     sections.push(lines.join("\n"));
 
     if let Some(action) = options.unresolved_advisory_action
+        && crate::vulnerabilities::supports_registry(&package.registry)
         && report
             .security
             .as_ref()

@@ -41,7 +41,7 @@ impl Peer {
         Output: Future<Output = Result<crate::PackageOutput, crate::Failure>> + Send + 'static,
     {
         let (client, transport) = tokio::io::duplex(16_384);
-        let server = McpServer(handler);
+        let server = McpServer::new(handler);
         let task = tokio::spawn(async move {
             server
                 .serve(transport)
@@ -159,8 +159,21 @@ async fn keychain_wait_notice_reaches_stdio_clients_before_the_typed_timeout() {
         } else {
             peer.initialize(version).await;
         }
-        for progress_token in [None, Some(0)] {
+        for (level, progress_token, expect_notice) in [
+            (None, None, true),
+            (Some("warning"), None, false),
+            (None, Some(0), true),
+            (Some("info"), None, true),
+        ] {
             let mut meta = json!({});
+            if let Some(level) = level {
+                if version == MODERN {
+                    meta["io.modelcontextprotocol/logLevel"] = json!(level);
+                } else {
+                    let reply = peer.call("logging/setLevel", json!({"level":level})).await;
+                    assert_eq!(reply["result"], json!({}), "{reply}");
+                }
+            }
             if version == MODERN {
                 meta["io.modelcontextprotocol/protocolVersion"] = json!(version);
                 meta["io.modelcontextprotocol/clientCapabilities"] = json!({});
@@ -176,16 +189,18 @@ async fn keychain_wait_notice_reaches_stdio_clients_before_the_typed_timeout() {
                 }
             }))
             .await;
-            let notice = peer.receive().await;
-            let message = crate::auth::WAIT_MESSAGE;
-            if let Some(token) = progress_token {
-                assert_eq!(notice["method"], "notifications/progress");
-                assert_eq!(notice["params"]["progressToken"], token);
-                assert_eq!(notice["params"]["message"], message);
-            } else {
-                assert_eq!(notice["method"], "notifications/message");
-                assert_eq!(notice["params"]["logger"], "githits.keychain");
-                assert_eq!(notice["params"]["data"], message);
+            if expect_notice {
+                let notice = peer.receive().await;
+                let message = crate::auth::WAIT_MESSAGE;
+                if let Some(token) = progress_token {
+                    assert_eq!(notice["method"], "notifications/progress");
+                    assert_eq!(notice["params"]["progressToken"], token);
+                    assert_eq!(notice["params"]["message"], message);
+                } else {
+                    assert_eq!(notice["method"], "notifications/message");
+                    assert_eq!(notice["params"]["logger"], "githits.keychain");
+                    assert_eq!(notice["params"]["data"], message);
+                }
             }
             let response = peer.receive().await;
             assert_eq!(response["id"], peer.id);

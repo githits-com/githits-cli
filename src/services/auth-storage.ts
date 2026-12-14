@@ -39,6 +39,11 @@ export interface StoredClients {
   clients: Record<string, ClientRegistration>;
 }
 
+/** Explicit logout confirms removal from readable plaintext stores. */
+export interface ClearAuthSessionOptions {
+  confirmPlaintextRemoval: true;
+}
+
 /**
  * Interface for authentication storage operations.
  * Abstraction allows for easy testing with mock implementations.
@@ -110,7 +115,10 @@ export interface AuthStorage {
   ): Promise<void>;
 
   /** Clear client registration and tokens as one auth session update */
-  clearAuthSession(baseUrl: string): Promise<void>;
+  clearAuthSession(
+    baseUrl: string,
+    options?: ClearAuthSessionOptions,
+  ): Promise<void>;
 
   /** Get a human-readable description of where credentials are stored */
   getStorageLocation(): string;
@@ -175,11 +183,12 @@ export class AuthStorageImpl implements AuthStorage {
     return true;
   }
 
-  async clearTokens(baseUrl: string): Promise<void> {
-    const stored = await this.loadAuthFile();
-    if (!stored) return;
+  async clearTokens(baseUrl: string, confirmReadable = false): Promise<void> {
+    const stored = await this.loadAuthFile(confirmReadable);
+    const key = normalizeBaseUrl(baseUrl);
+    if (!stored || !Object.hasOwn(stored.tokens, key)) return;
 
-    delete stored.tokens[normalizeBaseUrl(baseUrl)];
+    delete stored.tokens[key];
 
     if (Object.keys(stored.tokens).length === 0) {
       await this.fs.deleteFile(this.authPath);
@@ -216,11 +225,12 @@ export class AuthStorageImpl implements AuthStorage {
     return stored.clients[normalizeBaseUrl(baseUrl)] ?? null;
   }
 
-  async clearClient(baseUrl: string): Promise<void> {
-    const stored = await this.loadClientFile();
-    if (!stored) return;
+  async clearClient(baseUrl: string, confirmReadable = false): Promise<void> {
+    const stored = await this.loadClientFile(confirmReadable);
+    const key = normalizeBaseUrl(baseUrl);
+    if (!stored || !Object.hasOwn(stored.clients, key)) return;
 
-    delete stored.clients[normalizeBaseUrl(baseUrl)];
+    delete stored.clients[key];
 
     if (Object.keys(stored.clients).length === 0) {
       await this.fs.deleteFile(this.clientPath);
@@ -262,36 +272,74 @@ export class AuthStorageImpl implements AuthStorage {
     await this.saveTokens(baseUrl, tokens);
   }
 
-  async clearAuthSession(baseUrl: string): Promise<void> {
+  async clearAuthSession(
+    baseUrl: string,
+    options?: ClearAuthSessionOptions,
+  ): Promise<void> {
     await clearAuthSessionBestEffort(
-      () => this.clearTokens(baseUrl),
-      () => this.clearClient(baseUrl),
+      () => this.clearTokens(baseUrl, options?.confirmPlaintextRemoval),
+      () => this.clearClient(baseUrl, options?.confirmPlaintextRemoval),
     );
   }
 
-  private async loadAuthFile(): Promise<StoredAuth | null> {
-    if (!(await this.fs.exists(this.authPath))) return null;
-    try {
-      const content = await this.fs.readFile(this.authPath);
-      const data = JSON.parse(content);
-      if (data.version !== 1 || !data.tokens) return null;
-      return data as StoredAuth;
-    } catch {
-      return null;
-    }
+  private loadAuthFile(requiredForClear = false): Promise<StoredAuth | null> {
+    return readAuthDocument<StoredAuth>(
+      this.fs,
+      this.authPath,
+      "tokens",
+      requiredForClear,
+    );
   }
 
-  private async loadClientFile(): Promise<StoredClients | null> {
-    if (!(await this.fs.exists(this.clientPath))) return null;
-    try {
-      const content = await this.fs.readFile(this.clientPath);
-      const data = JSON.parse(content);
-      if (data.version !== 1 || !data.clients) return null;
-      return data as StoredClients;
-    } catch {
-      return null;
-    }
+  private loadClientFile(
+    requiredForClear = false,
+  ): Promise<StoredClients | null> {
+    return readAuthDocument<StoredClients>(
+      this.fs,
+      this.clientPath,
+      "clients",
+      requiredForClear,
+    );
   }
+}
+
+/** Read the versioned plaintext auth format, confirming removal only on logout. */
+export async function readAuthDocument<T extends { version: 1 }>(
+  fs: FileSystemService,
+  path: string,
+  field: keyof T,
+  requiredForClear = false,
+): Promise<T | null> {
+  if (!requiredForClear && !(await fs.exists(path))) return null;
+  let content: string;
+  try {
+    content = await fs.readFile(path);
+  } catch (error) {
+    if (requiredForClear && (error as NodeJS.ErrnoException)?.code !== "ENOENT")
+      throw unconfirmedCredentialRemoval(path);
+    return null;
+  }
+  try {
+    const data = JSON.parse(content);
+    const records = data?.[field];
+    if (
+      data?.version === 1 &&
+      records &&
+      typeof records === "object" &&
+      !Array.isArray(records)
+    )
+      return data as T;
+  } catch {
+    // Preserve the document. Logout cannot prove the selected session is gone.
+  }
+  if (requiredForClear) throw unconfirmedCredentialRemoval(path);
+  return null;
+}
+
+function unconfirmedCredentialRemoval(path: string): Error {
+  return new Error(
+    `Cannot clear credential file ${JSON.stringify(path)}. Check its permissions or move the unreadable file aside, then retry logout.`,
+  );
 }
 
 /**

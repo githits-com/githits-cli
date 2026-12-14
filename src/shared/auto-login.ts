@@ -31,6 +31,7 @@ export interface AutoLoginBootstrapDependencies {
 export interface AutoLoginBootstrapResult {
   status: "skipped" | "already-authenticated" | "authenticated" | "failed";
   message?: string;
+  code?: LoginFlowResult["code"];
 }
 
 interface AutoLoginRuntime {
@@ -104,7 +105,7 @@ export async function maybeAutoLoginBeforeCommand(
     case "already_authenticated":
       return { status: "already-authenticated", message: result.message };
     case "failed":
-      return { status: "failed", message: result.message };
+      return { ...result, status: "failed" };
   }
 }
 

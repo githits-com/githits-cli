@@ -2,10 +2,14 @@ import type { AuthStorageMode } from "./auth-config.js";
 import type { AuthSessionMetadataStore } from "./auth-session-metadata-storage.js";
 import type {
   AuthStorage,
+  ClearAuthSessionOptions,
   ClientRegistration,
   TokenData,
 } from "./auth-storage.js";
-import { KeychainUnavailableError } from "./keyring-service.js";
+import {
+  KeychainReadTimeoutError,
+  KeychainUnavailableError,
+} from "./keyring-service.js";
 import {
   AuthStoragePolicyError,
   createFileAuthStorageGuidance,
@@ -88,17 +92,16 @@ export class MigratingAuthStorage implements AuthStorage {
   }
 
   async clearTokens(baseUrl: string): Promise<void> {
-    const primaryError = await this.clearBestEffort(() =>
+    const primaryError = await this.clearPrimaryBestEffort(() =>
       this.primary.clearTokens(baseUrl),
     );
-    await this.clearBestEffort(() => this.file.clearTokens(baseUrl));
-    await this.clearBestEffort(() => this.legacy.clearTokens(baseUrl));
-    for (const legacy of this.additionalLegacyStores) {
-      await this.clearBestEffort(() => legacy.clearTokens(baseUrl));
-    }
+    const fileError = await this.clearPlaintextStores((store) =>
+      store.clearTokens(baseUrl),
+    );
     await this.clearBestEffort(
       () => this.metadata?.clear(baseUrl) ?? Promise.resolve(),
     );
+    if (this.mode === "file" && fileError) throw fileError;
     if (primaryError && !(primaryError instanceof KeychainUnavailableError)) {
       throw primaryError;
     }
@@ -174,14 +177,13 @@ export class MigratingAuthStorage implements AuthStorage {
   }
 
   async clearClient(baseUrl: string): Promise<void> {
-    const primaryError = await this.clearBestEffort(() =>
+    const primaryError = await this.clearPrimaryBestEffort(() =>
       this.primary.clearClient(baseUrl),
     );
-    await this.clearBestEffort(() => this.file.clearClient(baseUrl));
-    await this.clearBestEffort(() => this.legacy.clearClient(baseUrl));
-    for (const legacy of this.additionalLegacyStores) {
-      await this.clearBestEffort(() => legacy.clearClient(baseUrl));
-    }
+    const fileError = await this.clearPlaintextStores((store) =>
+      store.clearClient(baseUrl),
+    );
+    if (this.mode === "file" && fileError) throw fileError;
     if (primaryError && !(primaryError instanceof KeychainUnavailableError)) {
       throw primaryError;
     }
@@ -224,18 +226,24 @@ export class MigratingAuthStorage implements AuthStorage {
     }
   }
 
-  async clearAuthSession(baseUrl: string): Promise<void> {
-    const primaryError = await this.clearBestEffort(() =>
+  async clearAuthSession(
+    baseUrl: string,
+    options?: ClearAuthSessionOptions,
+  ): Promise<void> {
+    const primaryError = await this.clearPrimaryBestEffort(() =>
       this.primary.clearAuthSession(baseUrl),
     );
-    await this.clearBestEffort(() => this.file.clearAuthSession(baseUrl));
-    await this.clearBestEffort(() => this.legacy.clearAuthSession(baseUrl));
-    for (const legacy of this.additionalLegacyStores) {
-      await this.clearBestEffort(() => legacy.clearAuthSession(baseUrl));
-    }
-    await this.clearBestEffort(
-      () => this.metadata?.clear(baseUrl) ?? Promise.resolve(),
+    const fileError = await this.clearPlaintextStores((store) =>
+      options
+        ? store.clearAuthSession(baseUrl, options)
+        : store.clearAuthSession(baseUrl),
     );
+    const metadataError = await this.clearBestEffort(async () => {
+      if (options) await this.metadata?.clear(baseUrl, options);
+      else await this.metadata?.clear(baseUrl);
+    });
+    const localError = fileError ?? metadataError;
+    if (this.mode === "file" && localError) throw localError;
     if (primaryError && !(primaryError instanceof KeychainUnavailableError)) {
       throw primaryError;
     }
@@ -429,6 +437,28 @@ export class MigratingAuthStorage implements AuthStorage {
     } catch (error) {
       throw this.toPolicyError(error);
     }
+  }
+
+  private async clearPlaintextStores(
+    clear: (store: AuthStorage) => Promise<void>,
+  ): Promise<unknown> {
+    let firstError: unknown;
+    for (const store of [this.file, ...this.getLegacyStores()]) {
+      const error = await this.clearBestEffort(() => clear(store));
+      firstError ??= error;
+    }
+    return firstError;
+  }
+
+  private async clearPrimaryBestEffort(
+    fn: () => Promise<void>,
+  ): Promise<unknown> {
+    const error = await this.clearBestEffort(fn);
+    // Explicit clears still try the inactive keychain. Its read deadline does
+    // not make active file-mode cleanup fail.
+    if (this.mode === "file" && error instanceof KeychainReadTimeoutError)
+      return undefined;
+    return error;
   }
 
   private async clearBestEffort(fn: () => Promise<void>): Promise<unknown> {

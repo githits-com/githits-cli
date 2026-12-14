@@ -21,6 +21,7 @@ import {
   validateResearchCommandBeforeAction,
 } from "../commands/index.js";
 import { loginFlow, stderrLoginOutput } from "../commands/login.js";
+import { validatePkgVulnsBeforeAction } from "../commands/pkg/vulns.js";
 import {
   clearAutoLoginAuthSessionMetadata,
   createContainer,
@@ -53,6 +54,7 @@ export function registerCliCommands(
     (autoLogin) => registerSettingsCommand(program, undefined, { autoLogin }),
     (command) => {
       validateResearchCommandBeforeAction(command);
+      validatePkgVulnsBeforeAction(command);
       beforeAction?.(command);
     },
   );

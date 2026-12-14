@@ -49,9 +49,19 @@ pub struct VulnerabilityOutcome {
     upgrade_paths: Vec<String>,
 }
 
+pub(crate) fn supports_registry(registry: &str) -> bool {
+    !registry.eq_ignore_ascii_case("zig")
+}
+
 impl VulnerabilityInput {
     pub fn prepare(self) -> Result<VulnerabilityQuery, ToolError> {
-        let target = Target::parse_report(&self.target)?;
+        let target = Target::parse(&self.target)?;
+        if !supports_registry(target.registry) {
+            return Err(ToolError::argument(
+                "pkg vulns only supports npm, pypi, hex, crates, nuget, maven, vcpkg, packagist, rubygems, go, swift, and pub. Got: zig.",
+            ));
+        }
+        let target = target.normalise_for_report()?;
         let min_severity = self
             .min_severity
             .as_deref()
@@ -242,9 +252,6 @@ impl VulnerabilityQuery {
             if page.page_info.total_count != total {
                 return Err(changed_report());
             }
-            if page.page_info.has_next_page && page.entries.is_empty() {
-                return Err(malformed());
-            }
             for row in page.entries {
                 if !seen.insert(row.osv_id.clone()) {
                     return Err(malformed());
@@ -257,7 +264,7 @@ impl VulnerabilityQuery {
                 }
             }
             let count = seen.len() as u64;
-            if count > total || (count == total && page.page_info.has_next_page) {
+            if count > total {
                 return Err(malformed());
             }
             if wanted.as_ref().is_some_and(HashSet::is_empty) {
@@ -278,7 +285,7 @@ impl VulnerabilityQuery {
                 .end_cursor
                 .filter(|cursor| !cursor.trim().is_empty())
                 .ok_or_else(malformed)?;
-            if !cursors.insert(after.clone()) || package.version.is_none() {
+            if !cursors.insert(after.clone()) {
                 return Err(malformed());
             }
             let next = self

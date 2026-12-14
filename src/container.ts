@@ -42,6 +42,7 @@ import {
   getLegacyMacAuthFileStorageDir,
 } from "./services/app-config-paths.js";
 import {
+  AuthConfigError,
   type AuthStorageMode,
   loadAuthConfig,
 } from "./services/auth-config.js";
@@ -240,24 +241,26 @@ export async function createAuthCommandDependencies(): Promise<AuthCommandDepend
   });
 }
 
-/**
- * Create logout dependencies without reading auth configuration.
- *
- * Logout clears every backend through MigratingAuthStorage, so it uses the
- * keychain mode only as the active mode for construction; clearAuthSession is
- * deliberately mode-independent. This keeps credential cleanup available
- * when config.toml is malformed or contains an invalid auth.storage value.
- */
+/** Resolve the active storage mode while allowing logout with malformed config. */
 export async function createLogoutCommandDependencies(): Promise<
   Pick<AuthCommandDependencies, "authStorage" | "authDiagnostics" | "mcpUrl">
 > {
   return withTelemetrySpan("container.create-logout-command", async () => {
     const fileSystemService = new FileSystemServiceImpl();
+    const config = await loadAuthConfig(fileSystemService).catch(
+      (error: unknown) => {
+        if (!(error instanceof AuthConfigError)) throw error;
+        return {
+          storage: "keychain" as const,
+          configPath: getAuthConfigPath(fileSystemService),
+        };
+      },
+    );
     return {
       authStorage: createAuthStorageForMode(
         fileSystemService,
-        "keychain",
-        getAuthConfigPath(fileSystemService),
+        config.storage,
+        config.configPath,
       ),
       authDiagnostics: new AuthDiagnosticsStorage(fileSystemService),
       mcpUrl: getMcpStorageKeyUrl(),

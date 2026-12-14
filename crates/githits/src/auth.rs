@@ -524,6 +524,138 @@ mod tests {
         assert_eq!(submitted.load(Ordering::Relaxed), 1);
     }
 
+    #[tokio::test]
+    async fn proactive_refresh_surfaces_timeout_after_terminal_rejection() {
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (_home, store) = storage::tests::session_fixture_with_client_clear_timeout(&url);
+        let error = resolve_after_rejected_refresh(listener, &url, store, || {}).await;
+        assert_eq!(error.code, keychain::READ_TIMEOUT_CODE);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn proactive_refresh_surfaces_file_failure_after_terminal_rejection() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (home, store) = storage::tests::session_fixture_at_scope(&url);
+        let transaction = store.clone().acquire().unwrap();
+        let mut token = transaction.tokens().unwrap().unwrap();
+        let now = OffsetDateTime::now_utc();
+        token.created_at = format_timestamp(now - time::Duration::minutes(59));
+        token.expires_at = format_timestamp(now + time::Duration::minutes(1));
+        transaction.save_tokens(&token).unwrap();
+        drop(transaction);
+
+        let directory = home.path().join("config/auth");
+        let permissions = fs::metadata(&directory).unwrap().permissions();
+        let read_only = fs::Permissions::from_mode(0o500);
+        fs::set_permissions(&directory, read_only.clone()).unwrap();
+        let can_write = tempfile::tempfile_in(&directory).is_ok();
+        fs::set_permissions(&directory, permissions.clone()).unwrap();
+        if can_write {
+            return;
+        }
+        let blocked = directory.clone();
+        let error = resolve_after_rejected_refresh(listener, &url, store, move || {
+            fs::set_permissions(&blocked, read_only).unwrap();
+        })
+        .await;
+        fs::set_permissions(&directory, permissions).unwrap();
+        assert_eq!(error.code, "UNKNOWN");
+    }
+
+    #[tokio::test]
+    async fn proactive_refresh_keeps_valid_bearer_after_discovery_failure() {
+        use tokio::{io::AsyncWriteExt, net::TcpListener};
+
+        for (status, body) in [("403 Forbidden", "{}"), ("200 OK", "{truncated")] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let (_home, store) = storage::tests::session_fixture_at_scope(&url);
+            let transaction = store.clone().acquire().unwrap();
+            let mut token = transaction.tokens().unwrap().unwrap();
+            let now = OffsetDateTime::now_utc();
+            token.created_at = format_timestamp(now - time::Duration::minutes(59));
+            token.expires_at = format_timestamp(now + time::Duration::minutes(1));
+            transaction.save_tokens(&token).unwrap();
+            drop(transaction);
+
+            let server = tokio::spawn(async move {
+                let mut socket = read_fixture_request(
+                    &listener,
+                    "GET /.well-known/oauth-authorization-server HTTP/1.1",
+                )
+                .await;
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            });
+            let credential =
+                tokio::time::timeout(std::time::Duration::from_secs(5), session::resolve(store))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+            server.await.unwrap();
+            assert!(credential.bearer == BearerToken::new(&token.access_token).unwrap());
+        }
+    }
+
+    async fn resolve_after_rejected_refresh(
+        listener: tokio::net::TcpListener,
+        url: &str,
+        store: Arc<LocalAuth>,
+        before_rejection: impl FnOnce() + Send + 'static,
+    ) -> Failure {
+        use tokio::io::AsyncWriteExt;
+
+        let metadata = json!({
+            "authorization_endpoint": format!("{url}/authorize"),
+            "registration_endpoint": format!("{url}/register"),
+            "token_endpoint": format!("{url}/token")
+        });
+        let server = tokio::spawn(async move {
+            let mut before_rejection = Some(before_rejection);
+            for (route, status, body) in [
+                (
+                    "GET /.well-known/oauth-authorization-server HTTP/1.1",
+                    "200 OK",
+                    metadata.to_string(),
+                ),
+                (
+                    "POST /token HTTP/1.1",
+                    "400 Bad Request",
+                    r#"{"error":"invalid_client"}"#.to_owned(),
+                ),
+            ] {
+                let mut socket = read_fixture_request(&listener, route).await;
+                if status == "400 Bad Request" {
+                    before_rejection.take().unwrap()();
+                }
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let result =
+            tokio::time::timeout(std::time::Duration::from_secs(5), session::resolve(store))
+                .await
+                .unwrap();
+        server.await.unwrap();
+        result.err().expect("rejected bearer cannot be reused")
+    }
+
     async fn read_fixture_request(
         listener: &tokio::net::TcpListener,
         route: &str,

@@ -1,6 +1,7 @@
 import type { AuthStorageMode } from "./auth-config.js";
 import type {
   AuthStorage,
+  ClearAuthSessionOptions,
   ClientRegistration,
   TokenData,
 } from "./auth-storage.js";
@@ -102,8 +103,11 @@ export class ModeAwareFileAuthStorage implements AuthStorage {
     await this.storage.saveAuthSession(baseUrl, client, tokens);
   }
 
-  clearAuthSession(baseUrl: string): Promise<void> {
-    return this.storage.clearAuthSession(baseUrl);
+  clearAuthSession(
+    baseUrl: string,
+    options?: ClearAuthSessionOptions,
+  ): Promise<void> {
+    return this.storage.clearAuthSession(baseUrl, options);
   }
 
   getStorageLocation(): string {

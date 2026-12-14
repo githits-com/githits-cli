@@ -1,5 +1,44 @@
 # Open backlog
 
+## Preserve rotated OAuth sessions across credential reads
+
+The cold review of PR #683 found that both clients can lose a rotated refresh
+token if a post-exchange credential read fails. Released TypeScript CLI
+`v0.44.0` already rereads before saving. The typed keychain read deadline added
+in #667 is absent from that release. The published `@githits/mcp` package
+delegates credential access to its host.
+
+Auth storage owns the session and the existing shared `auth.lock`. Audit
+supported credential writers before using the locked snapshot to commit
+rotated credentials. Preserve comparison for any writer path that bypasses
+the lock. Exercise a real macOS keychain prompt, both orders of concurrent
+login/logout in separate processes, a malformed successful OAuth response,
+and Windows chunk data and sentinel failures.
+
+PR #683 retains retryable `KEYCHAIN_TIMEOUT` when proactive credential reads
+stall. Continuing with a cached bearer can use the previous account after
+concurrent sign-in, or a rejected session whose cleanup did not complete.
+Review the equivalent unconfirmed-session risk in existing TypeScript
+fallback after other local storage failures when the transaction can
+establish current session identity. Cover a failed terminal clear with a
+legacy credential that becomes readable later. The same audit should verify
+the interactive `githits init` non-throwing probe and login's existing-token
+check when the companion registration is absent.
+
+## Keep Linux file-mode logout responsive with a locked inactive keychain
+
+Native Linux file-mode logout can enter a Secret Service unlock prompt while
+clearing an inactive credential. That code exists at the `mcp-v0.44.0` tag
+but is outside the published MCP package. Test the released TypeScript CLI's
+N-API adapter separately.
+
+The Linux adapter owns non-interactive discovery of locked items. File-mode
+logout clears the canonical and legacy files, deletes unique unlocked
+inactive matches, and reports when a locked inactive credential still needs
+cleanup. Mock Secret Service should prove there is no unlock or delete
+request for a locked match in file mode. Cover unlocked matches, duplicate
+entries, interactive keychain mode and the existing kernel keyring fallback.
+
 ## Validation error recovery after PkgSeer phases 3-4
 
 Deferred from the completed version/ref recovery work in PR #485. Start after

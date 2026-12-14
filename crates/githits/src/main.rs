@@ -148,6 +148,9 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
             | Command::Code {
                 command: CodeCommand::Diff(_),
             }
+            | Command::Pkg {
+                command: PackageCommand::Vulns(_),
+            }
     ) && let Some(auto_login) = &auto_login
         && let Err(exit) = auto_login.run().await
     {
@@ -175,7 +178,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         } => args.run().await,
         Command::Pkg {
             command: PackageCommand::Vulns(args),
-        } => args.run().await,
+        } => args.run(auto_login).await,
         Command::Pkg {
             command: PackageCommand::Changelog(args),
         } => args.run().await,

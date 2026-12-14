@@ -848,6 +848,46 @@ fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn zig_vulnerability_report_is_rejected_by_cli_and_mcp() {
+    let expected: Value = serde_json::from_str(include_str!(
+        "../../githits-api/tests/fixtures/unsupported-zig-vulnerability.json"
+    ))
+    .unwrap();
+    let command = || {
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+        command
+    };
+    for spec in ["zig:foo", "zig:foo@v1.0.0"] {
+        let output = command()
+            .env("GITHITS_ENV", "invalid-mode")
+            .env_remove("GITHITS_API_TOKEN")
+            .args(["pkg", "vulns", spec, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr).unwrap(),
+            expected
+        );
+
+        let result = call_mcp_tool(
+            &mut command(),
+            "pkg_vulns",
+            serde_json::json!({"target":spec,"format":"json"}),
+        );
+        assert_eq!(result["isError"], true);
+        let response: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(response, expected);
+    }
+}
+
+#[test]
 fn pypi_bundled_evidence_reaches_cli_and_mcp() {
     use serde_json::json;
 
@@ -1125,9 +1165,9 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                                 .lines()
                                 .any(|line| line.starts_with("GitHits is still importing "))
                         );
-                        assert!(flat.contains("CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 17:45 UTC)."));
+                        assert!(flat.contains("CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 2026-12-10 17:45 UTC)."));
                         assert!(flat.contains(&format!(
-                            "{importing_message} Retry when the import finishes (retry after 16:30 UTC)."
+                            "{importing_message} Retry when the import finishes (retry after 2026-12-10 16:30 UTC)."
                         )));
                         assert!(flat.contains(&format!(
                             "CVE-fixture-future, CVE-fixture-other: {new_gap_message} {new_gap_step}"
