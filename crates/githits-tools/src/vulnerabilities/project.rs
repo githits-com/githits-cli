@@ -102,9 +102,10 @@ impl VulnerabilityOutcome {
             result["transitive"] = self.transitive_json();
         }
         if let Some(related) = &self.related
-            && (!compact || !related.is_empty())
+            && (!compact || related.total_count > 0)
         {
             let advisories = related
+                .entries
                 .iter()
                 .map(|row| {
                     let mut projected = advisory(row, compact);
@@ -115,7 +116,7 @@ impl VulnerabilityOutcome {
                     projected
                 })
                 .collect::<Vec<_>>();
-            result["related"] = json!({"totalCount":advisories.len(),"advisories":advisories});
+            result["related"] = json!({"totalCount":related.total_count,"advisories":advisories});
         }
 
         if let Some(requested) = &self.query.target.version
@@ -226,8 +227,14 @@ impl VulnerabilityOutcome {
                     "resolvedVersion":row.version,
                     "severityLabel":severity_band(row.severity_score),
                     "severityType":row.severity_type, "isMalicious":row.is_malicious,
-                    "assessmentStatus":row.assessment_status.to_ascii_uppercase(),
-                    "assessmentReasons":row.assessment_reasons,
+                    "assessmentStatus":match row.assessment_status.as_str() {
+                        "affected" | "non_affecting" => None,
+                        "unknown" => Some("UNKNOWN"),
+                        "not_assessed" => Some("NOT_ASSESSED"),
+                        "unsupported" => Some("UNSUPPORTED"),
+                        other => Some(other),
+                    },
+                    "assessmentReasons":some_items(&row.assessment_reasons),
                     "affectsResolvedVersion":row.assessment_status == "affected",
                     "matchedAffectedVersionRanges":row.matched_affected_version_ranges,
                     "fixedIn":row.fixed_in_versions, "nearestFixedVersion":row.nearest_fixed_version,

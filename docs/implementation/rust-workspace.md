@@ -178,8 +178,15 @@ commit, and lists advisory IDs. Verbose reports can select advisory metadata fro
 and join it by group member ID. The public API owns registry admission, distinct
 counts, group membership and row classification. It supplies each bundled
 group's highest score and advisory IDs grouped by severity band, score and
-score type under `component_severity`. Both formats request Related rows, independently paginated and labeled as
-unproved for the inspected release. JSON also requests summary coverage. Compact JSON carries the score buckets under `componentSeverity`. It
+score type under `component_severity`. Both formats separate Related rows
+whose applicability to the inspected release is unproved. A verified vcpkg
+source fix identifies the release whose source contains the upstream fix.
+Compact MCP text shows up to five Related rows from the initial response,
+reports the full count when rows are omitted and never follows a Related
+cursor. In a combined request, `limit` controls only the package page.
+CLI text, verbose MCP and JSON paginate Related rows independently.
+JSON also requests summary coverage. Compact JSON carries the score buckets
+under `componentSeverity`. It
 includes the relevant advisory record URL and keeps Related rows outside the
 direct package counts. Text counts advisory IDs per band. Verbose JSON uses
 the score buckets to attach severity to each advisory. The client preserves
@@ -213,6 +220,10 @@ occurrence and severity counts cover the full selected scope, including rows
 omitted when `transitive.truncated` is true. Per-package occurrence counts
 are only populated for complete lists. An unavailable requested graph is
 `transitive: null`, distinct from a zero count and an unrequested graph.
+Dependency occurrences follow the [assessment contract](package-vulnerability-assessments.md).
+JSON omits implied statuses and empty reasons and preserves unfamiliar
+status and reason strings. Text omits reasons on confirmed matches and
+points to the host's unknown-scope option when unresolved rows are excluded.
 The API supplies matched ranges, publisher fixes, the nearest confirmed
 higher fix when available, and original links. It does not expose graph
 calculation time, per-package excluded counts, full historical advisory

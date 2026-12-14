@@ -29,6 +29,8 @@ pub struct VulnerabilityInput {
     pub format: Format,
 }
 
+const MCP_PREVIEW: u16 = 5;
+
 pub struct VulnerabilityQuery {
     target: Target,
     scope: Option<VulnerabilityScope>,
@@ -37,7 +39,12 @@ pub struct VulnerabilityQuery {
     include_bundled_details: bool,
     json_output: bool,
     include_transitive: bool,
-    transitive_limit: Option<u16>,
+    compact_mcp: bool,
+}
+
+struct RelatedAdvisories {
+    entries: Vec<VulnerabilityAdvisory>,
+    total_count: u64,
 }
 
 pub struct VulnerabilityOutcome {
@@ -46,7 +53,7 @@ pub struct VulnerabilityOutcome {
     summary: VulnerabilitySummary,
     advisories: Vec<VulnerabilityAdvisory>,
     transitive: Option<githits_api::VulnerabilityTransitive>,
-    related: Option<Vec<VulnerabilityAdvisory>>,
+    related: Option<RelatedAdvisories>,
     bundled: Vec<VulnerabilityBundledGroup>,
     bundled_advisories: HashMap<String, VulnerabilityAdvisory>,
     upgrade_paths: Vec<String>,
@@ -108,11 +115,9 @@ impl VulnerabilityInput {
             include_withdrawn: self.include_withdrawn,
             include_bundled_details: self.verbose == Some(true),
             include_transitive: self.include_transitive == Some(true),
-            transitive_limit: (self.include_transitive == Some(true)
-                && syntax == VulnerabilitySyntax::Mcp
+            compact_mcp: syntax == VulnerabilitySyntax::Mcp
                 && self.format == Format::Text
-                && self.verbose != Some(true))
-            .then_some(5),
+                && self.verbose != Some(true),
             json_output: self.format == Format::Json,
         })
     }
@@ -138,7 +143,8 @@ impl VulnerabilityQuery {
             name: &self.target.name,
             version: self.target.version.as_deref(),
             fields: &fields,
-            transitive_advisory_limit: self.transitive_limit,
+            transitive_advisory_limit: (self.include_transitive && self.compact_mcp)
+                .then_some(MCP_PREVIEW),
             scope: self.scope,
             min_severity: self.min_severity,
             include_withdrawn: self.include_withdrawn,
@@ -180,8 +186,13 @@ impl VulnerabilityQuery {
             .await?;
         project::sort_advisories(&mut advisories);
 
-        let related = if let Some(first) = vulnerabilities.related {
-            Some(
+        let related = if let Some(mut first) = vulnerabilities.related {
+            let total_count = first.page_info.total_count;
+            let entries = if self.compact_mcp {
+                // On a combined request, limit controls only the package page.
+                first.entries.truncate(usize::from(MCP_PREVIEW));
+                first.entries
+            } else {
                 self.collect_pages(
                     api,
                     &package,
@@ -194,8 +205,12 @@ impl VulnerabilityQuery {
                     first,
                     None,
                 )
-                .await?,
-            )
+                .await?
+            };
+            Some(RelatedAdvisories {
+                entries,
+                total_count,
+            })
         } else {
             None
         };

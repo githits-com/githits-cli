@@ -913,7 +913,7 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             "entries":(0..5).map(|id|json!({
                 "registry":"npm","name":"dep","version":"1.0.0","osv_id":format!("GHSA-{id}"),
                 "severity_score":7.5,"severity_type":"CVSS_V3","assessment_status":"affected",
-                "assessment_reasons":[],"matched_affected_version_ranges":["<1.2.0"],
+                "assessment_reasons":["future_Reason"],"matched_affected_version_ranges":["<1.2.0"],
                 "fixed_in_versions":["1.2.0"],"nearest_fixed_version":"1.3.0",
                 "advisory_publications":[{"source":"osv","advisory_id":"original","advisory_url":"https://example.org/advisory"}]
             })).collect::<Vec<_>>()}
@@ -955,8 +955,12 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             ]
         );
         assert_eq!(calls[0].transitive_limit, limit);
-        assert_eq!(calls[1].fields, [Related]);
-        assert_eq!(calls[1].transitive_limit, None);
+        if limit.is_some() {
+            assert_eq!(calls.len(), 1);
+        } else {
+            assert_eq!(calls[1].fields, [Related]);
+            assert_eq!(calls[1].transitive_limit, None);
+        }
         let report = outcome.json();
         assert_eq!(report["summary"]["total"], 1);
         let graph = &report["transitive"];
@@ -967,6 +971,9 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         assert_eq!(graph["truncated"], true);
         let dep = &graph["packages"][0];
         assert!(dep.get("occurrenceCount").is_none());
+        let affected = &dep["occurrences"][0];
+        assert!(affected.get("assessmentStatus").is_none());
+        assert_eq!(affected["assessmentReasons"], json!(["future_Reason"]));
         assert_eq!(
             dep["occurrences"][0]["advisoryPublications"][0]["url"],
             "https://example.org/advisory"
@@ -978,8 +985,10 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             width: 56,
         });
         assert!(text.contains("Related vulnerabilities"));
-        assert!(text.contains("source fix") && text.contains("2.2.0"));
-        assert!(text.contains("other"));
+        assert!(text.contains("Upstream fix verified in vcpkg source: 2.2.0"));
+        assert!(!text.contains("future_Reason"));
+        assert_eq!(text.contains("other"), limit.is_none());
+        assert_eq!(text.contains("Showing 1 of 2"), limit.is_some());
         assert!(text.contains("Showing 5 of 13"));
         assert_eq!(text.contains("verbose=true"), limit.is_some());
         assert!(text.contains("Matched <1.2.0"));
@@ -1024,5 +1033,101 @@ async fn unavailable_graph_is_distinct_from_unrequested_or_zero_findings() {
             calls[0].fields.contains(&VulnerabilityGroup::Evidence),
             enabled
         );
+    }
+}
+
+#[tokio::test]
+async fn compact_mcp_shows_the_related_total_without_following_a_cursor() {
+    use githits_tools::{VulnerabilitySyntax::Mcp, VulnerabilityTextOptions};
+    for size in [0, 5, 8] {
+        let mut first = page(&[row("root")], 1, None, false);
+        summary(&mut first, 1, &[]);
+        let rows = (0..size)
+            .map(|id| row(&format!("related-{id}")))
+            .collect::<Vec<_>>();
+        first["vulnerabilities"]["related"] =
+            page(&rows, 101, Some("next"), false)["vulnerabilities"]["advisories"].take();
+        let api = Fixture::new([Ok(first)]);
+        let result = input("npm:fixture", Format::Text)
+            .prepare_for(Mcp)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        let text = result.text(VulnerabilityTextOptions {
+            syntax: Mcp,
+            verbose: false,
+            color: false,
+            width: 80,
+        });
+        assert!(text.contains("root"));
+        assert!(text.contains(&format!("Showing {} of 101", size.min(5))));
+        assert!(text.contains("verbose=true or format=json"));
+        assert!(!text.contains("related-5"));
+        assert_eq!(text.contains("related-4"), size >= 5);
+    }
+}
+
+#[tokio::test]
+async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() {
+    use githits_tools::{
+        VulnerabilitySyntax::{Cli, Mcp},
+        VulnerabilityTextOptions,
+    };
+    for (scope, status) in [
+        ("affected", "affected"),
+        ("non_affecting", "non_affecting"),
+        ("unknown", "unknown"),
+        ("all", "pending_Review"),
+    ] {
+        let mut first = page(&[], 0, None, false);
+        summary(&mut first, 0, &[]);
+        first["filters"]["advisory_scope"] = json!(scope);
+        let unknown = matches!(scope, "unknown" | "all");
+        first["vulnerabilities"]["transitive"] = json!({
+            "resolved_version_count":2,"affected_package_count":u64::from(scope=="affected"),
+            "affected_finding_count":u64::from(scope=="affected"),"non_affecting_finding_count":u64::from(scope=="non_affecting"),
+            "unknown_finding_count":1,"advisories":{"total_count":1,"package_count":1,"truncated":false,
+            "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
+            "entries":[{"registry":"npm","name":"dep","version":"1.0.0","osv_id":"GHSA-one",
+            "severity_score":7.5,"assessment_status":status,
+            "assessment_reasons":if unknown {vec!["future_Reason"]}else{vec![]},
+            "matched_affected_version_ranges":if scope=="affected" {vec!["<2"]}else{vec![]}}]}
+        });
+        let api = Fixture::new([Ok(first)]);
+        let mut args = input("npm:fixture", Format::Json);
+        args.advisory_scope = Some(scope.into());
+        args.include_transitive = Some(true);
+        let result = args.prepare().unwrap().run(&api).await.unwrap();
+        let occurrence = &result.json()["transitive"]["packages"][0]["occurrences"][0];
+        if unknown {
+            assert_eq!(
+                occurrence["assessmentStatus"],
+                if scope == "unknown" {
+                    "UNKNOWN"
+                } else {
+                    status
+                }
+            );
+            assert_eq!(occurrence["assessmentReasons"], json!(["future_Reason"]));
+        } else {
+            assert!(occurrence.get("assessmentStatus").is_none());
+            assert!(occurrence.get("assessmentReasons").is_none());
+        }
+        for syntax in [Cli, Mcp] {
+            let text = result.text(VulnerabilityTextOptions {
+                syntax,
+                verbose: false,
+                color: false,
+                width: 80,
+            });
+            assert_eq!(text.contains("--scope unknown"), !unknown && syntax == Cli);
+            assert_eq!(
+                text.contains("advisory_scope=\"unknown\""),
+                !unknown && syntax == Mcp
+            );
+            assert_eq!(text.contains("reasons below"), scope == "unknown");
+            assert_eq!(text.contains("future_Reason"), unknown);
+        }
     }
 }
