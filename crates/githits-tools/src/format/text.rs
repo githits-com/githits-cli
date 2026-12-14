@@ -540,3 +540,30 @@ fn wrap_tokens<'a>(
     }
     lines.join("\n")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_prose_preserves_quoted_operands_and_standalone_commands() {
+        let target = "\"github:org/repo@release  candidate\u{a0}1\"";
+        assert_eq!(
+            wrap_terminal_prose(&format!("Use {target} instead."), 24),
+            format!("Use\n{target}\ninstead.")
+        );
+        let command = "githits settings terms accept";
+        let login = "npx githits@latest login";
+        assert_eq!(
+            wrap_terminal_prose(
+                &format!("  Authenticate again:\n  {command}\n\n  {login}"),
+                24
+            ),
+            format!("  Authenticate again:\n{command}\n\n{login}")
+        );
+        assert_eq!(
+            wrap_terminal_prose("  githits login", 24),
+            "  githits login"
+        );
+    }
+}

@@ -395,6 +395,10 @@ def check_research_terminal(server, entry, research_path):
         assert "00:00 UTC" in " ".join(stderr.split()) and "\x1b" not in stderr
         assert "githits search --in 'npm:express' -- 'your query'" in stderr.splitlines()
         assert all(len(line) <= 24 or line.startswith("githits search ") for line in stderr.splitlines())
+        _, _, wide, _ = run(server, entry, RESEARCH_ARGS, tty=(False, False),
+                            stderr_width=200, seed="env", mode="daily")
+        assert " ".join(wide.split()) == " ".join(stderr.split())
+        assert all(len(line) <= 80 for line in wide.splitlines())
         code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, tty=(False, False), stderr_width=24)
         assert code == 1 and not stdout and not calls
         assert "githits login" in stderr

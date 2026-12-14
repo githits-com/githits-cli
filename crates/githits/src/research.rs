@@ -201,7 +201,7 @@ async fn execute_mcp(
 }
 
 fn cli_diagnostic(error: &Failure) -> String {
-    let width = crate::terminal::stderr_width(80);
+    let width = crate::terminal::stderr_width(80).min(80);
     let auth = matches!(
         error.code,
         "AUTH_REQUIRED" | "REAUTH_REQUIRED" | "TERMS_ACCEPTANCE_REQUIRED"

@@ -163,7 +163,7 @@ and line breaks. JSON mode preserves `display_markdown` and any returned
 Both interactive CLIs fit the narrowing animation to one stderr row on
 each frame. They reserve cells for the mark and separator, then shorten
 the label at a grapheme boundary. The native CLI wraps diagnostic prose
-and hints at stderr width after adding any retry guidance. Login commands
+and hints at stderr width up to 80 columns after adding any retry guidance. Login commands
 and the daily-limit search example occupy their own lines. Piping output
 and `--json` suppress it. MCP sends request-scoped progress notifications only
 when the caller supplies a progress token. The live sequence becomes the
