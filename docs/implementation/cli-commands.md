@@ -844,7 +844,7 @@ the release is unconfirmed. An incomplete assessment with zero findings
 does not establish that the release is unaffected. A failed lookup returns
 an error in its position and sets exit status 1. Other results stay on stdout.
 
-#### Check a single package
+#### Check a single package with the published npm CLI
 
 Full current OSV source Markdown is available with
 `githits pkg vulns <spec> --details` for selected direct rows, or
