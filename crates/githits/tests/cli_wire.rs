@@ -2934,6 +2934,10 @@ fn expired_credential_distinguishes_transient_oauth_failures_from_rejection() {
                 assert!(stderr.starts_with(message), "{code}: {stderr}");
                 assert_eq!(stderr.contains("Try again."), retryable, "{code}");
                 assert_eq!(stderr.contains("githits login"), cleared, "{code}");
+                assert_eq!(
+                    stderr.contains("\n\nIf this keeps happening, contact support@githits.com."),
+                    code == "PROTOCOL_ERROR"
+                );
             } else {
                 let error: Value = serde_json::from_slice(&result.stderr).unwrap();
                 assert_eq!(error["code"], code);

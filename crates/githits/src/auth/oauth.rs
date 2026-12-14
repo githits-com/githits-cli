@@ -115,9 +115,7 @@ impl DiscoveryError {
         match self {
             Self::Failed(error) => error,
             Self::Status(status) => http_error("The GitHits sign-in service returned", status),
-            Self::InvalidJson | Self::MissingEndpoints => {
-                protocol_error("The GitHits sign-in service returned an incomplete response.")
-            }
+            Self::InvalidJson | Self::MissingEndpoints => incomplete_response(),
         }
     }
 }
@@ -204,7 +202,7 @@ pub(super) async fn refresh(
             .into(),
         });
     }
-    let invalid = || protocol_error("The GitHits sign-in service returned an incomplete response.");
+    let invalid = incomplete_response;
     decode_tokens(
         serde_json::from_slice(&bytes).map_err(|_| invalid())?,
         false,
@@ -421,6 +419,13 @@ fn oauth_url(value: &str, message: &str) -> Result<Url, Failure> {
 
 pub(super) fn protocol_error(message: impl Into<String>) -> Failure {
     Failure::new("PROTOCOL_ERROR", message, false)
+}
+
+fn incomplete_response() -> Failure {
+    Failure {
+        details: Some(json!({"action": "If this keeps happening, contact support@githits.com."})),
+        ..protocol_error("The GitHits sign-in service returned an incomplete response.")
+    }
 }
 
 fn http_error(message: &str, status: StatusCode) -> Failure {

@@ -276,8 +276,9 @@ pub(crate) async fn logout() -> ExitCode {
                 super::write_stderr(githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80)));
             }
             if !outcome.keychain_needs_attention.is_empty() {
-                let warning = "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain and rerun your logout command with `GITHITS_AUTH_STORAGE=keychain`. Approve any prompts.";
-                super::write_stderr(githits_tools::wrap_terminal_prose(warning, crate::terminal::stderr_width(80)));
+                let warning = "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain, approve any prompts, and run:";
+                let prompt = githits_tools::wrap_terminal_prose(warning, crate::terminal::stderr_width(80));
+                super::write_stderr(format!("{prompt}\n  GITHITS_AUTH_STORAGE=keychain githits logout"));
             }
             outcome.result?;
             Ok("Logged out.\n".into())
