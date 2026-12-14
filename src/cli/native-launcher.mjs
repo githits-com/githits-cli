@@ -9,7 +9,9 @@ import { pathToFileURL } from "node:url";
 /** @param {string} message */
 function fail(message) {
   if (process.argv.slice(2).includes("--json")) {
-    console.error(JSON.stringify({ error: message, code: "UNKNOWN", retryable: false }));
+    console.error(
+      JSON.stringify({ error: message, code: "UNKNOWN", retryable: false }),
+    );
   } else {
     const width = process.stderr.columns || 80;
     let line = "githits:";
@@ -32,13 +34,19 @@ async function launch() {
   /** @type {typeof import("./native-targets.mjs")} */
   const { targets } = await import(new URL("./native-targets.mjs", entry).href);
   const platform = `${process.platform}-${process.arch}`;
-  const target = targets.find(t => t.os === process.platform && t.cpu === process.arch);
+  const target = targets.find(
+    (t) => t.os === process.platform && t.cpu === process.arch,
+  );
   if (!target) {
-    return fail(`Unsupported platform ${platform}. Use a supported Node platform or install the last TypeScript CLI release.`);
+    return fail(
+      `Unsupported platform ${platform}. Use a supported Node platform or install the last TypeScript CLI release.`,
+    );
   }
 
   const require = createRequire(entry);
-  const { version } = JSON.parse(readFileSync(new URL("../package.json", entry), "utf8"));
+  const { version } = JSON.parse(
+    readFileSync(new URL("../package.json", entry), "utf8"),
+  );
   const reinstall = `Reinstall githits@${version} from the same source with --include=optional.`;
   let manifest, installed;
   try {
@@ -48,17 +56,28 @@ async function launch() {
     return fail(`Missing or invalid ${target.name}. ${reinstall}`);
   }
   if (installed.version !== version) {
-    return fail(`Found ${target.name}@${installed.version}, expected ${version}. ${reinstall}`);
+    return fail(
+      `Found ${target.name}@${installed.version}, expected ${version}. ${reinstall}`,
+    );
   }
-  const child = spawn(join(dirname(manifest), target.executable), process.argv.slice(2), {
-    stdio: "inherit",
-    env: { ...process.env, GITHITS_LAUNCHER_PIDS: `${process.pid},${process.ppid}` },
-  });
+  const child = spawn(
+    join(dirname(manifest), target.executable),
+    process.argv.slice(2),
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        GITHITS_LAUNCHER_PIDS: `${process.pid},${process.ppid}`,
+      },
+    },
+  );
   const interrupt = () => child.kill("SIGINT");
   const terminate = () => child.kill("SIGTERM");
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
-  child.on("error", err => fail(`Cannot run ${target.name}. ${err.message}. ${reinstall}`));
+  child.on("error", (err) =>
+    fail(`Cannot run ${target.name}. ${err.message}. ${reinstall}`),
+  );
   child.on("close", (code, signal) => {
     process.off("SIGINT", interrupt);
     process.off("SIGTERM", terminate);

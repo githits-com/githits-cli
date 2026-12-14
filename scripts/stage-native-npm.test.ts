@@ -78,6 +78,18 @@ it("launches the matching optional package locally with unchanged streams, argv,
     expect(mismatch.stderr).toContain(manifest.version);
     expect(mismatch.stderr).toContain("0.0.0");
     await install(manifest.version);
+    const noBin = launch(entry);
+    expect(noBin.status).toBe(1);
+    expect(noBin.stdout).toBe("");
+    expect(noBin.stderr).toContain(`Cannot run ${target.name}`);
+    const noBinJson = launch(entry, "--json");
+    expect(noBinJson.status).toBe(1);
+    expect(noBinJson.stdout).toBe("");
+    expect(JSON.parse(noBinJson.stderr)).toEqual({
+      error: expect.stringContaining(`Cannot run ${target.name}`),
+      code: "UNKNOWN",
+      retryable: false,
+    });
     await copyFile(node, join(dir, target.executable));
     if (process.platform !== "win32") {
       const link = join(root, "node_modules", ".bin", "githits");

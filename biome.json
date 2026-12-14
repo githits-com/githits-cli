@@ -3,6 +3,7 @@
   "files": {
     "includes": [
       "**/*.ts",
+      "src/**/*.mjs",
       "**/*.json",
       "**/*.yml",
       "**/*.yaml",

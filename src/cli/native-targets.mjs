@@ -3,7 +3,10 @@
 /** @param {string} os @param {string} cpu @param {string} triple @param {string} runner */
 function target(os, cpu, triple, runner) {
   return {
-    os, cpu, triple, runner,
+    os,
+    cpu,
+    triple,
+    runner,
     name: `@githits/cli-${os}-${cpu}`,
     executable: os === "win32" ? "bin/githits.exe" : "bin/githits",
   };
