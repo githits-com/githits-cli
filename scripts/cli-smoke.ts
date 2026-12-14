@@ -1368,8 +1368,10 @@ function withoutCorpusRows(
 ): string {
   const row =
     /^(?:OSV registry|CVE compatible import|GitHub project poll|OSV repository): [^\n]+(?:\n {2}(?:full |success |\d{4}-)[^\n]*)?(?:\n|$)/gm;
+  // Wrapped evidence continues at two spaces. Require corpus vocabulary
+  // throughout each continuation so an indented action still compares.
   const compact =
-    /^(?:Records|Empty|Partial|Unavailable|Not checked): (?:OSV registry|CVE|GitHub project|OSV repo|vcpkg ports)\b[^\n]*(?:\n|$)/gm;
+    /^(?:Records|Empty|Partial|Unavailable|Not checked): (?:OSV registry|CVE|GitHub project|OSV repo|vcpkg ports)\b[^\n]*(?:\n {2}(?:(?:OSV|registry|repo|CVE|GitHub|project|vcpkg|ports|Records|Empty|Partial|Unavailable|Not|checked|untracked|refresh|failed|partial|running|history|unavailable|no|poll|yet)\b|[ (),:|])+(?=$))*(?:\n|$)/gm;
   if (!actual.match(compact) && expected.match(compact)) {
     known.push("advisory corpus checks");
     return expected.replace(compact, "").replace(/\n{3,}/g, "\n\n");

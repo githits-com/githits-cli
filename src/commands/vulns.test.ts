@@ -466,11 +466,25 @@ it("retains an exact project GHSA independently of an OSV miss", async () => {
     createMockAdvisoryService({ lookup: async () => [lookup] }),
   );
   expect(results[0]?.status).toBe("partial");
-  expect(buildVulnsResponse(results).results[0]?.githubProjectRecords).toEqual(
-    lookup.githubProjectRecords,
-  );
+  expect(buildVulnsResponse(results).results[0]?.githubProjectRecords).toEqual([
+    {
+      osvId: id,
+      summary: "Fetch response size",
+      sourceUrl: `https://github.com/axios/axios/security/advisories/${id}`,
+      affected: lookup.githubProjectRecords[0]?.affected ?? [],
+    },
+  ]);
   const text = formatVulns(results);
   expect(text).toContain("npm:axios >=1.16.0 | no patch declared");
   expect(text).toContain("NOT_FOUND: No OSV advisory.");
   expect(text).not.toContain("Check the original publication");
+
+  const project = results[0]?.lookup?.githubProjectRecords?.[0];
+  if (!project) throw new Error("Missing project fixture");
+  project.summary = "No summary available";
+  expect(text.indexOf("NOT_FOUND:")).toBeLessThan(text.indexOf("npm:axios"));
+  expect(formatVulns(results)).not.toContain(project.summary);
+  expect(
+    buildVulnsResponse(results).results[0]?.githubProjectRecords?.[0],
+  ).not.toHaveProperty("summary");
 });

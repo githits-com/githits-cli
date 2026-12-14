@@ -1962,6 +1962,19 @@ it("checks native unknown coverage and counts when GraphQL supplies scoped check
   const verdict = "No known direct vulnerabilities found.";
   const caveat = "Source coverage and feed freshness unavailable.";
   const checks = "Empty: OSV registry, GitHub project (untracked)";
+  const wrapped =
+    "Records: OSV registry, CVE, OSV repo | Empty: GitHub project\n  (untracked)";
+  expect(
+    comparePkgInfoText("Overview", `Overview\n\n${wrapped}`).unexpected,
+  ).toEqual([]);
+  expect(
+    compareVulnerabilityText(`${verdict}\n${caveat}`, `${verdict}\n${wrapped}`)
+      .unexpected,
+  ).toEqual([]);
+  expect(
+    comparePkgInfoText("Overview", `Overview\n\n${wrapped}\n  Check a release`)
+      .unexpected,
+  ).not.toEqual([]);
   expect(
     compareVulnerabilityText(
       `${verdict}\n${caveat}`,

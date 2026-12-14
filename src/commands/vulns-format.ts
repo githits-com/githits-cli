@@ -164,24 +164,6 @@ export function formatVulns(
     add(
       `${input}${report.status === "success" ? "" : ` | ${report.status}`}${count}${advisory?.withdrawnAt ? " [WITHDRAWN]" : ""}`,
     );
-    for (const project of report.githubProjectRecords ?? []) {
-      add(
-        `GitHub project original: ${project.osvId}${project.withdrawnAt ? " [WITHDRAWN]" : ""}`,
-      );
-      if (project.summary && project.summary !== summary) add(project.summary);
-      add(project.sourceUrl);
-      for (const entry of project.affected) {
-        const pkg = entry.package;
-        const target = pkg ? `${pkg.ecosystem}:${pkg.name}` : "Affected";
-        const patches = entry.patchedVersions?.trim();
-        const fix = patches
-          ? `source-reported patches: ${patches}`
-          : "no patch declared";
-        add(
-          `  ${target} ${entry.vulnerableVersionRange || "range unavailable"} | ${fix}`,
-        );
-      }
-    }
     const scores = new Map<string, number[]>();
     report.sources?.forEach((source, index) => {
       if (!source.severity || !isEquivalentSource(source)) return;
@@ -252,6 +234,24 @@ export function formatVulns(
       ];
       if (unavailable.length)
         add(`  Missing evidence: ${unavailable.join("; ")}.`);
+    }
+    for (const project of report.githubProjectRecords ?? []) {
+      add(
+        `GitHub project original: ${project.osvId}${project.withdrawnAt ? " [WITHDRAWN]" : ""}`,
+      );
+      if (project.summary && project.summary !== summary) add(project.summary);
+      add(project.sourceUrl);
+      for (const entry of project.affected) {
+        const pkg = entry.package;
+        const target = pkg ? `${pkg.ecosystem}:${pkg.name}` : "Affected";
+        const patches = entry.patchedVersions?.trim();
+        const fix = patches
+          ? `source-reported patches: ${patches}`
+          : "no patch declared";
+        add(
+          `  ${target} ${entry.vulnerableVersionRange || "range unavailable"} | ${fix}`,
+        );
+      }
     }
     if (advisory) {
       add(advisory.url);
