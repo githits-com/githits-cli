@@ -176,10 +176,12 @@ the response through EOF. Trailing bytes are discarded and counted in the
 `GITHITS_DEBUG=http-request` diagnostic. A complete terminal also survives a
 transport failure during close.
 
-After dispatch, Ctrl-C stops the native CLI with exit status 130 and prints
-the interrupted-response guidance on stderr. The server may finish the run.
-JSON mode keeps the structured error and any submitted thread ID. Interrupts
-during initial sign-in do not suggest looking for a submitted run.
+Ctrl-C during initial sign-in or refresh after rejection exits silently.
+After dispatch the native CLI exits 130 with Agent sessions guidance on
+stderr. Until successful response headers or run IDs arrive, receipt is
+uncertain. Text and JSON retain known run and thread IDs, falling back to
+the submitted thread ID. If the stream is draining a complete result or
+error, Ctrl-C returns that event with its normal exit status.
 
 Each native HTTP attempt allows 250 seconds. A local deadline reports
 `details.timeoutMs`. A server TIMEOUT in an HTTP problem or stream event

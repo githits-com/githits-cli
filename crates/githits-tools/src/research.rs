@@ -6,7 +6,9 @@ use githits_api::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-pub use githits_api::{ResearchDisplay, ResearchProgress, ResearchRequest, ResearchSourceFormat};
+pub use githits_api::{
+    ResearchDisplay, ResearchProgress, ResearchRequest, ResearchSourceFormat, ResearchState,
+};
 
 const DAILY_LIMIT: &str = "Research daily request limit reached for this account or project. Try again after 00:00 UTC; do not retry before then. Reuse existing results or use a direct package/code/docs lookup for a specific remaining gap. Report required facts that remain unavailable. If this persists, contact support@githits.com.";
 const REQUEST_LIMIT: &str = "Research request rate limit reached. Wait the returned delay, or pause briefly if none is given, before any Research call, including other targets, questions, or threads. Use direct lookups only for a specific missing fact.";
@@ -95,6 +97,26 @@ pub async fn run_research(
     cli: bool,
     app_url: &str,
 ) -> Result<ResearchDisplay, ResearchFailure> {
+    run_research_with_state(
+        client,
+        request,
+        on_progress,
+        cli,
+        app_url,
+        &mut ResearchState::Idle,
+    )
+    .await
+}
+
+/// Report progress and preserve the outcome if the host stops waiting.
+pub async fn run_research_with_state(
+    client: &ApiClient,
+    request: &ResearchRequest,
+    on_progress: impl FnMut(ResearchProgress) + Send,
+    cli: bool,
+    app_url: &str,
+    state: &mut ResearchState,
+) -> Result<ResearchDisplay, ResearchFailure> {
     // Embedders may construct ResearchRequest without going through prepare.
     validate_operands(
         &request.question,
@@ -102,6 +124,18 @@ pub async fn run_research(
         request.thread_id.as_deref(),
         cli,
     )?;
+    client
+        .research_with_state(request, on_progress, state)
+        .await
+        .map_err(|error| map_failure(error, request, cli, app_url))
+}
+
+fn map_failure(
+    error: ResearchError,
+    request: &ResearchRequest,
+    cli: bool,
+    app_url: &str,
+) -> ResearchFailure {
     let recover =
         |mut error: ToolError, tool_call_id, thread_id: Option<String>, can_have_run: bool| {
             let uncertain = can_have_run
@@ -112,6 +146,7 @@ pub async fn run_research(
                 );
             let mut thread_id = thread_id;
             if uncertain {
+                error.message.push_str(" The run may have completed.");
                 append_recovery(&mut error, app_url);
                 thread_id = thread_id.or_else(|| request.thread_id.clone());
             }
@@ -121,65 +156,60 @@ pub async fn run_research(
                 thread_id,
             }
         };
-    client
-        .research(request, on_progress)
-        .await
-        .map_err(|error| {
-            let problem = match error {
-                ResearchError::Http(problem) | ResearchError::Stream(problem) => problem,
-                ResearchError::Incomplete {
-                    reason,
-                    tool_call_id,
-                    thread_id,
+    let problem = match error {
+        ResearchError::Http(problem) | ResearchError::Stream(problem) => problem,
+        ResearchError::Incomplete {
+            reason,
+            tool_call_id,
+            thread_id,
+        } => {
+            let error = match reason {
+                IncompleteReason::Deadline => ToolError {
+                    details: Some(json!({"timeoutMs":RESEARCH_TIMEOUT.as_millis()})),
+                    ..ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false)
+                },
+                IncompleteReason::Interrupted => {
+                    ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false)
+                }
+                IncompleteReason::Malformed => {
+                    ToolError::new("PROTOCOL_ERROR", MALFORMED_RESPONSE, false)
+                }
+                IncompleteReason::Gateway {
+                    status,
+                    retry_after_seconds,
                 } => {
-                    let error = match reason {
-                        IncompleteReason::Deadline => ToolError {
-                            details: Some(json!({"timeoutMs":RESEARCH_TIMEOUT.as_millis()})),
-                            ..ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false)
-                        },
-                        IncompleteReason::Interrupted => {
-                            ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false)
-                        }
-                        IncompleteReason::Malformed => {
-                            ToolError::new("PROTOCOL_ERROR", MALFORMED_RESPONSE, false)
-                        }
-                        IncompleteReason::Gateway {
-                            status,
-                            retry_after_seconds,
-                        } => {
-                            let mut error = match status {
-                                503 => ToolError::new(
-                                    "BACKEND_ERROR",
-                                    "Research is temporarily unavailable.",
-                                    false,
-                                ),
-                                504 => ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false),
-                                _ => ToolError::new("BACKEND_ERROR", GATEWAY_MESSAGE, false),
-                            };
-                            let mut details = json!({"status":status});
-                            if let Some(delay) = retry_after_seconds {
-                                details["retryAfterSeconds"] = json!(delay);
-                            }
-                            error.details = Some(details);
-                            error
-                        }
+                    let mut error = match status {
+                        503 => ToolError::new(
+                            "BACKEND_ERROR",
+                            "Research is temporarily unavailable.",
+                            false,
+                        ),
+                        504 => ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false),
+                        _ => ToolError::new("BACKEND_ERROR", GATEWAY_MESSAGE, false),
                     };
-                    return recover(error, tool_call_id, thread_id, true);
-                }
-                ResearchError::Api(ApiError::Network) => {
-                    return ToolError::new("NETWORK", CONNECTION_MESSAGE, true).into();
-                }
-                ResearchError::Api(error) => {
-                    return error::source_transport(error, MALFORMED_RESPONSE).into();
+                    let mut details = json!({"status":status});
+                    if let Some(delay) = retry_after_seconds {
+                        details["retryAfterSeconds"] = json!(delay);
+                    }
+                    error.details = Some(details);
+                    error
                 }
             };
-            recover(
-                map_problem(&problem, request, cli),
-                problem.tool_call_id,
-                problem.thread_id,
-                problem.common.status >= 500,
-            )
-        })
+            return recover(error, tool_call_id, thread_id, true);
+        }
+        ResearchError::Api(ApiError::Network) => {
+            return ToolError::new("NETWORK", CONNECTION_MESSAGE, true).into();
+        }
+        ResearchError::Api(error) => {
+            return error::source_transport(error, MALFORMED_RESPONSE).into();
+        }
+    };
+    recover(
+        map_problem(&problem, request, cli),
+        problem.tool_call_id,
+        problem.thread_id,
+        problem.common.status >= 500,
+    )
 }
 
 /// The public display is already formatted for this surface.
@@ -228,27 +258,57 @@ impl From<ToolError> for ResearchFailure {
     }
 }
 
+/// A complete event wins over cancellation. Only pending work needs recovery.
+pub enum ResearchInterruption {
+    Silent,
+    Pending(ResearchFailure),
+    Complete(Result<ResearchDisplay, ResearchFailure>),
+}
+
+/// Recover the latest outcome after dropping a CLI Research future.
+pub fn interrupted_research(
+    state: ResearchState,
+    request: &ResearchRequest,
+    app_url: &str,
+) -> ResearchInterruption {
+    let (message, tool_call_id, thread_id) = match state {
+        ResearchState::Idle => return ResearchInterruption::Silent,
+        ResearchState::Complete(result) => {
+            return ResearchInterruption::Complete(
+                result.map_err(|error| map_failure(error, request, true, app_url)),
+            );
+        }
+        ResearchState::Dispatched => (
+            "GitHits may have received your Research request.",
+            None,
+            None,
+        ),
+        ResearchState::Received {
+            tool_call_id,
+            thread_id,
+        } => (
+            "GitHits received your Research request.",
+            tool_call_id,
+            thread_id,
+        ),
+    };
+    let mut error = ToolError::new("NETWORK", message, false);
+    append_recovery(&mut error, app_url);
+    ResearchInterruption::Pending(ResearchFailure {
+        error: Box::new(error),
+        tool_call_id,
+        thread_id: thread_id.or_else(|| request.thread_id.clone()),
+    })
+}
+
 fn append_recovery(error: &mut ToolError, app_url: &str) {
-    error
-        .message
-        .push_str(" The run may have completed. Do not resubmit automatically.");
+    error.message.push_str(" Do not resubmit automatically.");
     error.message.push_str(&format!(
         " Open Agent sessions at {app_url} and select the Research call for your question."
     ));
 }
 
 impl ResearchFailure {
-    /// A caller stopped waiting after dispatch, before a result was available.
-    pub fn interrupted(request: &ResearchRequest, app_url: &str) -> Self {
-        let mut error = ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false);
-        append_recovery(&mut error, app_url);
-        Self {
-            error: Box::new(error),
-            tool_call_id: None,
-            thread_id: request.thread_id.clone(),
-        }
-    }
-
     pub fn json(&self) -> String {
         serde_json::to_string(self).expect("serializable Research failure")
     }

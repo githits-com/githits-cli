@@ -2251,6 +2251,52 @@ fn save_auth_fixture(dir: &std::path::Path, scope: &str, expires: Option<&str>) 
 }
 
 #[test]
+fn login_reports_invalid_mcp_configuration_without_auth_recovery() {
+    let home = tempfile::tempdir().unwrap();
+    let result = file_auth_cli(home.path(), "bad-url")
+        .args(["login", "--no-browser"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(result.stderr).unwrap().trim(),
+        "Invalid GITHITS_MCP_URL: enter a full https:// URL. To use the default GitHits service, unset GITHITS_MCP_URL."
+    );
+}
+
+#[test]
+fn login_explains_invalid_service_urls_without_echoing_them() {
+    for (url, reason) in [
+        (
+            "https://fixture@example.test",
+            "a URL with a user name or password",
+        ),
+        ("not-a-url", "an invalid URL"),
+        ("http://example.test", "an insecure URL"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (scope, server) = oauth_test_server(move |_| vec![oauth_metadata(url)]);
+        let result = file_auth_cli(home.path(), &scope)
+            .args(["login", "--no-browser"])
+            .output()
+            .unwrap();
+        assert!(result.stdout.is_empty(), "unexpected login recovery");
+        assert_eq!(result.status.code(), Some(1));
+        let text = String::from_utf8(result.stderr).unwrap();
+        assert!(!text.ends_with("\n\n"));
+        assert!(text.lines().all(|line| line.len() <= 80));
+        assert_eq!(
+            text.lines().collect::<Vec<_>>().join(" "),
+            format!(
+                "Could not start sign-in: the sign-in service returned {reason}. Contact support@githits.com."
+            )
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+}
+
+#[test]
 fn login_rejects_incomplete_registration_without_opening_a_browser() {
     let home = tempfile::tempdir().unwrap();
     let (scope, server) = oauth_test_server(|url| {
@@ -3154,30 +3200,115 @@ mod research {
 
     #[cfg(unix)]
     #[test]
+    fn cli_research_interrupt_preserves_headers_and_complete_events() {
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::Pid;
+        for mode in ["headers", "result", "error", "closed-stderr", "full-pipe"] {
+            let (url, listener) = listen();
+            let mut child = command(&url)
+                .args(["research", "Why?", "--json"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut socket = accept_fixture_client(&listener);
+            read_request(&mut socket);
+            match mode {
+                "closed-stderr" => drop(child.stderr.take()),
+                "full-pipe" => {
+                    let wire = event(
+                        "result",
+                        json!({"display_markdown":"x".repeat(4 * 1024 * 1024)}),
+                    );
+                    reply(&mut socket, STREAM, "", &wire);
+                    // The write has started. Leave the remainder in the pipe.
+                    child.stdout.as_mut().unwrap().read_exact(&mut [0]).unwrap();
+                }
+                _ => {
+                    write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: {STREAM}\r\nX-GitHits-Tool-Call-Id: {RUN}\r\nX-GitHits-Thread-Id: {THREAD}\r\nConnection: close\r\n\r\n").unwrap();
+                    let frame = match mode {
+                        "result" => event("result", json!({"display_markdown":"Answer"})),
+                        "error" => event(
+                            "error",
+                            json!({"status":429,"code":"RATE_LIMITED","detail":"Slow down"}),
+                        ),
+                        _ => String::new(),
+                    };
+                    // Force the client to read the first frame without sending EOF.
+                    socket.write_all(frame.as_bytes()).unwrap();
+                    for _ in 0..1024 {
+                        socket.write_all(&[b':'; 4095]).unwrap();
+                        socket.write_all(b"\n").unwrap();
+                    }
+                }
+            }
+            kill(Pid::from_raw(child.id() as i32), Signal::SIGINT).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while child.try_wait().unwrap().is_none() {
+                if Instant::now() >= deadline {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    panic!("Ctrl-C failed to stop {mode}");
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let result = child.wait_with_output().unwrap();
+            match mode {
+                "result" => {
+                    assert!(result.status.success());
+                    assert!(result.stderr.is_empty());
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&result.stdout).unwrap()["display_markdown"],
+                        "Answer"
+                    );
+                }
+                "error" => {
+                    assert_eq!(result.status.code(), Some(1));
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&result.stderr).unwrap()["code"],
+                        "RATE_LIMITED"
+                    );
+                }
+                "headers" => {
+                    assert_eq!(result.status.code(), Some(130));
+                    let body: Value = serde_json::from_slice(&result.stderr).unwrap();
+                    assert_eq!(body["thread_id"], THREAD);
+                    assert_eq!(body["tool_call_id"], RUN);
+                    assert!(
+                        body["error"]
+                            .as_str()
+                            .unwrap()
+                            .contains("GitHits received your Research request.")
+                    );
+                }
+                _ => assert_eq!(result.status.code(), Some(130)),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn cli_research_interrupt_only_warns_after_submission() {
         use nix::sys::signal::{Signal, kill};
         use nix::unistd::Pid;
         use std::os::unix::process::ExitStatusExt;
 
-        for mode in ["auth", "text", "json"] {
+        for mode in ["auth", "refresh", "text", "json"] {
             let home = tempfile::tempdir().unwrap();
             let (url, listener) = listen();
-            let mut cli = if mode == "auth" {
+            let mut cli = if matches!(mode, "auth" | "refresh") {
                 save_auth_fixture(
                     &home.path().join("githits/auth"),
                     &url,
-                    Some("2025-01-02T03:04:05.000Z"),
+                    (mode == "auth").then_some("2025-01-02T03:04:05.000Z"),
                 );
                 file_auth_cli(home.path(), &url)
             } else {
                 command(&url)
             };
-            cli.env("GITHITS_PUBLIC_API_URL", &url).args([
-                "research",
-                "--thread",
-                THREAD,
-                "Continue?",
-            ]);
+            cli.env("GITHITS_PUBLIC_API_URL", &url)
+                .env("GITHITS_DISABLE_UPDATE_CHECK", "1")
+                .args(["research", "--thread", THREAD, "Continue?"]);
             if mode == "json" {
                 cli.arg("--json");
             }
@@ -3197,6 +3328,18 @@ mod research {
                     json!({"thread_id":THREAD,"question":"Continue?", "source_format":"cli"}),
                 );
             }
+            if mode == "refresh" {
+                respond(
+                    &mut socket,
+                    "401 Unauthorized",
+                    r#"{"code":"AUTHENTICATION_REQUIRED","detail":"Refresh sign-in."}"#,
+                );
+                socket = accept_fixture_client(&listener);
+                assert!(
+                    read_request(&mut socket)
+                        .starts_with("GET /.well-known/oauth-authorization-server ")
+                );
+            }
             kill(Pid::from_raw(child.id() as i32), Signal::SIGINT).unwrap();
             let result = child.wait_with_output().unwrap();
             assert!(result.stdout.is_empty());
@@ -3206,6 +3349,10 @@ mod research {
                 continue;
             }
             assert_eq!(result.status.code(), Some(130));
+            if mode == "refresh" {
+                assert!(result.stderr.is_empty());
+                continue;
+            }
             let message = if mode == "json" {
                 let body: Value = serde_json::from_slice(&result.stderr).unwrap();
                 assert_eq!(body["thread_id"], THREAD);
@@ -3217,7 +3364,9 @@ mod research {
                 assert!(text.contains(&format!("Thread ID: {THREAD}")));
                 text.split_whitespace().collect::<Vec<_>>().join(" ")
             };
-            assert!(message.contains("The run may have completed. Do not resubmit automatically."));
+            assert!(message.contains(
+                "GitHits may have received your Research request. Do not resubmit automatically."
+            ));
             assert!(message.contains("Open Agent sessions at https://app.githits.com/"));
             assert!(
                 matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock)

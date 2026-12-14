@@ -1,3 +1,4 @@
+import { authNamespaceForDisplay } from "../shared/auth-namespace.js";
 import type { AuthStorageMode } from "./auth-config.js";
 import type { AuthSessionMetadataStore } from "./auth-session-metadata-storage.js";
 import type {
@@ -6,6 +7,8 @@ import type {
   ClientRegistration,
   TokenData,
 } from "./auth-storage.js";
+import { normalizeBaseUrl } from "./auth-storage.js";
+import type { InactiveKeychainCleanup } from "./keychain-auth-storage.js";
 import {
   KeychainReadTimeoutError,
   KeychainUnavailableError,
@@ -48,7 +51,7 @@ export class MigratingAuthStorage implements AuthStorage {
     private readonly additionalLegacyStores: AuthStorage[] = [],
     private readonly clearInactiveKeychain?: (
       baseUrl: string,
-    ) => Promise<string[]>,
+    ) => Promise<InactiveKeychainCleanup>,
   ) {}
 
   async loadTokens(
@@ -240,10 +243,27 @@ export class MigratingAuthStorage implements AuthStorage {
       if (options) await this.metadata?.clear(baseUrl, options);
       else await this.metadata?.clear(baseUrl);
     });
-    const keychainNeedsAttention = await clearInactiveKeychain?.(baseUrl);
-    if (keychainNeedsAttention?.length) {
+    const pending = await clearInactiveKeychain?.(baseUrl);
+    if (pending?.duplicates.length) {
+      // URL display can hide a query or drop a default port. Never point
+      // manual cleanup at a different stored account.
+      const namespace = normalizeBaseUrl(baseUrl);
+      const target =
+        authNamespaceForDisplay(baseUrl) === namespace ? namespace : "<server>";
+      const accounts = pending.duplicates
+        .map((prefix) => `\`keyring:${prefix}${target}@githits\``)
+        .join(" and ");
+      const advice =
+        target === "<server>"
+          ? " Replace <server> with the value of GITHITS_MCP_URL, omitting trailing slashes."
+          : "";
       this.onWarning(
-        `The system keychain still holds your ${keychainNeedsAttention.join(" and ")}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.`,
+        `Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries named ${accounts}.${advice}`,
+      );
+    }
+    if (pending?.prompts.length) {
+      this.onWarning(
+        "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain, approve any prompts, and run:\n  GITHITS_AUTH_STORAGE=keychain githits logout",
       );
     }
     const localError = fileError ?? metadataError;

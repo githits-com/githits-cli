@@ -114,8 +114,9 @@ pub use upgrade_review::{
 };
 
 pub use research::{
-    ResearchDisplay, ResearchFailure, ResearchInput, ResearchProgress, ResearchRequest,
-    ResearchSourceFormat, research_output, run_research, sanitize_research_text,
+    ResearchDisplay, ResearchFailure, ResearchInput, ResearchInterruption, ResearchProgress,
+    ResearchRequest, ResearchSourceFormat, ResearchState, interrupted_research, research_output,
+    run_research, run_research_with_state, sanitize_research_text,
 };
 
 /// Match TypeScript on Unicode whitespace and a pasted byte order mark.

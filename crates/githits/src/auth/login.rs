@@ -77,7 +77,7 @@ impl LoginArgs {
         {
             Ok(store) => store,
             Err(error) => {
-                super::write_stderr(format_args!("{}\n", error.message));
+                write_login_error(&error.message);
                 return ExitCode::FAILURE;
             }
         };
@@ -87,7 +87,7 @@ impl LoginArgs {
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                super::write_stderr(format_args!("{}\n", error.message));
+                write_login_error(&error.message);
                 if needs_login_recovery(&error) {
                     recovery(&error.message);
                 }
@@ -317,6 +317,7 @@ fn storage_failure(error: Failure) -> Failure {
 
 fn start_failure(error: Failure) -> Failure {
     match error.code {
+        "INVALID_ARGUMENT" => error,
         "TIMEOUT" => protocol_error(
             "GitHits timed out while starting sign-in. Check your connection and proxy settings, then try again.",
         ),
@@ -330,6 +331,25 @@ fn start_failure(error: Failure) -> Failure {
     }
 }
 
+pub(super) fn write_login_error(message: &str) {
+    use std::io::IsTerminal;
+
+    if message.ends_with(oauth::SERVICE_URL_ADVICE) {
+        super::write_stderr(githits_tools::wrap_terminal_prose(
+            message,
+            crate::terminal::stderr_width(80),
+        ));
+        return;
+    }
+    // Preserve structured storage guidance and the piped error format.
+    if std::io::stderr().is_terminal() && !message.contains('\n') {
+        let prose = githits_tools::wrap_terminal_prose(message, crate::terminal::stderr_width(80));
+        super::write_stderr(format_args!("{prose}\n"));
+    } else {
+        super::write_stderr(format_args!("{message}\n"));
+    }
+}
+
 pub(super) fn needs_login_recovery(error: &Failure) -> bool {
     !matches!(
         error.code,
@@ -338,7 +358,9 @@ pub(super) fn needs_login_recovery(error: &Failure) -> bool {
 }
 
 fn recovery(message: &str) {
-    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE) {
+    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE)
+        || message.ends_with(oauth::SERVICE_URL_ADVICE)
+    {
         return;
     }
     println!("Recovery steps:");
@@ -357,7 +379,9 @@ fn recovery(message: &str) {
 }
 
 pub(super) fn auto_login_recovery(message: &str) {
-    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE) {
+    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE)
+        || message.ends_with(oauth::SERVICE_URL_ADVICE)
+    {
         return;
     }
     if message == TIMEOUT_MESSAGE {

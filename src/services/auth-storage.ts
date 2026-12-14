@@ -58,7 +58,7 @@ export interface AuthStorage {
     options?: { readOnly: true },
   ): Promise<TokenData | null>;
 
-  /** Save tokens for a specific base URL */
+  /** Save a rotated token pair after refresh. Sign-in must use saveAuthSession. */
   saveTokens(baseUrl: string, data: TokenData): Promise<void>;
 
   /** Clear tokens for a specific base URL */

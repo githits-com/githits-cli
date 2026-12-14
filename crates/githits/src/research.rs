@@ -4,9 +4,9 @@ use crate::mcp::RequestProgress;
 use crate::{AutoLogin, Environment, Failure, client};
 use clap::Args;
 use githits_tools::{
-    ApiClient, Format, ResearchDisplay, ResearchFailure, ResearchInput, ResearchRequest,
-    ResearchSourceFormat, has_retry_guidance, research_output, run_research,
-    sanitize_research_text,
+    ApiClient, Format, ResearchDisplay, ResearchFailure, ResearchInput, ResearchInterruption,
+    ResearchRequest, ResearchSourceFormat, ResearchState, has_retry_guidance, interrupted_research,
+    research_output, run_research, run_research_with_state, sanitize_research_text,
 };
 use serde_json::Value;
 use std::{
@@ -116,31 +116,34 @@ impl ResearchArgs {
                 // Prefer a completed answer over an interrupt in the same poll.
                 match authenticated_client().await {
                     Err(error) => Err(error.into()),
-                    Ok((client, app_url)) => tokio::select! {
-                        biased;
-                        result = execute_cli(&client, app_url, &request, format) => result,
-                        Ok(()) = tokio::signal::ctrl_c() => {
-                            failure_exit = ExitCode::from(130);
-                            Err(ResearchFailure::interrupted(&request, app_url))
-                        }
-                    },
+                    Ok((client, app_url)) => {
+                        let mut state = ResearchState::Idle;
+                        let display = tokio::select! {
+                            biased;
+                            result = execute_cli(&client, app_url, &request, format, &mut state) => result,
+                            Ok(()) = tokio::signal::ctrl_c() => {
+                                match interrupted_research(state, &request, app_url) {
+                                    ResearchInterruption::Silent => return ExitCode::from(130),
+                                    ResearchInterruption::Complete(result) => result,
+                                    ResearchInterruption::Pending(error) => {
+                                        failure_exit = ExitCode::from(130);
+                                        Err(error)
+                                    }
+                                }
+                            }
+                        };
+                        display.map(|answer| research_output(&answer, format, true))
+                    }
                 }
             }
             Err(error) => Err(error.into()),
         };
         match result {
-            Ok(output) => {
-                let mut out = stdout().lock();
-                let result = if json {
-                    writeln!(out, "{output}")
-                } else {
-                    write!(out, "{output}")
-                };
-                if result.and_then(|()| out.flush()).is_ok() {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::FAILURE
+            Ok(mut output) => {
+                if json {
+                    output.push('\n');
                 }
+                write_answer(output).await
             }
             Err(mut failure) => {
                 let output = if json {
@@ -150,10 +153,40 @@ impl ResearchArgs {
                     let diagnostic = cli_diagnostic(&failure.error);
                     failure.text(diagnostic, true)
                 };
-                eprintln!("{output}");
+                let _ = writeln!(stderr().lock(), "{output}");
                 failure_exit
             }
         }
+    }
+}
+
+async fn write_answer(output: String) -> ExitCode {
+    // Tokio keeps SIGINT installed. A blocked pipe must not keep the runtime
+    // from handling Ctrl-C, or hold the stdout lock during process teardown.
+    #[cfg(unix)]
+    if !stdout().is_terminal() {
+        use std::os::fd::AsFd;
+        let Ok(fd) = stdout().as_fd().try_clone_to_owned() else {
+            return ExitCode::FAILURE;
+        };
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(std::fs::File::from(fd).write_all(output.as_bytes()));
+        });
+        return tokio::select! {
+            result = receiver => if matches!(result, Ok(Ok(()))) { ExitCode::SUCCESS } else { ExitCode::FAILURE },
+            Ok(()) = tokio::signal::ctrl_c() => ExitCode::from(130),
+        };
+    }
+    let mut out = stdout().lock();
+    if out
+        .write_all(output.as_bytes())
+        .and_then(|()| out.flush())
+        .is_ok()
+    {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
@@ -162,10 +195,11 @@ async fn execute_cli(
     app_url: &str,
     request: &ResearchRequest,
     format: Format,
-) -> Result<String, ResearchFailure> {
-    let display = if format == Format::Text && stdout().is_terminal() && stderr().is_terminal() {
+    state: &mut ResearchState,
+) -> Result<ResearchDisplay, ResearchFailure> {
+    if format == Format::Text && stdout().is_terminal() && stderr().is_terminal() {
         let (on_progress, updates) = progress::updates();
-        let result = run_research(client, request, on_progress, true, app_url);
+        let result = run_research_with_state(client, request, on_progress, true, app_url, state);
         tokio::pin!(result);
         tokio::select! {
             biased;
@@ -173,9 +207,8 @@ async fn execute_cli(
             result = &mut result => result,
         }
     } else {
-        run_research(client, request, |_| {}, true, app_url).await
-    }?;
-    Ok(research_output(&display, format, true))
+        run_research_with_state(client, request, |_| {}, true, app_url, state).await
+    }
 }
 
 async fn authenticated_client() -> Result<(ApiClient, &'static str), Failure> {

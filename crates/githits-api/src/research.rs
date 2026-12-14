@@ -98,19 +98,44 @@ fn incomplete(reason: IncompleteReason, headers: Option<&header::HeaderMap>) -> 
     }
 }
 
+/// What a caller that stops waiting can still recover from the last HTTP attempt.
+#[derive(Default)]
+pub enum ResearchState {
+    #[default]
+    Idle,
+    Dispatched,
+    Received {
+        tool_call_id: Option<String>,
+        thread_id: Option<String>,
+    },
+    Complete(Result<ResearchDisplay, ResearchError>),
+}
+
 impl ApiClient {
     /// Observe one Research operation. Only explicit route absence permits fallback.
     pub async fn research(
         &self,
         request: &ResearchRequest,
-        mut on_progress: impl FnMut(ResearchProgress) + Send,
+        on_progress: impl FnMut(ResearchProgress) + Send,
     ) -> Result<ResearchDisplay, ResearchError> {
+        self.research_with_state(request, on_progress, &mut ResearchState::Idle)
+            .await
+    }
+
+    /// Keep the last known outcome available when the caller drops this future.
+    pub async fn research_with_state(
+        &self,
+        request: &ResearchRequest,
+        mut on_progress: impl FnMut(ResearchProgress) + Send,
+        state: &mut ResearchState,
+    ) -> Result<ResearchDisplay, ResearchError> {
+        *state = ResearchState::Idle;
         let mut token = (self.credentials)()?;
         let mut can_refresh = true;
         let mut stream = true;
         loop {
             let result = self
-                .research_attempt(request, &token, stream, &mut on_progress)
+                .research_attempt(request, &token, stream, &mut on_progress, state)
                 .await;
             let Err(ResearchError::Http(problem)) = &result else {
                 return result;
@@ -123,6 +148,7 @@ impl ApiClient {
                     let Some(refresh) = &self.refresh_authentication else {
                         return result;
                     };
+                    *state = ResearchState::Idle;
                     let Some(fresh_token) = refresh(token).await? else {
                         return result;
                     };
@@ -140,6 +166,7 @@ impl ApiClient {
         token: &BearerToken,
         stream: bool,
         on_progress: &mut (impl FnMut(ResearchProgress) + Send),
+        state: &mut ResearchState,
     ) -> Result<ResearchDisplay, ResearchError> {
         let segments = ["v1", "experimental", "research"].into_iter();
         let url = self.url(segments.chain(stream.then_some("stream")))?;
@@ -152,6 +179,7 @@ impl ApiClient {
             )
             .json(request);
         let mut diagnostics = ResearchDiagnostics::new(self, url.path());
+        *state = ResearchState::Dispatched;
         let mut response = self
             .authorized_request(builder, token)
             .send()
@@ -166,6 +194,16 @@ impl ApiClient {
                 }
             })?;
         diagnostics.status = Some(response.status().as_u16());
+        let tool_call_id = header_id(response.headers(), "x-githits-tool-call-id");
+        let thread_id = header_id(response.headers(), "x-githits-thread-id");
+        if response.status().is_success() || tool_call_id.is_some() || thread_id.is_some() {
+            *state = ResearchState::Received {
+                tool_call_id,
+                thread_id,
+            };
+        } else if response.status().is_client_error() {
+            *state = ResearchState::Idle;
+        }
         if !response.status().is_success() {
             return Err(read_problem(&mut response, &mut diagnostics.bytes).await);
         }
@@ -183,7 +221,7 @@ impl ApiClient {
             ));
         }
         let result = if stream {
-            read_stream(&mut response, on_progress, &mut diagnostics).await
+            read_stream(&mut response, on_progress, &mut diagnostics, state).await
         } else {
             read_body(&mut response, MAX_FRAME, &mut diagnostics.bytes)
                 .await
@@ -351,6 +389,7 @@ async fn read_stream(
     response: &mut Response,
     on_progress: &mut impl FnMut(ResearchProgress),
     diagnostics: &mut ResearchDiagnostics<'_>,
+    state: &mut ResearchState,
 ) -> Result<ResearchDisplay, ResearchError> {
     let mut parser = Sse::default();
     let mut line = Vec::new();
@@ -358,8 +397,6 @@ async fn read_stream(
         let chunk = match response.chunk().await {
             Ok(Some(chunk)) => chunk,
             Ok(None) => break,
-            // A fully framed terminal can survive a transport failure during close.
-            Err(_) if parser.terminal.is_some() => break,
             Err(error) if error.is_timeout() => return Err(ApiError::Timeout.into()),
             Err(_) => return Err(ApiError::Network.into()),
         };
@@ -381,12 +418,26 @@ async fn read_stream(
                 line.clear();
             }
         }
-        // Drain through EOF once the first terminal is validated.
+        let Some(terminal) = parser.terminal.take() else {
+            continue;
+        };
+        // Preserve the validated event across cancellation or transport loss while draining.
+        *state = ResearchState::Complete(terminal);
         diagnostics.ignored_trailing_bytes = diagnostics
             .ignored_trailing_bytes
             .saturating_add(remaining.len());
+        while let Ok(Some(chunk)) = response.chunk().await {
+            diagnostics.bytes = diagnostics.bytes.saturating_add(chunk.len());
+            diagnostics.ignored_trailing_bytes = diagnostics
+                .ignored_trailing_bytes
+                .saturating_add(chunk.len());
+        }
+        let ResearchState::Complete(result) = std::mem::take(state) else {
+            unreachable!()
+        };
+        return result;
     }
-    parser.terminal.ok_or(ApiError::Network)?
+    Err(ApiError::Network.into())
 }
 
 #[derive(Default)]
