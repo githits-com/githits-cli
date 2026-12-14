@@ -82,6 +82,9 @@ impl Keyring for SystemKeyring {
                 let found = store
                     .search_items(attributes(account))
                     .map_err(store_error)?;
+                if found.locked.len() + found.unlocked.len() > 1 {
+                    return Ok(InactiveDelete::Duplicate);
+                }
                 let locked = !found.locked.is_empty();
                 let Some(item) = only_match(found)? else {
                     return Ok(InactiveDelete::Done);

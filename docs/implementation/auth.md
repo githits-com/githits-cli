@@ -322,9 +322,10 @@ shows the same waiting notice as a slow read, on stderr or as an MCP progress
 or log notification. The oldest supported TypeScript CLI is 0.6.4, and every
 writer from 0.4.14 on shares
 `~/.githits/auth.lock`, so a logout or sign-in started during a refresh runs
-after the save and wins. On Windows a chunked write proceeds when the read of
-the previous sentinel times out and leaves the superseded chunks behind; a
-delete stops on the same timeout. A later logout does not remove those
+after the save and wins. On Windows, native sign-in reads both previous
+sentinels before writing either record. Sign-in and deletion stop on a read
+timeout. Rotation still saves the replacement on timeout and leaves the
+superseded chunks behind. A later logout does not remove those
 chunks. The OAuth issuer rotates the refresh token on every refresh, so after
 a refresh they hold a refresh token that is already spent. If an expired session cannot refresh because
 OAuth transport is unavailable, the call reports a retryable network, timeout,

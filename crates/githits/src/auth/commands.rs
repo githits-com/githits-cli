@@ -245,12 +245,34 @@ fn status_locale() -> Option<Locale> {
     None
 }
 
+// A redacted URL can name a different stored account. Never direct manual
+// deletion to a namespace that differs from the one searched.
+fn cleanup_target(scope: &str) -> &str {
+    let namespace = scope.trim_end_matches('/');
+    if display_scope(scope) == scope
+        && super::Url::parse(scope)
+            .is_ok_and(|url| url.has_host() && url.as_str().trim_end_matches('/') == namespace)
+    {
+        namespace
+    } else {
+        "the exact GITHITS_MCP_URL value without trailing slashes"
+    }
+}
+
 pub(crate) async fn logout() -> ExitCode {
     print_result(
         session::blocking(|| {
-            let outcome = Arc::new(LocalAuth::for_logout(auth_scope())?)
+            let scope = auth_scope();
+            let outcome = Arc::new(LocalAuth::for_logout(scope.clone())?)
                 .acquire()?
                 .logout();
+            if !outcome.keychain_duplicates.is_empty() {
+                let warning = format!(
+                    "The system keychain holds duplicate entries for your {}. In your keychain manager, remove all matching GitHits entries for {}.",
+                    outcome.keychain_duplicates.join(" and "), cleanup_target(&scope)
+                );
+                super::write_stderr(githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80)));
+            }
             if !outcome.keychain_needs_attention.is_empty() {
                 let warning = format!(
                     "The system keychain still holds your {}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.",
@@ -263,4 +285,20 @@ pub(crate) async fn logout() -> ExitCode {
         })
         .await,
     )
+}
+
+#[test]
+fn duplicate_cleanup_never_targets_a_different_account() {
+    assert_eq!(
+        cleanup_target("https://mcp.example.test/"),
+        "https://mcp.example.test"
+    );
+    for url in [
+        "https://mcp.example.test:443",
+        "https://mcp.example.test?tenant=fixture",
+    ] {
+        let target = cleanup_target(url);
+        assert!(target.contains("GITHITS_MCP_URL"));
+        assert!(!target.contains("mcp.example.test"));
+    }
 }

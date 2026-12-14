@@ -1119,11 +1119,39 @@ fn compact_gap_message(gap: &VulnerabilityCoverageGap) -> String {
         if let Some(cause) = gap.message.strip_prefix(&prefix) {
             return format!("Bundled code match unresolved. {cause}");
         }
+        let legacy = format!(
+            "The retained repository assessment for {id} did not settle the shipped source ("
+        );
+        if let Some(causes) = gap
+            .message
+            .strip_prefix(&legacy)
+            .and_then(|s| s.strip_suffix(")."))
+        {
+            return format!("Bundled code match unresolved ({causes}).");
+        }
     }
     gap.message
         .strip_prefix(&format!("{id} — "))
         .unwrap_or(&gap.message)
         .to_owned()
+}
+
+fn compact_retry_minute(value: &str) -> Option<OffsetDateTime> {
+    let utc = OffsetDateTime::parse(value, &Rfc3339)
+        .ok()?
+        .to_offset(UtcOffset::UTC);
+    // Parsing discards digits beyond nanoseconds. Even a smaller nonzero
+    // fraction puts the first safe retry in the next minute.
+    let fractional = value.split_once('.').is_some_and(|(_, tail)| {
+        tail.bytes()
+            .take_while(u8::is_ascii_digit)
+            .any(|digit| digit != b'0')
+    });
+    Some(if utc.second() != 0 || fractional {
+        utc.saturating_add(time::Duration::minutes(1))
+    } else {
+        utc
+    })
 }
 
 fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
@@ -1134,10 +1162,7 @@ fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
     let mut details = Vec::new();
     for gap in gaps {
         let known = gap_wording(&gap.reason);
-        let retry = gap
-            .retry_at
-            .as_deref()
-            .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok());
+        let retry = gap.retry_at.as_deref().and_then(compact_retry_minute);
         if let (Some((condition, action)), None) = (known, retry) {
             push_unique(&mut conditions, condition);
             match action {
@@ -1156,8 +1181,7 @@ fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
         } else {
             prose(&format!("{} {}", compact_gap_message(gap), gap.next_step))
         };
-        if let Some(timestamp) = retry {
-            let utc = timestamp.to_offset(UtcOffset::UTC);
+        if let Some(utc) = retry {
             if guidance.ends_with('.') {
                 guidance.pop();
             }
@@ -1179,6 +1203,7 @@ fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
         sentences.push(format!("Check {}.", join_gap_phrases(&checks)));
     }
     sentences.extend(steps.into_iter().map(str::to_owned));
+    details.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
     sentences.extend(details);
     sentences.join(" ")
 }
@@ -1243,6 +1268,49 @@ mod tests {
             "  C: {} Check affected releases.",
             gaps[2].message
         )));
+    }
+
+    #[test]
+    fn compact_legacy_git_causes_group_in_display_order() {
+        let mut gaps = Vec::new();
+        for (id, causes) in [
+            ("A", "range"),
+            ("A", "events"),
+            ("B", "events"),
+            ("B", "range"),
+        ] {
+            gaps.push(VulnerabilityCoverageGap {
+                check: "shipped_components".into(),
+                reason: "bundled_git_scope_unresolved".into(),
+                message: format!("The retained repository assessment for {id} did not settle the shipped source ({causes})."),
+                next_step: "Inspect.".into(), retry_at: None, advisory_id: Some(id.into()),
+            });
+        }
+        assert_eq!(
+            compact_coverage_gaps(&gaps)[1],
+            "  A, B: Bundled code match unresolved (events). Inspect. Bundled code match unresolved (range). Inspect."
+        );
+    }
+
+    #[test]
+    fn compact_retry_never_suggests_a_minute_before_the_deadline() {
+        let gaps = [
+            "2026-12-10T23:59:00.000001Z",
+            "2026-12-10T23:59:00.0000000001Z",
+            "2026-12-11T00:00:00.000000+00:00",
+        ]
+        .map(|retry_at| VulnerabilityCoverageGap {
+            check: "shipped_components".into(),
+            reason: "bundled_git_scope_unresolved".into(),
+            message: "Incomplete.".into(),
+            next_step: "Retry.".into(),
+            retry_at: Some(retry_at.into()),
+            advisory_id: None,
+        });
+        assert_eq!(
+            compact_coverage_gaps(&gaps),
+            ["Incomplete. Retry (retry after 2026-12-11 00:00 UTC)."]
+        );
     }
 
     #[test]
