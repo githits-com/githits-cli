@@ -124,8 +124,7 @@ export async function searchStatusAction(
   try {
     const service = requireSearchService(deps);
     const outcome = await service.searchStatus(
-      searchRef,
-      parseWaitMs(options.wait) ?? DEFAULT_WAIT_TIMEOUT_MS,
+      ...prepareSearchStatus(searchRef, options),
     );
     const payload = buildUnifiedSearchStatusPayload(outcome);
 
@@ -435,19 +434,29 @@ function prepareSearch(
 export function validateSearchBeforeAction(command: Command): void {
   const [query] = command.processedArgs as [string];
   const options = command.opts<SearchCommandOptions>();
-  if (command.name() === "search-status") {
-    try {
-      parseWaitMs(options.wait);
-      if (query === "")
-        throw new InvalidArgumentError("Provide a non-empty <search-ref>.");
-    } catch (error) {
-      handleSearchError(error, options.json ?? false, "status");
-    }
-    return;
-  }
   try {
     prepareSearch(query, options);
   } catch (error) {
     handleSearchError(error, options.json ?? false);
+  }
+}
+
+function prepareSearchStatus(
+  searchRef: string,
+  options: SearchStatusCommandOptions,
+): [string, number] {
+  const wait = parseWaitMs(options.wait) ?? DEFAULT_WAIT_TIMEOUT_MS;
+  if (searchRef === "")
+    throw new InvalidArgumentError("Provide a non-empty <search-ref>.");
+  return [searchRef, wait];
+}
+
+export function validateSearchStatusBeforeAction(command: Command): void {
+  const [searchRef] = command.processedArgs as [string];
+  const options = command.opts<SearchStatusCommandOptions>();
+  try {
+    prepareSearchStatus(searchRef, options);
+  } catch (error) {
+    handleSearchError(error, options.json ?? false, "status");
   }
 }

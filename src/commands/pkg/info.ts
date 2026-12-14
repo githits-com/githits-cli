@@ -8,10 +8,10 @@ import {
   hasPackageSummaryThrottle,
   InvalidPackageSpecError,
   parsePackageSummaryTarget,
+  preparePackageSummaryBatch,
   renderPackageSummaryBatch,
   requireAuth,
   shouldUseColors,
-  validatePackageSummaryBatchSize,
 } from "@githits/mcp/internal";
 import type { Command } from "commander";
 import { createContainer } from "../../container.js";
@@ -57,7 +57,7 @@ export async function pkgInfoAction(
     }
 
     const input = preparePkgInfo(spec, options);
-    if (typeof input !== "string" || options.json) {
+    if ("parsed" in input) {
       const batch = await renderPackageSummaryBatch(
         deps.packageIntelligenceService,
         input,
@@ -77,7 +77,7 @@ export async function pkgInfoAction(
     }
 
     const summary = await deps.packageIntelligenceService.packageSummary({
-      ...parsePackageSummaryTarget(input),
+      ...input,
       includeVerboseFields: options.verbose === true,
     });
 
@@ -174,7 +174,9 @@ export function registerPkgInfoCommand(pkgCommand: Command): Command {
 function preparePkgInfo(
   spec: string | undefined,
   options: PkgInfoCommandOptions,
-): string | string[] {
+):
+  | ReturnType<typeof preparePackageSummaryBatch>
+  | ReturnType<typeof parsePackageSummaryTarget> {
   const packages = options.package?.length ? options.package : undefined;
   if (packages && spec !== undefined)
     throw new InvalidPackageSpecError(
@@ -185,7 +187,9 @@ function preparePkgInfo(
     throw new InvalidPackageSpecError(
       "Pass a positional package spec or repeatable --package entries.",
     );
-  return input;
+  return typeof input === "string" && !options.json
+    ? parsePackageSummaryTarget(input)
+    : preparePackageSummaryBatch(input);
 }
 
 export function validatePkgInfoBeforeAction(command: Command): void {
@@ -193,13 +197,7 @@ export function validatePkgInfoBeforeAction(command: Command): void {
   const options = command.opts<PkgInfoCommandOptions>();
   requirePackageSelection(command, spec, options);
   try {
-    const input = preparePkgInfo(spec, options);
-    if (typeof input === "string")
-      parsePackageSummaryTarget(options.json ? input.trim() : input);
-    else {
-      validatePackageSummaryBatchSize(input);
-      for (const target of input) parsePackageSummaryTarget(target.trim());
-    }
+    preparePkgInfo(spec, options);
   } catch (error) {
     handlePkgInfoCommandError(error, options);
   }

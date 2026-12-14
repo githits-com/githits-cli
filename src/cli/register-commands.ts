@@ -38,7 +38,10 @@ import { validatePkgUpgradeReviewBeforeAction } from "../commands/pkg/upgrade-re
 import { validatePkgVulnsBeforeAction } from "../commands/pkg/vulns.js";
 import { validateReadBeforeAction } from "../commands/read.js";
 import { validateResolveBeforeAction } from "../commands/resolve.js";
-import { validateSearchBeforeAction } from "../commands/search.js";
+import {
+  validateSearchBeforeAction,
+  validateSearchStatusBeforeAction,
+} from "../commands/search.js";
 import {
   clearAutoLoginAuthSessionMetadata,
   createContainer,
@@ -70,7 +73,7 @@ export const requestValidators: Readonly<
   "code grep": validatePkgGrepBeforeAction,
   "code diff": validateCodeDiffBeforeAction,
   read: validateReadBeforeAction,
-  "search-status": validateSearchBeforeAction,
+  "search-status": validateSearchStatusBeforeAction,
 };
 
 /** Register commands available on every invocation, including their sign-in policy. */

@@ -2287,24 +2287,32 @@ describe("searchStatusAction", () => {
     consoleSpy.mockRestore();
   });
 
-  it("rejects an out-of-range search-status wait", async () => {
-    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
-    const exitSpy = spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("process.exit");
-    });
+  it.each([
+    [
+      "search-ref-wait",
+      "210001",
+      "--wait expects an integer between 0 and 210000. Got '210001'.",
+    ],
+    ["", "0", "Provide a non-empty <search-ref>."],
+  ])(
+    "rejects invalid search-status input %j with wait %s",
+    async (ref, wait, message) => {
+      const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+      const exitSpy = spyOn(process, "exit").mockImplementation(() => {
+        throw new Error("process.exit");
+      });
 
-    try {
-      await expect(
-        searchStatusAction("search-ref-wait", { wait: "210001" }, createDeps()),
-      ).rejects.toThrow("process.exit");
-      expect(String(errorSpy.mock.calls[0]?.[0])).toContain(
-        "--wait expects an integer between 0 and 210000. Got '210001'.",
-      );
-    } finally {
-      errorSpy.mockRestore();
-      exitSpy.mockRestore();
-    }
-  });
+      try {
+        await expect(
+          searchStatusAction(ref, { wait }, createDeps()),
+        ).rejects.toThrow("process.exit");
+        expect(String(errorSpy.mock.calls[0]?.[0])).toContain(message);
+      } finally {
+        errorSpy.mockRestore();
+        exitSpy.mockRestore();
+      }
+    },
+  );
 
   it("includes target details for incomplete search refs", async () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
