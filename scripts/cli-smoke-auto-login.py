@@ -67,7 +67,11 @@ class Fixture(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         if self.server.mode.startswith("interrupt") and path in (DISCOVER, "/ask", RESEARCH_STREAM):
             if self.server.mode == "interrupt-refresh" and path != DISCOVER:
-                self.reply({"code": "AUTHENTICATION_REQUIRED", "detail": "Refresh sign-in."}, 401)
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("X-GitHits-Tool-Call-Id", "01900000-0000-7000-8000-000000000002")
+                self.end_headers()
+                self.wfile.write(b'{"code":"AUTHENTICATION_REQUIRED","detail":"Refresh sign-in."}')
                 return
             if self.server.mode in ("interrupt-headers", "interrupt-denied"):
                 self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)

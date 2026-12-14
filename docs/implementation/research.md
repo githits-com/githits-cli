@@ -89,8 +89,9 @@ prints Agent sessions guidance on stderr. Receipt is uncertain until the
 client receives successful response headers or run IDs. Text and JSON keep
 known run and thread IDs, falling back to the submitted thread ID. Initial
 sign-in and refresh after a rejected sign-in remain silent on Ctrl-C.
-The recovery link applies only when the project saves sessions. An HTTP
-429 without run IDs reports the rate limit and any Retry-After delay.
+The recovery link applies only when the project saves sessions. HTTP 429
+reports the rate limit and any Retry-After delay. Until the body identifies
+the quota scope, the CLI does not mark the failure retryable.
 
 A proven connection failure permits retry. After a response interruption,
 client deadline, unreadable success response or ambiguous gateway failure,

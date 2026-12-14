@@ -28,6 +28,7 @@ import {
   resolveResearchCommandPositionals,
   validateResearchCommandBeforeAction,
 } from "./research.js";
+import { ResearchInterrupt } from "./research-interrupt.js";
 
 const TOOL_CALL_ID = "018f47a6-7b32-7a1e-8f45-6a2d39c81720";
 const THREAD_ID = "018f47a6-7b32-7b1e-8f45-6a2d39c81720";
@@ -954,4 +955,40 @@ describe("Research answer guidance", () => {
       RESEARCH_VERIFIED_ANSWER_GUIDANCE,
     );
   });
+});
+
+describe("Research interrupt before the response body", () => {
+  it.each([400, 403])(
+    "reports an HTTP %i rejection without suggesting a paid run",
+    (status) => {
+      const { mapped, threadId } = new ResearchInterrupt(
+        new Response(null, { status }),
+      ).failure("existing");
+      expect(mapped.code).toBe(
+        status === 400 ? "INVALID_ARGUMENT" : "ACCESS_DENIED",
+      );
+      expect(mapped.message).not.toContain("Agent sessions");
+      expect(threadId).toBe("existing");
+    },
+  );
+
+  it.each([false, true])(
+    "retains quota timing with run ID present = %s",
+    (received) => {
+      const headers = new Headers({ "Retry-After": "37" });
+      if (received) headers.set("X-GitHits-Tool-Call-Id", "run");
+      const { mapped, threadId, toolCallId } = new ResearchInterrupt(
+        new Response(null, { status: 429, headers }),
+      ).failure("existing");
+      expect(mapped).toMatchObject({
+        code: "RATE_LIMITED",
+        retryable: false,
+        details: { status: 429, retryAfterSeconds: 37 },
+      });
+      expect(mapped.message).toContain("Wait at least 37 seconds");
+      expect(mapped.message.includes("Agent sessions")).toBe(received);
+      expect(toolCallId).toBe(received ? "run" : undefined);
+      expect(threadId).toBe("existing");
+    },
+  );
 });
