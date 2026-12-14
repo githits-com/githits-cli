@@ -885,8 +885,9 @@ failure blocks cutover until the approved Linux targets pass.
   launcher PID. Use equivalent npm wrappers for the TypeScript control.
   The actual calling shell PID can differ between npx invocations.
 
-After the rehearsal workflow, align the TypeScript prompt exit status with
-native Ctrl-C (130) without printing a stack or leaving partial writes.
+After the rehearsal workflow, match native prompt Ctrl-C in TypeScript.
+On POSIX, terminate by SIGINT (shell status 130) and compare the prompt
+signal with the native result. Print no stack and leave no partial writes.
 Keep ordinary decline and Ctrl-D at status 0.
 
 Record compressed tarball sizes and compare cold and warm npx time to MCP
