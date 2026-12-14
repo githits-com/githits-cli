@@ -344,26 +344,19 @@ impl LockedAuth {
     }
 
     pub(super) fn logout(&self) -> LogoutOutcome {
-        let mut keychain_needs_attention = Vec::new();
-        let result = self.clear_logout_credentials(&mut keychain_needs_attention);
-        if result.is_ok() {
+        let outcome = self.clear_logout_credentials();
+        if outcome.result.is_ok() {
             self.store.record_clear(ClearReason::Logout);
         }
-        LogoutOutcome {
-            keychain_needs_attention,
-            result,
-        }
+        outcome
     }
 
-    fn clear_logout_credentials(
-        &self,
-        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-        keychain_needs_attention: &mut Vec<&'static str>,
-    ) -> Result<(), Failure> {
+    fn clear_logout_credentials(&self) -> LogoutOutcome {
         let store = &self.store;
         #[cfg(target_os = "linux")]
         if store.mode == StorageMode::File {
             let files = self.clear_logout_files();
+            let mut keychain_needs_attention = Vec::new();
             for (kind, label) in [
                 (Account::Tokens, "OAuth tokens"),
                 (Account::Client, "client registration"),
@@ -375,15 +368,21 @@ impl LockedAuth {
                     keychain_needs_attention.push(label);
                 }
             }
-            return files.map_err(file_error);
+            return LogoutOutcome {
+                keychain_needs_attention,
+                result: files.map_err(file_error),
+            };
         }
 
         let tokens = self.clear_keychain_best_effort(Account::Tokens);
         let client = self.clear_keychain_best_effort(Account::Client);
         let files = self.clear_logout_files();
-        match store.mode {
-            StorageMode::File => files.map_err(file_error),
-            StorageMode::Keychain => tokens.and(client),
+        LogoutOutcome {
+            keychain_needs_attention: Vec::new(),
+            result: match store.mode {
+                StorageMode::File => files.map_err(file_error),
+                StorageMode::Keychain => tokens.and(client),
+            },
         }
     }
 
@@ -1036,6 +1035,65 @@ pub(super) mod tests {
             token_account: format!("v1:tokens:{}", store.namespace),
         });
         (home, Arc::new(store))
+    }
+
+    #[derive(Clone, Default)]
+    pub(in crate::auth) struct KeychainFaults {
+        stalled: Arc<std::sync::atomic::AtomicBool>,
+        read_only: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl KeychainFaults {
+        pub(in crate::auth) fn stall_reads(&self, stalled: bool) {
+            self.stalled
+                .store(stalled, std::sync::atomic::Ordering::Relaxed);
+        }
+
+        pub(in crate::auth) fn refuse_writes(&self) {
+            self.read_only
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// A keychain session whose reads can time out and whose writes can fail.
+    pub(in crate::auth) fn session_fixture_with_keychain_faults()
+    -> (tempfile::TempDir, Arc<LocalAuth>, KeychainFaults) {
+        struct Faulty(FakeKeyring, KeychainFaults);
+
+        impl Keyring for Faulty {
+            fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+                if self.1.stalled.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(keychain::read_timeout());
+                }
+                self.0.read(account)
+            }
+
+            fn write(&self, account: &str, password: &str) -> keyring_core::Result<()> {
+                if self.1.read_only.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(keyring_core::Error::NoStorageAccess(
+                        "fixture write refused".into(),
+                    ));
+                }
+                self.0.write(account, password)
+            }
+
+            fn delete(&self, account: &str) -> keyring_core::Result<()> {
+                self.0.delete(account)
+            }
+        }
+
+        let (home, mut store, inner) = set_up();
+        let token = StoredToken {
+            access_token: "fake-access".into(),
+            refresh_token: Some("fake-refresh".into()),
+            expires_at: None,
+            created_at: Some("2025-01-01T00:00:00.000Z".into()),
+        };
+        keychain::save_tokens(&inner, &store.namespace, &token).unwrap();
+        let faults = KeychainFaults::default();
+        store.mode = StorageMode::Keychain;
+        store.keyring = Box::new(Faulty(inner, faults.clone()));
+        (home, Arc::new(store), faults)
     }
 
     pub(in crate::auth) fn session_fixture() -> (tempfile::TempDir, Arc<LocalAuth>) {

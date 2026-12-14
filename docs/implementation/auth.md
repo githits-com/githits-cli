@@ -283,10 +283,18 @@ Logout leaves a non-secret diagnostic and performs no server revocation.
 
 Authenticated native tool calls also refresh at 90 percent of the stored
 token lifetime. The host reloads and updates credentials under the shared
-auth lock during an exchange. If an expired session cannot refresh because
+auth lock during an exchange. After a successful exchange it saves the new
+tokens without reading the store again, because the exchange consumed the
+previous refresh token and a failed or timed-out read must not discard its
+replacement. A failed save is returned to the caller. The oldest supported
+TypeScript CLI is 0.6.4, and every writer from 0.4.14 on shares
+`~/.githits/auth.lock`, so a logout or sign-in started during a refresh runs
+after the save and wins. On Windows a chunked write proceeds when the read of
+the previous sentinel times out and leaves the superseded chunks behind; a
+delete stops on the same timeout. If an expired session cannot refresh because
 OAuth transport is unavailable, the call reports a retryable network, timeout,
 or backend error without clearing the stored credentials. Both clients surface
-keychain read deadlines before the exchange and during settlement.
+keychain read deadlines before the exchange and after a failed exchange.
 A terminal OAuth
 rejection clears the rejected session and asks the user to sign in again.
 For HTTP 401 `AUTHENTICATION_REQUIRED` or 403 `TERMS_ACCEPTANCE_REQUIRED`,

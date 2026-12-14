@@ -95,17 +95,8 @@ fn settle(
     before: StoredToken,
     response: Result<oauth::RefreshedToken, oauth::RefreshError>,
 ) -> Result<Option<StoredToken>, Failure> {
-    let Some(current) = transaction.tokens()? else {
-        return Ok(None);
-    };
-    let unchanged = current == before;
-    match response {
+    let error = match response {
         Ok(response) => {
-            if !unchanged
-                && (response.refresh.is_none() || current.refresh_token != before.refresh_token)
-            {
-                return Ok(Some(current));
-            }
             BearerToken::new(&response.access).map_err(|_| {
                 oauth::protocol_error("The OAuth response contained an invalid credential.")
             })?;
@@ -122,15 +113,27 @@ fn settle(
                 expires_at: Some(expiry),
                 created_at: format_timestamp(now),
             };
+            // The exchange consumed the previous refresh token, so these tokens
+            // are the only usable credential. Save them without reading the
+            // store again: every supported writer waits for the lock held
+            // here, and a failed or timed-out read must not discard them.
             transaction.save_tokens(&tokens)?;
-            Ok(Some(tokens))
+            return Ok(Some(tokens));
         }
-        Err(_) if !unchanged => Ok(Some(current)),
-        Err(oauth::RefreshError::Rejected(rejection)) => {
+        Err(error) => error,
+    };
+    let Some(current) = transaction.tokens()? else {
+        return Ok(None);
+    };
+    if current != before {
+        return Ok(Some(current));
+    }
+    match error {
+        oauth::RefreshError::Rejected(rejection) => {
             transaction.clear_terminal(rejection == Rejection::InvalidClient)?;
             Ok(None)
         }
-        Err(oauth::RefreshError::Failed(error)) => Err(error),
+        oauth::RefreshError::Failed(error) => Err(error),
     }
 }
 
@@ -181,24 +184,80 @@ pub(super) async fn blocking<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::storage::tests::session_fixture;
+    use super::super::storage::tests::{session_fixture, session_fixture_with_keychain_faults};
     use super::*;
 
+    fn renewed() -> Result<oauth::RefreshedToken, oauth::RefreshError> {
+        Ok(oauth::RefreshedToken {
+            access: "fake-renewed-access".into(),
+            refresh: Some("fake-renewed-refresh".into()),
+            lifetime: time::Duration::hours(1),
+        })
+    }
+
     #[test]
-    fn refresh_settlement_respects_session_replacement_and_removal() {
-        for (replacement, expected) in [
-            (None, None),
-            (Some("another-session"), Some("fake-other-access")),
-            (Some("fake-refresh"), Some("fake-renewed-access")),
-        ] {
+    fn successful_exchange_saves_the_rotated_token_when_the_store_cannot_be_read() {
+        let (_home, store, faults) = session_fixture_with_keychain_faults();
+        let transaction = store.clone().acquire().unwrap();
+        let before = transaction.tokens().unwrap().unwrap();
+        faults.stall_reads(true);
+
+        let saved = settle(transaction, before, renewed()).unwrap().unwrap();
+
+        assert_eq!(saved.refresh_token.as_deref(), Some("fake-renewed-refresh"));
+        faults.stall_reads(false);
+        assert!(store.load_tokens().unwrap() == Some(saved));
+    }
+
+    #[test]
+    fn successful_exchange_reports_a_failed_save() {
+        let (_home, store, faults) = session_fixture_with_keychain_faults();
+        let transaction = store.clone().acquire().unwrap();
+        let before = transaction.tokens().unwrap().unwrap();
+        faults.refuse_writes();
+
+        let error = settle(transaction, before.clone(), renewed())
+            .err()
+            .expect("the failed save is reported");
+
+        assert!(error.message.starts_with("System keychain is unavailable."));
+        assert!(store.load_tokens().unwrap() == Some(before));
+    }
+
+    #[test]
+    fn logout_waits_for_a_refresh_in_flight_and_then_wins() {
+        use std::{sync::mpsc, time::Duration};
+
+        let (_home, store) = session_fixture();
+        let transaction = store.clone().acquire().unwrap();
+        let before = transaction.tokens().unwrap().unwrap();
+        let (done, logged_out) = mpsc::channel();
+        let other = store.clone();
+        let logout = std::thread::spawn(move || {
+            other.acquire().unwrap().logout().result.unwrap();
+            done.send(()).unwrap();
+        });
+        assert!(matches!(
+            logged_out.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+
+        assert!(settle(transaction, before, renewed()).unwrap().is_some());
+        logout.join().unwrap();
+
+        assert!(store.load_tokens().unwrap().is_none());
+    }
+
+    #[test]
+    fn failed_exchange_keeps_a_session_replaced_or_removed_meanwhile() {
+        for replaced in [true, false] {
             let (_home, store) = session_fixture();
             let transaction = store.clone().acquire().unwrap();
             let before = transaction.tokens().unwrap().unwrap();
-            if let Some(refresh_token) = replacement {
+            if replaced {
                 transaction
                     .save_tokens(&StoredToken {
                         access_token: "fake-other-access".into(),
-                        refresh_token: Some(refresh_token.into()),
                         ..before.clone()
                     })
                     .unwrap();
@@ -209,16 +268,15 @@ mod tests {
             let result = settle(
                 transaction,
                 before,
-                Ok(oauth::RefreshedToken {
-                    access: "fake-renewed-access".into(),
-                    refresh: Some("fake-renewed-refresh".into()),
-                    lifetime: time::Duration::hours(1),
-                }),
+                Err(oauth::RefreshError::Rejected(
+                    Rejection::InvalidRefreshToken,
+                )),
             )
             .unwrap();
+
             assert_eq!(
                 result.as_ref().map(|value| value.access_token.as_str()),
-                expected
+                replaced.then_some("fake-other-access")
             );
             assert!(store.load_tokens().unwrap() == result);
         }
