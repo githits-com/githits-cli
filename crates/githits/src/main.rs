@@ -755,6 +755,7 @@ mod tests {
                 "auth status",
                 "Reports credential state, including missing credentials.",
             ),
+            ("auth token", "Prints a token without interactive sign-in."),
             ("login", "Starts explicit sign-in."),
             (
                 "logout",
@@ -882,6 +883,7 @@ mod tests {
             "example query --explain --json",
             "settings terms accept --json",
             "auth status",
+            "auth token",
             "login",
             "logout",
             "doctor --json",

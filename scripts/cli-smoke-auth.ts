@@ -120,7 +120,34 @@ export async function runAuthLifecycleSmoke(
     });
   }
 
+  async function compareToken(
+    environment: Record<string, string>,
+    expected?: string,
+    expired = false,
+  ): Promise<void> {
+    const args = ["auth", "token"];
+    if (expired) await seed(true);
+    const baseline = await runAuthSmokeCommand(typescript, environment, args);
+    if (expected === undefined) {
+      deepStrictEqual(baseline.exitCode, 1);
+      deepStrictEqual(baseline.stdout, "");
+      ok(baseline.stderr.startsWith("Authentication required to print token."));
+    } else {
+      deepStrictEqual(baseline, {
+        exitCode: 0,
+        stdout: expected + "\n",
+        stderr: "",
+      });
+    }
+    if (expired) await seed(true);
+    deepStrictEqual(
+      await runAuthSmokeCommand(native, environment, args),
+      baseline,
+    );
+  }
+
   try {
+    await compareToken(env);
     deepStrictEqual(
       await runAuthSmokeCommand(native, env),
       await runAuthSmokeCommand(typescript, env),
@@ -134,17 +161,21 @@ export async function runAuthLifecycleSmoke(
       await runAuthSmokeCommand(native, envToken),
       await runAuthSmokeCommand(typescript, envToken),
     );
+    await compareToken(envToken, envToken.GITHITS_API_TOKEN);
     await seed(false);
+    await compareToken(env, token.accessToken);
     deepStrictEqual(
       await runAuthSmokeCommand(native, env),
       await runAuthSmokeCommand(typescript, env),
     );
+    await compareToken(env, "fake-renewed-access", true);
     await seed(true);
     const baseline = await runAuthSmokeCommand(typescript, env);
     await seed(true);
     deepStrictEqual(await runAuthSmokeCommand(native, env), baseline);
 
     unavailable = true;
+    await compareToken(env, undefined, true);
     for (const locale of ["en_US.UTF-8", "en_GB.UTF-8", "fi_FI.UTF-8"]) {
       await seed(true);
       const local = { ...env, LC_ALL: locale, TZ: "UTC" };
@@ -250,7 +281,7 @@ export async function runAuthLifecycleSmoke(
       );
     });
     console.log(
-      "Auth status parity, shared refresh lock, and MCP cancellation passed",
+      "Auth status and token parity, shared refresh lock, and MCP cancellation passed",
     );
   } finally {
     pending?.released.resolve();

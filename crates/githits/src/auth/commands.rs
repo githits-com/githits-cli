@@ -25,12 +25,21 @@ Displays details about the stored token including environment
 and expiration. If GITHITS_API_TOKEN is set, reports that source
 without reading local OAuth storage. Useful for debugging authentication issues.")]
     Status,
+    /// Print current access token
+    #[command(long_about = "Print the current access token.
+
+Writes only the bearer token to stdout so command substitution stays clean.
+If the stored token is expired, refreshes it using the saved OAuth client.
+Fails non-zero instead of starting an interactive login when no token is available.
+If GITHITS_API_TOKEN is set, prints that value without reading local OAuth storage.")]
+    Token,
 }
 
 impl AuthCommand {
     pub(crate) async fn run(self) -> ExitCode {
         match self {
             Self::Status => print_result(status().await),
+            Self::Token => print_result(token().await),
         }
     }
 }
@@ -51,6 +60,40 @@ fn print_result(result: Result<String, Failure>) -> ExitCode {
     }
 }
 
+async fn load(store: Arc<LocalAuth>) -> Result<Option<StoredToken>, Failure> {
+    session::blocking(move || store.load_tokens()).await
+}
+
+// Both auth commands treat failed exchanges as unavailable credentials,
+// but must surface failures reading the store.
+async fn refresh_expired(store: Arc<LocalAuth>) -> Result<Option<session::Refreshed>, Failure> {
+    match session::refresh(store, RefreshWhen::Expired).await {
+        Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
+            Err(error)
+        }
+        Err(_) => Ok(None),
+        result => result,
+    }
+}
+
+async fn token() -> Result<String, Failure> {
+    if let Ok(value) = env::var("GITHITS_API_TOKEN")
+        && !value.is_empty()
+    {
+        return Ok(format!("{value}\n"));
+    }
+    let store = session::blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await?;
+    let required = || super::oauth_failure("Authentication required to print token.");
+    let mut tokens = load(store.clone()).await?.ok_or_else(required)?;
+    if tokens
+        .expiry()
+        .is_some_and(|expiry| expiry <= OffsetDateTime::now_utc())
+    {
+        tokens = refresh_expired(store).await?.ok_or_else(required)?.tokens;
+    }
+    Ok(format!("{}\n", tokens.access_token))
+}
+
 async fn status() -> Result<String, Failure> {
     if env::var_os("GITHITS_API_TOKEN").is_some_and(|value| !value.is_empty()) {
         return Ok(
@@ -62,8 +105,7 @@ async fn status() -> Result<String, Failure> {
 }
 
 pub(super) async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure> {
-    let reader = store.clone();
-    let loaded = session::blocking(move || reader.load_tokens()).await?;
+    let loaded = load(store.clone()).await?;
     let now = OffsetDateTime::now_utc();
     let scope = display_scope(&store.scope);
     let location = store.location();
@@ -73,23 +115,18 @@ pub(super) async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure>
         ));
     };
     if let Some(expired_at) = tokens.expiry().filter(|expiry| *expiry < now) {
-        match session::refresh(store.clone(), RefreshWhen::Expired).await {
-            // A refresh that could not be saved leaves the expired record in
-            // the store, so the next command cannot use the sign-in.
-            Ok(Some(refreshed)) if refreshed.saved => {
-                return Ok(current_status(
-                    "Authenticated (token refreshed).",
-                    &scope,
-                    &location,
-                    &refreshed.tokens,
-                    OffsetDateTime::now_utc(),
-                ));
-            }
-            // Storage failures are not an expired session.
-            Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
-                return Err(error);
-            }
-            _ => {}
+        // Status describes the persisted sign-in, even when this invocation
+        // could use a refreshed token that failed to save.
+        if let Some(refreshed) = refresh_expired(store.clone()).await?
+            && refreshed.saved
+        {
+            return Ok(current_status(
+                "Authenticated (token refreshed).",
+                &scope,
+                &location,
+                &refreshed.tokens,
+                OffsetDateTime::now_utc(),
+            ));
         }
         let date = expiry_date(expired_at);
         return Ok(format!(

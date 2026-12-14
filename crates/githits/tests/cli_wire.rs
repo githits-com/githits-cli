@@ -2174,6 +2174,11 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
             vec!["auth", "status"],
             false,
         ),
+        (
+            Some("2025-01-01T01:00:00.000Z"),
+            vec!["auth", "token"],
+            false,
+        ),
         (None, vec!["example", "query", "--json"], true),
     ] {
         let home = tempfile::tempdir().unwrap();
@@ -2205,7 +2210,7 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
         let output = file_auth_cli(home.path(), &scope)
             .env("GITHITS_PUBLIC_API_URL", &scope)
             .env("GITHITS_DISABLE_UPDATE_CHECK", "1")
-            .args(args)
+            .args(&args)
             .output()
             .unwrap();
         fs::set_permissions(&dir, writable).unwrap();
@@ -2226,6 +2231,9 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
                 request_header(requests.last().unwrap(), "authorization"),
                 Some("Bearer fake-fresh-access")
             );
+        } else if args == ["auth", "token"] {
+            assert!(output.status.success(), "{stderr}");
+            assert_eq!(output.stdout, b"fake-fresh-access\n");
         } else {
             // The stored record is still the expired one, and status says so.
             assert!(output.status.success(), "{stderr}");

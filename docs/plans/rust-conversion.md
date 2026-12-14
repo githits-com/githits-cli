@@ -37,7 +37,7 @@ Users see no change until cutover. No Rust artifact is released before then.
 | ~200 PRs and +104k/−33k lines in `src` and `packages` merged in the last 90 days | `git log --since=90.days --first-parent main` |
 | TypeScript tools call the package/source GraphQL service and backend REST directly, with OAuth access tokens or personal API tokens | `docs/implementation/config.md`, `docs/implementation/auth.md` |
 | The public API has a route for every CLI/MCP tool. `research` and target resolution are experimental routes; `quick_start` is local guidance | Public API reference (v1) |
-| Existing TypeScript OAuth logins work through the public API in production and development. Personal tokens remain unverified. | Authenticated comparisons in [#599](https://github.com/githits-com/githits-cli/pull/599) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
+| Existing TypeScript OAuth logins work through the public API in production and development. | Authenticated comparisons in [#599](https://github.com/githits-com/githits-cli/pull/599) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
 | Native Research targets the approved public stream and authored display contracts. The deployed public route remains blocking until rollout. | [Native Research](../implementation/research.md#native-cli-and-mcp) |
 | The [public API parity work](#public-api-parity) owns the remaining `pkg info` gaps and the approved batch operation. | Field contract and comparisons in [#597](https://github.com/githits-com/githits-cli/pull/597) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
 | TypeScript and Rust grep enforce the same 210000 ms wait cap, and TypeScript list uses that cap. | [TypeScript wait cap](https://github.com/githits-com/githits-cli/pull/601) and [Rust grep adapter](https://github.com/githits-com/githits-cli/pull/603) |
@@ -153,7 +153,6 @@ CI:
 
 | Item | Status | Resolved by | Latest phase |
 | --- | --- | --- | --- |
-| The public API accepts personal tokens | Existing TypeScript OAuth logins work in production and development. Personal tokens remain unverified. | One authenticated public API call with a personal token | Host features |
 | Rust reads and writes the keychain entries the TypeScript CLI wrote | Release tests exercise isolated Windows Credential Manager and Linux Secret Service. macOS read existing logins during the spike. | [Native auth storage](../implementation/rust-workspace.md#native-auth-storage) | Distribution prerequisites (phase 6) |
 | The public API path is efficient enough for each tool | Package info and grep measured. Other tools remain unverified. | [Package-info timing](https://github.com/githits-com/githits-cli/pull/599), [batch timing](https://github.com/githits-com/githits-cli/pull/600) and the [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Measure each tool as it is ported. | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read`, `list` and `search`. Other tools remain unverified. | Field contract table per tool | Each tool port |
@@ -405,13 +404,9 @@ and [#642](https://github.com/githits-com/githits-cli/pull/642),
 [#647](https://github.com/githits-com/githits-cli/pull/647) and
 [#646](https://github.com/githits-com/githits-cli/pull/646).
 
-Personal-token admission by the public API remains open before cutover.
-The synthetic probes in [#671](https://github.com/githits-com/githits-cli/pull/671#issuecomment-7596243087)
-were rejected. Run the [development probe](../../scripts/probe-personal-token.py)
-locally with an approved personal token in `GITHITS_DEV_PERSONAL_TOKEN`.
-Record the HTTP status and problem code on the PR.
-Decide before cutover whether to carry over `githits auth token` for command
-substitution. Use synthetic credentials in its verification.
+The public API accepts personal tokens (confirmed on 2026-12-14).
+Native [`githits auth token`](../implementation/auth.md#rust-host-compatibility)
+supports command substitution.
 
 ### Browser login
 

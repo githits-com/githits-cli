@@ -281,6 +281,12 @@ logout. The sign-in storage probe and automatic refresh cleanup retain their
 normal handling of legacy documents.
 Logout leaves a non-secret diagnostic and performs no server revocation.
 
+Native `githits auth token` writes only the access token and a newline to
+stdout. It uses a nonempty `GITHITS_API_TOKEN` without reading OAuth storage.
+Otherwise it reads the stored token and refreshes it on expiry. Even if saving
+fails, it prints the refreshed token and sends the notice to stderr. Without
+a usable token it exits with status 1 and never starts interactive sign-in.
+
 Authenticated native tool calls also refresh at 90 percent of the stored
 token lifetime. The host reloads and updates credentials under the shared
 auth lock during an exchange. After a successful exchange it saves the new
