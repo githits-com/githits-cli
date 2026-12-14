@@ -3418,6 +3418,7 @@ mod vulnerability_batch {
                     "unknown",
                     "unsupported",
                     "Lookup failed",
+                    "Try again.",
                     "Check upstream",
                     "https://example.org/source",
                     "https://example.org/advisory",
@@ -3449,6 +3450,18 @@ mod vulnerability_batch {
                 "INVALID_ARGUMENT"
             );
         }
+    }
+
+    #[test]
+    fn trailing_separator_requires_a_version_and_never_suggests_omitting_it() {
+        let output = command("invalid")
+            .args([SPECS[0], "npm:foo@", "--json"])
+            .output()
+            .unwrap();
+        let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
+        let message = problem["error"].as_str().unwrap();
+        assert!(message.contains("exact version"), "{message}");
+        assert!(!message.contains("Omit"), "{message}");
     }
 
     #[test]

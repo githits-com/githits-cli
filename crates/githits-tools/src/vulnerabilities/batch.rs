@@ -1,5 +1,5 @@
 use super::{VulnerabilityTextOptions, malformed};
-use crate::{Target, ToolError, wrap_terminal_prose};
+use crate::{Target, ToolError, has_retry_guidance, wrap_terminal_prose};
 use githits_api::{
     VulnerabilityAssessment, VulnerabilityBatchApi, VulnerabilityResult, VulnerabilityTarget,
 };
@@ -24,6 +24,15 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         let targets = specs
             .iter()
             .map(|spec| {
+                let missing_version = || {
+                    ToolError::argument(format!(
+                        "Expected registry:name@version with an exact version for '{spec}'."
+                    ))
+                };
+                // The shared optional-version parser suggests dropping a trailing @.
+                if spec.trim_end().ends_with('@') {
+                    return Err(missing_version());
+                }
                 let Target {
                     registry,
                     name,
@@ -31,11 +40,7 @@ impl<'a> VulnerabilityBatchQuery<'a> {
                 } = Target::parse(spec)?;
                 // The exact endpoint rejects ranges per position. Rejecting a selector
                 // here would discard valid siblings and duplicate registry rules.
-                let version = version.ok_or_else(|| {
-                    ToolError::argument(format!(
-                        "Expected registry:name@version with an exact version for '{spec}'."
-                    ))
-                })?;
+                let version = version.ok_or_else(missing_version)?;
                 Ok(VulnerabilityTarget {
                     registry,
                     name,
@@ -124,6 +129,9 @@ impl VulnerabilityBatchOutcome<'_> {
             let assessment = match result {
                 Err(error) => {
                     lines.push(format!("Error ({}): {}", error.code, error.detail));
+                    if error.retryable == Some(true) && !has_retry_guidance(&error.detail) {
+                        lines.push("Try again.".into());
+                    }
                     continue;
                 }
                 Ok(assessment) => assessment,
