@@ -30,6 +30,7 @@ pub struct Scan {
     pub state: State,
     pub profile: Profile,
     pub available: Option<Available>,
+    pub config_path: Option<std::path::PathBuf>,
 }
 
 impl Catalog {
@@ -48,6 +49,7 @@ impl Catalog {
             state: State::NotDetected,
             profile,
             available,
+            config_path: None,
         };
         let Some(available) = &scan.available else {
             return scan;
@@ -81,6 +83,7 @@ impl Catalog {
                 check = alternate;
             }
         }
+        scan.config_path = Some(route.path);
         scan.state = State::Checked(check);
         scan
     }

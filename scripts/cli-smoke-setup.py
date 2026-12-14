@@ -416,7 +416,7 @@ def compare_init(commands):
             assert json.loads(result.stdout)["mode"] == "detect-agents"
             for event in (b"scan:start scope=user", b"agent:start agent=codex-cli",
                           b"probe:start agent=codex-cli phase=check", b"exitCode=0",
-                          b"agent:end agent=codex-cli", b"scan:end elapsedMs="):
+                          b"agent:end agent=codex-cli status=probe_failed", b"scan:end elapsedMs="):
                 assert event in result.stderr, event
             assert b"never-log-this" not in result.stderr
         print(f"PASS native init comparisons ({count} cases)")

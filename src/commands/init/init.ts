@@ -1560,12 +1560,14 @@ async function buildStagedDetection(
       purpose === "detect" &&
       (status === "disabled" || status === "probe_failed")
     ) {
+      const config = getResolvedSetupConfig(agent, fileSystemService);
+      const recovery =
+        status === "disabled"
+          ? disabledEntryMessage(config, fileSystemService)
+          : probeFailureMessage(config, fileSystemService);
       statuses.set(agent.id, {
         status,
-        reason:
-          status === "disabled"
-            ? "Re-enable or remove the disabled GitHits entry, then rerun detection."
-            : "Check the MCP configuration and tool access, then rerun detection.",
+        reason: `${recovery} Rerun detection after resolving it.`,
       });
     } else {
       statuses.set(agent.id, { status: "needs_setup" });
@@ -1847,7 +1849,9 @@ function printAgenticDetectSummary(
     if (pending && configured.length === 0 && unsupported.length === 0) return;
     if (scope === "project" && unsupported.length > 0) {
       printInitProse(
-        "No detected tools can be installed with project-level config.",
+        pending
+          ? "Resolve the reported configuration problems before retrying project setup."
+          : "No detected tools can be installed with project-level config.",
       );
       console.log();
       if (configured.length > 0) {
@@ -1863,7 +1867,7 @@ function printAgenticDetectSummary(
       }
       printInitProse(
         pending
-          ? "  Offer user-level setup only for tools marked unsupported project config."
+          ? "  Only tools marked unsupported project config lack verified project support."
           : "  Tell the user the other detected tools do not have verified project-level MCP support.",
       );
       console.log(
@@ -4139,6 +4143,15 @@ function disabledEntryMessage(
   return `Re-enable or remove the disabled githits entry${location}.`;
 }
 
+function probeFailureMessage(
+  config: SetupConfig,
+  fs: FileSystemService,
+): string {
+  const paths = setupConfigPaths(config, fs);
+  const location = paths.length ? ` for ${paths.join(", ")}` : "";
+  return `Configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry.`;
+}
+
 async function executeAgentSetupWithVerification(
   agent: AgentDefinition,
   fileSystemService: FileSystemService,
@@ -4153,20 +4166,19 @@ async function executeAgentSetupWithVerification(
       changes: [],
     };
   }
-  if (
-    agent.resolvedFileError ||
-    agent.resolvedSetupCheckStatus === "probe_failed"
-  ) {
-    const paths = setupConfigPaths(config, fileSystemService);
-    const location = paths.length ? ` for ${paths.join(", ")}` : "";
+  if (agent.resolvedFileError) {
     return {
       status: "failed",
-      retrySetup: !!agent.resolvedFileError,
-      message:
-        agent.resolvedFileError ??
-        `Configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry. The existing configuration was left unchanged.`,
-      changes:
-        agent.resolvedSetupCheckStatus === "probe_failed" ? [] : undefined,
+      retrySetup: true,
+      message: agent.resolvedFileError,
+      changes: agent.resolvedSetupCheckStatus === "probe_failed" ? [] : undefined,
+    };
+  }
+  if (agent.resolvedSetupCheckStatus === "probe_failed") {
+    return {
+      status: "failed",
+      message: `${probeFailureMessage(config, fileSystemService)} The existing configuration was left unchanged.`,
+      changes: [],
     };
   }
   let result =

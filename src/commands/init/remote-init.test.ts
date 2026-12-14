@@ -229,6 +229,7 @@ describe("disabled project setup", () => {
       expect(result.actionableIds).toEqual([]);
       expect(result.suggestedCommand).toBeNull();
       expect(result.instructions.join(" ")).toContain(recovery);
+      expect(result.instructions.join(" ")).toContain("./.codex/config.toml");
       const text = await f.run(detect);
       expect(text).toContain(recovery);
       expect(text).not.toContain("--install-agents");
@@ -237,6 +238,15 @@ describe("disabled project setup", () => {
       expect(f.createLoginDeps).not.toHaveBeenCalled();
     });
   }
+
+  it("separates a blocked project from an unsupported project tool", async () => {
+    const f = fixture(["codex-cli", "claude-desktop"], { [path]: "[invalid" });
+    const text = await f.run({ ...options, detectAgents: true });
+    expect(text).toMatch(/permissions,\s+syntax/);
+    expect(text).toContain("unsupported project config");
+    expect(text).not.toContain("No detected tools can be installed");
+    expect(text).not.toContain("--install-agents");
+  });
 
   it("recommends only unblocked tools in a mixed scan", async () => {
     const f = fixture(ids, { [path]: seed });

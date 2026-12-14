@@ -1241,8 +1241,12 @@ async function scanSingleAgent(
     );
     return { status: "already_configured", agent: scannedAgent };
   }
+  const status =
+    checkStatus === "disabled" || checkStatus === "probe_failed"
+      ? checkStatus
+      : "needs_setup";
   traceInit(
-    `agent:end agent=${agent.id} status=needs_setup elapsedMs=${Date.now() - scanStartedAt}`,
+    `agent:end agent=${agent.id} status=${status} elapsedMs=${Date.now() - scanStartedAt}`,
   );
   return { status: "needs_setup", agent: scannedAgent };
 }

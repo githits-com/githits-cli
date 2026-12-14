@@ -292,7 +292,7 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
             {
                 p.prose(&format!("  {message}"));
             }
-            if let Some(reason) = entry.reason {
+            if let Some(reason) = &entry.reason {
                 if entry.needs_recovery() {
                     p.prose(&format!("  {reason}"));
                 } else {
@@ -332,7 +332,11 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
             return;
         }
         if project && unsupported {
-            p.prose("No detected tools can be installed with project-level config.");
+            p.prose(if pending {
+                "Resolve the reported configuration problems before retrying project setup."
+            } else {
+                "No detected tools can be installed with project-level config."
+            });
             println!();
             if ready {
                 p.review();
@@ -346,7 +350,7 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
                 }
             }
             p.prose(if pending {
-                "  Offer user-level setup only for tools marked unsupported project config."
+                "  Only tools marked unsupported project config lack verified project support."
             } else {
                 "  Tell the user the other detected tools do not have verified project-level MCP support."
             });

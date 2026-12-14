@@ -199,7 +199,7 @@ pub(super) fn json(entries: &[Entry<'_>], options: Options) {
         .collect();
     for entry in entries {
         if entry.needs_recovery()
-            && let Some(reason) = entry.reason
+            && let Some(reason) = &entry.reason
         {
             lines.insert(format!("{}: {reason}", entry.name));
         }

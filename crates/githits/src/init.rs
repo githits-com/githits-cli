@@ -190,6 +190,30 @@ fn join(base: &Path, tail: &str) -> PathBuf {
 }
 
 impl Paths<'_> {
+    // Match formatConfigPath: prefer the longest directory prefix, cwd on ties.
+    fn display(&self, path: &Path) -> String {
+        let path = path.to_string_lossy();
+        let mut roots = [
+            (self.cwd.to_string_lossy(), "."),
+            (self.home.to_string_lossy(), "~"),
+        ];
+        if roots[1].0.len() > roots[0].0.len() {
+            roots.swap(0, 1);
+        }
+        for (root, label) in roots {
+            let Some(prefix) = path.get(..root.len()) else {
+                continue;
+            };
+            let suffix = &path[root.len()..];
+            if (prefix == root || cfg!(windows) && prefix.eq_ignore_ascii_case(&root))
+                && (suffix.is_empty() || suffix.starts_with(['/', '\\']))
+            {
+                return format!("{label}{suffix}");
+            }
+        }
+        path.into_owned()
+    }
+
     fn resolve(&self, template: &str, claude_user_config: &str) -> PathBuf {
         let (root, tail) = template.split_once('/').unwrap_or((template, ""));
         let home = self.home;
