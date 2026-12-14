@@ -10,6 +10,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -167,8 +168,11 @@ export async function stageNativePackages(
   const temp = await mkdtemp(join(tmpdir(), "githits-npm-"));
   try {
     await mkdir(out, { recursive: true });
-    assert.deepEqual(await readdir(out), []);
-    const archives = await mkdtemp(join(dirname(out), ".native-archives-"));
+    const destination = await realpath(out);
+    assert.deepEqual(await readdir(destination), []);
+    const archives = await mkdtemp(
+      join(dirname(destination), ".native-archives-"),
+    );
     try {
       for (const t of targets) {
         const dir = join(temp, t.triple);
@@ -178,7 +182,7 @@ export async function stageNativePackages(
       const dir = join(temp, "launcher");
       await stageLauncher(dir);
       await pack(dir, archives, root.bin.githits);
-      await rename(archives, out);
+      await rename(archives, destination);
     } finally {
       await rm(archives, { recursive: true, force: true });
     }

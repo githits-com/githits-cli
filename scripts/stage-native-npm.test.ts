@@ -43,9 +43,9 @@ it("launches the matching optional package locally with unchanged streams, argv,
         },
       });
     const unsupported = launch(
-      "--input-type=module",
-      "-e",
-      `Object.defineProperty(process,'arch',{value:'other'}); await import(${JSON.stringify(Bun.pathToFileURL(entry).href)})`,
+      "--import",
+      "data:text/javascript,Object.defineProperty(process,'arch',{value:'other'})",
+      entry,
     );
     expect(unsupported.status).toBe(1);
     expect(unsupported.stderr).toContain(`${process.platform}-other`);
@@ -54,6 +54,9 @@ it("launches the matching optional package locally with unchanged streams, argv,
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain(target.name);
     expect(missing.stderr).toContain("--include=optional");
+    expect(
+      launch(entry, "grep", "-F", "--", "--json", "npm:commander").stderr,
+    ).toBe(missing.stderr);
     const json = launch(entry, "doctor", "--json");
     expect(JSON.parse(json.stderr)).toEqual({
       error: expect.stringContaining(target.name),
@@ -92,12 +95,23 @@ it("launches the matching optional package locally with unchanged streams, argv,
     });
     await copyFile(node, join(dir, target.executable));
     if (process.platform !== "win32") {
-      const link = join(root, "node_modules", ".bin", "githits");
-      await mkdir(join(root, "node_modules", ".bin"));
-      await symlink(entry, link);
-      expect(launch("--preserve-symlinks-main", link, "--version").status).toBe(
-        0,
+      const link = join(root, "consumer", "node_modules", ".bin", "githits");
+      await mkdir(join(root, "consumer", "node_modules", ".bin"), {
+        recursive: true,
+      });
+      await writeFile(
+        join(root, "consumer/package.json"),
+        '{"type":"commonjs"}',
       );
+      await symlink(entry, link);
+      expect(
+        launch(
+          "--preserve-symlinks-main",
+          "--no-experimental-detect-module",
+          link,
+          "--version",
+        ).status,
+      ).toBe(0);
     }
     const args = ["space here", "雪", "$(echo no)", "*", ""];
     const child = launch(
@@ -148,9 +162,11 @@ it.skipIf(process.platform === "win32")(
       await expect(stageNativePackages(input, out)).rejects.toThrow();
       expect(await readdir(out)).toEqual([]);
       await writeFile(path, last.triple);
+      const alias = join(root, "output-alias");
+      await symlink(out, alias);
       execFileSync(
         process.execPath,
-        ["scripts/stage-native-npm.ts", input, out],
+        ["scripts/stage-native-npm.ts", input, alias],
         { env: { ...process.env, npm_config_json: "true" } },
       );
       const files = await readdir(out);
@@ -205,7 +221,7 @@ it("exposes the staged version to an isolated NodeNext consumer", async () => {
     const source = 'import { version } from "githits";';
     await writeFile(
       join(root, "consumer.mts"),
-      source + "\nconst installed: string = version;\n",
+      `${source}\nconst installed: string = version;\n`,
     );
     const types = spawnSync(
       "node",
@@ -224,7 +240,7 @@ it("exposes the staged version to an isolated NodeNext consumer", async () => {
     expect(
       execFileSync(
         "node",
-        ["--input-type=module", "-e", source + " console.log(version)"],
+        ["--input-type=module", "-e", `${source} console.log(version)`],
         { cwd: root, encoding: "utf8" },
       ).trim(),
     ).toBe(manifest.version);

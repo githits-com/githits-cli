@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 // @ts-check
-import { spawn } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 /** @param {string} message */
 function fail(message) {
-  if (process.argv.slice(2).includes("--json")) {
+  const separator = process.argv.indexOf("--", 2);
+  if (
+    process.argv
+      .slice(2, separator < 0 ? undefined : separator)
+      .includes("--json")
+  ) {
     console.error(
       JSON.stringify({ error: message, code: "UNKNOWN", retryable: false }),
     );
@@ -29,8 +28,16 @@ function fail(message) {
 }
 
 async function launch() {
-  // npm bin symlinks may be preserved by NODE_OPTIONS.
-  const entry = pathToFileURL(realpathSync(new URL(import.meta.url)));
+  // A preserved extensionless npm symlink may start under the CommonJS
+  // loader. Dynamic imports work under either loader.
+  const { spawn } = await import("node:child_process");
+  const { readFileSync, realpathSync } = await import("node:fs");
+  const { createRequire } = await import("node:module");
+  const { dirname, join } = await import("node:path");
+  const { pathToFileURL } = await import("node:url");
+  const entry = pathToFileURL(
+    realpathSync(/** @type {string} */ (process.argv[1])),
+  );
   /** @type {typeof import("./native-targets.mjs")} */
   const { targets } = await import(new URL("./native-targets.mjs", entry).href);
   const platform = `${process.platform}-${process.arch}`;
