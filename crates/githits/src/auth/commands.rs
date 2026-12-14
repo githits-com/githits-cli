@@ -198,11 +198,11 @@ pub(crate) async fn logout() -> ExitCode {
                 .logout();
             if !outcome.keychain_needs_attention.is_empty() {
                 let warning = format!(
-                    "The system keychain still holds your {}. Unlock it, run the command below, and approve any prompt.",
+                    "The system keychain still holds your {}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.",
                     outcome.keychain_needs_attention.join(" and ")
                 );
                 eprintln!(
-                    "{}\n  GITHITS_AUTH_STORAGE=keychain githits logout",
+                    "{}",
                     githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80))
                 );
             }

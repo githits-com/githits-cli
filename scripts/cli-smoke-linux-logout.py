@@ -24,9 +24,10 @@ PROMPT_PATH = ROOT + "/prompt/fixture"
 SCOPE = "http://127.0.0.1:51345"
 OTHER = SCOPE + "/other"
 WARNING = textwrap.fill(
-    "The system keychain still holds your OAuth tokens. Unlock it, "
-    "run the command below, and approve any prompt.", 80
-) + "\n  GITHITS_AUTH_STORAGE=keychain githits logout\n"
+    "The system keychain still holds your OAuth tokens. Unlock it and rerun "
+    "your logout command with GITHITS_AUTH_STORAGE=keychain. "
+    "Approve any prompt to finish keychain cleanup.", 80
+) + "\n"
 INVALID_DOCUMENT = '{"version":2,"tokens":{}}'
 REQUIRES_INTERACTION = (
     "locked", "delete-prompt", "relock", "invalid-file",
@@ -153,7 +154,7 @@ def assert_plaintext_cleared(home, invalid_file=False):
         assert set(entries) == {OTHER}, (path.name, list(entries))
 
 
-def verify(command, scenario, transport, alternate_address=False):
+def verify(command, scenario, transport, bus_address="standard"):
     with tempfile.TemporaryDirectory(prefix="githits-logout-") as directory:
         home = Path(directory)
         for path, field in documents(home):
@@ -173,7 +174,7 @@ def verify(command, scenario, transport, alternate_address=False):
         (home / "runtime").mkdir(mode=0o700)
         with subprocess.Popen(
             ["dbus-daemon", "--session", "--nofork", "--print-address=1",
-             f"--address=unix:{transport}={home}/bus"],
+             f"--address=unix:{transport}={home}/runtime/bus"],
             env=env, stdout=subprocess.PIPE, text=True,
         ) as daemon:
             try:
@@ -189,10 +190,12 @@ def verify(command, scenario, transport, alternate_address=False):
                             env=env, check=True, timeout=6,
                         )
                         cli_env = env.copy()
-                        if alternate_address:
+                        if bus_address == "alternate":
                             cli_env["DBUS_SESSION_BUS_ADDRESS"] = (
                                 f"unix:path={home}/missing;" + env["DBUS_SESSION_BUS_ADDRESS"]
                             )
+                        if bus_address == "empty":
+                            cli_env["DBUS_SESSION_BUS_ADDRESS"] = ""
                         result = subprocess.run(
                             [*command, "logout"], env=cli_env, text=True,
                             capture_output=True, timeout=8,
@@ -222,7 +225,7 @@ def verify(command, scenario, transport, alternate_address=False):
             assert result.stderr == expected_warning, (scenario, result.stderr)
         assert_plaintext_cleared(home, invalid_file=scenario == "invalid-file")
         assert not (home / ".githits/auth.lock").exists()
-        route = f"{transport} socket" if not alternate_address else "alternate bus address"
+        route = f"{transport} socket" if bus_address == "standard" else f"{bus_address} bus address"
         print(f"{Path(command[0]).name} {route}, {scenario}: passed")
 
 
@@ -271,6 +274,7 @@ if __name__ == "__main__":
             for case in ("locked", "unlocked", "duplicate", "relock", "delete-prompt", "active", "invalid-file"):
                 verify(command, case, "path")
             verify(command, "locked", "abstract")
-        verify(typescript, "locked", "path", alternate_address=True)
+        verify(typescript, "locked", "path", bus_address="alternate")
+        verify(typescript, "locked", "path", bus_address="empty")
         verify_stalled_hello(typescript)
         verify(["bun", str(Path("src/cli.ts").resolve())], "locked", "path")

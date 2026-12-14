@@ -179,11 +179,10 @@ function createAuthStorageForMode(
       legacyStorage,
       mode,
       configPath,
-      (message, command) => {
-        const lines = wrapTerminalProse(message, process.stderr.columns);
-        if (command) lines.push(`  ${command}`);
-        console.error(lines.join("\n"));
-      },
+      (message) =>
+        console.error(
+          wrapTerminalProse(message, process.stderr.columns).join("\n"),
+        ),
       metadataStorage,
       additionalLegacyStores,
       process.platform === "linux"

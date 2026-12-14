@@ -80,10 +80,10 @@ async function connectSecretService(): Promise<MessageBus | undefined> {
 async function connectSessionBus(): Promise<MessageBus | undefined> {
   const runtimeDir =
     process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.geteuid?.()}`;
-  const addresses = process.env.DBUS_SESSION_BUS_ADDRESS?.split(";");
-  const endpoints = addresses?.map((busAddress) => ({ busAddress })) ?? [
-    { socket: join(runtimeDir, "bus") },
-  ];
+  const address = process.env.DBUS_SESSION_BUS_ADDRESS;
+  const endpoints = address
+    ? address.split(";").map((busAddress) => ({ busAddress }))
+    : [{ socket: join(runtimeDir, "bus") }];
   for (const endpoint of endpoints) {
     let bus: MessageBus | undefined;
     try {

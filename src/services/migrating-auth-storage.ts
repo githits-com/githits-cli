@@ -43,10 +43,7 @@ export class MigratingAuthStorage implements AuthStorage {
     private readonly legacy: AuthStorage,
     private readonly mode: AuthStorageMode,
     private readonly configPath = "your GitHits config.toml",
-    private readonly onWarning: (
-      message: string,
-      command?: string,
-    ) => void = () => {},
+    private readonly onWarning: (message: string) => void = () => {},
     private readonly metadata?: AuthSessionMetadataStore,
     private readonly additionalLegacyStores: AuthStorage[] = [],
     private readonly clearInactiveKeychain?: (
@@ -257,8 +254,7 @@ export class MigratingAuthStorage implements AuthStorage {
     const keychainNeedsAttention = await clearInactiveKeychain?.(baseUrl);
     if (keychainNeedsAttention?.length) {
       this.onWarning(
-        `The system keychain still holds your ${keychainNeedsAttention.join(" and ")}. Unlock it, run the command below, and approve any prompt.`,
-        "GITHITS_AUTH_STORAGE=keychain githits logout",
+        `The system keychain still holds your ${keychainNeedsAttention.join(" and ")}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.`,
       );
     }
     const localError = fileError ?? metadataError;
