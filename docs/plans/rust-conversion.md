@@ -363,12 +363,12 @@ unknowns. See the [public client and field contract](https://github.com/githits-
 and [native hosts and comparisons](https://github.com/githits-com/githits-cli/pull/633).
 [Compact native batches](../implementation/pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 request original publication links for target advisories and display links for
-up to two confirmed findings per target. Verify the Rack 3.1.23 and 3.1.24 comparison against
-the deployed upgrade-review API when the selector is available. Publication
-parity for detailed text and JSON remains open. Latest version, advisory
-assessment, statement evidence, ranking, migration guides and Pub admission
-remain public API gaps. Standalone changelog statements differ from upgrade
-review's range analysis.
+up to two confirmed findings per target. Detailed text and JSON need
+publication records on introduced, fixed and unchanged direct advisories and
+on transitive package rows in the public aggregate. JSON also needs them on
+current-version advisories. Latest version, advisory assessment, statement
+evidence, ranking, migration guides and Pub admission remain public API gaps.
+Standalone changelog statements differ from upgrade review's range analysis.
 
 Rust `resolve` and `resolve_target` rank packages, repositories and documentation
 sites through the public target resolution route. Both hosts keep rank and
@@ -376,8 +376,7 @@ ambiguity evidence, avoid unsafe continuations, and share the TypeScript
 descriptor. See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/635)
 and [native hosts](https://github.com/githits-com/githits-cli/pull/636).
 Distinct producer replay locators and Pub filter admission remain public API
-gaps. Production host comparison and measurement remain open pending working
-[credential retrieval](https://github.com/githits-com/githits-cli/pull/636#issuecomment-7567340646).
+gaps.
 
 Rust `example` and `get_example` generate and save examples through the public
 example route. The CLI, MCP and embedding library preserve Markdown, reference
@@ -389,7 +388,8 @@ explicit `--explain` is rejected before generation. See the
 Rust `research` uses the public event stream and authored display through the
 CLI and stdio MCP. Both preserve thread continuation and typed recovery. The
 blocking display route handles explicit stream unavailability. Loopback fakes
-cover these paths. Live development verification follows public API rollout.
+cover these paths. Live development verification of generation and streamed
+progress requires explicit approval for a paid Research request.
 See [Native Research](../implementation/research.md#native-cli-and-mcp).
 
 ## Phase 5: Host features

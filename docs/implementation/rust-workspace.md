@@ -284,8 +284,14 @@ direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
 
-Publication parity remains open for detailed native text and JSON. The
-aggregate currently lacks latest-version metadata, statement selection and
+The public selector supplies `advisory_publications` only on target-version
+direct advisories. Detailed text and JSON also need original links on the
+introduced, fixed and unchanged lists and on transitive packages. Transitive
+rows identify findings only by `advisory_ids`. JSON also needs links on
+current-version advisories. The host keeps the single aggregate request so
+evidence comes from one comparison.
+
+The aggregate currently lacks latest-version metadata, statement selection and
 coverage, migration guides, and per-advisory assessment status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
 matches do not stand in for statements or the sampled release set. Pub is
