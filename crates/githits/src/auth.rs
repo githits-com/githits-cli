@@ -124,7 +124,7 @@ enum RefreshSource {
     Local(Arc<LocalAuth>),
     Throttled(Failure),
     // A proactive exchange spent the refresh token still on disk.
-    Unsaved,
+    Unsaved(StorageMode),
 }
 
 pub(crate) struct Credential {
@@ -141,9 +141,9 @@ impl Credential {
         matches!(self.refresh, RefreshSource::Environment)
     }
 
-    pub(crate) async fn refresh_after_terms(&self) -> Option<bool> {
-        if matches!(self.refresh, RefreshSource::Unsaved) {
-            return Some(false);
+    pub(crate) async fn refresh_after_terms(&self) -> Option<Result<(), StorageMode>> {
+        if let RefreshSource::Unsaved(mode) = self.refresh {
+            return Some(Err(mode));
         }
         self.force_refresh()
             .await
@@ -154,7 +154,7 @@ impl Credential {
 
     async fn force_refresh(&self) -> Result<Option<session::Refreshed>, Failure> {
         let store = match &self.refresh {
-            RefreshSource::Environment | RefreshSource::Unsaved => return Ok(None),
+            RefreshSource::Environment | RefreshSource::Unsaved(_) => return Ok(None),
             RefreshSource::Throttled(error) => return Err(error.clone()),
             RefreshSource::Local(store) => store,
         };
@@ -360,6 +360,13 @@ pub(crate) enum StorageMode {
 }
 
 impl StorageMode {
+    pub(crate) fn save_failure(self) -> &'static str {
+        match self {
+            Self::Keychain => "the system keychain is unavailable",
+            Self::File => "the sign-in file could not be written",
+        }
+    }
+
     fn parse(value: &str, source: impl FnOnce() -> String) -> Result<Self, Failure> {
         match value.trim().to_ascii_lowercase().as_str() {
             "keychain" | "" => Ok(Self::Keychain),
@@ -509,9 +516,12 @@ mod tests {
     async fn an_unsaved_proactive_refresh_cannot_refresh_the_stored_session_again() {
         let credential = Credential {
             bearer: BearerToken::new("fixture-bearer").unwrap(),
-            refresh: RefreshSource::Unsaved,
+            refresh: RefreshSource::Unsaved(StorageMode::File),
         };
-        assert_eq!(credential.refresh_after_terms().await, Some(false));
+        assert_eq!(
+            credential.refresh_after_terms().await,
+            Some(Err(StorageMode::File))
+        );
     }
 
     #[tokio::test]

@@ -355,7 +355,7 @@ export interface Dependencies {
   /** Active credential provider shared by CLI-only account services. */
   tokenProvider: TokenProvider;
   /** OAuth only. Reports whether the refreshed sign-in was persisted. */
-  refreshSignIn?: () => Promise<boolean | undefined>;
+  refreshSignIn?: TokenManager["refreshSignIn"];
 }
 
 export interface CreateContainerOptions {

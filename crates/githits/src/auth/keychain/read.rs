@@ -34,7 +34,7 @@ pub(in crate::auth) fn report_unsaved_sign_in(reason: &str) {
     let intro = format!(
         "Could not save your refreshed GitHits sign-in: {reason}. This {scope} continues. Once credential storage is writable, sign in again:"
     );
-    let command = "githits login --force";
+    let command = "  githits login --force";
     if let Some(notice) = notice {
         (notice.0)(CredentialNotice::Warning(&format!("{intro}\n{command}")));
     }

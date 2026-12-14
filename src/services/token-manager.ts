@@ -133,7 +133,7 @@ export class TokenManager implements TokenProvider {
   private cachedToken: TokenData | null = null;
   private softRefreshPromise: Promise<RefreshResult> | null = null;
   private forceRefreshPromise: Promise<RefreshResult> | null = null;
-  private failedSaveReported = false;
+  private saveFailure?: string;
 
   constructor(deps: TokenManagerDeps) {
     this.authService = deps.authService;
@@ -230,9 +230,9 @@ export class TokenManager implements TokenProvider {
   }
 
   /** A proactive exchange may already have spent the stored refresh token. */
-  async refreshSignIn(): Promise<boolean | undefined> {
-    if (this.failedSaveReported) return false;
-    return (await this.refreshExpired())?.saved;
+  async refreshSignIn(): Promise<{ saveFailure?: string } | undefined> {
+    if (!this.saveFailure && !(await this.refreshExpired())) return undefined;
+    return { saveFailure: this.saveFailure };
   }
 
   private async refreshAfterAuthFailure(): Promise<string | undefined> {
@@ -380,13 +380,12 @@ export class TokenManager implements TokenProvider {
    * the stored sign-in is lost. Say so once; the caller still gets its token.
    */
   private reportFailedSave(error: unknown): void {
-    if (this.failedSaveReported) return;
-    this.failedSaveReported = true;
-    reportUnsavedSignIn(
+    if (this.saveFailure) return;
+    this.saveFailure =
       error instanceof AuthStoragePolicyError
         ? "the system keychain is unavailable"
-        : "the sign-in file could not be written",
-    );
+        : "the sign-in file could not be written";
+    reportUnsavedSignIn(this.saveFailure);
   }
 
   private async clearTerminalRefreshFailure(

@@ -820,7 +820,7 @@ describe("startMcpServer over stdio", () => {
             method: "notifications/message",
             params: {
               level: "warning",
-              logger: "githits.keychain",
+              logger: "githits.auth",
               data: "Could not save the refreshed sign-in.",
             },
           });

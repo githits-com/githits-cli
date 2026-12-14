@@ -379,7 +379,7 @@ fn keychain_wait_notice(
         if cancelled.is_cancelled() {
             return;
         }
-        let (message, level, progress) = match notice {
+        let (message, level, progress, logger) = match notice {
             crate::auth::CredentialNotice::Waiting => {
                 if wait_reported.swap(true, Ordering::Relaxed) {
                     return;
@@ -388,10 +388,11 @@ fn keychain_wait_notice(
                     crate::auth::WAIT_MESSAGE,
                     model::LoggingLevel::Info,
                     progress.clone(),
+                    "githits.keychain",
                 )
             }
             crate::auth::CredentialNotice::Warning(message) => {
-                (message, model::LoggingLevel::Warning, None)
+                (message, model::LoggingLevel::Warning, None, "githits.auth")
             }
         };
         // rmcp declares the syslog levels in increasing severity.
@@ -408,7 +409,7 @@ fn keychain_wait_notice(
                 let _ = peer
                     .notify_logging_message(
                         model::LoggingMessageNotificationParam::new(level, json!(message))
-                            .with_logger("githits.keychain"),
+                            .with_logger(logger),
                     )
                     .await;
             }

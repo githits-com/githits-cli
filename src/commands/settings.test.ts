@@ -48,7 +48,7 @@ function createDeps(
 ): TestDependencies {
   return {
     settingsService: createSettingsService(),
-    refreshSignIn: mock(() => Promise.resolve(true)),
+    refreshSignIn: mock(() => Promise.resolve({})),
     promptService: createMockPromptService(),
     hasValidToken: true,
     mcpUrl: "https://mcp.githits.com",
@@ -286,7 +286,7 @@ describe("settings commands", () => {
     const saveTerms = mock(() =>
       Promise.resolve({ ...SETTINGS, terms_required: false }),
     );
-    const forceRefresh = mock(() => Promise.resolve(true));
+    const forceRefresh = mock(() => Promise.resolve({}));
     const confirm = mock(() => Promise.resolve(true));
     const output = spyOn(console, "log").mockImplementation(() => {});
 
@@ -346,14 +346,19 @@ describe("settings commands", () => {
       try {
         await runTermsAcceptance(
           { yes: true, json },
-          createDeps({ refreshSignIn: async () => false }),
+          createDeps({
+            refreshSignIn: async () => ({
+              saveFailure: "the system keychain is unavailable",
+            }),
+          }),
         );
         expect(stderr).not.toHaveBeenCalled();
         if (json) {
           expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject({
             accepted: true,
             token_refreshed: false,
-            warning: expect.stringContaining("githits login --force"),
+            warning:
+              "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. Once credential storage is writable, run `githits login --force`.",
           });
         } else {
           expect(output).toHaveBeenCalledWith("Terms of Service accepted.");

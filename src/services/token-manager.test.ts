@@ -1718,14 +1718,16 @@ describe("TokenManager", () => {
             authStorage.clearActiveTokensIfUnchanged,
           ).not.toHaveBeenCalled();
 
-          expect(await manager.refreshSignIn()).toBe(false);
+          expect(await manager.refreshSignIn()).toEqual({
+            saveFailure: "the system keychain is unavailable",
+          });
           expect(authService.refreshAccessToken).toHaveBeenCalledTimes(1);
 
           // A second failed save in the same process is not reported again.
           await keychainWaitNotice.run(mcpNotice, () => manager.forceRefresh());
           expect(authStorage.saveTokens).toHaveBeenCalledTimes(2);
           const message =
-            "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. This session continues. Once credential storage is writable, sign in again:\ngithits login --force";
+            "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. This session continues. Once credential storage is writable, sign in again:\n  githits login --force";
           expect(mcpNotice).toHaveBeenCalledTimes(1);
           expect(mcpNotice).toHaveBeenCalledWith(message, "warning");
           expect(stderr).toHaveBeenCalledTimes(1);

@@ -279,11 +279,11 @@ async fn an_unsaved_refresh_is_reported_to_stdio_clients() {
             if level == Some("warning") || (version != MODERN && level.is_none()) {
                 let notice = peer.receive().await;
                 assert_eq!(notice["method"], "notifications/message");
-                assert_eq!(notice["params"]["logger"], "githits.keychain");
+                assert_eq!(notice["params"]["logger"], "githits.auth");
                 assert_eq!(notice["params"]["level"], "warning");
                 assert_eq!(
                     notice["params"]["data"],
-                    "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. This session continues. Once credential storage is writable, sign in again:\ngithits login --force"
+                    "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. This session continues. Once credential storage is writable, sign in again:\n  githits login --force"
                 );
             }
             let response = peer.receive().await;

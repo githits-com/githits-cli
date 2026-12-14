@@ -13,7 +13,6 @@ use uuid::Uuid;
 
 const PATH: &str = "/functions/v1/settings/me";
 const TERMS_URL: &str = "https://githits.com/legal/terms-of-service/";
-const SAVE_WARNING: &str = "Could not save your refreshed GitHits sign-in. Once credential storage is writable, run `githits login --force`.";
 const REFRESH_WARNING: &str = "Terms acceptance was saved, but authentication refresh failed. Run `githits login --force` before retrying other commands.";
 const KEYS: &str = "default-language-id, license-mode, blocked-license-ids, marketing-emails";
 const CLEARABLE_KEYS: &str = "default-language-id, blocked-license-ids";
@@ -270,10 +269,10 @@ impl SettingsArgs {
                     (None, None)
                 } else {
                     match credential.refresh_after_terms().await {
-                        Some(true) => (Some(true), None),
+                        Some(Ok(())) => (Some(true), None),
                         // The session already reports a failed save on stderr.
-                        Some(false) => (Some(false), self.json.then_some(SAVE_WARNING)),
-                        None => (Some(false), Some(REFRESH_WARNING)),
+                        Some(Err(mode)) => (Some(false), self.json.then(|| format!("Could not save your refreshed GitHits sign-in: {}. Once credential storage is writable, run `githits login --force`.", mode.save_failure()))),
+                        None => (Some(false), Some(REFRESH_WARNING.to_owned())),
                     }
                 };
                 if self.json {

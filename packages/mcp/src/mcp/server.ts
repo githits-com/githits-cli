@@ -406,7 +406,13 @@ function bindToolNotifications(
         offset += 1;
         emit(latest + 1, message);
       } else {
-        void request.log(level, message, "githits.keychain").catch(() => {});
+        void request
+          .log(
+            level,
+            message,
+            level === "warning" ? "githits.auth" : "githits.keychain",
+          )
+          .catch(() => {});
       }
     },
     progress(hook, animation): ToolProgress | undefined {

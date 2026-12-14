@@ -462,7 +462,7 @@ def check(server, entry, research_path):
         server, entry, [*TERMS_ACCEPT, "--yes"], mode="refresh-save", seed="stored", tty=(False, False), stderr_width=24,
     )
     assert code == 0 and "Terms of Service accepted." in stdout
-    assert "githits login --force" in stderr.splitlines()
+    assert "  githits login --force" in stderr.splitlines()
     assert "the sign-in file could not be written. This command continues." in " ".join(stderr.split())
     for mode in ("refresh-save", "refresh-save-required"):
         code, stdout, stderr, calls = run(
@@ -471,8 +471,8 @@ def check(server, entry, research_path):
         result = json.loads(JSON_LINE.findall(stdout)[-1])
         assert code == 0 and result["accepted"] == (mode == "refresh-save")
         assert result["token_refreshed"] is False
-        assert "githits login --force" in result["warning"] and "Terms" not in result["warning"]
-        assert stderr.count("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. This command continues. Once credential storage is writable, sign in again:\ngithits login --force") == 1
+        assert result["warning"] == "Could not save your refreshed GitHits sign-in: the sign-in file could not be written. Once credential storage is writable, run `githits login --force`."
+        assert stderr.count("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. This command continues. Once credential storage is writable, sign in again:\n  githits login --force") == 1
         assert calls[-3:] == [("POST", ACCEPT), ("GET", DISCOVER), ("POST", "/token")]
 
     # A privileged process can still write in the read-only fixture directory.
@@ -483,8 +483,8 @@ def check(server, entry, research_path):
         )
         result = json.loads(stdout)
         assert code == 0 and result["accepted"] is True
-        assert result["token_refreshed"] is False and "githits login --force" in result["warning"]
-        assert stderr.count("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. This command continues. Once credential storage is writable, sign in again:\ngithits login --force") == 1
+        assert result["token_refreshed"] is False and "the sign-in file could not be written" in result["warning"]
+        assert stderr.count("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. This command continues. Once credential storage is writable, sign in again:\n  githits login --force") == 1
         assert calls == [("GET", DISCOVER), ("POST", "/token"), ("POST", ACCEPT)]
 
     code, stdout, stderr, calls = run(

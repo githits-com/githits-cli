@@ -131,7 +131,7 @@ pub(super) async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure>
         // Status describes the persisted sign-in, even when this invocation
         // could use a refreshed token that failed to save.
         if let Some(refreshed) = refresh_unusable(store.clone(), RefreshErrors::Ignore).await?
-            && refreshed.saved
+            && refreshed.save.is_ok()
         {
             return Ok(current_status(
                 "Authenticated (token refreshed).",

@@ -24,8 +24,6 @@ import {
   type SettingValue,
 } from "./settings-schema.js";
 
-const SAVE_FAILURE_WARNING =
-  "Could not save your refreshed GitHits sign-in. Once credential storage is writable, run `githits login --force`.";
 const REFRESH_FAILURE_WARNING =
   "Terms acceptance was saved, but authentication refresh failed. Run `githits login --force` before retrying other commands.";
 
@@ -39,7 +37,7 @@ export interface SettingsTermsAcceptOptions extends SettingsOptions {
 
 export interface SettingsCommandDependencies {
   settingsService: SettingsService;
-  refreshSignIn?: () => Promise<boolean | undefined>;
+  refreshSignIn?: Dependencies["refreshSignIn"];
   hasValidToken: boolean;
   mcpUrl: string;
 }
@@ -156,10 +154,11 @@ export async function settingsTermsAcceptAction(
   let warning: string | undefined;
   if (deps.refreshSignIn) {
     const refreshed = await deps.refreshSignIn().catch(() => undefined);
-    tokenRefreshed = refreshed ?? false;
+    tokenRefreshed = refreshed !== undefined && !refreshed.saveFailure;
     if (refreshed === undefined) warning = REFRESH_FAILURE_WARNING;
     // The token manager already reports a failed save on stderr.
-    else if (!refreshed && options.json) warning = SAVE_FAILURE_WARNING;
+    else if (refreshed.saveFailure && options.json)
+      warning = `Could not save your refreshed GitHits sign-in: ${refreshed.saveFailure}. Once credential storage is writable, run \`githits login --force\`.`;
   }
 
   if (options.json) {

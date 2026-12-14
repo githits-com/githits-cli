@@ -51,7 +51,7 @@ export function reportUnsavedSignIn(reason: string): void {
   const notify = keychainWaitNotice.getStore();
   const scope = notify ? "session" : "command";
   const intro = `Could not save your refreshed GitHits sign-in: ${reason}. This ${scope} continues. Once credential storage is writable, sign in again:`;
-  const command = "githits login --force";
+  const command = "  githits login --force";
   const prose = process.stderr.isTTY
     ? wrapTerminalProse(intro, process.stderr.columns).join("\n")
     : intro;
