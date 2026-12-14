@@ -110,6 +110,8 @@ export class TokenManager implements TokenProvider {
   private cachedToken: TokenData | null = null;
   private softRefreshPromise: Promise<RefreshResult> | null = null;
   private forceRefreshPromise: Promise<RefreshResult> | null = null;
+  /** Save errors raised after an exchange consumed the stored refresh token. */
+  private readonly failedSaves = new WeakSet<object>();
 
   constructor(deps: TokenManagerDeps) {
     this.authService = deps.authService;
@@ -209,9 +211,12 @@ export class TokenManager implements TokenProvider {
       // A force refresh must not reuse a softer getToken refresh that may
       // return externally written credentials without hitting the token
       // endpoint, but later getToken calls should join this stricter work.
-      const softResult = await this.softRefreshPromise?.catch(
-        rethrowKeychainReadTimeout,
-      );
+      const softResult = await this.softRefreshPromise?.catch((error) => {
+        rethrowKeychainReadTimeout(error);
+        // That refresh already spent the stored refresh token. Report its
+        // failed save instead of sending the spent token again.
+        if (this.failedSaves.has(error)) throw error;
+      });
       if (softResult?.accessToken && softResult.refreshedViaEndpoint) {
         return softResult;
       }
@@ -323,7 +328,10 @@ export class TokenManager implements TokenProvider {
         // a failed or timed-out read must not discard them.
         await withTelemetrySpan("token-manager.save-tokens", () =>
           this.authStorage.saveTokens(this.mcpUrl, newTokenData),
-        );
+        ).catch((error) => {
+          if (error instanceof Object) this.failedSaves.add(error);
+          throw error;
+        });
         this.cachedToken = newTokenData;
         return refreshResult(response.accessToken, true);
       }),

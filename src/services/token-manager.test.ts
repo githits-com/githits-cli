@@ -1636,6 +1636,41 @@ describe("TokenManager", () => {
       },
     );
 
+    it("does not send the spent refresh token again when a joined refresh fails to save", async () => {
+      const staleToken = createValidTokenData({
+        createdAt: new Date(Date.now() - 7200_000).toISOString(),
+        expiresAt: new Date(Date.now() - 60_000).toISOString(),
+      });
+      const writeFailure = new Error("keychain write denied");
+      const exchangeStarted = Promise.withResolvers<void>();
+      const exchange = Promise.withResolvers<typeof defaultTokenResponse>();
+      const refreshAccessToken = mock(() => {
+        exchangeStarted.resolve();
+        return exchange.promise;
+      });
+      const manager = new TokenManager({
+        authService: createMockAuthService({ refreshAccessToken }),
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(() => Promise.resolve(staleToken)),
+          loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
+          saveTokens: mock(() => Promise.reject(writeFailure)),
+        }),
+        mcpUrl: MCP_URL,
+      });
+
+      const soft = manager.getToken();
+      await exchangeStarted.promise;
+      const forced = manager.forceRefresh();
+      const results = Promise.allSettled([soft, forced]);
+      exchange.resolve(defaultTokenResponse);
+
+      expect(await results).toEqual([
+        { status: "rejected", reason: writeFailure },
+        { status: "rejected", reason: writeFailure },
+      ]);
+      expect(refreshAccessToken).toHaveBeenCalledTimes(1);
+    });
+
     it("resets createdAt on refresh so a fresh token is not immediately refreshed again", async () => {
       const tokenData = createValidTokenData({
         createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),
