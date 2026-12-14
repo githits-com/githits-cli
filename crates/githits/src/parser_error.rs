@@ -2,8 +2,9 @@
 //! no parsed flags yet, so use the same raw --json check as the TypeScript CLI.
 use crate::{auth, configuration};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
-use clap::{Command, Error};
+use clap::{Arg, ArgAction, Command, Error};
 use std::ffi::OsString;
+use std::io::{self, Write};
 
 pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
     let json = argv[1..].iter().any(|arg| arg == "--json");
@@ -32,12 +33,23 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
             break;
         }
     }
-    let message = message(command, args, error);
-    if json {
-        eprintln!("{}", configuration(&message).json());
+    let message = match error.kind() {
+        ErrorKind::UnknownArgument if !command.has_subcommands() => {
+            option_or_excess(command, args, error)
+        }
+        ErrorKind::InvalidSubcommand
+            if matches!(command.get_name(), "mcp" | "settings" | "terms") =>
+        {
+            option_or_excess(command, args, error)
+        }
+        _ => message(command, args, error),
+    };
+    let output = if json {
+        configuration(&message).json()
     } else {
-        eprintln!("{message}");
-    }
+        message
+    };
+    let _ = writeln!(io::stderr().lock(), "{output}");
 }
 
 fn message(command: &Command, args: &[OsString], error: &Error) -> String {
@@ -50,31 +62,6 @@ fn message(command: &Command, args: &[OsString], error: &Error) -> String {
         .get(ContextKind::InvalidValue)
         .map(ToString::to_string)
         .unwrap_or_default();
-    // Login has no JSON output flag. Commander validates its port before
-    // rejecting --json, whereas clap reports the unknown flag first.
-    if name == "login" && arg == "--json" {
-        let mut tokens = args
-            .iter()
-            .map(|arg| arg.to_string_lossy())
-            .take_while(|arg| arg != "--");
-        while let Some(token) = tokens.next() {
-            let port = if token == "--port" {
-                let Some(port) = tokens.next() else {
-                    return "error: option '--port <port>' argument missing".into();
-                };
-                port
-            } else if let Some(port) = token.strip_prefix("--port=") {
-                port.into()
-            } else {
-                continue;
-            };
-            if let Err(reason) = auth::parse_port(&port) {
-                return format!(
-                    "error: option '--port <port>' argument '{port}' is invalid. {reason}"
-                );
-            }
-        }
-    }
     match error.kind() {
         ErrorKind::MissingRequiredArgument => {
             if let Some(ContextValue::Strings(missing)) = error.get(ContextKind::InvalidArg) {
@@ -94,12 +81,6 @@ fn message(command: &Command, args: &[OsString], error: &Error) -> String {
         ErrorKind::InvalidSubcommand if name == "help" => {
             return "Unknown or missing command. Run githits --help for usage.".into();
         }
-        ErrorKind::InvalidSubcommand if matches!(name, "settings" | "terms") => {
-            return excess(command, args);
-        }
-        ErrorKind::InvalidSubcommand if name == "mcp" => {
-            return "error: unknown option '--json'".into();
-        }
         ErrorKind::InvalidSubcommand => {
             if let Some(sub) = error.get(ContextKind::InvalidSubcommand) {
                 let sub = sub.to_string();
@@ -114,12 +95,11 @@ fn message(command: &Command, args: &[OsString], error: &Error) -> String {
                 );
             }
         }
-        ErrorKind::UnknownArgument if !arg.starts_with('-') => return excess(command, args),
         ErrorKind::UnknownArgument | ErrorKind::TooManyValues => {
             let option = args
                 .iter()
                 .filter_map(|s| s.to_str())
-                .find(|s| s.split_once('=').is_some_and(|(key, _)| key == arg))
+                .find(|s| *s == arg || s.split_once('=').is_some_and(|(key, _)| key == arg))
                 .unwrap_or(&arg);
             let hint = option
                 .strip_prefix("--")
@@ -202,28 +182,34 @@ fn option_label(long: &str, name: &str) -> String {
     label.to_owned()
 }
 
-fn excess(command: &Command, args: &[OsString]) -> String {
-    let expected = command.get_positionals().count();
-    let mut count = 0;
-    let mut tokens = args.iter();
-    while let Some(token) = tokens.next() {
-        if token == "--" {
-            count += tokens.count();
-            break;
-        }
-        let word = token.to_string_lossy();
-        if !word.starts_with('-') {
-            count += 1;
-        } else if command.get_opts().any(|opt| {
-            opt.get_action().takes_values()
-                && (opt.get_long() == word.strip_prefix("--")
-                    || opt
-                        .get_short()
-                        .is_some_and(|short| word == format!("-{short}")))
-        }) {
-            tokens.next();
-        }
+// Clap stops at the first extra operand. Commander checks options first,
+// then reports the total operand count. Reuse clap's own option definitions
+// so grouped flags, option values and -- keep their original meaning.
+fn option_or_excess(command: &Command, args: &[OsString], original: &Error) -> String {
+    let mut diagnostic = Command::new("diagnostic")
+        .no_binary_name(true)
+        .disable_help_flag(true)
+        .args(
+            command
+                .get_arguments()
+                .filter(|arg| !arg.is_positional())
+                .cloned(),
+        )
+        .arg(Arg::new("operands").num_args(0..));
+    // Commander validates the login port before rejecting --json. Let
+    // clap check its value here without making --json a valid login flag.
+    if command.get_name() == "login" {
+        diagnostic = diagnostic.arg(Arg::new("json").long("json").action(ArgAction::SetTrue));
     }
+    let parsed = match diagnostic.try_get_matches_from(args) {
+        Ok(parsed) => parsed,
+        Err(error) => return message(command, args, &error),
+    };
+    if command.get_name() == "login" && args.iter().any(|arg| arg == "--json") {
+        return message(command, args, original);
+    }
+    let expected = command.get_positionals().count();
+    let count = parsed.get_raw("operands").map_or(0, Iterator::count);
     let noun = if expected == 1 {
         "argument"
     } else {
@@ -237,14 +223,15 @@ fn excess(command: &Command, args: &[OsString]) -> String {
 
 // Match Commander 14's nearest edit-distance ties and similarity cutoff.
 fn suggestion<'a>(word: &str, candidates: impl Iterator<Item = &'a str>, prefix: &str) -> String {
+    let length = word.chars().count();
     let mut best = 3;
     let mut matches = Vec::new();
     for candidate in candidates {
-        if candidate.len() <= 1 || candidate.len().abs_diff(word.len()) > best {
+        if candidate.len() <= 1 || candidate.len().abs_diff(length) > best {
             continue;
         }
         let distance = strsim::osa_distance(word, candidate);
-        if distance > best || 5 * distance >= 3 * word.len().max(candidate.len()) {
+        if distance > best || 5 * distance >= 3 * length.max(candidate.len()) {
             continue;
         }
         if distance < best {

@@ -79,6 +79,35 @@ fn parser_errors_match_the_typescript_json_envelope_across_commands() {
         ),
         ("pkg nope --json", "error: unknown command 'nope'"),
         (
+            "pkg info🦀 --json",
+            "error: unknown command 'info🦀'\n(Did you mean info?)",
+        ),
+        (
+            "pkg info npm:express --json --bad --bad=abc",
+            "error: unknown option '--bad'",
+        ),
+        ("mcp strat --bad --json", "error: unknown option '--bad'"),
+        (
+            "resolve --json express -- --verbose",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "resolve --json express -",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "resolve --json -vq context first extra",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "resolve --json express react --query",
+            "error: option '-q, --query <text>' argument missing",
+        ),
+        (
+            "login --json --port --",
+            "error: option '--port <port>' argument '--' is invalid. Port must be an integer between 1 and 65535.",
+        ),
+        (
             "pkg inof --json",
             "error: unknown command 'inof'\n(Did you mean info?)",
         ),
@@ -169,6 +198,18 @@ fn parser_errors_match_the_typescript_json_envelope_across_commands() {
             "{args}"
         );
     }
+}
+
+#[test]
+fn json_parser_errors_exit_one_even_with_closed_stderr() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = without_npm_update_check()
+        .args(["unknown-command", "--json"])
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
 }
 
 #[test]

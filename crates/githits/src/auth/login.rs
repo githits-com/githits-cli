@@ -55,7 +55,7 @@ impl LoginOutcome {
     }
 }
 
-pub(crate) fn parse_port(raw: &str) -> Result<u16, &'static str> {
+fn parse_port(raw: &str) -> Result<u16, &'static str> {
     let value = raw.trim();
     if !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(PORT_REQUIREMENT);
