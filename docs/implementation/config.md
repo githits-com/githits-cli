@@ -78,8 +78,10 @@ for IP literal destinations, such as `127.0.0.0/8` or `::1/128`.
 
 Proxy URLs must use HTTP or HTTPS. Login and authenticated network commands
 validate both `HTTP_PROXY` and `HTTPS_PROXY` before reading the session.
-Local token export and MCP discovery work with invalid settings. When
-`auth status` needs to refresh, it surfaces configuration errors and still
+MCP discovery works with invalid proxy settings. So does `auth token` when
+it reads `GITHITS_API_TOKEN` or a usable stored token. If an expired token
+needs refresh, `auth token` reports invalid proxy settings as `INVALID_ARGUMENT`.
+When `auth status` needs to refresh, it surfaces configuration errors and still
 reports an expired session for transient exchange failures. Configuration
 errors identify the variable. Transport errors omit proxy URLs and credentials.
 Update checks remain best effort.
