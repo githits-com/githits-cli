@@ -31,6 +31,8 @@ import type {
   VulnerabilityOverview,
 } from "@githits/core-internal";
 import { toPkgseerRegistryLowercase } from "@githits/core-internal";
+import { formatCorpusChecks } from "./advisory-corpus.js";
+import { formatCompactCoverageGaps } from "./advisory-coverage.js";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
 import { formatCompactNumber } from "./format-number.js";
@@ -80,6 +82,7 @@ export interface LeanVulnerabilities {
   assessmentStatus?: string;
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
+  corpusChecks?: PackageSecurityOverview["corpusChecks"];
   coverageGaps?: VulnerabilityCoverageGap[];
   unknownVulnerabilityCount?: number;
   /** @deprecated Native history alias; use advisoryHistory.recent. */
@@ -410,6 +413,7 @@ function buildVulnerabilities(
     ...(security.assessmentReasons !== undefined
       ? { assessmentReasons: security.assessmentReasons }
       : {}),
+    ...(security.corpusChecks ? { corpusChecks: security.corpusChecks } : {}),
     ...(security.coverageGaps?.length
       ? { coverageGaps: security.coverageGaps }
       : {}),
@@ -573,6 +577,7 @@ export function formatPackageSummaryTerminal(
     lean,
     options.surface ?? "cli",
     width,
+    options.verbose ?? false,
   );
   if (coverage) sections.push(coverage);
 
@@ -640,11 +645,22 @@ function formatAdvisoryCoverage(
   lean: LeanPackageSummary,
   surface: "cli" | "mcp",
   width: number,
+  verbose: boolean,
 ): string {
   const assessment = lean.vulnerabilities;
   if (!assessment) return "";
-  const lines: string[] = [];
-  if (assessment.coverageGaps?.length) {
+  const lines = formatCorpusChecks(
+    assessment.corpusChecks,
+    width,
+    assessment.coverageGaps,
+  );
+  if (
+    !verbose &&
+    assessment.coverageGaps?.some((gap) => gap.advisoryId || !gap.retryAt)
+  ) {
+    for (const line of formatCompactCoverageGaps(assessment.coverageGaps))
+      lines.push(wrapText(line, width));
+  } else if (assessment.coverageGaps?.length) {
     const explanations = new Set(
       assessment.coverageGaps.map(({ message, nextStep, retryAt }) =>
         retryAt

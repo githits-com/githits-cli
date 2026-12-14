@@ -582,3 +582,111 @@ it("selects and requires typed OSV metadata only on the initial detailed advisor
     });
   }
 });
+
+describe("project originals", () => {
+  const id = "GHSA-5gxj-9r28-x6r4";
+  it("retrieves a declaration even when the OSV advisory is absent", async () => {
+    const record = {
+      osvId: id,
+      sourceUrl: `https://github.com/axios/axios/security/advisories/${id}`,
+      summary: "Project report",
+      withdrawnAt: null,
+      affected: [
+        {
+          package: { ecosystem: "npm", name: "axios" },
+          vulnerableVersionRange: ">=1.16.0",
+          patchedVersions: "",
+        },
+      ],
+    };
+    const response = success([id]);
+    Object.assign(response.body.data.vulnerabilityLookup[0] ?? {}, {
+      advisory: null,
+      githubProjectRecords: [record],
+      unknownDetails: [
+        {
+          section: "ADVISORY",
+          code: "NOT_FOUND",
+          message: "No OSV advisory",
+          retryable: false,
+          candidateIds: null,
+          candidateIdsTruncated: null,
+        },
+      ],
+    });
+    const { service, requests } = setup([response]);
+    const [result] = await service.lookup([id], false);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.query).toContain(
+      "vulnerableVersionRange patchedVersions",
+    );
+    expect(result?.githubProjectRecords).toEqual([record]);
+    expect(result?.unknownDetails[0]?.code).toBe("NOT_FOUND");
+  });
+  it("keeps OSV on project errors and avoids requesting originals for CVEs or continuations", async () => {
+    const response = success([id]);
+    Object.assign(response.body.data.vulnerabilityLookup[0] ?? {}, {
+      githubProjectRecords: null,
+    });
+    const { service, requests } = setup([
+      {
+        body: {
+          ...response.body,
+          errors: [
+            {
+              message: "unavailable",
+              path: ["vulnerabilityLookup", 0, "githubProjectRecords"],
+            },
+          ],
+        },
+      },
+      success(),
+      success([id]),
+    ]);
+    const [result] = await service.lookup([id], false);
+    expect(result?.advisory).toBeTruthy();
+    expect(result?.unknownDetails.at(-1)?.section).toBe("GITHUB_PROJECT");
+    await service.lookup(["CVE-example"], false);
+    await service.lookup([id], false, "cursor");
+    for (const request of requests.slice(1))
+      expect(request.query).not.toContain("githubProjectRecords");
+  });
+  it("keeps older GHSA lookups working", async () => {
+    const { service, requests } = setup([
+      {
+        body: {
+          errors: [
+            {
+              message:
+                'Cannot query field "githubProjectRecords" on type "VulnerabilityLookupResult".',
+            },
+          ],
+        },
+      },
+      success([id]),
+    ]);
+    expect((await service.lookup([id], false))[0]?.advisory).toBeTruthy();
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.query).not.toContain("githubProjectRecords");
+  });
+});
+
+it("rejects a project record for a different GHSA", async () => {
+  const id = "GHSA-5gxj-9r28-x6r4";
+  const response = success([id]);
+  Object.assign(response.body.data.vulnerabilityLookup[0] ?? {}, {
+    githubProjectRecords: [
+      {
+        osvId: "GHSA-wxgx-7vwv-qx7f",
+        summary: null,
+        withdrawnAt: null,
+        sourceUrl: "https://example.com/advisory",
+        affected: [],
+      },
+    ],
+  });
+  const { service } = setup([response]);
+  await expect(service.lookup([id], false)).rejects.toThrow(
+    "Malformed advisory lookup response",
+  );
+});

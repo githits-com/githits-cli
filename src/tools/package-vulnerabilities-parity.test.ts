@@ -1612,7 +1612,7 @@ describe("unified findings parity and exit status", () => {
         expect(variables).toMatchObject(packageIdentity);
         const drilldown = query.includes("bundledAdvisories: advisories");
         const compactGaps = query.includes(
-          "coverageGapKeys: coverageGaps { check reason advisoryId }",
+          "compactGaps: coverageGaps { check reason advisoryId nextStep retryAt }",
         );
         const compactGuidance = query.includes(
           "coverageGaps { check reason message nextStep retryAt advisoryId }",
@@ -1697,13 +1697,7 @@ describe("unified findings parity and exit status", () => {
                   : {
                       ...(compactGaps
                         ? {
-                            coverageGapKeys: coverageGaps.map(
-                              ({ check, reason, advisoryId }) => ({
-                                check,
-                                reason,
-                                advisoryId,
-                              }),
-                            ),
+                            compactGaps: coverageGaps,
                           }
                         : {
                             coverageGaps: coverageGaps.map((gap) => ({
@@ -1858,6 +1852,12 @@ describe("unified findings parity and exit status", () => {
       expect(compact).toEqual(JSON.parse(compactMcp.content[0]?.text ?? ""));
       expect(compact).not.toHaveProperty("summary.coverageGaps");
       if (coverageGaps.length) {
+        expect(compact).toHaveProperty(
+          "summary.coverageNextSteps",
+          expect.arrayContaining([
+            { nextStep: importingGap.nextStep, retryAt: importingGap.retryAt },
+          ]),
+        );
         expect(compact).toHaveProperty("summary.coverageGapCounts", [
           { check: importingGap.check, reason: importingGap.reason, count: 1 },
           {

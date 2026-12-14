@@ -37,6 +37,12 @@ import {
 } from "../shared/pkgseer-registry.js";
 import type { ClientHeaderBuilder } from "../shared/request-headers.js";
 import {
+  CORPUS_FIELDS,
+  type CorpusCheck,
+  corpusChecksSchema,
+  postAdvisoryQuery,
+} from "./advisory-evidence.js";
+import {
   ADVISORY_PUBLICATIONS_FIELDS,
   type AdvisoryPublication,
   advisoryPublicationsSchema,
@@ -80,7 +86,7 @@ import {
   type VersionRefRecovery,
 } from "./version-ref-recovery.js";
 import {
-  VULNERABILITY_COVERAGE_GAPS_FIELDS,
+  VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
   vulnerabilityCoverageGapSchema,
@@ -224,6 +230,7 @@ export interface PackageSecurityOverview {
   assessmentStatus?: string;
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
+  corpusChecks?: CorpusCheck[];
   coverageGaps?: VulnerabilityCoverageGap[];
   unknownVulnerabilityCount?: number;
   recentVulnerabilities?: VulnerabilityOverview[];
@@ -370,7 +377,9 @@ export interface VulnerabilitySecurityDetails {
   }[];
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
+  corpusChecks?: CorpusCheck[];
   coverageGaps?: VulnerabilityCoverageGap[];
+  coverageNextSteps?: Pick<VulnerabilityCoverageGap, "nextStep" | "retryAt">[];
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
@@ -1361,6 +1370,7 @@ const packageInfoSecuritySchema = z.object({
   assessmentStatus: z.string(),
   assessmentComplete: z.boolean(),
   assessmentReasons: z.array(z.string()),
+  corpusChecks: corpusChecksSchema,
   coverageGaps: z.array(vulnerabilityCoverageGapSchema).optional(),
   affectedVulnerabilityCount: z.number().int().nonnegative(),
   unknownVulnerabilityCount: z.number().int().nonnegative(),
@@ -1494,7 +1504,7 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      ${VULNERABILITY_COVERAGE_GAPS_FIELDS}
+      ${CORPUS_FIELDS} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1593,7 +1603,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentStatus
         assessmentComplete
         assessmentReasons
-        ${VULNERABILITY_COVERAGE_GAPS_FIELDS}
+        ${CORPUS_FIELDS} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
         affectedVulnerabilityCount
         unknownVulnerabilityCount
       }
@@ -3552,7 +3562,7 @@ export class PackageIntelligenceServiceImpl
         executeWithToken: async (token) => {
           let response: PkgseerGraphqlResponse;
           try {
-            response = await postPkgseerGraphql({
+            response = await postAdvisoryQuery({
               endpointUrl: this.endpointUrl,
               token,
               query,
@@ -3776,6 +3786,7 @@ export class PackageIntelligenceServiceImpl
                     assessmentStatus: assessment.assessmentStatus,
                     assessmentComplete: assessment.assessmentComplete,
                     assessmentReasons: assessment.assessmentReasons,
+                    corpusChecks: assessment.corpusChecks,
                     coverageGaps: assessment.coverageGaps,
                     unknownVulnerabilityCount:
                       assessment.unknownVulnerabilityCount,
@@ -3864,7 +3875,7 @@ export class PackageIntelligenceServiceImpl
       request: async ({ query, variables }) => {
         let response: PkgseerGraphqlResponse;
         try {
-          response = await postPkgseerGraphql({
+          response = await postAdvisoryQuery({
             endpointUrl: this.endpointUrl,
             token,
             query,

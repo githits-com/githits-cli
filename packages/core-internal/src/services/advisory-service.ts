@@ -4,10 +4,10 @@ import { isFetchTimeoutError } from "../shared/fetch-timeout.js";
 import {
   type PkgseerGraphqlResponse,
   PkgseerTransportError,
-  postPkgseerGraphql,
 } from "../shared/pkgseer-graphql.js";
 import type { ClientHeaderBuilder } from "../shared/request-headers.js";
 import { createTermsAcceptanceError } from "../shared/terms-acceptance.js";
+import { postAdvisoryQuery } from "./advisory-evidence.js";
 import { buildAdvisoryLookupQuery } from "./advisory-lookup-query.js";
 import {
   type AdvisoryLookup,
@@ -133,12 +133,18 @@ export class AdvisoryServiceImpl implements AdvisoryService {
     after?: string,
     signal?: AbortSignal,
   ): Promise<AdvisoryLookup[]> {
+    const includeProject =
+      after === undefined && ids.some((id) => /^GHSA-/i.test(id));
     let response: PkgseerGraphqlResponse;
     try {
-      response = await postPkgseerGraphql({
+      response = await postAdvisoryQuery({
         endpointUrl: this.endpointUrl,
         token,
-        query: buildAdvisoryLookupQuery(detailed, after !== undefined),
+        query: buildAdvisoryLookupQuery(
+          detailed,
+          after !== undefined,
+          includeProject,
+        ),
         variables: { ids, first, after: after ?? null },
         signal,
         fetchFn: this.fetchFn,
@@ -189,7 +195,13 @@ export class AdvisoryServiceImpl implements AdvisoryService {
     if (
       !items ||
       items.length !== ids.length ||
-      items.some((item, i) => item.requestedId !== ids[i])
+      items.some(
+        (item, i) =>
+          item.requestedId !== ids[i] ||
+          item.githubProjectRecords?.some(
+            (record) => record.osvId !== item.requestedId,
+          ),
+      )
     ) {
       if (errors[0]) throw requestGraphQLError(errors[0]);
       throw new AdvisoryLookupError(
@@ -198,16 +210,28 @@ export class AdvisoryServiceImpl implements AdvisoryService {
       );
     }
     for (const error of errors) {
-      const item = supportingErrorItem(items, error.path);
+      const path = error.path;
+      const project =
+        includeProject &&
+        path?.length === 3 &&
+        path[0] === "vulnerabilityLookup" &&
+        isIndex(path[1]) &&
+        path[2] === "githubProjectRecords" &&
+        items[path[1]]?.githubProjectRecords === null
+          ? items[path[1]]
+          : undefined;
+      const item = project ?? supportingErrorItem(items, error.path);
       if (!item) throw requestGraphQLError(error);
       const code =
         typeof error.extensions?.code === "string"
           ? error.extensions.code
           : "UPSTREAM_ERROR";
       item.unknownDetails.push({
-        section: "AFFECTED_PACKAGES",
+        section: project ? "GITHUB_PROJECT" : "AFFECTED_PACKAGES",
         code,
-        message: "Optional affected-version display is unavailable.",
+        message: project
+          ? "Project advisory lookup unavailable."
+          : "Optional affected-version display is unavailable.",
         retryable: error.extensions?.retryable === true,
         candidateIds: null,
         candidateIdsTruncated: null,

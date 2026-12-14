@@ -3061,3 +3061,143 @@ it("distinguishes scheduled retries at the same UTC time on different dates", ()
   expect(text).toContain("retry after 2026-12-09 22:15 UTC");
   expect(text).toContain("retry after 2026-12-10 22:15 UTC");
 });
+
+describe("release corpus evidence", () => {
+  const clock = "2026-12-01T04:05:06Z";
+  const osv = {
+    corpus: "OSV_PACKAGES",
+    state: "READ",
+    acquisitionStatus: "SUCCEEDED",
+    lastSuccessAt: clock,
+    lastFullSuccessAt: "2026-11-18T02:05:00Z",
+  };
+  it.each(["NPM", "PYPI", "MAVEN", "RUBYGEMS"])(
+    "separates local reads and refresh history on a zero-match %s release",
+    (registry) => {
+      const report = zeroVulnsFixture();
+      report.package.registry = registry;
+      const corpusChecks = [
+        osv,
+        {
+          ...osv,
+          corpus: "CVE_LIST_PACKAGES",
+          state: "EMPTY",
+          acquisitionStatus: "FAILED",
+          lastFullSuccessAt: null,
+        },
+        {
+          ...osv,
+          corpus: "OSV_REPOSITORY",
+          lastSuccessAt: null,
+          lastFullSuccessAt: null,
+          acquisitionStatus: null,
+        },
+        {
+          ...osv,
+          corpus: "GITHUB_PROJECT_PACKAGES",
+          state: "EMPTY",
+          lastSuccessAt: null,
+          lastFullSuccessAt: null,
+          acquisitionStatus: "NOT_TRACKED",
+        },
+      ];
+      Object.assign(report.security ?? {}, {
+        assessmentStatus: "NON_AFFECTING",
+        assessmentComplete: true,
+        corpusChecks,
+      });
+      const summary = buildPackageVulnerabilitiesSuccessPayload(report, {
+        compactJson: true,
+      }).summary;
+      expect(summary.corpusChecks).toEqual(corpusChecks);
+      expect(summary.sourceCoverage).toBeUndefined();
+      expect(summary.feedFreshness).toBeUndefined();
+      for (const surface of ["cli", "mcp"] as const) {
+        const text = formatPackageVulnerabilitiesTerminal(report, { surface });
+        expect(text.split("\n")[1]).toContain(
+          "No known direct vulnerabilities",
+        );
+        expect(text).toContain(
+          "OSV registry: records read, success 2026-12-01 04:05Z, full 2026-11-18 02:05Z",
+        );
+        expect(text).toContain(
+          "CVE compatible import: no records, refresh failed, success",
+        );
+        expect(text).toContain("OSV repository: records read\n");
+        expect(text).toContain("GitHub project poll: no records, untracked");
+        expect(text).not.toMatch(
+          /feed freshness unavailable|safe to|Excluded example/,
+        );
+      }
+    },
+  );
+  it.each([
+    ["PARTIAL", "PARTIAL", "partial, refresh partial"],
+    ["NOT_CHECKED", "NOT_STARTED", "not checked, no poll yet"],
+    ["UNAVAILABLE", "UNAVAILABLE", "unavailable, refresh history unavailable"],
+    ["EMPTY", "RUNNING", "no records, refresh running"],
+  ])(
+    "retains %s limitations and actionable unknowns",
+    (state, acquisitionStatus, label) => {
+      const report = zeroVulnsFixture();
+      Object.assign(report.security ?? {}, {
+        assessmentStatus: "UNKNOWN",
+        assessmentComplete: false,
+        unknownVulnerabilityCount: 1,
+        allVulnerabilityCount: 1,
+        corpusChecks: [
+          {
+            ...osv,
+            state,
+            acquisitionStatus,
+            lastSuccessAt: null,
+            lastFullSuccessAt: null,
+          },
+        ],
+      });
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        surface: "mcp",
+      });
+      expect(text).toContain(label);
+      expect(text).toContain('advisory_scope="unknown"');
+      expect(text).not.toContain("No known direct");
+    },
+  );
+});
+
+it("keeps a confirmed port finding and one actionable limitation per missing check", () => {
+  const report = cloneFixture();
+  const security = report.security;
+  if (!security) throw new Error("Missing test assessment");
+  report.package.registry = "VCPKG";
+  const gap = {
+    check: "package_advisories",
+    reason: "publisher_coverage_limited",
+    message: "Long coverage details",
+    nextStep: "Long guidance",
+  };
+  Object.assign(security, {
+    assessmentStatus: "AFFECTED",
+    assessmentComplete: false,
+    corpusChecks: [
+      {
+        corpus: "VCPKG",
+        state: "PARTIAL",
+        acquisitionStatus: null,
+        lastSuccessAt: null,
+        lastFullSuccessAt: null,
+      },
+    ],
+    coverageGaps: [
+      gap,
+      gap,
+      { ...gap, check: "release_source", reason: "missing_recipe_source" },
+    ],
+  });
+  const text = formatPackageVulnerabilitiesTerminal(report);
+  expect(text.split("\n")[1]).toContain("affect");
+  expect(text).toContain("vcpkg ports: partial");
+  expect(text.match(/Only selected port advisories covered/g)).toHaveLength(1);
+  expect(text).toContain("Check the publisher's source declaration.");
+  expect(text).not.toContain("Long coverage details");
+});

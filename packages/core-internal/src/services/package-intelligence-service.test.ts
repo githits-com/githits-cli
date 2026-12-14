@@ -412,6 +412,9 @@ describe("PackageIntelligenceServiceImpl", () => {
     expect(parsed.query).toContain(
       "packageInfo(registry: $registry, name: $name, version: $version)",
     );
+    expect(parsed.query).toContain(
+      "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
+    );
     expect(parsed.query).not.toContain("packageSummary");
     expect(parsed.query).toContain(
       "recentChangelogs(limit: 3) @include(if: $includeVerboseFields)",
@@ -4512,9 +4515,12 @@ describe("packageSummaryBatch", () => {
       expect(query).toContain(
         "query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!)",
       );
+      expect(query).toContain(
+        "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
+      );
       expect(query).toMatch(/\blatestVersion\s*\n/);
       expect(query).toContain(
-        "coverageGaps { check reason message nextStep retryAt }",
+        "coverageGaps { check reason message nextStep retryAt advisoryId }",
       );
       expect(query).toContain(
         "releaseValue @include(if: $includeVerboseFields)",
@@ -4668,5 +4674,88 @@ describe("packageSummaryBatch", () => {
     await expect(
       service.packageSummaryBatch({ targets: [exact] }),
     ).rejects.toBeInstanceOf(MalformedPackageIntelligenceResponseError);
+  });
+});
+
+describe("advisory schema rollout", () => {
+  const ENDPOINT = "https://example.com";
+  it.each(["overview", "vulnerabilities"])(
+    "replays only the rejected %s selection",
+    async (mode) => {
+      const queries: string[] = [];
+      const fetchFn = asFetchFn(async (_url: string, init?: RequestInit) => {
+        const { query } = JSON.parse(String(init?.body));
+        queries.push(query);
+        return queries.length === 1
+          ? jsonResponse({
+              errors: [
+                {
+                  message:
+                    'Cannot query field "corpusChecks" on type "PackageInfoSecurity".',
+                },
+              ],
+            })
+          : jsonResponse(mode === "overview" ? HAPPY_BODY : VULNS_HAPPY_BODY);
+      });
+      const service = new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        fetchFn,
+      );
+      const input = { registry: "NPM", packageName: "express" } as const;
+      const result =
+        mode === "overview"
+          ? await service.packageSummary(input)
+          : await service.packageVulnerabilities(input);
+      expect(result.security).toBeDefined();
+      expect(result.security?.corpusChecks).toBeUndefined();
+      expect(queries).toHaveLength(2);
+      expect(queries[0]).toContain("corpusChecks");
+      expect(queries[1]).toBe(
+        queries[0]?.replace(
+          "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
+          "",
+        ),
+      );
+    },
+  );
+  it.each([
+    {
+      errors: [
+        {
+          message:
+            'Cannot query field "somethingElse" on type "PackageInfoSecurity".',
+        },
+      ],
+    },
+    {
+      errors: [
+        {
+          message:
+            'Cannot query field "corpusChecks" on type "PackageInfoSecurity".',
+          path: ["packageInfo", "security"],
+        },
+      ],
+    },
+    {
+      errors: [
+        {
+          message:
+            'Cannot query field "corpusChecks" on type "PackageInfoSecurity".',
+        },
+        { message: "Other failure" },
+      ],
+    },
+  ])("does not replay resolver or unrelated failures %j", async (body) => {
+    const fetchFn = mock(async () => jsonResponse(body));
+    const service = new PackageIntelligenceServiceImpl(
+      ENDPOINT,
+      createMockTokenProvider(),
+      asFetchFn(fetchFn),
+    );
+    await expect(
+      service.packageSummary({ registry: "NPM", packageName: "express" }),
+    ).rejects.toThrow();
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 });

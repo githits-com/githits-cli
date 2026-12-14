@@ -15,6 +15,8 @@ import {
   registerVulnsCommand,
   vulnsAction,
 } from "./vulns.js";
+import { formatVulns } from "./vulns-format.js";
+import { buildVulnsResponse } from "./vulns-response.js";
 
 function item(id = "CVE-example"): AdvisoryLookup {
   return { ...structuredClone(defaultAdvisoryLookup), requestedId: id };
@@ -433,4 +435,42 @@ describe("drained diagnostic attribution", () => {
     expect(result?.status).toBe("partial");
     expect(result?.packagePagination?.complete).toBe(true);
   });
+});
+
+it("retains an exact project GHSA independently of an OSV miss", async () => {
+  const id = "GHSA-5gxj-9r28-x6r4";
+  const lookup = item(id);
+  lookup.advisory = null;
+  lookup.affectedPackages = null;
+  lookup.unknownDetails = [
+    { ...unknown("NOT_FOUND"), message: "No OSV advisory." },
+  ];
+  lookup.githubProjectRecords = [
+    {
+      osvId: id,
+      sourceUrl: `https://github.com/axios/axios/security/advisories/${id}`,
+      summary: "Fetch response size",
+      withdrawnAt: null,
+      affected: [
+        {
+          package: { ecosystem: "npm", name: "axios" },
+          vulnerableVersionRange: ">=1.16.0",
+          patchedVersions: "",
+        },
+      ],
+    },
+  ];
+  const results = await readAdvisoryReports(
+    [id],
+    false,
+    createMockAdvisoryService({ lookup: async () => [lookup] }),
+  );
+  expect(results[0]?.status).toBe("partial");
+  expect(buildVulnsResponse(results).results[0]?.githubProjectRecords).toEqual(
+    lookup.githubProjectRecords,
+  );
+  const text = formatVulns(results);
+  expect(text).toContain("npm:axios >=1.16.0 | no patch declared");
+  expect(text).toContain("NOT_FOUND: No OSV advisory.");
+  expect(text).not.toContain("Check the original publication");
 });

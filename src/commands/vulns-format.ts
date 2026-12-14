@@ -156,12 +156,32 @@ export function formatVulns(
       }
     };
     const input = report.inputId.trim() || "(empty ID)";
-    const count = report.coverage
-      ? ` | ${report.coverage.returned} package${report.coverage.returned === 1 ? "" : "s"}`
-      : "";
+    const count =
+      report.coverage &&
+      (!report.githubProjectRecords?.length || report.coverage.returned)
+        ? ` | ${report.coverage.returned} package${report.coverage.returned === 1 ? "" : "s"}`
+        : "";
     add(
       `${input}${report.status === "success" ? "" : ` | ${report.status}`}${count}${advisory?.withdrawnAt ? " [WITHDRAWN]" : ""}`,
     );
+    for (const project of report.githubProjectRecords ?? []) {
+      add(
+        `GitHub project original: ${project.osvId}${project.withdrawnAt ? " [WITHDRAWN]" : ""}`,
+      );
+      if (project.summary && project.summary !== summary) add(project.summary);
+      add(project.sourceUrl);
+      for (const entry of project.affected) {
+        const pkg = entry.package;
+        const target = pkg ? `${pkg.ecosystem}:${pkg.name}` : "Affected";
+        const patches = entry.patchedVersions?.trim();
+        const fix = patches
+          ? `source-reported patches: ${patches}`
+          : "no patch declared";
+        add(
+          `  ${target} ${entry.vulnerableVersionRange || "range unavailable"} | ${fix}`,
+        );
+      }
+    }
     const scores = new Map<string, number[]>();
     report.sources?.forEach((source, index) => {
       if (!source.severity || !isEquivalentSource(source)) return;
@@ -220,7 +240,7 @@ export function formatVulns(
             (d) => d.code === "AMBIGUOUS_VULNERABILITY_ID",
           )) ||
         (coverage.live === "NOT_FOUND" &&
-          report.status === "error" &&
+          (report.status === "error" || report.githubProjectRecords?.length) &&
           report.diagnostics?.some((d) => d.code === "NOT_FOUND"));
       const unavailable = [
         ...(coverage.live !== "AVAILABLE" && !liveStatusExplained

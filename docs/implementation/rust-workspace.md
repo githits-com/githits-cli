@@ -188,7 +188,8 @@ the resolved version and opaque cursor for each selected advisory list. The nati
 When the REST summary supplies `coverage_gaps`, compact text groups unresolved
 advisory IDs by shared guidance and shows report-wide notices separately.
 Compact JSON counts gaps by check and reason under `summary.coverageGapCounts`
-and includes available advisory IDs. Verbose text shows the messages and
+and includes available advisory IDs. `summary.coverageNextSteps` retains distinct
+actions and retry times. Verbose text shows the messages and
 recovery steps. Verbose JSON preserves the check, reason, message, next step,
 and any advisory ID and retry time under `summary.coverageGaps`.
 Both offer a typed retry when the API supplies published version alternatives.
@@ -197,7 +198,7 @@ advisory source details and transitive assessments are unavailable through the
 native adapters.
 The native projection shares the direct scope, fix evidence, candidate status
 and unknown feed coverage semantics. The REST projection lacks the GraphQL
-publication sample and latest advisory edit. Native text and JSON omit those
+corpus checks, publication sample and latest advisory edit. Native text and JSON omit those
 fields and retain the advisory IDs supplied by REST.
 
 Use the `pkg_changelog` definition and deserialize tool arguments as

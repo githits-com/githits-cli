@@ -145,6 +145,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
     assert_eq!(report["advisories"][0]["publishedAt"], "2025-02-28");
     assert!(report["advisories"][0].get("modifiedAt").is_none());
     let group = &report["bundledAdvisoryGroups"][0];
+    assert_eq!(group.get("upstreamCommit"), Some(&Value::Null));
     assert_eq!(group["advisoryCount"], 2);
     assert_eq!(group["memberPaths"], json!(["package/bin/fixture"]));
     assert_eq!(
@@ -180,6 +181,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
         .unwrap()
         .json();
     let group = &report["bundledAdvisoryGroups"][0];
+    assert!(group.get("upstreamCommit").is_none());
     assert!(group.get("advisories").is_none());
     assert_eq!(
         group["componentSeverity"],
@@ -660,7 +662,7 @@ async fn mcp_text_caps_rows_without_limiting_cli_or_verbose_text() {
     };
     let mcp = report.text(options);
     assert!(mcp.contains("6 vulnerabilities affect this version"));
-    assert!(mcp.contains("none reported"));
+    assert!(mcp.contains("none reported (upper bound only)"));
     assert!(mcp.contains("2.1.0 (source-reported)"));
     assert!(!mcp.contains("Range bounds do not verify a fix or target"));
     assert_eq!(
@@ -854,5 +856,39 @@ async fn compact_text_wraps_pypi_advisory_summaries_and_identifies_withdrawn_row
             wide.lines()
                 .any(|line| line.contains("GHSA-gc5v") && line.contains(description))
         );
+    }
+}
+
+#[tokio::test]
+async fn incomplete_negative_keeps_one_recovery_action_and_a_qualified_verdict() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut clear = page(&[], 0, None, false);
+    summary(&mut clear, 0, &[]);
+    let status = &mut clear["vulnerabilities"]["summary"];
+    status["assessment_status"] = json!("non_affecting");
+    status["assessment_complete"] = json!(false);
+    status["current_version_affected"] = json!(false);
+    let gap = json!({"check":"repository","reason":"pending","message":"Pending.","next_step":"Try again.","retry_at":"2026-12-10T00:15:00Z","advisory_id":null});
+    status["coverage_gaps"] = json!([gap, gap]);
+    let api = Fixture::new([Ok(clear)]);
+    let report = input("npm:fixture@2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    assert_eq!(
+        report.json()["summary"]["coverageNextSteps"],
+        json!([{"nextStep":"Try again.","retryAt":"2026-12-10T00:15:00Z"}])
+    );
+    for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+        let text = report.text(VulnerabilityTextOptions {
+            syntax,
+            verbose: false,
+            color: false,
+            width: 80,
+        });
+        assert!(text.contains("No confirmed vulnerabilities"));
+        assert_eq!(text.matches("Try again").count(), 1);
     }
 }

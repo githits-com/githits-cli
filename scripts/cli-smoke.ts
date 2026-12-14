@@ -1223,6 +1223,7 @@ const PUBLIC_API_PKG_INFO_GAPS = new Set([
   "vulnerabilities.assessmentComplete",
   "vulnerabilities.assessmentReasons",
   "vulnerabilities.coverageGaps",
+  "vulnerabilities.corpusChecks",
 ]);
 
 const REFRESHING_PKG_INFO_FIELDS = [
@@ -1358,6 +1359,20 @@ function normalizePkgInfoComparisonText(text: string): string {
     .join("\n");
 }
 
+// Native REST has no per-corpus observations. Match only the GraphQL
+// formatter's scoped rows, keeping verdicts, actions and other evidence.
+function withoutCorpusRows(
+  actual: string,
+  expected: string,
+  known: string[],
+): string {
+  const row =
+    /^(?:OSV registry|CVE compatible import|GitHub project poll|OSV repository): [^\n]+(?:\n {2}(?:full |success |\d{4}-)[^\n]*)?(?:\n|$)/gm;
+  if (actual.match(row) || !expected.match(row)) return expected;
+  known.push("advisory corpus checks");
+  return expected.replace(row, "").replace(/\n{3,}/g, "\n\n");
+}
+
 export function comparePkgInfoText(
   actual: string,
   expected: string,
@@ -1384,7 +1399,9 @@ export function comparePkgInfoText(
     }
     return index === left.length;
   }
-  const baseline = normalizePkgInfoComparisonText(expected);
+  const baseline = normalizePkgInfoComparisonText(
+    withoutCorpusRows(actual, expected, diff.known),
+  );
   const native = normalizePkgInfoComparisonText(actual);
   if (
     !compareParts(
@@ -3782,20 +3799,36 @@ export function compareVulnerabilityJson(
   // REST only has a record locator. Verify that locator, even when GraphQL
   // has an original publication URL instead.
   const reference = structuredClone(expected);
-  const nativeRows = asComparisonRecord(actual)?.advisories;
-  const rows = asComparisonRecord(reference)?.advisories;
-  if (Array.isArray(nativeRows) && Array.isArray(rows)) {
-    for (const [index, row] of rows.entries()) {
-      if (
-        row.sourcePublisher &&
-        !nativeRows[index]?.sourcePublisher &&
-        typeof row.id === "string"
-      )
-        row.advisoryUrl = advisoryRecordUrl(row.id);
+  const summary = asComparisonRecord(asComparisonRecord(reference)?.summary);
+  if (
+    summary?.total === 0 &&
+    Array.isArray(summary.corpusChecks) &&
+    summary.corpusChecks.length &&
+    !asComparisonRecord(asComparisonRecord(actual)?.summary)?.corpusChecks
+  ) {
+    summary.sourceCoverage = "unknown";
+    summary.feedFreshness = "unknown";
+  }
+  for (const section of [undefined, "related"]) {
+    const owner = (report: unknown): Record<string, unknown> | undefined =>
+      section
+        ? asComparisonRecord(asComparisonRecord(report)?.[section])
+        : asComparisonRecord(report);
+    const nativeRows = owner(actual)?.advisories;
+    const rows = owner(reference)?.advisories;
+    if (Array.isArray(nativeRows) && Array.isArray(rows)) {
+      for (const [index, row] of rows.entries()) {
+        if (
+          row.sourcePublisher &&
+          !nativeRows[index]?.sourcePublisher &&
+          typeof row.id === "string"
+        )
+          row.advisoryUrl = advisoryRecordUrl(row.id);
+      }
     }
   }
   return compareJsonFields(actual, reference, (path) =>
-    /^(?:summary\.(?:assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|related|transitive|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
+    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|related|transitive|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
       path,
     ),
   );
@@ -3806,6 +3839,16 @@ export function compareVulnerabilityText(
   expected: string,
 ): PackageComparison {
   const known: string[] = [];
+  expected = withoutCorpusRows(actual, expected, known);
+  if (
+    known.length &&
+    /^No known direct vulnerabilities found(?:\.| \(.*\)\.)$/m.test(expected)
+  ) {
+    expected = expected.replace(
+      /^No known direct vulnerabilities found.*$/m,
+      "$&\nSource coverage and feed freshness unavailable.",
+    );
+  }
   // REST lacks the whole sample. Its optional publishers and prose may wrap
   // without indentation. Keep the edit date and coverage caveat independent.
   const sampleHeading = /^(?:Excluded example:|Non-affecting examples:)/m;

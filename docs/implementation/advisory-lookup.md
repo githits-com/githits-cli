@@ -225,10 +225,14 @@ IDs are trimmed, case-preserving, 1–512 UTF-8 bytes, with no embedded whitespa
 control or format characters. Exact IDs win over aliases. Invalid IDs produce
 per-input errors while valid inputs continue. NOT_FOUND offers a casing hint
 only for well-shaped CVE/GHSA IDs; the CLI never changes input or silently retries.
-When no casing correction or server hint applies, the diagnostic explains that
-missing OSV details leave other publications possible. The package report can
-cite a project advisory even when standalone lookup lacks its ID. Resolving
-that ID to its primary publication requires backend identity retrieval.
+The initial GHSA request selects `githubProjectRecords` alongside OSV.
+Each retained original carries its ID, link, summary, withdrawal time and affected
+package declarations. Only nonempty `patchedVersions` declares a patch.
+An OSV miss still appears as `ADVISORY / NOT_FOUND`. A retained project original
+keeps the result partial with usable evidence even if the package connection is
+empty. A project field failure preserves independent OSV evidence. Older schemas
+that reject the field receive the original query once. Without an original or
+casing correction the diagnostic points back to the package report.
 Producer enum strings and timestamps remain open/verbatim in JSON.
 
 Each input independently drains its opaque cursor sequentially. Successful groups
@@ -236,8 +240,9 @@ append in backend order. Stale/null/failed continuations retain prior evidence,
 report incomplete pagination and exit 1; they never reset or merge newer source
 observations. Auth/terms/access/update failures stop further protected admissions.
 
-The transport accepts GraphQL data+errors only for selected nullable display
-leaves, with valid item/group/row indexes and a fully parsed required projection.
+The transport accepts GraphQL data+errors for selected nullable display
+leaves or a failed, null project list, with valid indexes and a fully parsed
+required projection.
 It appends neutral result-relative diagnostics; debug logs retain safe codes and
 paths, never raw provider messages. The builder maps entry paths to packageIndex.
 Unselected/required field errors and malformed responses remain fatal. A null
