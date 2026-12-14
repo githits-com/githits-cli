@@ -104,6 +104,9 @@ pub enum ResearchState {
     #[default]
     Idle,
     Dispatched,
+    RateLimited {
+        retry_after_seconds: Option<u64>,
+    },
     Received {
         tool_call_id: Option<String>,
         thread_id: Option<String>,
@@ -200,6 +203,13 @@ impl ApiClient {
             *state = ResearchState::Received {
                 tool_call_id,
                 thread_id,
+            };
+        } else if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            *state = ResearchState::RateLimited {
+                retry_after_seconds: response
+                    .headers()
+                    .get(header::RETRY_AFTER)
+                    .and_then(retry_after),
             };
         } else if matches!(
             response.status(),

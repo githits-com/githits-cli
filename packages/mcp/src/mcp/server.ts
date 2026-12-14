@@ -1,6 +1,5 @@
 import {
   CLIENT_INFO_META_KEY,
-  LOG_LEVEL_META_KEY,
   McpServer,
   type ServerContext,
 } from "@modelcontextprotocol/server";
@@ -222,7 +221,7 @@ export function registerMcpTools<TExtra = unknown>(
 }
 
 type ToolNoticeScope = (
-  report: (message: string) => void,
+  report: (message: string, level?: "info" | "warning") => void,
   run: () => Promise<ToolResult>,
 ) => Promise<ToolResult>;
 
@@ -355,11 +354,11 @@ export function createMcpServerWithFactories<
 
 type NotificationRequest = Pick<
   ServerContext["mcpReq"],
-  "_meta" | "envelope" | "log" | "notify" | "signal"
+  "_meta" | "log" | "notify" | "signal"
 >;
 
 interface ToolNotifications {
-  notice(message: string): void;
+  notice(message: string, level?: "info" | "warning"): void;
   progress(
     hook: McpProgressHook | undefined,
     animation: McpProgressAnimationOptions | false,
@@ -385,7 +384,7 @@ function bindToolNotifications(
   const progressToken = request._meta?.progressToken;
   let latest = -1;
   let offset = 0;
-  let noticed = false;
+  let waitReported = false;
   const emit = (progress: number, message: string): void => {
     if (progressToken === undefined || request.signal?.aborted) return;
     latest = progress;
@@ -397,25 +396,22 @@ function bindToolNotifications(
       .catch(() => {});
   };
   return {
-    notice(message): void {
-      if (noticed || request.signal?.aborted) return;
-      noticed = true;
-      if (progressToken !== undefined) {
+    notice(message, level = "info"): void {
+      if (request.signal?.aborted) return;
+      if (level === "info") {
+        if (waitReported) return;
+        waitReported = true;
+      }
+      if (level === "info" && progressToken !== undefined) {
         offset += 1;
         emit(latest + 1, message);
-      } else if (!request.envelope || LOG_LEVEL_META_KEY in request.envelope) {
-        void request.log("info", message, "githits.keychain").catch(() => {});
       } else {
-        // Keep the actionable notice for modern clients without a log filter.
         void request
-          .notify({
-            method: "notifications/message",
-            params: {
-              level: "info",
-              logger: "githits.keychain",
-              data: message,
-            },
-          })
+          .log(
+            level,
+            message,
+            level === "warning" ? "githits.auth" : "githits.keychain",
+          )
           .catch(() => {});
       }
     },

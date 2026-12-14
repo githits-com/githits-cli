@@ -136,26 +136,28 @@ fn map_failure(
     cli: bool,
     app_url: &str,
 ) -> ResearchFailure {
-    let recover =
-        |mut error: ToolError, tool_call_id, thread_id: Option<String>, can_have_run: bool| {
-            let uncertain = can_have_run
-                && !error.retryable
-                && matches!(
-                    error.code,
-                    "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
-                );
-            let mut thread_id = thread_id;
-            if uncertain {
-                error.message.push_str(" The run may have completed.");
-                append_recovery(&mut error, app_url);
-                thread_id = thread_id.or_else(|| request.thread_id.clone());
-            }
-            ResearchFailure {
-                error: Box::new(error),
-                tool_call_id,
-                thread_id,
-            }
-        };
+    let recover = |mut error: ToolError,
+                   tool_call_id,
+                   thread_id: Option<String>,
+                   can_have_run: bool| {
+        let uncertain = can_have_run
+            && !error.retryable
+            && matches!(
+                error.code,
+                "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
+            );
+        let mut thread_id = thread_id;
+        if uncertain {
+            error.message.push_str(" The run may have completed.");
+            error.message.push_str(&format!(" Do not resubmit automatically. Open Agent sessions at {app_url} and select the Research call for your question."));
+            thread_id = thread_id.or_else(|| request.thread_id.clone());
+        }
+        ResearchFailure {
+            error: Box::new(error),
+            tool_call_id,
+            thread_id,
+        }
+    };
     let problem = match error {
         ResearchError::Http(problem) | ResearchError::Stream(problem) => problem,
         ResearchError::Incomplete {
@@ -278,6 +280,17 @@ pub fn interrupted_research(
                 result.map_err(|error| map_failure(error, request, true, app_url)),
             );
         }
+        ResearchState::RateLimited {
+            retry_after_seconds,
+        } => {
+            let mut error = ToolError::new("RATE_LIMITED", "Research rate limit reached.", true);
+            let mut details = json!({"status":429});
+            if let Some(delay) = retry_after_seconds {
+                details["retryAfterSeconds"] = json!(delay);
+            }
+            error.details = Some(details);
+            return ResearchInterruption::Pending(error.into());
+        }
         ResearchState::Dispatched => (
             "GitHits may have received your Research request.",
             None,
@@ -292,20 +305,18 @@ pub fn interrupted_research(
             thread_id,
         ),
     };
-    let mut error = ToolError::new("NETWORK", message, false);
-    append_recovery(&mut error, app_url);
+    let error = ToolError::new(
+        "NETWORK",
+        format!(
+            "{message} Running it again may use more credits. If your project saves sessions, open Agent sessions at {app_url} and select the Research call for your question."
+        ),
+        false,
+    );
     ResearchInterruption::Pending(ResearchFailure {
         error: Box::new(error),
         tool_call_id,
         thread_id: thread_id.or_else(|| request.thread_id.clone()),
     })
-}
-
-fn append_recovery(error: &mut ToolError, app_url: &str) {
-    error.message.push_str(" Do not resubmit automatically.");
-    error.message.push_str(&format!(
-        " Open Agent sessions at {app_url} and select the Research call for your question."
-    ));
 }
 
 impl ResearchFailure {

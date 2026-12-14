@@ -607,6 +607,18 @@ fn client(environment: Environment, credential: Credential) -> Result<ApiClient,
 }
 
 fn print_diagnostics(request: RequestDiagnostics<'_>) {
+    // This synchronous sink can run while dropping an interrupted request.
+    // Skip best-effort debug output if the pipe is already full.
+    #[cfg(unix)]
+    {
+        use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+        use std::os::fd::AsFd;
+        let err = std::io::stderr();
+        let mut fds = [PollFd::new(err.as_fd(), PollFlags::POLLOUT)];
+        if matches!(poll(&mut fds, PollTimeout::ZERO), Ok(0)) {
+            return;
+        }
+    }
     let mut message = json!({
         "area": "http-request",
         "method": request.method,

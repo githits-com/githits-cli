@@ -180,7 +180,9 @@ Ctrl-C during initial sign-in or refresh after rejection exits silently.
 After dispatch the native CLI exits 130 with Agent sessions guidance on
 stderr. Until successful response headers or run IDs arrive, receipt is
 uncertain. Text and JSON retain known run and thread IDs, falling back to
-the submitted thread ID. If the stream is draining a complete result or
+the submitted thread ID. The recovery link applies to projects that save
+sessions. A 429 without IDs reports the rate limit and any Retry-After
+delay. If the stream is draining a complete result or
 error, Ctrl-C returns that event with its normal exit status.
 
 Each native HTTP attempt allows 250 seconds. A local deadline reports

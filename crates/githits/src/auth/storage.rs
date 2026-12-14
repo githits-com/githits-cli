@@ -173,6 +173,10 @@ pub(super) struct LockedAuth {
 }
 
 impl LockedAuth {
+    pub(super) fn mode(&self) -> StorageMode {
+        self.store.mode
+    }
+
     pub(super) fn tokens(&self) -> Result<Option<StoredToken>, Failure> {
         self.store.read_tokens(true)
     }

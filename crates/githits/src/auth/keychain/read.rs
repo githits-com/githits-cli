@@ -7,23 +7,43 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
+pub(crate) enum CredentialNotice<'a> {
+    Waiting,
+    Warning(&'a str),
+}
+
 #[derive(Clone)]
-pub(crate) struct WaitNotice(Arc<dyn Fn(&str) + Send + Sync>);
+pub(crate) struct WaitNotice(Arc<dyn Fn(CredentialNotice<'_>) + Send + Sync>);
 
 impl WaitNotice {
-    pub(crate) fn new(notify: impl Fn(&str) + Send + Sync + 'static) -> Self {
+    pub(crate) fn new(notify: impl Fn(CredentialNotice<'_>) + Send + Sync + 'static) -> Self {
         Self(Arc::new(notify))
     }
 }
 
 /// Tells the user something they must know about their stored sign-in: on
 /// stderr, and to the MCP client when a request is running.
-pub(in crate::auth) fn report(message: &str) {
+pub(in crate::auth) fn report_unsaved_sign_in(reason: &str) {
     use std::io::Write;
-    let _ = writeln!(io::stderr(), "{message}");
-    if let Ok(Some(notice)) = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone) {
-        (notice.0)(message);
+    let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
+    let scope = if notice.is_some() {
+        "session"
+    } else {
+        "command"
+    };
+    let intro = format!(
+        "Could not save your refreshed GitHits sign-in: {reason}. This {scope} continues. Once credential storage is writable, sign in again:"
+    );
+    let command = "  githits login --force";
+    if let Some(notice) = notice {
+        (notice.0)(CredentialNotice::Warning(&format!("{intro}\n{command}")));
     }
+    let prose = if io::stderr().is_terminal() {
+        githits_tools::wrap_terminal_prose(&intro, crate::terminal::stderr_width(80))
+    } else {
+        intro
+    };
+    let _ = writeln!(io::stderr(), "{prose}\n{command}");
 }
 
 tokio::task_local! {
@@ -108,7 +128,7 @@ fn notify_while_waiting<T>(
                     == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
                 {
                     match notice {
-                        Some(notice) => (notice.0)(WAIT_MESSAGE),
+                        Some(notice) => (notice.0)(CredentialNotice::Waiting),
                         None => cli_notice(),
                     }
                 }
@@ -194,7 +214,7 @@ impl Flight {
             Err(_) => {
                 if self.notice_at < self.deadline {
                     if let Some(notice) = notice {
-                        (notice.0)(WAIT_MESSAGE);
+                        (notice.0)(CredentialNotice::Waiting);
                     } else if !self.cli_notice_sent.swap(true, Ordering::Relaxed) {
                         cli_notice();
                     }

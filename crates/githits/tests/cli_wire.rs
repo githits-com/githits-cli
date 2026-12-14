@@ -2755,7 +2755,7 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(
             stderr
-                .matches("Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nCould not access file auth")
+                .matches("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. This command continues. Once credential storage is writable, sign in again:\n  githits login --force")
                 .count(),
             1,
             "{stderr}"
@@ -3369,9 +3369,11 @@ mod research {
                 text.split_whitespace().collect::<Vec<_>>().join(" ")
             };
             assert!(message.contains(
-                "GitHits may have received your Research request. Do not resubmit automatically."
+                "GitHits may have received your Research request. Running it again may use more credits."
             ));
-            assert!(message.contains("Open Agent sessions at https://app.githits.com/"));
+            assert!(message.contains(
+                "If your project saves sessions, open Agent sessions at https://app.githits.com/"
+            ));
             assert!(
                 matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock)
             );
