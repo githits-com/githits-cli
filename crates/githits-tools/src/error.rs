@@ -27,6 +27,13 @@ impl ToolError {
         }
     }
 
+    fn refresh_timeout(message: String, timeout_ms: Option<u64>) -> Self {
+        Self {
+            details: timeout_ms.map(|ms| json!({"timeoutMs": ms})),
+            ..Self::new("TIMEOUT", message, true)
+        }
+    }
+
     /// Keep the service-specific rate-limit message and optional retry window.
     pub fn rate_limited(message: impl Into<String>, retry_after_seconds: Option<u64>) -> Self {
         let mut details = json!({"status":429});
@@ -255,12 +262,15 @@ impl ToolError {
                 details: retry_after_seconds.map(|seconds| json!({"retryAfterSeconds": seconds})),
                 ..Self::new("RATE_LIMITED", message, true)
             },
-            ApiError::Timeout | ApiError::AuthenticationRefreshTimeout { .. } => {
-                Self::new("TIMEOUT", message, true)
+            ApiError::Timeout => Self::new("TIMEOUT", message, true),
+            ApiError::AuthenticationRefreshTimeout { timeout_ms, .. } => {
+                Self::refresh_timeout(message, timeout_ms)
             }
             ApiError::KeychainReadTimeout { .. } => Self::new("KEYCHAIN_TIMEOUT", message, true),
             ApiError::CredentialStorage { .. } => Self::new("UNKNOWN", message, false),
-            ApiError::Connect | ApiError::Network => Self::new("NETWORK", message, true),
+            ApiError::Connect
+            | ApiError::Network
+            | ApiError::AuthenticationRefreshNetwork { .. } => Self::new("NETWORK", message, true),
             ApiError::UpstreamFailure { retryable } => {
                 Self::new("BACKEND_ERROR", message, retryable)
             }
@@ -346,12 +356,15 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
         ),
         ApiError::Forbidden => ToolError::new("ACCESS_DENIED", message, false),
         ApiError::TermsAcceptanceRequired(problem) => source_terms(&problem, false),
-        ApiError::Timeout | ApiError::AuthenticationRefreshTimeout { .. } => {
-            ToolError::new("TIMEOUT", message, true)
+        ApiError::Timeout => ToolError::new("TIMEOUT", message, true),
+        ApiError::AuthenticationRefreshTimeout { timeout_ms, .. } => {
+            ToolError::refresh_timeout(message, timeout_ms)
         }
         ApiError::KeychainReadTimeout { .. } => ToolError::new("KEYCHAIN_TIMEOUT", message, true),
         ApiError::CredentialStorage { .. } => ToolError::new("UNKNOWN", message, false),
-        ApiError::Connect | ApiError::Network => ToolError::new("NETWORK", message, true),
+        ApiError::Connect | ApiError::Network | ApiError::AuthenticationRefreshNetwork { .. } => {
+            ToolError::new("NETWORK", message, true)
+        }
         ApiError::MalformedResponse => ToolError::new("PROTOCOL_ERROR", malformed, false),
         ApiError::InvalidRequest { code, detail } => ToolError {
             details: code.map(|code| json!({"apiCode": code})),
@@ -440,6 +453,27 @@ pub(crate) fn repository_details(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_local_refresh_deadlines_include_a_duration_in_both_tool_mappings() {
+        for timeout_ms in [Some(120_000), None] {
+            let timeout = || ApiError::AuthenticationRefreshTimeout {
+                message: "Sign-in timed out.".into(),
+                timeout_ms,
+            };
+            for error in [
+                ToolError::from_batch_api(timeout()),
+                source_transport(timeout(), "invalid response"),
+            ] {
+                assert_eq!(error.code, "TIMEOUT");
+                assert!(error.retryable);
+                assert_eq!(
+                    error.details,
+                    timeout_ms.map(|ms| serde_json::json!({"timeoutMs": ms}))
+                );
+            }
+        }
+    }
 
     #[test]
     fn research_transport_guidance_is_not_repeated_in_tool_text() {
