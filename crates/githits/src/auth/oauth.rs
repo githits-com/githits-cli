@@ -114,10 +114,7 @@ impl DiscoveryError {
     fn refresh_failure(self) -> Failure {
         match self {
             Self::Failed(error) => error,
-            Self::Status(status) => http_error(
-                "Could not reach the GitHits sign-in service: it returned",
-                status,
-            ),
+            Self::Status(status) => http_error("The GitHits sign-in service returned", status),
             Self::InvalidJson | Self::MissingEndpoints => {
                 protocol_error("The GitHits sign-in service returned an incomplete response.")
             }

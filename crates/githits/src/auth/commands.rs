@@ -268,8 +268,8 @@ pub(crate) async fn logout() -> ExitCode {
                 .logout();
             if !outcome.keychain_duplicates.is_empty() {
                 let target = cleanup_target(&scope);
-                let accounts = outcome.keychain_duplicates.iter().map(|kind| format!("`{}`", kind.name(target))).collect::<Vec<_>>().join(" and ");
-                let mut warning = format!("Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries under `githits` for {accounts}.");
+                let accounts = outcome.keychain_duplicates.iter().map(|kind| format!("`keyring:{}@githits`", kind.name(target))).collect::<Vec<_>>().join(" and ");
+                let mut warning = format!("Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries named {accounts}.");
                 if target == "<server>" {
                     warning.push_str(" Replace <server> with the value of GITHITS_MCP_URL, omitting trailing slashes.");
                 }
