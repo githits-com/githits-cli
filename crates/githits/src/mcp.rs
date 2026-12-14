@@ -428,6 +428,9 @@ async fn with_credential_notices<T>(
     };
     let deliver = async {
         while let Some(send) = pending.recv().await {
+            if context.ct.is_cancelled() {
+                break;
+            }
             send.await;
         }
     };
