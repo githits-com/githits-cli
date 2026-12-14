@@ -3090,6 +3090,30 @@ function bundledGap(
   };
 }
 
+it("groups current bundled Git explanations only for matching advisory IDs", () => {
+  const report = zeroVulnsFixture();
+  const cause = "The advisory does not give a usable range of commits.";
+  const current = (id: string): VulnerabilityCoverageGap => ({
+    ...bundledGap(id),
+    message: `GitHits could not tell whether ${id} affects the bundled code. ${cause}`,
+  });
+  const gaps = [
+    current("A"),
+    current("B"),
+    { ...current("D"), advisoryId: "C" },
+  ];
+  report.security!.coverageGaps = gaps;
+  const text = formatPackageVulnerabilitiesTerminal(report).replace(
+    /\s+/g,
+    " ",
+  );
+  expect(text).toContain(`A, B: Bundled code match unresolved. ${cause}`);
+  expect(text).toContain(`C: ${current("D").message}`);
+  expect(
+    buildPackageVulnerabilitiesSuccessPayload(report).summary.coverageGaps,
+  ).toEqual(gaps);
+});
+
 it("groups identical bundled checks regardless of their arrival order", () => {
   const report = zeroVulnsFixture();
   report.security!.coverageGaps = [
