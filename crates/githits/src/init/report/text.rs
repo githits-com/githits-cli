@@ -366,15 +366,18 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
         .map(|e| e.id)
         .collect::<Vec<_>>()
         .join(",");
-    let question = if actionable.len() == 1 {
-        "Should I configure it?"
+    let (question, approval) = if actionable.len() == 1 {
+        ("Should I configure it?", "If the user approves, run:")
     } else {
-        "Which should I configure?"
+        (
+            "Which should I configure?",
+            "If the user approves all detected tools needing setup, run:",
+        )
     };
     p.prose(&format!(
         "    \"GitHits setup is available for {names}. {question}\""
     ));
-    println!("\n  If the user approves all detected tools needing setup, run:");
+    println!("\n  {approval}");
     println!("    {}", p.command(&options.command(Some(&ids))));
     if project {
         println!();

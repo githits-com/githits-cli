@@ -3577,6 +3577,7 @@ describe("initAction", () => {
         absent.every((line) => line.startsWith("  ") && line.length <= 40),
       ).toBe(true);
       expect(detectionLines.join(" ")).toContain("Should I configure it?");
+      expect(detectionLines).toContain("  If the user approves, run:");
       const detectionProseLines = detectionLines.filter(
         (line) =>
           line.includes("GitHits setup is available") ||

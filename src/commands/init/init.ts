@@ -1862,15 +1862,18 @@ function printAgenticDetectSummary(
   console.log("Next step for agents:");
   console.log();
   console.log("  Ask the user:");
-  const question =
+  const [question, approval] =
     actionable.length === 1
-      ? "Should I configure it?"
-      : "Which should I configure?";
+      ? ["Should I configure it?", "If the user approves, run:"]
+      : [
+          "Which should I configure?",
+          "If the user approves all detected tools needing setup, run:",
+        ];
   printInitProse(
     `    "GitHits setup is available for ${actionable.map((entry) => entry.name).join(", ")}. ${question}"`,
   );
   console.log();
-  console.log("  If the user approves all detected tools needing setup, run:");
+  console.log(`  ${approval}`);
   console.log(
     `    ${formatCommand(formatInstallCommand(actionableIds, scope, commandOptions), useColors)}`,
   );
