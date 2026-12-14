@@ -194,7 +194,10 @@ function removeFlow(
       source.slice(map.range[0], start).match(/,([ \t]+)$/)?.[1] ?? "";
     const line = source.lastIndexOf("\n", start - 1) + 1;
     const comma = separators[index];
-    const through = comma === end ? end + 1 : end;
+    const through =
+      comma !== undefined && /^[ \t]*$/.test(source.slice(end, comma))
+        ? comma + 1
+        : end;
     const nl = /^[ \t]*\r?\n/.exec(source.slice(through));
     const kept = keyComments(source, pair, end);
     const ownLine = line > map.range[0] && !source.slice(line, start).trim();
@@ -212,7 +215,7 @@ function removeFlow(
         text: "",
       });
     }
-    if (comma !== undefined && comma !== end)
+    if (comma !== undefined && through === end)
       edits.push({ start: comma, end: comma + 1, text: "" });
     const next = map.items[index + 1];
     if (!retained && comma !== undefined && next && !removed.has(next)) {

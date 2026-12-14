@@ -210,4 +210,16 @@ describe("Hermes YAML source edits", () => {
       });
     });
   }
+  it("removes whitespace before the flow separator with the server", () => {
+    for (const note of [" # note", ""]) {
+      const source = `mcp_servers: {\n  GitHits: {} ,${note}\n  x: {}\n}\n`;
+      expect(remove(source)).toEqual({
+        status: "removed",
+        content: source.replace(
+          `  GitHits: {} ,${note}\n`,
+          note ? "  # note\n" : "",
+        ),
+      });
+    }
+  });
 });
