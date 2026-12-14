@@ -236,6 +236,8 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
 
 
 INVALID_REQUESTS = [
+    ["read", "--repo-url", "https://unsupported.example/org/repo", "file"],
+    ["read", "--repo-url", "https://unsupported.example/org/repo", "--selector", "Router"],
     ["search-status", ""],
     ["read", "npm:express#Router", "--selector", "Router"],
     ["read", "npm:express", "--selector", "a\nb"],
@@ -256,6 +258,9 @@ INVALID_REQUESTS = [
     ["pkg", "vulns", "invalid"],
 ]
 TS_REQUESTS = [
+    ["code", "read", "--repo-url", "https://unsupported.example/org/repo", "file"],
+    ["code", "files", "--repo-url", "https://unsupported.example/org/repo"],
+    ["code", "grep", "--repo-url", "https://unsupported.example/org/repo", "x"],
     ["code", "files", "npm:express", "--limit", "0"],
     ["code", "read", "npm:express", "index.js", "--lines", "0"],
     ["code", "grep", "npm:express", "x", "--limit", "0"],

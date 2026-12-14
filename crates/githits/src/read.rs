@@ -118,6 +118,7 @@ impl ReadArgs {
                         "A <path> argument is required — pass the path to the file within the package or repo.",
                     ));
                 }
+                githits_tools::validate_repository_target(&url)?;
                 let target = match self.git_ref {
                     Some(reference) if !reference.is_empty() => format!("{url}@{reference}"),
                     _ => url,

@@ -18,6 +18,7 @@ import {
   mapPackageIntelligenceError,
   normalizeReadWaitTimeoutMs,
   parseLinesOption,
+  parseRepositoryTargetSpec,
   requireAuth,
   resolveReadLocator,
   shouldUseColors,
@@ -251,6 +252,7 @@ function prepareRead(
       "In --repo-url mode, pass at most one <path> positional.",
     );
   }
+  if (options.repoUrl !== undefined) parseRepositoryTargetSpec(options.repoUrl);
   const target = options.repoUrl
     ? `${options.repoUrl}${options.gitRef ? `@${options.gitRef}` : ""}`
     : (firstArg ?? "");
