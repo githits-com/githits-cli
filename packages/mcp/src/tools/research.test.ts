@@ -467,6 +467,23 @@ describe("research MCP adapter", () => {
     });
   });
 
+  it("keeps the terms command copyable after a Research denial", async () => {
+    const ask = mock(() =>
+      Promise.reject(
+        new AgenticAskHttpError(
+          "ACCESS_DENIED",
+          "Access to Research is denied.",
+          403,
+        ),
+      ),
+    );
+    const result = await invoke(createResearchTool(createService(ask)), {
+      question: "How?",
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toEndWith("\n\n  githits settings terms");
+  });
+
   it("includes the failure run ID in the standard MCP error", async () => {
     const error = new AgenticAskHttpError(
       "RATE_LIMITED",
