@@ -140,7 +140,9 @@ function remove(
     ];
   }
   const [key, value] = property.children;
-  const gap = source.slice(start, property.offset).match(/,([ \t]+)$/)?.[1];
+  const gap = source
+    .slice(start, property.offset)
+    .match(/(?:,|\*\/)([ \t]+)$/)?.[1];
   const edits: Edit[] = source.slice(end(key), value.offset).includes("/")
     ? [
         { offset: key.offset, length: key.length, content: "" },

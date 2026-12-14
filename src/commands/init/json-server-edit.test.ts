@@ -35,6 +35,11 @@ describe("localized JSON and JSONC server edits", () => {
       '{"mcpServers":{"x":{},"GitHits":{"url":"fixture"},},}',
     ],
     [
+      "spaced comment before closing brace",
+      '{"mcpServers":{"x": 1, /* keep */ }}',
+      '{"mcpServers":{"x": 1, /* keep */ "GitHits": {"url": "fixture"}, }}',
+    ],
+    [
       "adjacent comment",
       '{"mcpServers":{"x":{} /* , */}}',
       '{"mcpServers":{"x":{}, /* , */"GitHits":{"url":"fixture"}}}',
