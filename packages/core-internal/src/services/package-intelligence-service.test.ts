@@ -413,7 +413,7 @@ describe("PackageIntelligenceServiceImpl", () => {
       "packageInfo(registry: $registry, name: $name, version: $version)",
     );
     expect(parsed.query).toContain(
-      "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
+      "corpusChecks { corpus state acquisitionStatus lastSuccessAt @include(if: $includeVerboseFields) lastFullSuccessAt @include(if: $includeVerboseFields) }",
     );
     expect(parsed.query).not.toContain("packageSummary");
     expect(parsed.query).toContain(
@@ -4516,7 +4516,7 @@ describe("packageSummaryBatch", () => {
         "query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!)",
       );
       expect(query).toContain(
-        "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
+        "corpusChecks { corpus state acquisitionStatus lastSuccessAt @include(if: $includeVerboseFields) lastFullSuccessAt @include(if: $includeVerboseFields) }",
       );
       expect(query).toMatch(/\blatestVersion\s*\n/);
       expect(query).toContain(
@@ -4712,10 +4712,7 @@ describe("advisory schema rollout", () => {
       expect(queries).toHaveLength(2);
       expect(queries[0]).toContain("corpusChecks");
       expect(queries[1]).toBe(
-        queries[0]?.replace(
-          "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
-          "",
-        ),
+        queries[0]?.replace(/corpusChecks \{[^}]+\}/, ""),
       );
     },
   );

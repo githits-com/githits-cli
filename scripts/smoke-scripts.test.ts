@@ -1961,8 +1961,13 @@ it("accounts for inline publisher links without masking range changes", () => {
 it("checks native unknown coverage and counts when GraphQL supplies scoped checks", () => {
   const verdict = "No known direct vulnerabilities found.";
   const caveat = "Source coverage and feed freshness unavailable.";
-  const checks =
-    "OSV registry: no records, success 2026-12-01 10:15Z\nGitHub project poll: no records, untracked";
+  const checks = "Empty: OSV registry, GitHub project (untracked)";
+  expect(
+    compareVulnerabilityText(
+      `${verdict}\n${caveat}`,
+      `${verdict}\nOSV registry: no records, success 2026-12-01 10:15Z`,
+    ).unexpected,
+  ).toEqual([]);
   expect(
     compareVulnerabilityText(`${verdict}\n${caveat}`, `${verdict}\n${checks}`)
       .unexpected,

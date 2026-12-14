@@ -37,35 +37,73 @@ function clock(value: string): string {
   );
 }
 
+const compactScopes: Record<string, string> = {
+  ...scopes,
+  CVE_LIST_PACKAGES: "CVE",
+  GITHUB_PROJECT_PACKAGES: "GitHub project",
+  OSV_REPOSITORY: "OSV repo",
+};
+const compactStates: Record<string, string> = {
+  READ: "Records",
+  EMPTY: "Empty",
+  PARTIAL: "Partial",
+  UNAVAILABLE: "Unavailable",
+  NOT_CHECKED: "Not checked",
+};
+
+function compactChecks(
+  checks: NonNullable<PackageSecurityOverview["corpusChecks"]>,
+): string {
+  const groups = new Map<string, string[]>();
+  for (const { corpus, state, acquisitionStatus } of checks) {
+    const names = groups.get(state) ?? [];
+    const name = label(compactScopes, corpus);
+    const issue =
+      acquisitionStatus && acquisitionStatus !== "SUCCEEDED"
+        ? label(refresh, acquisitionStatus)
+        : undefined;
+    names.push(issue ? `${name} (${issue})` : name);
+    groups.set(state, names);
+  }
+  return [...groups]
+    .map(
+      ([state, names]) => `${label(compactStates, state)}: ${names.join(", ")}`,
+    )
+    .join(" | ");
+}
+
 /** Local reads and acquisition history are independent of release matches. */
 export function formatCorpusChecks(
   checks: PackageSecurityOverview["corpusChecks"],
   width: number,
+  verbose: boolean,
   gaps?: PackageSecurityOverview["coverageGaps"],
 ): string[] {
   if (!checks?.length) return [];
-  const lines = checks.map(
-    ({
-      corpus,
-      state,
-      acquisitionStatus,
-      lastSuccessAt,
-      lastFullSuccessAt,
-    }) => {
-      const parts = [label(states, state)];
-      if (
-        acquisitionStatus &&
-        !(acquisitionStatus === "SUCCEEDED" && lastSuccessAt)
+  const lines = verbose
+    ? checks.map(
+        ({
+          corpus,
+          state,
+          acquisitionStatus,
+          lastSuccessAt,
+          lastFullSuccessAt,
+        }) => {
+          const parts = [label(states, state)];
+          if (
+            acquisitionStatus &&
+            !(acquisitionStatus === "SUCCEEDED" && lastSuccessAt)
+          )
+            parts.push(label(refresh, acquisitionStatus));
+          if (corpus !== "OSV_REPOSITORY") {
+            if (lastSuccessAt) parts.push(`success ${clock(lastSuccessAt)}`);
+            if (corpus === "OSV_PACKAGES" && lastFullSuccessAt)
+              parts.push(`full ${clock(lastFullSuccessAt)}`);
+          }
+          return `${label(scopes, corpus)}: ${parts.join(", ")}`;
+        },
       )
-        parts.push(label(refresh, acquisitionStatus));
-      if (corpus !== "OSV_REPOSITORY") {
-        if (lastSuccessAt) parts.push(`success ${clock(lastSuccessAt)}`);
-        if (corpus === "OSV_PACKAGES" && lastFullSuccessAt)
-          parts.push(`full ${clock(lastFullSuccessAt)}`);
-      }
-      return `${label(scopes, corpus)}: ${parts.join(", ")}`;
-    },
-  );
+    : [compactChecks(checks)];
   if (
     !gaps?.length &&
     checks.some(

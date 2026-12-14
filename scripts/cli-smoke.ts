@@ -1368,6 +1368,12 @@ function withoutCorpusRows(
 ): string {
   const row =
     /^(?:OSV registry|CVE compatible import|GitHub project poll|OSV repository): [^\n]+(?:\n {2}(?:full |success |\d{4}-)[^\n]*)?(?:\n|$)/gm;
+  const compact =
+    /^(?:Records|Empty|Partial|Unavailable|Not checked): (?:OSV registry|CVE|GitHub project|OSV repo|vcpkg ports)\b[^\n]*(?:\n|$)/gm;
+  if (!actual.match(compact) && expected.match(compact)) {
+    known.push("advisory corpus checks");
+    return expected.replace(compact, "").replace(/\n{3,}/g, "\n\n");
+  }
   if (actual.match(row) || !expected.match(row)) return expected;
   known.push("advisory corpus checks");
   return expected.replace(row, "").replace(/\n{3,}/g, "\n\n");

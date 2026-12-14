@@ -107,7 +107,18 @@ const connection = z.object({
   }),
   coverage: z.object({ sourceStatus: z.string(), localStatus: z.string() }),
 });
-const projectRecord = z.object({
+interface ProjectRecord {
+  osvId: string;
+  sourceUrl: string;
+  summary: string | null;
+  withdrawnAt: string | null;
+  affected: Array<{
+    package: { ecosystem: string; name: string } | null;
+    vulnerableVersionRange: string | null;
+    patchedVersions: string | null;
+  }>;
+}
+const projectRecord: z.ZodType<ProjectRecord> = z.object({
   osvId: z.string(),
   sourceUrl: z.string(),
   summary: z.string().nullable(),
@@ -308,7 +319,7 @@ export interface LookupPackageConnection {
 /** Evidence remains ordered and producer vocabularies remain open. */
 export interface AdvisoryLookup {
   requestedId: string;
-  githubProjectRecords?: z.infer<typeof projectRecord>[] | null;
+  githubProjectRecords?: ProjectRecord[] | null;
   advisory?: AdvisorySummary | null;
   affectedPackages: LookupPackageConnection | null;
   unknownDetails: LookupUnknown[];

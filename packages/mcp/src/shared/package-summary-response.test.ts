@@ -1175,7 +1175,8 @@ it("retains positives and groups repeated release limitations in overviews", () 
   ).toEqual(corpusChecks);
   const text = formatPackageSummaryTerminal(fixture);
   expect(text).toContain("2 affected");
-  expect(text).toContain(
+  expect(text).toContain("Partial: GitHub project (refresh failed)");
+  expect(formatPackageSummaryTerminal(fixture, { verbose: true })).toContain(
     "GitHub project poll: partial, refresh failed, success 2026-12-12 10:00Z",
   );
   expect(text.match(/Component inclusion unverified/g)).toHaveLength(1);

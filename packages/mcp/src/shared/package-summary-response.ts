@@ -652,6 +652,7 @@ function formatAdvisoryCoverage(
   const lines = formatCorpusChecks(
     assessment.corpusChecks,
     width,
+    verbose,
     assessment.coverageGaps,
   );
   if (

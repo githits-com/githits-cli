@@ -1298,7 +1298,12 @@ export function formatPackageVulnerabilitiesTerminal(
   ]
     .flatMap((line) => wrapTerminalProse(line, width))
     .join("\n");
-  const corpus = formatCorpusChecks(payload.summary.corpusChecks, width, gaps);
+  const corpus = formatCorpusChecks(
+    payload.summary.corpusChecks,
+    width,
+    verbose,
+    gaps,
+  );
   const headerLine = formatHeader(payload, useColors);
   const requestedLine = payload.requestedVersion
     ? dim(

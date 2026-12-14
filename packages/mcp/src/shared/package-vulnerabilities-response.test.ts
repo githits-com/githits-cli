@@ -3117,14 +3117,22 @@ describe("release corpus evidence", () => {
         expect(text.split("\n")[1]).toContain(
           "No known direct vulnerabilities",
         );
-        expect(text).toContain(
+        expect(text.replace(/\s+/g, " ")).toContain(
+          "Records: OSV registry, OSV repo | Empty: CVE (refresh failed), GitHub project (untracked)",
+        );
+        expect(text).not.toContain("2026-");
+        const verbose = formatPackageVulnerabilitiesTerminal(report, {
+          surface,
+          verbose: true,
+        });
+        expect(verbose).toContain(
           "OSV registry: records read, success 2026-12-01 04:05Z, full 2026-11-18 02:05Z",
         );
-        expect(text).toContain(
+        expect(verbose).toContain(
           "CVE compatible import: no records, refresh failed, success",
         );
-        expect(text).toContain("OSV repository: records read\n");
-        expect(text).toContain("GitHub project poll: no records, untracked");
+        expect(verbose).toContain("OSV repository: records read\n");
+        expect(verbose).toContain("GitHub project poll: no records, untracked");
         expect(text).not.toMatch(
           /feed freshness unavailable|safe to|Excluded example/,
         );
@@ -3132,10 +3140,14 @@ describe("release corpus evidence", () => {
     },
   );
   it.each([
-    ["PARTIAL", "PARTIAL", "partial, refresh partial"],
-    ["NOT_CHECKED", "NOT_STARTED", "not checked, no poll yet"],
-    ["UNAVAILABLE", "UNAVAILABLE", "unavailable, refresh history unavailable"],
-    ["EMPTY", "RUNNING", "no records, refresh running"],
+    ["PARTIAL", "PARTIAL", "Partial: OSV registry (refresh partial)"],
+    ["NOT_CHECKED", "NOT_STARTED", "Not checked: OSV registry (no poll yet)"],
+    [
+      "UNAVAILABLE",
+      "UNAVAILABLE",
+      "Unavailable: OSV registry (refresh history unavailable)",
+    ],
+    ["EMPTY", "RUNNING", "Empty: OSV registry (refresh running)"],
   ])(
     "retains %s limitations and actionable unknowns",
     (state, acquisitionStatus, label) => {
@@ -3196,7 +3208,7 @@ it("keeps a confirmed port finding and one actionable limitation per missing che
   });
   const text = formatPackageVulnerabilitiesTerminal(report);
   expect(text.split("\n")[1]).toContain("affect");
-  expect(text).toContain("vcpkg ports: partial");
+  expect(text).toContain("Partial: vcpkg ports");
   expect(text.match(/Only selected port advisories covered/g)).toHaveLength(1);
   expect(text).toContain("Check the publisher's source declaration.");
   expect(text).not.toContain("Long coverage details");

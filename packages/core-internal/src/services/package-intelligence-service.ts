@@ -37,9 +37,9 @@ import {
 } from "../shared/pkgseer-registry.js";
 import type { ClientHeaderBuilder } from "../shared/request-headers.js";
 import {
-  CORPUS_FIELDS,
   type CorpusCheck,
   corpusChecksSchema,
+  OVERVIEW_CORPUS_FIELDS,
   postAdvisoryQuery,
 } from "./advisory-evidence.js";
 import {
@@ -1504,7 +1504,7 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      ${CORPUS_FIELDS} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
+      ${OVERVIEW_CORPUS_FIELDS} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1603,7 +1603,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentStatus
         assessmentComplete
         assessmentReasons
-        ${CORPUS_FIELDS} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
+        ${OVERVIEW_CORPUS_FIELDS} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
         affectedVulnerabilityCount
         unknownVulnerabilityCount
       }
