@@ -7,6 +7,7 @@ mod dependencies;
 mod doctor;
 mod example;
 mod grep;
+pub mod init;
 mod list;
 mod mcp;
 mod mcp_skill;
