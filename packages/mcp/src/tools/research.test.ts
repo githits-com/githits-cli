@@ -634,7 +634,9 @@ describe("Backend-owned Research display", () => {
     const text = (await invoke(tool, { question: "How?" })).content[0]?.text;
     expect(text).toContain(THREAD_ID);
     expect(text).toContain(TOOL_CALL_ID);
-    expect(text).toContain("Agent sessions");
+    expect(text).toContain(
+      "If your project saves sessions, open Agent sessions",
+    );
   });
 
   it("passes new display sections and Unicode verbatim without interpreting them", () => {

@@ -101,7 +101,7 @@ it.each([
     expect(failure.threadId).toBe("submitted");
     expect(failure.mapped).toEqual({
       code: "PROTOCOL_ERROR",
-      message: `${message} The run may have completed. Do not resubmit automatically. Open Agent sessions at https://dev.githits.com/ and select the Research call for your question.`,
+      message: `${message} The run may have completed. Do not resubmit automatically. If your project saves sessions, open Agent sessions at https://dev.githits.com/ and select the Research call for your question.`,
       retryable: false,
     });
   },
@@ -162,3 +162,16 @@ it.each([
     expect(failure.toolCallId).toBe("run");
   },
 );
+
+it("suggests checking terms and project access for denied Research", () => {
+  const { mapped } = mapAgenticAskError(
+    new AgenticAskHttpError(
+      "ACCESS_DENIED",
+      "Access to Research is denied.",
+      403,
+    ),
+  );
+  expect(mapped.code).toBe("ACCESS_DENIED");
+  expect(mapped.message).toContain("githits settings terms");
+  expect(mapped.message).toContain("project has Research access");
+});

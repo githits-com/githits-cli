@@ -2,7 +2,11 @@ import {
   parseRetryAfterSeconds,
   readAgenticAskResponseId,
 } from "@githits/core-internal";
-import type { mapAgenticAskError } from "@githits/mcp/internal";
+import {
+  type mapAgenticAskError,
+  RESEARCH_ACCESS_GUIDANCE,
+  researchSessionGuidance,
+} from "@githits/mcp/internal";
 
 /** Report only the facts known before the pending Research body was interrupted. */
 export class ResearchInterrupt extends Error {
@@ -33,7 +37,7 @@ export class ResearchInterrupt extends Error {
             status === 400
               ? "GitHits rejected your Research request. Check the target and question."
               : status === 403
-                ? "Access to Research is denied. Run `githits settings terms` to check whether you need to accept the GitHits terms, and confirm that your project has Research access."
+                ? `Access to Research is denied. ${RESEARCH_ACCESS_GUIDANCE}`
                 : "GitHits rejected your Research request before it ran.",
           details: { status },
           retryable: false,
@@ -44,9 +48,9 @@ export class ResearchInterrupt extends Error {
       this.response?.ok || knownRun
         ? "GitHits received your Research request."
         : "GitHits may have received your Research request.";
-    const location = appUrl ? `at ${appUrl}` : "in the GitHits app";
-    const recovery = `${receipt} Running it again may use more credits. If your project saves sessions, open Agent sessions ${location} and select the Research call for your question.`;
+    const recovery = `${receipt} Running it again may use more credits. ${researchSessionGuidance(appUrl)}`;
     if (status === 429) {
+      const location = appUrl ? `at ${appUrl}` : "in the GitHits app";
       // The response body distinguishes short-term limits from a daily quota.
       const delay = parseRetryAfterSeconds(
         headers?.get("Retry-After") ?? null,

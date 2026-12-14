@@ -95,11 +95,15 @@ The recovery link applies only when the project saves sessions. HTTP 429
 reports the rate limit and any Retry-After delay. Until the body identifies
 the quota scope, the CLI does not mark the failure retryable.
 
+For denied Research access, run `githits settings terms` to check for pending
+terms and confirm that your project has Research access.
+
 A proven connection failure permits retry. After a response interruption,
 client deadline, unreadable success response or ambiguous gateway failure,
 the run may have completed.
-Open Agent sessions in the [GitHits app](https://app.githits.com/) and select
-the Research call for the question to check for a captured answer. A follow-up
+If your project saves sessions, open Agent sessions in the
+[GitHits app](https://app.githits.com/) and select the Research call for
+your question to check for a captured answer. A follow-up
 submits another request. It does not retrieve the previous answer. The clients
 retain returned run and thread IDs and use the submitted thread ID when an
 uncertain follow-up has no returned thread ID. An injected service throwing

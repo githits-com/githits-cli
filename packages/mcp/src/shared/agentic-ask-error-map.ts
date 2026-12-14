@@ -25,14 +25,22 @@ export interface AgenticAskMappedError {
   threadId?: string;
 }
 
+export const RESEARCH_ACCESS_GUIDANCE =
+  "Run `githits settings terms` to check whether you need to accept the GitHits terms, and confirm that your project has Research access.";
+
+/** Session capture depends on project policy, which the client may not know. */
+export function researchSessionGuidance(appUrl?: string): string {
+  const location = appUrl ? `at ${appUrl}` : "in the GitHits app";
+  return `If your project saves sessions, open Agent sessions ${location} and select the Research call for your question.`;
+}
+
 /** Map transport-neutral Ask failures for both CLI and MCP surfaces. */
 export function mapAgenticAskError(
   error: unknown,
   requestThreadId?: string,
   appUrl?: string,
 ): AgenticAskMappedError {
-  const location = appUrl ? `at ${appUrl}` : "in the GitHits app";
-  const recovery = `Open Agent sessions ${location} and select the Research call for your question.`;
+  const recovery = researchSessionGuidance(appUrl);
   const providerError = mapProviderReauthenticationError(error);
   if (providerError) return { mapped: providerError };
   const configError = mapRequestConfigError(error);
@@ -59,11 +67,15 @@ export function mapAgenticAskError(
   )
     return { mapped: mapGitHitsServiceError("authenticate", error) };
   if (error instanceof AgenticAskHttpError) {
+    const message =
+      error.code === "ACCESS_DENIED"
+        ? `${error.message} ${RESEARCH_ACCESS_GUIDANCE}`
+        : error.message;
     const uncertain = error.status >= 500 && !error.retryable;
     return {
       mapped: {
         code: mapHttpErrorCode(error),
-        message: uncertain ? `${error.message} ${recovery}` : error.message,
+        message: uncertain ? `${message} ${recovery}` : message,
         retryable: error.retryable,
         details: {
           status: error.status,

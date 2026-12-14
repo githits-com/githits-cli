@@ -144,6 +144,7 @@ export async function researchAction(
       };
       const diagnostic =
         interrupted ||
+        mapped.code === "ACCESS_DENIED" ||
         (mapped.code === "BACKEND_ERROR" && mapped.details.status === 503) ||
         (!mapped.retryable &&
           ["TIMEOUT", "NETWORK", "BACKEND_ERROR", "PROTOCOL_ERROR"].includes(
