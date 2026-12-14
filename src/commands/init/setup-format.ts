@@ -190,11 +190,16 @@ export function renderChangeRows(
   options: RenderChangeRowsOptions,
 ): string[] {
   const { useColors, labelWidth, verbWidth } = options;
+  const detailOffset = 10 + labelWidth + verbWidth;
+  const overflows = (row: ChangeRow): boolean =>
+    options.columns !== undefined &&
+    detailOffset + row.detail.length > options.columns;
+  // All commands in this section share a column, including continuations.
+  const isCommand = (row: ChangeRow): boolean =>
+    row.verb === "ran" || row.verb === "";
+  const stackCommands = rows.some((row) => isCommand(row) && overflows(row));
   return rows.flatMap((row) => {
-    const detailOffset = 10 + labelWidth + verbWidth;
-    const stacked =
-      options.columns !== undefined &&
-      detailOffset + row.detail.length > options.columns;
+    const stacked = isCommand(row) ? stackCommands : overflows(row);
     if (row.label === "" && row.verb === "") {
       return `${" ".repeat(stacked ? 6 : detailOffset)}${row.detail}`.trimEnd();
     }
@@ -207,7 +212,7 @@ export function renderChangeRows(
       return [
         heading.trimEnd(),
         ...(row.tone === "error"
-          ? wrapInitProse(`      ${row.detail}`, options.columns)
+          ? wrapInitProse(`      ${row.detail}`, options.columns, [row.label])
           : [`      ${row.detail}`]),
       ];
     }

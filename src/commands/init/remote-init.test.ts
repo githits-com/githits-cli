@@ -240,6 +240,16 @@ describe("disabled project setup", () => {
     });
   }
 
+  it("treats terminal --yes as explicit selection of every detected tool", async () => {
+    const f = fixture(ids, { [path]: seed });
+    const output = await f.run({ ...options, yes: true });
+    expect(output).toContain("2 tools configured.");
+    expect(output).toContain("1 tool failed to configure.");
+    expect(output.match(/\.codex\/config\.toml/g)).toHaveLength(1);
+    expect(f.files[path]).toBe(seed);
+    expect(process.exitCode).toBe(1);
+  });
+
   it("does not start local sign-in solely for a disabled selection", async () => {
     const f = fixture(["codex-cli"], { [path]: seed });
     f.deps.promptService.checkbox = mock(async () => [
@@ -277,7 +287,10 @@ describe("disabled project setup", () => {
       const path = `${process.env.CODEX_HOME}/config.toml`;
       const f = fixture(["codex-cli"], { [path]: "[" });
       const output = await f.run({ remote: true, guidance: false });
-      expect(output).toContain(path);
+      expect(output).toContain(
+        "~/Personal Profiles/My Codex Folder/config.toml",
+      );
+      expect(output).not.toMatch(/Codex CLI\s+failed\s+Codex CLI/);
     } finally {
       if (old === undefined) delete process.env.CODEX_HOME;
       else process.env.CODEX_HOME = old;
@@ -390,7 +403,7 @@ describe("remote init profile", () => {
     const output = await f.run({ remote: true, guidance: false });
     expect(output).toContain("Setup completed with errors");
     expect(output).toContain("codex mcp login githits");
-    expect(output).toContain(CLINE);
+    expect(output).toContain("~/.cline/data/settings/cline_mcp_settings.json");
     expect(output.replace(/\s+/g, " ")).toContain(
       "Check file permissions, syntax",
     );

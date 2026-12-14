@@ -176,7 +176,8 @@ does not claim to disconnect that account-level connector.
 
 ## Partial failures
 
-Interactive init shows disabled entries unchecked. Skipped entries get a
+The interactive picker shows disabled entries unchecked. Terminal `--yes`
+explicitly selects all detected targets, including disabled ones. Skipped entries get a
 recovery hint after selection. Explicitly selecting one warns before confirmation
 and reports recovery in its failure row. Both use the resolved config path
 when available. Disabled targets alone cannot trigger CLI sign-in. Staged

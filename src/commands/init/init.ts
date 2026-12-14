@@ -4069,22 +4069,23 @@ function isSetupBlocked(agent: AgentDefinition): boolean {
   );
 }
 
-function setupConfigPaths(config: SetupConfig): string[] {
+function setupConfigPaths(
+  config: SetupConfig,
+  fs: FileSystemService,
+): string[] {
   const paths = getConfigFileSetups(config).map((setup) => setup.configPath);
   if (config.method === "cli") {
     if (config.check?.kind === "file") paths.push(config.check.path);
     else if (config.configPath) paths.push(config.configPath);
   }
-  return paths;
+  return paths.map((path) => `\`${formatConfigPath(path, fs)}\``);
 }
 
 function disabledEntryMessage(
   config: SetupConfig,
   fs: FileSystemService,
 ): string {
-  const paths = setupConfigPaths(config).map(
-    (path) => `\`${formatConfigPath(path, fs)}\``,
-  );
+  const paths = setupConfigPaths(config, fs);
   const location = paths.length ? ` in ${paths.join(", ")}` : "";
   return `Re-enable or remove the disabled githits entry${location}.`;
 }
@@ -4104,13 +4105,11 @@ async function executeAgentSetupWithVerification(
     };
   }
   if (agent.resolvedSetupCheckStatus === "probe_failed") {
-    const paths = setupConfigPaths(config);
-    const location = paths.length
-      ? ` for ${paths.map((path) => `\`${path}\``).join(", ")}`
-      : "";
+    const paths = setupConfigPaths(config, fileSystemService);
+    const location = paths.length ? ` for ${paths.join(", ")}` : "";
     return {
       status: "failed",
-      message: `${agent.name} configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry. The existing configuration was left unchanged.`,
+      message: `Configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry. The existing configuration was left unchanged.`,
       changes: [],
     };
   }

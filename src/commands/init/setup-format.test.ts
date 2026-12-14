@@ -288,6 +288,27 @@ describe("renderChangeRows", () => {
     );
   });
 
+  for (const commands of [
+    ["short", "a long command that needs its own line"],
+    ["a long command that needs its own line", "short"],
+  ]) {
+    it(`keeps command indentation when the first command is ${commands[0]}`, () => {
+      const lines = renderChangeRows(
+        [
+          {
+            tone: "ok",
+            label: "Claude Code",
+            verb: "ran",
+            detail: commands[0]!,
+          },
+          { tone: "ok", label: "", verb: "", detail: commands[1]! },
+        ],
+        { useColors: false, labelWidth: 11, verbWidth: 9, columns: 48 },
+      );
+      expect(lines.slice(1)).toEqual(commands.map((cmd) => `      ${cmd}`));
+    });
+  }
+
   it("produces equal visible column widths regardless of color", () => {
     const opts = { labelWidth: 11, verbWidth: CHANGE_VERB_WIDTH };
     const plain = renderChangeRows(rows, { ...opts, useColors: false });

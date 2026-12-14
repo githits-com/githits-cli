@@ -2513,7 +2513,7 @@ describe("initAction", () => {
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
-    expect(payload.outcomes[0].message).toContain("configuration probe failed");
+    expect(payload.outcomes[0].message).toContain("Configuration probe failed");
     expect(JSON.stringify(payload)).not.toContain(probeError);
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(
