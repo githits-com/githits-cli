@@ -5772,7 +5772,6 @@ async function assertLiveOrAuthRequired(
       "npm:express",
       "package auth probe",
     );
-    assertRecord(payload, "package auth probe");
     assert(payload.name === "express", "package auth probe: expected express");
     return true;
   }
@@ -6017,7 +6016,6 @@ async function assertPkgInfoCli(
       target,
       context,
     );
-    assertRecord(metadata, context);
     assert(
       metadata.registry === "crates" && metadata.name === "serde",
       `${context}: expected canonical crates identity`,
@@ -6030,7 +6028,6 @@ async function assertPkgInfoCli(
       );
     rustVersion = metadata.version;
   }
-  assertRecord(pkgInfoJson, "pkg info json");
   assert(pkgInfoJson.registry === "npm", "pkg info json registry mismatch");
   assert(pkgInfoJson.name === "express", "pkg info json name mismatch");
   assert(

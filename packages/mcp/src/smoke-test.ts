@@ -984,7 +984,6 @@ async function runPkgInfoSmoke(
       target,
       context,
     );
-    assertRecord(metadata, context);
     assert(
       metadata.registry === "crates" && metadata.name === "serde",
       `${context}: expected canonical crates identity`,
@@ -997,7 +996,6 @@ async function runPkgInfoSmoke(
       );
     rustVersion = metadata.version;
   }
-  assertRecord(pkgInfoJson, "pkg_info json");
   assert(pkgInfoJson.registry === "npm", "pkg_info json registry mismatch");
   assert(pkgInfoJson.name === "express", "pkg_info json name mismatch");
   assert(
@@ -1023,7 +1021,6 @@ async function runPkgInfoSmoke(
     "npm:express@4.21.2",
     "selectedInfo",
   );
-  assertRecord(selectedInfo, "pkg_info selected release");
   assert(
     selectedInfo.requestedVersion === "4.21.2" &&
       selectedInfo.version === "4.21.2" &&
@@ -1051,7 +1048,6 @@ async function runPkgInfoSmoke(
     "npm:express",
     "pkgInfoVerboseJson",
   );
-  assertRecord(pkgInfoVerboseJson, "pkg_info verbose json");
   for (const [mode, payload] of [
     ["default", pkgInfoJson],
     ["verbose", pkgInfoVerboseJson],

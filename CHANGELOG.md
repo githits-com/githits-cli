@@ -38,7 +38,7 @@ are historical records and change only to correct blatant factual errors.
 - **MCP keychain notices** - Informational keychain logs respect the client logging threshold, and progress notices continue to reach requests with a progress token.
 - **MCP setup examples** - Interactive `githits mcp` now shows hosted Cursor setup, the correct VS Code `servers` key, and local `npx` commands for Claude Code and VS Code. It links to migration, sign-in and SSH troubleshooting.
 - **Package advisory guidance** - Scheduled retries include the UTC date. Zig package overviews retain advisory counts and omit the unsupported report action.
-- **Example and Research** - The CLI rejects blank example queries, explicit `--lang` values and Research targets before sign-in or submission. Omit the language or target to let GitHits infer it.
+- **Example and Research** - The CLI rejects an example query, `--lang` value or Research target if it is blank before sign-in or submission. Omit the language or target to let GitHits infer it.
 - **Example and Research recovery** - Check for saved results after uncertain submissions. Research allows 250 seconds per request.
 - **Preserve Codex configuration annotations** - User and project TOML setup/removal edits only GitHits server entries, preserving surrounding comments, formatting, line endings, and unrelated settings instead of rewriting the entire file.
 - **Respect disabled MCP configuration during init** - Config-file checks now report disabled GitHits entries before setup instead of silently replacing and re-enabling them. Malformed or unreadable configuration also blocks automatic MCP mutation.

@@ -61,17 +61,28 @@ Options:
 
 2. Choose the connection before detecting tools in that scope.
 
-Interactive `init` recommends hosted MCP with guidance. For staged setup,
-offer `--remote` for hosted MCP or `--local` for local stdio where supported
-(Cursor stays hosted). An explicit profile can migrate existing connections.
-Obtain approval for any migration. Without a selector, staged setup and
-`--yes` preserve canonical connections and use local-first for new ones.
-For direct CLI use without adding MCP, interactive init can install the code
-and package skills with their references and keep existing MCP settings.
-The staged MCP commands below do not install that direct CLI profile.
+Interactive `init` offers hosted MCP (default), local MCP with opt-in
+experimental features, direct CLI with skills, or Exit. After MCP scope and
+tool selection, choose recommended skills and instructions or MCP only.
+`--guidance`, `--no-guidance` and `--yes` bypass that guidance question.
+
+For staged setup, offer `--remote` for hosted MCP or `--local` for local stdio
+where supported (Cursor stays hosted). An explicit profile can migrate
+existing connections. Obtain approval for any migration. Without a selector,
+staged setup and `--yes` preserve canonical connections and use local-first
+for new ones.
+
+For direct CLI use, choose the interactive CLI route instead of the staged
+MCP commands below. It installs only the code and package skills with their
+references, preserving existing MCP settings and other guidance. It offers
+sign-in and checks authentication even on unchanged reruns. Confirm both
+skills and sign-in before reporting readiness.
 
 Add the chosen selector to detection, installation and verification. Use
-`--no-guidance` throughout for plain MCP. The examples below omit selectors.
+`--no-guidance` throughout for plain MCP. For example, use
+`npx -y githits@latest init --project --remote --detect-agents --json` then,
+after approval, `npx -y githits@latest init --project --remote --install-agents <approved-ids> --json`.
+The remaining examples omit selectors.
 
 Project-level detection:
 
@@ -158,7 +169,15 @@ If no effective actionable IDs remain and at least one supported tool is already
 
 5. Install GitHits MCP and supporting guidance for approved tools using the selected scope.
 
-Guidance is installed by default where supported. Explicit remote setup adds the `githits-mcp` skill and a short instruction pointer. Local-first setup can install additional skills. Add `--no-guidance` only when the user explicitly asks for plain MCP without supporting instructions.
+Guidance is installed by default where supported. Explicit remote setup adds
+`githits-mcp` and preserves existing CLI skills. Local-first setup can install
+all four GitHits skills. The managed instruction block directs open-source
+dependency lookups to GitHits and keeps workspace, private and modified code
+inspection local. Use `--no-guidance` for requested MCP-only setup.
+
+If removal is requested, `githits uninstall` can remove all four skills even
+after remote setup. Use `--keep-guidance` to retain skills and instructions.
+Confirm scope first. Project cleanup and `--yes` cover the entire chosen scope.
 
 Local CLI MCP startup automatically refreshes eligible older `githits-mcp`
 installations. It preserves modified, unrecognized, and newer managed content.
@@ -263,7 +282,7 @@ Whether or not the Cursor `agent` CLI is available, tell the user to open a new 
 Report:
 
 - Which tools were configured or already configured.
-- Whether local GitHits CLI auth and each host’s OAuth connection are active, require browser approval, or could not be verified, keeping those states separate.
+- Whether local GitHits CLI auth and each host's OAuth connection are active, require browser approval, or could not be verified, keeping those states separate.
 - Whether the user needs to restart/open a new agent session.
 - Any failed tool setup with the tool name and a redacted error message.
 

@@ -229,43 +229,6 @@ removing backend admission. Exact artifact and future deployed state remain
 unknown. No merge, release, publication, deployment or other repository edit is
 authorized by this client handoff.
 
-## Release preparation: remote init onboarding skill
-
-The remote-init CLI change must be included in the release branch before
-updating `skills/githits-onboarding/SKILL.md`, per the public Agent Skill
-lifecycle. This feature branch deliberately leaves its published bytes intact.
-Update the skill during that release preparation to offer the default remote
-profile, retain explicit `--remote`/`--local`, scope and `--no-guidance` in staged
-commands, preserve no-selector transport on reruns, skip local CLI auth for
-hosted-only selections, and use host-owned OAuth/discovery instructions.
-Explain Claude Desktop's directory handoff at
-https://claude.ai/directory/githits, `manual_action_required`/`manualActionIds`,
-and exclusion from automatic install counts. Keep existing CLI skills on remote
-install; retain four-skill uninstall semantics and `--keep-guidance`.
-Match the final four-choice menu: remote MCP (default), local MCP with opt-in
-experimental features, CLI with supporting skills, Exit. Explain the separate
-MCP selector for recommended skills/instructions versus MCP-only; explicit
-flags and `--yes` bypass it. The CLI route now installs only code/package skills
-with references and offers sign-in, preserving existing MCP and other guidance.
-It checks auth even on an unchanged repeat and never claims readiness without
-both verified skills and sign-in.
-
-Describe the managed instruction block using its current open-source dependency
-scope and local handling of workspace, private, and modified code. Rerunning
-guided setup updates the block, while local MCP startup refreshes the skill.
-
-Acceptance: staged detect/install examples match the released CLI envelopes and
-selectors; onboarding never directs hosted-only users to local login or retries
-CLI install for a directory connection. Regenerate/check plugin assets and run
-targeted onboarding validation in an isolated disposable environment; the
-stateful onboarding eval remains manual/dry-run-only until its harness supports
-safe automated execution.
-
-Cursor's current init handoff uses Customize > MCPs and `agent mcp` (verified
-against publisher docs and CLI 2026.09.18-9a7762b help). Include that naming update
-in the onboarding skill/references at release preparation; `cursor-agent` remains
-an installed legacy alias, so this does not block the CLI output correction.
-
 ## Verify Gemini custom-home guidance discovery
 
 Observed while reviewing remote init: Gemini CLI `76e4d7c0` computes global

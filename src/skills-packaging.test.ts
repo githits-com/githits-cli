@@ -250,7 +250,7 @@ describe("agent skills packaging", () => {
       "CLI-emitted verification instruction",
       "Preserve `--project`",
       "`--no-guidance`",
-      "Skip local CLI authentication for Cursor-only setup",
+      "Skip local CLI authentication for hosted-only setup",
       "Cursor-managed OAuth and tool discovery",
     ]);
   });
@@ -292,6 +292,11 @@ describe("agent skills packaging", () => {
       "Cursor-managed OAuth",
       "agent mcp list-tools GitHits",
       "Customize > MCPs",
+      "direct CLI with skills, or Exit",
+      "bypass that guidance question",
+      "preserves existing CLI skills",
+      "--keep-guidance",
+      "workspace, private and modified code",
       "`--remote` for hosted MCP",
       "`--local` for local stdio",
       "manual_action_required",
