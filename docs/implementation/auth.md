@@ -347,11 +347,11 @@ The native CLI offers automatic sign-in for eligible commands, including
 `grep` and `code diff`. It offers browser sign-in only when both stdin and
 stdout are terminals. Piped commands and MCP retain their ordinary
 authentication errors. Both hosts prepare the request locally before
-automatic sign-in or credential refresh. This covers Example, Research, resolve, search,
-search-status, read, list, grep, code diff and all package commands. The
-TypeScript CLI also checks code files, code read, code grep, docs list and
-docs read. It validates advisory IDs individually for `vulns` and only
-requests credentials when at least one ID can be looked up.
+automatic sign-in or credential refresh. This covers Example, Research,
+resolve, search, search-status, read, list, grep, code diff and all package
+commands. The TypeScript CLI also checks code files, code read, code grep,
+docs list and docs read. It validates advisory IDs individually for
+`vulns` and only requests credentials when at least one ID can be looked up.
 Settings validates keys and values and obtains
 any required Terms of Service confirmation before offering sign-in.
 Both hosts validate the Accounts base after these local checks and before
