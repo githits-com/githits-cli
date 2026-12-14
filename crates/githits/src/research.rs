@@ -54,6 +54,21 @@ impl ResearchArgs {
                 ));
             }
         };
+        // Only plain argument diagnostics can reflow. Preparation errors can
+        // contain a copyable repository ref whose whitespace must survive.
+        if githits_tools::is_blank_argument(&question) {
+            return Err(crate::configuration("Provide a non-empty question."));
+        }
+        // Shared preparation diagnoses a target combined with --thread first.
+        if self.thread.is_none()
+            && target
+                .as_deref()
+                .is_some_and(githits_tools::is_blank_argument)
+        {
+            return Err(crate::configuration(
+                "Provide a non-empty target or omit it.",
+            ));
+        }
         Ok(ResearchInput {
             target,
             question,
@@ -73,13 +88,8 @@ impl ResearchArgs {
 
     pub(crate) async fn run(self, auto_login: Option<AutoLogin>) -> ExitCode {
         let json = self.json;
-        let prepared = self.input().and_then(|input| {
-            let format = input.format;
-            input
-                .prepare(ResearchSourceFormat::Cli)
-                .map(|request| (request, format))
-        });
-        if let Err(error) = &prepared
+        let input = self.input();
+        if let Err(error) = &input
             && !json
         {
             eprintln!(
@@ -88,6 +98,12 @@ impl ResearchArgs {
             );
             return ExitCode::FAILURE;
         }
+        let prepared = input.and_then(|input| {
+            let format = input.format;
+            input
+                .prepare(ResearchSourceFormat::Cli)
+                .map(|request| (request, format))
+        });
         let result = match prepared {
             Ok((request, format)) => {
                 if let Some(auto_login) = auto_login
