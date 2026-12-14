@@ -418,7 +418,9 @@ takes precedence over `[auth].storage` in `config.toml`. Keychain mode uses
 macOS Keychain, Windows Credential Manager, or Linux Secret Service by
 default. A locally rebuilt macOS binary may prompt for Keychain access. On
 Windows, the host reads and writes the TypeScript chunk format and removes
-retired chunks after replacing or clearing a record. For the shared auth lock,
+retired chunks after replacing or clearing a record. A write whose read of
+the previous sentinel times out still proceeds and leaves those chunks behind.
+For the shared auth lock,
 the native host checks the Windows process handle's termination signal
 without blocking. An exited
 owner can still appear in a process snapshot. For a live process, the same
@@ -531,9 +533,11 @@ timeout as non-retryable. An OAuth client deadline or HTTP 504 from the token
 exchange reports a retryable `TIMEOUT` before an example request can be
 accepted. On the Rust forced-refresh path after a bearer rejection, a refresh
 network failure also reports a retryable `TIMEOUT`. OAuth throttling reports
-`RATE_LIMITED` with any Retry-After delay. A failed credential exchange that
-does not yield a transport, keychain or rate-limit error keeps the original
-authentication or terms rejection. A
+`RATE_LIMITED` with any Retry-After delay. A local credential storage failure
+during that refresh, including a failed save of rotated tokens, reports
+`UNKNOWN` with the storage message. A failed credential exchange that
+does not yield a transport, keychain, storage or rate-limit error keeps the
+original authentication or terms rejection. A
 failed refresh never triggers a second example POST. The Rust hosts also direct
 users to Agent sessions for other failures where the example may have been
 saved. `--explain` exits before sending a request while the public API lacks that
