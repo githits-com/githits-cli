@@ -3301,3 +3301,251 @@ fn oauth_throttle_reaches_tools_before_and_after_a_bearer_rejection() {
         }
     }
 }
+
+mod vulnerability_batch {
+    use super::*;
+    use serde_json::json;
+
+    const SPECS: [&str; 7] = [
+        "npm:form-data@4.0.6",
+        "pypi:demo@1.2",
+        "npm:form-data@4.0.7",
+        "npm:form-data@4.0.6",
+        "npm:undici@6.19.7",
+        "npm:undici@6.29.2",
+        "zig:demo@1.0.0",
+    ];
+
+    fn command(url: &str) -> Command {
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .args(["pkg", "vulns"]);
+        command
+    }
+
+    fn result(index: usize, status: &str) -> Value {
+        let complete = matches!(status, "affected" | "non_affecting");
+        let mut assessment = json!({
+            "assessment_status":status,"assessment_complete":complete,
+            "assessment_reasons":[],"coverage_gaps":[],
+            "affected_vulnerability_count":u8::from(status=="affected"),
+            "unknown_vulnerability_count":u8::from(status=="unknown"),
+            "non_affecting_vulnerability_count":0,"upgrade_paths":[],"findings":[]
+        });
+        if matches!(status, "affected" | "unknown") {
+            assessment["findings"] = json!([{
+                "osv_id":"GHSA-example", "source_url":"https://example.org/source", "aliases":["CVE-example"], "severity_score":null,
+                "severity_type":null, "is_malicious":false, "assessment_status":status,
+                "assessment_complete":complete, "advisory_publications":[{
+                    "advisory_id":"GHSA-example","original_id":"example",
+                    "source_publisher":"github","url":"https://example.org/advisory"
+                }]
+            }]);
+        }
+        if status == "unknown" {
+            assessment["coverage_gaps"] = json!([{"check":"range","reason":"unresolved",
+                "message":"Uncertain range","advisory_id":"GHSA-example",
+                "next_step":"Check upstream","retry_at":null}]);
+        }
+        json!({"index":index,"assessment":assessment})
+    }
+
+    #[test]
+    fn one_post_preserves_versions_duplicates_and_failures() {
+        let mut first = result(0, "affected");
+        first["assessment"]["upgrade_paths"] = json!(["4.0.7"]);
+        let body = json!({"results":[first,result(1,"unknown"),result(2,"non_affecting"),
+            {"index":3,"assessment":first["assessment"]},
+            {"index":4,"error":{"status":502,"code":"UPSTREAM_ERROR","detail":"Lookup failed","retryable":true}},
+            result(5,"non_affecting"),result(6,"unsupported")]});
+        for json in [true, false] {
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let mut cmd = command(&url);
+            cmd.args(SPECS);
+            if json {
+                cmd.arg("--json");
+            }
+            let output = cmd.output().unwrap();
+            assert!(
+                output.stderr.is_empty(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(output.status.code(), Some(1));
+            let request = server.join().unwrap();
+            assert!(request.starts_with("POST /v1/packages/vulnerabilities/batch HTTP/1.1"));
+            let targets: Vec<_> = SPECS
+                .iter()
+                .map(|spec| {
+                    let (registry, rest) = spec.split_once(':').unwrap();
+                    let (name, version) = rest.rsplit_once('@').unwrap();
+                    json!({"registry":registry,"name":name,"version":version})
+                })
+                .collect();
+            assert_eq!(
+                serde_json::from_str::<Value>(request.split_once("\r\n\r\n").unwrap().1).unwrap(),
+                json!({"targets":targets})
+            );
+            if json {
+                let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+                let rows = report["results"].as_array().unwrap();
+                assert_eq!(rows.len(), SPECS.len());
+                for (i, spec) in SPECS.iter().enumerate() {
+                    assert_eq!(rows[i]["target"], *spec);
+                }
+                assert_eq!(rows[0], rows[3]);
+                assert_eq!(rows[0]["assessment"]["upgradePaths"], json!(["4.0.7"]));
+                assert_eq!(
+                    rows[1]["assessment"]["coverageGaps"][0]["nextStep"],
+                    "Check upstream"
+                );
+                assert_eq!(
+                    rows[1]["assessment"]["findings"][0]["advisoryPublications"][0]["url"],
+                    "https://example.org/advisory"
+                );
+                assert_eq!(rows[4]["code"], "UPSTREAM_ERROR");
+                assert_eq!(rows[4]["error"], "Lookup failed");
+                assert_eq!(rows[4]["retryable"], true);
+                assert!(rows[4].get("assessment").is_none());
+            } else {
+                let text = String::from_utf8(output.stdout).unwrap();
+                for expected in [
+                    "GHSA-example",
+                    "4.0.7",
+                    "unknown",
+                    "unsupported",
+                    "Lookup failed",
+                    "Check upstream",
+                    "https://example.org/source",
+                    "https://example.org/advisory",
+                    "4/7 complete, 2 incomplete, 1 failed",
+                ] {
+                    assert!(text.contains(expected), "{text}");
+                }
+                assert_eq!(text.matches("No known").count(), 2, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn validates_before_authentication() {
+        for specs in [
+            vec![SPECS[0]; 31],
+            vec![SPECS[0], "npm:foo"],
+            vec![SPECS[0], "npm:foo@latest"],
+            vec![SPECS[0], "npm:foo@^1.0.0"],
+            vec![SPECS[0], SPECS[1], "--scope", "all"],
+        ] {
+            let output = command("invalid")
+                .args(specs)
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stderr).unwrap()["code"],
+                "INVALID_ARGUMENT"
+            );
+        }
+    }
+
+    #[test]
+    fn all_failed_is_explicit_and_never_looks_clean() {
+        let rows: Vec<_> = (0..2)
+            .map(|index| {
+                json!({"index":index, "error":{
+                    "code":"VERSION_NOT_FOUND","detail":"No release found."
+                }})
+            })
+            .collect();
+        let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
+        let output = command(&url).args(&SPECS[..2]).output().unwrap();
+        server.join().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("incomplete: all 2 lookups failed"), "{text}");
+        assert_eq!(text.matches("VERSION_NOT_FOUND").count(), 2);
+        assert!(!text.contains("No known"));
+    }
+
+    #[test]
+    fn thirty_submitted_scoped_targets_preserve_distinct_sources() {
+        let mut rows: Vec<_> = (0..30).map(|index| result(index, "affected")).collect();
+        rows[0]["assessment"]["findings"][0]["advisory_publications"] = json!([]);
+        rows[1]["assessment"]["findings"][0]["advisory_publications"][0]["url"] =
+            json!("https://example.org/source");
+        let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
+        let output = command(&url)
+            .args(["npm:@scope/demo@1.2.3"; 30])
+            .arg("--verbose")
+            .output()
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["targets"].as_array().unwrap().len(), 30);
+        assert_eq!(body["targets"][0]["name"], "@scope/demo");
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(text.matches("https://example.org/source").count(), 30);
+        assert_eq!(text.matches("https://example.org/advisory").count(), 28);
+        assert!(text.contains("Aliases: CVE-example"));
+    }
+
+    #[test]
+    fn rejects_missing_misaligned_or_inconsistent_results() {
+        let first = result(0, "non_affecting");
+        let mut both = result(1, "affected");
+        both["error"] = json!({"code":"UPSTREAM_ERROR","detail":"Failure"});
+        let mut missing_finding = result(1, "unknown");
+        missing_finding["assessment"]["findings"] = json!([]);
+        for results in [
+            json!([first]),
+            json!([first, first]),
+            json!([first, both]),
+            json!([first,{"index":1,"assessment":null}]),
+            json!([first, missing_finding]),
+        ] {
+            let (url, server) =
+                api_fixture_server("200 OK", json!({"results":results}).to_string());
+            let output = command(&url)
+                .args(&SPECS[..2])
+                .arg("--json")
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stderr).unwrap()["code"],
+                "PROTOCOL_ERROR"
+            );
+        }
+    }
+
+    #[test]
+    fn incomplete_zero_counts_never_claim_no_known_vulnerabilities() {
+        let mut partial = result(0, "non_affecting");
+        partial["assessment"]["assessment_complete"] = json!(false);
+        partial["assessment"]["assessment_reasons"] = json!(["source_unavailable"]);
+        let body = json!({"results":[partial,result(1,"not_assessed")]});
+        let (url, server) = api_fixture_server("200 OK", body.to_string());
+        let output = command(&url)
+            .args(["packagist:vendor/lib@v1.0.0", "pypi:demo@1.2"])
+            .output()
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.contains(r#""version":"v1.0.0""#));
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("0/2 complete, 2 incomplete"), "{text}");
+        assert!(text.contains("Some advisory data is unavailable"));
+        assert!(!text.contains("No known"));
+    }
+}

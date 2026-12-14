@@ -1,0 +1,228 @@
+use super::{VulnerabilityTextOptions, malformed};
+use crate::{Target, ToolError, wrap_terminal_prose};
+use githits_api::{
+    VulnerabilityAssessment, VulnerabilityBatchApi, VulnerabilityResult, VulnerabilityTarget,
+};
+use serde_json::{Value, json};
+
+pub struct VulnerabilityBatchQuery<'a> {
+    specs: &'a [String],
+    targets: Vec<VulnerabilityTarget>,
+}
+
+pub struct VulnerabilityBatchOutcome<'a> {
+    items: Vec<(&'a str, VulnerabilityResult)>,
+}
+
+impl<'a> VulnerabilityBatchQuery<'a> {
+    pub fn prepare(specs: &'a [String]) -> Result<Self, ToolError> {
+        if !(1..=30).contains(&specs.len()) {
+            return Err(ToolError::argument(
+                "Vulnerability batches accept 1 to 30 targets.",
+            ));
+        }
+        let targets = specs
+            .iter()
+            .map(|spec| {
+                let Target {
+                    registry,
+                    name,
+                    version,
+                } = Target::parse(spec)?;
+                // Literal versions can have fewer than three components (e.g. PyPI).
+                // Leave registry-specific resolution to the exact lookup endpoint.
+                let version = version
+                    .filter(|v| {
+                        !v.eq_ignore_ascii_case("latest")
+                            && !v.contains(['*', '^', '~', '<', '>', '=', '|', ',', ' '])
+                            && !v.contains("..")
+                    })
+                    .ok_or_else(|| {
+                        ToolError::argument(format!(
+                            "Expected registry:name@version with an exact version for '{spec}'."
+                        ))
+                    })?;
+                Ok(VulnerabilityTarget {
+                    registry,
+                    name,
+                    version,
+                })
+            })
+            .collect::<Result<_, ToolError>>()?;
+        Ok(Self { specs, targets })
+    }
+
+    pub async fn run(
+        self,
+        api: &impl VulnerabilityBatchApi,
+    ) -> Result<VulnerabilityBatchOutcome<'a>, ToolError> {
+        let results = api
+            .package_vulnerabilities_batch(&self.targets)
+            .await
+            .map_err(ToolError::from_batch_api)?;
+        if results.len() != self.specs.len() {
+            return Err(malformed());
+        }
+        for assessment in results.iter().flatten() {
+            let mut affected = 0;
+            let mut unknown = 0;
+            for finding in &assessment.findings {
+                match finding.assessment_status.as_str() {
+                    "affected" => affected += 1,
+                    "unknown" => unknown += 1,
+                    _ => return Err(malformed()),
+                }
+            }
+            if affected != assessment.affected_vulnerability_count
+                || unknown != assessment.unknown_vulnerability_count
+            {
+                return Err(malformed());
+            }
+        }
+        Ok(VulnerabilityBatchOutcome {
+            items: self.specs.iter().map(String::as_str).zip(results).collect(),
+        })
+    }
+}
+
+impl VulnerabilityBatchOutcome<'_> {
+    pub fn failed(&self) -> usize {
+        self.items.iter().filter(|(_, r)| r.is_err()).count()
+    }
+
+    pub fn json(&self) -> Value {
+        let results: Vec<_> = self
+            .items
+            .iter()
+            .map(|(target, result)| match result {
+                Ok(assessment) => json!({"target": target, "assessment": assessment}),
+                Err(error) => json!({
+                    "target": target,
+                    "error": error.detail,
+                    "code": error.code,
+                    "retryable": error.retryable.unwrap_or(false),
+                    "details": error.details,
+                }),
+            })
+            .collect();
+        json!({"results":results})
+    }
+
+    pub fn text(&self, options: VulnerabilityTextOptions) -> String {
+        let total = self.items.len();
+        let complete = self
+            .items
+            .iter()
+            .filter(|(_, r)| r.as_ref().is_ok_and(is_complete))
+            .count();
+        let failed = self.failed();
+        let mut lines = vec![if failed == total {
+            format!("Direct vulnerability checks incomplete: all {total} lookups failed.")
+        } else {
+            format!(
+                "Direct vulnerability checks: {complete}/{total} complete, {} incomplete, {failed} failed",
+                total - complete - failed
+            )
+        }];
+        for (index, (target, result)) in self.items.iter().enumerate() {
+            lines.push(String::new());
+            lines.push(format!("[{}] {target}", index + 1));
+            let assessment = match result {
+                Err(error) => {
+                    lines.push(format!("Error ({}): {}", error.code, error.detail));
+                    continue;
+                }
+                Ok(assessment) => assessment,
+            };
+            lines.push(assessment_summary(assessment));
+            if options.verbose || assessment.coverage_gaps.is_empty() {
+                lines.extend(
+                    assessment
+                        .assessment_reasons
+                        .iter()
+                        .map(|reason| super::text::assessment_reason(reason)),
+                );
+            }
+            if options.verbose {
+                for gap in &assessment.coverage_gaps {
+                    lines.push(format!("{} {}", gap.message, gap.next_step));
+                    if let Some(retry) = &gap.retry_at {
+                        lines.push(format!("Scheduled retry: {retry}"));
+                    }
+                }
+            } else {
+                lines.extend(super::text::compact_coverage_gaps(
+                    &assessment.coverage_gaps,
+                ));
+            }
+            for f in &assessment.findings {
+                let score = f
+                    .severity_score
+                    .map(|s| format!(" | {} {s}", f.severity_type.as_deref().unwrap_or("score")))
+                    .unwrap_or_default();
+                lines.push(format!(
+                    "{} | {}{}{}",
+                    f.osv_id,
+                    f.assessment_status,
+                    score,
+                    if f.is_malicious { " | malicious" } else { "" }
+                ));
+                if options.verbose && !f.aliases.is_empty() {
+                    lines.push(format!("Aliases: {}", f.aliases.join(", ")));
+                }
+                lines.push(f.source_url.clone());
+                let mut seen = std::collections::HashSet::from([&f.source_url]);
+                for publication in &f.advisory_publications {
+                    if seen.insert(&publication.url) {
+                        lines.push(format!(
+                            "{} {}",
+                            publication.source_publisher, publication.url
+                        ));
+                    }
+                }
+            }
+            if !assessment.upgrade_paths.is_empty() {
+                lines.push(format!(
+                    "Verified upgrades: {}",
+                    assessment.upgrade_paths.join(", ")
+                ));
+            }
+        }
+        lines
+            .iter()
+            .map(|line| format!("{}\n", wrap_terminal_prose(line, options.width)))
+            .collect()
+    }
+}
+
+fn is_complete(assessment: &VulnerabilityAssessment) -> bool {
+    matches!(
+        assessment.assessment_status.as_str(),
+        "affected" | "non_affecting"
+    ) && assessment.assessment_complete
+        && assessment.coverage_gaps.is_empty()
+        && assessment.unknown_vulnerability_count == 0
+        && assessment
+            .findings
+            .iter()
+            .all(|finding| finding.assessment_complete)
+}
+
+fn assessment_summary(assessment: &VulnerabilityAssessment) -> String {
+    let complete = is_complete(assessment);
+    match assessment.assessment_status.as_str() {
+        "unsupported" => return "Direct vulnerability assessment unsupported.".into(),
+        "not_assessed" => return "Direct vulnerability assessment unavailable.".into(),
+        "non_affecting" if complete && assessment.findings.is_empty() => {
+            return "No known direct vulnerabilities found.".into();
+        }
+        _ => {}
+    }
+    let affected = assessment.affected_vulnerability_count;
+    let unknown = assessment.unknown_vulnerability_count;
+    if complete {
+        format!("{affected} affected")
+    } else {
+        format!("Assessment incomplete | {affected} affected, {unknown} unknown")
+    }
+}
