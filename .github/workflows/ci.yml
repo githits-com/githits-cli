@@ -29,6 +29,7 @@ jobs:
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
 
       - name: Verify the locked native CLI version before compilation
+        shell: bash
         run: |
           cargo metadata --locked --format-version 1 |
             jq -e --arg version "$(jq -r .version package.json)" '
