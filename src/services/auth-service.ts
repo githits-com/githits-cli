@@ -222,19 +222,19 @@ export class AuthServiceImpl implements AuthService {
 
     if (!response.ok) {
       throw new OAuthResponseError(
-        `Failed to discover OAuth endpoints with HTTP ${response.status}.`,
+        `Could not reach the GitHits sign-in service: it returned HTTP ${response.status}.`,
         response.status,
       );
     }
 
     const data = parseJsonResponse(
       text,
-      "OAuth metadata response was not valid JSON.",
+      "The GitHits sign-in service returned an incomplete response.",
     );
     const parsed = OAUTH_METADATA_SCHEMA.safeParse(data);
     if (!parsed.success) {
       throw new OAuthResponseError(
-        "OAuth metadata missing required endpoints.",
+        "The GitHits sign-in service returned an incomplete response.",
       );
     }
 
@@ -461,7 +461,10 @@ export class AuthServiceImpl implements AuthService {
     }
 
     return parseRefreshTokenResponse(
-      parseJsonResponse(text, "Token refresh response was not valid JSON."),
+      parseJsonResponse(
+        text,
+        "The GitHits sign-in service returned an incomplete response.",
+      ),
     );
   }
 
@@ -478,7 +481,7 @@ export class AuthServiceImpl implements AuthService {
           if (response.status === 429) {
             void response.body?.cancel().catch(() => undefined);
             throw new ApiRateLimitError(
-              "GitHits OAuth request rate limited.",
+              "Too many GitHits sign-in requests.",
               parseRetryAfterSeconds(
                 response.headers.get("Retry-After"),
                 Date.now(),
@@ -612,7 +615,9 @@ function parseTokenResponse(data: unknown): TokenResponse {
 function parseRefreshTokenResponse(data: unknown): RefreshTokenResponse {
   const parsed = REFRESH_TOKEN_RESPONSE_SCHEMA.safeParse(data);
   if (!parsed.success) {
-    throw new OAuthResponseError("Token response missing required fields.");
+    throw new OAuthResponseError(
+      "The GitHits sign-in service returned an incomplete response.",
+    );
   }
   return {
     accessToken: parsed.data.access_token,

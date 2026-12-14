@@ -173,10 +173,11 @@ describe("handleCliError", () => {
       '{"detail":"fixture-private-detail"}',
     );
     expect(captureCliError(error).output).toBe(
-      "Token refresh failed with HTTP 503.\n\nTry again.\n",
+      "Could not refresh your GitHits sign-in: the sign-in service returned HTTP 503.\n\nTry again.\n",
     );
     expect(JSON.parse(captureCliError(error, true).output)).toEqual({
-      error: "Token refresh failed with HTTP 503.",
+      error:
+        "Could not refresh your GitHits sign-in: the sign-in service returned HTTP 503.",
       code: "BACKEND_ERROR",
       retryable: true,
     });
@@ -185,10 +186,10 @@ describe("handleCliError", () => {
   it("identifies an OAuth client deadline and preserves its retry metadata", () => {
     const timeout = new OAuthTimeoutError(120_000);
     expect(captureCliError(timeout).output).toBe(
-      "GitHits OAuth request timed out.\n\nTry again.\n",
+      "The GitHits sign-in service did not respond in time.\n\nTry again.\n",
     );
     expect(JSON.parse(captureCliError(timeout, true).output)).toEqual({
-      error: "GitHits OAuth request timed out.",
+      error: "The GitHits sign-in service did not respond in time.",
       code: "TIMEOUT",
       retryable: true,
       details: { timeoutMs: 120_000 },
@@ -201,10 +202,10 @@ describe("handleCliError", () => {
       '{"detail":"fixture gateway timeout"}',
     );
     expect(captureCliError(timeout).output).toBe(
-      "GitHits OAuth request timed out.\n\nTry again.\n",
+      "The GitHits sign-in service did not respond in time.\n\nTry again.\n",
     );
     expect(JSON.parse(captureCliError(timeout, true).output)).toEqual({
-      error: "GitHits OAuth request timed out.",
+      error: "The GitHits sign-in service did not respond in time.",
       code: "TIMEOUT",
       retryable: true,
     });

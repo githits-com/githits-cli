@@ -179,23 +179,31 @@ export async function runAuthLifecycleSmoke(
     for (const [response, expected, discovery] of [
       [
         () => new Response(null, { status: 503 }),
-        "Failed to discover OAuth endpoints with HTTP 503.\n\nTry again.\n",
+        "Could not reach the GitHits sign-in service: it returned HTTP 503.\n\nTry again.\n",
         true,
       ],
       [
         () => new Response("private fixture", { status: 503 }),
-        "Token refresh failed with HTTP 503.\n\nTry again.\n",
+        "Could not refresh your GitHits sign-in: the sign-in service returned HTTP 503.\n\nTry again.\n",
       ],
       [
         () => new Response(null, { status: 504 }),
-        "GitHits OAuth request timed out.\n\nTry again.\n",
+        "The GitHits sign-in service did not respond in time.\n\nTry again.\n",
       ],
       [
         () =>
           new Response(null, { status: 429, headers: { "Retry-After": "7" } }),
-        "GitHits OAuth request rate limited. Try again in 7 seconds.\n",
+        "Too many GitHits sign-in requests. Try again in 7 seconds.\n",
       ],
-      [() => Response.json({}), "Token response missing required fields.\n"],
+      [
+        () => Response.json({}),
+        "The GitHits sign-in service returned an incomplete response.\n",
+        true,
+      ],
+      [
+        () => Response.json({}),
+        "The GitHits sign-in service returned an incomplete response.\n",
+      ],
     ] as const) {
       discoveryFailure = discovery ? response : undefined;
       failure = discovery ? undefined : response;

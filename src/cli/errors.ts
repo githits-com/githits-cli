@@ -76,7 +76,7 @@ export function handleCliError(
   // Only a safe HTTP status belongs in a command diagnostic.
   if (error instanceof TokenRefreshError && !isTokenRefreshTimeout(error)) {
     error = new OAuthResponseError(
-      `Token refresh failed with HTTP ${error.status}.`,
+      `Could not refresh your GitHits sign-in: the sign-in service returned HTTP ${error.status}.`,
       error.status,
     );
   }
@@ -93,8 +93,13 @@ export function handleCliError(
       error instanceof SettingsError || error instanceof OAuthResponseError
         ? error
         : mapGitHitsServiceError("run command", error, "cli");
-    if (error instanceof OAuthTimeoutError) {
-      mapped.message = "GitHits OAuth request timed out.";
+    if (error instanceof OAuthNetworkError) {
+      mapped.message = "Could not reach the GitHits sign-in service.";
+    } else if (
+      error instanceof OAuthTimeoutError ||
+      isTokenRefreshTimeout(error)
+    ) {
+      mapped.message = "The GitHits sign-in service did not respond in time.";
     }
     const output = deps.json
       ? JSON.stringify(buildCliMappedErrorPayload(mapped))
