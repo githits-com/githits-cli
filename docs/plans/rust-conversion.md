@@ -37,7 +37,7 @@ Users see no change until cutover. No Rust artifact is released before then.
 | ~200 PRs and +104k/−33k lines in `src` and `packages` merged in the last 90 days | `git log --since=90.days --first-parent main` |
 | TypeScript tools call the package/source GraphQL service and backend REST directly, with OAuth access tokens or personal API tokens | `docs/implementation/config.md`, `docs/implementation/auth.md` |
 | The public API has a route for every CLI/MCP tool. `research` and target resolution are experimental routes; `quick_start` is local guidance | Public API reference (v1) |
-| Existing TypeScript OAuth logins work through the public API in production and development. Personal tokens remain unverified. | Authenticated comparisons in [#599](https://github.com/githits-com/githits-cli/pull/599) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
+| Existing TypeScript OAuth logins work through the public API in production and development. | Authenticated comparisons in [#599](https://github.com/githits-com/githits-cli/pull/599) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
 | Native Research targets the approved public stream and authored display contracts. The deployed public route remains blocking until rollout. | [Native Research](../implementation/research.md#native-cli-and-mcp) |
 | The [public API parity work](#public-api-parity) owns the remaining `pkg info` gaps and the approved batch operation. | Field contract and comparisons in [#597](https://github.com/githits-com/githits-cli/pull/597) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
 | TypeScript and Rust grep enforce the same 210000 ms wait cap, and TypeScript list uses that cap. | [TypeScript wait cap](https://github.com/githits-com/githits-cli/pull/601) and [Rust grep adapter](https://github.com/githits-com/githits-cli/pull/603) |
@@ -153,7 +153,6 @@ CI:
 
 | Item | Status | Resolved by | Latest phase |
 | --- | --- | --- | --- |
-| The public API accepts personal tokens | Existing TypeScript OAuth logins work in production and development. Personal tokens remain unverified. | One authenticated public API call with a personal token | Host features |
 | Rust reads and writes the keychain entries the TypeScript CLI wrote | Release tests exercise isolated Windows Credential Manager and Linux Secret Service. macOS read existing logins during the spike. | [Native auth storage](../implementation/rust-workspace.md#native-auth-storage) | Distribution prerequisites (phase 6) |
 | The public API path is efficient enough for each tool | Package info and grep measured. Other tools remain unverified. | [Package-info timing](https://github.com/githits-com/githits-cli/pull/599), [batch timing](https://github.com/githits-com/githits-cli/pull/600) and the [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Measure each tool as it is ported. | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read`, `list` and `search`. Other tools remain unverified. | Field contract table per tool | Each tool port |
@@ -405,13 +404,13 @@ and [#642](https://github.com/githits-com/githits-cli/pull/642),
 [#647](https://github.com/githits-com/githits-cli/pull/647) and
 [#646](https://github.com/githits-com/githits-cli/pull/646).
 
-Personal-token admission by the public API remains open before cutover.
-The synthetic probes in [#671](https://github.com/githits-com/githits-cli/pull/671#issuecomment-7596243087)
-were rejected. Run the [development probe](../../scripts/probe-personal-token.py)
-locally with an approved personal token in `GITHITS_DEV_PERSONAL_TOKEN`.
-Record the HTTP status and problem code on the PR.
-Decide before cutover whether to carry over `githits auth token` for command
-substitution. Use synthetic credentials in its verification.
+The public API accepts personal tokens ([confirmed by the product owner on 2026-12-14](https://github.com/githits-com/githits-cli/pull/709#issuecomment-7705261455)).
+Native [`githits auth token`](../implementation/auth.md#rust-host-compatibility)
+supports command substitution. Align TypeScript `auth token` with native
+refresh diagnostics. An OAuth outage currently sends TypeScript users to
+login even though the session is retained. Verify both CLIs return status 1,
+empty stdout and the underlying refresh error with appropriate retry guidance
+for transient failures. Keep sign-in guidance for missing or rejected credentials.
 
 ### Browser login
 
@@ -743,7 +742,9 @@ JSON behavior. The remaining increments are grouped by contract.
 6. **Both hosts, Research terminal output.** Fit progress to one stderr row
    including the mark and Unicode display widths. Wrap native error prose
    at stderr width. Test a long daily-limit error, narrow and ordinary
-   terminals, redirected output and unchanged JSON.
+   terminals, redirected output and unchanged JSON. Include auth recovery
+   with piped stdout and 24-column stderr. The shared renderer currently
+   leaves recovery prose unwrapped. Keep login commands copyable.
 
 For each increment reproduce failures first with isolated inputs, inspect
 narrow plain output and machine envelopes, then run affected unit tests,
@@ -776,6 +777,14 @@ controlling terminal and preserve the explicit override. The TypeScript host
 shares that attribution with local progress relay requests. TypeScript and
 Rust use the same precedence and hash inputs. Windows uses terminal markers
 and parent-shell fallback. See the [request session contract](../implementation/config.md#request-session-identifiers).
+
+### Native proxy selection
+
+Native clients rely on reqwest defaults, so an HTTPS refresh can bypass a
+required proxy when only `HTTP_PROXY` is set. Match the [CLI proxy contract](../implementation/cli-commands.md#proxy-support)
+across OAuth, public API and update checks. Verify HTTPS fallback to the HTTP
+proxy, lowercase precedence, bypass rules and redacted failures with isolated
+proxy fixtures. Keep local commands independent of proxy configuration.
 
 ### Native TLS trust
 

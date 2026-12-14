@@ -1,6 +1,6 @@
 use super::callback::{Callback, TIMEOUT_MESSAGE};
 use super::oauth::{self, bounded_line, protocol_error};
-use super::session::blocking;
+use super::session::{blocking, usable_bearer};
 use super::{LocalAuth, StoredToken, auth_scope, format_timestamp, is_development};
 use crate::Failure;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -72,7 +72,7 @@ impl LoginArgs {
         let store = match blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await {
             Ok(store) => store,
             Err(error) => {
-                eprintln!("{}\n", error.message);
+                super::write_stderr(format_args!("{}\n", error.message));
                 return ExitCode::FAILURE;
             }
         };
@@ -82,7 +82,7 @@ impl LoginArgs {
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                eprintln!("{}\n", error.message);
+                super::write_stderr(format_args!("{}\n", error.message));
                 if error.code != super::keychain::READ_TIMEOUT_CODE {
                     recovery(&error.message);
                 }
@@ -103,13 +103,10 @@ impl LoginArgs {
         if let Some(tokens) = &existing {
             if self.force {
                 write("Signing in again...\n");
-            } else if tokens
-                .expiry()
-                .is_some_and(|expiry| expiry < OffsetDateTime::now_utc())
-            {
-                write("Starting sign-in...\n");
-            } else {
+            } else if matches!(usable_bearer(tokens), Ok(Some(_))) {
                 return Ok(LoginOutcome::AlreadySignedIn);
+            } else {
+                write("Starting sign-in...\n");
             }
         }
         let probe_store = store.clone();
@@ -352,20 +349,22 @@ pub(super) fn auto_login_recovery(message: &str) {
         return;
     }
     if message == TIMEOUT_MESSAGE {
-        eprintln!("Run the same command again to open a fresh sign-in link.");
-        eprintln!(
-            "If the browser did not open, run `githits login --no-browser` and follow the printed link."
+        super::write_stderr("Run the same command again to open a fresh sign-in link.");
+        super::write_stderr(
+            "If the browser did not open, run `githits login --no-browser` and follow the printed link.",
         );
-        eprintln!(
-            "If sign-in keeps failing after a retry, run `githits logout` and then run your command again."
+        super::write_stderr(
+            "If sign-in keeps failing after a retry, run `githits logout` and then run your command again.",
         );
         return;
     }
-    eprintln!("Run the same command again to try signing in again.");
-    eprintln!("Run `githits auth status` to check whether you are signed in.");
+    super::write_stderr("Run the same command again to try signing in again.");
+    super::write_stderr("Run `githits auth status` to check whether you are signed in.");
     if message.contains("Cannot persist OAuth credentials") {
-        eprintln!("If your system keychain is locked or unavailable, unlock it and try again.");
-        eprintln!("For CI/automation, set GITHITS_API_TOKEN.");
+        super::write_stderr(
+            "If your system keychain is locked or unavailable, unlock it and try again.",
+        );
+        super::write_stderr("For CI/automation, set GITHITS_API_TOKEN.");
     }
 }
 

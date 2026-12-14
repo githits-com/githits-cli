@@ -154,7 +154,7 @@ impl Records {
             if ambiguous {
                 static AMBIGUOUS_WARNING: Once = Once::new();
                 AMBIGUOUS_WARNING.call_once(|| {
-                    eprintln!(
+                    super::write_stderr(
                         "Warning: multiple legacy plaintext auth entries exist with ambiguous timestamps; no canonical config-path entry was found, so the legacy entries were left intact."
                     );
                 });

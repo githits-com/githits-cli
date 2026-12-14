@@ -2096,6 +2096,213 @@ fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
 }
 
 #[test]
+fn auth_token_reports_a_closed_output_pipe_without_panicking() {
+    let home = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = file_auth_cli(home.path(), "http://127.0.0.1:1")
+        .env("GITHITS_API_TOKEN", "fake-access")
+        .args(["auth", "token"])
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn environment_token_is_raw_for_export_and_trimmed_for_http_only() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|_| vec![("404 Not Found", "{}".into())]);
+    let run = |args: &[&str]| {
+        file_auth_cli(home.path(), &scope)
+            .env("GITHITS_PUBLIC_API_URL", &scope)
+            .env("GITHITS_API_TOKEN", " fake-access\r\n")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let exported = run(&["auth", "token"]);
+    assert!(exported.status.success());
+    assert_eq!(exported.stdout, b" fake-access\r\n\n");
+    let result = run(&["pkg", "info", "npm:express", "--json"]);
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("AUTH_REQUIRED"));
+    assert_eq!(
+        request_header(&server.join().unwrap()[0], "authorization"),
+        Some("Bearer fake-access")
+    );
+}
+
+#[test]
+fn login_reports_failure_even_with_closed_stderr() {
+    let home = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = file_auth_cli(home.path(), "http://127.0.0.1:1")
+        .env("GITHITS_AUTH_STORAGE", "invalid")
+        .arg("login")
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn non_unicode_environment_token_never_selects_stored_oauth() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let home = tempfile::tempdir().unwrap();
+    let scope = "http://127.0.0.1:1";
+    save_auth_fixture(&home.path().join("githits/auth"), scope, None);
+    for args in [
+        vec!["auth", "token"],
+        vec!["auth", "status"],
+        vec!["research", "why", "--json"],
+    ] {
+        let output = file_auth_cli(home.path(), scope)
+            .env("GITHITS_PUBLIC_API_URL", scope)
+            .env("GITHITS_API_TOKEN", OsString::from_vec(vec![0xff]))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("GITHITS_API_TOKEN must be valid UTF-8."),
+            "{args:?}"
+        );
+        if args.contains(&"--json") {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&stderr).unwrap()["code"],
+                "INVALID_ARGUMENT"
+            );
+        }
+    }
+}
+
+#[test]
+fn auth_token_reports_failure_even_with_closed_stderr() {
+    let home = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = file_auth_cli(home.path(), "http://127.0.0.1:1")
+        .args(["auth", "token"])
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn auth_token_refreshes_an_unusable_bearer_with_a_saved_client() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|url| {
+        vec![
+            oauth_metadata(url),
+            (
+                "200 OK",
+                r#"{"access_token":"fake-renewed-access","expires_in":9000}"#.into(),
+            ),
+        ]
+    });
+    let dir = home.path().join("githits/auth");
+    save_auth_fixture(&dir, &scope, None);
+    let path = dir.join("auth.json");
+    let mut store: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    store["tokens"][&scope]["accessToken"] = "".into();
+    std::fs::write(path, store.to_string()).unwrap();
+    let output = file_auth_cli(home.path(), &scope)
+        .args(["auth", "token"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"fake-renewed-access\n");
+    assert!(server.join().unwrap()[1].starts_with("POST /token "));
+}
+
+#[test]
+fn auth_token_and_login_agree_on_unusable_records_without_a_client() {
+    for (access, expiry) in [("", None), ("fake-access", Some("invalid"))] {
+        let (scope, server) = oauth_test_server(|_| vec![("503 Service Unavailable", "{}".into())]);
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("githits/auth");
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = serde_json::json!({"version": 1, "tokens": {scope.as_str(): {
+            "accessToken": access,
+            "refreshToken": "fake-refresh",
+            "expiresAt": expiry,
+            "createdAt": "2025-01-01T00:00:00Z",
+        }}});
+        std::fs::write(dir.join("auth.json"), record.to_string()).unwrap();
+        let output = file_auth_cli(home.path(), &scope)
+            .args(["auth", "token"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert!(
+            output
+                .stderr
+                .starts_with(b"Authentication required to print token.")
+        );
+        let login = file_auth_cli(home.path(), &scope)
+            .arg("login")
+            .output()
+            .unwrap();
+        assert_eq!(login.status.code(), Some(1));
+        assert!(login.stdout.starts_with(b"Starting sign-in..."));
+        assert!(server.join().unwrap()[0].starts_with("GET /.well-known/"));
+    }
+}
+
+#[test]
+fn auth_token_surfaces_invalid_environment_only_when_refresh_needs_it() {
+    let home = tempfile::tempdir().unwrap();
+    let scope = "http://127.0.0.1:1";
+    let dir = home.path().join("githits/auth");
+    let run = |cmd| {
+        file_auth_cli(home.path(), scope)
+            .env("GITHITS_ENV", "development")
+            .args(["auth", cmd])
+            .output()
+            .unwrap()
+    };
+    save_auth_fixture(&dir, scope, None);
+    assert_eq!(run("token").stdout, b"fake-oauth-access\n");
+    save_auth_fixture(&dir, scope, Some("2025-01-01T01:00:00Z"));
+    let output = run("token");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"Invalid GITHITS_ENV: use prod or dev.\n");
+    assert!(run("status").stdout.starts_with(b"Token expired."));
+}
+
+#[test]
+fn auth_token_recovery_ignores_invalid_public_api_url() {
+    let home = tempfile::tempdir().unwrap();
+    for scope in [None, Some("https://example.test/mcp")] {
+        let mut cli = file_auth_cli(home.path(), "");
+        cli.env_remove("GITHITS_MCP_URL")
+            .env("GITHITS_ENV", "dev")
+            .env("GITHITS_PUBLIC_API_URL", "invalid");
+        if let Some(url) = scope {
+            cli.env("GITHITS_MCP_URL", url);
+        }
+        let output = cli.args(["auth", "token"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains(scope.unwrap_or("https://mcp-dev.githits.com"))
+        );
+    }
+}
+
+#[test]
 fn auth_status_reports_environment_without_reading_config_or_printing_the_token() {
     let home = tempfile::tempdir().unwrap();
     let result = file_auth_cli(home.path(), "invalid-env")
@@ -2174,6 +2381,11 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
             vec!["auth", "status"],
             false,
         ),
+        (
+            Some("2025-01-01T01:00:00.000Z"),
+            vec!["auth", "token"],
+            false,
+        ),
         (None, vec!["example", "query", "--json"], true),
     ] {
         let home = tempfile::tempdir().unwrap();
@@ -2205,7 +2417,7 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
         let output = file_auth_cli(home.path(), &scope)
             .env("GITHITS_PUBLIC_API_URL", &scope)
             .env("GITHITS_DISABLE_UPDATE_CHECK", "1")
-            .args(args)
+            .args(&args)
             .output()
             .unwrap();
         fs::set_permissions(&dir, writable).unwrap();
@@ -2226,6 +2438,9 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
                 request_header(requests.last().unwrap(), "authorization"),
                 Some("Bearer fake-fresh-access")
             );
+        } else if args == ["auth", "token"] {
+            assert!(output.status.success(), "{stderr}");
+            assert_eq!(output.stdout, b"fake-fresh-access\n");
         } else {
             // The stored record is still the expired one, and status says so.
             assert!(output.status.success(), "{stderr}");
@@ -2361,56 +2576,98 @@ fn auth_status_keeps_transient_failures_and_clears_a_rejected_refresh_token() {
 
 #[test]
 fn expired_credential_distinguishes_transient_oauth_failures_from_rejection() {
-    for (response, code, retryable, cleared) in [
-        (None, "NETWORK", true, false),
+    for (response, code, retryable, cleared, message) in [
+        (
+            None,
+            "NETWORK",
+            true,
+            false,
+            "Could not reach the GitHits OAuth endpoint.",
+        ),
         (
             Some(("503 Service Unavailable", r#"{"error":"invalid_grant"}"#)),
             "BACKEND_ERROR",
             true,
             false,
+            "Token refresh failed with HTTP 503.",
+        ),
+        (
+            Some(("504 Gateway Timeout", "")),
+            "TIMEOUT",
+            true,
+            false,
+            "GitHits OAuth request timed out.",
+        ),
+        (
+            Some(("429 Too Many Requests", "")),
+            "RATE_LIMITED",
+            true,
+            false,
+            "GitHits OAuth request rate limited.",
         ),
         (
             Some(("200 OK", "invalid fixture response")),
             "PROTOCOL_ERROR",
             false,
             false,
+            "Token response missing required fields.",
         ),
         (
             Some(("400 Bad Request", r#"{"error":"invalid_grant"}"#)),
             "AUTH_REQUIRED",
             false,
             true,
+            "Authentication required to print token.",
         ),
     ] {
-        let home = tempfile::tempdir().unwrap();
-        let (scope, server) = oauth_test_server(|url| {
-            // With no token response the listener closes after discovery.
-            let mut responses = vec![oauth_metadata(url)];
-            if let Some((status, body)) = response {
-                responses.push((status, body.into()));
+        for args in [
+            &["auth", "token"][..],
+            &["pkg", "info", "npm:fixture", "--json"][..],
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let (scope, server) = oauth_test_server(|url| {
+                // With no token response the listener closes after discovery.
+                let mut responses = vec![oauth_metadata(url)];
+                if let Some((status, body)) = response {
+                    responses.push((status, body.into()));
+                }
+                responses
+            });
+            let dir = home.path().join("githits/auth");
+            save_auth_fixture(&dir, &scope, Some("2025-01-02T03:04:05.000Z"));
+            let load_store = || -> Value {
+                serde_json::from_slice(&std::fs::read(dir.join("auth.json")).unwrap()).unwrap()
+            };
+            let before = load_store();
+            let result = file_auth_cli(home.path(), &scope)
+                .env("GITHITS_PUBLIC_API_URL", &scope)
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(1));
+            assert!(result.stdout.is_empty());
+            if args[0] == "auth" {
+                let stderr = String::from_utf8(result.stderr).unwrap();
+                assert!(stderr.starts_with(message), "{code}: {stderr}");
+                assert_eq!(stderr.contains("Try again."), retryable, "{code}");
+                assert_eq!(stderr.contains("githits login"), cleared, "{code}");
+            } else {
+                let error: Value = serde_json::from_slice(&result.stderr).unwrap();
+                assert_eq!(error["code"], code);
+                assert_eq!(error["retryable"], retryable);
+                assert_eq!(error["details"].get("authSource").is_some(), cleared);
             }
-            responses
-        });
-        let dir = home.path().join("githits/auth");
-        save_auth_fixture(&dir, &scope, Some("2025-01-02T03:04:05.000Z"));
-        let result = file_auth_cli(home.path(), &scope)
-            .env("GITHITS_PUBLIC_API_URL", &scope)
-            .args(["pkg", "info", "npm:fixture", "--json"])
-            .output()
-            .unwrap();
-        assert_eq!(result.status.code(), Some(1));
-        assert!(result.stdout.is_empty());
-        let error: Value = serde_json::from_slice(&result.stderr).unwrap();
-        assert_eq!(error["code"], code);
-        assert_eq!(error["retryable"], retryable);
-        assert_eq!(error["details"].get("authSource").is_some(), cleared);
-        server.join().unwrap();
+            server.join().unwrap();
 
-        let data: Value =
-            serde_json::from_slice(&std::fs::read(dir.join("auth.json")).unwrap()).unwrap();
-        assert_eq!(data["tokens"].get(&scope).is_none(), cleared);
-        assert!(data["tokens"].get("https://other.example.test").is_some());
-        assert_eq!(dir.join("diagnostics.json").exists(), cleared);
+            let data = load_store();
+            if cleared {
+                assert!(data["tokens"].get(&scope).is_none());
+            } else {
+                assert!(data == before, "{code} changed stored credentials");
+            }
+            assert!(data["tokens"].get("https://other.example.test").is_some());
+            assert_eq!(dir.join("diagnostics.json").exists(), cleared);
+        }
     }
 }
 

@@ -103,8 +103,8 @@ impl Environment {
 }
 
 pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Failure> {
-    if let Some(token) = env_value("GITHITS_API_TOKEN") {
-        let bearer = BearerToken::new(&token)
+    if let Some(token) = env_api_token()? {
+        let bearer = BearerToken::new(token.trim_matches([' ', '\t', '\r', '\n']))
             .map_err(|_| oauth_failure("The supplied authentication credential is invalid."))?;
         return Ok(Credential {
             bearer,
@@ -150,11 +150,10 @@ impl Credential {
             session::RefreshWhen::Rejected(self.bearer().clone()),
         )
         .await?;
-        fresh
-            .map(|fresh| fresh.tokens)
-            .filter(|tokens| !tokens.is_expired(OffsetDateTime::now_utc()))
-            .map(|tokens| BearerToken::new(&tokens.access_token).map_err(|_| missing_credential()))
-            .transpose()
+        match fresh {
+            Some(fresh) => session::usable_bearer(&fresh.tokens),
+            None => Ok(None),
+        }
     }
 
     pub(crate) fn provide(
@@ -247,11 +246,22 @@ pub(crate) fn is_development() -> Result<bool, Failure> {
     }
 }
 
-fn env_value(key: &str) -> Option<String> {
-    env::var(key)
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+// A closed diagnostic pipe must not change the command's exit status.
+fn write_stderr(message: impl std::fmt::Display) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr().lock(), "{message}");
+}
+
+// Presence checks must not discard a non-Unicode override and select OAuth.
+fn raw_env_api_token() -> Option<std::ffi::OsString> {
+    env::var_os("GITHITS_API_TOKEN").filter(|value| !value.is_empty())
+}
+
+fn env_api_token() -> Result<Option<String>, Failure> {
+    raw_env_api_token()
+        .map(std::ffi::OsString::into_string)
+        .transpose()
+        .map_err(|_| configuration("GITHITS_API_TOKEN must be valid UTF-8."))
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -343,9 +353,14 @@ impl StorageMode {
     }
 }
 
+fn env_storage_mode() -> Option<String> {
+    env::var("GITHITS_AUTH_STORAGE")
+        .ok()
+        .filter(|mode| !mode.trim().is_empty())
+}
+
 fn storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
-    let mode = env::var("GITHITS_AUTH_STORAGE").ok();
-    match mode.filter(|mode| !mode.trim().is_empty()) {
+    match env_storage_mode() {
         Some(mode) => {
             let mode = StorageMode::parse(&mode, || "Invalid GITHITS_AUTH_STORAGE".into())?;
             Ok((mode, default_config_path()?))

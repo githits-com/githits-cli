@@ -43,6 +43,22 @@ fn write_json(path: &Path, contents: Value) {
 
 #[cfg(unix)]
 #[test]
+fn doctor_checks_token_presence_without_decoding_the_override() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = tempfile::tempdir().unwrap();
+    for (bytes, present) in [(b"".as_slice(), false), (b" ", true), (b"\xff", true)] {
+        let mut cli = command(home.path());
+        cli.env("GITHITS_API_TOKEN", std::ffi::OsStr::from_bytes(bytes));
+        let report: Value = serde_json::from_str(&output(cli.arg("--json"))).unwrap();
+        assert_eq!(
+            report["environment"]["envApiToken"]["status"] == "present",
+            present
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn doctor_reports_non_unicode_accounts_override_as_invalid() {
     use std::os::unix::ffi::OsStrExt;
     let home = tempfile::tempdir().unwrap();

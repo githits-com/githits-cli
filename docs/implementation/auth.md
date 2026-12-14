@@ -13,7 +13,11 @@ The two methods exist because OAuth provides full access but requires a browser,
 ## Authentication Methods
 
 API credentials accept both generations: personal `ghi-` / `sk-githits-` and
-project `gh-proj-` / `sk-githits-proj-`. `GITHITS_API_TOKEN` is forwarded unchanged.
+project `gh-proj-` / `sk-githits-proj-`. Both CLIs and the MCP wrapper
+forward `GITHITS_API_TOKEN` without rewriting key prefixes. Both CLIs print
+the value unchanged with `auth token`. TypeScript relies on Fetch to normalize
+HTTP header values. Native requests strip surrounding HTTP whitespace (space,
+tab, CR and LF) from the selected token when building the Authorization header.
 These credentials never enter OAuth refresh, even when a new-format key is
 malformed; a failure must not silently substitute a stored OAuth identity.
 Existing keys do not need rotation, and project keys retain their existing
@@ -280,6 +284,21 @@ and reported as a cleanup failure. This confirmation is specific to explicit
 logout. The sign-in storage probe and automatic refresh cleanup retain their
 normal handling of legacy documents.
 Logout leaves a non-secret diagnostic and performs no server revocation.
+
+Native `githits auth token` writes only the access token and a newline to
+stdout. It uses a nonempty `GITHITS_API_TOKEN` without reading OAuth storage.
+An override that is not valid UTF-8 fails with `INVALID_ARGUMENT` for token
+output, status and authenticated requests. It never selects a stored identity.
+
+Without an override, the command attempts refresh if the stored bearer is
+invalid or its expiry has passed or cannot be parsed. It checks usability
+again after saving. Even if saving fails, it prints a usable refreshed token
+and sends the notice to stderr. Without a usable token it exits with status 1
+and never starts interactive sign-in. Missing or rejected credentials prompt
+sign-in guidance. Other refresh failures preserve the stored session and
+report the underlying error with retry guidance when applicable.
+Plain `githits login` uses the same
+usability check before reporting that the user is already signed in.
 
 Authenticated native tool calls also refresh at 90 percent of the stored
 token lifetime. The host reloads and updates credentials under the shared

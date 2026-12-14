@@ -232,9 +232,9 @@ fn read_chunked(
     for index in 0..count {
         let chunk = format!("{account}:chunk:{write_id}:{index}");
         let Some(chunk) = read(&chunk)? else {
-            eprintln!(
+            super::write_stderr(format_args!(
                 "Warning: Incomplete chunked keychain entry for \"{account}\" (missing chunk {index} of {count}). Treating as missing."
-            );
+            ));
             return Ok(None);
         };
         password.push_str(&chunk);
