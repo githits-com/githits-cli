@@ -26,12 +26,12 @@ OTHER = SCOPE + "/other"
 WARNING = textwrap.fill(
     "Your system keychain still contains part of your GitHits sign-in. "
     "Unlock the keychain and rerun your logout command with `GITHITS_AUTH_STORAGE=keychain`. "
-    "Approve any prompts.", 80, break_on_hyphens=False
+    "Approve any prompts.", 80, break_on_hyphens=False, break_long_words=False
 ) + "\n"
 DUPLICATES = ("duplicate", "duplicate-locked", "duplicate-unlocked")
 DUPLICATE_WARNING = textwrap.fill(
     "Your system keychain has duplicate entries for your GitHits sign-in. "
-    f"In your keychain manager, remove all entries under `githits` for `v1:tokens:{SCOPE}`.", 80, break_on_hyphens=False
+    f"In your keychain manager, remove all entries named `keyring:v1:tokens:{SCOPE}@githits`.", 80, break_on_hyphens=False, break_long_words=False
 ) + "\n"
 INVALID_DOCUMENT = '{"version":2,"tokens":{}}'
 REQUIRES_INTERACTION = (

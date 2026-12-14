@@ -251,14 +251,14 @@ export class MigratingAuthStorage implements AuthStorage {
       const target =
         authNamespaceForDisplay(baseUrl) === namespace ? namespace : "<server>";
       const accounts = pending.duplicates
-        .map((prefix) => `\`${prefix}${target}\``)
+        .map((prefix) => `\`keyring:${prefix}${target}@githits\``)
         .join(" and ");
       const advice =
         target === "<server>"
           ? " Replace <server> with the value of GITHITS_MCP_URL, omitting trailing slashes."
           : "";
       this.onWarning(
-        `Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries under \`githits\` for ${accounts}.${advice}`,
+        `Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries named ${accounts}.${advice}`,
       );
     }
     if (pending?.prompts.length) {

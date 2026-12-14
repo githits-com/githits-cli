@@ -243,7 +243,7 @@ describe("MigratingAuthStorage", () => {
       await storage.clearAuthSession(url, { confirmPlaintextRemoval: true });
       const warning = onWarning.mock.lastCall?.[0];
       expect(warning).toContain("GITHITS_MCP_URL");
-      expect(warning).toContain("v1:tokens:<server>");
+      expect(warning).toContain("keyring:v1:tokens:<server>@githits");
       expect(warning).not.toContain("mcp.example.test");
       expect(warning).not.toContain("tenant=fixture");
     },
@@ -291,7 +291,9 @@ describe("MigratingAuthStorage", () => {
     expect(primary.clearAuthSession).toHaveBeenCalledTimes(1);
     expect(clearInactiveKeychain).toHaveBeenCalledWith(BASE_URL);
     expect(onWarning).toHaveBeenCalledTimes(2);
-    expect(onWarning.mock.calls[0]?.[0]).toContain(`v1:client:${BASE_URL}`);
+    expect(onWarning.mock.calls[0]?.[0]).toContain(
+      `keyring:v1:client:${BASE_URL}@githits`,
+    );
     expect(onWarning.mock.lastCall?.[0]).toContain(
       "GITHITS_AUTH_STORAGE=keychain",
     );
