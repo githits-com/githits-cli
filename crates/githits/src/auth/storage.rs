@@ -357,7 +357,8 @@ impl LockedAuth {
 
     fn clear_logout_credentials(
         &self,
-        _keychain_needs_attention: &mut Vec<&'static str>,
+        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+        keychain_needs_attention: &mut Vec<&'static str>,
     ) -> Result<(), Failure> {
         let store = &self.store;
         #[cfg(target_os = "linux")]
@@ -371,7 +372,7 @@ impl LockedAuth {
                     keychain::clear_inactive(store.keyring.as_ref(), &store.namespace, kind),
                     Ok(keychain::InactiveDelete::NeedsPrompt)
                 ) {
-                    _keychain_needs_attention.push(label);
+                    keychain_needs_attention.push(label);
                 }
             }
             return files.map_err(file_error);
@@ -566,6 +567,45 @@ pub(super) mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn file_mode_logout_reports_only_credentials_known_to_need_a_prompt() {
+        struct InactiveKeyring;
+
+        impl Keyring for InactiveKeyring {
+            fn read(&self, _account: &str) -> keyring_core::Result<Option<String>> {
+                panic!("logout must not read credentials")
+            }
+
+            fn write(&self, _account: &str, _password: &str) -> keyring_core::Result<()> {
+                panic!("logout must not write credentials")
+            }
+
+            fn delete(&self, _account: &str) -> keyring_core::Result<()> {
+                panic!("file-mode logout must not prompt")
+            }
+
+            fn delete_without_prompt(
+                &self,
+                account: &str,
+            ) -> keyring_core::Result<keychain::InactiveDelete> {
+                if account == format!("v1:tokens:{SCOPE}") {
+                    return Ok(keychain::InactiveDelete::NeedsPrompt);
+                }
+                assert_eq!(account, format!("v1:client:{SCOPE}"));
+                Err(keyring_core::Error::NoStorageAccess(
+                    "fixture access denied".into(),
+                ))
+            }
+        }
+
+        let (_home, mut store, _) = set_up();
+        store.keyring = Box::new(InactiveKeyring);
+        let outcome = Arc::new(store).acquire().unwrap().logout();
+        outcome.result.unwrap();
+        assert_eq!(outcome.keychain_needs_attention, ["OAuth tokens"]);
     }
 
     #[test]

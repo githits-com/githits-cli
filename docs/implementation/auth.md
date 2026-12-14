@@ -270,9 +270,10 @@ On Linux, file-mode logout clears the plaintext stores and session metadata
 under the shared `auth.lock` before trying the inactive keychain. It removes
 unique unlocked Secret Service matches without opening a prompt. If an item
 requires an unlock or confirmation, logout names the remaining credentials and
-shows how to rerun logout in keychain mode and approve any prompt. The TypeScript CLI loads its D-Bus adapter only on the
-Linux file-mode logout path. Both clients use the kernel keyring for cleanup
-when the Secret Service connection fails.
+shows how to rerun logout in keychain mode and approve any prompt.
+The TypeScript CLI loads its D-Bus adapter only on the Linux file-mode logout
+path. Both clients use the kernel keyring for cleanup when the Secret Service
+connection fails.
 File-mode logout reports failures clearing the active and legacy credential files
 and session metadata. An unreadable or invalid credential document is preserved
 and reported as a cleanup failure. This confirmation is specific to explicit
