@@ -6,7 +6,9 @@ use githits_api::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-pub use githits_api::{ResearchDisplay, ResearchProgress, ResearchRequest, ResearchSourceFormat};
+pub use githits_api::{
+    ResearchDisplay, ResearchProgress, ResearchRequest, ResearchSourceFormat, ResearchState,
+};
 
 const DAILY_LIMIT: &str = "Research daily request limit reached for this account or project. Try again after 00:00 UTC; do not retry before then. Reuse existing results or use a direct package/code/docs lookup for a specific remaining gap. Report required facts that remain unavailable. If this persists, contact support@githits.com.";
 const REQUEST_LIMIT: &str = "Research request rate limit reached. Wait the returned delay, or pause briefly if none is given, before any Research call, including other targets, questions, or threads. Use direct lookups only for a specific missing fact.";
@@ -95,6 +97,26 @@ pub async fn run_research(
     cli: bool,
     app_url: &str,
 ) -> Result<ResearchDisplay, ResearchFailure> {
+    run_research_with_state(
+        client,
+        request,
+        on_progress,
+        cli,
+        app_url,
+        &mut ResearchState::Idle,
+    )
+    .await
+}
+
+/// Report progress and preserve the outcome if the host stops waiting.
+pub async fn run_research_with_state(
+    client: &ApiClient,
+    request: &ResearchRequest,
+    on_progress: impl FnMut(ResearchProgress) + Send,
+    cli: bool,
+    app_url: &str,
+    state: &mut ResearchState,
+) -> Result<ResearchDisplay, ResearchFailure> {
     // Embedders may construct ResearchRequest without going through prepare.
     validate_operands(
         &request.question,
@@ -102,89 +124,94 @@ pub async fn run_research(
         request.thread_id.as_deref(),
         cli,
     )?;
-    let recover =
-        |mut error: ToolError, tool_call_id, thread_id: Option<String>, can_have_run: bool| {
-            let uncertain = can_have_run
-                && !error.retryable
-                && matches!(
-                    error.code,
-                    "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
-                );
-            let mut thread_id = thread_id;
-            if uncertain {
-                error
-                    .message
-                    .push_str(" The run may have completed. Do not resubmit automatically.");
-                error.message.push_str(&format!(
-                " Open Agent sessions at {app_url} and select the Research call for your question."
-            ));
-                thread_id = thread_id.or_else(|| request.thread_id.clone());
-            }
-            ResearchFailure {
-                error: Box::new(error),
-                tool_call_id,
-                thread_id,
-            }
-        };
     client
-        .research(request, on_progress)
+        .research_with_state(request, on_progress, state)
         .await
-        .map_err(|error| {
-            let problem = match error {
-                ResearchError::Http(problem) | ResearchError::Stream(problem) => problem,
-                ResearchError::Incomplete {
-                    reason,
-                    tool_call_id,
-                    thread_id,
+        .map_err(|error| map_failure(error, request, cli, app_url))
+}
+
+fn map_failure(
+    error: ResearchError,
+    request: &ResearchRequest,
+    cli: bool,
+    app_url: &str,
+) -> ResearchFailure {
+    let recover = |mut error: ToolError,
+                   tool_call_id,
+                   thread_id: Option<String>,
+                   can_have_run: bool| {
+        let uncertain = can_have_run
+            && !error.retryable
+            && matches!(
+                error.code,
+                "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
+            );
+        let mut thread_id = thread_id;
+        if uncertain {
+            error.message.push_str(" The run may have completed.");
+            error.message.push_str(&format!(" Do not resubmit automatically. Open Agent sessions at {app_url} and select the Research call for your question."));
+            thread_id = thread_id.or_else(|| request.thread_id.clone());
+        }
+        ResearchFailure {
+            error: Box::new(error),
+            tool_call_id,
+            thread_id,
+        }
+    };
+    let problem = match error {
+        ResearchError::Http(problem) | ResearchError::Stream(problem) => problem,
+        ResearchError::Incomplete {
+            reason,
+            tool_call_id,
+            thread_id,
+        } => {
+            let error = match reason {
+                IncompleteReason::Deadline => ToolError {
+                    details: Some(json!({"timeoutMs":RESEARCH_TIMEOUT.as_millis()})),
+                    ..ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false)
+                },
+                IncompleteReason::Interrupted => {
+                    ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false)
+                }
+                IncompleteReason::Malformed => {
+                    ToolError::new("PROTOCOL_ERROR", MALFORMED_RESPONSE, false)
+                }
+                IncompleteReason::Gateway {
+                    status,
+                    retry_after_seconds,
                 } => {
-                    let error = match reason {
-                        IncompleteReason::Deadline => ToolError {
-                            details: Some(json!({"timeoutMs":RESEARCH_TIMEOUT.as_millis()})),
-                            ..ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false)
-                        },
-                        IncompleteReason::Interrupted => {
-                            ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false)
-                        }
-                        IncompleteReason::Malformed => {
-                            ToolError::new("PROTOCOL_ERROR", MALFORMED_RESPONSE, false)
-                        }
-                        IncompleteReason::Gateway {
-                            status,
-                            retry_after_seconds,
-                        } => {
-                            let mut error = match status {
-                                503 => ToolError::new(
-                                    "BACKEND_ERROR",
-                                    "Research is temporarily unavailable.",
-                                    false,
-                                ),
-                                504 => ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false),
-                                _ => ToolError::new("BACKEND_ERROR", GATEWAY_MESSAGE, false),
-                            };
-                            let mut details = json!({"status":status});
-                            if let Some(delay) = retry_after_seconds {
-                                details["retryAfterSeconds"] = json!(delay);
-                            }
-                            error.details = Some(details);
-                            error
-                        }
+                    let mut error = match status {
+                        503 => ToolError::new(
+                            "BACKEND_ERROR",
+                            "Research is temporarily unavailable.",
+                            false,
+                        ),
+                        504 => ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false),
+                        _ => ToolError::new("BACKEND_ERROR", GATEWAY_MESSAGE, false),
                     };
-                    return recover(error, tool_call_id, thread_id, true);
-                }
-                ResearchError::Api(ApiError::Network) => {
-                    return ToolError::new("NETWORK", CONNECTION_MESSAGE, true).into();
-                }
-                ResearchError::Api(error) => {
-                    return error::source_transport(error, MALFORMED_RESPONSE).into();
+                    let mut details = json!({"status":status});
+                    if let Some(delay) = retry_after_seconds {
+                        details["retryAfterSeconds"] = json!(delay);
+                    }
+                    error.details = Some(details);
+                    error
                 }
             };
-            recover(
-                map_problem(&problem, request, cli),
-                problem.tool_call_id,
-                problem.thread_id,
-                problem.common.status >= 500,
-            )
-        })
+            return recover(error, tool_call_id, thread_id, true);
+        }
+        ResearchError::Api(ApiError::Network) => {
+            return ToolError::new("NETWORK", CONNECTION_MESSAGE, true).into();
+        }
+        ResearchError::Api(error) => {
+            return error::source_transport(error, MALFORMED_RESPONSE).into();
+        }
+    };
+    recover(
+        map_problem(&problem, request, cli),
+        problem.tool_call_id,
+        problem.thread_id,
+        problem.common.status >= 500,
+    )
 }
 
 /// The public display is already formatted for this surface.
@@ -231,6 +258,102 @@ impl From<ToolError> for ResearchFailure {
             thread_id: None,
         }
     }
+}
+
+/// A complete event wins over cancellation. Only pending work needs recovery.
+pub enum ResearchInterruption {
+    Silent,
+    Pending(ResearchFailure),
+    Complete(Result<ResearchDisplay, ResearchFailure>),
+}
+
+/// Recover the latest outcome after dropping a CLI Research future.
+pub fn interrupted_research(
+    state: ResearchState,
+    request: &ResearchRequest,
+    app_url: &str,
+) -> ResearchInterruption {
+    let (status, delay, tool_call_id, thread_id) = match state {
+        ResearchState::Idle => return ResearchInterruption::Silent,
+        ResearchState::Complete(result) => {
+            return ResearchInterruption::Complete(
+                result.map_err(|error| map_failure(error, request, true, app_url)),
+            );
+        }
+        ResearchState::Dispatched => (None, None, None, None),
+        ResearchState::Received {
+            status,
+            retry_after_seconds,
+            tool_call_id,
+            thread_id,
+        } => (Some(status), retry_after_seconds, tool_call_id, thread_id),
+    };
+    let known = tool_call_id.is_some() || thread_id.is_some();
+    let receipt = if known || matches!(status, Some(200..=299)) {
+        "GitHits received your Research request."
+    } else {
+        "GitHits may have received your Research request."
+    };
+    let recovery = || {
+        format!(
+            "{receipt} Running it again may use more credits. If your project saves sessions, open Agent sessions at {app_url} and select the Research call for your question."
+        )
+    };
+    let error = match status {
+        Some(400 | 401 | 403) if !known => {
+            let mut error = if status == Some(400) {
+                ToolError::new(
+                    "INVALID_ARGUMENT",
+                    "GitHits rejected your Research request. Check the target and question.",
+                    false,
+                )
+            } else if status == Some(403) {
+                ToolError::new(
+                    "ACCESS_DENIED",
+                    "Access to Research is denied. Run `githits settings terms` to check whether you need to accept the GitHits terms, and confirm that your project has Research access.",
+                    false,
+                )
+            } else {
+                ToolError::new(
+                    "ACCESS_DENIED",
+                    "GitHits rejected your Research request before it ran.",
+                    false,
+                )
+            };
+            error.details = Some(json!({"status":status}));
+            error
+        }
+        Some(429) => {
+            // The body identifies the quota scope. Do not promise a short-term retry.
+            let mut details = json!({"status":429});
+            if let Some(seconds) = delay {
+                details["retryAfterSeconds"] = json!(seconds);
+            }
+            let advice = match delay {
+                Some(1) => "Wait at least 1 second before trying again.".into(),
+                Some(seconds) if seconds > 1 => {
+                    format!("Wait at least {seconds} seconds before trying again.")
+                }
+                _ => "Check your limits before trying again.".into(),
+            };
+            let message = if known {
+                format!(
+                    "GitHits received your Research request but hit the Research rate limit. {advice} If your project saves sessions, open Agent sessions at {app_url} to check whether it finished."
+                )
+            } else {
+                format!("Research rate limit reached. {advice}")
+            };
+            let mut error = ToolError::new("RATE_LIMITED", message, false);
+            error.details = Some(details);
+            error
+        }
+        _ => ToolError::new("CANCELLED", recovery(), false),
+    };
+    ResearchInterruption::Pending(ResearchFailure {
+        error: Box::new(error),
+        tool_call_id,
+        thread_id: thread_id.or_else(|| request.thread_id.clone()),
+    })
 }
 
 impl ResearchFailure {

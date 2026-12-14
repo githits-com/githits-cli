@@ -4,9 +4,9 @@ use crate::mcp::RequestProgress;
 use crate::{AutoLogin, Environment, Failure, client};
 use clap::Args;
 use githits_tools::{
-    ApiClient, Format, ResearchDisplay, ResearchFailure, ResearchInput, ResearchRequest,
-    ResearchSourceFormat, has_retry_guidance, research_output, run_research,
-    sanitize_research_text,
+    ApiClient, Format, ResearchDisplay, ResearchFailure, ResearchInput, ResearchInterruption,
+    ResearchRequest, ResearchSourceFormat, ResearchState, has_retry_guidance, interrupted_research,
+    research_output, run_research, run_research_with_state, sanitize_research_text,
 };
 use serde_json::Value;
 use std::{
@@ -104,6 +104,7 @@ impl ResearchArgs {
                 .prepare(ResearchSourceFormat::Cli)
                 .map(|request| (request, format))
         });
+        let mut failure_exit = ExitCode::FAILURE;
         let result = match prepared {
             Ok((request, format)) => {
                 if let Some(auto_login) = auto_login
@@ -111,23 +112,38 @@ impl ResearchArgs {
                 {
                     return exit;
                 }
-                execute_cli(&request, format).await
+                // Keep the default SIGINT behavior through login and credential refresh.
+                // Prefer a completed answer over an interrupt in the same poll.
+                match authenticated_client().await {
+                    Err(error) => Err(error.into()),
+                    Ok((client, app_url)) => {
+                        let mut state = ResearchState::Idle;
+                        let display = tokio::select! {
+                            biased;
+                            result = execute_cli(&client, app_url, &request, format, &mut state) => result,
+                            Ok(()) = tokio::signal::ctrl_c() => {
+                                match interrupted_research(state, &request, app_url) {
+                                    ResearchInterruption::Silent => return ExitCode::from(130),
+                                    ResearchInterruption::Complete(result) => result,
+                                    ResearchInterruption::Pending(error) => {
+                                        failure_exit = ExitCode::from(130);
+                                        Err(error)
+                                    }
+                                }
+                            }
+                        };
+                        display.map(|answer| research_output(&answer, format, true))
+                    }
+                }
             }
             Err(error) => Err(error.into()),
         };
         match result {
-            Ok(output) => {
-                let mut out = stdout().lock();
-                let result = if json {
-                    writeln!(out, "{output}")
-                } else {
-                    write!(out, "{output}")
-                };
-                if result.and_then(|()| out.flush()).is_ok() {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::FAILURE
+            Ok(mut output) => {
+                if json {
+                    output.push('\n');
                 }
+                write_output(stdout(), output, ExitCode::SUCCESS).await
             }
             Err(mut failure) => {
                 let output = if json {
@@ -137,18 +153,60 @@ impl ResearchArgs {
                     let diagnostic = cli_diagnostic(&failure.error);
                     failure.text(diagnostic, true)
                 };
-                eprintln!("{output}");
-                ExitCode::FAILURE
+                write_output(stderr(), format!("{output}\n"), failure_exit).await
             }
         }
     }
 }
 
-async fn execute_cli(request: &ResearchRequest, format: Format) -> Result<String, ResearchFailure> {
-    let (client, app_url) = authenticated_client().await?;
-    let display = if format == Format::Text && stdout().is_terminal() && stderr().is_terminal() {
+async fn write_output(
+    #[cfg(unix)] mut stream: impl Write + IsTerminal + std::os::fd::AsFd,
+    #[cfg(not(unix))] mut stream: impl Write,
+    output: String,
+    status: ExitCode,
+) -> ExitCode {
+    // Diagnostic output is best effort. Preserve the original failure status.
+    let finish = |written: bool| {
+        if written || status != ExitCode::SUCCESS {
+            status
+        } else {
+            ExitCode::FAILURE
+        }
+    };
+    // Tokio keeps SIGINT installed. A blocked pipe must not keep the runtime
+    // from handling Ctrl-C, or hold a standard stream lock during teardown.
+    #[cfg(unix)]
+    if !stream.is_terminal() {
+        let Ok(fd) = stream.as_fd().try_clone_to_owned() else {
+            return finish(false);
+        };
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(std::fs::File::from(fd).write_all(output.as_bytes()));
+        });
+        return tokio::select! {
+            result = receiver => finish(matches!(result, Ok(Ok(())))),
+            Ok(()) = tokio::signal::ctrl_c() => ExitCode::from(130),
+        };
+    }
+    finish(
+        stream
+            .write_all(output.as_bytes())
+            .and_then(|()| stream.flush())
+            .is_ok(),
+    )
+}
+
+async fn execute_cli(
+    client: &ApiClient,
+    app_url: &str,
+    request: &ResearchRequest,
+    format: Format,
+    state: &mut ResearchState,
+) -> Result<ResearchDisplay, ResearchFailure> {
+    if format == Format::Text && stdout().is_terminal() && stderr().is_terminal() {
         let (on_progress, updates) = progress::updates();
-        let result = run_research(&client, request, on_progress, true, app_url);
+        let result = run_research_with_state(client, request, on_progress, true, app_url, state);
         tokio::pin!(result);
         tokio::select! {
             biased;
@@ -156,9 +214,8 @@ async fn execute_cli(request: &ResearchRequest, format: Format) -> Result<String
             result = &mut result => result,
         }
     } else {
-        run_research(&client, request, |_| {}, true, app_url).await
-    }?;
-    Ok(research_output(&display, format, true))
+        run_research_with_state(client, request, |_| {}, true, app_url, state).await
+    }
 }
 
 async fn authenticated_client() -> Result<(ApiClient, &'static str), Failure> {
@@ -253,6 +310,64 @@ fn retry_advice(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_rejections_keep_known_facts_without_guessing_the_body() {
+        let request = ResearchRequest {
+            target: None,
+            thread_id: Some("existing".into()),
+            question: "Why?".into(),
+            source_format: ResearchSourceFormat::Cli,
+        };
+        for status in [400, 401, 403] {
+            let state = ResearchState::Received {
+                status,
+                retry_after_seconds: None,
+                tool_call_id: None,
+                thread_id: None,
+            };
+            let ResearchInterruption::Pending(error) =
+                interrupted_research(state, &request, "https://app.githits.com/")
+            else {
+                panic!("expected rejection");
+            };
+            assert_eq!(
+                error.error.code,
+                if status == 400 {
+                    "INVALID_ARGUMENT"
+                } else {
+                    "ACCESS_DENIED"
+                }
+            );
+            assert!(!error.error.message.contains("Agent sessions"));
+            assert_eq!(
+                error.error.message.contains("githits settings terms"),
+                status == 403
+            );
+        }
+        for known in [false, true] {
+            let state = ResearchState::Received {
+                status: 429,
+                retry_after_seconds: Some(37),
+                tool_call_id: known.then(|| "run".to_owned()),
+                thread_id: None,
+            };
+            let ResearchInterruption::Pending(error) =
+                interrupted_research(state, &request, "https://app.githits.com/")
+            else {
+                panic!("expected rate limit")
+            };
+            let body: Value = serde_json::from_str(&error.json()).unwrap();
+            assert_eq!(body["code"], "RATE_LIMITED");
+            assert_eq!(body["retryable"], false);
+            assert_eq!(body["thread_id"], "existing");
+            assert_eq!(body.get("tool_call_id").is_some(), known);
+            assert_eq!(body["details"]["retryAfterSeconds"], 37);
+            assert!(error.error.message.contains("Wait at least 37 seconds"));
+            assert_eq!(error.error.message.contains("Agent sessions"), known);
+            assert!(!error.error.message.contains("more credits"));
+        }
+    }
 
     #[test]
     fn refresh_network_failure_keeps_retry_advice() {

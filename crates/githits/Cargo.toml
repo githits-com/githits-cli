@@ -33,7 +33,7 @@ sha2 = "0.11"
 tempfile = "3"
 terminal_size = "0.4"
 time = { workspace = true, features = ["formatting", "macros"] }
-tokio = { workspace = true, features = ["net", "process", "sync", "time"] }
+tokio = { workspace = true, features = ["net", "process", "signal", "sync", "time"] }
 toml = "1"
 uuid = { version = "1", features = ["v4"] }
 
@@ -44,7 +44,7 @@ tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["signal"] }
+nix = { version = "0.31", features = ["poll", "signal"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 linux-keyutils-keyring-store = "1"
