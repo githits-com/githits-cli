@@ -59,7 +59,10 @@ export interface KeyringService {
   /** Get a password from the keychain. Returns null if not found. */
   getPassword(service: string, account: string): Promise<string | null>;
 
-  /** Set a password in the keychain. Throws KeychainUnavailableError on failure. */
+  /**
+   * Set a password in the keychain. Only rotation may skip cleanup after
+   * a sentinel read timeout because the previous refresh token is spent.
+   */
   setPassword(
     service: string,
     account: string,
