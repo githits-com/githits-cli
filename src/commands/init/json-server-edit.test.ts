@@ -88,6 +88,18 @@ describe("localized JSON and JSONC server edits", () => {
         .replace('{"command":"old"}', '{"url": "fixture"}'),
     });
   });
+  for (const prefix of [
+    '"GitHits": {}, ',
+    '"githits": {},  "GitHits": {},\t',
+  ]) {
+    it(`removes the separator gap after an inline prefix ${prefix}`, () => {
+      const source = `{"mcpServers": {${prefix}"x": 1}}`;
+      expect(remove(source)).toEqual({
+        status: "removed",
+        content: '{"mcpServers": {"x": 1}}',
+      });
+    });
+  }
   it("keeps the neighbor comment when deleting the first key", () => {
     const before =
       '{\n  "mcpServers": {\n    "GitHits": {},\n    // belongs to x\n    "x": {}\n  }\n}';
@@ -131,7 +143,7 @@ describe("localized JSON and JSONC server edits", () => {
     const source = '{"mcpServers":{"GitHits"/*a*/:/*b*/{}/*c*/, "x":2}}';
     expect(remove(source)).toEqual({
       status: "removed",
-      content: '{"mcpServers":{/*a*//*b*//*c*/ "x":2}}',
+      content: '{"mcpServers":{/*a*//*b*//*c*/"x":2}}',
     });
   });
 

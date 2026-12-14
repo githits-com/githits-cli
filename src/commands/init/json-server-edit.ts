@@ -221,6 +221,20 @@ function patch(
   }
   for (const property of matches)
     edits.push(...remove(source, property, comma(source, property)));
+  // A removed prefix has no preceding separator. Consume the gap after
+  // its last comma once, even when several adjacent variants were removed.
+  const next = members.find((p) => !matches.includes(p));
+  if (next && next !== members[0]) {
+    const gap = source
+      .slice(servers.offset, next.offset)
+      .match(/,([ \t]+)$/)?.[1];
+    if (gap)
+      edits.push({
+        offset: next.offset - gap.length,
+        length: gap.length,
+        content: "",
+      });
+  }
   // Removing a suffix from a map without a trailing comma also removes the
   // separator after the last retained property.
   const last = members.at(-1);
