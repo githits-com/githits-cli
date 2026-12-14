@@ -31,6 +31,8 @@ pub struct VulnerabilityInput {
     pub format: Format,
 }
 
+const MCP_PREVIEW: u16 = 5;
+
 pub struct VulnerabilityQuery {
     target: Target,
     scope: Option<VulnerabilityScope>,
@@ -38,6 +40,13 @@ pub struct VulnerabilityQuery {
     include_withdrawn: Option<bool>,
     include_bundled_details: bool,
     json_output: bool,
+    include_transitive: bool,
+    compact_mcp: bool,
+}
+
+struct RelatedAdvisories {
+    entries: Vec<VulnerabilityAdvisory>,
+    total_count: u64,
 }
 
 pub struct VulnerabilityOutcome {
@@ -45,7 +54,8 @@ pub struct VulnerabilityOutcome {
     package: VulnerabilityPackage,
     summary: VulnerabilitySummary,
     advisories: Vec<VulnerabilityAdvisory>,
-    related: Vec<VulnerabilityAdvisory>,
+    transitive: Option<githits_api::VulnerabilityTransitive>,
+    related: Option<RelatedAdvisories>,
     bundled: Vec<VulnerabilityBundledGroup>,
     bundled_advisories: HashMap<String, VulnerabilityAdvisory>,
     upgrade_paths: Vec<String>,
@@ -57,6 +67,10 @@ pub(crate) fn supports_registry(registry: &str) -> bool {
 
 impl VulnerabilityInput {
     pub fn prepare(self) -> Result<VulnerabilityQuery, ToolError> {
+        self.prepare_for(VulnerabilitySyntax::Cli)
+    }
+
+    pub fn prepare_for(self, syntax: VulnerabilitySyntax) -> Result<VulnerabilityQuery, ToolError> {
         let target = Target::parse(&self.target)?;
         if !supports_registry(target.registry) {
             return Err(ToolError::argument(
@@ -86,9 +100,9 @@ impl VulnerabilityInput {
                 "all" => Ok(All),
                 _ => Err(ToolError::argument(format!("Unsupported advisory scope '{raw}'. Expected one of: affected, non_affecting, unknown, all."))),
             }).transpose()?;
-        if self.include_transitive == Some(true) {
+        if self.include_transitive == Some(true) && target.registry == "vcpkg" {
             return Err(ToolError::argument(
-                "The public vulnerability API does not provide a transitive dependency assessment.",
+                "Transitive vulnerability analysis is unavailable for vcpkg. Request a direct vulnerability report for the port.",
             ));
         }
         if self.details == Some(true) {
@@ -102,6 +116,10 @@ impl VulnerabilityInput {
             min_severity,
             include_withdrawn: self.include_withdrawn,
             include_bundled_details: self.verbose == Some(true),
+            include_transitive: self.include_transitive == Some(true),
+            compact_mcp: syntax == VulnerabilitySyntax::Mcp
+                && self.format == Format::Text
+                && self.verbose != Some(true),
             json_output: self.format == Format::Json,
         })
     }
@@ -109,15 +127,26 @@ impl VulnerabilityInput {
 
 impl VulnerabilityQuery {
     pub async fn run(self, api: &impl VulnerabilityApi) -> Result<VulnerabilityOutcome, ToolError> {
+        let mut fields = vec![
+            if self.json_output { Coverage } else { Summary },
+            Advisories,
+            UpgradePaths,
+            Bundled,
+            Related,
+        ];
+        if self.include_transitive {
+            fields.extend([
+                VulnerabilityGroup::TransitiveAdvisories,
+                VulnerabilityGroup::Evidence,
+            ]);
+        }
         let mut request = VulnerabilityRequest {
             registry: self.target.registry,
             name: &self.target.name,
             version: self.target.version.as_deref(),
-            fields: if self.json_output {
-                &[Coverage, Advisories, UpgradePaths, Bundled, Related]
-            } else {
-                &[Summary, Advisories, UpgradePaths, Bundled]
-            },
+            fields: &fields,
+            transitive_advisory_limit: (self.include_transitive && self.compact_mcp)
+                .then_some(MCP_PREVIEW),
             scope: self.scope,
             min_severity: self.min_severity,
             include_withdrawn: self.include_withdrawn,
@@ -147,6 +176,7 @@ impl VulnerabilityQuery {
         // A cursor belongs to the resolved release and to the exact row filters.
         request.version = package.version.as_deref();
         request.fields = &[Advisories];
+        request.transitive_advisory_limit = None;
         let mut advisories = self
             .collect_pages(
                 api,
@@ -159,21 +189,27 @@ impl VulnerabilityQuery {
         project::sort_advisories(&mut advisories);
 
         let related = if let Some(first) = vulnerabilities.related {
-            self.collect_pages(
-                api,
-                &package,
-                &VulnerabilityRequest {
-                    fields: &[Related],
-                    scope: None,
-                    include_bundled_only_findings: None,
-                    ..request
-                },
-                first,
-                None,
-            )
-            .await?
+            let total_count = first.page_info.total_count;
+            let entries = self
+                .collect_pages(
+                    api,
+                    &package,
+                    &VulnerabilityRequest {
+                        fields: &[Related],
+                        scope: None,
+                        include_bundled_only_findings: None,
+                        ..request
+                    },
+                    first,
+                    None,
+                )
+                .await?;
+            Some(RelatedAdvisories {
+                entries,
+                total_count,
+            })
         } else {
-            Vec::new()
+            None
         };
 
         let bundled_advisories = if self.include_bundled_details
@@ -206,6 +242,7 @@ impl VulnerabilityQuery {
             summary,
             advisories,
             related,
+            transitive: vulnerabilities.transitive,
             bundled,
             bundled_advisories,
             upgrade_paths: vulnerabilities.upgrade_paths.unwrap_or_default(),
@@ -272,10 +309,15 @@ impl VulnerabilityQuery {
             if wanted.as_ref().is_some_and(HashSet::is_empty) {
                 return Ok(rows);
             }
+            if !page.page_info.has_next_page && count != total {
+                return Err(malformed());
+            }
+            if self.compact_mcp && request.fields == [Related] {
+                // Validate the entire first page before limiting the preview.
+                rows.truncate(usize::from(MCP_PREVIEW));
+                return Ok(rows);
+            }
             if !page.page_info.has_next_page {
-                if count != total {
-                    return Err(malformed());
-                }
                 return if wanted.is_none() {
                     Ok(rows)
                 } else {

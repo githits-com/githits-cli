@@ -40,10 +40,27 @@ pub(super) fn proactive_due(tokens: &StoredToken, now: OffsetDateTime) -> bool {
     lifetime.is_positive() && now >= created + lifetime * 0.9_f64
 }
 
+/// The session after a refresh attempt.
+pub(super) struct Refreshed {
+    pub(super) tokens: StoredToken,
+    /// False when the exchange succeeded but the store still holds the
+    /// previous record, so only this process can use the tokens.
+    pub(super) saved: bool,
+}
+
+impl Refreshed {
+    fn stored(tokens: StoredToken) -> Option<Self> {
+        Some(Self {
+            tokens,
+            saved: true,
+        })
+    }
+}
+
 pub(super) async fn refresh(
     store: Arc<LocalAuth>,
     when: RefreshWhen,
-) -> Result<Option<StoredToken>, Failure> {
+) -> Result<Option<Refreshed>, Failure> {
     let scope = store.scope.clone();
     let (transaction, before) = blocking(move || {
         let transaction = store.acquire()?;
@@ -55,7 +72,7 @@ pub(super) async fn refresh(
         return Ok(None);
     };
     if !when.needed(&before, OffsetDateTime::now_utc()) {
-        return Ok(Some(before));
+        return Ok(Refreshed::stored(before));
     }
     let refresh_token = before
         .refresh_token
@@ -94,7 +111,7 @@ fn settle(
     transaction: LockedAuth,
     before: StoredToken,
     response: Result<oauth::RefreshedToken, oauth::RefreshError>,
-) -> Result<Option<StoredToken>, Failure> {
+) -> Result<Option<Refreshed>, Failure> {
     let error = match response {
         Ok(response) => {
             BearerToken::new(&response.access).map_err(|_| {
@@ -117,8 +134,14 @@ fn settle(
             // are the only usable credential. Save them without reading the
             // store again: every supported writer waits for the lock held
             // here, and a failed or timed-out read must not discard them.
-            transaction.save_tokens(&tokens)?;
-            return Ok(Some(tokens));
+            let saved = transaction
+                .save_tokens(&tokens)
+                .map_err(|error| report_unsaved(&error))
+                .is_ok();
+            // Also after a failed save: the access token is valid, so this
+            // request completes. The save is not retried later, because a
+            // delayed write could overwrite a newer sign-in.
+            return Ok(Some(Refreshed { tokens, saved }));
         }
         Err(error) => error,
     };
@@ -126,7 +149,7 @@ fn settle(
         return Ok(None);
     };
     if current != before {
-        return Ok(Some(current));
+        return Ok(Refreshed::stored(current));
     }
     match error {
         oauth::RefreshError::Rejected(rejection) => {
@@ -137,6 +160,22 @@ fn settle(
     }
 }
 
+/// The stored record still holds the refresh token the exchange consumed, so
+/// the stored sign-in is lost. Says so once per process.
+fn report_unsaved(error: &Failure) {
+    static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        super::keychain::read::report(&unsaved_message(error));
+    }
+}
+
+pub(super) fn unsaved_message(error: &Failure) -> String {
+    format!(
+        "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\n{}",
+        error.message
+    )
+}
+
 pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Credential>, Failure> {
     use super::{Credential, RefreshSource, missing_credential};
     let reader = store.clone();
@@ -145,8 +184,8 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Crede
     };
     let (tokens, source) = if proactive_due(&loaded, OffsetDateTime::now_utc()) {
         match refresh(store.clone(), RefreshWhen::Proactive).await {
-            Ok(Some(tokens)) if !tokens.is_expired(OffsetDateTime::now_utc()) => {
-                (tokens, RefreshSource::Local(store))
+            Ok(Some(fresh)) if !fresh.tokens.is_expired(OffsetDateTime::now_utc()) => {
+                (fresh.tokens, RefreshSource::Local(store))
             }
             Ok(Some(_)) => return Err(expired_credential()),
             Ok(None) => return Ok(None),
@@ -202,25 +241,42 @@ mod tests {
         let before = transaction.tokens().unwrap().unwrap();
         faults.stall_reads(true);
 
-        let saved = settle(transaction, before, renewed()).unwrap().unwrap();
+        let fresh = settle(transaction, before, renewed()).unwrap().unwrap();
 
+        assert!(fresh.saved);
+        let saved = fresh.tokens;
         assert_eq!(saved.refresh_token.as_deref(), Some("fake-renewed-refresh"));
         faults.stall_reads(false);
         assert!(store.load_tokens().unwrap() == Some(saved));
     }
 
     #[test]
-    fn successful_exchange_reports_a_failed_save() {
+    fn successful_exchange_returns_the_new_tokens_and_reports_a_failed_save() {
         let (_home, store, faults) = session_fixture_with_keychain_faults();
         let transaction = store.clone().acquire().unwrap();
         let before = transaction.tokens().unwrap().unwrap();
         faults.refuse_writes();
+        let (reported, reports) = std::sync::mpsc::channel();
+        let notice = super::super::WaitNotice::new(move |message| {
+            reported.send(message.to_owned()).unwrap();
+        });
 
-        let error = settle(transaction, before.clone(), renewed())
-            .err()
-            .expect("the failed save is reported");
+        let fresh = KEYCHAIN_WAIT_NOTICE
+            .sync_scope(Some(notice), || {
+                settle(transaction, before.clone(), renewed())
+            })
+            .unwrap()
+            .unwrap();
 
-        assert!(error.message.starts_with("System keychain is unavailable."));
+        assert!(!fresh.saved);
+        assert_eq!(fresh.tokens.access_token, "fake-renewed-access");
+        let report = reports.try_recv().unwrap();
+        assert!(
+            report.starts_with(
+                "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nSystem keychain is unavailable."
+            ),
+            "{report}"
+        );
         assert!(store.load_tokens().unwrap() == Some(before));
     }
 
@@ -274,6 +330,10 @@ mod tests {
             )
             .unwrap();
 
+            let result = result.map(|current| {
+                assert!(current.saved);
+                current.tokens
+            });
             assert_eq!(
                 result.as_ref().map(|value| value.access_token.as_str()),
                 replaced.then_some("fake-other-access")

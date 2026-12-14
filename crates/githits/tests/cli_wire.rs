@@ -2157,7 +2157,7 @@ fn auth_status_refreshes_expired_tokens_and_preserves_a_second_namespace() {
 
 #[cfg(unix)]
 #[test]
-fn a_failed_save_after_a_successful_refresh_is_reported() {
+fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reported() {
     use std::{fs, os::unix::fs::PermissionsExt};
 
     let token = (
@@ -2184,6 +2184,13 @@ fn a_failed_save_after_a_successful_refresh_is_reported() {
             }
             replies.push(oauth_metadata(url));
             replies.push((token.0, token.1.to_owned()));
+            if rejected_first {
+                // The retried request, answered with a non-auth denial.
+                replies.push((
+                    "403 Forbidden",
+                    r#"{"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Accept terms."}"#.to_owned(),
+                ));
+            }
             replies
         });
         let dir = home.path().join("githits/auth");
@@ -2203,22 +2210,29 @@ fn a_failed_save_after_a_successful_refresh_is_reported() {
             .unwrap();
         fs::set_permissions(&dir, writable).unwrap();
 
-        assert!(!output.status.success());
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains("Could not access file auth"), "{stderr}");
-        assert!(
-            !String::from_utf8(output.stdout)
-                .unwrap()
-                .contains("Token expired")
+        assert_eq!(
+            stderr
+                .matches("Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nCould not access file auth")
+                .count(),
+            1,
+            "{stderr}"
         );
-        assert!(
-            server
-                .join()
-                .unwrap()
-                .last()
-                .unwrap()
-                .starts_with("POST /token ")
-        );
+        let requests = server.join().unwrap();
+        if rejected_first {
+            // The command went on with the unsaved token.
+            assert!(stderr.contains("TERMS_ACCEPTANCE_REQUIRED"), "{stderr}");
+            assert_eq!(
+                request_header(requests.last().unwrap(), "authorization"),
+                Some("Bearer fake-fresh-access")
+            );
+        } else {
+            // The stored record is still the expired one, and status says so.
+            assert!(output.status.success(), "{stderr}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(stdout.starts_with("Token expired.\n\n"), "{stdout}");
+            assert!(requests.last().unwrap().starts_with("POST /token "));
+        }
     }
 }
 
@@ -3302,6 +3316,107 @@ fn oauth_throttle_reaches_tools_before_and_after_a_bearer_rejection() {
     }
 }
 
+#[test]
+fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
+    use serde_json::json;
+    let mut reports = Vec::new();
+    for (mcp, format, verbose) in [
+        (true, "text", false),
+        (true, "text", true),
+        (false, "text", false),
+        (false, "json", false),
+        (true, "json", false),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut client = accept_fixture_client(&listener);
+            let request = read_request(&mut client);
+            let path = request.split_whitespace().nth(1).unwrap();
+            assert!(path.contains("vulnerabilities.related"));
+            assert!(
+                path.contains("vulnerabilities.transitive.advisories%2Cvulnerabilities.evidence")
+            );
+            assert!(path.contains("advisory_scope=all") && path.contains("min_severity=high"));
+            assert!(path.contains("include_withdrawn=true"));
+            assert_eq!(
+                path.contains("transitive_advisory_limit=5"),
+                mcp && format == "text" && !verbose
+            );
+            let empty = json!({"entries":[],"page_info":{"total_count":0,"has_next_page":false}});
+            let report = json!({
+                "package":{"registry":"npm","name":"fixture","version":"1.0.0"},
+                "filters":{"advisory_scope":"all","min_severity":"high","include_withdrawn":true,"include_bundled_only_findings":false},
+                "vulnerabilities":{
+                    "summary":{"affected_vulnerability_count":0,"regular_affected_vulnerability_count":0,
+                        "bundled_group_count":0,"bundled_advisory_count":0,"non_affecting_vulnerability_count":0,
+                        "all_vulnerability_count":0,"unknown_vulnerability_count":0,"assessment_status":"non_affecting",
+                        "assessment_reasons":[],"current_version_affected":false},
+                    "bundled":{"groups":[]},"advisories":empty,"related":empty,
+                    "transitive":{"resolved_version_count":2,"affected_package_count":0,"affected_finding_count":0,
+                        "non_affecting_finding_count":1,"unknown_finding_count":0,
+                        "advisories":{"total_count":1,"package_count":1,"truncated":false,
+                            "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
+                            "entries":[{"registry":"npm","name":"past","version":"2.0.0","osv_id":"GHSA-past",
+                                "severity_score":8.0,"assessment_status":"non_affecting","assessment_reasons":[],
+                                "matched_affected_version_ranges":[],"advisory_publications":[]}]}
+                    }
+                }
+            });
+            respond(&mut client, "200 OK", &report.to_string());
+        });
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+        let text = if mcp {
+            let result = call_mcp_tool(
+                &mut command,
+                "pkg_vulns",
+                json!({"target":"npm:fixture","format":format,"verbose":verbose,
+                "include_transitive":true,"advisory_scope":"all","min_severity":"high","include_withdrawn":true}),
+            );
+            assert_ne!(result["isError"], true);
+            result["content"][0]["text"].as_str().unwrap().to_owned()
+        } else {
+            command.args([
+                "pkg",
+                "vulns",
+                "npm:fixture",
+                "--transitive",
+                "--scope",
+                "all",
+                "--severity",
+                "high",
+                "--include-withdrawn",
+            ]);
+            if format == "json" {
+                command.arg("--json");
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout).unwrap()
+        };
+        server.join().unwrap();
+        if format == "json" {
+            let report: Value = serde_json::from_str(&text).unwrap();
+            let graph = &report["transitive"];
+            assert_eq!(graph["withdrawnAdvisoriesIncluded"], false);
+            assert_eq!(graph["summary"]["affectedCount"], 0);
+            assert_eq!(graph["summary"]["occurrenceCount"], 1);
+            assert_eq!(
+                graph["packages"][0]["occurrences"][0]["affectsResolvedVersion"],
+                false
+            );
+            reports.push(report);
+        } else {
+            assert!(text.contains("npm:past@2.0.0") && text.contains("[non-affecting]"));
+        }
+    }
+    assert_eq!(reports[0], reports[1]);
+}
+
 mod vulnerability_batch {
     use super::*;
     use serde_json::json;
@@ -3438,6 +3553,7 @@ mod vulnerability_batch {
             vec![SPECS[0], "npm:foo"],
             vec![SPECS[0], "npm:foo@"],
             vec![SPECS[0], SPECS[1], "--scope", "all"],
+            vec![SPECS[0], SPECS[1], "--transitive"],
         ] {
             let output = command("invalid")
                 .args(specs)

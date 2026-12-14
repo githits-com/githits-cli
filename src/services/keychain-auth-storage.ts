@@ -90,17 +90,6 @@ export class KeychainAuthStorage implements AuthStorage {
     await this.keyring.setPassword(SERVICE_NAME, key, JSON.stringify(data));
   }
 
-  async saveTokensIfUnchanged(
-    baseUrl: string,
-    expected: TokenData | null,
-    data: TokenData,
-  ): Promise<boolean> {
-    const current = await this.loadTokens(baseUrl);
-    if (!sameTokenData(current, expected)) return false;
-    await this.saveTokens(baseUrl, data);
-    return true;
-  }
-
   async clearTokens(baseUrl: string): Promise<void> {
     const key = `${TOKEN_PREFIX}${normalizeBaseUrl(baseUrl)}`;
     await this.keyring.deletePassword(SERVICE_NAME, key);

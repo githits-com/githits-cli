@@ -199,8 +199,15 @@ commit, and lists advisory IDs. Verbose reports can select advisory metadata fro
 and join it by group member ID. The public API owns registry admission, distinct
 counts, group membership and row classification. It supplies each bundled
 group's highest score and advisory IDs grouped by severity band, score and
-score type under `component_severity`. JSON requests summary coverage and
-Related rows. Compact JSON carries the score buckets under `componentSeverity`. It
+score type under `component_severity`. Both formats separate Related rows
+whose applicability to the inspected release is unproved. A verified vcpkg
+source fix identifies the release whose source contains the upstream fix.
+Compact MCP text validates the entire first Related page before showing
+up to five rows. It reports the full count when rows are omitted and never
+follows a Related cursor. In a combined request, `limit` controls only the package page.
+CLI text, verbose MCP and JSON paginate Related rows independently.
+JSON also requests summary coverage. Compact JSON carries the score buckets
+under `componentSeverity`. It
 includes the relevant advisory record URL and keeps Related rows outside the
 direct package counts. Text counts advisory IDs per band. Verbose JSON uses
 the score buckets to attach severity to each advisory. The client preserves
@@ -209,16 +216,44 @@ the resolved version and opaque cursor for each selected advisory list. The nati
 When the REST summary supplies `coverage_gaps`, compact text groups unresolved
 advisory IDs by shared guidance and shows report-wide notices separately.
 Compact JSON counts gaps by check and reason under `summary.coverageGapCounts`
-and includes available advisory IDs. Verbose text shows the messages and
+and includes available advisory IDs. `summary.coverageNextSteps` retains distinct
+actions and retry times. Verbose text shows the messages and
 recovery steps. Verbose JSON preserves the check, reason, message, next step,
 and any advisory ID and retry time under `summary.coverageGaps`.
 Both offer a typed retry when the API supplies published version alternatives.
-The native report currently covers direct evidence and bundled groups. Full
-advisory source details and transitive assessments are unavailable through the
-native adapters.
+Full OSV source reports remain unavailable in the native adapters.
+
+CLI `--transitive` and MCP `include_transitive: true` add findings on
+resolved direct and indirect dependency versions, except for vcpkg. Scope
+selects rows, minimum severity filters both assessments, and withdrawn
+dependency advisories are always excluded. The initial request selects
+`vulnerabilities.transitive.advisories` (includes counts) and
+`vulnerabilities.evidence` for publication links. The API client also exposes
+`vulnerabilities.transitive` for counts alone. Neither graph selector nor the
+row limit travels with package or Related cursors. Compact MCP text requests
+five findings. CLI, verbose MCP and JSON use the API maximum of 500.
+The graph uses the shared 250-second client deadline. MCP emits a progress
+notice when the caller provides a progress token.
+
+JSON `transitive.summary.totalPackagesAnalyzed` counts resolved versions.
+Affected, non-affecting and unknown totals cover all scopes. Package,
+occurrence and severity counts cover the full selected scope, including rows
+omitted when `transitive.truncated` is true. Per-package occurrence counts
+are only populated for complete lists. An unavailable requested graph is
+`transitive: null`, distinct from a zero count and an unrequested graph.
+Dependency occurrences follow the [assessment contract](package-vulnerability-assessments.md).
+JSON omits implied statuses and empty reasons and preserves unfamiliar
+status and reason strings. Text omits reasons on confirmed matches and
+points to the host's unknown-scope option when unresolved rows are excluded.
+In unknown scope, the dependency report points to reasons only when it
+shows them. Rows without reasons say the finding could not be evaluated.
+The API supplies matched ranges, publisher fixes, the nearest confirmed
+higher fix when available, and original links. It does not expose graph
+calculation time, per-package excluded counts, full historical advisory
+ranges, dates, or the full list of checked higher fixes.
 The native projection shares the direct scope, fix evidence, candidate status
 and unknown feed coverage semantics. The REST projection lacks the GraphQL
-publication sample and latest advisory edit. Native text and JSON omit those
+corpus checks, publication sample and latest advisory edit. Native text and JSON omit those
 fields and retain the advisory IDs supplied by REST.
 
 Use the `pkg_changelog` definition and deserialize tool arguments as
@@ -555,8 +590,10 @@ exchange reports a retryable `TIMEOUT` before an example request can be
 accepted. On the Rust forced-refresh path after a bearer rejection, a refresh
 network failure also reports a retryable `TIMEOUT`. OAuth throttling reports
 `RATE_LIMITED` with any Retry-After delay. A local credential storage failure
-during that refresh, including a failed save of rotated tokens, reports
-`UNKNOWN` with the storage message. A failed credential exchange that
+before the exchange during that refresh reports `UNKNOWN` with the storage
+message. A failed save of rotated tokens does not fail the request: it
+continues with the new token and the host reports once that the sign-in could
+not be saved. A failed credential exchange that
 does not yield a transport, keychain, storage or rate-limit error keeps the
 original authentication or terms rejection. A
 failed refresh never triggers a second example POST. The Rust hosts also direct

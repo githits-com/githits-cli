@@ -74,12 +74,15 @@ export async function authStatusAction(
       authStorage,
       mcpUrl,
     );
-    if (refreshed) {
-      // Reload tokens to get updated expiry
-      const refreshedAuth = await authStorage.loadTokens(mcpUrl);
+    // Report from the refresh result without reading the store again, so a
+    // stalled read cannot fail the status of a sign-in that was just saved. A
+    // refresh that could not be saved leaves the expired record in the store,
+    // so the sign-in is not usable by the next command and is reported as
+    // expired.
+    if (refreshed?.saved) {
       console.log("Authenticated (token refreshed).\n");
       console.log(`  Environment: ${environment}`);
-      displayExpiry(refreshedAuth?.expiresAt ?? null);
+      displayExpiry(refreshed.tokens.expiresAt);
       console.log(`\n  Storage: ${authStorage.getStorageLocation()}`);
       return;
     }
@@ -134,7 +137,7 @@ export async function authTokenAction(
         mcpUrl,
       );
     }
-    output.write(`${refreshed}\n`);
+    output.write(`${refreshed.tokens.accessToken}\n`);
     return;
   }
 

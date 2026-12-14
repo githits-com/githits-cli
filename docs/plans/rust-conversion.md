@@ -334,10 +334,13 @@ logic](https://github.com/githits-com/githits-cli/pull/622), and [native CLI and
 MCP](https://github.com/githits-com/githits-cli/pull/623).
 
 Rust `pkg vulns` reports ordinary advisories and independently counted unrated
-bundled groups. The native CLI and MCP share the formatter and replay typed
+bundled groups, separates Related findings of unproved applicability, and
+offers resolved dependency counts and findings on request. The native CLI
+and MCP share the formatter and replay typed
 version alternatives. Development parity records the remaining gaps in
 registry coverage, assessment and publication provenance, per-artifact
-evidence, source details, and transitive and related advisory reports.
+evidence, full source reports, and dependency metadata beyond the
+[public finding fields](../implementation/rust-workspace.md#embedding).
 See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/624),
 the [native hosts](https://github.com/githits-com/githits-cli/pull/625),
 and the [compact text follow-up](https://github.com/githits-com/githits-cli/pull/626).
