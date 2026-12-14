@@ -75,16 +75,21 @@ async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure> {
     if let Some(expired_at) = tokens.expiry().filter(|expiry| *expiry < now) {
         match session::refresh(store.clone(), RefreshWhen::Expired).await {
             Ok(Some(refreshed)) => {
-                return Ok(current_status(
-                    "Authenticated (token refreshed).",
-                    &scope,
-                    &location,
-                    &refreshed,
-                    OffsetDateTime::now_utc(),
-                ));
+                // A refresh that could not be saved leaves the expired record
+                // in the store, so the next command cannot use the sign-in.
+                let reader = store.clone();
+                let stored = session::blocking(move || reader.load_tokens()).await?;
+                if stored.as_ref() == Some(&refreshed) {
+                    return Ok(current_status(
+                        "Authenticated (token refreshed).",
+                        &scope,
+                        &location,
+                        &refreshed,
+                        OffsetDateTime::now_utc(),
+                    ));
+                }
             }
-            // Storage failures, including a failed save of rotated tokens, are
-            // not an expired session.
+            // Storage failures are not an expired session.
             Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
                 return Err(error);
             }

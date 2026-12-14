@@ -60,6 +60,18 @@ pub(crate) async fn slow_keychain_write_fixture() -> Failure {
     .expect_err("the fixture reports its marker failure")
 }
 
+/// A refresh whose save failed, reported as `settle` reports it.
+#[cfg(test)]
+pub(crate) async fn unsaved_refresh_fixture() -> Failure {
+    session::blocking::<()>(|| {
+        let cause = Failure::new("UNKNOWN", "fixture storage error", false);
+        session::report_unsaved(&cause);
+        Err(Failure::new("UNKNOWN", "fixture request finished", false))
+    })
+    .await
+    .expect_err("the fixture reports its marker failure")
+}
+
 pub struct Environment {
     pub api_url: Url,
     pub mcp_namespace: String,
@@ -197,8 +209,8 @@ impl Credential {
                             message: error.message,
                         });
                     }
-                    // Storage failures, including a failed save of rotated
-                    // tokens, must not be reported as the original rejection.
+                    // Storage failures must not be reported as the original
+                    // rejection.
                     Err(error) if error.code == "UNKNOWN" => {
                         return Err(ApiError::CredentialStorage {
                             message: error.message,

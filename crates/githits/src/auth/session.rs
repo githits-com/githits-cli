@@ -144,7 +144,7 @@ fn settle(
 
 /// The stored record still holds the refresh token the exchange consumed, so
 /// the stored sign-in is lost. Says so once per process.
-fn report_unsaved(error: &Failure) {
+pub(super) fn report_unsaved(error: &Failure) {
     static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         super::keychain::read::report(&format!(

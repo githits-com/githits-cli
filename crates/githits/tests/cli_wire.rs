@@ -2227,7 +2227,10 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
                 Some("Bearer fake-fresh-access")
             );
         } else {
+            // The stored record is still the expired one, and status says so.
             assert!(output.status.success(), "{stderr}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(stdout.starts_with("Token expired.\n\n"), "{stdout}");
             assert!(requests.last().unwrap().starts_with("POST /token "));
         }
     }
