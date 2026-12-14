@@ -618,7 +618,7 @@ fn print_diagnostics(request: RequestDiagnostics<'_>) {
     if request.ignored_trailing_research_bytes != 0 {
         message["ignoredTrailingResearchBytes"] = json!(request.ignored_trailing_research_bytes);
     }
-    eprintln!("{message}");
+    let _ = writeln!(std::io::stderr().lock(), "{message}");
 }
 
 type Failure = ToolError;

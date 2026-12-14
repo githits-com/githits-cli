@@ -143,7 +143,7 @@ impl ResearchArgs {
                 if json {
                     output.push('\n');
                 }
-                write_answer(output).await
+                write_output(stdout(), output, ExitCode::SUCCESS).await
             }
             Err(mut failure) => {
                 let output = if json {
@@ -153,41 +153,48 @@ impl ResearchArgs {
                     let diagnostic = cli_diagnostic(&failure.error);
                     failure.text(diagnostic, true)
                 };
-                let _ = writeln!(stderr().lock(), "{output}");
-                failure_exit
+                write_output(stderr(), format!("{output}\n"), failure_exit).await
             }
         }
     }
 }
 
-async fn write_answer(output: String) -> ExitCode {
+async fn write_output(
+    #[cfg(unix)] mut stream: impl Write + IsTerminal + std::os::fd::AsFd,
+    #[cfg(not(unix))] mut stream: impl Write,
+    output: String,
+    status: ExitCode,
+) -> ExitCode {
+    // Diagnostic output is best effort. Preserve the original failure status.
+    let finish = |written: bool| {
+        if written || status != ExitCode::SUCCESS {
+            status
+        } else {
+            ExitCode::FAILURE
+        }
+    };
     // Tokio keeps SIGINT installed. A blocked pipe must not keep the runtime
-    // from handling Ctrl-C, or hold the stdout lock during process teardown.
+    // from handling Ctrl-C, or hold a standard stream lock during teardown.
     #[cfg(unix)]
-    if !stdout().is_terminal() {
-        use std::os::fd::AsFd;
-        let Ok(fd) = stdout().as_fd().try_clone_to_owned() else {
-            return ExitCode::FAILURE;
+    if !stream.is_terminal() {
+        let Ok(fd) = stream.as_fd().try_clone_to_owned() else {
+            return finish(false);
         };
         let (sender, receiver) = tokio::sync::oneshot::channel();
         std::thread::spawn(move || {
             let _ = sender.send(std::fs::File::from(fd).write_all(output.as_bytes()));
         });
         return tokio::select! {
-            result = receiver => if matches!(result, Ok(Ok(()))) { ExitCode::SUCCESS } else { ExitCode::FAILURE },
+            result = receiver => finish(matches!(result, Ok(Ok(())))),
             Ok(()) = tokio::signal::ctrl_c() => ExitCode::from(130),
         };
     }
-    let mut out = stdout().lock();
-    if out
-        .write_all(output.as_bytes())
-        .and_then(|()| out.flush())
-        .is_ok()
-    {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    finish(
+        stream
+            .write_all(output.as_bytes())
+            .and_then(|()| stream.flush())
+            .is_ok(),
+    )
 }
 
 async fn execute_cli(

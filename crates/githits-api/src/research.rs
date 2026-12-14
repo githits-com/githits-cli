@@ -201,7 +201,10 @@ impl ApiClient {
                 tool_call_id,
                 thread_id,
             };
-        } else if response.status().is_client_error() {
+        } else if matches!(
+            response.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ) {
             *state = ResearchState::Idle;
         }
         if !response.status().is_success() {
@@ -418,9 +421,19 @@ async fn read_stream(
                 line.clear();
             }
         }
-        let Some(terminal) = parser.terminal.take() else {
+        let Some(mut terminal) = parser.terminal.take() else {
             continue;
         };
+        // A terminal error can omit the recovery IDs already sent in headers.
+        if let Err(ResearchError::Stream(problem)) = &mut terminal
+            && let ResearchState::Received {
+                tool_call_id,
+                thread_id,
+            } = state
+        {
+            problem.tool_call_id = problem.tool_call_id.take().or_else(|| tool_call_id.take());
+            problem.thread_id = problem.thread_id.take().or_else(|| thread_id.take());
+        }
         // Preserve the validated event across cancellation or transport loss while draining.
         *state = ResearchState::Complete(terminal);
         diagnostics.ignored_trailing_bytes = diagnostics

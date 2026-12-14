@@ -3205,7 +3205,11 @@ mod research {
         use nix::unistd::Pid;
         for mode in ["headers", "result", "error", "closed-stderr", "full-pipe"] {
             let (url, listener) = listen();
-            let mut child = command(&url)
+            let mut cli = command(&url);
+            if mode == "closed-stderr" {
+                cli.env("GITHITS_DEBUG", "http-request");
+            }
+            let mut child = cli
                 .args(["research", "Why?", "--json"])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -3264,10 +3268,10 @@ mod research {
                 }
                 "error" => {
                     assert_eq!(result.status.code(), Some(1));
-                    assert_eq!(
-                        serde_json::from_slice::<Value>(&result.stderr).unwrap()["code"],
-                        "RATE_LIMITED"
-                    );
+                    let body: Value = serde_json::from_slice(&result.stderr).unwrap();
+                    assert_eq!(body["code"], "RATE_LIMITED");
+                    assert_eq!(body["tool_call_id"], RUN);
+                    assert_eq!(body["thread_id"], THREAD);
                 }
                 "headers" => {
                     assert_eq!(result.status.code(), Some(130));
