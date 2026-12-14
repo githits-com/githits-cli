@@ -380,6 +380,8 @@ fn keychain_wait_notice(
     let cancelled = context.ct.clone();
     let notified = AtomicBool::new(false);
     let request_level = context.meta.log_level();
+    // A notice can fire from a plain thread that watches a keychain write.
+    let runtime = tokio::runtime::Handle::current();
     crate::auth::WaitNotice::new(move || {
         if cancelled.is_cancelled() || notified.swap(true, Ordering::Relaxed) {
             return;
@@ -390,7 +392,7 @@ fn keychain_wait_notice(
         );
         let peer = peer.clone();
         let progress = progress.clone();
-        tokio::spawn(async move {
+        runtime.spawn(async move {
             let message = crate::auth::WAIT_MESSAGE;
             if let Some(progress) = progress {
                 progress.send(None, message.into()).await;

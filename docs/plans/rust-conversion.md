@@ -819,6 +819,16 @@ local tarballs and Actions artifacts. Signing services, publishing, tags,
 and registry changes require their own approval. Linux can use the existing
 npm integrity and provenance path.
 
+Release candidates and 1.0.0 require Developer ID signing with a stable
+designated requirement on macOS. An ad-hoc signature ties keychain trust to
+each build, so every upgrade asks for keychain access again. Open items:
+
+- The Apple Developer account does not exist yet.
+- Expect one authorization when the Rust binary first reads keychain items
+  created by the Node CLI. Verify how many dialogs a user sees.
+- Decide whether to explain that prompt or to save the item again from the
+  Rust identity after approval.
+
 ## Phase-boundary reorientation
 
 After each merged increment, run `/next-steps` against `origin/main`. It

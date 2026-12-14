@@ -222,6 +222,30 @@ async fn keychain_wait_notice_reaches_stdio_clients_before_the_typed_timeout() {
 }
 
 #[tokio::test]
+async fn keychain_wait_notice_reaches_stdio_clients_during_a_slow_write() {
+    let mut peer = Peer::start_with_package_handler(|_: PkgInfoInput| async {
+        Err(crate::auth::slow_keychain_write_fixture().await)
+    });
+    peer.initialize(LEGACY[4]).await;
+    peer.id += 1;
+    peer.transmit(json!({
+        "jsonrpc": "2.0", "id": peer.id, "method": "tools/call", "params": {
+            "name": "pkg_info", "arguments": {"target": "pypi:apsw", "format": "json"},
+            "_meta": {"progressToken": 0},
+        }
+    }))
+    .await;
+    let notice = peer.receive().await;
+    assert_eq!(notice["method"], "notifications/progress");
+    assert_eq!(notice["params"]["message"], crate::auth::WAIT_MESSAGE);
+    // The write's own result follows; the notice thread did not replace it.
+    let response = peer.receive().await;
+    let text = response["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("fixture write finished"), "{text}");
+    peer.finish().await;
+}
+
+#[tokio::test]
 async fn discovery_keeps_legacy_initialize_available_and_catalogs_agree() {
     let mut modern = Peer::start();
     let discovery = modern.call("server/discover", json!({})).await;

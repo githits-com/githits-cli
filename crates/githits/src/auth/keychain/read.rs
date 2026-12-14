@@ -68,6 +68,47 @@ fn read_deadline(stderr_is_terminal: bool, mcp: bool) -> Duration {
     }
 }
 
+/// Runs a keychain write or delete, which has no deadline, and shows the same
+/// notice as a slow read while it waits on the OS.
+pub(super) fn with_wait_notice<T>(operation: impl FnOnce() -> T) -> T {
+    let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
+    notify_while_waiting(NOTICE_AFTER, notice, operation)
+}
+
+#[cfg(test)]
+pub(in crate::auth) fn notify_slow_write_fixture() {
+    let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
+    notify_while_waiting(Duration::from_millis(5), notice, || {
+        thread::sleep(Duration::from_millis(100));
+    });
+}
+
+fn notify_while_waiting<T>(
+    notice_after: Duration,
+    notice: Option<WaitNotice>,
+    operation: impl FnOnce() -> T,
+) -> T {
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    thread::scope(|scope| {
+        // If the watcher cannot start, the operation still runs without a notice.
+        let _ = thread::Builder::new()
+            .name("githits-keychain-notice".into())
+            .spawn_scoped(scope, move || {
+                if finished.recv_timeout(notice_after)
+                    == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                {
+                    match notice {
+                        Some(notice) => (notice.0)(),
+                        None => cli_notice(),
+                    }
+                }
+            });
+        let value = operation();
+        drop(done);
+        value
+    })
+}
+
 impl ReadGate {
     pub(in crate::auth) fn read(
         &self,
@@ -145,7 +186,7 @@ impl Flight {
                     if let Some(notice) = notice {
                         (notice.0)();
                     } else if !self.cli_notice_sent.swap(true, Ordering::Relaxed) {
-                        eprintln!("{WAIT_MESSAGE}");
+                        cli_notice();
                     }
                 }
                 timeout_at(self.deadline, result)
@@ -157,6 +198,12 @@ impl Flight {
             .map(|value| value.clone().expect("completed read"))
             .map_err(|_| worker_error("Keychain worker did not report a result."))
     }
+}
+
+/// A closed stderr must not turn a finished keychain operation into a panic.
+fn cli_notice() {
+    use std::io::Write;
+    let _ = writeln!(io::stderr(), "{WAIT_MESSAGE}");
 }
 
 fn worker_error(message: &'static str) -> Error {
@@ -182,6 +229,26 @@ mod tests {
         ] {
             assert_eq!(read_deadline(terminal, mcp), Duration::from_secs(seconds));
         }
+    }
+
+    #[test]
+    fn a_slow_mutation_shows_the_notice_once_and_a_fast_one_stays_silent() {
+        let (notified, notices) = mpsc::channel();
+        let notice = WaitNotice::new(move || notified.send(()).unwrap());
+        let (release, stalled) = mpsc::channel::<()>();
+        let slow = std::thread::spawn({
+            let notice = notice.clone();
+            move || notify_while_waiting(SOON, Some(notice), || stalled.recv().unwrap())
+        });
+        notices.recv_timeout(LIMIT).unwrap();
+        release.send(()).unwrap();
+        slow.join().unwrap();
+
+        assert_eq!(
+            notify_while_waiting(LIMIT, Some(notice), || "saved"),
+            "saved"
+        );
+        assert!(notices.try_recv().is_err());
     }
 
     #[tokio::test]

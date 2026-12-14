@@ -83,7 +83,11 @@ async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure> {
                     OffsetDateTime::now_utc(),
                 ));
             }
-            Err(error) if error.code == super::keychain::READ_TIMEOUT_CODE => return Err(error),
+            // Storage failures, including a failed save of rotated tokens, are
+            // not an expired session.
+            Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
+                return Err(error);
+            }
             _ => {}
         }
         let date = expiry_date(expired_at);

@@ -2155,6 +2155,73 @@ fn auth_status_refreshes_expired_tokens_and_preserves_a_second_namespace() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_failed_save_after_a_successful_refresh_is_reported() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let token = (
+        "200 OK",
+        r#"{"access_token":"fake-fresh-access","refresh_token":"fake-fresh-refresh","expires_in":"9000"}"#,
+    );
+    let rejection = (
+        "401 Unauthorized",
+        r#"{"code":"AUTHENTICATION_REQUIRED","detail":"Sign in."}"#,
+    );
+    for (expiry, args, rejected_first) in [
+        (
+            Some("2025-01-01T01:00:00.000Z"),
+            vec!["auth", "status"],
+            false,
+        ),
+        (None, vec!["example", "query", "--json"], true),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (scope, server) = oauth_test_server(|url| {
+            let mut replies = vec![];
+            if rejected_first {
+                replies.push((rejection.0, rejection.1.to_owned()));
+            }
+            replies.push(oauth_metadata(url));
+            replies.push((token.0, token.1.to_owned()));
+            replies
+        });
+        let dir = home.path().join("githits/auth");
+        save_auth_fixture(&dir, &scope, expiry);
+        let writable = fs::metadata(&dir).unwrap().permissions();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        // Privileged test runners can write despite the fixture permissions.
+        if tempfile::tempfile_in(&dir).is_ok() {
+            fs::set_permissions(&dir, writable).unwrap();
+            return;
+        }
+        let output = file_auth_cli(home.path(), &scope)
+            .env("GITHITS_PUBLIC_API_URL", &scope)
+            .env("GITHITS_DISABLE_UPDATE_CHECK", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        fs::set_permissions(&dir, writable).unwrap();
+
+        assert!(!output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("Could not access file auth"), "{stderr}");
+        assert!(
+            !String::from_utf8(output.stdout)
+                .unwrap()
+                .contains("Token expired")
+        );
+        assert!(
+            server
+                .join()
+                .unwrap()
+                .last()
+                .unwrap()
+                .starts_with("POST /token ")
+        );
+    }
+}
+
 #[test]
 fn auth_refresh_discovers_metadata_without_query_or_fragment_in_the_request() {
     let home = tempfile::tempdir().unwrap();

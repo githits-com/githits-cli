@@ -140,12 +140,14 @@ fn write_record(
 ) -> keyring_core::Result<()> {
     let account = kind.name(namespace);
     let value = serde_json::to_string(record).expect("credential record serializes to JSON");
-    #[cfg(windows)]
-    {
-        write_chunked(storage, &account, &value)
-    }
-    #[cfg(not(windows))]
-    storage.write(&account, &value)
+    read::with_wait_notice(|| {
+        #[cfg(windows)]
+        {
+            write_chunked(storage, &account, &value)
+        }
+        #[cfg(not(windows))]
+        storage.write(&account, &value)
+    })
 }
 
 pub(super) fn clear(
@@ -154,12 +156,14 @@ pub(super) fn clear(
     kind: Account,
 ) -> keyring_core::Result<()> {
     let account = kind.name(namespace);
-    #[cfg(windows)]
-    {
-        delete_chunked(storage, &account)
-    }
-    #[cfg(not(windows))]
-    storage.delete(&account)
+    read::with_wait_notice(|| {
+        #[cfg(windows)]
+        {
+            delete_chunked(storage, &account)
+        }
+        #[cfg(not(windows))]
+        storage.delete(&account)
+    })
 }
 
 fn read_record(storage: &dyn Keyring, account: &str) -> keyring_core::Result<Option<String>> {
@@ -274,7 +278,10 @@ fn delete_chunked(storage: &dyn Keyring, account: &str) -> keyring_core::Result<
 
 #[cfg(any(windows, test))]
 fn write_chunked(storage: &dyn Keyring, account: &str, value: &str) -> keyring_core::Result<()> {
-    let old = old_sentinel(storage, account)?;
+    // The old sentinel only locates chunks to delete after the write. The
+    // value can be the only usable credential, so a read that times out skips
+    // that cleanup and never stops the write.
+    let old = old_sentinel(storage, account).unwrap_or_default();
     let chunks = split_chunks(value);
     if chunks.len() == 1 {
         storage.write(account, value)?;
@@ -416,8 +423,9 @@ mod tests {
     }
 
     #[test]
-    fn windows_chunk_mutations_stop_when_the_sentinel_read_times_out() {
-        struct StalledSentinel;
+    fn windows_chunk_write_proceeds_and_delete_stops_when_the_sentinel_read_times_out() {
+        #[derive(Default)]
+        struct StalledSentinel(std::sync::Mutex<Vec<String>>);
 
         impl Keyring for StalledSentinel {
             fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
@@ -425,8 +433,9 @@ mod tests {
                 Err(read_timeout())
             }
 
-            fn write(&self, _account: &str, _password: &str) -> keyring_core::Result<()> {
-                panic!("a stalled sentinel read must stop writes");
+            fn write(&self, account: &str, _password: &str) -> keyring_core::Result<()> {
+                self.0.lock().unwrap().push(account.into());
+                Ok(())
             }
 
             fn delete(&self, _account: &str) -> keyring_core::Result<()> {
@@ -434,10 +443,16 @@ mod tests {
             }
         }
 
-        let storage = StalledSentinel;
-        assert!(is_read_timeout(
-            &write_chunked(&storage, "entry", "fixture").unwrap_err()
-        ));
+        let storage = StalledSentinel::default();
+        write_chunked(&storage, "entry", &"x".repeat(1400)).unwrap();
+        let writes = storage.0.lock().unwrap().clone();
+        assert_eq!(writes.len(), 3);
+        assert!(
+            writes[..2]
+                .iter()
+                .all(|key| key.starts_with("entry:chunk:"))
+        );
+        assert_eq!(writes[2], "entry");
         assert!(is_read_timeout(
             &delete_chunked(&storage, "entry").unwrap_err()
         ));
