@@ -5,8 +5,10 @@ import {
   isTokenRefreshTimeout,
   normalizeSingleLineText,
   OAuthNetworkError,
+  OAuthTimeoutError,
   ServiceUrlConfigError,
   SessionIdConfigError,
+  TokenRefreshError,
 } from "@githits/core-internal";
 import {
   AuthRequiredError,
@@ -21,6 +23,7 @@ import {
   formatCliMappedError,
 } from "../commands/format-mapped-error.js";
 import { AuthConfigError } from "../services/auth-config.js";
+import { OAuthResponseError } from "../services/auth-service.js";
 import { ExperimentalConfigError } from "../services/experimental-config.js";
 import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
@@ -57,7 +60,17 @@ export function handleCliError(
     deps.exit(0);
   }
 
+  // TokenRefreshError includes issuer-supplied text for rejection classification.
+  // Only a safe HTTP status belongs in a command diagnostic.
+  if (error instanceof TokenRefreshError && !isTokenRefreshTimeout(error)) {
+    error = new OAuthResponseError(
+      `Could not refresh your GitHits sign-in: the sign-in service returned HTTP ${error.status}.`,
+      error.status,
+    );
+  }
+
   if (
+    error instanceof OAuthResponseError ||
     error instanceof KeychainReadTimeoutError ||
     error instanceof SettingsError ||
     error instanceof ApiRateLimitError ||
@@ -66,9 +79,17 @@ export function handleCliError(
     isTokenRefreshTimeout(error)
   ) {
     const mapped =
-      error instanceof SettingsError
+      error instanceof SettingsError || error instanceof OAuthResponseError
         ? error
         : mapGitHitsServiceError("run command", error, "cli");
+    if (error instanceof OAuthNetworkError) {
+      mapped.message = "Could not reach the GitHits sign-in service.";
+    } else if (
+      error instanceof OAuthTimeoutError ||
+      isTokenRefreshTimeout(error)
+    ) {
+      mapped.message = "The GitHits sign-in service did not respond in time.";
+    }
     const output = deps.json
       ? JSON.stringify(buildCliMappedErrorPayload(mapped))
       : formatMappedErrorText(mapped, {

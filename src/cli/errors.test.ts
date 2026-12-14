@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   AuthenticationError,
   FetchTimeoutError,
+  OAuthTimeoutError,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
   SessionIdConfigError,
   TokenRefreshError,
@@ -205,6 +206,35 @@ describe("handleCliError", () => {
     });
   });
 
+  it("reports a retryable OAuth outage without echoing the response body", () => {
+    const error = new TokenRefreshError(
+      503,
+      '{"detail":"fixture-private-detail"}',
+    );
+    expect(captureCliError(error).output).toBe(
+      "Could not refresh your GitHits sign-in: the sign-in service returned HTTP 503.\n\nTry again.\n",
+    );
+    expect(JSON.parse(captureCliError(error, true).output)).toEqual({
+      error:
+        "Could not refresh your GitHits sign-in: the sign-in service returned HTTP 503.",
+      code: "BACKEND_ERROR",
+      retryable: true,
+    });
+  });
+
+  it("identifies an OAuth client deadline and preserves its retry metadata", () => {
+    const timeout = new OAuthTimeoutError(120_000);
+    expect(captureCliError(timeout).output).toBe(
+      "The GitHits sign-in service did not respond in time.\n\nTry again.\n",
+    );
+    expect(JSON.parse(captureCliError(timeout, true).output)).toEqual({
+      error: "The GitHits sign-in service did not respond in time.",
+      code: "TIMEOUT",
+      retryable: true,
+      details: { timeoutMs: 120_000 },
+    });
+  });
+
   it("keeps the issuer response out of the OAuth debug stack", () => {
     process.env.GITHITS_DEBUG = "cli";
     const timeout = new TokenRefreshError(
@@ -225,10 +255,10 @@ describe("handleCliError", () => {
       '{"detail":"fixture gateway timeout"}',
     );
     expect(captureCliError(timeout).output).toBe(
-      "GitHits OAuth request timed out.\n\nTry again.\n",
+      "The GitHits sign-in service did not respond in time.\n\nTry again.\n",
     );
     expect(JSON.parse(captureCliError(timeout, true).output)).toEqual({
-      error: "GitHits OAuth request timed out.",
+      error: "The GitHits sign-in service did not respond in time.",
       code: "TIMEOUT",
       retryable: true,
     });

@@ -33,8 +33,8 @@ export interface TokenManagerDeps {
   authService: AuthService;
   authStorage: LockingAuthStorage;
   mcpUrl: string;
-  /** Return undefined for refresh failures in local status/token probes. */
-  refreshFailureMode?: "throw" | "return-undefined";
+  /** Token export reports exchange errors but handles missing credentials like status. */
+  refreshFailureMode?: "throw" | "throw-exchange-errors" | "return-undefined";
   /**
    * Optional diagnostics breadcrumb store. When present, terminal refresh
    * failures that clear the token record why, so `doctor` can explain it later.
@@ -100,21 +100,24 @@ export function shouldRefreshToken(
  * Single-shot refresh of an expired token.
  * Delegates to a temporary TokenManager instance to avoid logic duplication.
  * Returns the resulting tokens and whether the store holds them, or undefined
- * on failure. Callers report from this result instead of reading the store
- * again, so a stalled read after the exchange cannot fail them.
+ * for missing or rejected credentials. Status also suppresses exchange errors.
+ * Callers use this result directly so a stalled read after refresh cannot fail them.
  */
 export async function refreshExpiredToken(
   authService: AuthService,
   authStorage: LockingAuthStorage,
   mcpUrl: string,
   authDiagnostics: AuthDiagnosticsStore,
+  refreshFailureMode:
+    | "throw-exchange-errors"
+    | "return-undefined" = "return-undefined",
 ): Promise<ExpiredTokenRefresh | undefined> {
   const manager = new TokenManager({
     authService,
     authStorage,
     mcpUrl,
     authDiagnostics,
-    refreshFailureMode: "return-undefined",
+    refreshFailureMode,
   });
   return manager.refreshExpired();
 }
@@ -127,7 +130,9 @@ export class TokenManager implements TokenProvider {
   private readonly authService: AuthService;
   private readonly authStorage: LockingAuthStorage;
   private readonly mcpUrl: string;
-  private readonly refreshFailureMode: "throw" | "return-undefined";
+  private readonly refreshFailureMode: NonNullable<
+    TokenManagerDeps["refreshFailureMode"]
+  >;
   private readonly authDiagnostics?: AuthDiagnosticsStore;
   private cachedToken: TokenData | null = null;
   private softRefreshPromise: Promise<RefreshResult> | null = null;
@@ -275,7 +280,7 @@ export class TokenManager implements TokenProvider {
           () => this.authStorage.loadClient(this.mcpUrl),
         );
         if (!client) {
-          if (this.refreshFailureMode === "return-undefined") {
+          if (this.refreshFailureMode !== "throw") {
             return refreshResult(undefined, false);
           }
           throw new AuthenticationError(
