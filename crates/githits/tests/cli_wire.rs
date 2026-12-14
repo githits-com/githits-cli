@@ -71,6 +71,120 @@ fn kernel_org_target_guidance_precedes_client_configuration() {
 }
 
 #[test]
+fn parser_errors_match_the_typescript_json_envelope_across_commands() {
+    for (args, message) in [
+        (
+            "unknown-command --json",
+            "error: unknown command 'unknown-command'",
+        ),
+        ("pkg nope --json", "error: unknown command 'nope'"),
+        (
+            "pkg inof --json",
+            "error: unknown command 'inof'\n(Did you mean info?)",
+        ),
+        ("auth nope --json", "error: unknown command 'nope'"),
+        ("--json pkg info", "error: unknown option '--json'"),
+        ("--bad --json", "error: unknown option '--bad'"),
+        (
+            "code diff --unknown-option --json",
+            "error: unknown option '--unknown-option'",
+        ),
+        (
+            "auth status --zzzz --json",
+            "error: unknown option '--zzzz'",
+        ),
+        (
+            "pkg info --verbse --json",
+            "error: unknown option '--verbse'\n(Did you mean --verbose?)",
+        ),
+        (
+            "pkg info --json --invalid=abc",
+            "error: unknown option '--invalid=abc'",
+        ),
+        ("pkg deps --json", "error: missing required argument 'spec'"),
+        (
+            "pkg vulns --json",
+            "error: missing required argument 'spec'",
+        ),
+        (
+            "pkg changelog --json",
+            "error: missing required argument 'spec'",
+        ),
+        ("resolve --json", "error: missing required argument 'name'"),
+        (
+            "resolve --query q a b --json",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "pkg info foo bar --json",
+            "error: too many arguments for 'info'. Expected 1 argument but got 2.",
+        ),
+        (
+            "doctor foo --json",
+            "error: too many arguments for 'doctor'. Expected 0 arguments but got 1.",
+        ),
+        (
+            "pkg info --json --package",
+            "error: option '--package <spec>' argument missing",
+        ),
+        (
+            "resolve a --json -n",
+            "error: option '-n, --limit <n>' argument missing",
+        ),
+        (
+            "research --json --source-format",
+            "error: option '--source-format <format>' argument missing",
+        ),
+        (
+            "login --json --port bad",
+            "error: option '--port <port>' argument 'bad' is invalid. Port must be an integer between 1 and 65535.",
+        ),
+        (
+            "login --json --port",
+            "error: option '--port <port>' argument missing",
+        ),
+        (
+            "login --port --json",
+            "error: option '--port <port>' argument '--json' is invalid. Port must be an integer between 1 and 65535.",
+        ),
+        (
+            "search q --in npm:x --source bad --json",
+            "Unsupported source 'bad'.",
+        ),
+        (
+            "search q --in npm:x --category bad --json",
+            "error: option '--category <category>' argument 'bad' is invalid. Allowed choices are callable, type, module, data, documentation.",
+        ),
+    ] {
+        let output = without_npm_update_check()
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args}");
+        assert!(output.stdout.is_empty(), "{args}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&stderr).unwrap_or_else(|_| panic!("{args}: {stderr}")),
+            serde_json::json!({"error":message,"code":"INVALID_ARGUMENT","retryable":false}),
+            "{args}"
+        );
+    }
+}
+
+#[test]
+fn unknown_commands_without_json_keep_native_usage() {
+    let output = without_npm_update_check()
+        .arg("unknown-command")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("unrecognized subcommand 'unknown-command'"));
+    assert!(stderr.contains("Usage: githits"));
+}
+
+#[test]
 fn malformed_package_info_commands_keep_the_json_error_contract() {
     for (args, message) in [
         (
