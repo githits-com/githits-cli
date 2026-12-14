@@ -444,6 +444,39 @@ mod tests {
     }
 
     #[test]
+    fn windows_sign_in_replaces_both_records_and_cleans_up_old_chunks() {
+        let storage = ChunkFixture::seeded(false);
+        storage.entries.lock().unwrap().extend([
+            ("client".into(), "CHUNKED:old:2".into()),
+            ("client:chunk:old:0".into(), "old-".into()),
+            ("client:chunk:old:1".into(), "registration".into()),
+        ]);
+        let tokens = "t".repeat(1400);
+        let client = "c".repeat(1300);
+        write_chunked(
+            &storage,
+            "entry",
+            &tokens,
+            Some(("client".into(), client.clone())),
+        )
+        .unwrap();
+        for (account, expected) in [("entry", tokens), ("client", client)] {
+            assert_eq!(
+                read_chunked(account, |key| storage.read(key)).unwrap(),
+                Some(expected)
+            );
+            for i in 0..2 {
+                assert!(
+                    storage
+                        .read(&format!("{account}:chunk:old:{i}"))
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn windows_sign_in_timeout_keeps_old_chunks_reachable_for_logout() {
         for account in ["client", "entry"] {
             let mut storage = ChunkFixture::seeded(false);
