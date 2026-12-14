@@ -92,6 +92,10 @@ fn parser_errors_match_the_typescript_json_envelope_across_commands() {
             "error: option '-n, --limit <n>' argument missing",
         ),
         ("login foo --json", "error: unknown option '--json'"),
+        ("login --json --bogus", "error: unknown option '--json'"),
+        ("login --bogus --json", "error: unknown option '--bogus'"),
+        ("grep pat -zq --json", "error: unknown option '-zq'"),
+        ("pkg info foo -vzq --json", "error: unknown option '-zq'"),
         (
             "pkg info🦀 --json",
             "error: unknown command 'info🦀'\n(Did you mean info?)",

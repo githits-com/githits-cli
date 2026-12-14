@@ -119,8 +119,29 @@ fn message(command: &Command, args: &[OsString], error: &Error) -> String {
             let option = args
                 .iter()
                 .filter_map(|s| s.to_str())
-                .find(|s| *s == arg || s.split_once('=').is_some_and(|(key, _)| key == arg))
-                .unwrap_or(&arg);
+                .find_map(|token| {
+                    // Login's diagnostic parse recognizes --json only to validate
+                    // the port. It is still an unknown option in input order.
+                    if (name == "login" && token == "--json")
+                        || token == arg
+                        || token.split_once('=').is_some_and(|(key, _)| key == arg)
+                    {
+                        return Some(token.to_owned());
+                    }
+                    // Clap names the first rejected letter. Commander reports the
+                    // unconsumed suffix of a group of short flags.
+                    if !arg.starts_with('-') || arg.starts_with("--") {
+                        return None;
+                    }
+                    let flags = token.strip_prefix('-')?;
+                    let suffix = flags.trim_start_matches(|c| {
+                        command
+                            .get_arguments()
+                            .any(|a| a.get_short() == Some(c) && !a.get_action().takes_values())
+                    });
+                    suffix.starts_with(&arg[1..]).then(|| format!("-{suffix}"))
+                })
+                .unwrap_or(arg);
             let hint = option
                 .strip_prefix("--")
                 .map(|word| {
