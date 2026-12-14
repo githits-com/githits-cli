@@ -197,6 +197,23 @@ export async function runAuthLifecycleSmoke(
           new Response(null, { status: 429, headers: { "Retry-After": "7" } }),
         "Too many GitHits sign-in requests. Try again in 7 seconds.\n",
       ],
+      ...[
+        ["not-a-url", "an invalid URL"],
+        ["http://example.test", "an insecure URL"],
+        ["https://fixture@example.test", "a URL with a user name or password"],
+      ].map(
+        ([url, reason]) =>
+          [
+            () =>
+              Response.json({
+                authorization_endpoint: url,
+                registration_endpoint: url,
+                token_endpoint: url,
+              }),
+            `The GitHits sign-in service returned ${reason}.\n\nIf this keeps happening, contact support@githits.com.\n`,
+            true,
+          ] as const,
+      ),
       [() => new Response("invalid JSON"), incomplete, true],
       [() => new Response("invalid JSON"), incomplete],
       [() => Response.json({}), incomplete, true],

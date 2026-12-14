@@ -4,6 +4,7 @@ import {
   type LoginFlowResult,
   type LoginOptions,
   printAutoLoginRecoveryHint,
+  printLoginFailure,
 } from "../commands/login.js";
 import type { AuthSessionMetadata } from "../services/auth-session-metadata-storage.js";
 import { getCommandPath, maybeAutoLoginBeforeCommand } from "./auto-login.js";
@@ -104,9 +105,11 @@ export function createRootCliPreAction(
       return;
     }
 
-    console.error(`${failureMessage}\n`);
-    if (authResult.action) console.error(authResult.action);
-    else printAutoLoginRecoveryHint(failureMessage);
+    printLoginFailure(
+      failureMessage,
+      authResult.action,
+      printAutoLoginRecoveryHint,
+    );
     (deps.exit ?? process.exit)(1);
   };
 }

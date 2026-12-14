@@ -1,4 +1,9 @@
-import { createServer, type Server, type ServerResponse } from "node:http";
+import {
+  createServer,
+  type Server,
+  type ServerResponse,
+  validateHeaderValue,
+} from "node:http";
 import type { Socket } from "node:net";
 import {
   ApiRateLimitError,
@@ -235,18 +240,9 @@ export class AuthServiceImpl implements AuthService {
 
     const data = parseSignInResponse(text, OAUTH_METADATA_SCHEMA);
     return {
-      authorizationEndpoint: validateServiceUrl(
-        data.authorization_endpoint,
-        "OAuth authorization endpoint",
-      ),
-      tokenEndpoint: validateServiceUrl(
-        data.token_endpoint,
-        "OAuth token endpoint",
-      ),
-      registrationEndpoint: validateServiceUrl(
-        data.registration_endpoint,
-        "OAuth registration endpoint",
-      ),
+      authorizationEndpoint: discoveredUrl(data.authorization_endpoint),
+      tokenEndpoint: discoveredUrl(data.token_endpoint),
+      registrationEndpoint: discoveredUrl(data.registration_endpoint),
     };
   }
 
@@ -549,6 +545,31 @@ function isRejectedOAuthClient(
   );
 }
 
+/** A bad URL returned by discovery is a service failure, not a local setting. */
+function discoveredUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new OAuthResponseError(
+      "The GitHits sign-in service returned an invalid URL.",
+    );
+  }
+  try {
+    validateServiceUrl(value, "GitHits sign-in URL");
+  } catch {
+    throw new OAuthResponseError(
+      "The GitHits sign-in service returned an insecure URL.",
+    );
+  }
+  if (url.username || url.password) {
+    throw new OAuthResponseError(
+      "The GitHits sign-in service returned a URL with a user name or password.",
+    );
+  }
+  return value;
+}
+
 const OAUTH_METADATA_SCHEMA = z.object({
   authorization_endpoint: z.string().min(1),
   token_endpoint: z.string().min(1),
@@ -570,15 +591,23 @@ const EXPIRES_IN_SCHEMA = z
       .transform(Number),
   ])
   .pipe(z.number().positive())
-  .refine((seconds) =>
-    Number.isFinite(new Date(Date.now() + seconds * 1000).getTime()),
+  // The shared session file uses a four-digit year on both hosts.
+  .refine(
+    (seconds) => new Date(Date.now() + seconds * 1000).getUTCFullYear() <= 9999,
   );
 
 // Both exchange and refresh must produce a usable HTTP header before saving.
 const ACCESS_TOKEN_SCHEMA = z
   .string()
   .min(1)
-  .refine((value) => !/[\r\n\0]/.test(value));
+  .refine((value) => {
+    try {
+      validateHeaderValue("Authorization", `Bearer ${value}`);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 
 const TOKEN_RESPONSE_SCHEMA = z.object({
   access_token: ACCESS_TOKEN_SCHEMA,

@@ -5950,6 +5950,48 @@ describe("initAction", () => {
       );
     });
 
+    it("defaults to continuing setup after a sign-in service response error", async () => {
+      const fs = createFsWithDetection([
+        "/home/test/.cursor",
+        "/home/test/.codeium/windsurf",
+      ]);
+      const promptService = createLocalFirstPromptService({
+        confirm3: mock(() => Promise.resolve("yes" as ConfirmChoice)),
+        select: mock((message, choices, defaultValue) => {
+          if (String(message).includes("Authentication failed")) {
+            expect(defaultValue).toBe("continue_without_auth");
+            return Promise.resolve("continue_without_auth");
+          }
+          return Promise.resolve(defaultValue ?? choices[0]?.value);
+        }),
+      });
+      const discoverEndpoints = mock(() =>
+        Promise.reject(
+          new OAuthResponseError(
+            "The GitHits sign-in service returned an incomplete response.",
+          ),
+        ),
+      );
+      await initAction(
+        {},
+        {
+          fileSystemService: fs,
+          promptService,
+          execService: createMockExecService(),
+          createLoginDeps: async () => ({
+            authService: createMockAuthService({ discoverEndpoints }),
+            authStorage: createMockAuthStorage(),
+            browserService: createMockBrowserService(),
+            mcpUrl: "https://mcp.githits.com",
+          }),
+        },
+      );
+      expect(discoverEndpoints).toHaveBeenCalledTimes(1);
+      expect(normalizeHumanOutput()).toContain(
+        "Continuing without authentication",
+      );
+    });
+
     it("reaches browser login again when retrying after an OAuth failure", async () => {
       const fs = createFsWithDetection([
         "/home/test/.cursor",
@@ -6304,6 +6346,10 @@ describe("initAction", () => {
             msg.includes("Continuing without authentication"),
           ),
         ).toBe(true);
+        expect(normalizeHumanOutput()).toContain("Could not start sign-in:");
+        expect(normalizeHumanOutput()).not.toContain(
+          "Login failed: Could not start sign-in:",
+        );
         if (failure instanceof OAuthResponseError) {
           expect(getLogOutput().join("\n")).toContain(
             "If this keeps happening, contact support@githits.com.",

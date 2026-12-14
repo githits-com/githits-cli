@@ -65,6 +65,9 @@ class Fixture(BaseHTTPRequestHandler):
         body = self.rfile.read(length)
         if self.server.mode == f"malformed-{path}":
             self.reply_bytes(b"{", 200, "application/json")
+        elif path == DISCOVER and self.server.mode.startswith("bad-url:"):
+            self.reply({f"{name}_endpoint": self.server.mode.removeprefix("bad-url:")
+                        for name in ("authorization", "registration", "token")})
         elif path == DISCOVER:
             self.reply({f"{name}_endpoint": self.server.base + route for name, route in [
                 ("authorization", "/authorize"), ("registration", "/register"),
@@ -596,8 +599,25 @@ def check(server, entry, research_path):
 
     eligible = ["pkg", "info", "npm:express", "--json"]
     action = "If this keeps happening, contact support@githits.com."
+    for url, reason in [
+        ("not-a-url", "an invalid URL"),
+        ("http://example.test", "an insecure URL"),
+        ("https://fixture@example.test", "a URL with a user name or password"),
+    ]:
+        code, stdout, stderr, calls = run(server, entry, eligible, mode=f"bad-url:{url}")
+        assert code == 1 and not stdout and calls == [("GET", DISCOVER)]
+        assert json.loads(stderr.splitlines()[-1]) == {
+            "error": f"Could not start sign-in: The GitHits sign-in service returned {reason}.",
+            "code": "AUTH_REQUIRED", "retryable": False, "details": {"action": action},
+        }
+    code, terminal, _, calls = run(
+        server, entry, eligible[:-1], mode=f"malformed-{DISCOVER}", stderr_width=44,
+    )
+    assert code == 1 and calls == [("GET", DISCOVER)]
+    assert action in " ".join(terminal.split())
+    assert all(len(line) <= 44 for line in terminal[terminal.index("Could not start"):].splitlines())
     for path in (DISCOVER, "/register", "/token"):
-        prefix = "" if path == "/token" else "Could not start sign-in: "
+        prefix = "Could not finish sign-in: " if path == "/token" else "Could not start sign-in: "
         message = prefix + "The GitHits sign-in service returned an incomplete response."
         for args in (eligible, eligible[:-1]):
             code, stdout, stderr, calls = run(server, entry, args, mode=f"malformed-{path}")

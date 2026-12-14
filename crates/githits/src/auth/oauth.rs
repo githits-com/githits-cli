@@ -96,16 +96,12 @@ pub(super) fn transport() -> Result<Client, Failure> {
 pub(super) enum DiscoveryError {
     Failed(Failure),
     Status(StatusCode),
-    InvalidServiceUrl(&'static str),
 }
 
 impl DiscoveryError {
     pub(super) fn login_failure(self) -> Failure {
         match self {
             Self::Failed(error) => error,
-            Self::InvalidServiceUrl(reason) => protocol_error(format!(
-                "the sign-in service returned {reason}. {SERVICE_URL_ADVICE}"
-            )),
             Self::Status(status) => http_error("The GitHits sign-in service returned", status),
         }
     }
@@ -114,9 +110,6 @@ impl DiscoveryError {
         match self {
             Self::Failed(error) => error,
             Self::Status(StatusCode::GATEWAY_TIMEOUT) => timeout_error(),
-            Self::InvalidServiceUrl(reason) => protocol_error(format!(
-                "The sign-in service returned {reason}. {SERVICE_URL_ADVICE}"
-            )),
             Self::Status(status) => http_error("The GitHits sign-in service returned", status),
         }
     }
@@ -256,8 +249,9 @@ impl Endpoints {
             .bytes()
             .await
             .map_err(|error| network_error(error, started))?;
+        let data: Value = serde_json::from_slice(&bytes).map_err(|_| incomplete_response())?;
         let registration: Registration =
-            serde_json::from_slice(&bytes).map_err(|_| incomplete_response())?;
+            serde_json::from_value(data).map_err(|_| incomplete_response())?;
         if registration.client_id.is_empty() || registration.client_secret.is_empty() {
             return Err(incomplete_response());
         }
@@ -393,19 +387,17 @@ pub(super) fn bounded_line(value: &str) -> String {
     String::from_utf16_lossy(&units)
 }
 
-pub(super) const SERVICE_URL_ADVICE: &str = "Contact support@githits.com.";
-
 fn oauth_url(value: &str) -> Result<Url, DiscoveryError> {
-    use DiscoveryError::InvalidServiceUrl;
-    let url = Url::parse(value).map_err(|_| InvalidServiceUrl("an invalid URL"))?;
+    let invalid = |reason| DiscoveryError::Failed(response_error(reason));
+    let url = Url::parse(value).map_err(|_| invalid("an invalid URL"))?;
     let https = url.scheme() == "https";
     let loopback = url.scheme() == "http"
         && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if !(https || loopback) {
-        return Err(InvalidServiceUrl("an insecure URL"));
+        return Err(invalid("an insecure URL"));
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err(InvalidServiceUrl("a URL with a user name or password"));
+        return Err(invalid("a URL with a user name or password"));
     }
     Ok(url)
 }
@@ -415,9 +407,13 @@ pub(super) fn protocol_error(message: impl Into<String>) -> Failure {
 }
 
 pub(super) fn incomplete_response() -> Failure {
+    response_error("an incomplete response")
+}
+
+fn response_error(reason: &str) -> Failure {
     Failure {
         details: Some(json!({"action": "If this keeps happening, contact support@githits.com."})),
-        ..protocol_error("The GitHits sign-in service returned an incomplete response.")
+        ..protocol_error(format!("The GitHits sign-in service returned {reason}."))
     }
 }
 

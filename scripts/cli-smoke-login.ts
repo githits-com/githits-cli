@@ -487,7 +487,9 @@ async function runLogin(
         "missing-token",
       ].includes(outcome)
     ) {
-      const prefix = callbackNeeded ? "" : "Could not start sign-in: ";
+      const prefix = callbackNeeded
+        ? "Could not finish sign-in: "
+        : "Could not start sign-in: ";
       deepStrictEqual(
         stderr.replaceAll("\r\n", "\n"),
         `${prefix}The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n`,

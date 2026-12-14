@@ -2841,9 +2841,12 @@ async function runInitAuthentication(
     }
 
     const loginError = loginResult.message.replaceAll("\n", "\n    ");
-    printTask("warning", `Login failed: ${loginError}`, undefined, useColors);
+    const warning = /^Could not (?:start|finish) sign-in: /.test(loginError)
+      ? loginError
+      : `Login failed: ${loginError}`;
+    printTask("warning", warning, undefined, useColors);
     console.log();
-    if (loginResult.action) console.log(`    ${loginResult.action}\n`);
+    if (loginResult.action) printInitProse(`    ${loginResult.action}\n`);
     else printAuthRecoveryHint(useColors);
 
     if (options.yes) {
@@ -2856,7 +2859,7 @@ async function runInitAuthentication(
       choice = await promptService.select(
         "  Authentication failed. What would you like to do?",
         AUTH_RECOVERY_CHOICES,
-        "retry",
+        loginResult.action ? "continue_without_auth" : "retry",
       );
     } catch (err) {
       if (err instanceof ExitPromptError) {

@@ -2526,12 +2526,10 @@ fn login_explains_invalid_service_urls_without_echoing_them() {
         assert!(result.stdout.is_empty(), "unexpected login recovery");
         assert_eq!(result.status.code(), Some(1));
         let text = String::from_utf8(result.stderr).unwrap();
-        assert!(!text.ends_with("\n\n"));
-        assert!(text.lines().all(|line| line.len() <= 80));
         assert_eq!(
-            text.lines().collect::<Vec<_>>().join(" "),
+            text,
             format!(
-                "Could not start sign-in: the sign-in service returned {reason}. Contact support@githits.com."
+                "Could not start sign-in: The GitHits sign-in service returned {reason}.\n\nIf this keeps happening, contact support@githits.com.\n"
             )
         );
         assert_eq!(server.join().unwrap().len(), 1);

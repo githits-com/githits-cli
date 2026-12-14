@@ -55,9 +55,13 @@ OAuth discovery, registration, exchange, and refresh validate endpoint schemes i
 When a successful discovery, registration, token exchange or refresh response
 is invalid JSON or fails schema validation, both CLIs report an incomplete
 sign-in response and give the support address. Discovery and registration
-during login add the sign-in start prefix. Automatic sign-in keeps
+during login explain that sign-in could not start. Code exchange explains
+that sign-in could not finish. Automatic sign-in keeps
 `AUTH_REQUIRED` in JSON. Refresh keeps `PROTOCOL_ERROR`. Both carry the
 support instruction in `details.action` and do not recommend automatic retry.
+Discovery distinguishes invalid URLs, insecure URLs and URLs containing
+credentials without printing the returned value. Interactive setup defaults
+to continuing without sign-in after these service failures.
 An invalid environment selector is a configuration error. A local login check
 that needs no network still skips selector validation.
 

@@ -1,9 +1,10 @@
 import {
+  getGitHitsEnvironment,
   isFetchTimeoutError,
   KeychainReadTimeoutError,
   normalizeSingleLineText,
-  ServiceUrlConfigError,
 } from "@githits/core-internal";
+import { wrapTerminalProse } from "@githits/mcp/internal";
 import type { Command } from "commander";
 import { createAuthCommandDependencies } from "../container.js";
 import {
@@ -151,6 +152,7 @@ export async function loginFlow(
     output.write("Signing in again...\n");
   }
 
+  getGitHitsEnvironment();
   const persistenceError = await preflightAuthPersistence(authStorage, mcpUrl);
   if (persistenceError) return persistenceError;
 
@@ -330,7 +332,7 @@ export async function loginFlow(
     if (error instanceof OAuthResponseError && error.details) {
       return {
         status: "failed",
-        message: error.message,
+        message: `Could not finish sign-in: ${error.message}`,
         action: error.details.action,
       };
     }
@@ -390,7 +392,6 @@ async function clearRejectedClient(
 }
 
 function signInStartFailure(error: unknown): LoginFlowResult {
-  if (error instanceof ServiceUrlConfigError) throw error;
   if (isFetchTimeoutError(error) || isAbortError(error)) {
     return {
       status: "failed",
@@ -450,14 +451,31 @@ export async function loginAction(
   }
 
   if (result.status === "failed") {
-    console.error(`${result.message}\n`);
-    if (result.action) console.error(result.action);
-    else printLoginRecoveryHint(result.message);
+    printLoginFailure(result.message, result.action, printLoginRecoveryHint);
     process.exit(1);
   }
 
   console.log(`${result.message}\n`);
   console.log("You're ready to use GitHits.");
+}
+
+/** Keep a service-provided recovery action separate from generic login advice. */
+export function printLoginFailure(
+  message: string,
+  action: string | undefined,
+  recover: (message: string) => void,
+): void {
+  if (action) {
+    const text = `${message}\n\n${action}`;
+    console.error(
+      process.stderr.isTTY
+        ? wrapTerminalProse(text, process.stderr.columns).join("\n")
+        : text,
+    );
+    return;
+  }
+  console.error(`${message}\n`);
+  recover(message);
 }
 
 function printLoginRecoveryHint(message: string): void {

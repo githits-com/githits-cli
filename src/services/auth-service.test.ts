@@ -200,7 +200,9 @@ describe("AuthServiceImpl", () => {
 
       await expect(
         injectedService.discoverEndpoints("https://mcp.example.com"),
-      ).rejects.toThrow("OAuth token endpoint");
+      ).rejects.toThrow(
+        "The GitHits sign-in service returned an insecure URL.",
+      );
     });
   });
 
@@ -422,6 +424,8 @@ describe("AuthServiceImpl", () => {
         },
         { access_token: 123, refresh_token: "refresh-token" },
         { access_token: "invalid\nheader", refresh_token: "refresh-token" },
+        { access_token: "invalid\u0001header", refresh_token: "refresh-token" },
+        { access_token: "invalidπheader", refresh_token: "refresh-token" },
         {
           access_token: "access-token",
           refresh_token: "refresh-token",

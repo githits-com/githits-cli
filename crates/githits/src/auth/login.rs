@@ -228,7 +228,9 @@ impl LoginArgs {
                     return Err(error);
                 }
                 if login_action(&error.failure).is_some() {
-                    return Err(*error.failure);
+                    let mut failure = *error.failure;
+                    failure.message = format!("Could not finish sign-in: {}", failure.message);
+                    return Err(failure);
                 }
                 return Err(protocol_error(format!(
                     "Failed to complete authentication: {}",
@@ -331,13 +333,19 @@ fn start_failure(mut error: Failure) -> Failure {
     }
 }
 
-pub(super) fn login_action(error: &Failure) -> Option<&str> {
+fn login_action(error: &Failure) -> Option<&str> {
     error.details.as_ref()?.get("action")?.as_str()
 }
 
 pub(super) fn write_login_failure(error: &Failure, recovery: fn(&str)) {
     if let Some(action) = login_action(error) {
-        super::write_stderr(format_args!("{}\n\n{action}", error.message));
+        use std::io::IsTerminal;
+        let text = format!("{}\n\n{action}", error.message);
+        super::write_stderr(if std::io::stderr().is_terminal() {
+            githits_tools::wrap_terminal_prose(&text, crate::terminal::stderr_width(80))
+        } else {
+            text
+        });
         return;
     }
     write_login_error(&error.message);
@@ -349,13 +357,6 @@ pub(super) fn write_login_failure(error: &Failure, recovery: fn(&str)) {
 fn write_login_error(message: &str) {
     use std::io::IsTerminal;
 
-    if message.ends_with(oauth::SERVICE_URL_ADVICE) {
-        super::write_stderr(githits_tools::wrap_terminal_prose(
-            message,
-            crate::terminal::stderr_width(80),
-        ));
-        return;
-    }
     // Preserve structured storage guidance and the piped error format.
     if std::io::stderr().is_terminal() && !message.contains('\n') {
         let prose = githits_tools::wrap_terminal_prose(message, crate::terminal::stderr_width(80));
@@ -373,9 +374,7 @@ pub(super) fn needs_login_recovery(error: &Failure) -> bool {
 }
 
 fn recovery(message: &str) {
-    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE)
-        || message.ends_with(oauth::SERVICE_URL_ADVICE)
-    {
+    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE) {
         return;
     }
     println!("Recovery steps:");
@@ -394,9 +393,7 @@ fn recovery(message: &str) {
 }
 
 pub(super) fn auto_login_recovery(message: &str) {
-    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE)
-        || message.ends_with(oauth::SERVICE_URL_ADVICE)
-    {
+    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE) {
         return;
     }
     if message == TIMEOUT_MESSAGE {
