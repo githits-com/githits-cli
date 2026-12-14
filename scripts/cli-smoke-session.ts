@@ -72,25 +72,34 @@ if (npm)
     fs.writeFileSync(${JSON.stringify(caller)},String(process.ppid));
 `,
   );
+const registry = process.env.npm_config_registry;
+const proxy = process.env.HTTPS_PROXY;
+if (npm) {
+  const local = /^http:\/\/127\.0\.0\.1:\d+$/;
+  ok(
+    registry && local.test(registry) && proxy && local.test(proxy),
+    "The npm rehearsal requires a loopback registry and proxy",
+  );
+}
 const env = {
   ...isolated.env,
   ...(npm
     ? {
-        ...Object.fromEntries(
-          Object.entries(process.env).filter(
-            ([key]) =>
-              key.startsWith("npm_config_") ||
-              [
-                "HTTPS_PROXY",
-                "HTTP_PROXY",
-                "NO_PROXY",
-                "XDG_CONFIG_HOME",
-                "APPDATA",
-                "HOME",
-                "USERPROFILE",
-              ].includes(key),
-          ),
-        ),
+        // Only the rehearsal's physical cache and seeded update record are shared.
+        npm_config_registry: registry as string,
+        npm_config_cache: join(process.cwd(), "cache"),
+        npm_config_prefix: join(isolated.root, "prefix"),
+        npm_config_userconfig: join(isolated.root, "user.npmrc"),
+        npm_config_globalconfig: join(isolated.root, "global.npmrc"),
+        npm_config_audit: "false",
+        npm_config_fund: "false",
+        npm_config_update_notifier: "false",
+        npm_config_fetch_retries: "0",
+        HTTP_PROXY: proxy as string,
+        HTTPS_PROXY: proxy as string,
+        NO_PROXY: "localhost,127.0.0.1",
+        XDG_CONFIG_HOME: process.cwd(),
+        APPDATA: process.cwd(),
         NODE_OPTIONS: `--require "${observer.replaceAll("\\", "/")}"`,
       }
     : { npm_lifecycle_event: "npx" }),

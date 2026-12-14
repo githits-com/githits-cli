@@ -168,7 +168,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$REVISION"
           bun install --frozen-lockfile
           bun -e 'import {targets} from "./src/cli/native-targets.mjs";import {verify} from "./scripts/native-npm/verify.ts";await verify("packs",targets.find(t=>t.triple===process.env.TARGET),process.env.REVISION,process.env.NODE_PIN)' | tee report.jsonl
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - if: always() && hashFiles('report.jsonl') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: launch-${{ matrix.triple }}-${{ matrix.node }}
           path: report.jsonl

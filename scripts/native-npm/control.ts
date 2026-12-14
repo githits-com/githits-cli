@@ -32,12 +32,18 @@ export async function dependencies(dir: string): Promise<void> {
       id,
     );
     const file = `${name.split("/").at(-1)}-${id.slice(name.length + 1)}.tgz`;
-    const response = await fetch(
-      `https://registry.npmjs.org/${name}/-/${file}`,
-      { redirect: "error" },
-    );
-    assert(response.ok, `${id}: ${response.status}`);
-    const bytes = await response.bytes();
+    const signal = AbortSignal.timeout(15_000);
+    let bytes: Uint8Array;
+    try {
+      const response = await fetch(
+        `https://registry.npmjs.org/${name}/-/${file}`,
+        { redirect: "error", signal },
+      );
+      assert(response.ok, `${id}: ${response.status}`);
+      bytes = await response.bytes();
+    } catch (error) {
+      throw new Error(`Could not download ${id}`, { cause: error });
+    }
     assert.equal(
       `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
       hash,

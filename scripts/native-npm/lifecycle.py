@@ -19,28 +19,39 @@ const fs = require("node:fs");
 const path = require("node:path");
 const entry = fs.realpathSync(process.argv[1]);
 if (path.basename(entry) === "cli.js") {
-  const record = (child) => fs.writeFileSync("entry.json", JSON.stringify({
-    entry, pid:process.pid, child, args:process.argv.slice(2), cwd:process.cwd()
-  }));
-  record();
+  const record = (child) => {
+    fs.writeFileSync("entry.tmp", JSON.stringify({
+      entry, pid:process.pid, child, args:process.argv.slice(2), cwd:process.cwd()
+    }));
+    fs.renameSync("entry.tmp","entry.json");
+  };
+  if (process.env.REHEARSAL_RUNTIME === "js") record();
   const cp = require("node:child_process");
   const spawn = cp.spawn;
   cp.spawn = (...args) => {
     const child = spawn(...args);
-    record(child.pid);
+    // Let the launcher register signal handlers before reporting its PID.
+    queueMicrotask(() => record(child.pid));
     return child;
   };
   require("node:module").syncBuiltinESMExports();
 }
 """)
+os.environ["REHEARSAL_RUNTIME"] = runtime
 os.environ["NODE_OPTIONS"] = f'--require "{observer.as_posix()}"'
 
 
 def observed(args):
+    # The native child can respond before spawn() returns to the launcher.
+    deadline = time.monotonic() + 5
+    while not trace.exists():
+        assert time.monotonic() < deadline, "Missing launcher record"
+        time.sleep(0.02)
     record = json.loads(trace.read_text())
+    trace.unlink()
+    assert ("child" in record) == (runtime == "native"), record
     assert Path(record["entry"]).is_relative_to(home / ("cache" if kind == "npx" else "prefix"))
     assert record["args"] == args and Path(record["cwd"]) == home, record
-    assert ("child" in record) == (runtime == "native"), record
     return record
 
 
@@ -67,6 +78,12 @@ def require_exit(pid):
             return
         time.sleep(0.02)
     raise AssertionError(f"Process {pid} survived shutdown")
+
+
+def check_shutdown(entry):
+    require_exit(entry["pid"])
+    if runtime == "native":
+        require_exit(entry["child"])
 
 
 def stop(method):
@@ -111,9 +128,7 @@ def stop(method):
         code = proc.wait(timeout=10)
         if method == "eof":
             assert code == 0
-        for pid in (entry["pid"], entry.get("child")):
-            if pid:
-                require_exit(pid)
+        check_shutdown(entry)
         assert not proc.stdout.read()
         return code
     finally:
@@ -158,9 +173,7 @@ def terminal(interrupt):
         code = proc.wait(timeout=10)
         if not interrupt:
             assert code == 0
-        for pid in (entry["pid"], entry.get("child")):
-            if pid:
-                require_exit(pid)
+        check_shutdown(entry)
         return code
     finally:
         if proc.poll() is None:

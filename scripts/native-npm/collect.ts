@@ -108,6 +108,7 @@ export async function collect(
       { cwd: tree },
     );
   }
+  await dependencies(out);
   const sizes = Object.fromEntries(
     (await readdir(out)).map((name) => [name, Bun.file(join(out, name)).size]),
   );
@@ -115,5 +116,4 @@ export async function collect(
     join(out, "manifest.json"),
     JSON.stringify({ commit, release, builds, sizes }, null, 2),
   );
-  await dependencies(out);
 }

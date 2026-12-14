@@ -92,3 +92,29 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
+
+it("rejects ambient npm configuration before running a session probe", async () => {
+  const probe = Bun.spawn(
+    [
+      process.execPath,
+      "scripts/cli-smoke-session.ts",
+      "--cli-bin",
+      process.execPath,
+      "--npm",
+    ],
+    {
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        npm_config_registry: "https://example.invalid",
+      },
+      stderr: "pipe",
+      stdout: "ignore",
+    },
+  );
+  const stderr = await new Response(probe.stderr).text();
+  expect(await probe.exited).not.toBe(0);
+  expect(stderr).toContain(
+    "The npm rehearsal requires a loopback registry and proxy",
+  );
+});
