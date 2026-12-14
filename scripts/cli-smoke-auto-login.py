@@ -458,6 +458,11 @@ def check(server, entry, research_path):
         assert code == 0 and json.loads(stdout) == {"terms_required": True}
         assert stderr == "" and calls == [("GET", SETTINGS)], seed
 
+    code, stdout, stderr, calls = run(
+        server, entry, [*TERMS_ACCEPT, "--yes"], mode="refresh-save", seed="stored", tty=(False, False), stderr_width=24,
+    )
+    assert code == 0 and "Terms of Service accepted." in stdout
+    assert "githits login --force" in stderr.splitlines()
     for mode in ("refresh-save", "refresh-save-required"):
         code, stdout, stderr, calls = run(
             server, entry, [*TERMS_ACCEPT, "--yes", "--json"], mode=mode,
@@ -470,9 +475,10 @@ def check(server, entry, research_path):
         assert calls[-3:] == [("POST", ACCEPT), ("GET", DISCOVER), ("POST", "/token")]
 
     # A privileged process can still write in the read-only fixture directory.
-    if os.geteuid() != 0:
+    for interactive in ([False, True] if os.geteuid() != 0 else []):
         code, stdout, stderr, calls = run(
-            server, entry, [*TERMS_ACCEPT, "--yes", "--json"], seed="proactive", tty=(False, False),
+            server, entry, [*TERMS_ACCEPT, "--yes", "--json"], seed="proactive",
+            tty=(interactive, interactive),
         )
         result = json.loads(stdout)
         assert code == 0 and result["accepted"] is True

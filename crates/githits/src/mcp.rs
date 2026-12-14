@@ -372,6 +372,7 @@ fn keychain_wait_notice(
     let cancelled = context.ct.clone();
     let wait_reported = AtomicBool::new(false);
     let request_level = context.meta.log_level();
+    let modern = context.peer.peer_info().is_none();
     // A notice can fire from a plain thread that watches a keychain write.
     let runtime = tokio::runtime::Handle::current();
     crate::auth::WaitNotice::new(move |notice| {
@@ -403,7 +404,7 @@ fn keychain_wait_notice(
         runtime.spawn(async move {
             if let Some(progress) = progress {
                 progress.send(None, message).await;
-            } else if level as u8 >= threshold {
+            } else if (!modern || request_level.is_some()) && level as u8 >= threshold {
                 let _ = peer
                     .notify_logging_message(
                         model::LoggingMessageNotificationParam::new(level, json!(message))

@@ -1,7 +1,7 @@
 import { TERMS_URL } from "@githits/core-internal";
 import { requireAuth } from "@githits/mcp/internal";
 import { type Command, InvalidArgumentError } from "commander";
-import { createContainer } from "../container.js";
+import { createContainer, type Dependencies } from "../container.js";
 import type { PromptService } from "../services/prompt-service.js";
 import { PromptServiceImpl } from "../services/prompt-service.js";
 import { createCliFetch } from "../services/proxy-fetch.js";
@@ -53,8 +53,13 @@ export interface SettingsTermsConfirmation {
 export type SettingsDependenciesFactory =
   () => Promise<SettingsCommandDependencies>;
 
+type SettingsContainer = Pick<
+  Dependencies,
+  "hasValidToken" | "mcpUrl" | "tokenProvider" | "refreshAfterTerms"
+>;
+
 interface SettingsRegistrationOptions {
-  autoLogin?: (command: Command) => Promise<void>;
+  autoLogin?: (command: Command) => Promise<SettingsContainer | undefined>;
   termsConfirmation?: SettingsTermsConfirmation;
 }
 
@@ -182,6 +187,7 @@ export function registerSettingsCommand(
   program: Command,
   dependenciesFactory: (
     accountsUrl: string,
+    authenticated?: SettingsContainer,
   ) => Promise<SettingsCommandDependencies> = createSettingsDependencies,
   { autoLogin, termsConfirmation }: SettingsRegistrationOptions = {},
 ): readonly Command[] {
@@ -189,8 +195,8 @@ export function registerSettingsCommand(
     command: Command,
   ): Promise<SettingsCommandDependencies> => {
     const accountsUrl = getAccountsUrl();
-    await autoLogin?.(command);
-    return dependenciesFactory(accountsUrl);
+    const authenticated = await autoLogin?.(command);
+    return dependenciesFactory(accountsUrl, authenticated);
   };
   const settings = program
     .command("settings")
@@ -393,8 +399,9 @@ function formatList(values: string[] | null): string {
 
 async function createSettingsDependencies(
   accountsUrl: string,
+  authenticated?: SettingsContainer,
 ): Promise<SettingsCommandDependencies> {
-  const container = await createContainer();
+  const container = authenticated ?? (await createContainer());
   return {
     settingsService: new SettingsServiceImpl(
       accountsUrl,

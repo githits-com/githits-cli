@@ -1720,7 +1720,7 @@ describe("TokenManager", () => {
           for (const report of [stderr, mcpNotice]) {
             expect(report).toHaveBeenCalledTimes(1);
             expect(report.mock.calls[0]?.[0]).toMatch(
-              /^Could not save your refreshed GitHits sign-in\. Once credential storage is writable, run `githits login --force`\. This run continues\.\nkeychain write denied$/,
+              /^Could not save your refreshed GitHits sign-in\. This run continues\. Once credential storage is writable, sign in again\.\ngithits login --force\nkeychain write denied$/,
             );
           }
         } finally {

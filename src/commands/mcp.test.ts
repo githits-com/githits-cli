@@ -708,7 +708,12 @@ describe("startMcpServer over stdio", () => {
   it.each(
     [modern, "2025-11-25"].flatMap((protocol) =>
       [
-        { progressToken: undefined, logLevel: undefined, expectNotice: true },
+        {
+          progressToken: undefined,
+          logLevel: undefined,
+          expectNotice: protocol !== modern,
+        },
+        { progressToken: 0, logLevel: undefined, expectNotice: true },
         { progressToken: undefined, logLevel: "warning", expectNotice: false },
         { progressToken: 0, logLevel: "warning", expectNotice: true },
         { progressToken: undefined, logLevel: "info", expectNotice: true },
@@ -810,7 +815,7 @@ describe("startMcpServer over stdio", () => {
             });
           }
         }
-        if (logLevel !== "error") {
+        if (logLevel !== "error" && (protocol !== modern || logLevel)) {
           expect(await receive()).toMatchObject({
             method: "notifications/message",
             params: {

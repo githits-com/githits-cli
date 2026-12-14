@@ -2709,7 +2709,7 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(
             stderr
-                .matches("Could not save your refreshed GitHits sign-in. Once credential storage is writable, run `githits login --force`. This run continues.\nCould not access file auth")
+                .matches("Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.\ngithits login --force\nCould not access file auth")
                 .count(),
             1,
             "{stderr}"

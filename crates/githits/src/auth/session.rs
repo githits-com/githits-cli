@@ -47,6 +47,13 @@ pub(super) struct Refreshed {
 }
 
 impl Refreshed {
+    pub(super) fn terms_refresh_status(&self) -> Option<bool> {
+        if !self.saved {
+            return Some(false);
+        }
+        usable_bearer(&self.tokens).ok().flatten().map(|_| true)
+    }
+
     fn stored(tokens: StoredToken) -> Option<Self> {
         Some(Self {
             tokens,
@@ -168,10 +175,17 @@ fn report_unsaved(error: &Failure) {
 }
 
 pub(super) fn unsaved_message(error: &Failure) -> String {
-    format!(
-        "Could not save your refreshed GitHits sign-in. Once credential storage is writable, run `githits login --force`. This run continues.\n{}",
-        error.message
-    )
+    use std::io::IsTerminal;
+    let intro = "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.";
+    if std::io::stderr().is_terminal() {
+        let width = crate::terminal::stderr_width(80);
+        return format!(
+            "{}\ngithits login --force\n{}",
+            githits_tools::wrap_terminal_prose(intro, width),
+            githits_tools::wrap_terminal_prose(&error.message, width)
+        );
+    }
+    format!("{intro}\ngithits login --force\n{}", error.message)
 }
 
 // A keychain save may wait for user input past the new token's expiry.
@@ -270,6 +284,7 @@ mod tests {
         let fresh = settle(transaction, before, Ok(response)).unwrap().unwrap();
         assert!(fresh.saved);
         assert!(usable_bearer(&fresh.tokens).unwrap().is_none());
+        assert_eq!(fresh.terms_refresh_status(), None);
     }
 
     #[test]
@@ -317,7 +332,7 @@ mod tests {
         assert!(reports.try_recv().is_err());
         assert!(
             report.starts_with(
-                "Could not save your refreshed GitHits sign-in. Once credential storage is writable, run `githits login --force`. This run continues.\nSystem keychain is unavailable."
+                "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.\ngithits login --force\nSystem keychain is unavailable."
             ),
             "{report}"
         );

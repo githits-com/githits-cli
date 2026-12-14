@@ -1,6 +1,5 @@
 import {
   CLIENT_INFO_META_KEY,
-  LOG_LEVEL_META_KEY,
   McpServer,
   type ServerContext,
 } from "@modelcontextprotocol/server";
@@ -355,7 +354,7 @@ export function createMcpServerWithFactories<
 
 type NotificationRequest = Pick<
   ServerContext["mcpReq"],
-  "_meta" | "envelope" | "log" | "notify" | "signal"
+  "_meta" | "log" | "notify" | "signal"
 >;
 
 interface ToolNotifications {
@@ -406,20 +405,8 @@ function bindToolNotifications(
       if (level === "info" && progressToken !== undefined) {
         offset += 1;
         emit(latest + 1, message);
-      } else if (!request.envelope || LOG_LEVEL_META_KEY in request.envelope) {
-        void request.log(level, message, "githits.keychain").catch(() => {});
       } else {
-        // Keep the actionable notice for modern clients without a log filter.
-        void request
-          .notify({
-            method: "notifications/message",
-            params: {
-              level,
-              logger: "githits.keychain",
-              data: message,
-            },
-          })
-          .catch(() => {});
+        void request.log(level, message, "githits.keychain").catch(() => {});
       }
     },
     progress(hook, animation): ToolProgress | undefined {

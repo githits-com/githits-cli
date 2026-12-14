@@ -150,7 +150,7 @@ impl Credential {
             .await
             .ok()
             .flatten()
-            .map(|fresh| fresh.saved)
+            .and_then(|fresh| fresh.terms_refresh_status())
     }
 
     async fn force_refresh(&self) -> Result<Option<session::Refreshed>, Failure> {

@@ -2,6 +2,7 @@ import {
   AuthenticationError,
   type TokenProvider,
 } from "@githits/core-internal";
+import { wrapTerminalProse } from "@githits/mcp/internal";
 import { withTelemetrySpan } from "../shared/telemetry.js";
 import type { AuthDiagnosticsStore } from "./auth-diagnostics-storage.js";
 import {
@@ -382,8 +383,14 @@ export class TokenManager implements TokenProvider {
     if (this.failedSaveReported) return;
     this.failedSaveReported = true;
     const reason = error instanceof Error ? error.message : String(error);
+    const intro =
+      "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.";
+    const prose = (value: string): string =>
+      process.stderr.isTTY
+        ? wrapTerminalProse(value, process.stderr.columns).join("\n")
+        : value;
     reportCredentialNotice(
-      `Could not save your refreshed GitHits sign-in. Once credential storage is writable, run \`githits login --force\`. This run continues.\n${reason}`,
+      `${prose(intro)}\ngithits login --force\n${prose(reason)}`,
     );
   }
 

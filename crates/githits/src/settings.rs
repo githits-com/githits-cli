@@ -219,10 +219,11 @@ impl SettingsArgs {
             continuation,
             json: self.json,
         };
-        if let Err(exit) = auto_login.run().await {
-            return Ok(exit);
-        }
-        let credential = auth::credential_for_request(&auth::auth_scope()).await?;
+        let credential = match auto_login.run().await {
+            Ok(Some(credential)) => credential,
+            Ok(None) => auth::credential_for_request(&auth::auth_scope()).await?,
+            Err(exit) => return Ok(exit),
+        };
         let accounts = Accounts::new(base, credential.bearer())?;
         match &self.command {
             None | Some(Command::Show) => self.print_settings(&accounts.get().await?),
