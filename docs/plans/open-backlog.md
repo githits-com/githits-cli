@@ -25,20 +25,6 @@ legacy credential that becomes readable later. The same audit should verify
 the interactive `githits init` non-throwing probe and login's existing-token
 check when the companion registration is absent.
 
-## Keep Linux file-mode logout responsive with a locked inactive keychain
-
-Native Linux file-mode logout can enter a Secret Service unlock prompt while
-clearing an inactive credential. That code exists at the `mcp-v0.44.0` tag
-but is outside the published MCP package. Test the released TypeScript CLI's
-N-API adapter separately.
-
-The Linux adapter owns non-interactive discovery of locked items. File-mode
-logout clears the canonical and legacy files, deletes unique unlocked
-inactive matches, and reports when a locked inactive credential still needs
-cleanup. Mock Secret Service should prove there is no unlock or delete
-request for a locked match in file mode. Cover unlocked matches, duplicate
-entries, interactive keychain mode and the existing kernel keyring fallback.
-
 ## Validation error recovery after PkgSeer phases 3-4
 
 Deferred from the completed version/ref recovery work in PR #485. Start after

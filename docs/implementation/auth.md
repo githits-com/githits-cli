@@ -266,6 +266,14 @@ stored token. `githits logout` clears the selected MCP URL from the keychain,
 canonical and legacy files, and session metadata. Both clients use the
 configured mode and fall back to keychain mode if auth configuration is
 invalid. In file mode, keychain cleanup is best effort when a read times out.
+On Linux, file-mode logout clears the plaintext stores and session metadata
+under the shared `auth.lock` before trying the inactive keychain. It removes
+unique unlocked Secret Service matches without opening a prompt. If an item
+requires an unlock or confirmation, logout names the remaining credentials and
+asks the user to unlock the keychain and rerun `githits logout`. Keychain-mode
+logout can still prompt. The TypeScript CLI loads its D-Bus adapter only on the
+Linux file-mode logout path. Both clients use the kernel keyring for cleanup
+when the Secret Service connection fails.
 File-mode logout reports failures clearing the active and legacy credential files
 and session metadata. An unreadable or invalid credential document is preserved
 and reported as a cleanup failure. This confirmation is specific to explicit

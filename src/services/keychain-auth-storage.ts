@@ -163,6 +163,24 @@ export class KeychainAuthStorage implements AuthStorage {
     );
   }
 
+  async clearInactiveLinuxSession(baseUrl: string): Promise<string[]> {
+    const { clearLinuxKeychainWithoutPrompt } = await import(
+      "./linux-secret-service.js"
+    );
+    const namespace = normalizeBaseUrl(baseUrl);
+    const accounts = [
+      [`${TOKEN_PREFIX}${namespace}`, "OAuth tokens"],
+      [`${CLIENT_PREFIX}${namespace}`, "client registration"],
+    ] as const;
+    const locked = await clearLinuxKeychainWithoutPrompt(
+      SERVICE_NAME,
+      accounts.map(([account]) => account),
+    );
+    return accounts
+      .filter(([account]) => locked.has(account))
+      .map(([, label]) => label);
+  }
+
   getStorageLocation(): string {
     switch (process.platform) {
       case "darwin":

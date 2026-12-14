@@ -181,6 +181,9 @@ function createAuthStorageForMode(
       (message) => console.error(message),
       metadataStorage,
       additionalLegacyStores,
+      process.platform === "linux"
+        ? (baseUrl) => keychainStorage.clearInactiveLinuxSession(baseUrl)
+        : undefined,
     ),
     fileSystemService,
   );

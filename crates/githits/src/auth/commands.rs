@@ -193,9 +193,15 @@ fn status_locale() -> Option<Locale> {
 pub(crate) async fn logout() -> ExitCode {
     print_result(
         session::blocking(|| {
-            Arc::new(LocalAuth::for_logout(auth_scope())?)
+            let outcome = Arc::new(LocalAuth::for_logout(auth_scope())?)
                 .acquire()?
                 .logout()?;
+            if !outcome.keychain_needs_unlock.is_empty() {
+                eprintln!(
+                    "The system keychain still holds your {}. Unlock it and rerun githits logout.",
+                    outcome.keychain_needs_unlock.join(" and ")
+                );
+            }
             Ok("Logged out.\n".into())
         })
         .await,

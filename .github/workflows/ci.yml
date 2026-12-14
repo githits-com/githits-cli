@@ -80,7 +80,7 @@ jobs:
       - name: Install Linux Secret Service smoke dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libglib2.0-bin
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libglib2.0-bin python3-dbus python3-gi
 
       - name: Test release CLI against isolated Linux Secret Service
         shell: bash
@@ -99,6 +99,9 @@ jobs:
         run: |
           bun run build
           python3 scripts/cli-smoke-setup.py target/release/githits
+
+      - name: Test file-mode logout with locked Linux keychain credentials
+        run: /usr/bin/python3 scripts/cli-smoke-linux-logout.py target/release/githits dist/cli.js
 
       - name: Test TypeScript and native session attribution in POSIX PTYs
         run: bun scripts/cli-smoke-session.ts --posix --cli-bin target/release/githits

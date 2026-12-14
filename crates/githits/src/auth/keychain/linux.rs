@@ -8,16 +8,19 @@ use secret_service::{
 };
 use std::collections::HashMap;
 use std::time::Duration;
+use zbus::OwnedObjectPath;
 
 const PASSWORD_CONTENT_TYPE: &str = "text/plain";
 const METHOD_TIMEOUT: Duration = Duration::from_secs(2);
+const SECRET_SERVICE: &str = "org.freedesktop.secrets";
+const ITEM_INTERFACE: &str = "org.freedesktop.Secret.Item";
 
 impl Keyring for SystemKeyring {
     fn read(&self, account: &str) -> Result<Option<String>> {
         super::read::system_read(account, |account| {
             use_store(
                 account,
-                |store| {
+                |store, _| {
                     find_item(&store, account)?
                         .map(|item| decode_password(item.get_secret().map_err(store_error)?))
                         .transpose()
@@ -34,7 +37,7 @@ impl Keyring for SystemKeyring {
     fn write(&self, account: &str, password: &str) -> Result<()> {
         use_store(
             account,
-            |store| {
+            |store, _| {
                 if let Some(item) = find_item(&store, account)? {
                     return item
                         .set_secret(password.as_bytes(), PASSWORD_CONTENT_TYPE)
@@ -62,32 +65,85 @@ impl Keyring for SystemKeyring {
     fn delete(&self, account: &str) -> Result<()> {
         use_store(
             account,
-            |store| {
+            |store, _| {
                 if let Some(item) = find_item(&store, account)? {
                     item.delete().map_err(store_error)?;
                 }
                 Ok(())
             },
-            |entry| match entry.delete_credential() {
-                Err(Error::NoEntry) => Ok(()),
-                result => result,
+            delete_keyutils,
+        )
+    }
+
+    fn delete_without_prompt(&self, account: &str) -> Result<()> {
+        use_store(
+            account,
+            |store, connection| {
+                let found = store
+                    .search_items(attributes(account))
+                    .map_err(store_error)?;
+                let locked = !found.locked.is_empty();
+                let Some(item) = only_match(found)? else {
+                    return Ok(());
+                };
+                if locked {
+                    return Err(store_error(ServiceError::Locked));
+                }
+                delete_item_without_prompt(connection, &item.item_path)
             },
+            delete_keyutils,
         )
     }
 }
 
+fn delete_keyutils(entry: Entry) -> Result<()> {
+    match entry.delete_credential() {
+        Err(Error::NoEntry) => Ok(()),
+        result => result,
+    }
+}
+
+fn delete_item_without_prompt(connection: &zbus::Connection, path: &OwnedObjectPath) -> Result<()> {
+    // Item::delete can unlock a newly locked item and run a confirmation prompt.
+    // Send only Delete and leave any prompt returned by the provider untouched.
+    let response = tokio::runtime::Handle::current().block_on(connection.call_method(
+        Some(SECRET_SERVICE),
+        path.as_str(),
+        Some(ITEM_INTERFACE),
+        "Delete",
+        &(),
+    ));
+    let reply = match response {
+        Err(zbus::Error::MethodError(name, _, _))
+            if name.as_str() == "org.freedesktop.Secret.Error.IsLocked" =>
+        {
+            return Err(store_error(ServiceError::Locked));
+        }
+        result => result.map_err(|error| store_error(error.into()))?,
+    };
+    let prompt: OwnedObjectPath = reply
+        .body()
+        .deserialize()
+        .map_err(|error| store_error(error.into()))?;
+    if prompt.as_str() != "/" {
+        return Err(store_error(ServiceError::Prompt));
+    }
+    Ok(())
+}
+
 fn use_store<T>(
     account: &str,
-    secret_service: impl FnOnce(SecretService<'_>) -> Result<T>,
+    secret_service: impl FnOnce(SecretService<'_>, &zbus::Connection) -> Result<T>,
     keyutils: impl FnOnce(Entry) -> Result<T>,
 ) -> Result<T> {
     after_connection(
         session_connection()
             .map_err(ServiceError::from)
             .and_then(|connection| {
-                SecretService::connect_with_existing(EncryptionType::Dh, connection)
+                SecretService::connect_with_existing(EncryptionType::Dh, connection.clone())
+                    .map(|store| (store, connection))
             }),
-        secret_service,
+        |(store, connection)| secret_service(store, &connection),
         || {
             let store =
                 linux_keyutils_keyring_store::Store::new_with_configuration(&HashMap::new())?;
@@ -136,6 +192,10 @@ fn unique_match<T>(
     unlock: impl FnOnce(&[T]) -> std::result::Result<(), ServiceError>,
 ) -> Result<Option<T>> {
     unlock_if_locked(!found.locked.is_empty(), || unlock(&found.locked))?;
+    only_match(found)
+}
+
+fn only_match<T>(found: SearchItemsResult<T>) -> Result<Option<T>> {
     let mut items = found.unlocked.into_iter().chain(found.locked);
     let item = items.next();
     if items.next().is_some() {

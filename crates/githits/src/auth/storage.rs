@@ -24,6 +24,11 @@ pub(super) struct LocalAuth {
     keyring: Box<dyn Keyring>,
 }
 
+#[derive(Debug, Default)]
+pub(super) struct LogoutOutcome {
+    pub(super) keychain_needs_unlock: Vec<&'static str>,
+}
+
 fn canonical_auth_dir() -> Option<PathBuf> {
     crate::app_config::config_dir().map(|dir| dir.join("auth"))
 }
@@ -338,10 +343,43 @@ impl LockedAuth {
         }
     }
 
-    pub(super) fn logout(&self) -> Result<(), Failure> {
+    pub(super) fn logout(&self) -> Result<LogoutOutcome, Failure> {
         let store = &self.store;
+        #[cfg(target_os = "linux")]
+        if store.mode == StorageMode::File {
+            let files = self.clear_logout_files();
+            let mut keychain_needs_unlock = Vec::new();
+            for (kind, label) in [
+                (Account::Tokens, "OAuth tokens"),
+                (Account::Client, "client registration"),
+            ] {
+                if matches!(
+                    keychain::clear_inactive(store.keyring.as_ref(), &store.namespace, kind),
+                    Err(keyring_core::Error::NoStorageAccess(_))
+                ) {
+                    keychain_needs_unlock.push(label);
+                }
+            }
+            files.map_err(file_error)?;
+            store.record_clear(ClearReason::Logout);
+            return Ok(LogoutOutcome {
+                keychain_needs_unlock,
+            });
+        }
+
         let tokens = self.clear_keychain_best_effort(Account::Tokens);
         let client = self.clear_keychain_best_effort(Account::Client);
+        let files = self.clear_logout_files();
+        match store.mode {
+            StorageMode::File => files.map_err(file_error)?,
+            StorageMode::Keychain => tokens.and(client)?,
+        }
+        store.record_clear(ClearReason::Logout);
+        Ok(LogoutOutcome::default())
+    }
+
+    fn clear_logout_files(&self) -> io::Result<()> {
+        let store = &self.store;
         let mut files = Ok(());
         for directory in store.file_dirs() {
             let tokens = TOKENS.clear_confirmed(directory, &store.namespace);
@@ -349,12 +387,7 @@ impl LockedAuth {
             files = files.and(tokens).and(client);
         }
         let metadata = SESSIONS.clear_confirmed(&store.canonical, &store.namespace);
-        match store.mode {
-            StorageMode::File => files.and(metadata).map_err(file_error)?,
-            StorageMode::Keychain => tokens.and(client)?,
-        }
-        store.record_clear(ClearReason::Logout);
-        Ok(())
+        files.and(metadata)
     }
 }
 
