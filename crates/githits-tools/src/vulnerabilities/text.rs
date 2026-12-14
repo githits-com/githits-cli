@@ -1136,6 +1136,24 @@ fn compact_gap_message(gap: &VulnerabilityCoverageGap) -> String {
         .to_owned()
 }
 
+fn compact_retry_minute(value: &str) -> Option<OffsetDateTime> {
+    let utc = OffsetDateTime::parse(value, &Rfc3339)
+        .ok()?
+        .to_offset(UtcOffset::UTC);
+    // Parsing discards digits beyond nanoseconds. Even a smaller nonzero
+    // fraction puts the first safe retry in the next minute.
+    let fractional = value.split_once('.').is_some_and(|(_, tail)| {
+        tail.bytes()
+            .take_while(u8::is_ascii_digit)
+            .any(|digit| digit != b'0')
+    });
+    Some(if utc.second() != 0 || fractional {
+        utc.saturating_add(time::Duration::minutes(1))
+    } else {
+        utc
+    })
+}
+
 fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
     gaps.sort_by(|left, right| left.reason.cmp(&right.reason));
     let mut conditions = Vec::new();
@@ -1144,10 +1162,7 @@ fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
     let mut details = Vec::new();
     for gap in gaps {
         let known = gap_wording(&gap.reason);
-        let retry = gap
-            .retry_at
-            .as_deref()
-            .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok());
+        let retry = gap.retry_at.as_deref().and_then(compact_retry_minute);
         if let (Some((condition, action)), None) = (known, retry) {
             push_unique(&mut conditions, condition);
             match action {
@@ -1166,14 +1181,7 @@ fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
         } else {
             prose(&format!("{} {}", compact_gap_message(gap), gap.next_step))
         };
-        if let Some(timestamp) = retry {
-            let utc = timestamp.to_offset(UtcOffset::UTC);
-            // Do not suggest a retry before the server deadline.
-            let utc = if utc.second() != 0 || utc.nanosecond() != 0 {
-                utc.saturating_add(time::Duration::minutes(1))
-            } else {
-                utc
-            };
+        if let Some(utc) = retry {
             if guidance.ends_with('.') {
                 guidance.pop();
             }
@@ -1286,15 +1294,18 @@ mod tests {
 
     #[test]
     fn compact_retry_never_suggests_a_minute_before_the_deadline() {
-        let gaps = ["2026-12-10T23:59:00.000001Z", "2026-12-11T00:00:00Z"].map(|retry_at| {
-            VulnerabilityCoverageGap {
-                check: "shipped_components".into(),
-                reason: "bundled_git_scope_unresolved".into(),
-                message: "Incomplete.".into(),
-                next_step: "Retry.".into(),
-                retry_at: Some(retry_at.into()),
-                advisory_id: None,
-            }
+        let gaps = [
+            "2026-12-10T23:59:00.000001Z",
+            "2026-12-10T23:59:00.0000000001Z",
+            "2026-12-11T00:00:00.000000+00:00",
+        ]
+        .map(|retry_at| VulnerabilityCoverageGap {
+            check: "shipped_components".into(),
+            reason: "bundled_git_scope_unresolved".into(),
+            message: "Incomplete.".into(),
+            next_step: "Retry.".into(),
+            retry_at: Some(retry_at.into()),
+            advisory_id: None,
         });
         assert_eq!(
             compact_coverage_gaps(&gaps),
