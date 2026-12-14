@@ -278,7 +278,12 @@ export class TokenManager implements TokenProvider {
           () => this.authStorage.loadClient(this.mcpUrl),
         );
         if (!tokens.refreshToken || !client?.clientId || !client.clientSecret) {
-          if (this.refreshFailureMode !== "throw") {
+          // An incomplete record cannot rotate. Only getToken may reuse the
+          // cached bearer after checking expiry again, never forceRefresh.
+          if (
+            this.refreshFailureMode !== "throw" ||
+            (client && this.validCachedBearer())
+          ) {
             return refreshResult(undefined, false);
           }
           throw new AuthenticationError(
