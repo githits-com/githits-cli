@@ -291,6 +291,8 @@ async function runLogin(
     mkdirSync(join(configRoot, "githits"), { recursive: true });
     writeFileSync(dir, "blocked fixture directory");
   }
+  // Force the bundled xdg-open to honor BROWSER even on a desktop with gio.
+  env.XDG_CURRENT_DESKTOP = "X-Generic";
   const browserLog = join(isolated.root, "opened.txt");
   if (outcome === "browser") {
     env.PATH = `${isolated.root}:${env.PATH}`;
