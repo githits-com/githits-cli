@@ -64,7 +64,7 @@ pub(crate) async fn unsaved_refresh_fixture() -> Failure {
     session::blocking::<()>(|| {
         keychain::read::notify_slow_write_fixture();
         let cause = Failure::new("UNKNOWN", "fixture storage error", false);
-        keychain::read::report(&session::unsaved_message(&cause));
+        session::emit_unsaved_warning(&cause);
         Err(Failure::new("UNKNOWN", "fixture request finished", false))
     })
     .await
@@ -505,6 +505,15 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_unsaved_proactive_refresh_cannot_refresh_the_stored_session_again() {
+        let credential = Credential {
+            bearer: BearerToken::new("fixture-bearer").unwrap(),
+            refresh: RefreshSource::Unsaved,
+        };
+        assert_eq!(credential.refresh_after_terms().await, Some(false));
+    }
 
     #[tokio::test]
     async fn forced_refresh_deadline_is_retryable_without_resubmitting_the_example() {

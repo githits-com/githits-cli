@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { KeychainReadTimeoutError } from "@githits/core-internal";
+import { wrapTerminalProse } from "@githits/mcp/internal";
 import { AsyncEntry } from "@napi-rs/keyring";
 
 export { KeychainReadTimeoutError };
@@ -46,9 +47,17 @@ function waitMessage(): string {
  * Report something the user must know about their stored sign-in: on stderr,
  * and to the MCP client when a tool call is running.
  */
-export function reportCredentialNotice(message: string): void {
-  console.error(message);
-  keychainWaitNotice.getStore()?.(message, "warning");
+export function reportCredentialNotice(
+  intro: string,
+  command: string,
+  reason: string,
+): void {
+  const prose = (value: string): string =>
+    process.stderr.isTTY
+      ? wrapTerminalProse(value, process.stderr.columns).join("\n")
+      : value;
+  console.error(`${prose(intro)}\n${command}\n${prose(reason)}`);
+  keychainWaitNotice.getStore()?.(`${intro}\n${command}\n${reason}`, "warning");
 }
 
 /**

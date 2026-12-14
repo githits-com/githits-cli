@@ -23,11 +23,22 @@ impl WaitNotice {
 
 /// Tells the user something they must know about their stored sign-in: on
 /// stderr, and to the MCP client when a request is running.
-pub(in crate::auth) fn report(message: &str) {
+pub(in crate::auth) fn report(intro: &str, command: &str, reason: &str) {
     use std::io::Write;
-    let _ = writeln!(io::stderr(), "{message}");
+    let message = format!("{intro}\n{command}\n{reason}");
+    if io::stderr().is_terminal() {
+        let width = crate::terminal::stderr_width(80);
+        let _ = writeln!(
+            io::stderr(),
+            "{}\n{command}\n{}",
+            githits_tools::wrap_terminal_prose(intro, width),
+            githits_tools::wrap_terminal_prose(reason, width)
+        );
+    } else {
+        let _ = writeln!(io::stderr(), "{message}");
+    }
     if let Ok(Some(notice)) = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone) {
-        (notice.0)(CredentialNotice::Warning(message));
+        (notice.0)(CredentialNotice::Warning(&message));
     }
 }
 

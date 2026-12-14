@@ -1713,16 +1713,20 @@ describe("TokenManager", () => {
             authStorage.clearActiveTokensIfUnchanged,
           ).not.toHaveBeenCalled();
 
+          expect(await manager.refreshSignIn()).toBe(false);
+          expect(authService.refreshAccessToken).toHaveBeenCalledTimes(1);
+
           // A second failed save in the same process is not reported again.
           await keychainWaitNotice.run(mcpNotice, () => manager.forceRefresh());
           expect(authStorage.saveTokens).toHaveBeenCalledTimes(2);
-          expect(mcpNotice).toHaveBeenCalledWith(expect.any(String), "warning");
-          for (const report of [stderr, mcpNotice]) {
-            expect(report).toHaveBeenCalledTimes(1);
-            expect(report.mock.calls[0]?.[0]).toMatch(
-              /^Could not save your refreshed GitHits sign-in\. This run continues\. Once credential storage is writable, sign in again\.\ngithits login --force\nkeychain write denied$/,
-            );
-          }
+          const message =
+            "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.\ngithits login --force\nkeychain write denied";
+          expect(mcpNotice).toHaveBeenCalledTimes(1);
+          expect(mcpNotice).toHaveBeenCalledWith(message, "warning");
+          expect(stderr).toHaveBeenCalledTimes(1);
+          expect(String(stderr.mock.calls[0]?.[0]).replace(/\s+/g, " ")).toBe(
+            message.replace(/\s+/g, " "),
+          );
         } finally {
           stderr.mockRestore();
         }

@@ -39,7 +39,7 @@ export interface SettingsTermsAcceptOptions extends SettingsOptions {
 
 export interface SettingsCommandDependencies {
   settingsService: SettingsService;
-  refreshAfterTerms?: () => Promise<boolean | undefined>;
+  refreshSignIn?: () => Promise<boolean | undefined>;
   hasValidToken: boolean;
   mcpUrl: string;
 }
@@ -55,7 +55,7 @@ export type SettingsDependenciesFactory =
 
 type SettingsContainer = Pick<
   Dependencies,
-  "hasValidToken" | "mcpUrl" | "tokenProvider" | "refreshAfterTerms"
+  "hasValidToken" | "mcpUrl" | "tokenProvider" | "refreshSignIn"
 >;
 
 interface SettingsRegistrationOptions {
@@ -154,8 +154,8 @@ export async function settingsTermsAcceptAction(
   const settings = await deps.settingsService.acceptTerms();
   let tokenRefreshed: boolean | null = null;
   let warning: string | undefined;
-  if (deps.refreshAfterTerms) {
-    const refreshed = await deps.refreshAfterTerms().catch(() => undefined);
+  if (deps.refreshSignIn) {
+    const refreshed = await deps.refreshSignIn().catch(() => undefined);
     tokenRefreshed = refreshed ?? false;
     if (refreshed === undefined) warning = REFRESH_FAILURE_WARNING;
     // The token manager already reports a failed save on stderr.
@@ -408,7 +408,7 @@ async function createSettingsDependencies(
       container.tokenProvider,
       createCliFetch(),
     ),
-    refreshAfterTerms: container.refreshAfterTerms,
+    refreshSignIn: container.refreshSignIn,
     hasValidToken: container.hasValidToken,
     mcpUrl: container.mcpUrl,
   };

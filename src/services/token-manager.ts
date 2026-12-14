@@ -2,7 +2,6 @@ import {
   AuthenticationError,
   type TokenProvider,
 } from "@githits/core-internal";
-import { wrapTerminalProse } from "@githits/mcp/internal";
 import { withTelemetrySpan } from "../shared/telemetry.js";
 import type { AuthDiagnosticsStore } from "./auth-diagnostics-storage.js";
 import {
@@ -230,7 +229,7 @@ export class TokenManager implements TokenProvider {
   }
 
   /** A proactive exchange may already have spent the stored refresh token. */
-  async refreshAfterTerms(): Promise<boolean | undefined> {
+  async refreshSignIn(): Promise<boolean | undefined> {
     if (this.failedSaveReported) return false;
     return (await this.refreshExpired())?.saved;
   }
@@ -385,13 +384,7 @@ export class TokenManager implements TokenProvider {
     const reason = error instanceof Error ? error.message : String(error);
     const intro =
       "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.";
-    const prose = (value: string): string =>
-      process.stderr.isTTY
-        ? wrapTerminalProse(value, process.stderr.columns).join("\n")
-        : value;
-    reportCredentialNotice(
-      `${prose(intro)}\ngithits login --force\n${prose(reason)}`,
-    );
+    reportCredentialNotice(intro, "githits login --force", reason);
   }
 
   private async clearTerminalRefreshFailure(

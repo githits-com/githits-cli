@@ -170,22 +170,16 @@ fn settle(
 fn report_unsaved(error: &Failure) {
     static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        super::keychain::read::report(&unsaved_message(error));
+        emit_unsaved_warning(error);
     }
 }
 
-pub(super) fn unsaved_message(error: &Failure) -> String {
-    use std::io::IsTerminal;
-    let intro = "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.";
-    if std::io::stderr().is_terminal() {
-        let width = crate::terminal::stderr_width(80);
-        return format!(
-            "{}\ngithits login --force\n{}",
-            githits_tools::wrap_terminal_prose(intro, width),
-            githits_tools::wrap_terminal_prose(&error.message, width)
-        );
-    }
-    format!("{intro}\ngithits login --force\n{}", error.message)
+pub(super) fn emit_unsaved_warning(error: &Failure) {
+    super::keychain::read::report(
+        "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.",
+        "githits login --force",
+        &error.message,
+    );
 }
 
 // A keychain save may wait for user input past the new token's expiry.

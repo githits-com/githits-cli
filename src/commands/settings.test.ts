@@ -48,7 +48,7 @@ function createDeps(
 ): TestDependencies {
   return {
     settingsService: createSettingsService(),
-    refreshAfterTerms: mock(() => Promise.resolve(true)),
+    refreshSignIn: mock(() => Promise.resolve(true)),
     promptService: createMockPromptService(),
     hasValidToken: true,
     mcpUrl: "https://mcp.githits.com",
@@ -294,7 +294,7 @@ describe("settings commands", () => {
       { json: true },
       createDeps({
         settingsService: createSettingsService({ acceptTerms: saveTerms }),
-        refreshAfterTerms: forceRefresh,
+        refreshSignIn: forceRefresh,
         promptService: createMockPromptService({ confirm }),
       }),
     );
@@ -328,7 +328,7 @@ describe("settings commands", () => {
 
     await runTermsAcceptance(
       { yes: true, json: true },
-      createDeps({ refreshAfterTerms: undefined }),
+      createDeps({ refreshSignIn: undefined }),
     );
 
     expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject({
@@ -338,13 +338,40 @@ describe("settings commands", () => {
     output.mockRestore();
   });
 
+  it.each([true, false])(
+    "reports an unsaved refresh once (json=%s)",
+    async (json) => {
+      const output = spyOn(console, "log").mockImplementation(() => {});
+      const stderr = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await runTermsAcceptance(
+          { yes: true, json },
+          createDeps({ refreshSignIn: async () => false }),
+        );
+        expect(stderr).not.toHaveBeenCalled();
+        if (json) {
+          expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject({
+            accepted: true,
+            token_refreshed: false,
+            warning: expect.stringContaining("githits login --force"),
+          });
+        } else {
+          expect(output).toHaveBeenCalledWith("Terms of Service accepted.");
+        }
+      } finally {
+        output.mockRestore();
+        stderr.mockRestore();
+      }
+    },
+  );
+
   it("reports saved acceptance when OAuth refresh fails", async () => {
     const output = spyOn(console, "log").mockImplementation(() => {});
 
     await runTermsAcceptance(
       { yes: true, json: true },
       createDeps({
-        refreshAfterTerms: mock(() => Promise.reject(new Error("offline"))),
+        refreshSignIn: mock(() => Promise.reject(new Error("offline"))),
       }),
     );
 

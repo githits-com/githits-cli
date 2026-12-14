@@ -3,4 +3,4 @@
 "@githits/mcp": patch
 ---
 
-- **Unsaved sign-ins** - When a refreshed sign-in cannot be saved, `settings terms accept --json` reports `token_refreshed: false` with sign-in guidance. Local MCP sends a warning even if the request already showed a keychain wait.
+- **Unsaved sign-ins** - When a refreshed sign-in cannot be saved, `settings terms accept --json` reports `token_refreshed: false` with sign-in guidance. Local MCP logs a warning independently of keychain wait progress. On MCP 2026-07-28, clients must request logs to receive either keychain log.
