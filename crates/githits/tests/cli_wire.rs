@@ -624,14 +624,19 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
         }
         let installed = std::fs::read_to_string(&skill).unwrap();
         if opt_out.is_empty() {
-            let bundled = &githits_tools::mcp_skill().markdown;
+            let bundled = include_str!("../../../skills/githits-mcp/SKILL.md");
+            let newline = if bundled.starts_with("---\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
             let checksum = hex::encode(Sha256::digest(bundled));
             let marker = format!(
-                "<!-- githits-managed-skill v1 version={} sha256={checksum} -->\n",
+                "<!-- githits-managed-skill v1 version={} sha256={checksum} -->{newline}",
                 env!("CARGO_PKG_VERSION")
             );
             assert!(installed.contains(&marker));
-            assert_eq!(installed.replacen(&marker, "", 1), *bundled);
+            assert_eq!(installed.replacen(&marker, "", 1), bundled);
         } else {
             assert_eq!(installed, legacy, "a non-empty opt-out skips maintenance");
         }

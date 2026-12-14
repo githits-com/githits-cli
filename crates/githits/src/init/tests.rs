@@ -36,12 +36,12 @@ fn catalog_matches_the_skill_hosts_and_scopes() {
 #[tokio::test]
 async fn failed_and_timed_out_probes_are_unavailable() {
     assert!(
-        run("nonexistent-githits-test-command", &[], 2000)
+        run("test", "nonexistent-githits-test-command", &[], 2000)
             .await
             .is_none()
     );
     #[cfg(unix)]
-    assert!(run("/bin/sleep", &["5"], 10).await.is_none());
+    assert!(run("test", "/bin/sleep", &["5"], 10).await.is_none());
 }
 
 pub(super) fn stub(bin: &Path, name: &str, body: &str) {
@@ -207,7 +207,7 @@ async fn isolated_factory_comparison() {
     let expected: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(catalog.hosts.len(), expected.len());
     for ((id, host), mut oracle) in catalog.hosts.iter().zip(expected) {
-        let available = catalog.availability(host, &paths).await;
+        let available = catalog.availability(id, &paths).await;
         let mut routes = vec![];
         for profile in [Profile::Local, Profile::Remote] {
             for scope in [Scope::User, Scope::Project] {

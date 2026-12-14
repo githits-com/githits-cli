@@ -12,6 +12,9 @@ use std::{env, fs};
 mod tests;
 
 const DATA: &str = include_str!("../data/installed-mcp-skill.json");
+// Installed checksums cover the packaged file, including its original line endings.
+pub(crate) const BUNDLED: &str = include_str!("../../../skills/githits-mcp/SKILL.md");
+
 const MARKER: &str = "<!-- githits-managed-skill";
 const POLICY_WARNING: &str =
     "GitHits MCP skill maintenance skipped: cannot read skill update policy.";
@@ -59,7 +62,7 @@ pub(crate) fn update_installed() {
         env::home_dir().as_deref(),
         env::current_dir().ok().as_deref(),
         &data(),
-        &githits_tools::mcp_skill().markdown,
+        BUNDLED,
         &version,
         &mut warn,
     );

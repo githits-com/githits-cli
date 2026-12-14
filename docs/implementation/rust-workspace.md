@@ -602,11 +602,14 @@ status for user or project scope. `--json` includes the installable and
 actionable IDs, manual and authentication steps, and the staged command
 for the selected profile. The command never initiates login or writes
 agent configuration. Plain non-interactive init gives staged instructions.
-Unattended `--yes` fails before discovery.
+Unattended `--yes` fails before discovery. Set `GITHITS_INIT_TRACE=1` for
+timings, exit codes, timeouts and file status on stderr. Trace events omit
+probe output and file contents.
 
 Both hosts read the marker, block, instruction destinations and historical
 skill roots from `crates/githits/data/init-guidance.json`. Active roots and
-the MCP checksum verifier are shared with installed skill upkeep. Detection
+the MCP checksum verifier are shared with installed skill upkeep. Both
+use the original skill file bytes, including checkout line endings. Detection
 checks only the MCP skill for a hosted profile and all packaged skills and
 references for a local profile. Neither check enrolls or refreshes files.
 

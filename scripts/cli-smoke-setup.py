@@ -279,14 +279,14 @@ def compare_init(commands):
 
         count = 0
 
-        def compare(flags, tty=False):
+        def compare(flags, tty=False, prefix=()):
             nonlocal count
             before = snapshot()
             outcomes = []
             for cli in commands:
                 with ExitStack() as stack:
                     master, slave = terminal(stack) if tty else (None, None)
-                    with subprocess.Popen([*cli, "init", *flags.split()], env=env, cwd=project,
+                    with subprocess.Popen([*cli, *prefix, "init", *flags.split()], env=env, cwd=project,
                                           stdin=subprocess.DEVNULL, stdout=slave or subprocess.PIPE,
                                           stderr=subprocess.PIPE) as child:
                         if slave:
@@ -333,9 +333,11 @@ def compare_init(commands):
         shutil.copytree("skills", skills)
         skill = skills / "githits-mcp/SKILL.md"
         source = skill.read_bytes()
-        header, body = source.split(b"\n---\n", 1)
-        marker = f"<!-- githits-managed-skill v1 version=0.1.0 sha256={sha256(source).hexdigest()} -->\n"
-        skill.write_bytes(header + b"\n---\n" + marker.encode() + body)
+        newline = b"\r\n" if source.startswith(b"---\r\n") else b"\n"
+        delimiter = newline + b"---" + newline
+        header, body = source.split(delimiter, 1)
+        marker = f"<!-- githits-managed-skill v1 version=0.1.0 sha256={sha256(source).hexdigest()} -->"
+        skill.write_bytes(header + delimiter + marker.encode() + newline + body)
         detect("--remote")
         detect()
         (skills / "githits-code/references/code-and-docs.md").unlink()
@@ -357,8 +359,22 @@ def compare_init(commands):
         if os.name != "nt":
             compare("--detect-agents", tty=True)
             del env["NO_COLOR"]
+            compare("--detect-agents --no-color", tty=True)
+            compare("--detect-agents", tty=True, prefix=("--no-color",))
             compare("--detect-agents", tty=True)
             compare("", tty=True)
+        stub("codex")
+        write(home / ".claude.json", '{"private":"never-log-this"}')
+        for cli in commands:
+            result = subprocess.run([*cli, "init", "--detect-agents", "--json"], cwd=project,
+                                    env={**env, "GITHITS_INIT_TRACE": "1"}, capture_output=True,
+                                    check=True, timeout=20)
+            assert json.loads(result.stdout)["mode"] == "detect-agents"
+            for event in (b"scan:start scope=user", b"agent:start agent=codex-cli",
+                          b"probe:start agent=codex-cli phase=check", b"exitCode=0",
+                          b"agent:end agent=codex-cli", b"scan:end elapsedMs="):
+                assert event in result.stderr, event
+            assert b"never-log-this" not in result.stderr
         print(f"PASS native init comparisons ({count} cases)")
 
 

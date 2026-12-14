@@ -135,7 +135,13 @@ enum McpCommand {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let args: Vec<_> = env::args_os().collect();
+    let mut args: Vec<_> = env::args_os().collect();
+    // Init also accepts the TypeScript root spelling before the subcommand.
+    if args.get(1).is_some_and(|arg| arg == "--no-color")
+        && args.get(2).is_some_and(|arg| arg == "init")
+    {
+        args.swap(1, 2);
+    }
     update_check::run(&args[1..], run_cli(&args)).await
 }
 

@@ -10,7 +10,7 @@ struct Printer {
 }
 
 impl Printer {
-    fn new(catalog: &Catalog) -> Self {
+    fn new(catalog: &Catalog, no_color: bool) -> Self {
         let names = catalog
             .hosts
             .values()
@@ -18,7 +18,7 @@ impl Printer {
             .collect::<Vec<_>>()
             .join("|");
         let term = env::var("TERM").unwrap_or_default();
-        let depth = if !terminal::stdout_color() {
+        let depth = if no_color || !terminal::stdout_color() {
             0
         } else if matches!(env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")) {
             24
@@ -177,7 +177,7 @@ fn verify(options: Options) -> String {
 }
 
 pub(in crate::init) fn plain(catalog: &Catalog, options: Options, yes: bool) -> ExitCode {
-    let p = Printer::new(catalog);
+    let p = Printer::new(catalog, options.no_color);
     p.intro();
     let project = options.scope == Scope::Project;
     let scopes = if project {
@@ -253,7 +253,7 @@ pub(in crate::init) fn plain(catalog: &Catalog, options: Options, yes: bool) -> 
 }
 
 pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: Options) {
-    let p = Printer::new(catalog);
+    let p = Printer::new(catalog, options.no_color);
     let project = options.scope == Scope::Project;
     let detected: Vec<_> = entries
         .iter()

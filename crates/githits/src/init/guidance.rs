@@ -38,8 +38,7 @@ fn skill_current(root: &Path, profile: Profile) -> bool {
     let Ok(installed) = fs::read_to_string(root.join("githits-mcp/SKILL.md")) else {
         return false;
     };
-    mcp_skill::inspect_managed(&installed)
-        .is_some_and(|(_, body)| body == githits_tools::mcp_skill().markdown)
+    mcp_skill::inspect_managed(&installed).is_some_and(|(_, body)| body == mcp_skill::BUNDLED)
         && (profile == Profile::Remote
             || LOCAL_FILES.iter().all(|(path, bytes)| {
                 fs::read(root.join(path)).is_ok_and(|content| content == *bytes)

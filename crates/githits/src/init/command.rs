@@ -15,6 +15,8 @@ use std::{env, ffi::OsString, process::ExitCode};
 pub(crate) struct InitArgs {
     #[arg(hide = true)]
     actions: Vec<String>,
+    #[arg(long, hide = true)]
+    no_color: bool,
     #[arg(short = 'y', long, hide = true)]
     yes: bool,
     /// Skip authentication.
@@ -157,6 +159,7 @@ pub(super) struct Options {
     pub scope: Scope,
     pub profile: Option<Profile>,
     pub guidance: bool,
+    pub no_color: bool,
 }
 
 impl Options {
@@ -219,17 +222,26 @@ async fn detect<'a>(catalog: &'a Catalog, paths: &Paths<'_>, options: Options) -
     } else {
         paths.home
     };
-    let checks = catalog
-        .hosts
-        .keys()
-        .map(|id| catalog.scan_host(id, paths, options.scope, options.profile));
-    let scans = join_all(checks).await;
-    catalog
-        .hosts
-        .iter()
-        .zip(scans)
-        .map(|((id, host), scan)| entry(id, host, scan, options, base))
-        .collect()
+    let started = std::time::Instant::now();
+    let scope = options.scope.label();
+    trace!("scan:start scope={scope} total={}", catalog.hosts.len());
+    let checks = catalog.hosts.iter().map(|(id, host)| async move {
+        let start = std::time::Instant::now();
+        trace!("agent:start agent={id} scope={scope}");
+        let scan = catalog
+            .scan_host(id, paths, options.scope, options.profile)
+            .await;
+        let result = entry(id, host, scan, options, base);
+        trace!(
+            "agent:end agent={id} status={} elapsedMs={}",
+            result.status,
+            start.elapsed().as_millis()
+        );
+        result
+    });
+    let entries = join_all(checks).await;
+    trace!("scan:end elapsedMs={}", started.elapsed().as_millis());
+    entries
 }
 
 fn entry<'a>(
@@ -345,6 +357,7 @@ impl InitArgs {
                 None
             },
             guidance: !self.no_guidance,
+            no_color: self.no_color,
         };
         let catalog = Catalog::load();
         if !self.detect_agents {
@@ -357,9 +370,20 @@ impl InitArgs {
             }
             return report::plain(&catalog, options, self.yes);
         }
-        let (Some(home), Ok(cwd)) = (env::home_dir(), env::current_dir()) else {
-            eprintln!("Cannot resolve setup directories.");
-            return ExitCode::FAILURE;
+        let fail = |message| {
+            let error = crate::Failure::new("UNKNOWN", message, false);
+            if self.json {
+                eprintln!("{}", error.json());
+            } else {
+                eprintln!("{error}");
+            }
+            ExitCode::FAILURE
+        };
+        let Some(home) = env::home_dir() else {
+            return fail("Could not locate the home directory.");
+        };
+        let Ok(cwd) = env::current_dir() else {
+            return fail("Could not locate the working directory.");
         };
         let paths = Paths {
             home: &home,
