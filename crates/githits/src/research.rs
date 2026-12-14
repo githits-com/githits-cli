@@ -130,8 +130,8 @@ impl ResearchArgs {
                 }
             }
             Err(mut failure) => {
-                crate::auth::add_terms_action(&mut failure.error);
                 let output = if json {
+                    crate::auth::add_terms_action(&mut failure.error);
                     failure.json()
                 } else {
                     let diagnostic = cli_diagnostic(&failure.error);
@@ -201,17 +201,15 @@ async fn execute_mcp(
 }
 
 fn cli_diagnostic(error: &Failure) -> String {
-    let mut text = match error.code {
-        "AUTH_REQUIRED" | "REAUTH_REQUIRED" => {
-            crate::error_text(error, crate::terminal::stderr_width(80))
-        }
-        "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR" if !error.retryable => {
-            githits_tools::wrap_terminal_prose(
-                &sanitize_research_text(&error.message),
-                crate::terminal::stderr_width(80),
-            )
-        }
-        _ => sanitize_research_text(&error.message),
+    let width = crate::terminal::stderr_width(80).min(80);
+    let auth = matches!(
+        error.code,
+        "AUTH_REQUIRED" | "REAUTH_REQUIRED" | "TERMS_ACCEPTANCE_REQUIRED"
+    );
+    let mut text = if auth {
+        crate::error_text(error, width)
+    } else {
+        sanitize_research_text(&error.message)
     };
     let detail = |name| error.details.as_ref().and_then(|details| details.get(name));
     match (error.code, error.retryable) {
@@ -225,15 +223,21 @@ fn cli_diagnostic(error: &Failure) -> String {
         ("TIMEOUT", true) if !has_retry_guidance(&text) => text.push_str(" Try again."),
         _ => {}
     }
-    if let Some(hint) = detail("hint")
+    // Add retry advice and check for duplicate hints before inserting line breaks.
+    let hint = detail("hint")
         .and_then(Value::as_str)
         .map(sanitize_research_text)
-        && !text.contains(&hint)
-    {
-        text.push_str(&format!("\n  hint: {}", hint.replace('\n', "\n    ")));
+        .filter(|hint| !text.contains(hint));
+    if !auth {
+        text = githits_tools::wrap_terminal_prose(&text, width);
+    }
+    if let Some(hint) = hint {
+        let wrapped =
+            githits_tools::wrap_terminal_prose(&format!("hint: {hint}"), width.saturating_sub(2));
+        text.push_str(&format!("\n  {}", wrapped.replace('\n', "\n  ")));
     }
     if let Some(example) = detail("example").and_then(Value::as_str) {
-        text.push_str(&format!("\nExample: {example}"));
+        text.push_str(&format!("\nExample:\n{example}"));
     }
     text
 }

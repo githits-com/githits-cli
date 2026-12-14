@@ -97,6 +97,9 @@ impl ToolError {
             .as_ref()
             .and_then(|details| details.get("retryAfterSeconds"))
             .and_then(Value::as_u64);
+        // Host recovery is prose with standalone commands. Structured tool actions
+        // can be complete shell invocations or MCP arguments and must stay intact.
+        let host_recovery = recovery.is_some();
         let recovery = recovery.or_else(|| self.details.as_ref()?.get("action")?.as_str());
         let mut lines = if let Some((package, requested, suggestions)) = self.version_details() {
             let mut lines = vec![format!("Version not found: {package}@{requested}.")];
@@ -140,13 +143,17 @@ impl ToolError {
             recovery.filter(|&action| !lines.iter().any(|line| line.contains(action)))
         {
             text.push_str("\n\n");
-            text.push_str(
-                &recovery
-                    .lines()
-                    .map(format::sanitize)
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
+            if host_recovery {
+                text.push_str(&format::wrap_terminal_prose(recovery, width));
+            } else {
+                text.push_str(
+                    &recovery
+                        .lines()
+                        .map(format::sanitize)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+            }
         } else if recovery.is_none()
             && self.retryable
             && retry_seconds.is_none()

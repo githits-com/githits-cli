@@ -413,7 +413,7 @@ fn account_failures_validate_the_entire_response_and_do_not_retry_rejected_crede
     assert_eq!(
         String::from_utf8(text.stderr).unwrap(),
         format!(
-            "{REJECTED} Re-authenticate with `githits login` or update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.\n"
+            "{REJECTED}\n\nRe-authenticate with:\n  githits login\n\nOr update GITHITS_API_TOKEN if set. If this persists, contact\nsupport@githits.com.\n"
         )
     );
     server.join().unwrap();

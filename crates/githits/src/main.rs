@@ -702,21 +702,21 @@ fn error_text(error: &Failure, width: usize) -> String {
                 .and_then(serde_json::Value::as_str)
                 == Some("server") =>
         {
-            return format!(
-                "{error} Re-authenticate with `githits login` or update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com."
-            );
+            return error.text(width, Some(
+                "Re-authenticate with:\n  githits login\n\nOr update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.",
+            ));
         }
         "AUTH_REQUIRED" => "githits login",
-        "REAUTH_REQUIRED"
-            if error
+        "REAUTH_REQUIRED" => {
+            if let Some(action) = error
                 .details
                 .as_ref()
                 .and_then(|details| details["action"].as_str())
-                .is_some() =>
-        {
-            return error.text(width, None);
+            {
+                return error.text(width, Some(action));
+            }
+            "npx githits@latest login"
         }
-        "REAUTH_REQUIRED" => "npx githits@latest login",
         _ => return error.text(width, None),
     };
     let namespace = githits_tools::Url::parse(&auth::auth_scope())
