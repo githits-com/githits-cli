@@ -605,7 +605,14 @@ describe("AgenticAskServiceImpl", () => {
   it("rejects malformed JSON without exposing response content", async () => {
     const service = createService(
       mock(() =>
-        Promise.resolve(new Response("{secret")),
+        Promise.resolve(
+          new Response("{secret", {
+            headers: {
+              "X-GitHits-Tool-Call-Id": TOOL_CALL_ID,
+              "X-GitHits-Thread-Id": THREAD_ID,
+            },
+          }),
+        ),
       ) as unknown as typeof fetch,
     );
 
@@ -613,6 +620,8 @@ describe("AgenticAskServiceImpl", () => {
       service.ask({ target: "npm:example", question: "How?" }),
     ).rejects.toMatchObject({
       name: "MalformedAgenticAskResponseError",
+      toolCallId: TOOL_CALL_ID,
+      threadId: THREAD_ID,
       message: "GitHits returned an invalid Research response.",
     });
   });
@@ -901,6 +910,8 @@ describe("AgenticAskServiceImpl", () => {
     const response = new Response(body, {
       headers: {
         "Content-Length": String(AGENTIC_ASK_MAX_RESPONSE_BYTES + 1),
+        "X-GitHits-Tool-Call-Id": TOOL_CALL_ID,
+        "X-GitHits-Thread-Id": THREAD_ID,
       },
     });
 
@@ -911,6 +922,8 @@ describe("AgenticAskServiceImpl", () => {
       .catch((error: unknown) => error);
     expect(tooLargeError).toBeInstanceOf(AgenticAskResponseTooLargeError);
     expect(tooLargeError).toMatchObject({
+      toolCallId: TOOL_CALL_ID,
+      threadId: THREAD_ID,
       message: "GitHits returned a Research response that was too large.",
     });
     // Bun may invoke one stream pull while constructing the Response, but the

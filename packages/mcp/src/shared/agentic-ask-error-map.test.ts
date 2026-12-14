@@ -93,9 +93,15 @@ it.each([
 ] as const)(
   "maps protocol failures with Research wording",
   (error, message) => {
-    expect(mapAgenticAskError(error).mapped).toEqual({
+    const failure = mapAgenticAskError(
+      error,
+      "submitted",
+      "https://dev.githits.com/",
+    );
+    expect(failure.threadId).toBe("submitted");
+    expect(failure.mapped).toEqual({
       code: "PROTOCOL_ERROR",
-      message,
+      message: `${message} The run may have completed. Do not resubmit automatically. Open Agent sessions at https://dev.githits.com/ and select the Research call for your question.`,
       retryable: false,
     });
   },

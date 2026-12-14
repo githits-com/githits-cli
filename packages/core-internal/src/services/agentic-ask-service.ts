@@ -149,7 +149,11 @@ export class AgenticAskConnectionError extends Error {
 }
 
 export class MalformedAgenticAskResponseError extends Error {
-  constructor(options?: { cause?: unknown }) {
+  constructor(
+    options?: { cause?: unknown },
+    readonly toolCallId?: string,
+    readonly threadId?: string,
+  ) {
     super("GitHits returned an invalid Research response.", {
       cause: options?.cause,
     });
@@ -158,7 +162,11 @@ export class MalformedAgenticAskResponseError extends Error {
 }
 
 export class AgenticAskResponseTooLargeError extends Error {
-  constructor(readonly maxBytes: number = AGENTIC_ASK_MAX_RESPONSE_BYTES) {
+  constructor(
+    readonly maxBytes: number = AGENTIC_ASK_MAX_RESPONSE_BYTES,
+    readonly toolCallId?: string,
+    readonly threadId?: string,
+  ) {
     super("GitHits returned a Research response that was too large.");
     this.name = "AgenticAskResponseTooLargeError";
   }
@@ -341,8 +349,13 @@ export class AgenticAskServiceImpl implements AgenticAskService {
     try {
       body = await readBoundedResponseBody(response);
     } catch (cause) {
-      if (signal.aborted || cause instanceof AgenticAskResponseTooLargeError) {
-        throw cause;
+      if (signal.aborted) throw cause;
+      if (cause instanceof AgenticAskResponseTooLargeError) {
+        throw new AgenticAskResponseTooLargeError(
+          cause.maxBytes,
+          toolCallId,
+          threadId,
+        );
       }
       throw new AgenticAskInterruptedError(toolCallId, threadId);
     }
@@ -351,7 +364,11 @@ export class AgenticAskServiceImpl implements AgenticAskService {
       // fields and source shapes, without coupling clients to a schema version.
       return JSON.parse(body) as AgenticAskResponse;
     } catch (cause) {
-      throw new MalformedAgenticAskResponseError({ cause });
+      throw new MalformedAgenticAskResponseError(
+        { cause },
+        toolCallId,
+        threadId,
+      );
     }
   }
 }

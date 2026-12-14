@@ -140,7 +140,9 @@ export async function researchAction(
       const diagnostic =
         (mapped.code === "BACKEND_ERROR" && mapped.details.status === 503) ||
         (!mapped.retryable &&
-          ["TIMEOUT", "NETWORK", "BACKEND_ERROR"].includes(mapped.code))
+          ["TIMEOUT", "NETWORK", "BACKEND_ERROR", "PROTOCOL_ERROR"].includes(
+            mapped.code,
+          ))
           ? formatMappedErrorText(mapped, { width: process.stderr.columns })
           : formatMappedErrorForTerminal(mapped);
       const identifiers = [

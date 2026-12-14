@@ -1,6 +1,4 @@
-use crate::{
-    AutoLogin, Environment, Failure, Surface, client, configuration, error_text, terminal,
-};
+use crate::{AutoLogin, Environment, Failure, Surface, client, error_text, terminal};
 use clap::Args;
 use githits_tools::{ExampleInput, ExampleLicenseMode, ExampleOutcome, Format};
 use std::{
@@ -49,7 +47,7 @@ impl ExampleArgs {
                 "--explain is not available through the public API. Omit --explain to generate an example.",
                 false,
             ))
-        } else if let Err(error) = validate_example(&input, "--lang") {
+        } else if let Err(error) = input.validate("--lang") {
             Err(error)
         } else {
             if let Some(auto_login) = auto_login
@@ -102,27 +100,11 @@ async fn generate(input: ExampleInput, surface: Surface) -> Result<ExampleOutcom
 }
 
 pub(crate) async fn execute(input: ExampleInput) -> Result<String, Failure> {
-    validate_example(&input, "language")?;
+    input.validate("language")?;
     let format = input.format;
     let outcome = generate(input, Surface::Mcp).await?;
     Ok(match format {
         Format::Json => outcome.json(),
         Format::Text => outcome.mcp_text(),
     })
-}
-
-fn validate_example(input: &ExampleInput, language: &str) -> Result<(), Failure> {
-    if githits_tools::is_blank_argument(&input.query) {
-        return Err(configuration("Provide a non-empty example query."));
-    }
-    if input
-        .language
-        .as_deref()
-        .is_some_and(githits_tools::is_blank_argument)
-    {
-        return Err(configuration(&format!(
-            "Provide a non-empty {language} or omit it."
-        )));
-    }
-    Ok(())
 }

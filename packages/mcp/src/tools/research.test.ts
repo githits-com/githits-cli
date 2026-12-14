@@ -626,6 +626,17 @@ describe("Backend-owned Research display", () => {
     },
   );
 
+  it("retains response IDs when the display is missing", async () => {
+    const wire = { thread_id: THREAD_ID, tool_call_id: TOOL_CALL_ID };
+    const tool = createResearchTool(
+      createService(async () => wire as AgenticAskResponse),
+    );
+    const text = (await invoke(tool, { question: "How?" })).content[0]?.text;
+    expect(text).toContain(THREAD_ID);
+    expect(text).toContain(TOOL_CALL_ID);
+    expect(text).toContain("Agent sessions");
+  });
+
   it("passes new display sections and Unicode verbatim without interpreting them", () => {
     const wire = {
       display_markdown: "New section\n\n```ts\n\tconst x = 'é';\n```\n",

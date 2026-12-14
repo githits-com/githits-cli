@@ -85,7 +85,8 @@ authentication and delivery of the recovery message. MCP clients with a
 short default request timeout need a longer per-tool timeout for research.
 
 A proven connection failure permits retry. After a response interruption,
-client deadline or ambiguous gateway failure, the run may have completed.
+client deadline, unreadable success response or ambiguous gateway failure,
+the run may have completed.
 Open Agent sessions in the [GitHits app](https://app.githits.com/) and select
 the Research call for the question to check for a captured answer. A follow-up
 submits another request. It does not retrieve the previous answer. The clients

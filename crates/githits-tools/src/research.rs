@@ -30,43 +30,56 @@ pub struct ResearchInput {
     pub format: Format,
 }
 
+fn validate_operands(
+    question: &str,
+    target: Option<&str>,
+    thread_id: Option<&str>,
+    cli: bool,
+) -> Result<Option<String>, ToolError> {
+    if crate::is_blank_argument(question) {
+        return Err(ToolError::argument("Provide a non-empty question."));
+    }
+    if target.is_some() && thread_id.is_some() {
+        return Err(ToolError::argument(if cli {
+            "Do not provide a target together with --thread."
+        } else {
+            "Provide at most one of target or thread_id."
+        }));
+    }
+    if target.is_some_and(crate::is_blank_argument) {
+        return Err(ToolError::argument(
+            "Provide a non-empty target or omit it.",
+        ));
+    }
+    if let Some(target) = target
+        && let Some(Err(error @ RepositoryTargetError::LegacyRef { .. })) =
+            parse_repository_target(target)
+    {
+        return Err(error.into());
+    }
+    thread_id
+        .map(|thread| {
+            normalize_research_id(thread).ok_or_else(|| {
+                ToolError::argument(if cli {
+                    "--thread must be one valid thread UUID."
+                } else {
+                    "thread_id must be one valid thread UUID."
+                })
+            })
+        })
+        .transpose()
+}
+
 impl ResearchInput {
     /// Validate local syntax before looking up credentials or starting progress.
     pub fn prepare(self, surface: ResearchSourceFormat) -> Result<ResearchRequest, ToolError> {
         let cli = surface == ResearchSourceFormat::Cli;
-        if crate::is_blank_argument(&self.question) {
-            return Err(ToolError::argument("Provide a non-empty question."));
-        }
-        if self.target.is_some() && self.thread_id.is_some() {
-            return Err(ToolError::argument(if cli {
-                "Do not provide a target together with --thread."
-            } else {
-                "Provide at most one of target or thread_id."
-            }));
-        }
-        if self.target.as_deref().is_some_and(crate::is_blank_argument) {
-            return Err(ToolError::argument(
-                "Provide a non-empty target or omit it.",
-            ));
-        }
-        if let Some(target) = self.target.as_deref()
-            && let Some(Err(error @ RepositoryTargetError::LegacyRef { .. })) =
-                parse_repository_target(target)
-        {
-            return Err(error.into());
-        }
-        let thread_id = self
-            .thread_id
-            .map(|thread| {
-                normalize_research_id(&thread).ok_or_else(|| {
-                    ToolError::argument(if cli {
-                        "--thread must be one valid thread UUID."
-                    } else {
-                        "thread_id must be one valid thread UUID."
-                    })
-                })
-            })
-            .transpose()?;
+        let thread_id = validate_operands(
+            &self.question,
+            self.target.as_deref(),
+            self.thread_id.as_deref(),
+            cli,
+        )?;
         Ok(ResearchRequest {
             target: self.target,
             thread_id,
@@ -84,8 +97,19 @@ pub async fn run_research(
     cli: bool,
     app_url: &str,
 ) -> Result<ResearchDisplay, ResearchFailure> {
-    let recover = |mut error: ToolError, tool_call_id, thread_id: Option<String>| {
-        let uncertain = !error.retryable
+    // Embedders may construct ResearchRequest without going through prepare.
+    validate_operands(
+        &request.question,
+        request.target.as_deref(),
+        request.thread_id.as_deref(),
+        cli,
+    )?;
+    let recover = |mut error: ToolError,
+                   tool_call_id,
+                   thread_id: Option<String>,
+                   can_have_run: bool| {
+        let uncertain = can_have_run
+            && !error.retryable
             && matches!(
                 error.code,
                 "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
@@ -145,7 +169,7 @@ pub async fn run_research(
                             error
                         }
                     };
-                    return recover(error, tool_call_id, thread_id);
+                    return recover(error, tool_call_id, thread_id, true);
                 }
                 ResearchError::Api(ApiError::Network) => {
                     return ToolError::new("NETWORK", CONNECTION_MESSAGE, true).into();
@@ -158,6 +182,7 @@ pub async fn run_research(
                 map_problem(&problem, request, cli),
                 problem.tool_call_id,
                 problem.thread_id,
+                problem.common.status >= 500,
             )
         })
 }
@@ -281,6 +306,9 @@ fn map_problem(problem: &ResearchProblem, request: &ResearchRequest, cli: bool) 
             true,
         ),
         "UPSTREAM_ERROR" => ("BACKEND_ERROR", GATEWAY_MESSAGE, false),
+        _ if matches!(common.status, 400 | 422) => {
+            ("INVALID_ARGUMENT", common.detail.as_str(), false)
+        }
         _ if common.status == 502 => ("BACKEND_ERROR", GATEWAY_MESSAGE, false),
         _ if common.status == 504 => ("TIMEOUT", TIMEOUT_MESSAGE, false),
         _ => (

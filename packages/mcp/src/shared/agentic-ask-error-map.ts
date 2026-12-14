@@ -127,9 +127,11 @@ export function mapAgenticAskError(
     return {
       mapped: {
         code: "PROTOCOL_ERROR",
-        message: error.message,
+        message: `${error.message} The run may have completed. Do not resubmit automatically. ${recovery}`,
         retryable: false,
       },
+      toolCallId: error.toolCallId,
+      threadId: error.threadId ?? requestThreadId,
     };
   }
   return {

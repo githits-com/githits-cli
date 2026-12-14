@@ -2611,6 +2611,7 @@ mod research {
     fn cli_research_does_not_repeat_a_failed_or_interrupted_run() {
         for scenario in [
             "thread-missing",
+            "rejected",
             "reset-before-headers",
             "eof",
             "body-closed",
@@ -2629,6 +2630,11 @@ mod research {
                 );
                 match scenario {
                     "reset-before-headers"=>{},
+                    "rejected" => respond(
+                        &mut client,
+                        "422 Unprocessable Entity",
+                        r#"{"code":"NEW_VALIDATION_CODE","detail":"Question rejected."}"#,
+                    ),
                     "thread-missing" => respond(
                         &mut client,
                         "404 Not Found",
@@ -2670,6 +2676,7 @@ mod research {
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
             let expected = match scenario {
                 "thread-missing" => "NOT_FOUND",
+                "rejected" => "INVALID_ARGUMENT",
                 "eof" | "body-closed" | "reset-before-headers" => "NETWORK",
                 _ => "BACKEND_ERROR",
             };
@@ -2689,6 +2696,12 @@ mod research {
                         .unwrap()
                         .contains("The run may have completed.")
                 );
+            }
+            if matches!(
+                scenario,
+                "rejected" | "thread-missing" | "terminal-http-status"
+            ) {
+                assert!(!error["error"].as_str().unwrap().contains("Agent sessions"));
             }
             if scenario == "terminal-http-status" {
                 assert_eq!(error["tool_call_id"], RUN);

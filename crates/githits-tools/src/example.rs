@@ -19,6 +19,23 @@ pub struct ExampleInput {
 pub struct ExampleOutcome(pub ExampleResponse);
 
 impl ExampleInput {
+    /// Hosts validate before authentication, naming the language argument for their surface.
+    pub fn validate(&self, language_argument: &str) -> Result<(), ToolError> {
+        if crate::is_blank_argument(&self.query) {
+            return Err(ToolError::argument("Provide a non-empty example query."));
+        }
+        if self
+            .language
+            .as_deref()
+            .is_some_and(crate::is_blank_argument)
+        {
+            return Err(ToolError::argument(format!(
+                "Provide a non-empty {language_argument} or omit it."
+            )));
+        }
+        Ok(())
+    }
+
     /// A generation can save a result and charge credits. Submit once.
     pub async fn run(self, api: &impl ExampleApi) -> Result<ExampleOutcome, ToolError> {
         self.run_with_recovery(api, None).await
@@ -30,6 +47,7 @@ impl ExampleInput {
         api: &impl ExampleApi,
         recovery: Option<&str>,
     ) -> Result<ExampleOutcome, ToolError> {
+        self.validate("language")?;
         api.generate_example(&ExampleRequest {
             query: self.query,
             language: self.language,
@@ -151,6 +169,28 @@ fn uncertainty(code: &'static str, message: &str, recovery: Option<&str>) -> Too
 mod tests {
     use super::*;
     use githits_api::ExampleSearchStatus;
+
+    #[tokio::test]
+    async fn blank_arguments_never_reach_an_injected_example_api() {
+        struct NoCalls;
+        impl ExampleApi for NoCalls {
+            async fn generate_example(
+                &self,
+                _: &ExampleRequest,
+            ) -> Result<ExampleResponse, ExampleError> {
+                panic!("unexpected paid submission")
+            }
+        }
+        for args in [
+            json!({"query":"\u{feff}"}),
+            json!({"query":"ok","language":"\u{85} "}),
+        ] {
+            let input: ExampleInput = serde_json::from_value(args).unwrap();
+            let error = input.run(&NoCalls).await.err().unwrap();
+            assert_eq!(error.code, "INVALID_ARGUMENT");
+            assert!(!error.retryable);
+        }
+    }
 
     fn public_problem(status: u16, code: &str, retry_after_seconds: Option<u64>) -> ExampleError {
         let mut problem: PublicProblem = serde_json::from_value(json!({
