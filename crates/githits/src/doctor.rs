@@ -805,12 +805,15 @@ fn format_recommendation(text: &str, width: usize) -> String {
             }
         }
         if line.len() + word.len() > width {
-            line.truncate(width.saturating_sub(word.len()));
-            if !word.starts_with('`') {
-                while word.len() > width.max(1) {
-                    let (part, rest) = word.split_at(width.max(1));
-                    lines.push(part.to_owned());
+            if word.starts_with('`') {
+                line.truncate(width.saturating_sub(word.len()));
+            } else {
+                line.truncate(width - 1);
+                while word.len() > width - line.len() {
+                    let (part, rest) = word.split_at(width - line.len());
+                    lines.push(format!("{line}{part}"));
                     word = rest;
+                    line = " ".repeat(4.min(width - 1));
                 }
             }
         }

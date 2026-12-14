@@ -197,6 +197,8 @@ def doctor(cli):
                     assert child.wait() == 0
             assert all(len(line) <= width for line in lines), lines
             assert any("`githits doctor --json`" in line for line in lines)
+            assert all(line.startswith("    ") or line.startswith("  XDG_CONFIG_HOME") or
+                       line.startswith("  Auth was") or line.lstrip().startswith("`") for line in lines), lines
             if width >= 48:
                 assert sum(not line.startswith("    ") for line in lines) == len(advice)
                 assert " ".join(line.strip() for line in lines) == " ".join(advice)

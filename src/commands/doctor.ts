@@ -804,11 +804,15 @@ function formatRecommendation(text: string, width: number): string {
       }
     }
     if (line.length + word.length > width) {
-      line = line.slice(0, Math.max(0, width - word.length));
-      if (!word.startsWith("`")) {
-        while (word.length > width) {
-          lines.push(word.slice(0, width));
-          word = word.slice(width);
+      if (word.startsWith("`")) {
+        line = line.slice(0, Math.max(0, width - word.length));
+      } else {
+        line = line.slice(0, width - 1);
+        while (word.length > width - line.length) {
+          const available = width - line.length;
+          lines.push(line + word.slice(0, available));
+          word = word.slice(available);
+          line = "    ".slice(0, width - 1);
         }
       }
     }
