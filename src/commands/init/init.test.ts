@@ -2617,7 +2617,7 @@ describe("initAction", () => {
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
-    expect(payload.outcomes[0].message).toContain("disabled githits entry");
+    expect(payload.outcomes[0].message).toContain("disabled `githits` entry");
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(
         ([cmd, args]) =>
@@ -2663,7 +2663,9 @@ describe("initAction", () => {
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
-    expect(payload.outcomes[0].message).toContain("Configuration probe failed");
+    expect(payload.outcomes[0].message).toContain(
+      "Could not read Codex CLI's settings.",
+    );
     expect(JSON.stringify(payload)).not.toContain(probeError);
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(

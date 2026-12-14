@@ -232,10 +232,11 @@ fn entry<'a>(
             State::Checked(Check::Disabled | Check::ProbeFailed) => {
                 let path = paths.display(scan.config_path.as_deref().expect("checked route"));
                 let recovery = if status == "disabled" {
-                    format!("Re-enable or remove the disabled githits entry in `{path}`.")
+                    format!("Re-enable or remove the disabled `githits` entry in `{path}`.")
                 } else {
                     format!(
-                        "Configuration probe failed for `{path}`. Check file permissions, syntax and the GitHits MCP entry."
+                        "Could not read {}'s settings. Check permissions, syntax and the GitHits entry in `{path}`.",
+                        host.name
                     )
                 };
                 Some(format!("{recovery} Rerun detection after resolving it."))

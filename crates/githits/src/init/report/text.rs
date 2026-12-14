@@ -284,7 +284,11 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
                 "  {:18} {:21} {:19} {}",
                 entry.id,
                 entry.name,
-                entry.status.replace('_', " "),
+                if entry.status == "probe_failed" {
+                    "unreadable".to_owned()
+                } else {
+                    entry.status.replace('_', " ")
+                },
                 entry.guidance_status.replace('_', " ")
             );
             if entry.status == "needs_setup"

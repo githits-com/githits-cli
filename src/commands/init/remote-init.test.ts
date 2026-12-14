@@ -210,8 +210,8 @@ describe("disabled project setup", () => {
   const ids = ["claude-code", "codex-cli", "zed"];
 
   for (const [status, contents, recovery] of [
-    ["disabled", seed, "Re-enable"],
-    ["probe_failed", "[invalid", "Check"],
+    ["disabled", seed, "disabled `githits` entry"],
+    ["probe_failed", "[invalid", "Could not read Codex CLI's settings."],
   ] as const) {
     it(`excludes ${status} tools even when guidance needs repair`, async () => {
       const f = fixture(["codex-cli"], { [path]: contents });
@@ -231,7 +231,10 @@ describe("disabled project setup", () => {
       expect(result.instructions.join(" ")).toContain(recovery);
       expect(result.instructions.join(" ")).toContain("./.codex/config.toml");
       const text = await f.run(detect);
-      expect(text).toContain(recovery);
+      expect(text.replace(/\s+/g, " ")).toContain(recovery);
+      expect(text).toContain(
+        status === "probe_failed" ? "unreadable" : "disabled",
+      );
       expect(text).not.toContain("--install-agents");
       expect(text).not.toContain("already configured");
       expect(f.files[path]).toBe(contents);
@@ -455,9 +458,7 @@ describe("remote init profile", () => {
     expect(output).toContain("Setup completed with errors");
     expect(output).toContain("codex mcp login githits");
     expect(output).toContain("~/.cline/data/settings/cline_mcp_settings.json");
-    expect(output.replace(/\s+/g, " ")).toContain(
-      "Check file permissions, syntax",
-    );
+    expect(output.replace(/\s+/g, " ")).toContain("Check permissions, syntax");
     expect(f.files[CLINE]).toBe("{ malformed");
     expect(process.exitCode).toBe(1);
     expect(f.createLoginDeps).not.toHaveBeenCalled();

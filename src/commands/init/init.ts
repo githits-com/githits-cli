@@ -1564,7 +1564,7 @@ async function buildStagedDetection(
       const recovery =
         status === "disabled"
           ? disabledEntryMessage(config, fileSystemService)
-          : probeFailureMessage(config, fileSystemService);
+          : probeFailureMessage(agent, config, fileSystemService);
       statuses.set(agent.id, {
         status,
         reason: `${recovery} Rerun detection after resolving it.`,
@@ -1808,8 +1808,12 @@ function printAgenticDetectSummary(
       "  ID                 Tool                  MCP status          Guidance status",
     );
     for (const entry of detected) {
+      const status =
+        entry.status === "probe_failed"
+          ? "unreadable"
+          : entry.status.replaceAll("_", " ");
       console.log(
-        `  ${entry.id.padEnd(18)} ${entry.name.padEnd(21)} ${entry.status.replaceAll("_", " ").padEnd(19)} ${entry.guidanceStatus.replaceAll("_", " ")}`,
+        `  ${entry.id.padEnd(18)} ${entry.name.padEnd(21)} ${status.padEnd(19)} ${entry.guidanceStatus.replaceAll("_", " ")}`,
       );
       if (entry.status === "needs_setup" && entry.sharedConfigNotice)
         printInitProse(`  ${entry.sharedConfigNotice}`);
@@ -4092,7 +4096,7 @@ async function verifyAgentConfigured(
   if (checkedAgent?.resolvedSetupCheckStatus === "probe_failed") {
     return {
       ok: false,
-      message: `${agent.name} verification inconclusive: the configuration probe failed after setup.`,
+      message: `${agent.name} verification inconclusive: could not read settings after setup.`,
     };
   }
   if (checkedAgent?.resolvedSetupCheckStatus === "non_canonical") {
@@ -4140,16 +4144,17 @@ function disabledEntryMessage(
 ): string {
   const paths = setupConfigPaths(config, fs);
   const location = paths.length ? ` in ${paths.join(", ")}` : "";
-  return `Re-enable or remove the disabled githits entry${location}.`;
+  return `Re-enable or remove the disabled \`githits\` entry${location}.`;
 }
 
 function probeFailureMessage(
+  agent: AgentDefinition,
   config: SetupConfig,
   fs: FileSystemService,
 ): string {
   const paths = setupConfigPaths(config, fs);
-  const location = paths.length ? ` for ${paths.join(", ")}` : "";
-  return `Configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry.`;
+  const location = paths.length ? ` in ${paths.join(", ")}` : "";
+  return `Could not read ${agent.name}'s settings. Check permissions, syntax and the GitHits entry${location}.`;
 }
 
 async function executeAgentSetupWithVerification(
@@ -4177,7 +4182,7 @@ async function executeAgentSetupWithVerification(
   if (agent.resolvedSetupCheckStatus === "probe_failed") {
     return {
       status: "failed",
-      message: `${probeFailureMessage(config, fileSystemService)} The existing configuration was left unchanged.`,
+      message: `${probeFailureMessage(agent, config, fileSystemService)} The existing configuration was left unchanged.`,
       changes: [],
     };
   }
@@ -4918,7 +4923,7 @@ async function verifyAgentUnconfigured(
   if (checkedAgent?.resolvedSetupCheckStatus === "probe_failed") {
     return {
       ok: false,
-      message: `${agent.name} verification inconclusive: the configuration probe failed after uninstall.`,
+      message: `${agent.name} verification inconclusive: could not read settings after uninstall.`,
     };
   }
   return {
@@ -5044,7 +5049,7 @@ async function scanAgentsForUninstall(
                 invalidUtf8: !!agent.resolvedFileError,
                 message:
                   agent.resolvedFileError ??
-                  `Cannot inspect ${agent.name}: its configuration probe failed.`,
+                  `Cannot inspect ${agent.name}: its settings could not be read.`,
               }
         : await inspectSetupForUninstall(
             agent,
