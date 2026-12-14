@@ -117,6 +117,7 @@ describe("authStatusAction", () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
     const stderr = spyOn(console, "error").mockImplementation(() => {});
     const expiredToken = createValidTokenData({
+      accessToken: "expired-access-token",
       expiresAt: new Date(Date.now() - 3600_000).toISOString(),
     });
     const authStorage = createMockAuthStorage({
