@@ -2197,7 +2197,15 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                         assert_eq!(error["details"]["authSource"], "server");
                         assert!(!message.contains("may already have been saved"));
                     } else {
-                        assert_eq!(error["code"], "TIMEOUT");
+                        assert_eq!(
+                            error["code"],
+                            if stage == "forced-network" {
+                                "NETWORK"
+                            } else {
+                                "TIMEOUT"
+                            }
+                        );
+                        assert!(error["details"].get("timeoutMs").is_none());
                         assert_eq!(error["retryable"], true);
                         assert_eq!(
                             message,

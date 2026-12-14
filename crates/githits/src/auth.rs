@@ -213,8 +213,14 @@ impl Credential {
                                 .and_then(|d| d["retryAfterSeconds"].as_u64()),
                         });
                     }
-                    Err(error) if matches!(error.code, "TIMEOUT" | "NETWORK") => {
+                    Err(error) if error.code == "TIMEOUT" => {
                         return Err(ApiError::AuthenticationRefreshTimeout {
+                            message: error.message,
+                            timeout_ms: error.details.and_then(|d| d["timeoutMs"].as_u64()),
+                        });
+                    }
+                    Err(error) if error.code == "NETWORK" => {
+                        return Err(ApiError::AuthenticationRefreshNetwork {
                             message: error.message,
                         });
                     }
@@ -576,6 +582,10 @@ mod tests {
         server.abort();
 
         assert_eq!(error.code, "TIMEOUT");
+        assert_eq!(
+            error.details,
+            Some(serde_json::json!({"timeoutMs": 120_000}))
+        );
         assert_eq!(
             error.message,
             "The GitHits sign-in service did not respond in time."

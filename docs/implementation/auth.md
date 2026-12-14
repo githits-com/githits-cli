@@ -339,7 +339,9 @@ the native host can refresh OAuth and retry once with the same client and
 session attribution. A fresh token can reflect terms accepted in the app.
 Environment tokens, provider reconnect and unrelated denials do not trigger
 refresh. Refresh throttling returns retryable `RATE_LIMITED` with the supplied
-delay, including after a bearer rejection.
+delay, including after a bearer rejection. Connection failures during refresh
+report `NETWORK`. A local sign-in deadline reports `TIMEOUT` with
+`details.timeoutMs`. An HTTP 504 reports `TIMEOUT` without a local duration.
 A cancelled call stops waiting. An in-flight exchange can finish saving a
 rotated credential under the lock, so another request can use it.
 

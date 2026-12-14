@@ -438,7 +438,10 @@ fn http_error(message: &str, status: StatusCode) -> Failure {
 
 fn network_error(error: reqwest::Error) -> Failure {
     if error.is_timeout() {
-        timeout_error()
+        Failure {
+            details: Some(json!({"timeoutMs": OAUTH_TIMEOUT.as_millis()})),
+            ..timeout_error()
+        }
     } else {
         Failure::new(
             "NETWORK",
