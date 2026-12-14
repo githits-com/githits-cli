@@ -12,6 +12,7 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 
 pub(crate) const PORT_REQUIREMENT: &str = "Port must be an integer between 1 and 65535.";
+const STORAGE_FAILURE_PREFIX: &str = "Could not save your GitHits sign-in";
 const FINAL_SAVE_FAILURE_MESSAGE: &str = "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`.";
 
 #[derive(Args, Default)]
@@ -19,9 +20,9 @@ const FINAL_SAVE_FAILURE_MESSAGE: &str = "Sign-in completed, but GitHits could n
     about = "Sign in to your GitHits account",
     long_about = "Authenticate with your GitHits account via browser.
 
-Opens your browser to complete authentication securely using OAuth.
-OAuth credentials are stored in the system keychain by default. If your
-machine has no usable keychain, use GITHITS_API_TOKEN or explicitly configure
+Opens your browser for GitHits sign-in. By default, GitHits saves your
+sign-in details in the system keychain. If you have no usable keychain,
+use GITHITS_API_TOKEN or explicitly configure
 auth.storage = \"file\". File storage is plaintext on disk.
 
 Use --no-browser to print the sign-in URL instead of launching a browser.
@@ -134,7 +135,9 @@ impl LoginArgs {
             (Some(port), _) => (port, default_uri(port)),
             (None, Some(client)) => {
                 let uri = Url::parse(&client.redirect_uri).map_err(|_| {
-                    start_failure(protocol_error("Invalid stored OAuth redirect URI."))
+                    start_failure(protocol_error(
+                        "The saved GitHits sign-in callback URL is invalid.",
+                    ))
                 })?;
                 let port = match uri.port() {
                     Some(port) if port != 0 => port,
@@ -306,7 +309,7 @@ fn storage_failure(error: Failure) -> Failure {
         return error;
     }
     protocol_error(format!(
-        "Cannot persist OAuth credentials: {}",
+        "{STORAGE_FAILURE_PREFIX}: {}",
         bounded_line(&error.message)
     ))
 }
@@ -388,7 +391,7 @@ fn recovery(message: &str) {
         return;
     }
     println!("  githits auth status\n  githits login --force");
-    if message.contains("Cannot persist OAuth credentials") {
+    if message.contains(STORAGE_FAILURE_PREFIX) {
         println!(
             "If your system keychain is locked or unavailable, unlock it and retry.\nFor CI/automation, set GITHITS_API_TOKEN.\nAs a last resort, set GITHITS_AUTH_STORAGE=file to use plaintext file storage."
         );
@@ -411,7 +414,7 @@ pub(super) fn auto_login_recovery(message: &str) {
     }
     super::write_stderr("Run the same command again to try signing in again.");
     super::write_stderr("Run `githits auth status` to check whether you are signed in.");
-    if message.contains("Cannot persist OAuth credentials") {
+    if message.contains(STORAGE_FAILURE_PREFIX) {
         super::write_stderr(
             "If your system keychain is locked or unavailable, unlock it and try again.",
         );

@@ -299,7 +299,7 @@ describe("AuthServiceImpl", () => {
           registrationEndpoint: "http://attacker.test/register",
           redirectUris: ["http://127.0.0.1:8080/callback"],
         }),
-      ).rejects.toThrow("OAuth registration endpoint");
+      ).rejects.toThrow("GitHits sign-in registration URL");
       expect(unusedFetch).not.toHaveBeenCalled();
     });
   });
@@ -488,7 +488,7 @@ describe("AuthServiceImpl", () => {
           ...params,
           tokenEndpoint: "http://attacker.test/token",
         }),
-      ).rejects.toThrow("OAuth token endpoint");
+      ).rejects.toThrow("GitHits sign-in token URL");
       expect(fetchFn).not.toHaveBeenCalled();
     });
   });

@@ -68,6 +68,7 @@ export const silentLoginOutput: LoginOutput = {
 const TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const AUTH_TIMEOUT_MESSAGE =
   "Authentication timed out after 5 minutes. The browser link has expired, so it will not work anymore. Run the same command again to try signing in again.";
+const STORAGE_FAILURE_PREFIX = "Could not save your GitHits sign-in";
 const FINAL_SAVE_FAILURE_MESSAGE =
   "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`.";
 
@@ -108,10 +109,7 @@ async function preflightAuthPersistence(
     await authStorage
       .clearAuthSession(probeUrl)
       .catch(rethrowKeychainReadTimeout);
-    return {
-      status: "failed",
-      message: `Cannot persist OAuth credentials: ${errorMessage(error)}`,
-    };
+    return storageFailure(error);
   }
 }
 
@@ -417,7 +415,7 @@ function storageFailure(error: unknown): LoginFlowResult {
   rethrowKeychainReadTimeout(error);
   return {
     status: "failed",
-    message: `Cannot persist OAuth credentials: ${errorMessage(error)}`,
+    message: `${STORAGE_FAILURE_PREFIX}: ${errorMessage(error)}`,
   };
 }
 
@@ -493,7 +491,7 @@ function printLoginRecoveryHint(message: string): void {
   }
   console.log("  githits auth status");
   console.log("  githits login --force");
-  if (message.includes("Cannot persist OAuth credentials")) {
+  if (message.includes(STORAGE_FAILURE_PREFIX)) {
     console.log(
       "If your system keychain is locked or unavailable, unlock it and retry.",
     );
@@ -521,7 +519,7 @@ export function printAutoLoginRecoveryHint(message: string): void {
   console.error(
     "Run `githits auth status` to check whether you are signed in.",
   );
-  if (message.includes("Cannot persist OAuth credentials")) {
+  if (message.includes(STORAGE_FAILURE_PREFIX)) {
     console.error(
       "If your system keychain is locked or unavailable, unlock it and try again.",
     );
@@ -535,9 +533,9 @@ function ensureTerminalPeriod(message: string): string {
 
 const LOGIN_DESCRIPTION = `Authenticate with your GitHits account via browser.
 
-Opens your browser to complete authentication securely using OAuth.
-OAuth credentials are stored in the system keychain by default. If your
-machine has no usable keychain, use GITHITS_API_TOKEN or explicitly configure
+Opens your browser for GitHits sign-in. By default, GitHits saves your
+sign-in details in the system keychain. If you have no usable keychain,
+use GITHITS_API_TOKEN or explicitly configure
 auth.storage = "file". File storage is plaintext on disk.
 
 Use --no-browser to print the sign-in URL instead of launching a browser.

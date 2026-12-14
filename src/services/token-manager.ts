@@ -291,7 +291,7 @@ export class TokenManager implements TokenProvider {
             return refreshResult(undefined, false);
           }
           throw new AuthenticationError(
-            "Stored GitHits credentials cannot be refreshed because the OAuth client registration is missing or unreadable.",
+            "GitHits could not refresh your sign-in because saved sign-in details are missing or unreadable.",
             "local",
           );
         }

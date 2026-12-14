@@ -697,7 +697,7 @@ function buildRecommendations(report: DoctorReport): string[] {
   }
   if (report.environment.envApiToken.status === "present") {
     recommendations.push(
-      "GITHITS_API_TOKEN is set and takes precedence over stored OAuth credentials.",
+      "GITHITS_API_TOKEN is set and takes precedence over your saved GitHits sign-in.",
     );
   }
   return recommendations;

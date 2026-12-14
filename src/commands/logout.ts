@@ -32,10 +32,8 @@ export async function logoutAction(deps: LogoutDependencies): Promise<void> {
 
 const LOGOUT_DESCRIPTION = `Remove stored credentials.
 
-Clears all locally stored authentication data including tokens and
-client registrations. OAuth tokens expire naturally; this
-removes local copies from the keychain, explicit file storage, and
-legacy auth file storage.`;
+Removes saved GitHits sign-in details from the system keychain, file
+storage and older local files. Logging out does not revoke tokens.`;
 
 /**
  * Register the logout command on the given program.

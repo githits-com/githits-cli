@@ -677,7 +677,7 @@ export async function runLoginSmoke(
       const detail =
         scenario.outcome === "bind"
           ? "Failed to start callback server:"
-          : "Cannot persist OAuth credentials:";
+          : "Could not save your GitHits sign-in:";
       ok(expected.stderr.startsWith(detail));
       ok(actual.stderr.startsWith(detail));
       const normalizePlatformError = (value: string) =>

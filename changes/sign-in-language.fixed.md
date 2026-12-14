@@ -1,0 +1,6 @@
+---
+"githits": patch
+"@githits/mcp": patch
+---
+
+- **GitHits sign-in** - CLI help, setup, storage warnings and diagnostics now describe GitHits sign-in in plain language. CLI and MCP errors identify the sign-in service when it times out or cannot be reached.

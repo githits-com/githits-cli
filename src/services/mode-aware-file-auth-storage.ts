@@ -14,12 +14,12 @@ export class AuthStoragePolicyError extends Error {
 }
 
 export function createFileAuthStorageGuidance(configPath: string): string {
-  return `OAuth credentials were not saved to plaintext file storage.
+  return `GitHits did not save your sign-in details to an unencrypted file.
 
 Options:
   1. Unlock or fix your system keychain.
   2. Use GITHITS_API_TOKEN for CI/automation.
-  3. If you accept storing OAuth credentials unencrypted on disk, set:
+  3. If you accept storing your GitHits sign-in details unencrypted on disk, set:
 
      [auth]
      storage = "file"

@@ -91,7 +91,7 @@ pub(super) async fn refresh(
     .await?;
     let client = client.filter(super::ClientRegistration::is_complete).ok_or_else(|| {
         oauth_failure(
-            "Stored GitHits credentials cannot be refreshed because the OAuth client registration is missing or unreadable.",
+            "GitHits could not refresh your sign-in because saved sign-in details are missing or unreadable.",
         )
     })?;
     super::is_development()?;

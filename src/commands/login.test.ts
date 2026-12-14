@@ -288,7 +288,7 @@ describe("loginAction", () => {
     );
 
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("Cannot persist OAuth credentials");
+    expect(result.message).toContain("Could not save your GitHits sign-in");
     expect(authService.discoverEndpoints).not.toHaveBeenCalled();
     expect(authService.registerClient).not.toHaveBeenCalled();
     expect(browserService.open).not.toHaveBeenCalled();
@@ -642,7 +642,7 @@ describe("loginFlow", () => {
     );
 
     expect(result.message).toBe(
-      "Cannot persist OAuth credentials: Unexpected error.",
+      "Could not save your GitHits sign-in: Unexpected error.",
     );
     expect(result.message).not.toContain("hidden");
   });

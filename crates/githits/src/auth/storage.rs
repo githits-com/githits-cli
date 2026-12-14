@@ -139,7 +139,7 @@ impl LocalAuth {
         Failure::new(
             "UNKNOWN",
             format!(
-                "System keychain is unavailable. OAuth credentials were not saved to plaintext file storage.\n\nOptions:\n  1. Unlock or fix your system keychain.\n  2. Use GITHITS_API_TOKEN for CI/automation.\n  3. If you accept storing OAuth credentials unencrypted on disk, set:\n\n     [auth]\n     storage = \"file\"\n\n     in {}, or run with GITHITS_AUTH_STORAGE=file.\n\nWarning: file storage is plaintext. Use it only on machines where local file access is trusted.",
+                "System keychain is unavailable. GitHits did not save your sign-in details to an unencrypted file.\n\nOptions:\n  1. Unlock or fix your system keychain.\n  2. Use GITHITS_API_TOKEN for CI/automation.\n  3. If you accept storing your GitHits sign-in details unencrypted on disk, set:\n\n     [auth]\n     storage = \"file\"\n\n     in {}, or run with GITHITS_AUTH_STORAGE=file.\n\nWarning: file storage is plaintext. Use it only on machines where local file access is trusted.",
                 self.config_path.display(),
             ),
             false,
