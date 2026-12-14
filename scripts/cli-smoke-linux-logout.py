@@ -273,3 +273,4 @@ if __name__ == "__main__":
             verify(command, "locked", "abstract")
         verify(typescript, "locked", "path", alternate_address=True)
         verify_stalled_hello(typescript)
+        verify(["bun", str(Path("src/cli.ts").resolve())], "locked", "path")

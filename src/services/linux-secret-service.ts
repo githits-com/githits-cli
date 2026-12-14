@@ -1,4 +1,4 @@
-import { getDiffieHellman } from "node:crypto";
+import { createDiffieHellman } from "node:crypto";
 import { join } from "node:path";
 import { Entry } from "@napi-rs/keyring";
 import { DBusError, type MessageBus, sessionBus } from "dbus-native";
@@ -8,6 +8,17 @@ const SERVICE_PATH = "/org/freedesktop/secrets";
 const SERVICE_INTERFACE = "org.freedesktop.Secret.Service";
 const ITEM_INTERFACE = "org.freedesktop.Secret.Item";
 const METHOD_TIMEOUT_MS = 2_000;
+
+// Secret Service uses RFC 2409 section 6.2. Bun does not expose this group by name.
+const MODP_1024_PRIME = Buffer.from(
+  "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1" +
+    "29024E088A67CC74020BBEA63B139B22514A08798E3404DD" +
+    "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245" +
+    "E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED" +
+    "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE65381" +
+    "FFFFFFFFFFFFFFFF",
+  "hex",
+);
 
 /** Clear inactive Linux entries and return the accounts that need interactive cleanup. */
 export async function clearLinuxKeychainWithoutPrompt(
@@ -49,7 +60,7 @@ async function connectSecretService(): Promise<MessageBus | undefined> {
   if (!bus) return undefined;
   try {
     // Match keyring initialization without reading or transferring any secrets.
-    const publicKey = getDiffieHellman("modp2").generateKeys();
+    const publicKey = createDiffieHellman(MODP_1024_PRIME, 2).generateKeys();
     const [, session] = await bus.invoke<[unknown, string]>({
       destination: DESTINATION,
       path: SERVICE_PATH,
