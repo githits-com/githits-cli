@@ -15,9 +15,8 @@ are historical records and change only to correct blatant factual errors.
 
 ### Changed
 
-- **Release advisory evidence** - Package overviews and vulnerability reports show local checks and scoped refresh times even with zero matches on supporting endpoints. Compact reports retain recovery steps and distinguish exclusive range bounds from reported fixes. The CLI can show an exact GitHub project advisory when OSV has no entry.
-
 - **Breaking vulnerability JSON change** - Default JSON groups bundled advisory IDs by score, links regular advisories individually and omits empty `related` results. Use `--verbose --json` for individual bundled matches, full range and publication evidence, and coverage guidance. Reports across registries now separate component severity and unresolved checks from regular findings. The backend must support the new evidence fields.
+- **Release advisory evidence** - Package overviews and vulnerability reports show which advisory sources were checked and flag refresh issues even when no advisory matches. Verbose output adds per-source refresh times when available. Compact reports retain recovery steps and distinguish exclusive range bounds from reported fixes. The CLI can show an exact GitHub project advisory when OSV has no entry.
 - **Direct vulnerability evidence** - Version checks cite excluded advisories when available, distinguish advisory edits from feed freshness, and separate source-reported fixes from range bounds and unverified upgrade candidates in text and JSON.
 - **Make setup sign-in steps easier to scan** - Hosted MCP next steps group authentication actions under tool headings and link to the setup troubleshooting guide. Verification commands move out of the completion block; structured agent instructions retain them.
 - **Choose a connection, then supporting guidance** - Init defaults to remote MCP and offers local MCP or direct CLI use. MCP setup separately offers recommended skills and instructions or MCP only. Selectors wrap at word boundaries in narrow terminals. Direct CLI setup installs the code/package skills with their reference files, checks sign-in even on unchanged reruns, and keeps existing MCP settings.
@@ -25,8 +24,7 @@ are historical records and change only to correct blatant factual errors.
 ### Fixed
 
 - **Auth status after a refresh** - `githits auth status` reports a just-refreshed sign-in without reading the credential store again, so a keychain that stalls after the refresh no longer makes the command fail.
-- **Rotated sign-in credentials** - After the server accepts a token refresh, the CLI saves the new credentials even when the keychain stalls or cannot be read, so a slow keychain no longer signs you out. If the new credentials cannot be saved, the current command still completes and the CLI says once that you need to sign in again. A keychain write or delete that waits on a system prompt now shows the waiting notice. CLI versions older than 0.6.4 are unsupported.
-
+- **Rotated sign-in credentials** - After the server accepts a token refresh, the CLI saves the new credentials even when the keychain stalls or cannot be read, so a slow keychain no longer signs you out. If the new credentials cannot be saved, the current command still completes and the CLI says once that you need to sign in again. A keychain write or delete that waits on a system prompt now shows the waiting notice. When sharing stored credentials across CLI installations, use GitHits 0.6.4 or later on each.
 - **CLI sign-in guidance** - The environment line in local sign-in guidance identifies the development preset and reserves the custom label for MCP URL overrides. The TypeScript CLI also redacts sensitive URL components in sign-in guidance and `githits auth status`.
 - **OAuth and Settings failures** - Report timeouts, connection failures, throttling and rejected settings with actionable error codes and retry guidance.
 - **CLI errors** - The TypeScript CLI now uses the parsed `--json` flag for errors after argument parsing, so a literal `--json` operand stays in text mode.
@@ -60,9 +58,8 @@ are historical records and change only to correct blatant factual errors.
 
 ### Changed
 
-- **Release advisory evidence** - Package overviews and vulnerability reports show local checks and scoped refresh times even with zero matches on supporting endpoints. Compact reports retain recovery steps and distinguish exclusive range bounds from reported fixes.
-
 - **Breaking vulnerability JSON change** - Default JSON groups bundled advisory IDs by score, links regular advisories individually and omits empty `related` results. Use `verbose: true` with `format: "json"` for individual bundled matches, full range and publication evidence, and coverage guidance. Reports across registries now separate component severity and unresolved checks from regular findings. The backend must support the new evidence fields.
+- **Release advisory evidence** - Package overviews and vulnerability reports show which advisory sources were checked and flag refresh issues even when no advisory matches. Verbose output adds per-source refresh times when available. Compact reports retain recovery steps and distinguish exclusive range bounds from reported fixes.
 - **Direct vulnerability evidence** - Version checks cite excluded advisories when available, distinguish advisory edits from feed freshness, and separate source-reported fixes from range bounds and unverified upgrade candidates in text and JSON.
 
 ### Fixed
