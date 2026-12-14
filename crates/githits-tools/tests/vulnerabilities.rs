@@ -1212,3 +1212,46 @@ async fn unknown_dependency_rows_only_promise_reasons_when_present() {
         }
     }
 }
+
+#[tokio::test]
+async fn upgrade_review_prefills_only_a_single_distinct_report_candidate() {
+    use githits_tools::{
+        VulnerabilitySyntax::{Cli, Mcp},
+        VulnerabilityTextOptions,
+    };
+
+    for (paths, cli, mcp) in [
+        (json!(["3.3.10"]), "'3.3.10'", r#""3.3.10""#),
+        (json!(["3.3.10", "3.3.10"]), "'3.3.10'", r#""3.3.10""#),
+        (json!(["3.3.10", "4.0.0"]), "TARGET", r#""TARGET""#),
+        (json!([]), "TARGET", r#""TARGET""#),
+        (json!(["2.1.0"]), "'2.1.0'", r#""2.1.0""#),
+        (json!([r#"3'rc"1"#]), r#"'3'"'"'rc"1'"#, r#""3'rc\"1""#),
+    ] {
+        let mut regular = page(&[row("affected")], 1, None, false);
+        summary(&mut regular, 1, &[]);
+        regular["vulnerabilities"]["upgrade_paths"] = paths;
+        let api = Fixture::new([Ok(regular)]);
+        let report = input("npm:fixture@2.0.0", Format::Text)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        for (syntax, action) in [
+            (
+                Cli,
+                format!("githits pkg upgrade-review 'npm:fixture@2.0.0' --to {cli}"),
+            ),
+            (Mcp, format!("target_version={mcp}")),
+        ] {
+            let text = report.text(VulnerabilityTextOptions {
+                syntax,
+                verbose: false,
+                color: false,
+                width: 48,
+            });
+            assert!(text.contains(&action), "{text}");
+        }
+    }
+}

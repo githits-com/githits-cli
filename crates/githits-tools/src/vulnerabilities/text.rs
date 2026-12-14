@@ -178,9 +178,28 @@ impl VulnerabilityOutcome {
             if let Some(version) = &package.version
                 && package.registry != "pub"
             {
+                let target = match paths.as_slice() {
+                    [only] => Some(*only),
+                    _ => None,
+                };
                 guidance.push(match options.syntax {
-                    VulnerabilitySyntax::Cli => format!("githits pkg upgrade-review {} --to TARGET",shell_quote(&format!("{}:{}@{version}", package.registry, package.name))),
-                    VulnerabilitySyntax::Mcp => wrap_words(&format!(r#"pkg_upgrade_review registry={} package_name={} current_version={} target_version="TARGET""#,serde_json::json!(package.registry),serde_json::json!(package.name),serde_json::json!(version)),options.width,"","  "),
+                    VulnerabilitySyntax::Cli => format!(
+                        "githits pkg upgrade-review {} --to {}",
+                        shell_quote(&format!("{}:{}@{version}", package.registry, package.name)),
+                        target.map_or_else(|| "TARGET".into(), shell_quote),
+                    ),
+                    VulnerabilitySyntax::Mcp => wrap_words(
+                        &format!(
+                            "pkg_upgrade_review registry={} package_name={} current_version={} target_version={}",
+                            serde_json::json!(package.registry),
+                            serde_json::json!(package.name),
+                            serde_json::json!(version),
+                            serde_json::json!(target.unwrap_or("TARGET")),
+                        ),
+                        options.width,
+                        "",
+                        "  ",
+                    ),
                 });
             }
             if !guidance.is_empty() {
