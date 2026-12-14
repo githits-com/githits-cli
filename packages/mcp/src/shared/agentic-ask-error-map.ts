@@ -26,7 +26,7 @@ export interface AgenticAskMappedError {
 }
 
 export const RESEARCH_ACCESS_GUIDANCE =
-  "Run `githits settings terms` to check whether you need to accept the GitHits terms, and confirm that your project has Research access.";
+  "Confirm that your project has Research access. To check whether you need to accept the GitHits terms, use a personal token or sign in to the same GitHits account and run:\n\n  githits settings terms";
 
 /** Session capture depends on project policy, which the client may not know. */
 export function researchSessionGuidance(appUrl?: string): string {
@@ -139,7 +139,7 @@ export function mapAgenticAskError(
     return {
       mapped: {
         code: "PROTOCOL_ERROR",
-        message: `${error.message} The run may have completed. Do not resubmit automatically. ${recovery}`,
+        message: `${error.message} The run may have completed. Running it again may use more credits. ${recovery}`,
         retryable: false,
       },
       toolCallId: error.toolCallId,

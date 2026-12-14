@@ -117,7 +117,8 @@ export class AgenticAskHttpError extends Error {
   }
 }
 
-const UNCERTAIN = "The run may have completed. Do not resubmit automatically.";
+const UNCERTAIN =
+  "The run may have completed. Running it again may use more credits.";
 export class AgenticAskInterruptedError extends Error {
   constructor(
     readonly toolCallId?: string,

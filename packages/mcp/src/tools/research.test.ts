@@ -634,7 +634,7 @@ describe("Backend-owned Research display", () => {
     const text = (await invoke(tool, { question: "How?" })).content[0]?.text;
     expect(text).toContain(THREAD_ID);
     expect(text).toContain(TOOL_CALL_ID);
-    expect(text).toContain(
+    expect(text?.replace(/\s+/g, " ")).toContain(
       "If your project saves sessions, open Agent sessions",
     );
   });

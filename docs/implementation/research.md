@@ -95,12 +95,13 @@ The recovery link applies only when the project saves sessions. HTTP 429
 reports the rate limit and any Retry-After delay. Until the body identifies
 the quota scope, the CLI does not mark the failure retryable.
 
-For denied Research access, run `githits settings terms` to check for pending
-terms and confirm that your project has Research access.
+For denied Research access, confirm that your project has Research access.
+Check for pending terms with `githits settings terms` using a personal token
+or a sign-in for the same account. Project keys cannot check personal terms.
 
 A proven connection failure permits retry. After a response interruption,
 client deadline, unreadable success response or ambiguous gateway failure,
-the run may have completed.
+the run may have completed. Running it again may use more credits.
 If your project saves sessions, open Agent sessions in the
 [GitHits app](https://app.githits.com/) and select the Research call for
 your question to check for a captured answer. A follow-up

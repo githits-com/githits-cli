@@ -101,7 +101,7 @@ it.each([
     expect(failure.threadId).toBe("submitted");
     expect(failure.mapped).toEqual({
       code: "PROTOCOL_ERROR",
-      message: `${message} The run may have completed. Do not resubmit automatically. If your project saves sessions, open Agent sessions at https://dev.githits.com/ and select the Research call for your question.`,
+      message: `${message} The run may have completed. Running it again may use more credits. If your project saves sessions, open Agent sessions at https://dev.githits.com/ and select the Research call for your question.`,
       retryable: false,
     });
   },

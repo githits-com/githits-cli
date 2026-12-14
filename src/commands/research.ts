@@ -134,7 +134,10 @@ export async function researchAction(
     } else {
       const mapped = {
         ...failure.mapped,
-        message: sanitizeTerminalText(failure.mapped.message),
+        message:
+          failure.mapped.code === "ACCESS_DENIED"
+            ? sanitizeTerminalMarkdown(failure.mapped.message)
+            : sanitizeTerminalText(failure.mapped.message),
         details: {
           ...failure.mapped.details,
           ...(failure.mapped.details?.hint

@@ -583,9 +583,9 @@ describe("researchAction", () => {
       ),
     ).rejects.toThrow("process.exit");
 
-    expect(error.mock.calls[0]?.[0]).toContain("\n");
+    expect(error.mock.calls[0]?.[0]).toEndWith("\n\n  githits settings terms");
     expect(error.mock.calls[0]?.[0]).toStartWith(
-      "Access denied. Run `githits settings terms`",
+      "Access denied. Confirm that your project",
     );
   });
 
@@ -642,7 +642,7 @@ describe("researchAction", () => {
 
     expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toEqual({
       error:
-        "Research timed out. The run may have completed. Do not resubmit automatically. If your project saves sessions, open Agent sessions in the GitHits app and select the Research call for your question.",
+        "Research timed out. The run may have completed. Running it again may use more credits. If your project saves sessions, open Agent sessions in the GitHits app and select the Research call for your question.",
       code: "TIMEOUT",
       retryable: false,
       details: { timeoutMs: 210_000 },
