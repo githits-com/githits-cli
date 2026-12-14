@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "githits"
-version = "0.43.0"
+version = "0.45.0"
 dependencies = [
  "apple-native-keyring-store",
  "base64",

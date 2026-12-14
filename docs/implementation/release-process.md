@@ -137,7 +137,12 @@ For each artifact being released:
    states required migration or compatibility effects.
 3. Bump only the affected package manifests. When `@githits/mcp` is released,
    align its workspace version in `bun.lock`. For a root release, also update
-   `server.json` and regenerate every plugin/assistant manifest.
+   `server.json` and run `bun run plugins:generate`. The canonical npm version
+   in root `package.json` drives every plugin/assistant manifest and the native
+   CLI package version in `crates/githits/Cargo.toml` and `Cargo.lock`.
+   Run `bun run plugins:check` to detect drift. CI also verifies the resolved
+   host version with locked Cargo metadata before compiling. The tools crate
+   keeps its own version.
 4. Group each affected artifact's fragment entries by category into its own
    `## [<artifact> <version>] - YYYY-MM-DD` section. Keep separate sections for
    coordinated releases so each package tag has unambiguous notes. Exclude an
