@@ -235,7 +235,7 @@ fn entry<'a>(
                     format!("Re-enable or remove the disabled `githits` entry in `{path}`.")
                 } else {
                     format!(
-                        "Could not read {}'s settings. Check permissions, syntax and the GitHits entry in `{path}`.",
+                        "Could not read the {} settings. Check permissions, syntax and the GitHits entry in `{path}`.",
                         host.name
                     )
                 };

@@ -4154,7 +4154,7 @@ function probeFailureMessage(
 ): string {
   const paths = setupConfigPaths(config, fs);
   const location = paths.length ? ` in ${paths.join(", ")}` : "";
-  return `Could not read ${agent.name}'s settings. Check permissions, syntax and the GitHits entry${location}.`;
+  return `Could not read the ${agent.name} settings. Check permissions, syntax and the GitHits entry${location}.`;
 }
 
 async function executeAgentSetupWithVerification(

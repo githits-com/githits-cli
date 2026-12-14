@@ -2664,7 +2664,7 @@ describe("initAction", () => {
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
     expect(payload.outcomes[0].message).toContain(
-      "Could not read Codex CLI's settings.",
+      "Could not read the Codex CLI settings.",
     );
     expect(JSON.stringify(payload)).not.toContain(probeError);
     expect(

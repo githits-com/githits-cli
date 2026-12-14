@@ -211,7 +211,7 @@ describe("disabled project setup", () => {
 
   for (const [status, contents, recovery] of [
     ["disabled", seed, "disabled `githits` entry"],
-    ["probe_failed", "[invalid", "Could not read Codex CLI's settings."],
+    ["probe_failed", "[invalid", "Could not read the Codex CLI settings."],
   ] as const) {
     it(`excludes ${status} tools even when guidance needs repair`, async () => {
       const f = fixture(["codex-cli"], { [path]: contents });
