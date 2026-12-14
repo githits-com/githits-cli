@@ -147,6 +147,29 @@ true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
 the same project GitHits entry; review/detection disclose that changing it
 affects both hosts. Other scopes and unrelated server entries are preserved.
 
+## JSON and JSONC configuration edits
+
+Setup and uninstall validate the root and server map before editing.
+`json-server-edit.ts` uses `jsonc-parser` property spans and punctuation
+tokens to edit only the named server. It reparses the result and compares
+it to the intended configuration before the atomic write. The original BOM,
+comments outside the replaced value, unrelated values, and final newline
+are preserved. Missing or blank files start with two-space JSON and a final LF.
+
+- Append to the existing server map or append a new map at the root. When
+  the closing brace is on its own line, insert just above it with the last
+  sibling's indentation. An empty map adds one level to the closing brace.
+  Use the file's line ending and indentation unit, defaulting to LF and two
+  spaces. Inline maps stay inline.
+- Insert a missing separator at the preceding value's end, before any
+  trailing comment. When the old last member has a trailing comma, keep
+  that comma as the separator and give the added member a trailing comma.
+- Replace the first matching property's key and value in place. Drop extra
+  case variants. Removal drops each matching member and its following comma.
+  If a removed suffix lacked a trailing comma, drop the last retained
+  member's separator too. Remove a whole line only when no other content
+  shares it. Keep the empty server map and its comments after last removal.
+
 ## Native remote configuration
 
 Init uses the existing scope/path/server-key/name in each agent definition, replacing

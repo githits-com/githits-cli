@@ -3,14 +3,13 @@ import {
   parse as parseJsonc,
   printParseErrorCode,
 } from "jsonc-parser";
-import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import { parse as parseToml } from "smol-toml";
 import {
   type Document,
   isMap,
   isScalar,
   parseDocument,
   parse as parseYaml,
-  stringify as stringifyYaml,
   type YAMLMap,
 } from "yaml";
 import { version } from "../../../package.json";
@@ -39,6 +38,7 @@ import {
   readSkillSourceFiles,
 } from "./guidance-assets.js";
 import { traceProbeEnd, traceProbeStart } from "./init-trace.js";
+import { editJsonServer } from "./json-server-edit.js";
 import {
   describeConfigAsUnchanged,
   formatCliCommand,
@@ -542,21 +542,6 @@ export function parseConfigObjectForFormat(
   return { value: parsed.value };
 }
 
-function renderConfigObjectForFormat(
-  config: Record<string, unknown>,
-  format: ConfigFileFormat = "json",
-): string {
-  if (format === "yaml") {
-    const rendered = stringifyYaml(config);
-    return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
-  }
-  if (format === "toml") {
-    const rendered = stringifyToml(config);
-    return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
-  }
-  return `${JSON.stringify(config, null, 2)}\n`;
-}
-
 function getConfigObjectFormatName(format: ConfigFileFormat = "json"): string {
   if (format === "yaml") return "YAML";
   if (format === "toml") return "TOML";
@@ -874,16 +859,13 @@ export function mergeServerConfig(
 
   return {
     status: hadExisting ? "updated" : "added",
-    content:
-      format === "toml"
-        ? editTomlServer(
-            existingContent,
-            serversKey,
-            serverName,
-            serverConfig,
-            config,
-          )
-        : renderConfigObjectForFormat(config, format),
+    content: (format === "toml" ? editTomlServer : editJsonServer)(
+      existingContent,
+      serversKey,
+      serverName,
+      serverConfig,
+      config,
+    ),
   };
 }
 
@@ -937,16 +919,13 @@ export function removeServerConfig(
 
   return {
     status: "removed",
-    content:
-      format === "toml"
-        ? editTomlServer(
-            existingContent,
-            serversKey,
-            serverName,
-            undefined,
-            config,
-          )
-        : renderConfigObjectForFormat(config, format),
+    content: (format === "toml" ? editTomlServer : editJsonServer)(
+      existingContent,
+      serversKey,
+      serverName,
+      undefined,
+      config,
+    ),
   };
 }
 
