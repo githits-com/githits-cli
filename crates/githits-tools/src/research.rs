@@ -300,7 +300,7 @@ pub fn interrupted_research(
         )
     };
     let error = match status {
-        Some(400 | 403) if !known => {
+        Some(400 | 401 | 403) if !known => {
             let mut error = if status == Some(400) {
                 ToolError::new(
                     "INVALID_ARGUMENT",
@@ -310,7 +310,7 @@ pub fn interrupted_research(
             } else {
                 ToolError::new(
                     "ACCESS_DENIED",
-                    "GitHits denied access to Research. Check your project permissions.",
+                    "GitHits rejected your Research request before it ran.",
                     false,
                 )
             };
