@@ -304,8 +304,6 @@ export class TokenManager implements TokenProvider {
           throw error;
         }
 
-        // A successful exchange can consume the previous refresh token.
-        // Fall back only while the original credentials still represent the session.
         this.cachedToken = null;
         const newTokenData: TokenData = {
           accessToken: response.accessToken,
@@ -319,73 +317,17 @@ export class TokenManager implements TokenProvider {
           createdAt: new Date().toISOString(),
         };
 
-        const saved = await withTelemetrySpan("token-manager.save-tokens", () =>
-          this.authStorage.saveTokensIfUnchanged(
-            this.mcpUrl,
-            tokens,
-            newTokenData,
-          ),
+        // The exchange consumed the previous refresh token, so the new tokens
+        // are the only usable credential. Save them without reading the store
+        // again: every supported writer waits for the auth lock held here, and
+        // a failed or timed-out read must not discard them.
+        await withTelemetrySpan("token-manager.save-tokens", () =>
+          this.authStorage.saveTokens(this.mcpUrl, newTokenData),
         );
-        if (!saved) {
-          return this.resolveSuccessfulRefreshConflict(
-            tokens,
-            response,
-            newTokenData,
-          );
-        }
         this.cachedToken = newTokenData;
         return refreshResult(response.accessToken, true);
       }),
     );
-  }
-
-  private async resolveSuccessfulRefreshConflict(
-    refreshedFrom: TokenData,
-    response: RefreshTokenResponse,
-    newTokenData: TokenData,
-  ): Promise<RefreshResult> {
-    const currentToken = await withTelemetrySpan(
-      "token-manager.reload-tokens",
-      () => this.authStorage.loadTokens(this.mcpUrl),
-    );
-
-    // Respect explicit logout/deletion that happened while refresh was in flight.
-    if (!currentToken) {
-      this.cachedToken = null;
-      return refreshResult(undefined, false);
-    }
-
-    // If the server did not rotate the refresh token, or storage now belongs to
-    // a different session/refresh lineage, the external writer should win.
-    if (
-      !response.refreshToken ||
-      currentToken.refreshToken !== refreshedFrom.refreshToken
-    ) {
-      this.cachedToken = currentToken;
-      return refreshResult(currentToken.accessToken, false);
-    }
-
-    const saved = await withTelemetrySpan(
-      "token-manager.save-rotated-tokens-after-conflict",
-      () =>
-        this.authStorage.saveTokensIfUnchanged(
-          this.mcpUrl,
-          currentToken,
-          newTokenData,
-        ),
-    );
-
-    if (saved) {
-      this.cachedToken = newTokenData;
-      return refreshResult(newTokenData.accessToken, true);
-    }
-
-    const latestToken = await withTelemetrySpan(
-      "token-manager.reload-tokens",
-      () => this.authStorage.loadTokens(this.mcpUrl),
-    );
-    this.cachedToken = latestToken;
-    return refreshResult(latestToken?.accessToken, false);
   }
 
   private async clearTerminalRefreshFailure(

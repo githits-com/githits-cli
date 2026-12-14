@@ -116,7 +116,7 @@ describe("refreshExpiredToken", () => {
     const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
 
     expect(result).toBe(defaultTokenResponse.accessToken);
-    expect(authStorage.saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
+    expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
     expect(authService.discoverEndpoints).toHaveBeenCalledWith(MCP_URL);
     expect(authService.refreshAccessToken).toHaveBeenCalledTimes(1);
   });
@@ -143,10 +143,9 @@ describe("refreshExpiredToken", () => {
     const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
 
     expect(result).toBe("new-access-token");
-    expect(authStorage.saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
-    expect(authStorage.saveTokensIfUnchanged).toHaveBeenCalledWith(
+    expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
+    expect(authStorage.saveTokens).toHaveBeenCalledWith(
       MCP_URL,
-      expiredToken,
       expect.objectContaining({ refreshToken: "existing-refresh-token" }),
     );
   });
@@ -260,7 +259,7 @@ describe("TokenManager", () => {
       const result = await manager.getToken();
       expect(result).toBe(defaultTokenResponse.accessToken);
       expect(authService.refreshAccessToken).toHaveBeenCalledTimes(1);
-      expect(authStorage.saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
+      expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
     });
 
     it("returns current token when proactive refresh fails", async () => {
@@ -333,9 +332,9 @@ describe("TokenManager", () => {
       });
       const timeout = new KeychainReadTimeoutError();
       const entered = Promise.withResolvers<void>();
-      const settle = Promise.withResolvers<boolean>();
+      const settle = Promise.withResolvers<void>();
       const loadTokens = mock(async () => current);
-      const saveTokensIfUnchanged = mock(() => {
+      const saveTokens = mock(() => {
         entered.resolve();
         return settle.promise;
       });
@@ -344,7 +343,7 @@ describe("TokenManager", () => {
         authStorage: createMockAuthStorage({
           loadTokens,
           loadClient: mock(async () => defaultClientRegistration),
-          saveTokensIfUnchanged,
+          saveTokens,
         }),
       });
 
@@ -359,7 +358,7 @@ describe("TokenManager", () => {
         { status: "rejected", reason: timeout },
       ]);
       expect(loadTokens).toHaveBeenCalledTimes(2);
-      expect(saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
+      expect(saveTokens).toHaveBeenCalledTimes(1);
     });
 
     it("does not use a previous-session bearer when the refresh time reload fails", async () => {
@@ -821,12 +820,10 @@ describe("TokenManager", () => {
       const authStorage = createMockAuthStorage({
         loadTokens: mock(() => Promise.resolve(storedToken)),
         loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
-        saveTokensIfUnchanged: mock(
-          (_baseUrl: string, _expected: TokenData | null, data: TokenData) => {
-            storedToken = data;
-            return Promise.resolve(true);
-          },
-        ),
+        saveTokens: mock((_baseUrl: string, data: TokenData) => {
+          storedToken = data;
+          return Promise.resolve();
+        }),
       });
       const { manager } = createTokenManager({
         authService: createMockAuthService({ refreshAccessToken }),
@@ -839,9 +836,8 @@ describe("TokenManager", () => {
 
       expect(await manager.getToken()).toBe("rotated-access-token");
       expect(refreshAccessToken).toHaveBeenCalledTimes(2);
-      expect(authStorage.saveTokensIfUnchanged).toHaveBeenCalledWith(
+      expect(authStorage.saveTokens).toHaveBeenCalledWith(
         MCP_URL,
-        tokenData,
         expect.objectContaining({
           accessToken: "rotated-access-token",
           refreshToken: "rotated-refresh-token",
@@ -888,7 +884,7 @@ describe("TokenManager", () => {
 
       expect(await manager.getToken()).toBe(defaultTokenResponse.accessToken);
       expect(authService.refreshAccessToken).toHaveBeenCalledTimes(1);
-      expect(authStorage.saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
+      expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
     });
 
     it("retains expired credentials when forced refresh times out", async () => {
@@ -1244,9 +1240,9 @@ describe("TokenManager", () => {
       const authStorage = createMockAuthStorage({
         loadTokens: mock(() => Promise.resolve(storedToken)),
         loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
-        saveTokensIfUnchanged: mock((_baseUrl, _expected, data) => {
+        saveTokens: mock((_baseUrl, data) => {
           storedToken = data;
-          return Promise.resolve(true);
+          return Promise.resolve();
         }),
       });
       const manager = new TokenManager({
@@ -1565,193 +1561,80 @@ describe("TokenManager", () => {
       expect(authStorage.clearActiveTokensIfUnchanged).not.toHaveBeenCalled();
     });
 
-    it("does not overwrite fresh tokens written during refresh", async () => {
+    it("saves a rotated token without reading the store after the exchange", async () => {
       const staleToken = createValidTokenData({
         accessToken: "stale-access-token",
         refreshToken: "stale-refresh-token",
         createdAt: new Date(Date.now() - 7200_000).toISOString(),
         expiresAt: new Date(Date.now() - 60_000).toISOString(),
       });
-      const freshToken = createValidTokenData({
-        accessToken: "fresh-access-token",
-        refreshToken: "fresh-refresh-token",
-        createdAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      let exchanged = false;
+      const loadTokens = mock(async () => {
+        // The store stalls once the server has consumed the old refresh token.
+        if (exchanged) throw new KeychainReadTimeoutError();
+        return staleToken;
       });
-      const loadTokens = mock(() => Promise.resolve(staleToken));
       const authStorage = createMockAuthStorage({
         loadTokens,
-        saveTokensIfUnchanged: mock(() => Promise.resolve(false)),
         loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
       });
       const manager = new TokenManager({
         authService: createMockAuthService({
-          refreshAccessToken: mock(() =>
-            Promise.resolve({
-              accessToken: "refresh-access-token",
-              expiresIn: 3600,
-            }),
-          ),
-        }),
-        authStorage,
-        mcpUrl: MCP_URL,
-      });
-
-      loadTokens
-        .mockImplementationOnce(() => Promise.resolve(staleToken))
-        .mockImplementationOnce(() => Promise.resolve(staleToken))
-        .mockImplementationOnce(() => Promise.resolve(freshToken));
-
-      const result = await manager.getToken();
-
-      expect(result).toBe("fresh-access-token");
-      expect(authStorage.saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
-      expect(authStorage.saveTokens).not.toHaveBeenCalled();
-    });
-
-    it("persists a rotated refresh token when same-lineage storage changes during refresh", async () => {
-      const staleToken = createValidTokenData({
-        accessToken: "stale-access-token",
-        refreshToken: "stale-refresh-token",
-        createdAt: new Date(Date.now() - 7200_000).toISOString(),
-        expiresAt: new Date(Date.now() - 60_000).toISOString(),
-      });
-      const freshToken = createValidTokenData({
-        accessToken: "fresh-access-token",
-        refreshToken: "stale-refresh-token",
-        createdAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-      });
-      const loadTokens = mock(() => Promise.resolve(staleToken));
-      const saveTokensIfUnchanged = mock(() => Promise.resolve(false));
-      const authStorage = createMockAuthStorage({
-        loadTokens,
-        saveTokensIfUnchanged,
-        loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
-      });
-      const manager = new TokenManager({
-        authService: createMockAuthService({
-          refreshAccessToken: mock(() =>
-            Promise.resolve({
+          refreshAccessToken: mock(async () => {
+            exchanged = true;
+            return {
               accessToken: "rotated-access-token",
               refreshToken: "rotated-refresh-token",
               expiresIn: 3600,
-            }),
-          ),
+            };
+          }),
         }),
         authStorage,
         mcpUrl: MCP_URL,
       });
 
-      loadTokens
-        .mockImplementationOnce(() => Promise.resolve(staleToken))
-        .mockImplementationOnce(() => Promise.resolve(staleToken))
-        .mockImplementationOnce(() => Promise.resolve(freshToken));
-      saveTokensIfUnchanged
-        .mockImplementationOnce(() => Promise.resolve(false))
-        .mockImplementationOnce(() => Promise.resolve(true));
-
-      const result = await manager.getToken();
-
-      expect(result).toBe("rotated-access-token");
-      expect(saveTokensIfUnchanged).toHaveBeenCalledTimes(2);
-      expect(saveTokensIfUnchanged).toHaveBeenNthCalledWith(
-        2,
+      expect(await manager.getToken()).toBe("rotated-access-token");
+      expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
+      expect(authStorage.saveTokens).toHaveBeenCalledWith(
         MCP_URL,
-        freshToken,
         expect.objectContaining({
           accessToken: "rotated-access-token",
           refreshToken: "rotated-refresh-token",
         }),
       );
-      expect(authStorage.saveTokens).not.toHaveBeenCalled();
+      // The next call serves the saved token from memory.
+      expect(await manager.getToken()).toBe("rotated-access-token");
+      expect(loadTokens).toHaveBeenCalledTimes(2);
     });
 
-    it("keeps external tokens from a different refresh lineage", async () => {
-      const staleToken = createValidTokenData({
-        accessToken: "stale-access-token",
-        refreshToken: "stale-refresh-token",
-        createdAt: new Date(Date.now() - 7200_000).toISOString(),
-        expiresAt: new Date(Date.now() - 60_000).toISOString(),
-      });
-      const freshToken = createValidTokenData({
-        accessToken: "fresh-access-token",
-        refreshToken: "fresh-refresh-token",
-        createdAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-      });
-      const loadTokens = mock(() => Promise.resolve(staleToken));
-      const saveTokensIfUnchanged = mock(() => Promise.resolve(false));
-      const authStorage = createMockAuthStorage({
-        loadTokens,
-        saveTokensIfUnchanged,
-        loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
-      });
-      const manager = new TokenManager({
-        authService: createMockAuthService({
-          refreshAccessToken: mock(() =>
-            Promise.resolve({
-              accessToken: "rotated-access-token",
-              refreshToken: "rotated-refresh-token",
-              expiresIn: 3600,
-            }),
-          ),
-        }),
-        authStorage,
-        mcpUrl: MCP_URL,
-      });
+    it.each([
+      ["getToken", (manager: TokenManager) => manager.getToken()],
+      ["forceRefresh", (manager: TokenManager) => manager.forceRefresh()],
+    ])(
+      "%s reports a failed save after a successful exchange",
+      async (_name, refresh) => {
+        const staleToken = createValidTokenData({
+          createdAt: new Date(Date.now() - 7200_000).toISOString(),
+          expiresAt: new Date(Date.now() - 60_000).toISOString(),
+        });
+        const writeFailure = new Error("keychain write denied");
+        const authStorage = createMockAuthStorage({
+          loadTokens: mock(() => Promise.resolve(staleToken)),
+          loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
+          saveTokens: mock(() => Promise.reject(writeFailure)),
+        });
+        const manager = new TokenManager({
+          authService: createMockAuthService(),
+          authStorage,
+          mcpUrl: MCP_URL,
+          refreshFailureMode: "return-undefined",
+        });
 
-      loadTokens
-        .mockImplementationOnce(() => Promise.resolve(staleToken))
-        .mockImplementationOnce(() => Promise.resolve(staleToken))
-        .mockImplementationOnce(() => Promise.resolve(freshToken));
-
-      const result = await manager.getToken();
-
-      expect(result).toBe("fresh-access-token");
-      expect(saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
-      expect(authStorage.saveTokens).not.toHaveBeenCalled();
-    });
-
-    it("does not rewrite tokens deleted during refresh", async () => {
-      const staleToken = createValidTokenData({
-        accessToken: "stale-access-token",
-        refreshToken: "stale-refresh-token",
-        createdAt: new Date(Date.now() - 7200_000).toISOString(),
-        expiresAt: new Date(Date.now() - 60_000).toISOString(),
-      });
-      const loadTokens = mock<() => Promise<TokenData | null>>(() =>
-        Promise.resolve(staleToken),
-      );
-      const authStorage = createMockAuthStorage({
-        loadTokens,
-        saveTokensIfUnchanged: mock(() => Promise.resolve(false)),
-        loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
-      });
-      const manager = new TokenManager({
-        authService: createMockAuthService({
-          refreshAccessToken: mock(() =>
-            Promise.resolve({
-              accessToken: "refresh-access-token",
-              expiresIn: 3600,
-            }),
-          ),
-        }),
-        authStorage,
-        mcpUrl: MCP_URL,
-      });
-
-      loadTokens
-        .mockImplementationOnce(() => Promise.resolve(staleToken))
-        .mockImplementationOnce(() => Promise.resolve(staleToken))
-        .mockImplementationOnce(() => Promise.resolve(null));
-
-      const result = await manager.getToken();
-
-      expect(result).toBeUndefined();
-      expect(authStorage.saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
-      expect(authStorage.saveTokens).not.toHaveBeenCalled();
-    });
+        await expect(refresh(manager)).rejects.toBe(writeFailure);
+        expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
+        expect(authStorage.clearActiveTokensIfUnchanged).not.toHaveBeenCalled();
+      },
+    );
 
     it("resets createdAt on refresh so a fresh token is not immediately refreshed again", async () => {
       const tokenData = createValidTokenData({
@@ -1777,7 +1660,7 @@ describe("TokenManager", () => {
       expect(refreshed).toBe(defaultTokenResponse.accessToken);
       expect(second).toBe(defaultTokenResponse.accessToken);
       expect(refreshMock).toHaveBeenCalledTimes(1);
-      expect(authStorage.saveTokensIfUnchanged).toHaveBeenCalledTimes(1);
+      expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
     });
   });
 });

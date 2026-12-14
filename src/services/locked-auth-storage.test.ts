@@ -6,6 +6,7 @@ import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getAuthLockDir } from "./app-config-paths.js";
+import type { RefreshTokenResponse } from "./auth-service.js";
 import {
   AuthStorageImpl,
   type ClientRegistration,
@@ -17,11 +18,14 @@ import { KeychainAuthStorage } from "./keychain-auth-storage.js";
 import { LockedAuthStorage } from "./locked-auth-storage.js";
 import { MigratingAuthStorage } from "./migrating-auth-storage.js";
 import {
+  createMockAuthService,
   createMockAuthStorage,
   createMockKeyringService,
   createValidTokenData,
+  defaultClientRegistration,
   withTestEnvVar,
 } from "./test-helpers.js";
+import { TokenManager } from "./token-manager.js";
 
 interface Deferred {
   promise: Promise<void>;
@@ -56,38 +60,52 @@ describe("LockedAuthStorage", () => {
     expect(configDir).toBe(join(root, "config", "auth"));
   });
 
-  it("serializes conditional token saves across storage instances", async () => {
+  it("makes a logout wait for an in-flight refresh and then win", async () => {
     const { fs, fsWithHome, configDir } = await createStoragePaths();
-    const first = new LockedAuthStorage(
-      new AuthStorageImpl(fs, configDir),
-      fsWithHome,
-      { getProcessStartedAt: testProcessStartedAt },
+    const createStorage = (): LockedAuthStorage =>
+      new LockedAuthStorage(new AuthStorageImpl(fs, configDir), fsWithHome, {
+        getProcessStartedAt: testProcessStartedAt,
+      });
+    const refresher = createStorage();
+    const other = createStorage();
+    await refresher.saveAuthSession(
+      baseUrl,
+      defaultClientRegistration,
+      createValidTokenData({
+        createdAt: new Date(Date.now() - 7200_000).toISOString(),
+        expiresAt: new Date(Date.now() - 60_000).toISOString(),
+      }),
     );
-    const second = new LockedAuthStorage(
-      new AuthStorageImpl(fs, configDir),
-      fsWithHome,
-      { getProcessStartedAt: testProcessStartedAt },
-    );
-    const initial = createValidTokenData({ accessToken: "initial" });
-    await first.saveTokens(baseUrl, initial);
+    const exchangeStarted = createDeferred();
+    const exchange = Promise.withResolvers<RefreshTokenResponse>();
+    const manager = new TokenManager({
+      authService: createMockAuthService({
+        refreshAccessToken: mock(() => {
+          exchangeStarted.resolve();
+          return exchange.promise;
+        }),
+      }),
+      authStorage: refresher,
+      mcpUrl: baseUrl,
+    });
 
-    const [firstSaved, secondSaved] = await Promise.all([
-      first.saveTokensIfUnchanged(
-        baseUrl,
-        initial,
-        createValidTokenData({ accessToken: "first" }),
-      ),
-      second.saveTokensIfUnchanged(
-        baseUrl,
-        initial,
-        createValidTokenData({ accessToken: "second" }),
-      ),
-    ]);
+    const refreshed = manager.getToken();
+    await exchangeStarted.promise;
+    let loggedOut = false;
+    const logout = other.clearAuthSession(baseUrl).then(() => {
+      loggedOut = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(loggedOut).toBe(false);
 
-    expect([firstSaved, secondSaved].filter(Boolean)).toHaveLength(1);
-    const finalToken = await first.loadTokens(baseUrl);
-    expect(finalToken).not.toBeNull();
-    expect(["first", "second"]).toContain(finalToken?.accessToken ?? "");
+    exchange.resolve({
+      accessToken: "rotated-access-token",
+      refreshToken: "rotated-refresh-token",
+      expiresIn: 3600,
+    });
+    expect(await refreshed).toBe("rotated-access-token");
+    await logout;
+    expect(await other.loadTokens(baseUrl)).toBeNull();
   });
 
   it("reuses the current process identity across lock acquisitions", async () => {

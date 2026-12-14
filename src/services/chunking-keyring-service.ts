@@ -146,8 +146,12 @@ export class ChunkingKeyringService implements KeyringService {
     account: string,
     password: string,
   ): Promise<void> {
-    // Read old sentinel before writing so we can clean up old chunks afterward.
-    const oldValue = await this.readOldSentinel(service, account);
+    // The old sentinel only locates chunks to delete after the write. The
+    // value being written can be the only usable credential, so a read that
+    // times out skips that cleanup and never stops the write.
+    const oldValue = await this.readOldSentinel(service, account).catch(
+      () => null,
+    );
 
     if (password.length <= this.maxEntrySize) {
       // Value fits in a single entry — write directly.
@@ -200,7 +204,7 @@ export class ChunkingKeyringService implements KeyringService {
    * Read the current main key value and parse it as a sentinel.
    * Returns the parsed sentinel if the value is chunked, null otherwise.
    * Other keyring errors are best-effort during cleanup. A timed-out
-   * read prevents the subsequent mutation.
+   * read rejects so a delete does not leave chunks it could not locate.
    */
   private async readOldSentinel(
     service: string,
