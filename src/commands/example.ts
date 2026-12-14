@@ -8,8 +8,8 @@ import {
   mapGitHitsServiceError,
   requireAuth,
 } from "@githits/mcp/internal";
-import { type Command, InvalidArgumentError, Option } from "commander";
-import { isBlankArgument } from "../cli/arguments.js";
+import { type Command, Option } from "commander";
+import { BlankArgumentError, isBlankArgument } from "../cli/arguments.js";
 import {
   beginSpinnerProgress,
   createCommandProgress,
@@ -117,10 +117,10 @@ export function validateExampleCommandBeforeAction(command: Command): void {
   const [query] = command.processedArgs as [string];
   const { lang } = command.opts<ExampleOptions>();
   if (isBlankArgument(query)) {
-    throw new InvalidArgumentError("Provide a non-empty example query.");
+    throw new BlankArgumentError("Provide a non-empty example query.");
   }
   if (lang !== undefined && isBlankArgument(lang)) {
-    throw new InvalidArgumentError("Provide a non-empty --lang or omit it.");
+    throw new BlankArgumentError("Provide a non-empty --lang or omit it.");
   }
 }
 

@@ -3,4 +3,4 @@
 "@githits/mcp": none
 ---
 
-- **CLI errors** - A literal `--json` after the `--` separator no longer switches argument or required-update errors to JSON.
+- **CLI errors** - The TypeScript CLI now uses the parsed `--json` flag for command validation errors, so a literal `--json` operand stays in text mode.

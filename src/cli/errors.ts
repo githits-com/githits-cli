@@ -29,6 +29,8 @@ import { SettingsError } from "../services/settings-service.js";
 import { authNamespaceForDisplay } from "../shared/auth-namespace.js";
 import { isDebugAreaEnabled } from "../shared/debug-log.js";
 
+import { BlankArgumentError } from "./arguments.js";
+
 export interface CliErrorHandlerDeps {
   stderr: Pick<NodeJS.WriteStream, "write"> & { columns?: number };
   exit: (code: number) => never;
@@ -120,7 +122,7 @@ export function handleCliError(
 
   if (isUserFacingError(error)) {
     const message =
-      error instanceof InvalidArgumentError
+      error instanceof BlankArgumentError
         ? wrapTerminalProse(error.message, deps.stderr.columns).join("\n")
         : error.message;
     deps.stderr.write(`${message}\n\n`);

@@ -1,11 +1,7 @@
-/** Before Commander parses, only options preceding the operand separator count. */
-export function isJsonInvocation(args: readonly string[]): boolean {
-  for (const arg of args) {
-    if (arg === "--") return false;
-    if (arg === "--json") return true;
-  }
-  return false;
-}
+import { InvalidArgumentError } from "commander";
+
+/** Plain argument guidance can reflow without changing a quoted operand. */
+export class BlankArgumentError extends InvalidArgumentError {}
 
 /** Match the native CLI on Unicode whitespace (including NEL) and a pasted BOM. */
 export function isBlankArgument(value: string): boolean {

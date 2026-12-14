@@ -313,6 +313,12 @@ def check(server, entry, research_path):
             assert error["code"] == "INVALID_ARGUMENT" and field in error["error"], args
             assert "\n" not in error["error"] and error["retryable"] is False, args
 
+    code, stdout, stderr, calls = run(
+        server, entry, ["research", "github:org/repo#release\u00a0candidate", "why"],
+    )
+    assert code == 1 and stdout == "" and not calls
+    assert "github:org/repo@release\u00a0candidate" in stderr
+
     for args, field in [
         (["example", "--lang", "", "--", "--json"], "--lang"),
         (["research", "", "why"], "target"),
@@ -416,6 +422,13 @@ def main():
                 ("TypeScript", [bun, str(typescript)], "/ask"),
                 ("Rust", [str(native)], RESEARCH_STREAM),
             ]:
+                if name == "TypeScript":
+                    # Commander accepts "--" as a required option value.
+                    code, stdout, stderr, calls = run(
+                        server, entry, ["research", "why", "--thread", "--", "--json"],
+                    )
+                    assert code == 1 and stdout == "" and not calls
+                    assert json.loads(stderr)["code"] == "INVALID_ARGUMENT"
                 check_accounts_config(server, entry)
                 check(server, entry, research_path)
                 print(f"{name} automatic sign-in parity cases passed")

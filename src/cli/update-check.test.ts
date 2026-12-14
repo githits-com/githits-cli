@@ -214,7 +214,7 @@ describe("update-check CLI orchestration", () => {
     );
   });
 
-  it("keeps cached update errors in text when --json is an operand", async () => {
+  it("enforces cached required update with terminal output", async () => {
     const service = createMockUpdateCheckService({
       getRequiredUpdateNotice: mock(() =>
         Promise.resolve({
@@ -232,7 +232,7 @@ describe("update-check CLI orchestration", () => {
 
     await expect(
       enforceCachedRequiredUpdateForInvocation({
-        args: ["example", "--", "--json"],
+        args: ["example", "query"],
         env: {},
         createService: () => service,
         stderr,

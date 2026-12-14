@@ -306,13 +306,6 @@ fn cli_auto_login(mut args: &ArgMatches) -> Option<AutoLogin> {
     })
 }
 
-/// Select the pre-parse error format without mistaking operands for options.
-fn is_json_invocation(args: &[OsString]) -> bool {
-    args.iter()
-        .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "--json")
-}
-
 fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
     let error = match Cli::command().try_get_matches_from(argv) {
         Ok(matches) => {
@@ -366,7 +359,10 @@ fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
     let doctor = argv.get(1).is_some_and(|arg| arg == "doctor");
     let package_info =
         argv.get(1).is_some_and(|arg| arg == "pkg") && argv.get(2).is_some_and(|arg| arg == "info");
-    let json = is_json_invocation(argv);
+    let json = argv
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--json");
     if settings
         || ((example
             || grep

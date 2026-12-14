@@ -82,7 +82,17 @@ impl ResearchArgs {
 
     pub(crate) async fn run(self, auto_login: Option<AutoLogin>) -> ExitCode {
         let json = self.json;
-        let prepared = self.input().and_then(|input| {
+        let input = self.input();
+        if let Err(error) = &input
+            && !json
+        {
+            eprintln!(
+                "{}",
+                crate::error_text(error, crate::terminal::stderr_width(80))
+            );
+            return ExitCode::FAILURE;
+        }
+        let prepared = input.and_then(|input| {
             let format = input.format;
             input
                 .prepare(ResearchSourceFormat::Cli)
@@ -181,7 +191,7 @@ async fn execute_mcp(
 
 fn cli_diagnostic(error: &Failure) -> String {
     let mut text = match error.code {
-        "AUTH_REQUIRED" | "REAUTH_REQUIRED" | "INVALID_ARGUMENT" => {
+        "AUTH_REQUIRED" | "REAUTH_REQUIRED" => {
             crate::error_text(error, crate::terminal::stderr_width(80))
         }
         _ => sanitize_research_text(&error.message),
@@ -216,5 +226,18 @@ fn retry_advice(seconds: u64) -> String {
         0 => "Try again now.".into(),
         1 => "Try again in 1 second.".into(),
         _ => format!("Try again in {seconds} seconds."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_target_hint_is_shown_once() {
+        let hint = "Choose a safe published version of this package and specify its exact version in the target.";
+        let mut failure = crate::configuration(&format!("Could not resolve target. {hint}"));
+        failure.details = Some(serde_json::json!({"hint":hint}));
+        assert_eq!(cli_diagnostic(&failure).matches("Choose a safe").count(), 1);
     }
 }
