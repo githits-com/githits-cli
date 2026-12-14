@@ -130,7 +130,8 @@ pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, 
         return Err(DiscoveryError::Status(response.status()));
     }
     let bytes = response.bytes().await.map_err(request_error)?;
-    let metadata: Metadata = serde_json::from_slice(&bytes)
+    let metadata: Metadata = serde_json::from_slice::<Value>(&bytes)
+        .and_then(serde_json::from_value)
         .map_err(|_| DiscoveryError::Failed(incomplete_response()))?;
     if [
         &metadata.authorization_endpoint,

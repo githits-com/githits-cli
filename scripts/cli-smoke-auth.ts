@@ -214,6 +214,15 @@ export async function runAuthLifecycleSmoke(
             true,
           ] as const,
       ),
+      // JSON.parse keeps the last value when discovery repeats an endpoint.
+      [
+        () =>
+          new Response(
+            '{"authorization_endpoint":"https://example.test","authorization_endpoint":"not-a-url","registration_endpoint":"https://example.test","token_endpoint":"https://example.test"}',
+          ),
+        "The GitHits sign-in service returned an invalid URL.\n\nIf this keeps happening, contact support@githits.com.\n",
+        true,
+      ],
       [() => new Response("invalid JSON"), incomplete, true],
       [() => new Response("invalid JSON"), incomplete],
       [() => Response.json({ access_token: "invalidéheader" }), incomplete],
