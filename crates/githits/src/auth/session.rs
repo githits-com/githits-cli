@@ -40,10 +40,27 @@ pub(super) fn proactive_due(tokens: &StoredToken, now: OffsetDateTime) -> bool {
     lifetime.is_positive() && now >= created + lifetime * 0.9_f64
 }
 
+/// The session after a refresh attempt.
+pub(super) struct Refreshed {
+    pub(super) tokens: StoredToken,
+    /// False when the exchange succeeded but the store still holds the
+    /// previous record, so only this process can use the tokens.
+    pub(super) saved: bool,
+}
+
+impl Refreshed {
+    fn stored(tokens: StoredToken) -> Option<Self> {
+        Some(Self {
+            tokens,
+            saved: true,
+        })
+    }
+}
+
 pub(super) async fn refresh(
     store: Arc<LocalAuth>,
     when: RefreshWhen,
-) -> Result<Option<StoredToken>, Failure> {
+) -> Result<Option<Refreshed>, Failure> {
     let scope = store.scope.clone();
     let (transaction, before) = blocking(move || {
         let transaction = store.acquire()?;
@@ -55,7 +72,7 @@ pub(super) async fn refresh(
         return Ok(None);
     };
     if !when.needed(&before, OffsetDateTime::now_utc()) {
-        return Ok(Some(before));
+        return Ok(Refreshed::stored(before));
     }
     let refresh_token = before
         .refresh_token
@@ -94,7 +111,7 @@ fn settle(
     transaction: LockedAuth,
     before: StoredToken,
     response: Result<oauth::RefreshedToken, oauth::RefreshError>,
-) -> Result<Option<StoredToken>, Failure> {
+) -> Result<Option<Refreshed>, Failure> {
     let error = match response {
         Ok(response) => {
             BearerToken::new(&response.access).map_err(|_| {
@@ -117,13 +134,14 @@ fn settle(
             // are the only usable credential. Save them without reading the
             // store again: every supported writer waits for the lock held
             // here, and a failed or timed-out read must not discard them.
-            if let Err(error) = transaction.save_tokens(&tokens) {
-                report_unsaved(&error);
-            }
+            let saved = transaction
+                .save_tokens(&tokens)
+                .map_err(|error| report_unsaved(&error))
+                .is_ok();
             // Also after a failed save: the access token is valid, so this
             // request completes. The save is not retried later, because a
             // delayed write could overwrite a newer sign-in.
-            return Ok(Some(tokens));
+            return Ok(Some(Refreshed { tokens, saved }));
         }
         Err(error) => error,
     };
@@ -131,7 +149,7 @@ fn settle(
         return Ok(None);
     };
     if current != before {
-        return Ok(Some(current));
+        return Ok(Refreshed::stored(current));
     }
     match error {
         oauth::RefreshError::Rejected(rejection) => {
@@ -166,8 +184,8 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Crede
     };
     let (tokens, source) = if proactive_due(&loaded, OffsetDateTime::now_utc()) {
         match refresh(store.clone(), RefreshWhen::Proactive).await {
-            Ok(Some(tokens)) if !tokens.is_expired(OffsetDateTime::now_utc()) => {
-                (tokens, RefreshSource::Local(store))
+            Ok(Some(fresh)) if !fresh.tokens.is_expired(OffsetDateTime::now_utc()) => {
+                (fresh.tokens, RefreshSource::Local(store))
             }
             Ok(Some(_)) => return Err(expired_credential()),
             Ok(None) => return Ok(None),
@@ -223,8 +241,10 @@ mod tests {
         let before = transaction.tokens().unwrap().unwrap();
         faults.stall_reads(true);
 
-        let saved = settle(transaction, before, renewed()).unwrap().unwrap();
+        let fresh = settle(transaction, before, renewed()).unwrap().unwrap();
 
+        assert!(fresh.saved);
+        let saved = fresh.tokens;
         assert_eq!(saved.refresh_token.as_deref(), Some("fake-renewed-refresh"));
         faults.stall_reads(false);
         assert!(store.load_tokens().unwrap() == Some(saved));
@@ -241,14 +261,15 @@ mod tests {
             reported.send(message.to_owned()).unwrap();
         });
 
-        let tokens = KEYCHAIN_WAIT_NOTICE
+        let fresh = KEYCHAIN_WAIT_NOTICE
             .sync_scope(Some(notice), || {
                 settle(transaction, before.clone(), renewed())
             })
             .unwrap()
             .unwrap();
 
-        assert_eq!(tokens.access_token, "fake-renewed-access");
+        assert!(!fresh.saved);
+        assert_eq!(fresh.tokens.access_token, "fake-renewed-access");
         let report = reports.try_recv().unwrap();
         assert!(
             report.starts_with(
@@ -309,6 +330,10 @@ mod tests {
             )
             .unwrap();
 
+            let result = result.map(|current| {
+                assert!(current.saved);
+                current.tokens
+            });
             assert_eq!(
                 result.as_ref().map(|value| value.access_token.as_str()),
                 replaced.then_some("fake-other-access")

@@ -295,7 +295,7 @@ delayed write could overwrite a newer sign-in. The stored record then still
 holds the spent refresh token, and presenting it after the issuer's reuse
 interval revokes the session, so a later refresh fails and the user must run
 `githits login`. `githits auth status` reports such a sign-in as expired,
-because the stored record is. `githits settings terms accept` still reports
+because the refresh says its save failed; it does not read the store again. `githits settings terms accept` still reports
 `token_refreshed: true`, because the exchange succeeded; the stderr report is
 the only sign that the next command needs a new login. Native keychain writes
 and deletes have no deadline. One that is still waiting after half a second

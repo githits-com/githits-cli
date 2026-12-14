@@ -151,6 +151,7 @@ impl Credential {
         )
         .await?;
         fresh
+            .map(|fresh| fresh.tokens)
             .filter(|tokens| !tokens.is_expired(OffsetDateTime::now_utc()))
             .map(|tokens| BearerToken::new(&tokens.access_token).map_err(|_| missing_credential()))
             .transpose()
@@ -639,6 +640,66 @@ mod tests {
             server.await.unwrap();
             assert!(credential.bearer == BearerToken::new(&token.access_token).unwrap());
         }
+    }
+
+    #[tokio::test]
+    async fn auth_status_reports_a_saved_refresh_when_reads_stall_after_the_exchange() {
+        use tokio::{io::AsyncWriteExt, net::TcpListener};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (_home, store, faults) = storage::tests::session_fixture_with_keychain_faults_at(&url);
+        let transaction = store.clone().acquire().unwrap();
+        let mut token = transaction.tokens().unwrap().unwrap();
+        token.expires_at = Some("2025-01-01T01:00:00.000Z".into());
+        transaction.save_tokens(&token).unwrap();
+        drop(transaction);
+        let metadata = json!({
+            "authorization_endpoint": format!("{url}/authorize"),
+            "registration_endpoint": format!("{url}/register"),
+            "token_endpoint": format!("{url}/token")
+        });
+        let stalled = faults.clone();
+        let server = tokio::spawn(async move {
+            for (route, body) in [
+                (
+                    "GET /.well-known/oauth-authorization-server HTTP/1.1",
+                    metadata.to_string(),
+                ),
+                (
+                    "POST /token HTTP/1.1",
+                    r#"{"access_token":"fake-fresh-access","refresh_token":"fake-fresh-refresh","expires_in":3600}"#.to_owned(),
+                ),
+            ] {
+                let mut socket = read_fixture_request(&listener, route).await;
+                if route.starts_with("POST") {
+                    // Every read after the exchange would time out.
+                    stalled.stall_reads(true);
+                }
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let status = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            commands::status_for(store.clone()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        server.await.unwrap();
+
+        assert!(
+            status.starts_with("Authenticated (token refreshed).\n"),
+            "{status}"
+        );
+        faults.stall_reads(false);
+        let saved = store.load_tokens().unwrap().unwrap();
+        assert_eq!(saved.access_token, "fake-fresh-access");
     }
 
     async fn resolve_after_rejected_refresh(
