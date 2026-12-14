@@ -532,10 +532,23 @@ out of the transport-neutral tool library.
    setups and removals. Keep selection, recovery copy and public command
    wiring with the staged and terminal callers.
 
+   Keep runtime argv construction in a separate init executor module,
+   using catalog identities, the existing launch invocation and hosted URL.
+   Scope dead-code allowances to unwired code as detection lands. Refuse
+   failed scans and disabled installs before launching anything. Allow
+   explicit removal of disabled entries. Reuse the Claude classifier for
+   presence so the pending JSONC and disabled-entry changes apply there too.
+   Run mutations without a probe timeout. Match the TypeScript Windows
+   shim escaping and missing-command handling, including Q's JSON argument.
+
    Prove the executor against the TypeScript factories and CLI handlers
    using isolated stub commands. Compare exact arguments, call order,
    changes, warnings, failures and post-check state for fresh installs,
    replacement, reruns, missing legacy entries, partial failures and removal.
+   Exercise absent, present and invalid Claude preconditions, disabled
+   settings, already-present and already-absent output, removal order and
+   verification after successful or unchanged setup and actual removal.
+   Use the existing compare_init_hosts CI step including Windows shims.
    Confirm that file routes cannot execute commands. This assumes only the
    four current CLI adapters and user scope, checked against the shared
    catalog. Pi's adapter and shared project file follow the file editors,
