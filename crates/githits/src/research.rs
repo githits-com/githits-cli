@@ -277,7 +277,7 @@ fn cli_diagnostic(error: &Failure) -> String {
                 text.push_str(" Try again shortly.");
             }
         }
-        ("TIMEOUT", true) if !has_retry_guidance(&text) => text.push_str(" Try again."),
+        ("TIMEOUT" | "NETWORK", true) if !has_retry_guidance(&text) => text.push_str(" Try again."),
         _ => {}
     }
     // Add retry advice and check for duplicate hints before inserting line breaks.
@@ -340,6 +340,16 @@ mod tests {
             assert!(error.error.message.contains("Wait at least 37 seconds"));
             assert_eq!(error.error.message.contains("Agent sessions"), known);
         }
+    }
+
+    #[test]
+    fn refresh_network_failure_keeps_retry_advice() {
+        let failure = Failure::new(
+            "NETWORK",
+            "Could not reach the GitHits sign-in service.",
+            true,
+        );
+        assert!(cli_diagnostic(&failure).ends_with(" Try again."));
     }
 
     #[test]

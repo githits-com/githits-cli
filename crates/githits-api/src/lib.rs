@@ -122,7 +122,12 @@ pub enum ApiError {
     Timeout,
     /// OAuth could not complete after the public API rejected its bearer token.
     #[error("{message}")]
-    AuthenticationRefreshTimeout { message: String },
+    AuthenticationRefreshTimeout {
+        message: String,
+        timeout_ms: Option<u64>,
+    },
+    #[error("{message}")]
+    AuthenticationRefreshNetwork { message: String },
     #[error("{message}")]
     KeychainReadTimeout { message: String },
     /// Local credential storage failed while refreshing after a rejection.
