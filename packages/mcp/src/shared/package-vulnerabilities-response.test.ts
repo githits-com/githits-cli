@@ -3053,32 +3053,63 @@ it("keeps a grouped fix separate from the chosen alias publication", () => {
   );
 });
 
-it("groups only matching bundled source checks and preserves complete evidence", () => {
-  const report = zeroVulnsFixture();
-  const nextStep =
-    "Check the publisher's affected releases or request the report after source assessment can retry.";
-  const gap = (
-    advisoryId: string,
-    detail = "invalid events",
-  ): VulnerabilityCoverageGap => ({
+function bundledGap(
+  advisoryId: string,
+  detail = "invalid events",
+): VulnerabilityCoverageGap {
+  return {
     advisoryId,
     check: "shipped_components",
     reason: "bundled_git_scope_unresolved",
     message: `The retained repository assessment for ${advisoryId} did not settle the shipped source (${detail}).`,
-    nextStep,
-  });
+    nextStep:
+      "Check the publisher's affected releases or request the report after source assessment can retry.",
+  };
+}
+
+it("groups identical bundled checks regardless of their arrival order", () => {
+  const report = zeroVulnsFixture();
+  report.security!.coverageGaps = [
+    bundledGap("A"),
+    bundledGap("A", "invalid range"),
+    bundledGap("B", "invalid range"),
+    bundledGap("B"),
+  ];
+  const text = formatPackageVulnerabilitiesTerminal(report);
+  expect(text).toContain("4 unresolved advisory checks");
+  expect(text).toContain("A, B: Bundled code match unresolved");
+  expect(text.match(/invalid events/g)).toHaveLength(1);
+  expect(text.match(/invalid range/g)).toHaveLength(1);
+});
+
+it("keeps microsecond retry times distinct across bundled checks", () => {
+  const report = zeroVulnsFixture();
+  report.security!.coverageGaps = [
+    { ...bundledGap("A"), retryAt: "2026-12-10T12:15:30.123100+02:00" },
+    { ...bundledGap("B"), retryAt: "2026-12-10T10:15:30.123900Z" },
+  ];
+  const text = formatPackageVulnerabilitiesTerminal(report).replace(
+    /\s+/g,
+    " ",
+  );
+  expect(text).toContain("retry after 2026-12-10 10:15:30.1231 UTC");
+  expect(text).toContain("retry after 2026-12-10 10:15:30.1239 UTC");
+});
+
+it("groups only matching bundled source checks and preserves complete evidence", () => {
+  const report = zeroVulnsFixture();
   const gaps = [
-    gap("A"),
-    gap("B"),
-    gap("B1"),
-    gap("B2"),
-    gap("C", "invalid range, invalid events"),
-    { ...gap("D"), nextStep: "Inspect the build." },
-    { ...gap("E"), retryAt: "2026-12-10T10:15:00Z" },
-    { ...gap("F"), retryAt: "2026-12-10T10:15:30Z" },
-    { ...gap("G"), reason: "future_reason" },
-    { ...gap("H"), message: "Other evidence for H." },
-    { ...gap("I"), message: gap("other").message },
+    bundledGap("A"),
+    bundledGap("B"),
+    bundledGap("B1"),
+    bundledGap("B2"),
+    bundledGap("C", "invalid range, invalid events"),
+    { ...bundledGap("D"), nextStep: "Inspect the build." },
+    { ...bundledGap("E"), retryAt: "2026-12-10T10:15:00Z" },
+    { ...bundledGap("F"), retryAt: "2026-12-10T10:15:30Z" },
+    { ...bundledGap("G"), reason: "future_reason" },
+    { ...bundledGap("H"), message: "Other evidence for H." },
+    { ...bundledGap("I"), message: bundledGap("other").message },
   ];
   report.security!.assessmentComplete = true;
   report.security!.coverageGaps = gaps;
@@ -3090,7 +3121,7 @@ it("groups only matching bundled source checks and preserves complete evidence",
     );
     expect(text).toContain("11 unresolved advisory checks");
     expect(text).toContain(
-      `4 (A, B, B1 +1 more): Bundled code match unresolved (invalid events). ${nextStep}`,
+      `4 (A, B, B1 +1 more): Bundled code match unresolved (invalid events). ${bundledGap("A").nextStep}`,
     );
     expect(text).toContain(
       "C: Bundled code match unresolved (invalid range, invalid events).",
@@ -3100,9 +3131,9 @@ it("groups only matching bundled source checks and preserves complete evidence",
     );
     expect(text).toContain("retry after 2026-12-10 10:15 UTC");
     expect(text).toContain("retry after 2026-12-10 10:15:30 UTC");
-    expect(text).toContain(`G: ${gap("G").message}`);
+    expect(text).toContain(`G: ${bundledGap("G").message}`);
     expect(text).toContain("H: Other evidence for H.");
-    expect(text).toContain(`I: ${gap("other").message}`);
+    expect(text).toContain(`I: ${bundledGap("other").message}`);
     const verbose = formatPackageVulnerabilitiesTerminal(report, {
       ...options,
       verbose: true,

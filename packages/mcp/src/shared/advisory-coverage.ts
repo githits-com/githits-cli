@@ -124,6 +124,15 @@ function compactGapMessage(gap: VulnerabilityCoverageGap): string {
   return message.startsWith(prefix) ? message.slice(prefix.length) : message;
 }
 
+function compactRetryTime(value: string): string | undefined {
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return undefined;
+  // Normalize the offset with Date, but keep the backend's microsecond precision.
+  const utc = new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+  const fraction = value.match(/\.(\d+)/)?.[1]?.replace(/0+$/, "");
+  return fraction ? `${utc}.${fraction}` : utc.replace(/:00$/, "");
+}
+
 function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {
   const conditions = new Set<string>();
   const checks = new Set<string>();
@@ -134,13 +143,7 @@ function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {
   );
   for (const gap of ordered) {
     const known = COMPACT_GAP_WORDING.get(gap.reason);
-    const retryMs = gap.retryAt ? Date.parse(gap.retryAt) : Number.NaN;
-    const retry = Number.isFinite(retryMs)
-      ? new Date(retryMs)
-          .toISOString()
-          .replace(/(:00)?\.000Z$|Z$/, "")
-          .replace("T", " ")
-      : undefined;
+    const retry = gap.retryAt && compactRetryTime(gap.retryAt);
     if (known && !retry) {
       conditions.add(known.condition);
       if ("check" in known) checks.add(known.check);
@@ -164,7 +167,7 @@ function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {
       : []),
     ...(checks.size ? [`Check ${joinGapPhrases(checks)}.`] : []),
     ...steps,
-    ...details,
+    ...[...details].sort(),
   ].join(" ");
 }
 
