@@ -68,7 +68,12 @@ equivalent, including when empty.
 port. A domain, `.domain` and `*.domain` match that domain and its subdomains.
 Use brackets for IPv6 with a port. A standalone `*` entry bypasses every proxy.
 
-Both selected proxy URLs must use HTTP or HTTPS. Validation happens when
+The native client adds two extensions to the TypeScript fallback. It uses
+`ALL_PROXY` (or `all_proxy`) only after the scheme-specific choices and the
+HTTPS fallback to `HTTP_PROXY`. It also accepts CIDR networks in `NO_PROXY`
+for IP literal destinations, such as `127.0.0.0/8` or `::1/128`.
+
+Selected proxy URLs must use HTTP or HTTPS. Validation happens when
 opening a network client, so local token export and MCP discovery work with
 invalid settings. Configuration errors identify the variable. Transport
 errors omit proxy URLs and credentials. Update checks remain best effort.

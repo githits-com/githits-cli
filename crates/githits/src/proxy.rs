@@ -1,11 +1,14 @@
 //! The native host owns environment policy. Build only on network paths.
 use crate::{Failure, configuration};
+use hyper_util::client::proxy::matcher::Matcher;
 use reqwest::{Client, ClientBuilder, Proxy, Url};
 
 pub(crate) fn client_builder() -> Result<ClientBuilder, Failure> {
     let builder = Client::builder().no_proxy();
     let read = |key: &str| std::env::var_os(key).map(|value| value.to_string_lossy().into_owned());
-    let http = proxy_url(select("http_proxy", "HTTP_PROXY", read))?;
+    let http = proxy_url(
+        select("http_proxy", "HTTP_PROXY", read).or_else(|| select("all_proxy", "ALL_PROXY", read)),
+    )?;
     let https = proxy_url(select("https_proxy", "HTTPS_PROXY", read))?.or_else(|| http.clone());
     if http.is_none() && https.is_none() {
         return Ok(builder);
@@ -13,10 +16,23 @@ pub(crate) fn client_builder() -> Result<ClientBuilder, Failure> {
     let bypass = select("no_proxy", "NO_PROXY", read)
         .map(|(_, value)| value.to_ascii_lowercase())
         .unwrap_or_default();
+    // reqwest 0.13 does not consult Proxy::no_proxy for custom selectors.
+    // Use its underlying matcher for networks and keep port rules in the host.
+    let networks = bypass
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|entry| entry.contains('/'))
+        .collect::<Vec<_>>()
+        .join(",");
+    let matcher = Matcher::builder()
+        .http(http.as_ref().map(Url::as_str).unwrap_or_default())
+        .https(https.as_ref().map(Url::as_str).unwrap_or_default())
+        .no(networks)
+        .build();
     Ok(builder.proxy(Proxy::custom(move |target| {
         if bypasses(target, &bypass) {
             return None;
         }
+        matcher.intercept(&target.as_str().parse().ok()?)?;
         match target.scheme() {
             "http" => http.clone(),
             "https" => https.clone(),

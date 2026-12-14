@@ -795,6 +795,7 @@ either local MCP or the isolated skills CLI shim. See
 The cutover release notes must tell users how to migrate custom CAs from
 `NODE_EXTRA_CA_CERTS` to the [native TLS configuration](../implementation/config.md#native-tls-trust).
 The TypeScript CLI retains its Node TLS behavior through cutover.
+Also announce the [native proxy extensions](../implementation/config.md#native-proxy-settings), `ALL_PROXY` fallback and CIDR entries in `NO_PROXY`.
 
 Rehearse npm packaging when the native host and tool parity gates are ready
 for the switch. Keep root `package.json` as the authored CLI version, and

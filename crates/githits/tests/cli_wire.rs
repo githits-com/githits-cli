@@ -1817,9 +1817,10 @@ fn proxy_cli(home: &std::path::Path, proxy: &str) -> Command {
     cli.env("npm_lifecycle_event", "npx")
         .env("HTTP_PROXY", proxy)
         .env("NO_PROXY", "")
-        .env_remove("HTTPS_PROXY");
+        .env_remove("HTTPS_PROXY")
+        .env_remove("ALL_PROXY");
     #[cfg(not(windows))]
-    for key in ["http_proxy", "https_proxy", "no_proxy"] {
+    for key in ["http_proxy", "https_proxy", "no_proxy", "all_proxy"] {
         cli.env_remove(key);
     }
     cli
@@ -1853,6 +1854,25 @@ fn proxy_configuration_is_lazy_and_redacted() {
         "HTTP_PROXY MUST BE AN HTTP:// OR HTTPS:// PROXY URL."
     );
     assert!(!String::from_utf8_lossy(&remote.stderr).contains("hidden"));
+}
+
+#[test]
+fn proxy_validation_precedes_login_storage_writes() {
+    let home = tempfile::tempdir().unwrap();
+    // A persistence probe would fail on this directory instead of reporting the proxy.
+    std::fs::create_dir_all(home.path().join("githits/auth/client.json")).unwrap();
+    let result = proxy_cli(home.path(), "ftp://hidden:private@localhost/secret")
+        .args(["login", "--no-browser", "--force"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .to_ascii_lowercase()
+            .contains("http_proxy must be an http:// or https:// proxy url.")
+    );
+    assert!(result.stdout.is_empty());
+    assert!(!home.path().join("githits/auth/auth.json").exists());
 }
 
 #[test]
@@ -1905,6 +1925,7 @@ fn proxy_tunnels_https_api_with_http_fallback_and_redacts_failures() {
     );
     let output = proxy_cli(home.path(), &proxy)
         .env("GITHITS_PUBLIC_API_URL", "https://127.0.0.1:1")
+        .env("ALL_PROXY", "http://127.0.0.1:1")
         .env("GITHITS_API_TOKEN", "fake-token")
         .env("GITHITS_DEBUG", "*")
         .args(["pkg", "info", "npm:express", "--json"])
@@ -1923,23 +1944,47 @@ fn proxy_tunnels_https_api_with_http_fallback_and_redacts_failures() {
 }
 
 #[test]
-fn proxy_bypass_keeps_proxy_authorization_off_the_origin() {
+fn proxy_all_is_the_last_fallback() {
     let home = tempfile::tempdir().unwrap();
-    let (origin, server) = oauth_test_server(|_| vec![("200 OK", EXPRESS.into())]);
-    let output = proxy_cli(home.path(), "http://fixture:password@127.0.0.1:1")
-        .env(
-            "NO_PROXY",
-            format!("example.test {}", origin.trim_start_matches("http://")),
-        )
-        .env("GITHITS_PUBLIC_API_URL", &origin)
+    let (proxy, server) = oauth_test_server(|_| vec![("200 OK", EXPRESS.into())]);
+    let output = proxy_cli(home.path(), "")
+        .env("ALL_PROXY", &proxy)
+        .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
         .env("GITHITS_API_TOKEN", "fake-token")
         .args(["pkg", "info", "npm:express", "--json"])
         .output()
         .unwrap();
     assert!(output.status.success());
-    let request = &server.join().unwrap()[0];
-    assert!(request.starts_with("GET /"));
-    assert!(!request.to_ascii_lowercase().contains("proxy-authorization"));
+    assert!(server.join().unwrap()[0].starts_with("GET http://127.0.0.1:1/"));
+}
+
+#[test]
+fn proxy_bypass_keeps_proxy_authorization_off_the_origin() {
+    for subnet in [true, false] {
+        let home = tempfile::tempdir().unwrap();
+        let (origin, server) = oauth_test_server(|_| vec![("200 OK", EXPRESS.into())]);
+        let output = proxy_cli(home.path(), "http://fixture:password@127.0.0.1:1")
+            .env(
+                "NO_PROXY",
+                format!(
+                    "example.test {}",
+                    if subnet {
+                        "127.0.0.0/8"
+                    } else {
+                        origin.trim_start_matches("http://")
+                    }
+                ),
+            )
+            .env("GITHITS_PUBLIC_API_URL", &origin)
+            .env("GITHITS_API_TOKEN", "fake-token")
+            .args(["pkg", "info", "npm:express", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let request = &server.join().unwrap()[0];
+        assert!(request.starts_with("GET /"));
+        assert!(!request.to_ascii_lowercase().contains("proxy-authorization"));
+    }
 }
 
 #[test]

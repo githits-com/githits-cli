@@ -1,5 +1,4 @@
-use super::keychain::READ_TIMEOUT_CODE;
-use super::login::{LoginArgs, LoginOutcome, auto_login_recovery};
+use super::login::{LoginArgs, LoginOutcome, auto_login_recovery, needs_login_recovery};
 use super::session::{blocking, resolve};
 use super::{LocalAuth, auth_scope, write_stderr};
 use crate::{Failure, error_text, terminal};
@@ -40,7 +39,7 @@ impl AutoLogin {
             Err(error) => {
                 if self.json {
                     write_stderr(sign_in_failure(error).json());
-                } else if error.code == READ_TIMEOUT_CODE {
+                } else if !needs_login_recovery(&error) {
                     write_stderr(error_text(&error, terminal::stderr_width(80)));
                 } else {
                     write_stderr(format_args!("{}\n", error.message));
@@ -72,7 +71,7 @@ async fn prepare() -> Result<Option<Arc<LocalAuth>>, Failure> {
 }
 
 fn sign_in_failure(error: Failure) -> Failure {
-    if error.code == READ_TIMEOUT_CODE {
+    if !needs_login_recovery(&error) {
         return error;
     }
     Failure::new("AUTH_REQUIRED", error.message, false)
@@ -81,7 +80,13 @@ fn sign_in_failure(error: Failure) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::keychain::READ_TIMEOUT_MESSAGE;
+    use crate::auth::keychain::{READ_TIMEOUT_CODE, READ_TIMEOUT_MESSAGE};
+
+    #[test]
+    fn auto_login_preserves_invalid_proxy_configuration() {
+        let error = sign_in_failure(crate::configuration("Invalid HTTP_PROXY"));
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+    }
 
     #[test]
     fn auto_login_preserves_a_retryable_keychain_timeout() {
