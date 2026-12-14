@@ -490,7 +490,7 @@ function networkClients(
 /** Validate local storage at startup. Bind network clients only on first use. */
 export async function createLocalMcpClients(
   agentProvider: () => AgentInfo | undefined,
-): Promise<NetworkClients> {
+): Promise<NetworkClients & { agenticAskService: AgenticAskService }> {
   const local = await createLocalDependencies();
   let network: NetworkClients | undefined;
   let api: ApiClients | undefined;
@@ -501,8 +501,17 @@ export async function createLocalMcpClients(
       clientName: "githits-cli/mcp",
       agentProvider,
     }));
+  const getApi = (): ApiClients => (api ??= clients().api());
   return {
-    api: () => (api ??= clients().api()),
+    api: getApi,
+    agenticAskService: {
+      // Error formatting can only use an app URL from a successfully bound
+      // client. Never retry failed configuration while reporting that failure.
+      get appUrl() {
+        return api?.agenticAskService.appUrl;
+      },
+      ask: async (...args) => getApi().agenticAskService.ask(...args),
+    },
     source: () => (source ??= clients().source()),
   };
 }

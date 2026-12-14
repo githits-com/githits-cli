@@ -499,6 +499,7 @@ describe("startMcpServer over stdio", () => {
             ...(protocol === modern
               ? {
                   _meta: {
+                    ...(params._meta as object),
                     "io.modelcontextprotocol/protocolVersion": modern,
                     "io.modelcontextprotocol/clientCapabilities": {},
                     "io.modelcontextprotocol/clientInfo":
@@ -569,6 +570,24 @@ describe("startMcpServer over stdio", () => {
               );
               expect(result.isError).toBe(true);
               expect(JSON.parse(result.content[0]!.text).error).toContain(key);
+              if (key !== "GITHITS_CODE_NAV_URL") {
+                for (const progressToken of [undefined, 0]) {
+                  const research = await call("tools/call", {
+                    _meta: { progressToken },
+                    name: "research",
+                    arguments: { question: "fixture", format: "json" },
+                  });
+                  expect(research.isError).toBe(true);
+                  expect(JSON.parse(research.content[0]!.text)).toMatchObject({
+                    error: expect.stringContaining(key),
+                    retryable: false,
+                    code: "INVALID_ARGUMENT",
+                  });
+                }
+              }
+              expect(JSON.parse(result.content[0]!.text).code).toBe(
+                "INVALID_ARGUMENT",
+              );
               expect(request).not.toHaveBeenCalled();
             } finally {
               request.mockRestore();

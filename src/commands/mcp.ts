@@ -135,7 +135,7 @@ export async function createMcpCommandStartup(
         }),
       );
   const requestAgent = new AsyncLocalStorage<AgentInfo | undefined>();
-  const { api, source } = await createLocalMcpClients(() =>
+  const { api, source, agenticAskService } = await createLocalMcpClients(() =>
     requestAgent.getStore(),
   );
   // Factories inspect services before tool input validation. Defer endpoint
@@ -144,12 +144,7 @@ export async function createMcpCommandStartup(
     githitsService: {
       search: async (...args) => api().githitsService.search(...args),
     },
-    agenticAskService: {
-      get appUrl() {
-        return api().agenticAskService.appUrl;
-      },
-      ask: async (...args) => api().agenticAskService.ask(...args),
-    },
+    agenticAskService,
     codeNavigationService: {
       search: async (...args) => source().codeNavigationService.search(...args),
       searchStatus: async (...args) =>

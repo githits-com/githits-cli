@@ -1,4 +1,7 @@
-import { connectionFailureCode } from "@githits/core-internal";
+import {
+  connectionFailureCode,
+  ServiceUrlConfigError,
+} from "@githits/core-internal";
 import { type Dispatcher, ProxyAgent, fetch as undiciFetch } from "undici";
 
 export interface CliFetchOptions {
@@ -186,7 +189,7 @@ function validateProxySelection(
   try {
     parsed = new URL(selection.value);
   } catch {
-    throw new Error(
+    throw new ServiceUrlConfigError(
       `${selection.name} must be an http:// or https:// proxy URL.`,
     );
   }
@@ -194,7 +197,7 @@ function validateProxySelection(
     (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
     !parsed.host
   ) {
-    throw new Error(
+    throw new ServiceUrlConfigError(
       `${selection.name} must be an http:// or https:// proxy URL.`,
     );
   }

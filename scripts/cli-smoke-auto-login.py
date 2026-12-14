@@ -433,7 +433,8 @@ def main():
                             server, entry, ["example", "fixture", "--json"], overrides={key: value},
                         )
                         assert code == 1 and not stdout and not calls, key
-                        assert key in json.loads(stderr)["error"], key
+                        error = json.loads(stderr)
+                        assert key in error["error"] and error["code"] == "INVALID_ARGUMENT", key
                     # Commander accepts "--" as a required option value.
                     code, stdout, stderr, calls = run(
                         server, entry, ["research", "why", "--thread", "--", "--json"],
