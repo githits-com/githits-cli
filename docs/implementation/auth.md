@@ -13,7 +13,9 @@ The two methods exist because OAuth provides full access but requires a browser,
 ## Authentication Methods
 
 API credentials accept both generations: personal `ghi-` / `sk-githits-` and
-project `gh-proj-` / `sk-githits-proj-`. `GITHITS_API_TOKEN` is forwarded unchanged.
+project `gh-proj-` / `sk-githits-proj-`. Native `auth token` prints `GITHITS_API_TOKEN` unchanged.
+Native requests strip surrounding HTTP whitespace (space, tab, CR and LF)
+when building the Authorization header, after selecting the environment token.
 These credentials never enter OAuth refresh, even when a new-format key is
 malformed; a failure must not silently substitute a stored OAuth identity.
 Existing keys do not need rotation, and project keys retain their existing

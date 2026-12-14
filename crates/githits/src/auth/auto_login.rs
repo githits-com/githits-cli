@@ -1,7 +1,7 @@
 use super::keychain::READ_TIMEOUT_CODE;
 use super::login::{LoginArgs, LoginOutcome, auto_login_recovery};
 use super::session::{blocking, resolve};
-use super::{LocalAuth, auth_scope};
+use super::{LocalAuth, auth_scope, write_stderr};
 use crate::{Failure, error_text, terminal};
 use std::env;
 use std::io::{IsTerminal, stdin, stdout};
@@ -27,26 +27,26 @@ impl AutoLogin {
             Ok(None) => return Ok(()),
             Err(error) => {
                 if self.json {
-                    eprintln!("{}", error.json());
+                    write_stderr(error.json());
                 } else {
-                    eprintln!("{}", error_text(&error, terminal::stderr_width(80)));
+                    write_stderr(error_text(&error, terminal::stderr_width(80)));
                 }
                 return Err(ExitCode::FAILURE);
             }
         };
         match LoginArgs::default()
-            .sign_in(store, |message| eprintln!("{message}"))
+            .sign_in(store, |message| write_stderr(message))
             .await
         {
-            Ok(LoginOutcome::SignedIn) => eprintln!("{}", self.continuation),
+            Ok(LoginOutcome::SignedIn) => write_stderr(self.continuation),
             Ok(LoginOutcome::AlreadySignedIn) => {}
             Err(error) => {
                 if self.json {
-                    eprintln!("{}", sign_in_failure(error).json());
+                    write_stderr(sign_in_failure(error).json());
                 } else if error.code == READ_TIMEOUT_CODE {
-                    eprintln!("{}", error_text(&error, terminal::stderr_width(80)));
+                    write_stderr(error_text(&error, terminal::stderr_width(80)));
                 } else {
-                    eprintln!("{}\n", error.message);
+                    write_stderr(format_args!("{}\n", error.message));
                     auto_login_recovery(&error.message);
                 }
                 return Err(ExitCode::FAILURE);

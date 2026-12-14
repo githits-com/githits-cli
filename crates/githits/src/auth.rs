@@ -104,7 +104,7 @@ impl Environment {
 
 pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Failure> {
     if let Some(token) = env_api_token()? {
-        let bearer = BearerToken::new(&token)
+        let bearer = BearerToken::new(token.trim_matches([' ', '\t', '\r', '\n']))
             .map_err(|_| oauth_failure("The supplied authentication credential is invalid."))?;
         return Ok(Credential {
             bearer,
@@ -244,6 +244,12 @@ pub(crate) fn is_development() -> Result<bool, Failure> {
         Some(value) if value.trim().is_empty() => Ok(false),
         _ => Err(configuration("Invalid GITHITS_ENV: use prod or dev.")),
     }
+}
+
+// A closed diagnostic pipe must not change the command's exit status.
+fn write_stderr(message: impl std::fmt::Display) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr().lock(), "{message}");
 }
 
 fn env_api_token() -> Result<Option<String>, Failure> {

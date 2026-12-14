@@ -8,7 +8,7 @@ use icu_locale::Locale;
 use std::borrow::Cow;
 #[cfg(unix)]
 use std::env;
-use std::io::{Write, stderr, stdout};
+use std::io::{Write, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -44,6 +44,24 @@ impl AuthCommand {
             Self::Token => print_result(token().await),
         }
     }
+
+    // Both auth commands treat failed exchanges as unavailable credentials,
+    // but must surface failures reading the store.
+    async fn refresh_unusable(
+        self,
+        store: Arc<LocalAuth>,
+    ) -> Result<Option<session::Refreshed>, Failure> {
+        match session::refresh(store, RefreshWhen::Unusable).await {
+            Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
+                Err(error)
+            }
+            Err(error) if matches!(self, Self::Token) && error.code == "INVALID_ARGUMENT" => {
+                Err(error)
+            }
+            Err(_) => Ok(None),
+            result => result,
+        }
+    }
 }
 
 fn print_result(result: Result<String, Failure>) -> ExitCode {
@@ -51,11 +69,7 @@ fn print_result(result: Result<String, Failure>) -> ExitCode {
         Ok(text) if stdout().lock().write_all(text.as_bytes()).is_ok() => ExitCode::SUCCESS,
         Ok(_) => ExitCode::FAILURE,
         Err(error) => {
-            let _ = writeln!(
-                stderr().lock(),
-                "{}",
-                crate::error_text(&error, crate::terminal::stderr_width(80))
-            );
+            super::write_stderr(crate::error_text(&error, crate::terminal::stderr_width(80)));
             ExitCode::FAILURE
         }
     }
@@ -63,24 +77,6 @@ fn print_result(result: Result<String, Failure>) -> ExitCode {
 
 async fn load(store: Arc<LocalAuth>) -> Result<Option<StoredToken>, Failure> {
     session::blocking(move || store.load_tokens()).await
-}
-
-// Both auth commands treat failed exchanges as unavailable credentials,
-// but must surface failures reading the store.
-async fn refresh_unusable(
-    store: Arc<LocalAuth>,
-    command: AuthCommand,
-) -> Result<Option<session::Refreshed>, Failure> {
-    match session::refresh(store, RefreshWhen::Unusable).await {
-        Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
-            Err(error)
-        }
-        Err(error) if matches!(command, AuthCommand::Token) && error.code == "INVALID_ARGUMENT" => {
-            Err(error)
-        }
-        Err(_) => Ok(None),
-        result => result,
-    }
 }
 
 async fn token() -> Result<String, Failure> {
@@ -93,7 +89,8 @@ async fn token() -> Result<String, Failure> {
     if matches!(session::usable_bearer(&tokens), Ok(Some(_))) {
         return Ok(format!("{}\n", tokens.access_token));
     }
-    let tokens = refresh_unusable(store, AuthCommand::Token)
+    let tokens = AuthCommand::Token
+        .refresh_unusable(store)
         .await?
         .ok_or_else(required)?
         .tokens;
@@ -126,7 +123,7 @@ pub(super) async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure>
     if let Some(expired_at) = tokens.expiry().filter(|expiry| *expiry < now) {
         // Status describes the persisted sign-in, even when this invocation
         // could use a refreshed token that failed to save.
-        if let Some(refreshed) = refresh_unusable(store.clone(), AuthCommand::Status).await?
+        if let Some(refreshed) = AuthCommand::Status.refresh_unusable(store.clone()).await?
             && refreshed.saved
         {
             return Ok(current_status(
@@ -252,11 +249,7 @@ pub(crate) async fn logout() -> ExitCode {
                     "The system keychain still holds your {}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.",
                     outcome.keychain_needs_attention.join(" and ")
                 );
-                let _ = writeln!(
-                    stderr().lock(),
-                    "{}",
-                    githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80))
-                );
+                super::write_stderr(githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80)));
             }
             outcome.result?;
             Ok("Logged out.\n".into())

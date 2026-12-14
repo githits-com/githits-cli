@@ -2110,6 +2110,43 @@ fn auth_token_reports_a_closed_output_pipe_without_panicking() {
     assert!(output.stderr.is_empty());
 }
 
+#[test]
+fn environment_token_is_raw_for_export_and_trimmed_for_http_only() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|_| vec![("404 Not Found", "{}".into())]);
+    let run = |args: &[&str]| {
+        file_auth_cli(home.path(), &scope)
+            .env("GITHITS_PUBLIC_API_URL", &scope)
+            .env("GITHITS_API_TOKEN", " fake-access\r\n")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let exported = run(&["auth", "token"]);
+    assert!(exported.status.success());
+    assert_eq!(exported.stdout, b" fake-access\r\n\n");
+    let result = run(&["pkg", "info", "npm:express", "--json"]);
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("AUTH_REQUIRED"));
+    assert_eq!(
+        request_header(&server.join().unwrap()[0], "authorization"),
+        Some("Bearer fake-access")
+    );
+}
+
+#[test]
+fn login_reports_failure_even_with_closed_stderr() {
+    let home = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = file_auth_cli(home.path(), "http://127.0.0.1:1")
+        .env("GITHITS_AUTH_STORAGE", "invalid")
+        .arg("login")
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+}
+
 #[cfg(unix)]
 #[test]
 fn non_unicode_environment_token_never_selects_stored_oauth() {
