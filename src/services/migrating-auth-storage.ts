@@ -263,7 +263,7 @@ export class MigratingAuthStorage implements AuthStorage {
     }
     if (pending?.prompts.length) {
       this.onWarning(
-        "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain and rerun your logout command with `GITHITS_AUTH_STORAGE=keychain`. Approve any prompts.",
+        "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain, approve any prompts, and run:\n  GITHITS_AUTH_STORAGE=keychain githits logout",
       );
     }
     const localError = fileError ?? metadataError;

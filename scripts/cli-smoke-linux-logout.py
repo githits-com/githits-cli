@@ -25,9 +25,8 @@ SCOPE = "http://127.0.0.1:51345"
 OTHER = SCOPE + "/other"
 WARNING = textwrap.fill(
     "Your system keychain still contains part of your GitHits sign-in. "
-    "Unlock the keychain and rerun your logout command with `GITHITS_AUTH_STORAGE=keychain`. "
-    "Approve any prompts.", 80, break_on_hyphens=False, break_long_words=False
-) + "\n"
+    "Unlock the keychain, approve any prompts, and run:", 80, break_on_hyphens=False
+) + "\n  GITHITS_AUTH_STORAGE=keychain githits logout\n"
 DUPLICATES = ("duplicate", "duplicate-locked", "duplicate-unlocked")
 DUPLICATE_WARNING = textwrap.fill(
     "Your system keychain has duplicate entries for your GitHits sign-in. "
