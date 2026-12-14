@@ -107,11 +107,13 @@ export async function refreshExpiredToken(
   authService: AuthService,
   authStorage: LockingAuthStorage,
   mcpUrl: string,
+  authDiagnostics?: AuthDiagnosticsStore,
 ): Promise<ExpiredTokenRefresh | undefined> {
   const manager = new TokenManager({
     authService,
     authStorage,
     mcpUrl,
+    authDiagnostics,
     refreshFailureMode: "return-undefined",
   });
   return manager.refreshExpired();

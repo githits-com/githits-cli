@@ -82,8 +82,21 @@ export function handleCliError(
         : mapGitHitsServiceError("run command", error, "cli");
     const output = deps.json
       ? JSON.stringify(buildCliMappedErrorPayload(mapped))
-      : formatMappedErrorText(mapped);
+      : formatMappedErrorText(mapped, { width: deps.stderr.columns });
     deps.stderr.write(`${output}\n`);
+    if (
+      !deps.json &&
+      mapped.code === "TIMEOUT" &&
+      error instanceof Error &&
+      isDebugAreaEnabled("cli") &&
+      error.stack
+    ) {
+      // Token refresh messages may include details from the issuer's response.
+      const stack = isTokenRefreshTimeout(error)
+        ? error.stack.replace(error.message, mapped.message)
+        : error.stack;
+      deps.stderr.write(`${stack}\n`);
+    }
     deps.exit(1);
   }
 

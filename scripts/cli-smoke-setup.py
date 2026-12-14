@@ -127,6 +127,40 @@ def discovery(control):
     return hello, catalog
 
 
+def decline_with_ctrl_d(cli, args, prompts, expected):
+    import select
+
+    with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
+        home = Path(root)
+        (home / ".cursor").mkdir()
+        env = {
+            "HOME": root, "PATH": root, "XDG_CONFIG_HOME": root,
+            "GITHITS_AUTH_STORAGE": "file", "GITHITS_DISABLE_UPDATE_CHECK": "1",
+            "GITHITS_ACCOUNTS_URL": "http://127.0.0.1:1",
+            "GITHITS_MCP_URL": "http://127.0.0.1:1", "NO_COLOR": "1", "TERM": "xterm",
+        }
+        master, slave = terminal(stack)
+        with subprocess.Popen([*cli, *args], cwd=root, env=env, stdin=slave,
+                              stdout=slave, stderr=subprocess.PIPE) as child:
+            slave.close()
+            try:
+                output = b""
+                for prompt, answer in [*prompts, (expected, None)]:
+                    while prompt not in output:
+                        assert select.select([master], [], [], 10)[0], prompt
+                        chunk = master.read(4096)
+                        assert chunk, prompt
+                        output += chunk
+                    if answer is not None:
+                        master.write(answer)
+                assert child.wait(timeout=10) == 0, args
+                assert not child.stderr.read(), args
+                assert not (home / ".cursor" / "mcp.json").exists()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Run setup comparisons with Python assertions enabled")
@@ -135,6 +169,13 @@ def main():
     native = [str(Path(sys.argv[1]).resolve(strict=True))]
     cases = [(False, False)]
     if os.name != "nt":
+        decline_with_ctrl_d(typescript, ["settings", "terms", "accept"],
+                            [(b"Accept the GitHits Terms", b"\x04")], b"Terms were not accepted.")
+        decline_with_ctrl_d(typescript, ["init", "--remote", "--no-guidance", "--skip-login"], [
+            (b"User-level config", b"\r"),
+            (b"Select which tools", b"\r"),
+            (b"Continue with GitHits setup?", b"\x04"),
+        ], b"Setup cancelled. No changes made.")
         cases.extend([(True, False), (False, True), (True, True)])
         for color in (False, True):
             expected = run(typescript, ["mcp"], True, True, color)

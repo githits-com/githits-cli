@@ -1,3 +1,4 @@
+import type { Key } from "node:readline";
 import checkbox from "@inquirer/checkbox";
 import confirm from "@inquirer/confirm";
 import select from "@inquirer/select";
@@ -152,11 +153,30 @@ export class PromptServiceImpl implements PromptService {
   }
 
   async confirm(message: string, defaultValue?: boolean): Promise<boolean> {
-    return confirm({
-      message: wrapPromptText(message, (process.stdout.columns || 80) - 8),
-      default: defaultValue,
-      theme: { style: { answer: formatPromptAnswer } },
-    });
+    // In raw terminal mode Ctrl-D closes readline without ending stdin.
+    const controller = new AbortController();
+    const decline = (): void => controller.abort();
+    const onKey = (_text: string, key: Key): void => {
+      if (key.ctrl && key.name === "d") decline();
+    };
+    process.stdin.on("keypress", onKey);
+    process.stdin.once("end", decline);
+    try {
+      return await confirm(
+        {
+          message: wrapPromptText(message, (process.stdout.columns || 80) - 8),
+          default: defaultValue,
+          theme: { style: { answer: formatPromptAnswer } },
+        },
+        { signal: controller.signal },
+      );
+    } catch (error) {
+      if (controller.signal.aborted) return false;
+      throw error;
+    } finally {
+      process.stdin.off("keypress", onKey);
+      process.stdin.off("end", decline);
+    }
   }
 
   async confirm3(

@@ -154,6 +154,22 @@ describe("handleCliError", () => {
     });
   });
 
+  it("wraps mapped startup timeouts on stderr and keeps CLI debug stacks out of JSON", () => {
+    const error = new FetchTimeoutError(1234);
+    process.env.GITHITS_DEBUG = "cli";
+    const text = captureCliError(error, false, 24).output;
+    expect(text).toContain(error.stack!);
+    const prose = text.split(error.stack!)[0]!;
+    expect(prose).toContain("Try again.");
+    expect(prose.split("\n").every((line) => line.length <= 24)).toBe(true);
+    expect(JSON.parse(captureCliError(error, true, 24).output)).toEqual({
+      error: "Failed to run command: Request timed out after 1234ms.",
+      code: "TIMEOUT",
+      retryable: true,
+      details: { timeoutMs: 1234 },
+    });
+  });
+
   it("reports a startup transport deadline as a retryable timeout", () => {
     const timeout = new FetchTimeoutError(1_234);
     const message = "Failed to run command: Request timed out after 1234ms.";
@@ -164,6 +180,20 @@ describe("handleCliError", () => {
       retryable: true,
       details: { timeoutMs: 1_234 },
     });
+  });
+
+  it("keeps the issuer response out of the OAuth debug stack", () => {
+    process.env.GITHITS_DEBUG = "cli";
+    const timeout = new TokenRefreshError(
+      504,
+      '{"detail":"fixture gateway timeout"}',
+    );
+    const text = captureCliError(timeout, false, 24).output;
+    expect(text).toContain("TokenRefreshError");
+    expect(text).not.toContain("fixture gateway timeout");
+    expect(JSON.parse(captureCliError(timeout, true, 24).output).code).toBe(
+      "TIMEOUT",
+    );
   });
 
   it("reports an OAuth HTTP 504 during startup as a retryable timeout", () => {
