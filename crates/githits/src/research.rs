@@ -54,11 +54,17 @@ impl ResearchArgs {
                 ));
             }
         };
-        if crate::is_blank_argument(&question) {
+        // Only plain argument diagnostics can reflow. Preparation errors can
+        // contain a copyable repository ref whose whitespace must survive.
+        if githits_tools::is_blank_argument(&question) {
             return Err(crate::configuration("Provide a non-empty question."));
         }
         // Shared preparation diagnoses a target combined with --thread first.
-        if self.thread.is_none() && target.as_deref().is_some_and(crate::is_blank_argument) {
+        if self.thread.is_none()
+            && target
+                .as_deref()
+                .is_some_and(githits_tools::is_blank_argument)
+        {
             return Err(crate::configuration(
                 "Provide a non-empty target or omit it.",
             ));
@@ -139,10 +145,10 @@ impl ResearchArgs {
 }
 
 async fn execute_cli(request: &ResearchRequest, format: Format) -> Result<String, ResearchFailure> {
-    let client = authenticated_client().await?;
+    let (client, app_url) = authenticated_client().await?;
     let display = if format == Format::Text && stdout().is_terminal() && stderr().is_terminal() {
         let (on_progress, updates) = progress::updates();
-        let result = run_research(&client, request, on_progress, true);
+        let result = run_research(&client, request, on_progress, true, app_url);
         tokio::pin!(result);
         tokio::select! {
             biased;
@@ -150,15 +156,16 @@ async fn execute_cli(request: &ResearchRequest, format: Format) -> Result<String
             result = &mut result => result,
         }
     } else {
-        run_research(&client, request, |_| {}, true).await
+        run_research(&client, request, |_| {}, true, app_url).await
     }?;
     Ok(research_output(&display, format, true))
 }
 
-async fn authenticated_client() -> Result<ApiClient, Failure> {
+async fn authenticated_client() -> Result<(ApiClient, &'static str), Failure> {
     let environment = Environment::from_env()?;
     let credential = environment.credential().await?;
-    client(environment, credential)
+    let app_url = environment.app_url;
+    Ok((client(environment, credential)?, app_url))
 }
 
 pub(super) async fn execute(
@@ -177,10 +184,14 @@ async fn execute_mcp(
 ) -> Result<ResearchDisplay, ResearchFailure> {
     let client = authenticated_client();
     let Some(progress) = progress else {
-        return run_research(&client.await?, request, |_| {}, false).await;
+        let (client, app_url) = client.await?;
+        return run_research(&client, request, |_| {}, false, app_url).await;
     };
     let (on_progress, updates) = progress::updates();
-    let display = async { run_research(&client.await?, request, on_progress, false).await };
+    let display = async {
+        let (client, app_url) = client.await?;
+        run_research(&client, request, on_progress, false, app_url).await
+    };
     tokio::pin!(display);
     tokio::select! {
         biased;
@@ -193,6 +204,12 @@ fn cli_diagnostic(error: &Failure) -> String {
     let mut text = match error.code {
         "AUTH_REQUIRED" | "REAUTH_REQUIRED" => {
             crate::error_text(error, crate::terminal::stderr_width(80))
+        }
+        "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR" if !error.retryable => {
+            githits_tools::wrap_terminal_prose(
+                &sanitize_research_text(&error.message),
+                crate::terminal::stderr_width(80),
+            )
         }
         _ => sanitize_research_text(&error.message),
     };

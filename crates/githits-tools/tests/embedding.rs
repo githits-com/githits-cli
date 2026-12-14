@@ -480,3 +480,31 @@ fn validates_registry_qualified_specs_and_normalizes_the_cargo_alias() {
         assert_eq!(Target::parse(spec).unwrap_err().code, "INVALID_ARGUMENT");
     }
 }
+
+#[tokio::test]
+async fn blank_research_never_resolves_embedding_credentials() {
+    use githits_tools::{ApiClient, ResearchRequest, ResearchSourceFormat, Url, run_research};
+    let client = ApiClient::new(
+        Url::parse("http://127.0.0.1:1").unwrap(),
+        || panic!("invalid input should not resolve credentials"),
+        |_| panic!("invalid input should not submit"),
+    )
+    .unwrap();
+    for (question, target, thread_id) in [
+        ("\u{feff}", None, None),
+        ("why", Some("\u{85}".to_owned()), None),
+        ("why", None, Some(" ".to_owned())),
+    ] {
+        let request = ResearchRequest {
+            question: question.to_owned(),
+            target,
+            thread_id,
+            source_format: ResearchSourceFormat::Mcp,
+        };
+        let failure = run_research(&client, &request, |_| {}, false, "https://app.githits.com/")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(failure.error.code, "INVALID_ARGUMENT");
+    }
+}

@@ -93,9 +93,15 @@ it.each([
 ] as const)(
   "maps protocol failures with Research wording",
   (error, message) => {
-    expect(mapAgenticAskError(error).mapped).toEqual({
+    const failure = mapAgenticAskError(
+      error,
+      "submitted",
+      "https://dev.githits.com/",
+    );
+    expect(failure.threadId).toBe("submitted");
+    expect(failure.mapped).toEqual({
       code: "PROTOCOL_ERROR",
-      message,
+      message: `${message} The run may have completed. Do not resubmit automatically. Open Agent sessions at https://dev.githits.com/ and select the Research call for your question.`,
       retryable: false,
     });
   },
@@ -122,3 +128,37 @@ it("preserves pre-submission failures without paid run guidance", () => {
       expect(mapped.details?.retryAfterSeconds).toBe(12);
   }
 });
+
+it.each([
+  ["EXECUTION_FAILED", 500, false, true],
+  ["HTTP_ERROR", 502, false, true],
+  ["TIMEOUT", 504, false, true],
+  ["TIMEOUT", 504, true, false],
+  ["SERVICE_UNAVAILABLE", 503, true, false],
+  ["INVALID_REQUEST", 422, false, false],
+] as const)(
+  "limits HTTP recovery to uncertain runs (%s %d retryable=%s)",
+  (code, status, retryable, uncertain) => {
+    const error = new AgenticAskHttpError(
+      code,
+      "Failure.",
+      status,
+      "run",
+      undefined,
+      retryable,
+    );
+    const failure = mapAgenticAskError(
+      error,
+      "submitted",
+      "https://dev.githits.com/",
+    );
+    expect(failure.mapped.retryable).toBe(retryable);
+    expect(
+      failure.mapped.message.includes(
+        "Agent sessions at https://dev.githits.com/",
+      ),
+    ).toBe(uncertain);
+    expect(failure.threadId).toBe(uncertain ? "submitted" : undefined);
+    expect(failure.toolCallId).toBe("run");
+  },
+);

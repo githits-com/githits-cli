@@ -107,7 +107,11 @@ export async function researchAction(
     progress?.end();
     spinner.stop();
     if (isCallerCancellation(error, deps.signal)) throw error;
-    const failure = mapAgenticAskError(error);
+    const failure = mapAgenticAskError(
+      error,
+      "threadId" in subject ? subject.threadId : undefined,
+      deps.agenticAskService.appUrl,
+    );
     const example = buildResearchDiscoveryExample(
       failure.mapped,
       "target" in subject ? subject.target : undefined,
@@ -134,7 +138,11 @@ export async function researchAction(
         },
       };
       const diagnostic =
-        mapped.code === "BACKEND_ERROR" && mapped.details.status === 503
+        (mapped.code === "BACKEND_ERROR" && mapped.details.status === 503) ||
+        (!mapped.retryable &&
+          ["TIMEOUT", "NETWORK", "BACKEND_ERROR", "PROTOCOL_ERROR"].includes(
+            mapped.code,
+          ))
           ? formatMappedErrorText(mapped, { width: process.stderr.columns })
           : formatMappedErrorForTerminal(mapped);
       const identifiers = [

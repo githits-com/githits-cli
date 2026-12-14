@@ -12,11 +12,11 @@ const DAILY_LIMIT: &str = "Research daily request limit reached for this account
 const REQUEST_LIMIT: &str = "Research request rate limit reached. Wait the returned delay, or pause briefly if none is given, before any Research call, including other targets, questions, or threads. Use direct lookups only for a specific missing fact.";
 const PROVIDER_LIMIT: &str = "Research reached a repository provider rate limit. Respect any returned retry delay. Use a direct lookup for a specific missing fact.";
 const MALFORMED_RESPONSE: &str = "GitHits returned an invalid Research response.";
-const GATEWAY_MESSAGE: &str = "Research failed. The run may have completed. Do not resubmit automatically. Check existing results first.";
-const TIMEOUT_MESSAGE: &str = "Research timed out. The run may have completed. Do not resubmit automatically. Check existing results first.";
+const GATEWAY_MESSAGE: &str = "Research failed.";
+const TIMEOUT_MESSAGE: &str = "Research timed out.";
 const CONNECTION_MESSAGE: &str =
     "Could not connect to GitHits. Check your connection and try again.";
-const INTERRUPTION_MESSAGE: &str = "The Research response was interrupted. The run may have completed. Do not resubmit automatically. Check existing results first.";
+const INTERRUPTION_MESSAGE: &str = "The Research response was interrupted.";
 
 #[derive(Debug, Deserialize)]
 pub struct ResearchInput {
@@ -28,38 +28,56 @@ pub struct ResearchInput {
     pub format: Format,
 }
 
+fn validate_operands(
+    question: &str,
+    target: Option<&str>,
+    thread_id: Option<&str>,
+    cli: bool,
+) -> Result<Option<String>, ToolError> {
+    if crate::is_blank_argument(question) {
+        return Err(ToolError::argument("Provide a non-empty question."));
+    }
+    if target.is_some() && thread_id.is_some() {
+        return Err(ToolError::argument(if cli {
+            "Do not provide a target together with --thread."
+        } else {
+            "Provide at most one of target or thread_id."
+        }));
+    }
+    if target.is_some_and(crate::is_blank_argument) {
+        return Err(ToolError::argument(
+            "Provide a non-empty target or omit it.",
+        ));
+    }
+    if let Some(target) = target
+        && let Some(Err(error @ RepositoryTargetError::LegacyRef { .. })) =
+            parse_repository_target(target)
+    {
+        return Err(error.into());
+    }
+    thread_id
+        .map(|thread| {
+            normalize_research_id(thread).ok_or_else(|| {
+                ToolError::argument(if cli {
+                    "--thread must be one valid thread UUID."
+                } else {
+                    "thread_id must be one valid thread UUID."
+                })
+            })
+        })
+        .transpose()
+}
+
 impl ResearchInput {
     /// Validate local syntax before looking up credentials or starting progress.
     pub fn prepare(self, surface: ResearchSourceFormat) -> Result<ResearchRequest, ToolError> {
         let cli = surface == ResearchSourceFormat::Cli;
-        if self.question.trim().is_empty() {
-            return Err(ToolError::argument("Provide a non-empty question."));
-        }
-        if self.target.is_some() && self.thread_id.is_some() {
-            return Err(ToolError::argument(if cli {
-                "Do not provide a target together with --thread."
-            } else {
-                "Provide at most one of target or thread_id."
-            }));
-        }
-        if let Some(target) = self.target.as_deref()
-            && let Some(Err(error @ RepositoryTargetError::LegacyRef { .. })) =
-                parse_repository_target(target)
-        {
-            return Err(error.into());
-        }
-        let thread_id = self
-            .thread_id
-            .map(|thread| {
-                normalize_research_id(&thread).ok_or_else(|| {
-                    ToolError::argument(if cli {
-                        "--thread must be one valid thread UUID."
-                    } else {
-                        "thread_id must be one valid thread UUID."
-                    })
-                })
-            })
-            .transpose()?;
+        let thread_id = validate_operands(
+            &self.question,
+            self.target.as_deref(),
+            self.thread_id.as_deref(),
+            cli,
+        )?;
         Ok(ResearchRequest {
             target: self.target,
             thread_id,
@@ -75,7 +93,39 @@ pub async fn run_research(
     request: &ResearchRequest,
     on_progress: impl FnMut(ResearchProgress) + Send,
     cli: bool,
+    app_url: &str,
 ) -> Result<ResearchDisplay, ResearchFailure> {
+    // Embedders may construct ResearchRequest without going through prepare.
+    validate_operands(
+        &request.question,
+        request.target.as_deref(),
+        request.thread_id.as_deref(),
+        cli,
+    )?;
+    let recover =
+        |mut error: ToolError, tool_call_id, thread_id: Option<String>, can_have_run: bool| {
+            let uncertain = can_have_run
+                && !error.retryable
+                && matches!(
+                    error.code,
+                    "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
+                );
+            let mut thread_id = thread_id;
+            if uncertain {
+                error
+                    .message
+                    .push_str(" The run may have completed. Do not resubmit automatically.");
+                error.message.push_str(&format!(
+                " Open Agent sessions at {app_url} and select the Research call for your question."
+            ));
+                thread_id = thread_id.or_else(|| request.thread_id.clone());
+            }
+            ResearchFailure {
+                error: Box::new(error),
+                tool_call_id,
+                thread_id,
+            }
+        };
     client
         .research(request, on_progress)
         .await
@@ -95,17 +145,18 @@ pub async fn run_research(
                         IncompleteReason::Interrupted => {
                             ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false)
                         }
-                        IncompleteReason::Malformed => ToolError::new(
-                            "PROTOCOL_ERROR",
-                            "GitHits returned an invalid Research response. The run may have completed. Do not resubmit automatically. Check existing results first.",
-                            false,
-                        ),
-                        IncompleteReason::Gateway { status, retry_after_seconds } => {
+                        IncompleteReason::Malformed => {
+                            ToolError::new("PROTOCOL_ERROR", MALFORMED_RESPONSE, false)
+                        }
+                        IncompleteReason::Gateway {
+                            status,
+                            retry_after_seconds,
+                        } => {
                             let mut error = match status {
                                 503 => ToolError::new(
                                     "BACKEND_ERROR",
                                     "Research is temporarily unavailable.",
-                                    true,
+                                    false,
                                 ),
                                 504 => ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false),
                                 _ => ToolError::new("BACKEND_ERROR", GATEWAY_MESSAGE, false),
@@ -118,11 +169,7 @@ pub async fn run_research(
                             error
                         }
                     };
-                    return ResearchFailure {
-                        error: Box::new(error),
-                        tool_call_id,
-                        thread_id,
-                    };
+                    return recover(error, tool_call_id, thread_id, true);
                 }
                 ResearchError::Api(ApiError::Network) => {
                     return ToolError::new("NETWORK", CONNECTION_MESSAGE, true).into();
@@ -131,11 +178,12 @@ pub async fn run_research(
                     return error::source_transport(error, MALFORMED_RESPONSE).into();
                 }
             };
-            ResearchFailure {
-                error: Box::new(map_problem(&problem, request, cli)),
-                tool_call_id: problem.tool_call_id,
-                thread_id: problem.thread_id,
-            }
+            recover(
+                map_problem(&problem, request, cli),
+                problem.tool_call_id,
+                problem.thread_id,
+                problem.common.status >= 500,
+            )
         })
 }
 
@@ -250,14 +298,19 @@ fn map_problem(problem: &ResearchProblem, request: &ResearchRequest, cli: bool) 
         ),
         "QUOTA_EXCEEDED" => ("RATE_LIMITED", common.detail.as_str(), false),
         "QUOTA_UNAVAILABLE" => ("BACKEND_ERROR", common.detail.as_str(), true),
-        "TIMEOUT" if common.retryable == Some(true) => ("TIMEOUT", "Research timed out.", true),
+        "TIMEOUT" if common.retryable == Some(true) => ("TIMEOUT", TIMEOUT_MESSAGE, true),
         "TIMEOUT" => ("TIMEOUT", TIMEOUT_MESSAGE, false),
+        // The public API uses this for both admission refusals and failures
+        // during execution. Neither a missing run ID nor Retry-After rules out a run.
         "UPSTREAM_UNAVAILABLE" => (
             "BACKEND_ERROR",
             "Research is temporarily unavailable.",
-            true,
+            common.retryable == Some(true),
         ),
         "UPSTREAM_ERROR" => ("BACKEND_ERROR", GATEWAY_MESSAGE, false),
+        _ if matches!(common.status, 400 | 422) => {
+            ("INVALID_ARGUMENT", common.detail.as_str(), false)
+        }
         _ if common.status == 502 => ("BACKEND_ERROR", GATEWAY_MESSAGE, false),
         _ if common.status == 504 => ("TIMEOUT", TIMEOUT_MESSAGE, false),
         _ => (

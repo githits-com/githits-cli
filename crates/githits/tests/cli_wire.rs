@@ -2438,6 +2438,33 @@ fn cli_example_validates_operands_before_authentication() {
     }
 }
 
+#[test]
+fn mcp_paid_operands_reject_blanks_before_authentication() {
+    use serde_json::json;
+    for blank in [" ", "\u{85}", "\u{feff}", "\u{3000}\u{feff}"] {
+        for (name, args) in [
+            ("get_example", json!({"query":blank})),
+            ("get_example", json!({"query":"why", "language":blank})),
+            ("research", json!({"question":blank})),
+            ("research", json!({"question":"why", "target":blank})),
+        ] {
+            let result = call_mcp_tool(
+                without_npm_update_check().env("GITHITS_ENV", "invalid"),
+                name,
+                args,
+            );
+            assert_eq!(result["isError"], true);
+            assert!(
+                result["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("non-empty"),
+                "{result}"
+            );
+        }
+    }
+}
+
 mod research {
     use super::*;
     use serde_json::json;
@@ -2584,6 +2611,9 @@ mod research {
     fn cli_research_does_not_repeat_a_failed_or_interrupted_run() {
         for scenario in [
             "thread-missing",
+            "rejected",
+            "upstream",
+            "internal",
             "reset-before-headers",
             "eof",
             "body-closed",
@@ -2602,6 +2632,21 @@ mod research {
                 );
                 match scenario {
                     "reset-before-headers"=>{},
+                    "internal" => respond(
+                        &mut client,
+                        "500 Internal Server Error",
+                        r#"{"code":"INTERNAL_SERVER_ERROR","detail":"Internal failure."}"#,
+                    ),
+                    "upstream" => respond(
+                        &mut client,
+                        "502 Bad Gateway",
+                        r#"{"code":"UPSTREAM_ERROR","detail":"Gateway failure."}"#,
+                    ),
+                    "rejected" => respond(
+                        &mut client,
+                        "422 Unprocessable Entity",
+                        r#"{"code":"NEW_VALIDATION_CODE","detail":"Question rejected."}"#,
+                    ),
                     "thread-missing" => respond(
                         &mut client,
                         "404 Not Found",
@@ -2643,11 +2688,30 @@ mod research {
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
             let expected = match scenario {
                 "thread-missing" => "NOT_FOUND",
+                "rejected" => "INVALID_ARGUMENT",
                 "eof" | "body-closed" | "reset-before-headers" => "NETWORK",
                 _ => "BACKEND_ERROR",
             };
             assert_eq!(error["code"], expected);
-            if matches!(scenario, "eof" | "body-closed" | "reset-before-headers") {
+            if matches!(
+                scenario,
+                "eof" | "body-closed" | "reset-before-headers" | "upstream" | "internal"
+            ) {
+                assert_eq!(error["thread_id"], THREAD);
+                assert_eq!(
+                    error["error"]
+                        .as_str()
+                        .unwrap()
+                        .matches("Do not resubmit automatically.")
+                        .count(),
+                    1
+                );
+                assert!(
+                    error["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Agent sessions at https://app.githits.com/")
+                );
                 assert_eq!(error["retryable"], false);
                 assert!(
                     error["error"]
@@ -2655,6 +2719,12 @@ mod research {
                         .unwrap()
                         .contains("The run may have completed.")
                 );
+            }
+            if matches!(
+                scenario,
+                "rejected" | "thread-missing" | "terminal-http-status"
+            ) {
+                assert!(!error["error"].as_str().unwrap().contains("Agent sessions"));
             }
             if scenario == "terminal-http-status" {
                 assert_eq!(error["tool_call_id"], RUN);
@@ -2871,6 +2941,10 @@ mod research {
                 assert_eq!(error["tool_call_id"], RUN);
                 assert!(error["details"].get("timeoutMs").is_none());
                 assert_eq!(
+                    error["error"].as_str().unwrap().contains("Agent sessions"),
+                    retry != Some(true)
+                );
+                assert_eq!(
                     error["error"]
                         .as_str()
                         .unwrap()
@@ -2933,6 +3007,65 @@ mod research {
         }
     }
     #[test]
+    fn research_503_requires_explicit_retry_evidence() {
+        for (code, retry, safe) in [
+            ("UPSTREAM_UNAVAILABLE", None, false),
+            ("UPSTREAM_UNAVAILABLE", Some(false), false),
+            ("UPSTREAM_UNAVAILABLE", Some(true), true),
+            ("QUOTA_UNAVAILABLE", Some(true), true),
+        ] {
+            for stream in [false, true] {
+                let (url, listener) = listen();
+                let server = std::thread::spawn(move || {
+                    let (mut client, _) = listener.accept().unwrap();
+                    read_request(&mut client);
+                    let mut body = json!({"status":503,"code":code,"detail":"Unavailable."});
+                    if let Some(value) = retry {
+                        body["retryable"] = json!(value);
+                    }
+                    if stream {
+                        reply(&mut client, STREAM, &event("error", body), "");
+                    } else {
+                        respond(&mut client, "503 Service Unavailable", &body.to_string());
+                    }
+                });
+                let result = call_mcp_tool(
+                    &mut command(&url),
+                    "research",
+                    json!({"question":"Why?", "thread_id":THREAD,"format":"json"}),
+                );
+                server.join().unwrap();
+                let error: Value =
+                    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(error["retryable"], safe, "{code} {retry:?} stream={stream}");
+                let message = error["error"].as_str().unwrap();
+                assert_eq!(message.contains("Do not resubmit automatically."), !safe);
+                assert_eq!(message.contains("Agent sessions"), !safe);
+                assert_eq!(error["thread_id"].as_str(), (!safe).then_some(THREAD));
+            }
+        }
+    }
+
+    #[test]
+    fn research_503_retry_after_does_not_authorize_another_submission() {
+        let (url, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            read_request(&mut client);
+            client.write_all(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 17\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let output = command(&url).args(["research", "Why?"]).output().unwrap();
+        server.join().unwrap();
+        let message = String::from_utf8(output.stderr)
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(message.contains("Agent sessions at https://app.githits.com/"));
+        assert!(!message.contains("Try again"));
+    }
+
+    #[test]
     fn research_untyped_gateway_failures_keep_run_identifiers() {
         for status in [500, 502, 503, 504] {
             let (url, listener) = listen();
@@ -2947,7 +3080,7 @@ mod research {
                 .unwrap();
             server.join().unwrap();
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-            assert_eq!(error["retryable"], status == 503);
+            assert_eq!(error["retryable"], false);
             if status == 503 {
                 assert_eq!(error["details"]["retryAfterSeconds"], 17);
             }
@@ -2970,13 +3103,9 @@ mod research {
             assert_eq!(error["thread_id"], THREAD);
             assert_eq!(error["tool_call_id"], RUN);
             assert!(error["details"].get("timeoutMs").is_none());
-            assert_eq!(
-                error["error"]
-                    .as_str()
-                    .unwrap()
-                    .contains("may have completed"),
-                status != 503
-            );
+            let message = error["error"].as_str().unwrap();
+            assert!(message.contains("may have completed"));
+            assert!(message.contains("Agent sessions"));
         }
     }
 
@@ -3173,6 +3302,37 @@ mod research {
         server.join().unwrap();
         reader.join().unwrap();
         assert!(receive.try_recv().is_err());
+    }
+
+    #[test]
+    fn mcp_interrupted_follow_up_keeps_the_thread_and_dev_destination() {
+        let (url, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            check(
+                &read_request(&mut client),
+                true,
+                json!({
+                    "thread_id":THREAD,"question":"Continue?", "source_format":"mcp"
+                }),
+            );
+        });
+        let result = call_mcp_tool(
+            command(&url).env("GITHITS_ENV", "dev"),
+            "research",
+            json!({"question":"Continue?", "thread_id":THREAD, "format":"json"}),
+        );
+        server.join().unwrap();
+        let error: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(error["thread_id"], THREAD);
+        assert_eq!(error["retryable"], false);
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .contains("Agent sessions at https://dev.githits.com/")
+        );
     }
 
     #[test]

@@ -605,7 +605,14 @@ describe("AgenticAskServiceImpl", () => {
   it("rejects malformed JSON without exposing response content", async () => {
     const service = createService(
       mock(() =>
-        Promise.resolve(new Response("{secret")),
+        Promise.resolve(
+          new Response("{secret", {
+            headers: {
+              "X-GitHits-Tool-Call-Id": TOOL_CALL_ID,
+              "X-GitHits-Thread-Id": THREAD_ID,
+            },
+          }),
+        ),
       ) as unknown as typeof fetch,
     );
 
@@ -613,6 +620,8 @@ describe("AgenticAskServiceImpl", () => {
       service.ask({ target: "npm:example", question: "How?" }),
     ).rejects.toMatchObject({
       name: "MalformedAgenticAskResponseError",
+      toolCallId: TOOL_CALL_ID,
+      threadId: THREAD_ID,
       message: "GitHits returned an invalid Research response.",
     });
   });
@@ -667,19 +676,19 @@ describe("AgenticAskServiceImpl", () => {
       500,
       "EXECUTION_FAILED",
       false,
-      "Research failed. The run may have completed. Do not resubmit automatically. Check existing results first.",
+      "Research failed. The run may have completed. Do not resubmit automatically.",
     ],
     [
       503,
       "SERVICE_UNAVAILABLE",
       false,
-      "Research is temporarily unavailable. The run may have completed. Do not resubmit automatically. Check existing results first.",
+      "Research is temporarily unavailable. The run may have completed. Do not resubmit automatically.",
     ],
     [
       504,
       "TIMEOUT",
       false,
-      "Research timed out. The run may have completed. Do not resubmit automatically. Check existing results first.",
+      "Research timed out. The run may have completed. Do not resubmit automatically.",
     ],
     [418, "HTTP_ERROR", false, "Research request failed with status 418."],
   ] as const)(
@@ -816,7 +825,7 @@ describe("AgenticAskServiceImpl", () => {
     expect(timeoutError).toBeInstanceOf(AgenticAskRequestTimeoutError);
     expect(timeoutError).toMatchObject({
       message:
-        "Research timed out. The run may have completed. Do not resubmit automatically. Check existing results first.",
+        "Research timed out. The run may have completed. Do not resubmit automatically.",
     });
     expect(capturedSignal?.aborted).toBe(true);
   });
@@ -901,6 +910,8 @@ describe("AgenticAskServiceImpl", () => {
     const response = new Response(body, {
       headers: {
         "Content-Length": String(AGENTIC_ASK_MAX_RESPONSE_BYTES + 1),
+        "X-GitHits-Tool-Call-Id": TOOL_CALL_ID,
+        "X-GitHits-Thread-Id": THREAD_ID,
       },
     });
 
@@ -911,6 +922,8 @@ describe("AgenticAskServiceImpl", () => {
       .catch((error: unknown) => error);
     expect(tooLargeError).toBeInstanceOf(AgenticAskResponseTooLargeError);
     expect(tooLargeError).toMatchObject({
+      toolCallId: TOOL_CALL_ID,
+      threadId: THREAD_ID,
       message: "GitHits returned a Research response that was too large.",
     });
     // Bun may invoke one stream pull while constructing the Response, but the
@@ -1279,3 +1292,11 @@ it.each([
     });
   },
 );
+
+it("derives the hosted Research recovery destination without an explicit app URL", () => {
+  const service = new AgenticAskServiceImpl(
+    "https://api-dev.githits.com/",
+    createMockTokenProvider(),
+  );
+  expect(service.appUrl).toBe("https://dev.githits.com/");
+});
