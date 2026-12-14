@@ -99,7 +99,7 @@ fn notify_while_waiting<T>(
                 {
                     match notice {
                         Some(notice) => (notice.0)(),
-                        None => eprintln!("{WAIT_MESSAGE}"),
+                        None => cli_notice(),
                     }
                 }
             });
@@ -186,7 +186,7 @@ impl Flight {
                     if let Some(notice) = notice {
                         (notice.0)();
                     } else if !self.cli_notice_sent.swap(true, Ordering::Relaxed) {
-                        eprintln!("{WAIT_MESSAGE}");
+                        cli_notice();
                     }
                 }
                 timeout_at(self.deadline, result)
@@ -198,6 +198,12 @@ impl Flight {
             .map(|value| value.clone().expect("completed read"))
             .map_err(|_| worker_error("Keychain worker did not report a result."))
     }
+}
+
+/// A closed stderr must not turn a finished keychain operation into a panic.
+fn cli_notice() {
+    use std::io::Write;
+    let _ = writeln!(io::stderr(), "{WAIT_MESSAGE}");
 }
 
 fn worker_error(message: &'static str) -> Error {
