@@ -222,7 +222,7 @@ fn cli_diagnostic(error: &Failure) -> String {
                 text.push_str(" Try again shortly.");
             }
         }
-        ("TIMEOUT", true) if !has_retry_guidance(&text) => text.push_str(" Try again."),
+        ("TIMEOUT" | "NETWORK", true) if !has_retry_guidance(&text) => text.push_str(" Try again."),
         _ => {}
     }
     if let Some(hint) = detail("hint")
@@ -249,6 +249,16 @@ fn retry_advice(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_network_failure_keeps_retry_advice() {
+        let failure = Failure::new(
+            "NETWORK",
+            "Could not reach the GitHits sign-in service.",
+            true,
+        );
+        assert!(cli_diagnostic(&failure).ends_with(" Try again."));
+    }
 
     #[test]
     fn invalid_target_hint_is_shown_once() {
