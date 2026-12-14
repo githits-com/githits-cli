@@ -805,7 +805,7 @@ a loopback registry for one pinned commit. Use a manual workflow dispatch
 with the selected commit SHA, read-only repository access and Actions
 artifacts. Land the dispatch-only workflow on the [default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 before its first manual run. Dispatch with that branch as the workflow
-`ref` and the implementation PR’s full head SHA as a required input. Check
+`ref` and the full implementation PR head SHA as a required input. Check
 out that exact commit in each job and record it in the artifact manifest.
 The six builds are a cutover gate outside required PR checks. Keep the
 published TypeScript entry point, release workflows and registry untouched until host
@@ -868,7 +868,9 @@ floor, and are worth considering if the static artifacts fail these checks.
    Follow the existing [version guard and artifact collection pattern](https://github.com/githits-com/aigrep/blob/main/.github/workflows/release.yml).
 3. Keep the staging script under `scripts/` alongside the existing package
    validator. The bin entry belongs to the root npm package, so keep its
-   launcher source in `src/cli/` and stage it only for the native candidate.
+   launcher in `src/cli/` as a dependency-free Node 20 `.mjs` file with
+   `// @ts-check`. Copy it verbatim to the staged executable entry only for
+   the native candidate. Leave the published bunup build unchanged.
    Leave the private CLI package placeholder unchanged. One target table
    drives CI, packaging and launcher mapping. Stage the proposed
    `@githits/cli-<os>-<cpu>@V` with npm `os` and `cpu` restrictions, license
@@ -922,10 +924,15 @@ floor, and are worth considering if the static artifacts fail these checks.
   CLI, MCP server identity and `x-githits-client-version` on loopback API
   calls from CLI and MCP. Assert the existing `githits-cli` and
   `githits-cli/mcp` names and agent identity. Keep npm lifecycle variables
-  intact. For npx assert the ephemeral policy skips the update cache and
-  registry check even with a cached deprecation. For installed use, exercise
-  the matching version fixture from `update_check_wire` and add a cache
-  hit for a different version that must not block startup. Extend the
+  intact. Seed fresh latest and installed-version records in the isolated
+  update cache for each launch version, including both TypeScript builds,
+  before timing or signal tests. Block and fail on external registry
+  attempts, including the native checker's hardcoded npm endpoint.
+  For npx assert the ephemeral policy skips the update cache and registry
+  check even with a cached deprecation. For installed use, exercise the
+  matching version fixture from `update_check_wire`. Test that another
+  version's deprecation cannot block startup in the injected-registry
+  tests, where a fresh lookup of the installed version is expected. Extend the
   `update_check` release tests to use the compiled `CURRENT_VERSION` against
   their injected loopback registry. Assert `GET /githits/V`,
   `currentVersionStatus.version` in `githits/update-check.json`, required
