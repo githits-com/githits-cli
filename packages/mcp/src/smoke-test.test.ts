@@ -58,6 +58,22 @@ function createCaller(callTool: McpSmokeCaller["callTool"]): McpSmokeCaller {
 }
 
 describe("MCP smoke-test helpers", () => {
+  it("accepts a Related advisory added between live reports", async () => {
+    const caller = createCaller(async (name, args) => {
+      if (
+        name === "pkg_vulns" &&
+        args.verbose &&
+        args.format === "json" &&
+        args.target === "npm:express"
+      )
+        return jsonResult({
+          related: { totalCount: 1, advisories: [{ id: "CVE-related" }] },
+        });
+      return smokeResponse(name, args);
+    });
+    await runMcpSmoke(caller, { logger: { log: () => {}, error: () => {} } });
+  });
+
   it("requires completeness in package vulnerability JSON", async () => {
     const caller = createCaller(async (name, args) => {
       if (

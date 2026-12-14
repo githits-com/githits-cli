@@ -240,6 +240,7 @@ describe("agent skills packaging", () => {
 
     expectContainsAll(content, [
       "Authentication Timeout",
+      "Retry hosted sign-in in the same host",
       "keychain",
       "login --no-browser",
       "GITHITS_API_TOKEN",
@@ -294,6 +295,9 @@ describe("agent skills packaging", () => {
       "`--remote` for hosted MCP",
       "`--local` for local stdio",
       "manual_action_required",
+      "Offer Claude Desktop as a separate manual option",
+      "automatically managed tools",
+      "unchanged local connection",
       "https://claude.ai/directory/githits",
       "managed_by_host",
       "remoteAuth",

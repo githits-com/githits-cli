@@ -87,11 +87,9 @@ npx -y githits@latest init --detect-agents --json
 
 Run detection inline, not in a background terminal. Wait for JSON before continuing.
 
-Check each selected agent's `setupProfile` and `transport`. Handle
-`manual_action_required` separately. For selected Claude Desktop, direct
-the user to https://claude.ai/directory/githits to connect, sign in and verify
-tools in a new conversation. Exclude `manualActionIds` from installation.
-For Desktop alone, stop here without CLI login or configuration writes.
+Check each selected agent's `setupProfile` and `transport`. Keep
+`manual_action_required` entries in the review even when no automatic
+setup is available. Exclude `manualActionIds` from installation.
 
 Use the JSON fields to summarize detected tools. For automatic setup, `agents[].status` describes MCP state and can be `needs_setup`, `already_configured`, `unsupported_project_config`, or `not_detected`. `agents[].guidanceStatus` describes supporting guidance. `installableIds` remains MCP-only; use `actionableIds` for tools needing either MCP setup or requested guidance repair.
 
@@ -131,6 +129,12 @@ Options:
 
 - `Configure all actionable tools` — offer this only when the user wants setup across their detected tools.
 - One selective setup option per actionable tool, using the tool display name and ID.
+- Offer Claude Desktop as a separate manual option when detected at user
+  scope and within the request, even if it is the only choice.
+
+For selected Claude Desktop, direct the user to https://claude.ai/directory/githits
+to connect, sign in and verify tools in a new conversation. For Desktop alone,
+skip staged writes and CLI login. Continue only for other approved tools.
 
 Allow the user to skip configuration or stop onboarding. Honor already selected
 tools and scope without expanding them to all detected tools.
@@ -186,7 +190,11 @@ sign-in or local setup flow. Ask before launching browser OAuth unless the user
 already authorized that action, and skip login when `auth status` shows an
 active session. Allow the user to defer sign-in.
 
-Use CLI login only for direct CLI or local stdio. For hosted connections
+Follow the staged `auth.status` for the targets being set up. Skip CLI login
+for `not_applicable`, guidance-only repair, or an unchanged local connection
+alongside hosted setup. Report any missing session separately. Check local
+auth for `required` or `not_checked` before offering sign-in. Use CLI login
+only for requested direct CLI or local stdio sign-in. For hosted connections
 (`managed_by_host` or `managed_by_cursor`), use the selected host's OAuth
 flow. Review per-host `remoteAuth` steps in mixed setups. Confirm each
 sign-in command with the user before launching it. Interactive init offers
@@ -233,7 +241,7 @@ or OAuth codes back into chat.
 
 7. Verify setup after login and installation.
 
-Follow the CLI-emitted verification instruction for the selected setup scope, preserving `--project` and `--no-guidance` when applicable. Confirm selected tools are `already_configured` for that scope. For local CLI/stdio integrations, confirm local authentication is active using the auth-status command above. For each hosted connection, verify sign-in and GitHits tool discovery in the host. A configured URL alone does not establish readiness. For mixed setups, verify each authentication path separately.
+Follow the CLI-emitted verification instruction for the selected setup scope, preserving `--project` and `--no-guidance` when applicable. Confirm successfully installed or unchanged automatically managed tools are `already_configured` for that scope. Verify Claude Desktop only in Claude. For local CLI/stdio integrations, confirm local authentication is active using the auth-status command above. For each hosted connection, verify sign-in and GitHits tool discovery in the host. A configured URL alone does not establish readiness. For mixed setups, verify each authentication path separately.
 
 If MCP configuration or supporting guidance changed, tell the user to open a new coding-agent session in the project or user environment so the tool reloads its MCP configuration and any supporting instructions. The terminal and machine do not need to be restarted.
 
@@ -257,7 +265,7 @@ Report:
 - Which tools were configured or already configured.
 - Whether local GitHits CLI auth and each host’s OAuth connection are active, require browser approval, or could not be verified, keeping those states separate.
 - Whether the user needs to restart/open a new agent session.
-- Any failed tool setup with the exact tool name and error message.
+- Any failed tool setup with the tool name and a redacted error message.
 
 ## Safety Rules
 

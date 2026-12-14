@@ -6340,9 +6340,8 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "missing Related advisory rows",
   );
   assert(
-    (vulnsJson.related !== undefined) ===
-      (verboseVulns.related.totalCount !== 0),
-    "compact JSON should omit only empty Related results",
+    typeof verboseVulns.related.totalCount === "number",
+    "missing Related advisory count",
   );
 
   const filteredVulnsJson = assertJsonOutput(

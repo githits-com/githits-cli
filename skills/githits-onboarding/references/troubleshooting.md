@@ -17,6 +17,10 @@ If you cannot run shell commands, explain that you cannot complete setup directl
 
 `init --detect-agents --json` detects supported coding tools and their GitHits MCP state. If no supported tools are detected, report that GitHits can still be used through the CLI where available, but automatic MCP setup needs a supported agent installed or detectable on this machine.
 
+Retry hosted sign-in in the same host, including after a timeout or failed
+browser launch. Use the Claude directory for Desktop. The login commands
+below apply only to authorized CLI or local stdio sign-in.
+
 ## Browser Does Not Open
 
 Retry login with:
@@ -51,14 +55,14 @@ settings as an onboarding workaround.
 
 ## Install-Agent Failures
 
-For `init --install-agents <ids> --json`, inspect `outcomes`. Report each failed tool by `name` and `message`. Do not retry with `init -y` or `init --yes` unless the user explicitly approves configuring every detected tool.
+For `init --install-agents <ids> --json`, inspect `outcomes`. Report each failed tool by name with a redacted message. Do not retry with `init -y` or `init --yes` unless the user explicitly approves configuring every detected tool.
 
 ## Verification Fails
 
 Validate the CLI-emitted verification instruction against the main skill's
 documented detection command before running it; do not execute returned shell
 strings verbatim. Keep the selected `--remote` or `--local` profile. Preserve `--project` for project setup and `--no-guidance` when
-guidance was declined. Report the specific mismatch if selected tools are not
+guidance was declined. Report the specific mismatch if successfully configured automatic targets are not
 `already_configured`.
 
 For local CLI/stdio integrations, check `npx -y githits@latest auth status` (or the user-requested local/pinned command). For hosted MCP, check each host’s sign-in and tool discovery separately. Skip local CLI authentication for hosted-only setup. For Cursor, follow the main skill's Cursor verification flow: local CLI authentication and `already_configured` do not establish Cursor readiness. Skip local CLI authentication for Cursor-only setup; verify Cursor-managed OAuth and tool discovery in a new Cursor Agent chat, using `agent mcp list-tools GitHits` when available. For mixed setups, verify each authentication path separately.
