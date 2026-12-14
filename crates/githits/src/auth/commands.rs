@@ -255,7 +255,7 @@ fn cleanup_target(scope: &str) -> &str {
     {
         namespace
     } else {
-        "the exact GITHITS_MCP_URL value without trailing slashes"
+        "<server>"
     }
 }
 
@@ -267,18 +267,18 @@ pub(crate) async fn logout() -> ExitCode {
                 .acquire()?
                 .logout();
             if !outcome.keychain_duplicates.is_empty() {
-                let warning = format!(
-                    "The system keychain holds duplicate entries for your {}. In your keychain manager, remove all matching GitHits entries for {}.",
-                    outcome.keychain_duplicates.join(" and "), cleanup_target(&scope)
-                );
+                let target = cleanup_target(&scope);
+                let accounts = outcome.keychain_duplicates.iter().map(|kind| format!("`keyring:{}@githits`", kind.name(target))).collect::<Vec<_>>().join(" and ");
+                let mut warning = format!("Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries named {accounts}.");
+                if target == "<server>" {
+                    warning.push_str(" Replace <server> with the value of GITHITS_MCP_URL, omitting trailing slashes.");
+                }
                 super::write_stderr(githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80)));
             }
             if !outcome.keychain_needs_attention.is_empty() {
-                let warning = format!(
-                    "The system keychain still holds your {}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.",
-                    outcome.keychain_needs_attention.join(" and ")
-                );
-                super::write_stderr(githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80)));
+                let warning = "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain, approve any prompts, and run:";
+                let prompt = githits_tools::wrap_terminal_prose(warning, crate::terminal::stderr_width(80));
+                super::write_stderr(format!("{prompt}\n  GITHITS_AUTH_STORAGE=keychain githits logout"));
             }
             outcome.result?;
             Ok("Logged out.\n".into())
@@ -298,7 +298,7 @@ fn duplicate_cleanup_never_targets_a_different_account() {
         "https://mcp.example.test?tenant=fixture",
     ] {
         let target = cleanup_target(url);
-        assert!(target.contains("GITHITS_MCP_URL"));
+        assert_eq!(target, "<server>");
         assert!(!target.contains("mcp.example.test"));
     }
 }

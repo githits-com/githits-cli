@@ -576,7 +576,10 @@ mod tests {
         server.abort();
 
         assert_eq!(error.code, "TIMEOUT");
-        assert_eq!(error.message, "GitHits OAuth request timed out.");
+        assert_eq!(
+            error.message,
+            "The GitHits sign-in service did not respond in time."
+        );
         assert!(error.retryable);
         assert_eq!(submitted.load(Ordering::Relaxed), 1);
     }

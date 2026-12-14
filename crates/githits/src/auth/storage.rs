@@ -25,8 +25,8 @@ pub(super) struct LocalAuth {
 }
 
 pub(super) struct LogoutOutcome {
-    pub(super) keychain_duplicates: Vec<&'static str>,
-    pub(super) keychain_needs_attention: Vec<&'static str>,
+    pub(super) keychain_duplicates: Vec<Account>,
+    pub(super) keychain_needs_attention: Vec<Account>,
     pub(super) result: Result<(), Failure>,
 }
 
@@ -352,15 +352,12 @@ impl LockedAuth {
             let files = self.clear_logout_files();
             let mut keychain_duplicates = Vec::new();
             let mut keychain_needs_attention = Vec::new();
-            for (kind, label) in [
-                (Account::Tokens, "OAuth tokens"),
-                (Account::Client, "client registration"),
-            ] {
+            for kind in [Account::Tokens, Account::Client] {
                 match keychain::clear_inactive(store.keyring.as_ref(), &store.namespace, kind) {
                     Ok(keychain::InactiveDelete::NeedsPrompt) => {
-                        keychain_needs_attention.push(label)
+                        keychain_needs_attention.push(kind)
                     }
-                    Ok(keychain::InactiveDelete::Duplicate) => keychain_duplicates.push(label),
+                    Ok(keychain::InactiveDelete::Duplicate) => keychain_duplicates.push(kind),
                     Ok(keychain::InactiveDelete::Done) | Err(_) => {}
                 }
             }
@@ -602,7 +599,7 @@ pub(super) mod tests {
         store.keyring = Box::new(InactiveKeyring);
         let outcome = Arc::new(store).acquire().unwrap().logout();
         outcome.result.unwrap();
-        assert_eq!(outcome.keychain_needs_attention, ["OAuth tokens"]);
+        assert_eq!(outcome.keychain_needs_attention, [Account::Tokens]);
     }
 
     #[test]
