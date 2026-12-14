@@ -16,12 +16,15 @@ npx githits@latest init --detect-agents
 For project-level setup, add `--project`. This reports configuration status;
 it does not test an authenticated MCP tool call.
 
-## Signing in over SSH
+## Changing an existing connection
 
-If the MCP server runs remotely and the browser runs locally, follow the
-[SSH forwarding instructions](README.md#authentication). Forward the callback
-port from the browser machine and run `npx githits@latest login --no-browser --port 8765`
-on the server if you used the example port 8765.
+Use `npx githits@latest init` and choose the existing user or project scope.
+Review the changes before replacing a connection. Project files may be committed.
+Use `--no-guidance` for MCP alone.
+
+The manual examples in `githits mcp` are for new connections. Keep unrelated
+servers and check for an existing GitHits entry before adding another, even
+if the name differs only in capitalization.
 
 ## Cursor
 
@@ -74,6 +77,8 @@ in there; rerunning CLI setup cannot activate that account-level connector.
 
 ## Local MCP or direct CLI authentication
 
+The manual Claude Code and VS Code examples require `npx` on the server's
+PATH. Sign in where the MCP server runs, including in remote workspaces.
 Local integrations use the GitHits CLI's authentication, separate from remote
 agents' OAuth sessions:
 
@@ -90,6 +95,13 @@ npx githits@latest doctor
 
 See the [authentication documentation](https://docs.githits.com/authentication)
 for keychain, file-storage and CI configuration.
+
+## Signing in over SSH
+
+If the MCP server runs remotely and the browser runs locally, follow the
+[SSH forwarding instructions](README.md#authentication). Forward the callback
+port from the browser machine and run `npx githits@latest login --no-browser --port 8765`
+on the server if you used the example port 8765.
 
 ## Setup reports a configuration error
 

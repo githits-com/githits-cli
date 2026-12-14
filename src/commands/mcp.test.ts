@@ -1080,23 +1080,16 @@ describe("createMcpCommandStartup", () => {
           .find((line) => line.trim().startsWith("{"));
         return JSON.parse(json ?? "");
       }
-      const prose = lines.join(" ").replace(/\s+/g, " ");
-      expect(prose).toContain("npx on PATH");
-      expect(prose).toContain("where the MCP server runs");
-      expect(
-        lines.find((line) => line.includes("claude mcp add")),
-      ).not.toContain("--scope user");
-      expect(prose).toContain("where you use Cursor CLI");
-      expect(prose).toContain("only if GitHits is absent");
-      expect(prose).toContain("~/.cursor/mcp.json");
-      expect(prose).toContain("new session");
       expect(lines).toContain("  npx githits@latest init");
-      expect(lines).toContain("  npx githits@latest login");
-      expect(prose).toContain("agent mcp login GitHits");
+      expect(lines).toContain("  User: ~/.cursor/mcp.json");
+      expect(lines).toContain("  Project: .cursor/mcp.json");
+      expect(lines).toContain("  Sign in under Customize > MCPs.");
+      expect(lines).toContain(
+        "  claude mcp add --transport stdio githits -- npx -y githits@latest mcp start",
+      );
       expect(example("Cursor")).toEqual({
         mcpServers: { GitHits: { url: "https://mcp.githits.com" } },
       });
-      expect(prose).toContain("Customize > MCPs, select GitHits");
       for (const [id, label] of [
         ["cursor", "Cursor"],
         ["vscode", "VS Code"],

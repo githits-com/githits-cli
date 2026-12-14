@@ -3,4 +3,4 @@
 "@githits/mcp": none
 ---
 
-- **MCP setup examples** - Interactive `githits mcp` now shows Cursor's hosted connection and uses the correct `servers` key for VS Code.
+- **MCP setup examples** - Interactive `githits mcp` now shows hosted Cursor setup, the correct VS Code `servers` key, and local `npx` commands for Claude Code and VS Code. It links to migration, sign-in and SSH troubleshooting.

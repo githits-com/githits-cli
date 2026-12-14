@@ -41,7 +41,7 @@ def exchange(writer, reader, tty_input):
     return hello, catalog
 
 
-def terminal(stack, size):
+def terminal(stack):
     import pty
     import termios
 
@@ -51,7 +51,7 @@ def terminal(stack, size):
     mode = termios.tcgetattr(slave)
     mode[3] &= ~termios.ECHO
     termios.tcsetattr(slave, termios.TCSANOW, mode)
-    termios.tcsetwinsize(slave, size)
+    termios.tcsetwinsize(slave, (24, 48))
     return stream, slave
 
 
@@ -67,7 +67,7 @@ def drain(stream):
     return b"".join(chunks).replace(b"\r\n", b"\n")
 
 
-def run(cli, args, tty_in, tty_out, color=False, size=(24, 48)):
+def run(cli, args, tty_in, tty_out, color=False):
     with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
         home = Path(root) / "home"
         project = Path(root) / "project"
@@ -84,7 +84,7 @@ def run(cli, args, tty_in, tty_out, color=False, size=(24, 48)):
             env["SystemRoot"] = os.environ["SystemRoot"]
         if not color:
             env["NO_COLOR"] = "1"
-        master, slave = terminal(stack, size) if tty_in or tty_out else (None, None)
+        master, slave = terminal(stack) if tty_in or tty_out else (None, None)
         with subprocess.Popen(
             [*cli, *args], cwd=project, env=env,
             stdin=slave if tty_in else subprocess.PIPE,
@@ -136,17 +136,14 @@ def main():
     cases = [(False, False)]
     if os.name != "nt":
         cases.extend([(True, False), (False, True), (True, True)])
-        for size, color in [
-            ((24, 0), False), ((0, 48), False), ((24, 32), False),
-            ((24, 48), False), ((24, 48), True), ((24, 80), False), ((24, 180), False),
-        ]:
-            expected = run(typescript, ["mcp"], True, True, color, size)
+        for color in (False, True):
+            expected = run(typescript, ["mcp"], True, True, color)
             if color:
                 assert b"\x1b[1m\x1b[36mClaude Code" in expected
             else:
                 assert b"\x1b" not in expected
-            assert run(native, ["mcp"], True, True, color, size) == expected
-            print(f"PASS terminal setup size={size} color={color}")
+            assert run(native, ["mcp"], True, True, color) == expected
+            print(f"PASS terminal setup color={color}")
 
     commands = (typescript, native)
     controls = [run(cli, ["mcp", "start"], False, False) for cli in commands]

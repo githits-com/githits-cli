@@ -252,79 +252,23 @@ fn show_mcp_setup() {
     } else {
         ("", "", "")
     };
-    let width = terminal::stdout_width(80).max(40);
-    let paragraph = |text: &str| {
-        let indent = text.len() - text.trim_start().len();
-        let mut column = 0;
-        let mut output = String::new();
-        for word in text.split_ascii_whitespace() {
-            if column > 0 && column + 1 + word.len() > width {
-                output.push('\n');
-                column = 0;
-            }
-            if column == 0 {
-                output.push_str(&text[..indent]);
-                column = indent;
-            } else {
-                output.push(' ');
-                column += 1;
-            }
-            output.push_str(word);
-            column += word.len();
-        }
-        output
-    };
-    let intro = paragraph(
-        "Use guided setup for user or project scope. To migrate an existing entry, choose its current scope. Project files may be committed.",
-    );
-    let guidance = paragraph(
-        "For agents that support skills, include the githits-mcp skill and instructions. Use `--no-guidance` for MCP alone.",
-    );
-    let manual = paragraph(
-        "Use the manual examples only if GitHits is absent. Keep other servers and avoid duplicate entries, including lowercase `githits`.",
-    );
-    let local = paragraph(
-        "Claude Code and VS Code need npx on PATH. Sign in where the MCP server runs. For SSH, see Troubleshooting for port forwarding.",
-    );
-    let cursor_cli = paragraph("  Or run this in the directory where you use Cursor CLI:");
-    let verify = paragraph("Open a new session and check that GitHits tools are available.");
-    let sign_in = paragraph(
-        "  In Cursor, open Customize > MCPs, select GitHits and follow the sign-in prompts.",
-    );
     println!(
         r#"MCP Server Setup
-----------------
-
-{intro}
-
+Guided setup adds MCP and skills.
   npx githits@latest init
 
-{guidance}
-
-{manual}
-
-{local}
-
-  npx githits@latest login
-
-{highlight}Claude Code{reset} {dim}(recommended){reset}
+{highlight}Claude Code{reset}
   claude mcp add --transport stdio githits -- npx -y githits@latest mcp start
 
 {highlight}Cursor{reset}
   User: ~/.cursor/mcp.json
   Project: .cursor/mcp.json
 {dim}  {{ "mcpServers": {{ "GitHits": {{ "url": "https://mcp.githits.com" }} }} }}{reset}
-{sign_in}
-
-{cursor_cli}
-
-    agent mcp login GitHits
+  Sign in under Customize > MCPs.
 
 {highlight}VS Code{reset}
   Project: .vscode/mcp.json
 {dim}  {{"servers":{{"GitHits":{{"type":"stdio","command":"npx","args":["-y","githits@latest","mcp","start"]}}}}}}{reset}
-
-{verify}
 
 Troubleshooting:
   https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md"#
