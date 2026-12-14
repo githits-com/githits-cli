@@ -176,18 +176,25 @@ pub(super) fn unsaved_message(error: &Failure) -> String {
     )
 }
 
+// A keychain save may wait for user input past the new token's expiry.
+pub(super) fn usable_bearer(tokens: &StoredToken) -> Result<Option<BearerToken>, Failure> {
+    if tokens.is_expired(OffsetDateTime::now_utc()) {
+        return Ok(None);
+    }
+    BearerToken::new(&tokens.access_token)
+        .map(Some)
+        .map_err(|_| super::missing_credential())
+}
+
 pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Credential>, Failure> {
-    use super::{Credential, RefreshSource, missing_credential};
+    use super::{Credential, RefreshSource};
     let reader = store.clone();
     let Some(loaded) = blocking(move || reader.load_tokens()).await? else {
         return Ok(None);
     };
     let (tokens, source) = if proactive_due(&loaded, OffsetDateTime::now_utc()) {
         match refresh(store.clone(), RefreshWhen::Proactive).await {
-            Ok(Some(fresh)) if !fresh.tokens.is_expired(OffsetDateTime::now_utc()) => {
-                (fresh.tokens, RefreshSource::Local(store))
-            }
-            Ok(Some(_)) => return Err(expired_credential()),
+            Ok(Some(fresh)) => (fresh.tokens, RefreshSource::Local(store)),
             Ok(None) => return Ok(None),
             Err(error) if loaded.is_expired(OffsetDateTime::now_utc()) => return Err(error),
             // Try the valid bearer, but don't repeat a throttled exchange if
@@ -207,7 +214,7 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Crede
         (loaded, RefreshSource::Local(store))
     };
     Ok(Some(Credential {
-        bearer: BearerToken::new(&tokens.access_token).map_err(|_| missing_credential())?,
+        bearer: usable_bearer(&tokens)?.ok_or_else(expired_credential)?,
         refresh: source,
     }))
 }
@@ -232,6 +239,18 @@ mod tests {
             refresh: Some("fake-renewed-refresh".into()),
             lifetime: time::Duration::hours(1),
         })
+    }
+
+    #[test]
+    fn expired_after_save_is_not_a_usable_bearer() {
+        let (_home, store) = session_fixture();
+        let transaction = store.acquire().unwrap();
+        let before = transaction.tokens().unwrap().unwrap();
+        let mut response = renewed().ok().unwrap();
+        response.lifetime = time::Duration::ZERO;
+        let fresh = settle(transaction, before, Ok(response)).unwrap().unwrap();
+        assert!(fresh.saved);
+        assert!(usable_bearer(&fresh.tokens).unwrap().is_none());
     }
 
     #[test]

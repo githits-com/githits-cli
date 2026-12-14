@@ -715,9 +715,9 @@ fn error_text(error: &Failure, width: usize) -> String {
         "REAUTH_REQUIRED" => "npx githits@latest login",
         _ => return error.text(width, None),
     };
-    let namespace = Environment::from_env()
+    let namespace = githits_tools::Url::parse(&auth::auth_scope())
         .ok()
-        .and_then(|env| {
+        .and_then(|mut url| {
             let environment = if env::var("GITHITS_MCP_URL").is_ok() {
                 "a custom"
             } else if env::var("GITHITS_ENV").as_deref() == Ok("dev") {
@@ -725,7 +725,6 @@ fn error_text(error: &Failure, width: usize) -> String {
             } else {
                 return None;
             };
-            let mut url = githits_tools::Url::parse(&env.mcp_namespace).ok()?;
             url.set_password(None).ok()?;
             url.set_username("").ok()?;
             url.set_query(None);

@@ -7,6 +7,7 @@ use icu_datetime::{DateTimeFormatter, fieldsets::YMD, input::Date, options::Year
 use icu_locale::Locale;
 use std::borrow::Cow;
 use std::env;
+use std::io::{Write, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -46,14 +47,12 @@ impl AuthCommand {
 
 fn print_result(result: Result<String, Failure>) -> ExitCode {
     match result {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
+        Ok(text) if stdout().lock().write_all(text.as_bytes()).is_ok() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
         Err(error) => {
             eprintln!(
                 "{}",
-                crate::error_text(&error, crate::terminal::stdout_width(80))
+                crate::error_text(&error, crate::terminal::stderr_width(80))
             );
             ExitCode::FAILURE
         }
@@ -66,9 +65,15 @@ async fn load(store: Arc<LocalAuth>) -> Result<Option<StoredToken>, Failure> {
 
 // Both auth commands treat failed exchanges as unavailable credentials,
 // but must surface failures reading the store.
-async fn refresh_expired(store: Arc<LocalAuth>) -> Result<Option<session::Refreshed>, Failure> {
+async fn refresh_expired(
+    store: Arc<LocalAuth>,
+    command: AuthCommand,
+) -> Result<Option<session::Refreshed>, Failure> {
     match session::refresh(store, RefreshWhen::Expired).await {
         Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
+            Err(error)
+        }
+        Err(error) if matches!(command, AuthCommand::Token) && error.code == "INVALID_ARGUMENT" => {
             Err(error)
         }
         Err(_) => Ok(None),
@@ -85,12 +90,15 @@ async fn token() -> Result<String, Failure> {
     let store = session::blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await?;
     let required = || super::oauth_failure("Authentication required to print token.");
     let mut tokens = load(store.clone()).await?.ok_or_else(required)?;
-    if tokens
-        .expiry()
-        .is_some_and(|expiry| expiry <= OffsetDateTime::now_utc())
-    {
-        tokens = refresh_expired(store).await?.ok_or_else(required)?.tokens;
+    if tokens.is_expired(OffsetDateTime::now_utc()) {
+        tokens = refresh_expired(store, AuthCommand::Token)
+            .await?
+            .ok_or_else(required)?
+            .tokens;
     }
+    session::usable_bearer(&tokens)
+        .map_err(|_| required())?
+        .ok_or_else(required)?;
     Ok(format!("{}\n", tokens.access_token))
 }
 
@@ -117,7 +125,7 @@ pub(super) async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure>
     if let Some(expired_at) = tokens.expiry().filter(|expiry| *expiry < now) {
         // Status describes the persisted sign-in, even when this invocation
         // could use a refreshed token that failed to save.
-        if let Some(refreshed) = refresh_expired(store.clone()).await?
+        if let Some(refreshed) = refresh_expired(store.clone(), AuthCommand::Status).await?
             && refreshed.saved
         {
             return Ok(current_status(

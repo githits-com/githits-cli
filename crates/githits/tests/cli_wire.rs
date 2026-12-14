@@ -2096,6 +2096,93 @@ fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
 }
 
 #[test]
+fn auth_token_reports_a_closed_output_pipe_without_panicking() {
+    let home = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = file_auth_cli(home.path(), "http://127.0.0.1:1")
+        .env("GITHITS_API_TOKEN", "fake-access")
+        .args(["auth", "token"])
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn auth_token_rejects_empty_bearers_and_unparseable_expiries_without_a_client() {
+    let scope = "http://127.0.0.1:1";
+    for (access, expiry) in [("", None), ("fake-access", Some("invalid"))] {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("githits/auth");
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = serde_json::json!({"version": 1, "tokens": {scope: {
+            "accessToken": access,
+            "refreshToken": "fake-refresh",
+            "expiresAt": expiry,
+            "createdAt": "2025-01-01T00:00:00Z",
+        }}});
+        std::fs::write(dir.join("auth.json"), record.to_string()).unwrap();
+        let output = file_auth_cli(home.path(), scope)
+            .args(["auth", "token"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert!(
+            output
+                .stderr
+                .starts_with(b"Authentication required to print token.")
+        );
+    }
+}
+
+#[test]
+fn auth_token_surfaces_invalid_environment_only_when_refresh_needs_it() {
+    let home = tempfile::tempdir().unwrap();
+    let scope = "http://127.0.0.1:1";
+    let dir = home.path().join("githits/auth");
+    let run = |cmd| {
+        file_auth_cli(home.path(), scope)
+            .env("GITHITS_ENV", "development")
+            .args(["auth", cmd])
+            .output()
+            .unwrap()
+    };
+    save_auth_fixture(&dir, scope, None);
+    assert_eq!(run("token").stdout, b"fake-oauth-access\n");
+    save_auth_fixture(&dir, scope, Some("2025-01-01T01:00:00Z"));
+    let output = run("token");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"Invalid GITHITS_ENV: use prod or dev.\n");
+    assert!(run("status").stdout.starts_with(b"Token expired."));
+}
+
+#[test]
+fn auth_token_recovery_ignores_invalid_public_api_url() {
+    let home = tempfile::tempdir().unwrap();
+    for scope in [None, Some("https://example.test/mcp")] {
+        let mut cli = file_auth_cli(home.path(), "");
+        cli.env_remove("GITHITS_MCP_URL")
+            .env("GITHITS_ENV", "dev")
+            .env("GITHITS_PUBLIC_API_URL", "invalid");
+        if let Some(url) = scope {
+            cli.env("GITHITS_MCP_URL", url);
+        }
+        let output = cli.args(["auth", "token"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains(scope.unwrap_or("https://mcp-dev.githits.com"))
+        );
+    }
+}
+
+#[test]
 fn auth_status_reports_environment_without_reading_config_or_printing_the_token() {
     let home = tempfile::tempdir().unwrap();
     let result = file_auth_cli(home.path(), "invalid-env")

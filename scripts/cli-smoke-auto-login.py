@@ -432,6 +432,13 @@ def main():
                 check_accounts_config(server, entry)
                 check(server, entry, research_path)
                 print(f"{name} automatic sign-in parity cases passed")
+            code, stdout, stderr, calls = run(
+                server, [str(native)], ["auth", "token"], tty=(False, False), stderr_width=24,
+            )
+            assert code == 1 and stdout == "" and not calls
+            headline = stderr.split("\n\n")[0]
+            assert " ".join(headline.split()) == "Authentication required to print token."
+            assert all(len(line) <= 24 for line in headline.splitlines())
             origin = "https://git.kernel.org/pub/scm/git/git.git"
             for args, path in [
                 (["search", "parse_options", "--in", f"{origin}@main"], NATIVE_SEARCH),

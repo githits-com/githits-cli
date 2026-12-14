@@ -150,11 +150,10 @@ impl Credential {
             session::RefreshWhen::Rejected(self.bearer().clone()),
         )
         .await?;
-        fresh
-            .map(|fresh| fresh.tokens)
-            .filter(|tokens| !tokens.is_expired(OffsetDateTime::now_utc()))
-            .map(|tokens| BearerToken::new(&tokens.access_token).map_err(|_| missing_credential()))
-            .transpose()
+        match fresh {
+            Some(fresh) => session::usable_bearer(&fresh.tokens),
+            None => Ok(None),
+        }
     }
 
     pub(crate) fn provide(
