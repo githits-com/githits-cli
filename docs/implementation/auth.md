@@ -315,6 +315,8 @@ be saved and `githits login --force` is needed once storage is writable.
 The report goes to stderr and, during an MCP request, to the client as a warning-level `githits.auth` log subject to the
 client’s log threshold. On MCP 2026-07-28, requests without a log level
 receive neither save warnings nor keychain waiting logs. A progress token enables waiting progress only. A waiting notice can still appear once per request.
+The native stdio host sends eligible notices while the tool runs and finishes
+sending them in order before returning the tool response.
 The save is not retried, because a delayed write could overwrite a newer sign-in. The stored record then still
 holds the spent refresh token, and presenting it after the issuer's reuse
 interval revokes the session, so a later refresh fails and the user must run

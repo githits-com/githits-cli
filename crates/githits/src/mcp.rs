@@ -290,12 +290,10 @@ where
             .client_info()
             .and_then(|client| attribution::agent_identity(&client.name, &client.version));
         let progress = RequestProgress::new(&context);
-        let run = crate::auth::KEYCHAIN_WAIT_NOTICE.scope(
-            Some(keychain_wait_notice(
-                &context,
-                progress.clone(),
-                self.log_threshold.clone(),
-            )),
+        let run = with_credential_notices(
+            &context,
+            progress.clone(),
+            self.log_threshold.clone(),
             attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request, progress.as_ref())),
         );
         // rmcp drops the response to a cancelled request. Dropping this
@@ -363,22 +361,25 @@ impl RequestProgress {
 }
 
 #[allow(deprecated)] // MCP logs carry warnings and waits without a progress token.
-fn keychain_wait_notice(
+async fn with_credential_notices<T>(
     context: &RequestContext<RoleServer>,
     progress: Option<RequestProgress>,
     log_threshold: Arc<AtomicU8>,
-) -> crate::auth::WaitNotice {
+    tool: impl Future<Output = T>,
+) -> T {
     let peer = context.peer.clone();
-    let cancelled = context.ct.clone();
     let wait_reported = AtomicBool::new(false);
     let request_level = context.meta.log_level();
     let modern = context.peer.peer_info().is_none();
-    // A notice can fire from a plain thread that watches a keychain write.
-    let runtime = tokio::runtime::Handle::current();
-    crate::auth::WaitNotice::new(move |notice| {
-        if cancelled.is_cancelled() {
+    // At most one wait per request and one save warning per process.
+    // A blocking credential operation can outlive the tool, so only the
+    // request owns the sender that keeps the channel open.
+    let (sender, mut pending) = tokio::sync::mpsc::channel(2);
+    let notices = sender.downgrade();
+    let callback = crate::auth::WaitNotice::new(move |notice| {
+        let Some(sender) = notices.upgrade() else {
             return;
-        }
+        };
         let (message, level, progress, logger) = match notice {
             crate::auth::CredentialNotice::Waiting => {
                 if wait_reported.swap(true, Ordering::Relaxed) {
@@ -402,7 +403,7 @@ fn keychain_wait_notice(
         );
         let peer = peer.clone();
         let message = message.to_owned();
-        runtime.spawn(async move {
+        let _ = sender.try_send(async move {
             if let Some(progress) = progress {
                 progress.send(None, message).await;
             } else if (!modern || request_level.is_some()) && level as u8 >= threshold {
@@ -414,7 +415,26 @@ fn keychain_wait_notice(
                     .await;
             }
         });
-    })
+    });
+
+    // Show waits while the tool runs, and finish sending in callback order
+    // before rmcp can send the response. Cancellation drops both futures.
+    let dispatch = async {
+        let result = crate::auth::KEYCHAIN_WAIT_NOTICE
+            .scope(Some(callback), tool)
+            .await;
+        drop(sender);
+        result
+    };
+    let deliver = async {
+        while let Some(send) = pending.recv().await {
+            if context.ct.is_cancelled() {
+                break;
+            }
+            send.await;
+        }
+    };
+    tokio::join!(dispatch, deliver).0
 }
 
 impl<F, Output> McpServer<F>
