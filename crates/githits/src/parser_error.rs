@@ -34,13 +34,11 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
         }
     }
     let message = match error.kind() {
-        ErrorKind::UnknownArgument if !command.has_subcommands() => {
-            option_or_excess(command, args, error)
-        }
+        ErrorKind::UnknownArgument if !command.has_subcommands() => option_or_excess(command, args),
         ErrorKind::InvalidSubcommand
             if matches!(command.get_name(), "mcp" | "settings" | "terms") =>
         {
-            option_or_excess(command, args, error)
+            option_or_excess(command, args)
         }
         _ => message(command, args, error),
     };
@@ -88,7 +86,10 @@ fn message(command: &Command, args: &[OsString], error: &Error) -> String {
                 let names = command
                     .get_subcommands()
                     .map(Command::get_name)
-                    .filter(|s| !matches!(*s, "pkg" | "code" | "search" | "search-status"));
+                    .filter(|s| {
+                        name != "githits"
+                            || !matches!(*s, "pkg" | "code" | "search" | "search-status")
+                    });
                 return format!(
                     "error: unknown command '{sub}'{}",
                     suggestion(&sub, names, "")
@@ -96,6 +97,25 @@ fn message(command: &Command, args: &[OsString], error: &Error) -> String {
             }
         }
         ErrorKind::UnknownArgument | ErrorKind::TooManyValues => {
+            // Commander reports a missing option value before unknown flags.
+            if !args.iter().any(|arg| arg == "--")
+                && let Some(last) = args.last().and_then(|s| s.to_str())
+                && let Some(opt) = command.get_opts().find(|opt| {
+                    opt.get_action().takes_values()
+                        && (opt
+                            .get_long()
+                            .is_some_and(|long| last.strip_prefix("--") == Some(long))
+                            || opt
+                                .get_short()
+                                .is_some_and(|short| last == format!("-{short}")))
+                })
+                && let Some(long) = opt.get_long()
+            {
+                return format!(
+                    "error: option '{}' argument missing",
+                    option_label(command, &format!("--{long}"))
+                );
+            }
             let option = args
                 .iter()
                 .filter_map(|s| s.to_str())
@@ -106,7 +126,10 @@ fn message(command: &Command, args: &[OsString], error: &Error) -> String {
                 .map(|word| {
                     suggestion(
                         word,
-                        command.get_arguments().filter_map(clap::Arg::get_long),
+                        command
+                            .get_arguments()
+                            .filter_map(clap::Arg::get_long)
+                            .chain(["version"]),
                         "--",
                     )
                 })
@@ -115,13 +138,15 @@ fn message(command: &Command, args: &[OsString], error: &Error) -> String {
         }
         ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
             let long = arg.split_whitespace().next().unwrap_or_default();
-            let option = option_label(long, name);
+            let option = option_label(command, long);
             if error.kind() == ErrorKind::InvalidValue
                 && value.is_empty()
-                && args.last().is_some_and(|s| {
-                    s == long
-                        || s.to_string_lossy().len() == 2 && s.to_string_lossy().starts_with('-')
-                })
+                && !args
+                    .iter()
+                    .any(|s| s.to_string_lossy().strip_suffix('=') == Some(long))
+                && !args
+                    .windows(2)
+                    .any(|pair| pair[0] == long && pair[1].is_empty())
             {
                 return format!("error: option '{option}' argument missing");
             }
@@ -144,48 +169,49 @@ fn message(command: &Command, args: &[OsString], error: &Error) -> String {
 }
 
 // Commander includes the option's public value label and short spelling.
-fn option_label(long: &str, name: &str) -> String {
-    let label = match long {
-        "--limit" if name == "resolve" => "-n, --limit <n>",
-        "--query" => "-q, --query <text>",
-        "--lang" if name == "example" => "-l, --lang <language>",
-        "--severity" => "-s, --severity <level>",
-        "--lifecycle" => "-l, --lifecycle <phases>",
-        "--before-context" => "-B, --before-context <n>",
-        "--after-context" => "-A, --after-context <n>",
-        "--context" => "-C, --context <n>",
-        "--depth" | "--limit" | "--offset" | "--start" | "--end" | "--max-files" => {
-            return format!("{long} <n>");
-        }
-        "--max-patch-bytes" => "--max-patch-bytes <bytes>",
-        "--package" => "--package <spec>",
-        "--license" => "--license <mode>",
-        "--wait" => "--wait <ms>",
-        "--in" => "--in <target>",
-        "--registry" => "--registry <list>",
-        "--intent-hint" => "--intent-hint <text>",
-        "--prefer-kind" => "--prefer-kind <kind>",
-        "--thread" => "--thread <UUID>",
-        "--source-format" => "--source-format <format>",
-        "--from" | "--to" => return format!("{long} <version>"),
-        "--changes" => "--changes <view>",
-        "--git-ref" => "--git-ref <ref>",
-        "--repo-url" => "--repo-url <url>",
-        "--file-type" => "--file-type <type>",
-        "--selector" => "--selector <name>",
-        "--path-prefix" => "--path-prefix <prefix>",
-        "--lines" => "--lines <range>",
-        "--lang" => "--lang <language>",
-        "--after" => "--after <cursor>",
-        _ => return format!("{long} <{}>", long.trim_start_matches('-')),
+fn option_label(command: &Command, long: &str) -> String {
+    let name = long.trim_start_matches('-');
+    let short = command
+        .get_opts()
+        .find(|opt| opt.get_long() == Some(name))
+        .and_then(Arg::get_short)
+        .map_or_else(String::new, |short| format!("-{short}, "));
+    // Native help uses clap's uppercase metavariables. Keep those separate
+    // from the public labels in the TypeScript parser diagnostics.
+    let label = match name {
+        "query" | "intent-hint" => "text",
+        "lang" => "language",
+        "severity" => "level",
+        "lifecycle" => "phases",
+        "before-context" | "after-context" | "context" | "depth" | "limit" | "offset" | "start"
+        | "end" | "max-files" => "n",
+        "max-patch-bytes" => "bytes",
+        "package" => "spec",
+        "license" => "mode",
+        "wait" => "ms",
+        "in" => "target",
+        "registry" => "list",
+        "prefer-kind" => "kind",
+        "thread" => "UUID",
+        "source-format" => "format",
+        "from" | "to" => "version",
+        "changes" => "view",
+        "git-ref" => "ref",
+        "repo-url" => "url",
+        "file-type" => "type",
+        "selector" => "name",
+        "path-prefix" => "prefix",
+        "lines" => "range",
+        "after" => "cursor",
+        _ => name,
     };
-    label.to_owned()
+    format!("{short}{long} <{label}>")
 }
 
 // Clap stops at the first extra operand. Commander checks options first,
 // then reports the total operand count. Reuse clap's own option definitions
 // so grouped flags, option values and -- keep their original meaning.
-fn option_or_excess(command: &Command, args: &[OsString], original: &Error) -> String {
+fn option_or_excess(command: &Command, args: &[OsString]) -> String {
     let mut diagnostic = Command::new("diagnostic")
         .no_binary_name(true)
         .disable_help_flag(true)
@@ -206,7 +232,7 @@ fn option_or_excess(command: &Command, args: &[OsString], original: &Error) -> S
         Err(error) => return message(command, args, &error),
     };
     if command.get_name() == "login" && args.iter().any(|arg| arg == "--json") {
-        return message(command, args, original);
+        return "error: unknown option '--json'".into();
     }
     let expected = command.get_positionals().count();
     let count = parsed.get_raw("operands").map_or(0, Iterator::count);
@@ -223,6 +249,12 @@ fn option_or_excess(command: &Command, args: &[OsString], original: &Error) -> S
 
 // Match Commander 14's nearest edit-distance ties and similarity cutoff.
 fn suggestion<'a>(word: &str, candidates: impl Iterator<Item = &'a str>, prefix: &str) -> String {
+    // Commander's JavaScript strings use UTF-16. Candidate names are ASCII,
+    // so each surrogate counts as one non-matching character.
+    let word: String = word
+        .encode_utf16()
+        .map(|unit| char::from_u32(unit.into()).unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
     let length = word.chars().count();
     let mut best = 3;
     let mut matches = Vec::new();
@@ -230,7 +262,7 @@ fn suggestion<'a>(word: &str, candidates: impl Iterator<Item = &'a str>, prefix:
         if candidate.len() <= 1 || candidate.len().abs_diff(length) > best {
             continue;
         }
-        let distance = strsim::osa_distance(word, candidate);
+        let distance = strsim::osa_distance(&word, candidate);
         if distance > best || 5 * distance >= 3 * length.max(candidate.len()) {
             continue;
         }
@@ -241,6 +273,7 @@ fn suggestion<'a>(word: &str, candidates: impl Iterator<Item = &'a str>, prefix:
         matches.push(format!("{prefix}{candidate}"));
     }
     matches.sort();
+    matches.dedup();
     match matches.as_slice() {
         [] => String::new(),
         [one] => format!("\n(Did you mean {one}?)"),

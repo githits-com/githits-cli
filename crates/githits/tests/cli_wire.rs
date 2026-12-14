@@ -78,6 +78,20 @@ fn parser_errors_match_the_typescript_json_envelope_across_commands() {
             "error: unknown command 'unknown-command'",
         ),
         ("pkg nope --json", "error: unknown command 'nope'"),
+        ("pkg in🦀🦀 --json", "error: unknown command 'in🦀🦀'"),
+        (
+            "pkg info --versoin --json",
+            "error: unknown option '--versoin'\n(Did you mean --version?)",
+        ),
+        (
+            "pkg info npm:x --bad --json --package",
+            "error: option '--package <spec>' argument missing",
+        ),
+        (
+            "resolve a --json --bad -n",
+            "error: option '-n, --limit <n>' argument missing",
+        ),
+        ("login foo --json", "error: unknown option '--json'"),
         (
             "pkg info🦀 --json",
             "error: unknown command 'info🦀'\n(Did you mean info?)",
@@ -196,6 +210,28 @@ fn parser_errors_match_the_typescript_json_envelope_across_commands() {
             serde_json::from_str::<Value>(&stderr).unwrap_or_else(|_| panic!("{args}: {stderr}")),
             serde_json::json!({"error":message,"code":"INVALID_ARGUMENT","retryable":false}),
             "{args}"
+        );
+    }
+}
+
+#[test]
+fn missing_option_values_before_a_flag_use_public_labels() {
+    // Clap treats --json as a flag here, even when Commander consumes it as a value.
+    for (args, label) in [
+        ("resolve a -n --json", "-n, --limit <n>"),
+        (
+            "search q --in npm:x --category --json",
+            "--category <category>",
+        ),
+    ] {
+        let output = without_npm_update_check()
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr).unwrap()["error"],
+            format!("error: option '{label}' argument missing")
         );
     }
 }
