@@ -28,16 +28,16 @@ jobs:
     steps:
       - run: '[[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]'
       - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
       - &bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.4"
       - &node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ".node-version"
           package-manager-cache: false
@@ -110,7 +110,7 @@ jobs:
       - name: Record verified build
         run: |
           bun -e 'import {targets} from "./src/cli/native-targets.mjs";import {packageBinary} from "./scripts/native-npm/collect.ts";await packageBinary("artifact",targets.find(t=>t.triple===process.env.TARGET),process.env.REVISION)'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-${{ matrix.triple }}
           path: artifact/*.tar.gz
@@ -124,7 +124,7 @@ jobs:
       - *bun
       - *node
       - *export
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: build-*
           merge-multiple: true
@@ -133,7 +133,7 @@ jobs:
         run: |
           bun -e 'import {targets} from "./src/cli/native-targets.mjs";import {collect} from "./scripts/native-npm/collect.ts"; import {resolve} from "node:path";await collect(targets,process.env.REVISION,resolve("rehearsal"),resolve("builds"),resolve("packs"))'
           cat packs/manifest.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-registry
           path: packs/
@@ -149,15 +149,15 @@ jobs:
     steps:
       - *checkout
       - *bun
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: local-registry
           path: packs
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Exercise local npm launch paths
@@ -169,7 +169,7 @@ jobs:
           bun install --frozen-lockfile
           bun -e 'import {targets} from "./src/cli/native-targets.mjs";import {verify} from "./scripts/native-npm/verify.ts";await verify("packs",targets.find(t=>t.triple===process.env.TARGET),process.env.REVISION,process.env.NODE_PIN)' | tee report.jsonl
       - if: always() && hashFiles('report.jsonl') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launch-${{ matrix.triple }}-${{ matrix.node }}
           path: report.jsonl
