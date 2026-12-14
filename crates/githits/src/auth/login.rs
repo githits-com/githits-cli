@@ -87,10 +87,7 @@ impl LoginArgs {
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                write_login_error(&error.message);
-                if needs_login_recovery(&error) {
-                    recovery(&error.message);
-                }
+                write_login_failure(&error, recovery);
                 ExitCode::FAILURE
             }
         }
@@ -230,9 +227,12 @@ impl LoginArgs {
                 {
                     return Err(error);
                 }
+                if login_action(&error.failure).is_some() {
+                    return Err(*error.failure);
+                }
                 return Err(protocol_error(format!(
                     "Failed to complete authentication: {}",
-                    error.message
+                    error.failure.message
                 )));
             }
         };
@@ -240,11 +240,7 @@ impl LoginArgs {
         let expiry = now
             .checked_add(received.lifetime)
             .and_then(format_timestamp)
-            .ok_or_else(|| {
-                protocol_error(
-                    "Failed to complete authentication: Token response missing required fields",
-                )
-            })?;
+            .ok_or_else(oauth::incomplete_response)?;
         let tokens = StoredToken {
             access_token: received.access,
             refresh_token: received.refresh,
@@ -315,7 +311,11 @@ fn storage_failure(error: Failure) -> Failure {
     ))
 }
 
-fn start_failure(error: Failure) -> Failure {
+fn start_failure(mut error: Failure) -> Failure {
+    if login_action(&error).is_some() {
+        error.message = format!("Could not start sign-in: {}", error.message);
+        return error;
+    }
     match error.code {
         "INVALID_ARGUMENT" => error,
         "TIMEOUT" => protocol_error(
@@ -331,7 +331,22 @@ fn start_failure(error: Failure) -> Failure {
     }
 }
 
-pub(super) fn write_login_error(message: &str) {
+pub(super) fn login_action(error: &Failure) -> Option<&str> {
+    error.details.as_ref()?.get("action")?.as_str()
+}
+
+pub(super) fn write_login_failure(error: &Failure, recovery: fn(&str)) {
+    if let Some(action) = login_action(error) {
+        super::write_stderr(format_args!("{}\n\n{action}", error.message));
+        return;
+    }
+    write_login_error(&error.message);
+    if needs_login_recovery(error) {
+        recovery(&error.message);
+    }
+}
+
+fn write_login_error(message: &str) {
     use std::io::IsTerminal;
 
     if message.ends_with(oauth::SERVICE_URL_ADVICE) {

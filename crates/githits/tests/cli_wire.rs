@@ -2552,13 +2552,10 @@ fn login_rejects_incomplete_registration_without_opening_a_browser() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(1));
-    assert_eq!(
-        result.stdout,
-        b"Recovery steps:\n  githits auth status\n  githits login --force\n"
-    );
+    assert!(result.stdout.is_empty());
     assert_eq!(
         result.stderr,
-        b"Could not start sign-in: Client registration response missing required fields\n\n"
+        b"Could not start sign-in: The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n"
     );
     let requests = server.join().unwrap();
     assert_eq!(requests.len(), 2);

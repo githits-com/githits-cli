@@ -88,14 +88,14 @@ pub(super) fn transport() -> Result<Client, Failure> {
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .build()
-        .map_err(|_| configuration("Could not configure OAuth transport."))
+        .map_err(|_| {
+            configuration("Could not configure the connection to the GitHits sign-in service.")
+        })
 }
 
 pub(super) enum DiscoveryError {
     Failed(Failure),
     Status(StatusCode),
-    InvalidJson,
-    MissingEndpoints,
     InvalidServiceUrl(&'static str),
 }
 
@@ -106,13 +106,7 @@ impl DiscoveryError {
             Self::InvalidServiceUrl(reason) => protocol_error(format!(
                 "the sign-in service returned {reason}. {SERVICE_URL_ADVICE}"
             )),
-            Self::Status(status) => protocol_error(format!(
-                "Failed to discover OAuth endpoints: {} {}",
-                status.as_u16(),
-                status.canonical_reason().unwrap_or_default(),
-            )),
-            Self::InvalidJson => protocol_error("OAuth metadata response was not valid JSON."),
-            Self::MissingEndpoints => protocol_error("OAuth metadata missing required endpoints"),
+            Self::Status(status) => http_error("The GitHits sign-in service returned", status),
         }
     }
 
@@ -124,7 +118,6 @@ impl DiscoveryError {
                 "The sign-in service returned {reason}. {SERVICE_URL_ADVICE}"
             )),
             Self::Status(status) => http_error("The GitHits sign-in service returned", status),
-            Self::InvalidJson | Self::MissingEndpoints => incomplete_response(),
         }
     }
 }
@@ -144,13 +137,8 @@ pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, 
         return Err(DiscoveryError::Status(response.status()));
     }
     let bytes = response.bytes().await.map_err(request_error)?;
-    let metadata: Metadata = serde_json::from_slice(&bytes).map_err(|error| {
-        if error.is_data() {
-            DiscoveryError::MissingEndpoints
-        } else {
-            DiscoveryError::InvalidJson
-        }
-    })?;
+    let metadata: Metadata = serde_json::from_slice(&bytes)
+        .map_err(|_| DiscoveryError::Failed(incomplete_response()))?;
     if [
         &metadata.authorization_endpoint,
         &metadata.registration_endpoint,
@@ -159,7 +147,7 @@ pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, 
     .iter()
     .any(|endpoint| endpoint.is_empty())
     {
-        return Err(DiscoveryError::MissingEndpoints);
+        return Err(DiscoveryError::Failed(incomplete_response()));
     }
     Ok(Endpoints {
         authorization: oauth_url(&metadata.authorization_endpoint)?,
@@ -211,13 +199,7 @@ pub(super) async fn refresh(
             .into(),
         });
     }
-    let invalid = incomplete_response;
-    decode_tokens(
-        serde_json::from_slice(&bytes).map_err(|_| invalid())?,
-        false,
-        invalid,
-    )
-    .map_err(Into::into)
+    decode_tokens(&bytes, false).map_err(Into::into)
 }
 
 #[derive(Deserialize)]
@@ -227,14 +209,14 @@ struct Registration {
 }
 
 pub(super) struct ExchangeError {
-    pub(super) message: String,
+    pub(super) failure: Box<Failure>,
     pub(super) rejected_client: bool,
 }
 
 impl From<Failure> for ExchangeError {
     fn from(error: Failure) -> Self {
         Self {
-            message: error.message,
+            failure: Box::new(error),
             rejected_client: false,
         }
     }
@@ -270,16 +252,14 @@ impl Endpoints {
                 &[],
             ));
         }
-        let data = json_response(
-            response,
-            started,
-            "Client registration response was not valid JSON.",
-        )
-        .await?;
-        let missing = || protocol_error("Client registration response missing required fields");
-        let registration: Registration = serde_json::from_value(data).map_err(|_| missing())?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| network_error(error, started))?;
+        let registration: Registration =
+            serde_json::from_slice(&bytes).map_err(|_| incomplete_response())?;
         if registration.client_id.is_empty() || registration.client_secret.is_empty() {
-            return Err(missing());
+            return Err(incomplete_response());
         }
         Ok(ClientRegistration {
             client_id: registration.client_id,
@@ -323,54 +303,34 @@ impl Endpoints {
                 &[&client.client_secret, code, verifier],
             );
             return Err(ExchangeError {
-                message: error.message,
+                failure: Box::new(error),
                 rejected_client,
             });
         }
-        let data = json_response(
-            response,
-            started,
-            "Token exchange response was not valid JSON.",
-        )
-        .await?;
-        let missing = || protocol_error("Token response missing required fields");
-        if data.get("expires_in").is_some_and(Value::is_null) {
-            return Err(missing().into());
-        }
-        decode_tokens(
-            serde_json::from_value(data).map_err(|_| missing())?,
-            true,
-            missing,
-        )
-        .map_err(Into::into)
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| network_error(error, started))?;
+        decode_tokens(&bytes, true).map_err(Into::into)
     }
 }
 
-async fn json_response(
-    response: reqwest::Response,
-    started: Instant,
-    invalid: &str,
-) -> Result<Value, Failure> {
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| network_error(error, started))?;
-    serde_json::from_slice(&bytes).map_err(|_| protocol_error(invalid))
-}
-
-fn decode_tokens(
-    token: TokenResponse,
-    require_refresh: bool,
-    invalid: impl Fn() -> Failure,
-) -> Result<RefreshedToken, Failure> {
-    if token.access_token.is_empty()
+fn decode_tokens(bytes: &[u8], require_refresh: bool) -> Result<RefreshedToken, Failure> {
+    let data: Value = serde_json::from_slice(bytes).map_err(|_| incomplete_response())?;
+    if data.get("expires_in").is_some_and(Value::is_null)
+        || data.get("refresh_token").is_some_and(Value::is_null)
+    {
+        return Err(incomplete_response());
+    }
+    let token: TokenResponse = serde_json::from_value(data).map_err(|_| incomplete_response())?;
+    if githits_tools::BearerToken::new(&token.access_token).is_err()
         || token.refresh_token.as_deref() == Some("")
         || (require_refresh && token.refresh_token.is_none())
     {
-        return Err(invalid());
+        return Err(incomplete_response());
     }
     let lifetime = match token.expires_in {
-        Some(expires_in) => expires_in.duration().ok_or_else(invalid)?,
+        Some(expires_in) => expires_in.duration().ok_or_else(incomplete_response)?,
         None => time::Duration::hours(1),
     };
     Ok(RefreshedToken {
@@ -454,7 +414,7 @@ pub(super) fn protocol_error(message: impl Into<String>) -> Failure {
     Failure::new("PROTOCOL_ERROR", message, false)
 }
 
-fn incomplete_response() -> Failure {
+pub(super) fn incomplete_response() -> Failure {
     Failure {
         details: Some(json!({"action": "If this keeps happening, contact support@githits.com."})),
         ..protocol_error("The GitHits sign-in service returned an incomplete response.")

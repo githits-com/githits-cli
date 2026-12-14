@@ -32,6 +32,7 @@ export interface AutoLoginBootstrapResult {
   status: "skipped" | "already-authenticated" | "authenticated" | "failed";
   message?: string;
   code?: LoginFlowResult["code"];
+  action?: string;
 }
 
 interface AutoLoginRuntime {

@@ -2843,7 +2843,8 @@ async function runInitAuthentication(
     const loginError = loginResult.message.replaceAll("\n", "\n    ");
     printTask("warning", `Login failed: ${loginError}`, undefined, useColors);
     console.log();
-    printAuthRecoveryHint(useColors);
+    if (loginResult.action) console.log(`    ${loginResult.action}\n`);
+    else printAuthRecoveryHint(useColors);
 
     if (options.yes) {
       console.log("    Continuing without authentication...\n");

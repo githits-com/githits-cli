@@ -2,11 +2,13 @@ import {
   isFetchTimeoutError,
   KeychainReadTimeoutError,
   normalizeSingleLineText,
+  ServiceUrlConfigError,
 } from "@githits/core-internal";
 import type { Command } from "commander";
 import { createAuthCommandDependencies } from "../container.js";
 import {
   type AuthService,
+  OAuthResponseError,
   TokenExchangeError,
 } from "../services/auth-service.js";
 import {
@@ -39,6 +41,7 @@ export interface LoginFlowResult {
   status: "success" | "already_authenticated" | "failed";
   message: string;
   code?: "KEYCHAIN_TIMEOUT";
+  action?: string;
 }
 
 export interface LoginOutput {
@@ -324,6 +327,13 @@ export async function loginFlow(
         rethrowKeychainReadTimeout,
       );
     }
+    if (error instanceof OAuthResponseError && error.details) {
+      return {
+        status: "failed",
+        message: error.message,
+        action: error.details.action,
+      };
+    }
     const msg = error instanceof Error ? error.message : String(error);
     return {
       status: "failed",
@@ -380,6 +390,7 @@ async function clearRejectedClient(
 }
 
 function signInStartFailure(error: unknown): LoginFlowResult {
+  if (error instanceof ServiceUrlConfigError) throw error;
   if (isFetchTimeoutError(error) || isAbortError(error)) {
     return {
       status: "failed",
@@ -397,6 +408,7 @@ function signInStartFailure(error: unknown): LoginFlowResult {
   return {
     status: "failed",
     message: `Could not start sign-in: ${errorMessage(error)}`,
+    ...(error instanceof OAuthResponseError && error.details),
   };
 }
 
@@ -439,7 +451,8 @@ export async function loginAction(
 
   if (result.status === "failed") {
     console.error(`${result.message}\n`);
-    printLoginRecoveryHint(result.message);
+    if (result.action) console.error(result.action);
+    else printLoginRecoveryHint(result.message);
     process.exit(1);
   }
 

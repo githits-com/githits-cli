@@ -95,6 +95,7 @@ export function createRootCliPreAction(
       console.error(
         JSON.stringify({
           error: failureMessage,
+          ...(authResult.action && { details: { action: authResult.action } }),
           code: authResult.code ?? "AUTH_REQUIRED",
           retryable: authResult.code === "KEYCHAIN_TIMEOUT",
         }),
@@ -104,7 +105,8 @@ export function createRootCliPreAction(
     }
 
     console.error(`${failureMessage}\n`);
-    printAutoLoginRecoveryHint(failureMessage);
+    if (authResult.action) console.error(authResult.action);
+    else printAutoLoginRecoveryHint(failureMessage);
     (deps.exit ?? process.exit)(1);
   };
 }

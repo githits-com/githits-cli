@@ -176,6 +176,8 @@ export async function runAuthLifecycleSmoke(
     await seed(true);
     deepStrictEqual(await runAuthSmokeCommand(native, env), baseline);
 
+    const incomplete =
+      "The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n";
     for (const [response, expected, discovery] of [
       [
         () => new Response(null, { status: 503 }),
@@ -195,15 +197,10 @@ export async function runAuthLifecycleSmoke(
           new Response(null, { status: 429, headers: { "Retry-After": "7" } }),
         "Too many GitHits sign-in requests. Try again in 7 seconds.\n",
       ],
-      [
-        () => Response.json({}),
-        "The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n",
-        true,
-      ],
-      [
-        () => Response.json({}),
-        "The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n",
-      ],
+      [() => new Response("invalid JSON"), incomplete, true],
+      [() => new Response("invalid JSON"), incomplete],
+      [() => Response.json({}), incomplete, true],
+      [() => Response.json({}), incomplete],
     ] as const) {
       discoveryFailure = discovery ? response : undefined;
       failure = discovery ? undefined : response;

@@ -52,6 +52,15 @@ OAuth discovery, registration, exchange, and refresh validate endpoint schemes i
 
 `loginFlow()` converts discovery, registration, and credential-persistence failures into its existing failed-result shape. Network, timeout, protocol, and local storage failures have distinct user-facing messages, so standalone login, init login, and interactive auto-login share the same recovery behavior.
 
+When a successful discovery, registration, token exchange or refresh response
+is invalid JSON or fails schema validation, both CLIs report an incomplete
+sign-in response and give the support address. Discovery and registration
+during login add the sign-in start prefix. Automatic sign-in keeps
+`AUTH_REQUIRED` in JSON. Refresh keeps `PROTOCOL_ERROR`. Both carry the
+support instruction in `details.action` and do not recommend automatic retry.
+An invalid environment selector is a configuration error. A local login check
+that needs no network still skips selector validation.
+
 The local callback pages are authored in
 `crates/githits/src/auth/callback-pages/`. The TypeScript bundle and native
 binary embed these files at build time. Both hosts escape dynamic callback

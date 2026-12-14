@@ -68,8 +68,7 @@ impl AutoLogin {
                 } else if !needs_login_recovery(&error) {
                     write_stderr(error_text(&error, terminal::stderr_width(80)));
                 } else {
-                    super::login::write_login_error(&error.message);
-                    auto_login_recovery(&error.message);
+                    super::login::write_login_failure(&error, auto_login_recovery);
                 }
                 return Err(ExitCode::FAILURE);
             }
@@ -105,7 +104,11 @@ fn sign_in_failure(error: Failure) -> Failure {
     if !needs_login_recovery(&error) {
         return error;
     }
-    Failure::new("AUTH_REQUIRED", error.message, false)
+    Failure {
+        code: "AUTH_REQUIRED",
+        retryable: false,
+        ..error
+    }
 }
 
 #[cfg(test)]

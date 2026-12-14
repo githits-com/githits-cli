@@ -63,7 +63,9 @@ class Fixture(BaseHTTPRequestHandler):
         self.server.requests.append((self.command, path))
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
-        if path == DISCOVER:
+        if self.server.mode == f"malformed-{path}":
+            self.reply_bytes(b"{", 200, "application/json")
+        elif path == DISCOVER:
             self.reply({f"{name}_endpoint": self.server.base + route for name, route in [
                 ("authorization", "/authorize"), ("registration", "/register"),
                 ("token", "/token"),
@@ -593,6 +595,20 @@ def check(server, entry, research_path):
     assert "Provide a question" in stderr
 
     eligible = ["pkg", "info", "npm:express", "--json"]
+    action = "If this keeps happening, contact support@githits.com."
+    for path in (DISCOVER, "/register", "/token"):
+        prefix = "" if path == "/token" else "Could not start sign-in: "
+        message = prefix + "The GitHits sign-in service returned an incomplete response."
+        for args in (eligible, eligible[:-1]):
+            code, stdout, stderr, calls = run(server, entry, args, mode=f"malformed-{path}")
+            assert code == 1 and not stdout and calls[-1][1] == path
+            if "--json" in args:
+                assert json.loads(stderr.splitlines()[-1]) == {
+                    "error": message, "code": "AUTH_REQUIRED", "retryable": False,
+                    "details": {"action": action},
+                }
+            else:
+                assert stderr.endswith(f"{message}\n\n{action}\n")
     for mode, expected_calls in [
         ("cancel", [("GET", DISCOVER), ("POST", "/register")]),
         ("exchange", [("GET", DISCOVER), ("POST", "/register"), ("POST", "/token")]),
@@ -644,6 +660,12 @@ def main():
     native = Path(sys.argv[1]).resolve(strict=True)
     bun = shutil.which("bun")
     assert bun, "Bun is required for the TypeScript comparison"
+    # Exercise explicit login and refresh before the automatic sign-in PTY cases.
+    root = typescript.parent.parent
+    subprocess.run([
+        bun, "scripts/cli-smoke.ts", "--case", "auth", "--cli-bin", str(native),
+        "--compare-cli-entry", "dist/cli.js",
+    ], cwd=root, check=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
         server.base = f"http://127.0.0.1:{server.server_port}"
         thread = threading.Thread(target=server.serve_forever)

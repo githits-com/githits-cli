@@ -1,4 +1,5 @@
 import { deepStrictEqual, ok } from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -50,6 +51,19 @@ const CASES = [
   },
   { name: "registration failure", seed: "none", outcome: "registration" },
   { name: "bad metadata JSON", seed: "none", outcome: "metadata" },
+  {
+    name: "missing metadata fields",
+    seed: "none",
+    outcome: "missing-metadata",
+  },
+  { name: "bad registration JSON", seed: "none", outcome: "registration-json" },
+  {
+    name: "missing registration fields",
+    seed: "none",
+    outcome: "missing-registration",
+  },
+  { name: "bad exchange JSON", seed: "none", outcome: "exchange-json" },
+  { name: "missing token fields", seed: "none", outcome: "missing-token" },
   { name: "bind failure", seed: "none", outcome: "bind" },
   { name: "storage failure", seed: "none", outcome: "storage" },
   {
@@ -170,6 +184,7 @@ async function runLogin(
       requests.push(`${request.method} ${url.pathname}`);
       switch (url.pathname) {
         case "/.well-known/oauth-authorization-server":
+          if (outcome === "missing-metadata") return Response.json({});
           if (outcome === "metadata") return new Response("broken JSON");
           return Response.json({
             authorization_endpoint: new URL(
@@ -181,6 +196,9 @@ async function runLogin(
           });
         case "/register":
           registrations.push(await request.json());
+          if (outcome === "registration-json")
+            return new Response("broken JSON");
+          if (outcome === "missing-registration") return Response.json({});
           if (outcome === "registration")
             return Response.json(
               { detail: "Registration is unavailable." },
@@ -193,6 +211,8 @@ async function runLogin(
         case "/token": {
           const form = new URLSearchParams(await request.text());
           exchanges.push(form);
+          if (outcome === "exchange-json") return new Response("broken JSON");
+          if (outcome === "missing-token") return Response.json({});
           if (outcome === "final-save") {
             // Preflight has passed. Block only the token write without
             // preventing the separate client registration write.
@@ -281,8 +301,10 @@ async function runLogin(
     );
   }
   if (outcome === "browser-failure") {
-    const node = Bun.which("node");
-    ok(node);
+    // A version-manager shim may depend on the HOME and PATH we are isolating.
+    const node = execFileSync("node", ["-p", "process.execPath"], {
+      encoding: "utf8",
+    }).trim();
     symlinkSync(node, join(isolated.root, "node"));
     env.PATH = isolated.root;
   }
@@ -308,6 +330,9 @@ async function runLogin(
       "local",
       "registration",
       "metadata",
+      "missing-metadata",
+      "registration-json",
+      "missing-registration",
       "bind",
       "storage",
       "port",
@@ -452,6 +477,23 @@ async function runLogin(
         : 1,
       `${scenario.name} exit status`,
     );
+    if (
+      [
+        "metadata",
+        "missing-metadata",
+        "registration-json",
+        "missing-registration",
+        "exchange-json",
+        "missing-token",
+      ].includes(outcome)
+    ) {
+      const prefix = callbackNeeded ? "" : "Could not start sign-in: ";
+      deepStrictEqual(
+        stderr.replaceAll("\r\n", "\n"),
+        `${prefix}The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n`,
+      );
+      ok(!stdout.includes("Recovery steps:"));
+    }
     if (outcome === "final-save") {
       deepStrictEqual(requests, [
         "GET /.well-known/oauth-authorization-server",
