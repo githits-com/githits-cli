@@ -175,8 +175,8 @@ all four GitHits skills. The managed instruction block directs open-source
 dependency lookups to GitHits and keeps workspace, private and modified code
 inspection local. Use `--no-guidance` for requested MCP-only setup.
 
-If removal is requested, `githits uninstall` can remove all four skills even
-after remote setup. Use `--keep-guidance` to retain skills and instructions.
+If removal is requested, `npx -y githits@latest uninstall` can remove all four
+skills even after remote setup. Use `--keep-guidance` to retain skills and instructions.
 Confirm scope first. Project cleanup and `--yes` cover the entire chosen scope.
 
 Local CLI MCP startup automatically refreshes eligible older `githits-mcp`
@@ -264,7 +264,7 @@ Follow the CLI-emitted verification instruction for the selected setup scope, pr
 
 If MCP configuration or supporting guidance changed, tell the user to open a new coding-agent session in the project or user environment so the tool reloads its MCP configuration and any supporting instructions. The terminal and machine do not need to be restarted.
 
-For Cursor, `already_configured` verifies only that the remote URL is present. It does not verify Cursor-managed OAuth or tool discovery. Do not report Cursor as ready based on `githits auth status` or init detection alone.
+For Cursor, `already_configured` verifies only that the remote URL is present. It does not verify Cursor-managed OAuth or tool discovery. Do not report Cursor as ready based on `npx -y githits@latest auth status` or init detection alone.
 
 If the Cursor `agent` CLI is available, verify Cursor directly:
 
