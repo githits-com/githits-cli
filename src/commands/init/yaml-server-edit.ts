@@ -49,6 +49,30 @@ function commas(map: YAMLMap.Parsed): number[] {
   );
 }
 
+function pairStart(pair: Member): number {
+  return (
+    pair.srcToken?.start.find((t) => t.type === "explicit-key-ind")?.offset ??
+    pair.key.range[0]
+  );
+}
+
+function flowEnd(pair: Member): number {
+  if (pair.value && pair.value.range[0] !== pair.value.range[1])
+    return pair.value.range[1];
+  const colon = pair.srcToken?.sep?.find((t) => t.type === "map-value-ind");
+  return colon ? colon.offset + 1 : pair.key.range[1];
+}
+
+function keyComments(source: string, pair: Member, end: number): string {
+  const newline = source.includes("\r\n") ? "\r\n" : "\n";
+  return (
+    pair.srcToken?.sep
+      ?.filter((t) => t.type === "comment" && t.offset < end)
+      .map((t) => t.source)
+      .join(newline + indent(source, pairStart(pair))) ?? ""
+  );
+}
+
 function append(
   source: string,
   map: YAMLMap.Parsed,
@@ -67,16 +91,18 @@ function append(
   const close = end - 1;
   const line = source.lastIndexOf("\n", close - 1) + 1;
   const edits: Edit[] = [];
-  const trailing = !!last && commas(map).length === map.items.length;
-  if (last && !trailing)
-    edits.push(insert((last.value ?? last.key).range[1], ","));
+  const separators = commas(map);
+  const trailing = !!last && separators.length === map.items.length;
+  if (last && !trailing) edits.push(insert(flowEnd(last), ","));
   const text = flow(entry).slice(2, -2) + (trailing ? "," : "");
   if (line > start && !source.slice(line, close).trim()) {
     const pad =
       last && source.slice(start, last.key.range[0]).includes("\n")
         ? indent(source, last.key.range[0])
         : source.slice(line, close) + " ".repeat(unit);
-    edits.push(insert(line, pad + text + newline));
+    const tail = trailing ? separators.at(-1) : last ? flowEnd(last) : start;
+    const afterLastLine = source.indexOf("\n", tail) + 1;
+    edits.push(insert(afterLastLine, pad + text + newline));
   } else {
     const offset = start + 1 + source.slice(start + 1, close).trimEnd().length;
     edits.push(insert(offset, (last ? " " : "") + text));
@@ -108,7 +134,10 @@ function replace(
   if (!pair.value || pair.value.range[0] === pair.value.range[1])
     return [...edits, setEmpty(pair, value)];
   const [from, to] = pair.value.range;
-  if (source.slice(end, from).includes("\n")) {
+  if (
+    pair.srcToken?.value?.type === "block-map" ||
+    pair.srcToken?.value?.type === "block-seq"
+  ) {
     const padding = indent(source, from);
     const suffix = source.slice(from, to).match(/\r?\n$/)?.[0] ?? "";
     edits.push({
@@ -123,19 +152,13 @@ function replace(
 }
 
 function removeBlock(source: string, pair: Member, empty: boolean): Edit {
-  const start = pair.key.range[0];
+  const start = pairStart(pair);
   const end = (pair.value ?? pair.key).range[1];
   const text = empty ? "{}" : "";
   const finish =
     source[end - 1] === "\n" ? end - (source[end - 2] === "\r" ? 2 : 1) : end;
-  const comments =
-    pair.srcToken?.sep?.filter(
-      (token) => token.type === "comment" && token.offset < finish,
-    ) ?? [];
-  if (comments.length) {
-    const padding = indent(source, start);
-    const newline = source.includes("\r\n") ? "\r\n" : "\n";
-    const kept = comments.map((token) => token.source).join(newline + padding);
+  const kept = keyComments(source, pair, finish);
+  if (kept) {
     return { start, end: finish, text: empty ? `{} ${kept}` : kept };
   }
   if (empty) return { start, end: finish, text };
@@ -159,15 +182,21 @@ function removeFlow(
       retained++;
       continue;
     }
-    const start = pair.key.range[0];
-    const end = (pair.value ?? pair.key).range[1];
+    const start = pairStart(pair);
+    const end = flowEnd(pair);
     const gap =
       source.slice(map.range[0], start).match(/,([ \t]+)$/)?.[1] ?? "";
     const line = source.lastIndexOf("\n", start - 1) + 1;
     const comma = separators[index];
     const through = comma === end ? end + 1 : end;
     const nl = /^[ \t]*\r?\n/.exec(source.slice(through));
-    if (line > map.range[0] && !source.slice(line, start).trim() && nl) {
+    const kept = keyComments(source, pair, end);
+    if (kept) {
+      const suffix = nl
+        ? ""
+        : (source.includes("\r\n") ? "\r\n" : "\n") + indent(source, start);
+      edits.push({ start, end: through, text: kept + suffix });
+    } else if (line > map.range[0] && !source.slice(line, start).trim() && nl) {
       edits.push({ start: line, end: through + nl[0].length, text: "" });
     } else {
       edits.push({ start: start - gap.length, end: through, text: "" });

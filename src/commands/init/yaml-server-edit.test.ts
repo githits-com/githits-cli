@@ -148,4 +148,50 @@ describe("Hermes YAML source edits", () => {
       "File left unchanged",
     );
   });
+  it("keeps a flow value on a separate line inside a flow mapping", () => {
+    const source = "mcp_servers: { GitHits:\n    {command: old} }\n";
+    expect(add(source)).toEqual({
+      status: "updated",
+      content: source.replace("{command: old}", "{ url: fixture }"),
+    });
+  });
+  it("replaces a null on the next line inside a flow mapping", () => {
+    expect(add("mcp_servers: { GitHits:\n    null }\n")).toEqual({
+      status: "updated",
+      content: "mcp_servers: { GitHits:\n    { url: fixture } }\n",
+    });
+  });
+  it("removes the explicit key indicator with the entry", () => {
+    expect(remove("mcp_servers:\n  ? GitHits\n  : {url: old}\n")).toEqual({
+      status: "removed",
+      content: "mcp_servers:\n  {}\n",
+    });
+    expect(remove("mcp_servers: { ? GitHits: {url: old} }\n")).toEqual({
+      status: "removed",
+      content: "mcp_servers: {  }\n",
+    });
+  });
+  it("inserts before standalone flow footer comments", () => {
+    const source = "mcp_servers: {\n  x: {}, # inline\n  # footer\n}\n";
+    const after = source.replace(
+      "  # footer",
+      "  GitHits: { url: fixture },\n  # footer",
+    );
+    expect(add(source)).toEqual({ status: "added", content: after });
+    expect(remove(after)).toEqual({ status: "removed", content: source });
+  });
+  it("adds after a flow implicit null without moving trailing whitespace", () => {
+    const source = "mcp_servers: {other: }";
+    const after = "mcp_servers: {other:, GitHits: { url: fixture } }";
+    expect(add(source)).toEqual({ status: "added", content: after });
+    expect(remove(after)).toEqual({ status: "removed", content: source });
+  });
+  it("keeps a flow key-line comment on removal", () => {
+    const source =
+      "mcp_servers: {\n  GitHits: # note\n    {url: old},\n  other: {}\n}\n";
+    expect(remove(source)).toEqual({
+      status: "removed",
+      content: "mcp_servers: {\n  # note\n  other: {}\n}\n",
+    });
+  });
 });
