@@ -5610,6 +5610,23 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
       HERMES_HOME: join(isolated.root, ".hermes"),
       PI_CODING_AGENT_DIR: join(isolated.root, ".pi", "agent"),
     };
+    const projectHelp = await runCliWithEnv(
+      ["init", "--project", "--remote", "--no-guidance"],
+      initEnv,
+    );
+    const projectCommands = projectHelp.stdout
+      .split("\n")
+      .filter((line) => line.includes("npx -y githits@latest init"));
+    assert(
+      projectHelp.exitCode === 0 &&
+        projectCommands.length === 3 &&
+        projectCommands.every(
+          (line) =>
+            line.includes("init --project ") &&
+            line.includes("--remote --no-guidance"),
+        ),
+      "non-interactive init should retain project scope through detection, installation and verification",
+    );
     const remoteDetection = await runCliWithEnv(
       ["init", "--remote", "--no-guidance", "--detect-agents", "--json"],
       initEnv,

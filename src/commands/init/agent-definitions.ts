@@ -34,6 +34,8 @@ export type NonEmptyCliCommands = [CliCommand, ...CliCommand[]];
  * Supports multi-step installs (e.g., legacy cleanup followed by MCP add).
  */
 export interface CliSetup {
+  /** Config location for recovery when the host CLI owns the probe. */
+  configPath?: string;
   method: "cli";
   /** One or more commands to execute sequentially */
   commands: CliCommand[];
@@ -792,6 +794,7 @@ const codexCli: AgentDefinition = {
   detectBinary: isCodexExecutableAvailable,
   getSetupConfig: (fs) => ({
     method: "cli",
+    configPath: fs.joinPath(getCodexHome(fs), "config.toml"),
     commands: [
       {
         command: "codex",
