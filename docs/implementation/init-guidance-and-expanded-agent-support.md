@@ -8,6 +8,22 @@ selector. This document records the shipped
 selection model, skill placement, migration behavior, and human-readable
 output contract.
 
+## Host definitions
+
+`crates/githits/data/init-hosts.json` owns the ordered agent list, detection
+rules, path templates, setup methods and MCP entry shapes. TypeScript imports
+it directly and the native CLI embeds it. Each host implementation resolves
+paths and runs availability probes at runtime. Project paths are relative to
+the selected project. The first component of a user or detection path names
+a platform or agent root. A directory link keeps a legacy file descriptor
+for inspection and uninstall. Skill locations remain in
+`crates/githits/data/installed-mcp-skill.json`.
+
+With workspace dependencies installed, run
+`cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
+to compare the TypeScript factories and native host definitions in isolated
+homes with stub commands.
+
 ## Setup and selection
 
 Interactive setup and staged `--install-agents` setup use the same per-agent

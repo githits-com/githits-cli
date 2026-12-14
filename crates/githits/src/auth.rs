@@ -12,7 +12,7 @@ mod storage;
 
 use crate::app_config::{ConfigFile, default_config_path, read_config_file};
 use crate::{Failure, auth_failure, configuration, service_url};
-pub(crate) use auto_login::AutoLogin;
+pub(crate) use auto_login::{AutoLogin, LoginService};
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, ApiError, BearerToken, Url};
 #[cfg(test)]
@@ -81,6 +81,7 @@ pub struct Environment {
 impl Environment {
     pub fn from_env() -> Result<Self, Failure> {
         let development = is_development()?;
+        crate::attribution::validate_session_override()?;
         let app_url = if development {
             "https://dev.githits.com/"
         } else {
@@ -246,10 +247,10 @@ pub(crate) fn auth_scope() -> String {
 }
 
 pub(crate) fn is_development() -> Result<bool, Failure> {
-    match env::var("GITHITS_ENV").ok().as_deref() {
-        Some("dev") => Ok(true),
-        None | Some("prod") => Ok(false),
-        Some(value) if value.trim().is_empty() => Ok(false),
+    match env::var("GITHITS_ENV").as_deref() {
+        Ok("dev") => Ok(true),
+        Err(env::VarError::NotPresent) | Ok("prod") => Ok(false),
+        Ok(value) if value.trim().is_empty() => Ok(false),
         _ => Err(configuration("Invalid GITHITS_ENV: use prod or dev.")),
     }
 }
@@ -575,7 +576,10 @@ mod tests {
         server.abort();
 
         assert_eq!(error.code, "TIMEOUT");
-        assert_eq!(error.message, "GitHits OAuth request timed out.");
+        assert_eq!(
+            error.message,
+            "The GitHits sign-in service did not respond in time."
+        );
         assert!(error.retryable);
         assert_eq!(submitted.load(Ordering::Relaxed), 1);
     }

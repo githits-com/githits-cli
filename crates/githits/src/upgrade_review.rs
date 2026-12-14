@@ -43,7 +43,7 @@ pub(crate) struct UpgradeReviewArgs {
 }
 
 impl UpgradeReviewArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<crate::AutoLogin>) -> ExitCode {
         let options = UpgradeReviewTextOptions {
             syntax: UpgradeReviewSyntax::Cli,
             width: terminal::stdout_width(80),
@@ -60,8 +60,9 @@ impl UpgradeReviewArgs {
             self.spec.as_deref().unwrap_or_default(),
             format,
             options.width,
-            async |environment, credential| {
-                let query = self.prepare(format)?;
+            auto_login,
+            self.prepare(format),
+            async |query, environment, credential| {
                 let outcome = query.run(&client(environment, credential)?).await?;
                 Ok(render(&outcome, format, options))
             },

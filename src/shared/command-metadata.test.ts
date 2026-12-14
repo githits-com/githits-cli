@@ -3,6 +3,7 @@ import { Command } from "commander";
 import {
   registerCliCommands,
   registerRequestedCliCommands,
+  requestValidators,
 } from "../cli/register-commands.js";
 import { getCommandPath } from "./auto-login.js";
 import {
@@ -38,6 +39,11 @@ describe("authenticated command metadata", () => {
       AUTHENTICATED_COMMANDS.map((entry) => [entry.path, entry]),
     );
     expect(eligible.size).toBe(AUTHENTICATED_COMMANDS.length);
+    // Settings prompts and per-ID advisory results determine if a request is needed.
+    const eager = [...eligible.keys()].filter(
+      (path) => path.split(" ")[0] !== "settings" && path !== "vulns",
+    );
+    expect(Object.keys(requestValidators).sort()).toEqual(eager.sort());
 
     const program = new Command().name("githits");
     registerCliCommands(program);

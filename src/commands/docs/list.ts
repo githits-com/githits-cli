@@ -51,15 +51,7 @@ export async function docsListAction(
       );
     }
 
-    const parsed = parsePackageSpec(spec);
-    const limit = parseLimitOption(options.limit);
-    const build = buildListPackageDocsParams({
-      registry: parsed.registry,
-      packageName: parsed.name,
-      version: parsed.version,
-      limit,
-      after: options.after,
-    });
+    const build = prepareDocsList(spec, options);
     const spinner = startSpinner(SPINNER_MESSAGES.docs, !options.json);
     const result = await deps.packageIntelligenceService
       .listPackageDocs(build.params)
@@ -143,4 +135,29 @@ export function registerDocsListCommand(docsCommand: Command): Command {
         mcpUrl: deps.mcpUrl,
       });
     });
+}
+
+function prepareDocsList(
+  spec: string,
+  options: DocsListCommandOptions,
+): ReturnType<typeof buildListPackageDocsParams> {
+  const parsed = parsePackageSpec(spec);
+  const limit = parseLimitOption(options.limit);
+  return buildListPackageDocsParams({
+    registry: parsed.registry,
+    packageName: parsed.name,
+    version: parsed.version,
+    limit,
+    after: options.after,
+  });
+}
+
+export function validateDocsListBeforeAction(command: Command): void {
+  const [spec] = command.processedArgs as [string];
+  const options = command.opts<DocsListCommandOptions>();
+  try {
+    prepareDocsList(spec, options);
+  } catch (error) {
+    handleDocsListError(error, options.json ?? false);
+  }
 }

@@ -93,6 +93,10 @@ jobs:
               if: steps.version.outputs.should_release == 'true'
               run: bun install --frozen-lockfile
 
+            - name: Validate CLI and plugin versions before tagging
+              if: steps.version.outputs.should_release == 'true'
+              run: bun run plugins:check
+
             - name: Build
               if: steps.version.outputs.should_release == 'true'
               run: bun run build

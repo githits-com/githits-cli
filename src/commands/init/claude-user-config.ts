@@ -1,6 +1,5 @@
+import catalog from "../../../crates/githits/data/init-hosts.json";
 import type { FileSystemService } from "../../services/filesystem-service.js";
-
-const CLAUDE_USER_CONFIG_FILE = ".claude.json";
 
 /** Invocation shape used to identify the configured GitHits MCP server. */
 export interface ClaudeMcpInvocation {
@@ -42,7 +41,7 @@ export function resolveClaudeUserConfigPath(
     configDir === undefined || configDir === ""
       ? fileSystem.getHomeDir()
       : configDir,
-    CLAUDE_USER_CONFIG_FILE,
+    catalog.claudeUserConfig,
   );
 }
 

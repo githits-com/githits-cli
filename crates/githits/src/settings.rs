@@ -214,6 +214,7 @@ impl SettingsArgs {
         };
         let base = accounts_url()?;
         let auto_login = auth::AutoLogin {
+            service: auth::LoginService::Accounts,
             continuation,
             json: self.json,
         };

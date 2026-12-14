@@ -2,7 +2,9 @@ import {
   type AdvisoryLookup,
   AdvisoryLookupError,
   type AdvisoryService,
+  getEnvSessionId,
   normalizeAdvisoryId,
+  SessionIdConfigError,
 } from "@githits/core-internal";
 import type { Command } from "commander";
 import { createContainer } from "../container.js";
@@ -109,7 +111,7 @@ function classify(result: VulnsResult): VulnsResult {
 export async function readAdvisoryReports(
   inputs: string[],
   detailed: boolean,
-  service: AdvisoryService,
+  source: AdvisoryService | (() => Promise<AdvisoryService>),
 ): Promise<VulnsResult[]> {
   const results: VulnsResult[] = [];
   const pending: Array<{ result: VulnsResult; id: string }> = [];
@@ -121,6 +123,17 @@ export async function readAdvisoryReports(
     } catch (error) {
       result.error = mapVulnsError(error);
     }
+  }
+  if (pending.length === 0) return results;
+  let service: AdvisoryService;
+  try {
+    service = typeof source === "function" ? await source() : source;
+  } catch (error) {
+    // Session validation moved ahead of login, but its diagnostic still
+    // belongs to each lookup. Login and container failures remain global.
+    if (!(error instanceof SessionIdConfigError)) throw error;
+    for (const { result } of pending) result.error = mapVulnsError(error);
+    return results;
   }
   let stopped: VulnsError | undefined;
   for (const input of pending) {
@@ -216,7 +229,7 @@ export async function readAdvisoryReports(
 export async function vulnsAction(
   ids: string[],
   options: VulnsOptions,
-  deps: { advisoryService: AdvisoryService },
+  deps: { advisoryService: AdvisoryService | (() => Promise<AdvisoryService>) },
 ): Promise<void> {
   const results = await readAdvisoryReports(
     ids,
@@ -236,7 +249,10 @@ export async function vulnsAction(
     process.exitCode = 1;
 }
 
-export function registerVulnsCommand(program: Command): Command {
+export function registerVulnsCommand(
+  program: Command,
+  autoLogin?: (command: Command) => Promise<void>,
+): Command {
   return program
     .command("vulns")
     .summary("Look up CVE/OSV IDs and their known affected packages")
@@ -272,8 +288,13 @@ IDs are case-sensitive; input order and duplicates are preserved.`)
       "--json",
       "Emit compact package evidence, sources, coverage and recovery actions",
     )
-    .action(async (ids: string[], options: VulnsOptions) => {
-      const deps = await createContainer();
-      await vulnsAction(ids, options, deps);
+    .action(async (ids: string[], options: VulnsOptions, command: Command) => {
+      await vulnsAction(ids, options, {
+        advisoryService: async () => {
+          getEnvSessionId();
+          await autoLogin?.(command);
+          return (await createContainer()).advisoryService;
+        },
+      });
     });
 }

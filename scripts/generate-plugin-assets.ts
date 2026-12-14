@@ -1,7 +1,9 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import semver from "semver";
 import { parse as parseYaml } from "yaml";
+import { FileSystemServiceImpl } from "../src/services/filesystem-service.js";
 
 export const CANONICAL_SKILL_NAMES = [
   "githits-code",
@@ -158,7 +160,12 @@ export function createPluginAssetInputs(
   skillNames: string[],
 ): PluginAssetInputs {
   const name = requireString(packageJson.name, "package.json#name");
-  const version = requireString(packageJson.version, "package.json#version");
+  const version = packageJson.version;
+  // npm normalizes prefixes, whitespace and build metadata. Every host must
+  // report exactly the version npm will use.
+  if (typeof version !== "string" || semver.valid(version) !== version) {
+    throw new Error("Expected a canonical npm version in package.json#version");
+  }
   const serverVersion = requireString(
     serverJson.version,
     "server.json#version",
@@ -534,6 +541,38 @@ async function assertInternalSkills(root: string): Promise<void> {
   }
 }
 
+/** Change only the host version in the two Cargo-owned files, preserving
+ * dependency versions, comments, line endings and the lockfile format. */
+async function nativeVersionAssets(
+  root: string,
+  version: string,
+): Promise<GeneratedPluginAsset[]> {
+  const changes: GeneratedPluginAsset[] = [];
+  for (const [path, header] of [
+    ["crates/githits/Cargo.toml", "[package]"],
+    ["Cargo.lock", "[[package]]"],
+  ] as const) {
+    const source = await readFile(join(root, path), "utf8");
+    // Match by package table, independent of field order and comments.
+    const sections = source.split(/(?=^[ \t]*\[)/m);
+    const hosts = sections.filter(
+      (section) =>
+        section.trimStart().startsWith(header) &&
+        /^[ \t]*name[ \t]*=[ \t]*["']githits["']/m.test(section),
+    );
+    const host = hosts[0];
+    const field = /^([ \t]*version[ \t]*=[ \t]*)(["'])[^"'\r\n]*\2/gm;
+    if (hosts.length !== 1 || !host || host.match(field)?.length !== 1) {
+      throw new Error(`Expected one githits package version in ${path}`);
+    }
+    const updated = host.replace(field, `$1$2${version}$2`);
+    if (updated !== host) {
+      changes.push({ path, content: source.replace(host, () => updated) });
+    }
+  }
+  return changes;
+}
+
 export async function generatePluginAssets(
   options: GeneratePluginAssetsOptions = {},
 ): Promise<GeneratedPluginAsset[]> {
@@ -548,9 +587,9 @@ export async function generatePluginAssets(
   );
   const skillNames = await discoverSkillNames(root);
   await assertInternalSkills(root);
-  const assets = renderPluginAssets(
-    createPluginAssetInputs(packageJson, serverJson, skillNames),
-  );
+  const inputs = createPluginAssetInputs(packageJson, serverJson, skillNames);
+  const assets = renderPluginAssets(inputs);
+  const nativeChanges = await nativeVersionAssets(root, inputs.version);
   const claudePayload = await renderClaudePayload(root, assets, skillNames);
   assets.push(...claudePayload);
 
@@ -576,6 +615,16 @@ export async function generatePluginAssets(
   }
 
   const stalePaths: string[] = [];
+  for (const change of nativeChanges) {
+    if (options.check) {
+      stalePaths.push(change.path);
+    } else {
+      await new FileSystemServiceImpl().atomicWriteFile(
+        join(root, change.path),
+        change.content,
+      );
+    }
+  }
   for (const asset of assets) {
     const outputPath = join(root, asset.path);
     if (options.check) {

@@ -804,45 +804,38 @@ artifacts. Land the dispatch-only workflow on the [default branch](https://docs.
 before its first manual run. Dispatch with that branch as the workflow
 `ref` and the full implementation PR head SHA as a required input. Check
 out that exact commit in each job and record it in the artifact manifest.
-The six builds are a cutover gate outside required PR checks. Keep the
+The five builds are a cutover gate outside required PR checks. Keep the
 published TypeScript entry point, release workflows and registry untouched until host
 parity, tool parity and public API availability are verified. No registry
 credentials, signing services, tags, publication or deployment.
 
-#### Proposed targets pending approval
+#### Approved five-target matrix
 
-Use Node's `process.platform` and `process.arch` for selection. The proposed
-matrix covers x64 and arm64 for each OS, including users of native Windows
-Arm Node. GitHub lists [matching hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
-for all six builds. Check the chosen images against the pinned Rust and Node
-toolchains before making them required.
+Use Node's `process.platform` and `process.arch` for selection. The root
+CLI's `src/cli/native-targets.mjs` drives the launcher, platform packages
+and [hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+Check the images against the pinned Rust and Node toolchains.
 
-| npm os | x64 Rust target | arm64 Rust target | Native runners (x64, arm64) |
+| npm os | npm cpu | Rust target | Runner |
 | --- | --- | --- | --- |
-| darwin | `x86_64-apple-darwin` | `aarch64-apple-darwin` | `macos-15-intel`, `macos-15` |
-| win32 | `x86_64-pc-windows-msvc` | `aarch64-pc-windows-msvc` | `windows-2022`, `windows-11-arm` |
-| linux | `x86_64-unknown-linux-musl` | `aarch64-unknown-linux-musl` | `ubuntu-24.04`, `ubuntu-24.04-arm` |
+| darwin | arm64 | `aarch64-apple-darwin` | `macos-15` |
+| linux | x64 | `x86_64-unknown-linux-musl` | `ubuntu-24.04` |
+| linux | arm64 | `aarch64-unknown-linux-musl` | `ubuntu-24.04-arm` |
+| win32 | x64 | `x86_64-pc-windows-msvc` | `windows-2022` |
+| win32 | arm64 | `aarch64-pc-windows-msvc` | `windows-11-arm` |
 
-The [public npm counts](https://github.com/npm/registry/blob/main/docs/download-counts.md)
-give package and version totals. The [GitHits monthly response](https://api.npmjs.org/downloads/point/2026-11-14:2026-12-13/githits)
-gave 11,618 downloads without OS or architecture. This gives no measured
-share for any target. Dropping Windows arm64 saves one build and excludes
-native Arm Node there. At cutover, users outside the matrix (for example
-Linux arm32 or FreeBSD) lose the CLI on `latest`. Give the last TypeScript
-version to pin while it remains supported. The alternative is to delay the
-switch and keep shipping TypeScript to all current users. There is no
-TypeScript fallback inside the proposed launcher.
+Intel macOS users stay on the last TypeScript version at cutover. Give
+the exact version to pin in the release notes for users outside the
+matrix. The native launcher has no TypeScript fallback.
 
-Prefer one static musl executable per Linux CPU. The ARM64 prototype ran on
+Use one static musl executable per Linux CPU. The ARM64 prototype ran on
 Alpine, with comparable loopback package batch times on GNU and musl.
 Prove both final executables have no ELF interpreter or shared-library
 requirements and run each unchanged in pinned Alpine and stock glibc images
 without libdbus. Verify DNS, loopback API requests, system TLS trust and PEM
 overrides with the existing native TLS fixture. Run the private session bus
 Secret Service interoperability fixture against each final executable. A
-failure blocks the baseline decision. Separate GNU and musl builds would
-increase six packages to eight, require libc selection and a tested glibc
-floor, and are worth considering if the static artifacts fail these checks.
+failure blocks cutover until the approved Linux targets pass.
 
 #### Build and collect one version
 
@@ -869,7 +862,7 @@ floor, and are worth considering if the static artifacts fail these checks.
    `// @ts-check`. Copy it verbatim to the staged executable entry only for
    the native candidate. Leave the published bunup build unchanged.
    Leave the private CLI package placeholder unchanged. One target table
-   drives CI, packaging and launcher mapping. Stage the proposed
+   drives CI, packaging and launcher mapping. Stage
    `@githits/cli-<os>-<cpu>@V` with npm `os` and `cpu` restrictions, license
    and only its executable (`bin/githits` or `bin/githits.exe`). Stage
    `githits@V` with exact `optionalDependencies` for every approved target.
@@ -903,7 +896,7 @@ floor, and are worth considering if the static artifacts fail these checks.
   for the launcher and only the matching platform tarball. Verify binary
   bytes against the build digest and exercise the installed shims including
   both `githits.cmd` and `githits.ps1`. Import the version and resolve types
-  in a separate consumer. Run the pinned Node version on all six targets.
+  in a separate consumer. Run the pinned Node version on all five targets.
   Repeat fresh and upgrade cases on Linux and Windows x64 with the engine
   floor Node 20.18.1 and its npm 10. Run a Linux x64 `bunx githits@latest`
   launch against the fixture and verify ephemeral behavior.
@@ -964,11 +957,7 @@ floor, and are worth considering if the static artifacts fail these checks.
 
 Record compressed tarball sizes and compare cold and warm npx time to MCP
 initialization with the TypeScript control using the same loopback registry
-and runner. On each Linux CPU compare locked release GNU and musl builds
-on the same glibc runner with the prototype package batch and one large
-`grep --json` fixture. Hold payload and server constant, check equal results
-and record repeated elapsed times. Use measured compatibility and performance
-to decide the Linux baseline. Attach the artifact manifest, comparisons and
+and runner. Attach the artifact manifest, comparisons and
 platform gaps to the rehearsal PR.
 
 ### Distribution prerequisites outside the rehearsal

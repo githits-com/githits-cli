@@ -114,10 +114,8 @@ impl DiscoveryError {
     fn refresh_failure(self) -> Failure {
         match self {
             Self::Failed(error) => error,
-            Self::Status(status) => http_error("Failed to discover OAuth endpoints", status),
-            Self::InvalidJson | Self::MissingEndpoints => {
-                protocol_error("OAuth metadata missing required endpoints.")
-            }
+            Self::Status(status) => http_error("The GitHits sign-in service returned", status),
+            Self::InvalidJson | Self::MissingEndpoints => incomplete_response(),
         }
     }
 }
@@ -128,7 +126,7 @@ pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, 
     let response = http.get(discovery).send().await.map_err(request_error)?;
     if response.status() == StatusCode::TOO_MANY_REQUESTS {
         return Err(DiscoveryError::Failed(crate::rate_limited(
-            "GitHits OAuth request rate limited.",
+            "Too many GitHits sign-in requests.",
             &response,
         )));
     }
@@ -190,17 +188,21 @@ pub(super) async fn refresh(
         .map_err(network_error)?;
     let status = response.status();
     if status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(crate::rate_limited("GitHits OAuth request rate limited.", &response).into());
+        return Err(crate::rate_limited("Too many GitHits sign-in requests.", &response).into());
     }
     let bytes = response.bytes().await.map_err(network_error)?;
     if !status.is_success() {
         return Err(match classify_rejection(status, &bytes) {
             Some(rejection) => RefreshError::Rejected(rejection),
             None if status == StatusCode::GATEWAY_TIMEOUT => timeout_error().into(),
-            None => http_error("Token refresh failed", status).into(),
+            None => http_error(
+                "Could not refresh your GitHits sign-in: the sign-in service returned",
+                status,
+            )
+            .into(),
         });
     }
-    let invalid = || protocol_error("Token response missing required fields.");
+    let invalid = incomplete_response;
     decode_tokens(
         serde_json::from_slice(&bytes).map_err(|_| invalid())?,
         false,
@@ -369,7 +371,7 @@ fn login_http_error(
     bytes: &[u8],
     sensitive: &[&str],
 ) -> Failure {
-    let mut error = http_error(message, status);
+    let mut error = http_error(&format!("{message} with"), status);
     let body = serde_json::from_slice::<Value>(bytes).unwrap_or_default();
     let detail = ["detail", "error_description", "message", "msg", "error"]
         .into_iter()
@@ -419,10 +421,17 @@ pub(super) fn protocol_error(message: impl Into<String>) -> Failure {
     Failure::new("PROTOCOL_ERROR", message, false)
 }
 
+fn incomplete_response() -> Failure {
+    Failure {
+        details: Some(json!({"action": "If this keeps happening, contact support@githits.com."})),
+        ..protocol_error("The GitHits sign-in service returned an incomplete response.")
+    }
+}
+
 fn http_error(message: &str, status: StatusCode) -> Failure {
     Failure::new(
         "BACKEND_ERROR",
-        format!("{message} with HTTP {}.", status.as_u16()),
+        format!("{message} HTTP {}.", status.as_u16()),
         status.is_server_error(),
     )
 }
@@ -433,14 +442,18 @@ fn network_error(error: reqwest::Error) -> Failure {
     } else {
         Failure::new(
             "NETWORK",
-            "Could not reach the GitHits OAuth endpoint.",
+            "Could not reach the GitHits sign-in service.",
             true,
         )
     }
 }
 
 fn timeout_error() -> Failure {
-    Failure::new("TIMEOUT", "GitHits OAuth request timed out.", true)
+    Failure::new(
+        "TIMEOUT",
+        "The GitHits sign-in service did not respond in time.",
+        true,
+    )
 }
 
 fn classify_rejection(status: StatusCode, bytes: &[u8]) -> Option<Rejection> {
@@ -524,7 +537,10 @@ mod tests {
         let failure = network_error(error);
         assert_eq!(failure.code, "TIMEOUT");
         assert!(failure.retryable);
-        assert_eq!(failure.message, "GitHits OAuth request timed out.");
+        assert_eq!(
+            failure.message,
+            "The GitHits sign-in service did not respond in time."
+        );
     }
 
     #[test]
