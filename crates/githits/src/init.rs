@@ -56,7 +56,8 @@ pub struct Host {
     key: Option<String>,
     server_name: Option<String>,
     user_server_name: Option<String>,
-    format: Option<String>,
+    #[serde(default)]
+    format: ConfigFormat,
     local: Shape,
     remote: Shape,
     project_local: Option<Shape>,
@@ -68,6 +69,15 @@ pub struct Host {
 enum Probe {
     Version,
     Global,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConfigFormat {
+    #[default]
+    Json,
+    Yaml,
+    Toml,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
@@ -112,7 +122,7 @@ pub enum Profile {
 pub struct Route<'a> {
     pub method: Method,
     pub path: PathBuf,
-    pub format: &'a str,
+    pub format: ConfigFormat,
     pub key: &'a str,
     pub server_name: &'a str,
     pub shape: Shape,
@@ -148,20 +158,24 @@ impl Paths<'_> {
         let home = self.home;
         let var = self.variable;
         let app = || match env::consts::OS {
-            "windows" => var("APPDATA").map_or_else(|| home.join("AppData/Roaming"), PathBuf::from),
-            "macos" => home.join("Library/Application Support"),
+            "windows" => {
+                var("APPDATA").map_or_else(|| join(home, "AppData/Roaming"), PathBuf::from)
+            }
+            "macos" => join(home, "Library/Application Support"),
             _ => home.join(".config"),
         };
         let base = match root {
             "home" => home.into(),
             "app" => app(),
             "local" => {
-                var("LOCALAPPDATA").map_or_else(|| home.join("AppData/Local"), PathBuf::from)
+                var("LOCALAPPDATA").map_or_else(|| join(home, "AppData/Local"), PathBuf::from)
             }
             "data" if cfg!(any(windows, target_os = "macos")) => app(),
-            "data" => var("XDG_DATA_HOME").map_or_else(|| home.join(".local/share"), PathBuf::from),
-            "opencode" if cfg!(windows) => app().join("opencode"),
-            "opencode" => home.join(".config/opencode"),
+            "data" => {
+                var("XDG_DATA_HOME").map_or_else(|| join(home, ".local/share"), PathBuf::from)
+            }
+            "opencode" if cfg!(windows) => join(&app(), "opencode"),
+            "opencode" => join(home, ".config/opencode"),
             "claude" => {
                 let base = var("CLAUDE_CONFIG_DIR")
                     .filter(|s| !s.is_empty())
@@ -190,7 +204,7 @@ impl Paths<'_> {
                     "HERMES_HOME"
                 });
                 match value.as_deref().unwrap_or_default().trim() {
-                    "" => home.join(if pi { ".pi/agent" } else { ".hermes" }),
+                    "" => join(home, if pi { ".pi/agent" } else { ".hermes" }),
                     "~" => home.to_owned(),
                     s if s.starts_with("~/") => join(home, &s[2..]),
                     s => PathBuf::from(s),
@@ -253,7 +267,7 @@ impl Catalog {
             path,
             method,
             key: host.key.as_deref().unwrap_or("mcpServers"),
-            format: host.format.as_deref().unwrap_or("json"),
+            format: host.format,
             server_name: name.or(host.server_name.as_deref()).unwrap_or("GitHits"),
             shape: shape.unwrap_or(if remote { host.remote } else { host.local }),
             http: remote || host.local == Shape::Url,

@@ -7,7 +7,8 @@ mod dependencies;
 mod doctor;
 mod example;
 mod grep;
-pub mod init;
+#[expect(dead_code, reason = "init status will consume the host catalog")]
+mod init;
 mod list;
 mod mcp;
 mod mcp_skill;
