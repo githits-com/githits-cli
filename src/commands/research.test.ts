@@ -706,6 +706,23 @@ describe("researchAction", () => {
     );
   });
 
+  it("stops waiting when the service leaves a response body pending on abort", async () => {
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    const ask: CliAsk = () => {
+      queueMicrotask(() => controller.abort(reason));
+      return new Promise(() => {});
+    };
+    await expect(
+      researchAction(
+        "npm:example",
+        "How?",
+        {},
+        createDeps(ask, { signal: controller.signal }),
+      ),
+    ).rejects.toBe(reason);
+  });
+
   it("propagates caller cancellation after stopping progress output", async () => {
     const controller = new AbortController();
     const reason = new Error("cancelled");

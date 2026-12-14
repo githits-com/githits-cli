@@ -1,6 +1,8 @@
 import {
+  AgenticAskInterruptedError,
   type AgenticAskService,
   normalizeAgenticAskThreadId,
+  readAgenticAskResponseId,
 } from "@githits/core-internal";
 import {
   AuthRequiredError,
@@ -86,16 +88,16 @@ export async function researchAction(
             ...(progress ? { progress } : {}),
           }
         : undefined;
-    const result =
+    const request =
       options.sourceFormat === "url"
-        ? await deps.agenticAskService.ask(
+        ? deps.agenticAskService.ask(
             { ...subject, question, sourceFormat: "url" },
             requestOptions,
           )
-        : await deps.agenticAskService.ask(
-            { ...subject, question },
-            requestOptions,
-          );
+        : deps.agenticAskService.ask({ ...subject, question }, requestOptions);
+    const result = deps.signal
+      ? await waitForAnswer(request, deps.signal)
+      : await request;
     progress?.end();
     spinner.stop();
     if (options.json) {
@@ -106,7 +108,8 @@ export async function researchAction(
   } catch (error) {
     progress?.end();
     spinner.stop();
-    if (isCallerCancellation(error, deps.signal)) throw error;
+    const interrupted = error instanceof ResearchInterrupt;
+    if (!interrupted && isCallerCancellation(error, deps.signal)) throw error;
     const failure = mapAgenticAskError(
       error,
       "threadId" in subject ? subject.threadId : undefined,
@@ -161,7 +164,7 @@ export async function researchAction(
         ].join("\n"),
       );
     }
-    process.exit(1);
+    process.exit(interrupted ? 130 : 1);
   }
 }
 
@@ -188,6 +191,22 @@ export function buildResearchDiscoveryExample(
 /** Print backend-owned Markdown through the terminal safety boundary. */
 export function formatAgenticAskHumanResponse(response: unknown): string {
   return sanitizeTerminalMarkdown(extractAgenticAskDisplay(response));
+}
+
+// A fetch implementation can leave a body read pending after aborting the request.
+// The CLI must stop waiting even when the transport has not finished closing.
+function waitForAnswer<T>(
+  request: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    void request
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
 }
 
 function isCallerCancellation(
@@ -291,6 +310,23 @@ const DESCRIPTION = `Answer a question about an open-source package or repositor
 
 If candidates return, retry with the matching project as target; never guess. Reuse \`--thread\` and state scope changes. Respect retry delays and daily resets. After failure, use a direct lookup for a specific gap.`;
 
+class ResearchInterrupt extends AgenticAskInterruptedError {
+  constructor(response?: Response) {
+    super(
+      readAgenticAskResponseId(
+        response?.headers.get("X-GitHits-Tool-Call-Id") ?? null,
+      ),
+      readAgenticAskResponseId(
+        response?.headers.get("X-GitHits-Thread-Id") ?? null,
+      ),
+    );
+    this.message =
+      response?.ok || this.toolCallId || this.threadId
+        ? "GitHits received your Research request. Do not resubmit automatically."
+        : "GitHits may have received your Research request. Do not resubmit automatically.";
+  }
+}
+
 export function registerResearchCommand(program: Command): Command {
   return program
     .command("research")
@@ -326,7 +362,19 @@ export function registerResearchCommand(program: Command): Command {
           question,
           options.thread,
         );
+        const controller = new AbortController();
+        let response: Response | undefined;
+        const interrupt = (): void =>
+          controller.abort(new ResearchInterrupt(response));
         const deps = await createContainer({
+          onResearchAttempt: (received) => {
+            response = received;
+            // Do not suggest a run while refreshing a rejected sign-in.
+            process.off("SIGINT", interrupt);
+            if (received?.status !== 401 && received?.status !== 403) {
+              process.once("SIGINT", interrupt);
+            }
+          },
           openProviderRecovery:
             !options.json &&
             Boolean(process.stdin.isTTY && process.stdout.isTTY),
@@ -337,9 +385,11 @@ export function registerResearchCommand(program: Command): Command {
             agenticAskService: deps.agenticAskService,
             hasValidToken: deps.hasValidToken,
             mcpUrl: deps.mcpUrl,
+            signal: controller.signal,
             progress,
           });
         } finally {
+          process.off("SIGINT", interrupt);
           // An open progress socket must not keep the process alive.
           progress?.close();
         }

@@ -84,6 +84,12 @@ deadline should explicitly set `timeoutMs: 210_000` to leave time for
 authentication and delivery of the recovery message. MCP clients with a
 short default request timeout need a longer per-tool timeout for research.
 
+After dispatch, Ctrl-C stops the TypeScript CLI with exit status 130 and
+prints Agent sessions guidance on stderr. Receipt is uncertain until the
+client receives successful response headers or run IDs. Text and JSON keep
+known run and thread IDs, falling back to the submitted thread ID. Initial
+sign-in and refresh after a rejected sign-in remain silent on Ctrl-C.
+
 A proven connection failure permits retry. After a response interruption,
 client deadline, unreadable success response or ambiguous gateway failure,
 the run may have completed.

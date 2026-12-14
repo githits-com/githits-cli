@@ -7,6 +7,8 @@ import pty
 import re
 import selectors
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -63,6 +65,27 @@ class Fixture(BaseHTTPRequestHandler):
         self.server.requests.append((self.command, path))
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
+        if self.server.mode.startswith("interrupt") and path in (DISCOVER, "/ask", RESEARCH_STREAM):
+            if self.server.mode == "interrupt-refresh" and path != DISCOVER:
+                self.reply({"code": "AUTHENTICATION_REQUIRED", "detail": "Refresh sign-in."}, 401)
+                return
+            if self.server.mode == "interrupt-headers":
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16384)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream" if path == RESEARCH_STREAM else "application/json")
+                self.send_header("X-GitHits-Tool-Call-Id", "01900000-0000-7000-8000-000000000002")
+                self.send_header("X-GitHits-Thread-Id", "01900000-0000-7000-8000-000000000001")
+                self.end_headers()
+                # Make the client consume the headers and start reading the body.
+                self.wfile.write(b": waiting\n\n" * 200_000 if path == RESEARCH_STREAM else b"{" + b" " * 2_000_000)
+            self.server.received.set()
+            # Keep the response pending until the client disconnects.
+            self.connection.settimeout(10)
+            try:
+                self.rfile.read(1)
+            except ConnectionResetError:
+                pass  # The interrupted process can reset a partially read response.
+            return
         if path == DISCOVER:
             self.reply({f"{name}_endpoint": self.server.base + route for name, route in [
                 ("authorization", "/authorize"), ("registration", "/register"),
@@ -118,7 +141,7 @@ class Fixture(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PATCH = serve
 
 
-def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out, stderr_width):
+def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out, stderr_width, received):
     master, slave = pty.openpty()
     child = None
     try:
@@ -130,6 +153,9 @@ def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out, stderr_w
             stdout=slave if tty_out else subprocess.PIPE,
             stderr=slave if stderr_width else subprocess.PIPE,
         )
+        if mode.startswith("interrupt"):
+            assert received.wait(8), "No request to interrupt"
+            child.send_signal(signal.SIGINT)
         with selectors.DefaultSelector() as selector:
             if tty_out:
                 selector.register(master, selectors.EVENT_READ, "stdout")
@@ -185,6 +211,7 @@ def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out, stderr_w
 def run(server, entry, args, *, mode="success", tty=(True, True),
         confirmation=None, seed=None, accounts_url=None, stderr_width=None, overrides=None):
     server.mode, server.requests = mode, []
+    server.received = threading.Event()
     with tempfile.TemporaryDirectory(prefix="githits-auto-login-") as root:
         home = Path(root)
         # Intercept both native launchers and the TypeScript open package.
@@ -235,7 +262,7 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
                         "expiresAt": expires.isoformat(),
                     }},
                 }))
-        code, output = launch(entry, args, home, env, mode, confirmation, *tty, stderr_width)
+        code, output = launch(entry, args, home, env, mode, confirmation, *tty, stderr_width, server.received)
         assert not BROWSER_URL.search(output["stdout"].encode()), "OAuth URL on stdout"
         if seed in ("recent", "future"):
             assert not (auth / "metadata.json").exists(), "Missing credentials left a session hint"
@@ -373,6 +400,42 @@ def check_preparation(server, entry, native):
                     assert code == 1 and stdout == "" and not calls, (args, key, seed, calls)
                     error = json.loads(stderr)
                     assert error["code"] == "INVALID_ARGUMENT" and key in error["error"], error
+
+
+def check_research_interrupt(server, entry, research_path):
+    code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, mode="interrupt",
+                                      seed="expired", tty=(False, False))
+    assert code in (-signal.SIGINT, 130) and not stdout and not stderr, (code, stdout, stderr)
+    assert calls == [("GET", DISCOVER)], calls
+    code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, mode="interrupt-refresh",
+                                      seed="stored", tty=(False, False))
+    assert code in (-signal.SIGINT, 130) and not stdout and not stderr, (code, stdout, stderr)
+    assert calls == [("POST", research_path), ("GET", DISCOVER)], calls
+    code, stdout, stderr, calls = run(server, entry, [*RESEARCH_ARGS, "--json"],
+                                      mode="interrupt-headers", seed="env", tty=(False, False))
+    assert code == 130 and not stdout, (code, stdout, stderr)
+    body = json.loads(stderr)
+    assert body["tool_call_id"] == "01900000-0000-7000-8000-000000000002" and body["thread_id"] == "01900000-0000-7000-8000-000000000001", body
+    assert "GitHits received your Research request." in body["error"], body
+    thread = "018f47a6-7b32-7b1e-8f45-6a2d39c81720"
+    for json_mode in (False, True):
+        args = ["research", "--thread", thread, "Continue?"]
+        if json_mode:
+            args.append("--json")
+        code, stdout, stderr, calls = run(server, entry, args, mode="interrupt",
+                                         seed="env", tty=(False, False))
+        assert calls == [("POST", research_path)], calls
+        assert code == 130 and not stdout, (code, stdout, stderr)
+        if json_mode:
+            body = json.loads(stderr)
+            assert body["code"] == "NETWORK" and body["retryable"] is False
+            assert body["thread_id"] == thread
+            message = body["error"]
+        else:
+            assert f"Thread ID: {thread}" in stderr, stderr
+            message = " ".join(stderr.split())
+        assert "GitHits may have received your Research request." in message
+        assert "Open Agent sessions at https://app.githits.com/" in message
 
 
 def check_research_terminal(server, entry, research_path):
@@ -616,6 +679,7 @@ def main():
             ]:
                 check_research_terminal(server, entry, research_path)
                 if name == "TypeScript":
+                    check_research_interrupt(server, entry, research_path)
                     for key, value in [
                         ("GITHITS_ENV", "staging"), ("GITHITS_MCP_URL", "bad"),
                         ("GITHITS_API_URL", "bad"), ("GITHITS_CODE_NAV_URL", "bad"),

@@ -357,6 +357,8 @@ export interface Dependencies {
 }
 
 export interface CreateContainerOptions {
+  /** Observe each Research POST at dispatch and again when headers arrive. */
+  onResearchAttempt?: (response?: Response) => void;
   /** Enabled only by interactive CLI commands and local stdio MCP. */
   openProviderRecovery?: boolean;
   /** Resolve stored OAuth immediately. Disable for MCP startup to avoid keychain prompts until first tool use. */
@@ -441,7 +443,16 @@ function networkClients(
     authService,
     api() {
       const apiUrl = getApiUrl();
-      const ask = new AgenticAskServiceImpl(apiUrl, tokenProvider, fetchFn, {
+      const { onResearchAttempt } = options;
+      const askFetch = onResearchAttempt
+        ? ((async (...args: Parameters<typeof fetch>): Promise<Response> => {
+            onResearchAttempt();
+            const response = await fetchFn(...args);
+            onResearchAttempt(response);
+            return response;
+          }) as typeof fetch)
+        : fetchFn;
+      const ask = new AgenticAskServiceImpl(apiUrl, tokenProvider, askFetch, {
         ...serviceRuntime,
         timeoutMs: AGENTIC_ASK_REQUEST_TIMEOUT_MS,
       });
