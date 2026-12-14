@@ -14,11 +14,14 @@ pub(crate) fn default_api_url(development: bool) -> &'static str {
 }
 
 pub(crate) fn api_url(value: &OsStr) -> Result<Url, String> {
-    let url = value
-        .to_str()
-        .and_then(|value| Url::parse(value).ok())
-        .ok_or_else(|| invalid_url(PUBLIC_API_URL_ENV))?;
-    ApiClient::validate_base_url(&url).map_err(|_| invalid_transport(PUBLIC_API_URL_ENV))?;
+    service_base(value, PUBLIC_API_URL_ENV)
+}
+
+fn service_base(value: &OsStr, name: &str) -> Result<Url, String> {
+    let url = parse(value.to_str().ok_or_else(|| invalid_url(name))?, name)?;
+    // Transport was checked above. Both bases must also be safe to append routes to.
+    ApiClient::validate_base_url(&url)
+        .map_err(|_| format!("Invalid {name}: remove userinfo, query and fragment."))?;
     Ok(url)
 }
 
@@ -26,16 +29,7 @@ pub(crate) fn api_url(value: &OsStr) -> Result<Url, String> {
 pub(crate) fn accounts_override() -> Option<Result<String, String>> {
     const NAME: &str = "GITHITS_ACCOUNTS_URL";
     std::env::var_os(NAME).map(|value| {
-        let url = parse(value.to_str().ok_or_else(|| invalid_url(NAME))?, NAME)?;
-        if !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err(format!(
-                "Invalid {NAME}: remove userinfo, query and fragment."
-            ));
-        }
+        let url = service_base(&value, NAME)?;
         Ok(url.as_str().trim_end_matches('/').to_owned())
     })
 }

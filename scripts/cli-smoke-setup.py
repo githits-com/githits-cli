@@ -161,6 +161,54 @@ def decline_with_ctrl_d(cli, args, prompts, expected):
                     child.kill()
 
 
+def doctor(cli):
+    import termios
+
+    with tempfile.TemporaryDirectory() as root:
+        env = {
+            "HOME": root, "XDG_CONFIG_HOME": root, "PATH": root,
+            "npm_lifecycle_event": "npx", "NO_COLOR": "1",
+            "GITHITS_AUTH_STORAGE": "keychain",
+        }
+        directory = Path(root) / "githits" / "auth"
+        directory.mkdir(parents=True)
+        url = "https://mcp.githits.com"
+        when = "2026-01-02T03:04:05.000Z"
+
+        def write(name, key, record):
+            (directory / name).write_text(json.dumps({"version": 1, key: {url: record}}))
+
+        def recommendations():
+            report = json.loads(subprocess.check_output([*cli, "doctor", "--json"], env=env))
+            assert report["auth"]["files"][0]["token"]["status"] == "present"
+            return report["recommendations"]
+
+        write("auth.json", "tokens", {"accessToken": "fixture", "refreshToken": "fixture",
+                                     "createdAt": when, "expiresAt": None})
+        write("diagnostics.json", "events", {"at": when, "reason": "terminal_invalid_client"})
+        advice = recommendations()
+        for width in (48, 120):
+            with ExitStack() as stack:
+                master, slave = terminal(stack)
+                termios.tcsetwinsize(slave, (24, width))
+                with subprocess.Popen([*cli, "doctor"], env=env, stdout=slave) as child:
+                    slave.close()
+                    lines = drain(master).decode().split("Recommendations:\n")[1].splitlines()
+                    assert child.wait() == 0
+            assert all(len(line) <= width for line in lines), lines
+            assert any("`githits doctor --json`" in line for line in lines)
+            assert sum(not line.startswith("    ") for line in lines) == len(advice)
+            assert " ".join(line.strip() for line in lines) == " ".join(advice)
+
+        assert any("terminal_invalid_client" in line and "githits login" in line for line in advice)
+        env["GITHITS_AUTH_STORAGE"] = "file"
+        assert not any("githits login" in line for line in recommendations())
+        env["GITHITS_AUTH_STORAGE"] = "keychain"
+        write("metadata.json", "sessions", {"createdAt": when, "expiresAt": None,
+                                          "updatedAt": "2026-01-03T03:04:05.000Z"})
+        assert not any("githits login" in line for line in recommendations())
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Run setup comparisons with Python assertions enabled")
@@ -193,6 +241,10 @@ def main():
             print(f"PASS terminal setup color={color}")
 
     commands = (typescript, native)
+    if os.name != "nt":
+        for cli in commands:
+            doctor(cli)
+        print("PASS doctor recovery and terminal width")
     controls = [run(cli, ["mcp", "start"], False, False) for cli in commands]
     assert discovery(controls[0]) == discovery(controls[1])
     print("PASS mcp start stdin_tty=False stdout_tty=False")

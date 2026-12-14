@@ -661,7 +661,9 @@ function buildRecommendations(report: DoctorReport): string[] {
   }
   const activeAuth = report.auth.files[0];
   if (
-    activeAuth?.token.status === "missing" &&
+    activeAuth &&
+    (report.auth.storageMode.value === "keychain" ||
+      activeAuth.token.status === "missing") &&
     activeAuth.lastClear.status === "present" &&
     activeAuth.lastClear.value &&
     !clearSupersededBySession(activeAuth.lastClear.value, activeAuth.metadata)
@@ -780,9 +782,30 @@ function formatDoctorReport(report: DoctorReport): string {
   if (report.recommendations.length > 0) {
     lines.push("", "Recommendations:");
     for (const recommendation of report.recommendations) {
-      lines.push(`  ${recommendation}`);
+      lines.push(
+        formatRecommendation(recommendation, process.stdout.columns || 80),
+      );
     }
   }
+  return lines.join("\n");
+}
+
+// Doctor authors ASCII prose and timestamps. Keep each backticked command together.
+function formatRecommendation(text: string, width: number): string {
+  const lines: string[] = [];
+  let line = "  ";
+  for (const word of text.match(/`[^`]+`\S*|\S+/g) ?? []) {
+    if (!line.endsWith(" ")) {
+      if (line.length + 1 + word.length > width) {
+        lines.push(line);
+        line = "    ";
+      } else {
+        line += " ";
+      }
+    }
+    line += word;
+  }
+  lines.push(line);
   return lines.join("\n");
 }
 
@@ -806,10 +829,8 @@ function lastClearRecommendation(event: {
 /**
  * Whether session metadata indicates a login newer than the recorded clear.
  *
- * Keychain-mode tokens are not visible in `auth.json`, so `token.status` is
- * always "missing" even after a successful re-login. The retained breadcrumb
- * would otherwise produce a stale "run login" recommendation; a session created
- * or updated after the clear means the user has already re-authenticated.
+ * File tokens say nothing about the active keychain session. A newer session
+ * means the user has already re-authenticated since the retained clear.
  */
 function clearSupersededBySession(
   lastClear: { at: string },

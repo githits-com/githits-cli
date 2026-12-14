@@ -55,7 +55,9 @@ reports. A path prefix is allowed. URL parsing removes surrounding spaces.
 The native host rejects non-Unicode Accounts overrides before sign-in.
 Omit userinfo, query strings and fragments from `GITHITS_ACCOUNTS_URL`.
 Settings rejects those components before sign-in and `doctor` reports the
-invalid override without printing its value.
+invalid override without printing its value. The native public API base has
+the same restriction. Native OAuth and doctor report userinfo in an MCP URL
+separately from insecure transport.
 
 The selected MCP URL is also used as the storage key for tokens and client registrations (trailing slashes are stripped for consistent key matching). Start the CLI or local MCP process with `GITHITS_ENV=dev` to use the separate dev namespace; run `githits login` when no dev credentials exist. Returning to `prod` or leaving the selector unset finds the existing production credentials without migration. An explicit `GITHITS_MCP_URL` selects that service URL and namespace only.
 
@@ -180,6 +182,16 @@ Package/source access uses the OSS service URL selected by `GITHITS_ENV` unless 
 | `GITHITS_TELEMETRY` | Emit end-of-run timing spans to stderr for local profiling | `1` |
 | `GITHITS_DEBUG` | Enable one or more diagnostic areas on stderr | `http-request` |
 | `GITHITS_DISABLE_UPDATE_CHECK` | Disable npm latest-version update notices | `1` |
+
+### Doctor recommendations
+
+Doctor reports file tokens even in keychain mode, where they may be left
+over from an earlier storage choice. In keychain mode only session metadata
+newer than the last clear suppresses its recovery advice. In file mode a
+present token also suppresses it. Text recommendations wrap at stdout width
+with indented continuations and intact commands. JSON keeps one string per
+recommendation. For a bare native executable name, doctor reports the
+running executable as the resolved entrypoint.
 
 ### HTTP request diagnostics
 

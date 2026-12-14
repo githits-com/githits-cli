@@ -392,10 +392,11 @@ impl Report {
         }
         if !self.recommendations.is_empty() {
             lines.extend([String::new(), "Recommendations:".into()]);
+            let width = crate::terminal::stdout_width(80);
             lines.extend(
                 self.recommendations
                     .iter()
-                    .map(|entry| format!("  {entry}")),
+                    .map(|entry| format_recommendation(entry, width)),
             );
         }
         lines.join("\n")
@@ -431,16 +432,13 @@ impl Runtime {
             |entry| Probe::present(path(entry), None),
         );
         let argv1_realpath = match &entry {
+            // PATH resolved a bare name before startup. A local namesake is unrelated.
+            Some(entry) if entry.file_name() == Some(entry.as_os_str()) => {
+                Probe::present(path(&exe), Some("runtime"))
+            }
             Some(entry) => match entry.canonicalize() {
                 Ok(realpath) => Probe::present(path(&realpath), Some("runtime")),
-                Err(_) => {
-                    // A PATH-resolved executable can have a bare argv[0].
-                    if entry.components().count() == 1 {
-                        Probe::present(path(&exe), Some("runtime"))
-                    } else {
-                        Probe::error("error", "runtime", "Could not resolve the CLI entrypoint")
-                    }
-                }
+                Err(_) => Probe::error("error", "runtime", "Could not resolve the CLI entrypoint"),
             },
             None => Probe::new("missing", None),
         };
@@ -621,7 +619,7 @@ fn redact_url(value: &str, name: &str) -> Result<String, String> {
     let mut url = service_url::parse(value, name)?;
     let has_userinfo = !url.username().is_empty() || url.password().is_some();
     if name == "GITHITS_MCP_URL" && has_userinfo {
-        return Err(format!("Invalid {name}: use HTTPS or a loopback HTTP URL."));
+        return Err(format!("Invalid {name}: remove userinfo."));
     }
     if has_userinfo || url.query().is_some() || url.fragment().is_some() {
         // A parsed HTTP(S) URL supports userinfo removal. Never display the original on failure.
@@ -786,6 +784,32 @@ fn record_probes<T>(
     (file, record)
 }
 
+// Doctor authors ASCII prose and timestamps. Keep each backticked command together.
+fn format_recommendation(text: &str, width: usize) -> String {
+    let mut lines = Vec::new();
+    let mut line = String::from("  ");
+    let mut in_command = false;
+    let words = text.split(|ch| {
+        if ch == '`' {
+            in_command = !in_command;
+        }
+        ch == ' ' && !in_command
+    });
+    for word in words {
+        if !line.ends_with(' ') {
+            if line.len() + 1 + word.len() > width {
+                lines.push(line);
+                line = "    ".into();
+            } else {
+                line.push(' ');
+            }
+        }
+        line.push_str(word);
+    }
+    lines.push(line);
+    lines.join("\n")
+}
+
 fn recommendations(environment: &Environment, auth: &Auth) -> Vec<String> {
     let mut recommendations = Vec::new();
     if environment.backend_environment.status == "invalid" {
@@ -800,11 +824,9 @@ fn recommendations(environment: &Environment, auth: &Auth) -> Vec<String> {
             recommendations.push(format!("{name} is set. Compare `githits doctor --json` between the working and failing environments."));
         }
     }
-    if let Some(active) = auth
-        .files
-        .first()
-        .filter(|file| file.token.status == "missing")
-    {
+    if let Some(active) = auth.files.first().filter(|file| {
+        auth.storage_mode.as_str() == Some("keychain") || file.token.status == "missing"
+    }) {
         if let Some(event) = &active.clear_event
             && active
                 .session_seen

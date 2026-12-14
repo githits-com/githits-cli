@@ -240,7 +240,7 @@ fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
     );
     assert_eq!(
         report["services"]["apiUrl"],
-        json!({"source":"env","error":{"message":"Invalid GITHITS_PUBLIC_API_URL: use HTTPS. Plain HTTP is allowed only for localhost, 127.0.0.1, or [::1]."}})
+        json!({"source":"env","error":{"message":"Invalid GITHITS_PUBLIC_API_URL: remove userinfo, query and fragment."}})
     );
     assert_eq!(report["config"]["authStorageMode"]["value"], "file");
     assert_eq!(
@@ -352,7 +352,7 @@ fn doctor_rejects_mcp_userinfo_and_preserves_a_valid_native_api_override() {
     .unwrap();
     assert_eq!(
         report["services"]["mcpUrl"],
-        json!({"source":"env","error":{"message":"Invalid GITHITS_MCP_URL: use HTTPS or a loopback HTTP URL."}})
+        json!({"source":"env","error":{"message":"Invalid GITHITS_MCP_URL: remove userinfo."}})
     );
     assert_eq!(
         report["services"]["apiUrl"],
@@ -385,6 +385,12 @@ fn doctor_reports_the_native_api_validation_error_without_the_rejected_value() {
         .unwrap();
         let api = &report["services"]["apiUrl"];
         assert!(api.get("value").is_none());
+        if url.to_str().is_some() {
+            assert_eq!(
+                api["error"]["message"],
+                "Invalid GITHITS_PUBLIC_API_URL: remove userinfo, query and fragment."
+            );
+        }
         let rejected = Command::new(env!("CARGO_BIN_EXE_githits"))
             .env_clear()
             .env("HOME", home.path())
@@ -400,5 +406,30 @@ fn doctor_reports_the_native_api_validation_error_without_the_rejected_value() {
         assert_eq!(rejected.status.code(), Some(1));
         let error: Value = serde_json::from_slice(&rejected.stderr).unwrap();
         assert_eq!(api["error"]["message"], error["error"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_distinguishes_a_path_lookup_from_an_explicit_entrypoint() {
+    use std::os::unix::process::CommandExt;
+    let home = tempfile::tempdir().unwrap();
+    let local = home.path().join("githits");
+    fs::create_dir(&local).unwrap();
+    for entry in ["githits", "./githits"] {
+        let report: Value = serde_json::from_str(&output(
+            command(home.path())
+                .current_dir(home.path())
+                .arg0(entry)
+                .arg("--json"),
+        ))
+        .unwrap();
+        let runtime = &report["runtime"];
+        let expected = if entry == "githits" {
+            runtime["execPath"].clone()
+        } else {
+            json!(local.canonicalize().unwrap())
+        };
+        assert_eq!(runtime["argv1Realpath"]["value"], expected);
     }
 }
