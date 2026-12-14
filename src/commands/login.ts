@@ -3,6 +3,8 @@ import {
   isFetchTimeoutError,
   KeychainReadTimeoutError,
   normalizeSingleLineText,
+  OAuthNetworkError,
+  OAuthTimeoutError,
 } from "@githits/core-internal";
 import { wrapTerminalProse } from "@githits/mcp/internal";
 import type { Command } from "commander";
@@ -43,6 +45,7 @@ export interface LoginFlowResult {
   message: string;
   code?: "KEYCHAIN_TIMEOUT";
   action?: string;
+  retryable?: boolean;
 }
 
 export interface LoginOutput {
@@ -172,44 +175,18 @@ export async function loginFlow(
     return storageFailure(error);
   }
   const storedClient = client;
-  let port: number;
-  let redirectUri: string;
-
-  if (client) {
-    // Reuse the stored redirect URI to match the DCR registration.
-    // If user specified --port, use that and re-register if needed.
-    if (options.port) {
-      redirectUri = `http://127.0.0.1:${options.port}/callback`;
-      if (redirectUri !== client.redirectUri) {
-        // Port changed - need to re-register
-        let registration: Awaited<
-          ReturnType<typeof authService.registerClient>
-        >;
-        try {
-          registration = await authService.registerClient({
-            registrationEndpoint: metadata.registrationEndpoint,
-            redirectUris: [redirectUri, withCliAuthAttribution(redirectUri)],
-          });
-        } catch (error) {
-          return signInStartFailure(error);
-        }
-        client = {
-          clientId: registration.clientId,
-          clientSecret: registration.clientSecret,
-          redirectUri,
-          registeredAt: new Date().toISOString(),
-        };
-      }
-      port = options.port;
-    } else {
-      // Extract port from stored redirect URI
-      redirectUri = client.redirectUri;
-      const storedUrl = new URL(redirectUri);
-      port = Number(storedUrl.port) || randomPort();
-    }
-  } else {
-    port = options.port ?? randomPort();
-    redirectUri = `http://127.0.0.1:${port}/callback`;
+  // Reuse only a callback this CLI can actually serve. Keep the saved
+  // registration untouched until the replacement exchange succeeds.
+  const savedPort = Number(
+    /^http:\/\/127\.0\.0\.1:(\d+)\/callback$/.exec(
+      client?.redirectUri ?? "",
+    )?.[1],
+  );
+  const port =
+    options.port ??
+    (isValidOAuthCallbackPort(savedPort) ? savedPort : randomPort());
+  const redirectUri = `http://127.0.0.1:${port}/callback`;
+  if (!client || client.redirectUri !== redirectUri) {
     let registration: Awaited<ReturnType<typeof authService.registerClient>>;
     try {
       registration = await authService.registerClient({
@@ -326,6 +303,21 @@ export async function loginFlow(
       await clearRejectedClient(authStorage, mcpUrl, existing, client).catch(
         rethrowKeychainReadTimeout,
       );
+    }
+    if (
+      error instanceof OAuthTimeoutError ||
+      error instanceof OAuthNetworkError
+    ) {
+      const reason =
+        error instanceof OAuthTimeoutError
+          ? "The GitHits sign-in service did not respond in time."
+          : "The GitHits sign-in service could not be reached.";
+      return {
+        status: "failed",
+        message: `Could not finish sign-in: ${reason}`,
+        action: "Check your connection and proxy settings, then try again.",
+        retryable: true,
+      };
     }
     if (error instanceof OAuthResponseError && error.details) {
       return {

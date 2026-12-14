@@ -1,5 +1,6 @@
 import {
   AuthenticationError,
+  MissingSignInDetailsError,
   type TokenProvider,
 } from "@githits/core-internal";
 import { withTelemetrySpan } from "../shared/telemetry.js";
@@ -290,10 +291,7 @@ export class TokenManager implements TokenProvider {
           if (this.refreshFailureMode !== "throw") {
             return refreshResult(undefined, false);
           }
-          throw new AuthenticationError(
-            "GitHits could not refresh your sign-in because saved sign-in details are missing or unreadable.",
-            "local",
-          );
+          throw new MissingSignInDetailsError();
         }
 
         let response: RefreshTokenResponse;

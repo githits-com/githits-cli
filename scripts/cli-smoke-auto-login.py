@@ -248,6 +248,8 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
                         "expiresAt": expires.isoformat(),
                     }},
                 }))
+        if mode == "missing-client":
+            (auth / "client.json").unlink()
         if seed == "proactive":
             auth.chmod(0o500)
         try:
@@ -603,6 +605,11 @@ def check(server, entry, research_path):
 
     eligible = ["pkg", "info", "npm:express", "--json"]
     action = "If this keeps happening, contact support@githits.com."
+    code, stdout, stderr, calls = run(
+        server, entry, eligible[:-1], mode="missing-client", seed="expired", tty=(False, False),
+    )
+    assert code == 1 and not stdout and not calls
+    assert stderr.endswith("\n\nSign in again:\n  githits login --force\n")
     for command in (["example", "why"], RESEARCH_ARGS):
         for flags in ([], ["--json"]):
             code, stdout, stderr, calls = run(

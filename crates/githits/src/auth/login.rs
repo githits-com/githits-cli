@@ -130,26 +130,19 @@ impl LoginArgs {
         } else {
             None
         };
-        let default_uri = |port| format!("http://127.0.0.1:{port}/callback");
-        let (port, redirect) = match (self.port, &stored_client) {
-            (Some(port), _) => (port, default_uri(port)),
-            (None, Some(client)) => {
-                let uri = Url::parse(&client.redirect_uri).map_err(|_| {
-                    start_failure(protocol_error(
-                        "The saved GitHits sign-in callback URL is invalid.",
-                    ))
-                })?;
-                let port = match uri.port() {
-                    Some(port) if port != 0 => port,
-                    _ => random_port()?,
-                };
-                (port, client.redirect_uri.clone())
-            }
-            (None, None) => {
-                let port = random_port()?;
-                (port, default_uri(port))
-            }
+        // A callback the local listener cannot serve needs a fresh registration.
+        let saved_port = stored_client.as_ref().and_then(|client| {
+            let port = client
+                .redirect_uri
+                .strip_prefix("http://127.0.0.1:")?
+                .strip_suffix("/callback")?;
+            parse_port(port).ok()
+        });
+        let port = match self.port.or(saved_port) {
+            Some(port) => port,
+            None => random_port()?,
         };
+        let redirect = format!("http://127.0.0.1:{port}/callback");
         let mut attributed = Url::parse(&redirect).expect("validated loopback redirect URI");
         set_query(
             &mut attributed,
@@ -229,6 +222,19 @@ impl LoginArgs {
                     && error.code == super::keychain::READ_TIMEOUT_CODE
                 {
                     return Err(error);
+                }
+                if matches!(error.failure.code, "TIMEOUT" | "NETWORK") {
+                    let reason = if error.failure.code == "NETWORK" {
+                        "The GitHits sign-in service could not be reached."
+                    } else {
+                        &error.failure.message
+                    };
+                    return Err(finish_failure(Failure {
+                        details: Some(serde_json::json!({
+                            "action": "Check your connection and proxy settings, then try again."
+                        })),
+                        ..protocol_error(reason)
+                    }));
                 }
                 if login_action(&error.failure).is_some() {
                     return Err(finish_failure(*error.failure));

@@ -90,9 +90,15 @@ pub(super) async fn refresh(
     })
     .await?;
     let client = client.filter(super::ClientRegistration::is_complete).ok_or_else(|| {
-        oauth_failure(
-            "GitHits could not refresh your sign-in because saved sign-in details are missing or unreadable.",
-        )
+        Failure {
+            details: Some(serde_json::json!({
+                "authSource": "local",
+                "action": "Sign in again:\n  githits login --force"
+            })),
+            ..Failure::new("AUTH_REQUIRED",
+                "GitHits could not refresh your sign-in because saved sign-in details are missing or unreadable.",
+                false)
+        }
     })?;
     super::is_development()?;
 

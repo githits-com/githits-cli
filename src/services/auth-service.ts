@@ -228,7 +228,7 @@ export class AuthServiceImpl implements AuthService {
   ): Promise<{ clientId: string; clientSecret: string }> {
     const registrationEndpoint = validateServiceUrl(
       params.registrationEndpoint,
-      "GitHits sign-in registration URL",
+      "GitHits sign-in service URL",
     );
     const { response, text } = await this.oauthRequest(registrationEndpoint, {
       method: "POST",
@@ -379,7 +379,7 @@ export class AuthServiceImpl implements AuthService {
 
     const tokenEndpoint = validateServiceUrl(
       params.tokenEndpoint,
-      "GitHits sign-in token URL",
+      "GitHits sign-in service URL",
     );
     const { response, text } = await this.oauthRequest(tokenEndpoint, {
       method: "POST",
@@ -412,7 +412,7 @@ export class AuthServiceImpl implements AuthService {
 
     const tokenEndpoint = validateServiceUrl(
       params.tokenEndpoint,
-      "GitHits sign-in token URL",
+      "GitHits sign-in service URL",
     );
     const { response, text } = await this.oauthRequest(tokenEndpoint, {
       method: "POST",

@@ -60,7 +60,7 @@ enum Command {
     #[command(long_about = "Remove stored credentials.
 
 Removes saved GitHits sign-in details from the system keychain, file
-storage and older local files. Logging out does not revoke tokens.")]
+storage and older local files. Tokens already issued stay valid until they expire.")]
     Logout,
     Example(example::ExampleArgs),
     /// Find regex or literal matches across source and documentation.
@@ -573,6 +573,14 @@ fn error_text(error: &Failure, width: usize) -> String {
             return error.text(width, Some(
                 "Re-authenticate with:\n  githits login\n\nOr update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.",
             ));
+        }
+        "AUTH_REQUIRED"
+            if error
+                .details
+                .as_ref()
+                .is_some_and(|d| d["action"].is_string()) =>
+        {
+            return error.text(width, None);
         }
         "AUTH_REQUIRED" => "githits login",
         "REAUTH_REQUIRED" => {

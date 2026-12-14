@@ -2880,7 +2880,9 @@ async function runInitAuthentication(
       choice = await promptService.select(
         "  Authentication failed. What would you like to do?",
         AUTH_RECOVERY_CHOICES,
-        loginResult.action ? "continue_without_auth" : "retry",
+        loginResult.action && !loginResult.retryable
+          ? "continue_without_auth"
+          : "retry",
       );
     } catch (err) {
       if (err instanceof ExitPromptError) {

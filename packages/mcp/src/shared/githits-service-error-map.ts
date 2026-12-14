@@ -7,6 +7,7 @@ import {
   GitHitsRequestTimeoutError,
   isTokenRefreshTimeout,
   KeychainReadTimeoutError,
+  MissingSignInDetailsError,
   OAuthNetworkError,
   OAuthResponseError,
   OAuthTimeoutError,
@@ -21,6 +22,16 @@ import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
  * by CLI and MCP callers.
  */
 export function mapCredentialError(error: unknown): MappedError | undefined {
+  if (error instanceof MissingSignInDetailsError)
+    return {
+      code: "AUTH_REQUIRED",
+      message: error.message,
+      retryable: false,
+      details: {
+        authSource: error.source,
+        action: "Sign in again:\n  githits login --force",
+      },
+    };
   if (error instanceof OAuthResponseError && error.code === "PROTOCOL_ERROR")
     return {
       code: error.code,
@@ -121,7 +132,10 @@ export function mapGitHitsServiceError(
   if (error instanceof FetchTimeoutError) {
     return {
       code: "TIMEOUT",
-      message: operationFailureMessage(operation, error.message),
+      message:
+        error instanceof OAuthTimeoutError
+          ? "The GitHits sign-in service did not respond in time."
+          : operationFailureMessage(operation, error.message),
       retryable: true,
       details: { timeoutMs: error.timeoutMs },
     };

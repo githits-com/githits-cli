@@ -3,6 +3,7 @@ import {
   AuthenticationError,
   FetchTimeoutError,
   isTokenRefreshTimeout,
+  MissingSignInDetailsError,
   normalizeSingleLineText,
   OAuthNetworkError,
   ServiceUrlConfigError,
@@ -73,6 +74,7 @@ export function handleCliError(
     error instanceof KeychainReadTimeoutError ||
     error instanceof SettingsError ||
     error instanceof ApiRateLimitError ||
+    (!deps.json && error instanceof MissingSignInDetailsError) ||
     error instanceof OAuthNetworkError ||
     error instanceof FetchTimeoutError ||
     isTokenRefreshTimeout(error)

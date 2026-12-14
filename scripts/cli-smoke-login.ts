@@ -22,6 +22,20 @@ const ATTRIBUTION =
 const CASES = [
   { name: "fresh", seed: "none", outcome: "success", envOverride: true },
   { name: "already authenticated", seed: "valid", outcome: "local" },
+  {
+    name: "invalid stored callback",
+    seed: "valid",
+    outcome: "success",
+    force: true,
+    invalidCallback: "not-a-url",
+  },
+  {
+    name: "failed callback replacement",
+    seed: "valid",
+    outcome: "transient",
+    force: true,
+    invalidCallback: "https://example.test/callback",
+  },
   { name: "forced reuse", seed: "valid", outcome: "success", force: true },
   {
     name: "changed port",
@@ -166,12 +180,16 @@ async function runLogin(
   const tokenPath = join(dir, "auth.json");
   const priorTokenPath = join(dir, "auth.fixture-backup.json");
   const reservation = reservePort();
-  const port = reservation.port;
+  let port = reservation.port;
   ok(port);
-  const baseCallback = `http://127.0.0.1:${port}/callback`;
-  const attributed = `${baseCallback}?${ATTRIBUTION}`;
+  let baseCallback = `http://127.0.0.1:${port}/callback`;
+  let attributed = `${baseCallback}?${ATTRIBUTION}`;
   const storedRedirect =
-    "changePort" in scenario ? "http://127.0.0.1:1/callback" : baseCallback;
+    "invalidCallback" in scenario
+      ? scenario.invalidCallback
+      : "changePort" in scenario
+        ? "http://127.0.0.1:1/callback"
+        : baseCallback;
   const requests: string[] = [];
   const exchanges: URLSearchParams[] = [];
   const registrations: unknown[] = [];
@@ -357,8 +375,18 @@ async function runLogin(
     );
     if (authorization) {
       const url = new URL(authorization);
+      if ("invalidCallback" in scenario) {
+        const callback = new URL(url.searchParams.get("redirect_uri") ?? "");
+        port = Number(callback.port);
+        ok(port > 0);
+        baseCallback = `http://127.0.0.1:${port}/callback`;
+        attributed = `${baseCallback}?${ATTRIBUTION}`;
+        deepStrictEqual(registrations.length, 1);
+      }
       const reused =
-        (seed === "valid" || seed === "expired") && !("changePort" in scenario);
+        !("invalidCallback" in scenario) &&
+        (seed === "valid" || seed === "expired") &&
+        !("changePort" in scenario);
       deepStrictEqual(
         [...url.searchParams.keys()],
         [
@@ -589,6 +617,10 @@ async function runLogin(
       deepStrictEqual(stored.accessToken, "fixture-winner-access");
       deepStrictEqual(client.clientId, "fixture-new-client");
     } else if (["success", "browser", "browser-failure"].includes(outcome)) {
+      if ("invalidCallback" in scenario) {
+        deepStrictEqual(client.clientId, "fixture-new-client");
+        deepStrictEqual(client.redirectUri, baseCallback);
+      }
       deepStrictEqual(stored.accessToken, "fixture-new-access");
       ok(
         Math.abs(
