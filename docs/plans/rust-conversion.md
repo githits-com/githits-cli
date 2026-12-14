@@ -804,9 +804,11 @@ release binary through the real launcher. Run an on-demand CI rehearsal against
 a loopback registry for one pinned commit. Use a manual workflow dispatch
 with the selected commit SHA, read-only repository access and Actions
 artifacts. Land the dispatch-only workflow on the [default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
-before its first manual run. Dispatch the rehearsal against the implementation
-PR’s head SHA. The six builds are a cutover gate outside required PR checks. Keep the published
-TypeScript entry point, release workflows and registry untouched until host
+before its first manual run. Dispatch with that branch as the workflow
+`ref` and the implementation PR’s full head SHA as a required input. Check
+out that exact commit in each job and record it in the artifact manifest.
+The six builds are a cutover gate outside required PR checks. Keep the
+published TypeScript entry point, release workflows and registry untouched until host
 parity, tool parity and public API availability are verified. No registry
 credentials, signing services, tags, publication or deployment.
 
