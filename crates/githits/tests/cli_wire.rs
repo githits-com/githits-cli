@@ -2251,20 +2251,30 @@ fn save_auth_fixture(dir: &std::path::Path, scope: &str, expires: Option<&str>) 
 }
 
 #[test]
-fn login_rejects_credentials_in_advertised_urls_without_echoing_them() {
-    let home = tempfile::tempdir().unwrap();
-    let (scope, server) =
-        oauth_test_server(|_| vec![oauth_metadata("https://fixture@example.test")]);
-    let result = file_auth_cli(home.path(), &scope)
-        .args(["login", "--no-browser"])
-        .output()
-        .unwrap();
-    assert_eq!(result.status.code(), Some(1));
-    assert_eq!(
-        result.stderr,
-        b"Could not start sign-in: The sign-in service returned a URL with a user name or password. Contact GitHits support.\n\n"
-    );
-    assert_eq!(server.join().unwrap().len(), 1);
+fn login_explains_invalid_service_urls_without_echoing_them() {
+    for (url, reason) in [
+        (
+            "https://fixture@example.test",
+            "a URL with a user name or password",
+        ),
+        ("not-a-url", "an invalid URL"),
+        ("http://example.test", "an insecure URL"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (scope, server) = oauth_test_server(move |_| vec![oauth_metadata(url)]);
+        let result = file_auth_cli(home.path(), &scope)
+            .args(["login", "--no-browser"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap(),
+            format!(
+                "Could not start sign-in: The sign-in service returned {reason}. Contact GitHits support.\n\n"
+            )
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
 }
 
 #[test]

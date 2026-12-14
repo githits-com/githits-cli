@@ -151,17 +151,11 @@ pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, 
     {
         return Err(DiscoveryError::MissingEndpoints);
     }
-    let endpoint = |value, name| oauth_url(value, name).map_err(DiscoveryError::Failed);
+    let endpoint = |value| oauth_url(value).map_err(DiscoveryError::Failed);
     Ok(Endpoints {
-        authorization: endpoint(
-            &metadata.authorization_endpoint,
-            "Invalid OAuth authorization endpoint",
-        )?,
-        registration: endpoint(
-            &metadata.registration_endpoint,
-            "Invalid OAuth registration endpoint",
-        )?,
-        token: endpoint(&metadata.token_endpoint, "Invalid OAuth token endpoint")?,
+        authorization: endpoint(&metadata.authorization_endpoint)?,
+        registration: endpoint(&metadata.registration_endpoint)?,
+        token: endpoint(&metadata.token_endpoint)?,
     })
 }
 
@@ -403,16 +397,17 @@ pub(super) fn bounded_line(value: &str) -> String {
     String::from_utf16_lossy(&units)
 }
 
-fn oauth_url(value: &str, message: &str) -> Result<Url, Failure> {
-    let url = Url::parse(value)
-        .map_err(|_| protocol_error(format!("{message}: expected a valid URL.")))?;
+fn oauth_url(value: &str) -> Result<Url, Failure> {
+    let url = Url::parse(value).map_err(|_| {
+        protocol_error("The sign-in service returned an invalid URL. Contact GitHits support.")
+    })?;
     let https = url.scheme() == "https";
     let loopback = url.scheme() == "http"
         && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if !(https || loopback) {
-        return Err(protocol_error(format!(
-            "{message}: use HTTPS or a loopback HTTP URL."
-        )));
+        return Err(protocol_error(
+            "The sign-in service returned an insecure URL. Contact GitHits support.",
+        ));
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err(protocol_error(
