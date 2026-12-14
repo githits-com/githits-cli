@@ -41,6 +41,8 @@ Deprecated compatibility commands may continue to use the legacy
 `fetchCodeContext`, `getDocPage`, and `listRepoFiles` roots, but those roots are
 not fallback paths for compact reads or lists.
 
+The TypeScript local stdio MCP server checks session and storage configuration at startup. Discovery, tool listing and `quick_start` remain available with malformed proxy, environment selector or service URL settings. The first network operation checks the proxy and OAuth namespace, then resolves the REST or package/source endpoint it needs. Direct CLI requests validate network configuration before automatic sign-in. When native proxy support is enabled, Node itself can reject malformed proxy settings before starting the CLI.
+
 Network URL validation is deferred until a network-capable path resolves or uses the endpoint. Local-only recovery paths such as help, version output, `doctor`, uninstall, auth metadata cleanup, and `logout` remain available when an endpoint override or `GITHITS_ENV` is malformed. `doctor` reports an invalid selector; auth composition rejects it before discovery, registration, exchange, or refresh requests. Storage-only local inspection and cleanup do not validate the selector or URLs. If the selector is invalid and no `GITHITS_MCP_URL` override is set, those recovery paths use the production MCP storage namespace; this fallback cannot route a network request. A bad network setting must not prevent diagnostics or credential removal.
 
 Settings appends its route to the same normalized Accounts base that doctor

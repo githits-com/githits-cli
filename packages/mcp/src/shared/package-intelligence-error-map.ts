@@ -28,8 +28,8 @@ import type {
   MappedErrorCode,
   MappedErrorDetails,
 } from "./mapped-error.js";
+import { mapRequestConfigError } from "./request-config-error-map.js";
 import { AuthRequiredError } from "./require-auth.js";
-import { mapSessionIdError } from "./session-id-error-map.js";
 import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
 import { mapVersionRefRecovery } from "./version-ref-recovery.js";
 
@@ -57,8 +57,8 @@ function classify(error: unknown): MappedError {
     error.recovery
   )
     return mapVersionRefRecovery(error.message, error.recovery);
-  const sessionError = mapSessionIdError(error);
-  if (sessionError) return sessionError;
+  const configError = mapRequestConfigError(error);
+  if (configError) return configError;
   const termsError = mapTermsAcceptanceError(error);
   if (termsError) return termsError;
   if (error instanceof ClientUpdateRequiredError) {

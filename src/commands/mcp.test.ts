@@ -467,21 +467,10 @@ describe("createMcpServer", () => {
 
 describe("startMcpServer over stdio", () => {
   const modern = "2026-07-28";
-  it.each([
-    "2024-10-07",
-    "2024-11-05",
-    "2025-03-26",
-    "2025-06-18",
-    "2025-11-25",
-    modern,
-  ])("lists and calls tools with %s", async (protocol) => {
+  function wire(protocol: string) {
     const input = new PassThrough();
     const outputStream = new PassThrough();
     const output = createInterface({ input: outputStream });
-    const search = mock(async () => {
-      throw new TermsAcceptanceRequiredError();
-    });
-    const traceTool: McpToolExecutionHook = mock(async (_name, run) => run());
     const clientInfo = { name: "test-client", version: "1.0.0" };
     const callClientInfo = { name: "request-client", version: "1.0.1" };
     let id = 0;
@@ -489,6 +478,7 @@ describe("startMcpServer over stdio", () => {
       method: string,
       params: Record<string, unknown> = {},
     ): Promise<{
+      isError?: boolean;
       protocolVersion: string;
       capabilities: Record<string, unknown>;
       tools: { name: string }[];
@@ -509,6 +499,7 @@ describe("startMcpServer over stdio", () => {
             ...(protocol === modern
               ? {
                   _meta: {
+                    ...(params._meta as object),
                     "io.modelcontextprotocol/protocolVersion": modern,
                     "io.modelcontextprotocol/clientCapabilities": {},
                     "io.modelcontextprotocol/clientInfo":
@@ -526,6 +517,103 @@ describe("startMcpServer over stdio", () => {
       return response.result;
     }
 
+    return { input, outputStream, output, clientInfo, callClientInfo, call };
+  }
+
+  it.each([
+    ["GITHITS_ENV", "invalid"],
+    ["GITHITS_MCP_URL", "bad"],
+    ["GITHITS_API_URL", "bad"],
+    ["GITHITS_CODE_NAV_URL", "bad"],
+    ["https_proxy", "proxy.corp:8080"],
+  ] as const)(
+    "keeps discovery and the local guide available with invalid %s",
+    async (key, value) => {
+      await withTestEnvVar("GITHITS_API_TOKEN", "test-mcp-token", () =>
+        withTestEnvVar("https_proxy", "", () =>
+          withTestEnvVar(key, value, async () => {
+            const { input, outputStream, output, call } = wire(modern);
+            const request = spyOn(globalThis, "fetch").mockRejectedValue(
+              new Error("Unexpected request"),
+            );
+            try {
+              const startup = await createMcpCommandStartup(
+                { experimentalTools: true },
+                { updateSkill: async () => {} },
+              );
+              await startMcpServer(startup.services, {
+                ...startup,
+                transport: new StdioServerTransport(input, outputStream),
+              });
+              expect(
+                (await call("server/discover")).capabilities,
+              ).toHaveProperty("tools");
+              expect(
+                (await call("tools/list")).tools.map((tool) => tool.name),
+              ).toContain("get_example");
+              const guide = await call("tools/call", {
+                name: "quick_start",
+                arguments: {},
+              });
+              expect(guide.content[0]?.text).toContain("## Choose a tool");
+              const result = await call(
+                "tools/call",
+                key === "GITHITS_CODE_NAV_URL"
+                  ? {
+                      name: "pkg_info",
+                      arguments: { target: "npm:express", format: "json" },
+                    }
+                  : {
+                      name: "get_example",
+                      arguments: { query: "fixture", format: "json" },
+                    },
+              );
+              expect(result.isError).toBe(true);
+              expect(JSON.parse(result.content[0]!.text).error).toContain(key);
+              if (key !== "GITHITS_CODE_NAV_URL") {
+                for (const progressToken of [undefined, 0]) {
+                  const research = await call("tools/call", {
+                    _meta: { progressToken },
+                    name: "research",
+                    arguments: { question: "fixture", format: "json" },
+                  });
+                  expect(research.isError).toBe(true);
+                  expect(JSON.parse(research.content[0]!.text)).toMatchObject({
+                    error: expect.stringContaining(key),
+                    retryable: false,
+                    code: "INVALID_ARGUMENT",
+                  });
+                }
+              }
+              expect(JSON.parse(result.content[0]!.text).code).toBe(
+                "INVALID_ARGUMENT",
+              );
+              expect(request).not.toHaveBeenCalled();
+            } finally {
+              request.mockRestore();
+              input.end();
+              output.close();
+            }
+          }),
+        ),
+      );
+    },
+  );
+
+  it.each([
+    "2024-10-07",
+    "2024-11-05",
+    "2025-03-26",
+    "2025-06-18",
+    "2025-11-25",
+    modern,
+  ])("lists and calls tools with %s", async (protocol) => {
+    const { input, outputStream, output, clientInfo, callClientInfo, call } =
+      wire(protocol);
+    const search = mock(async () => {
+      throw new TermsAcceptanceRequiredError();
+    });
+    const traceTool: McpToolExecutionHook = mock(async (_name, run) => run());
     await startMcpServer(
       createTestServices({
         githitsService: createMockGitHitsService({ search }),

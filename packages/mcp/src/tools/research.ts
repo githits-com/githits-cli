@@ -21,6 +21,7 @@ import {
   errorResult,
   OPEN_WORLD_STATEFUL_TOOL_ANNOTATIONS,
   type ToolDefinition,
+  type ToolProgressOperation,
   textResult,
   type ZodRawShape,
 } from "./types.js";
@@ -89,14 +90,15 @@ export function createResearchTool(
           args.format,
         );
       }
-      // Shown until the first live update, which the first call of a process
-      // can miss while the progress connection is still opening.
-      const progress = await context?.progress?.begin(
-        openingResearchMessage(
-          "target" in subject ? subject.target : undefined,
-        ),
-      );
+      let progress: ToolProgressOperation | undefined;
       try {
+        // Shown until the first live update, which the first call of a process
+        // can miss while the progress connection is still opening.
+        progress = await context?.progress?.begin(
+          openingResearchMessage(
+            "target" in subject ? subject.target : undefined,
+          ),
+        );
         const requestOptions =
           context?.signal || progress
             ? {
