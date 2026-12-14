@@ -223,8 +223,16 @@ async fn keychain_wait_notice_reaches_stdio_clients_before_the_typed_timeout() {
 
 #[tokio::test]
 async fn keychain_wait_notice_reaches_stdio_clients_during_a_slow_write() {
-    let mut peer = Peer::start_with_package_handler(|_: PkgInfoInput| async {
-        Err(crate::auth::slow_keychain_write_fixture().await)
+    // A client may need the wait notice to unblock the tool.
+    let resume = std::sync::Arc::new(tokio::sync::Notify::new());
+    let tool = resume.clone();
+    let mut peer = Peer::start_with_package_handler(move |_: PkgInfoInput| {
+        let tool = tool.clone();
+        async move {
+            let failure = crate::auth::slow_keychain_write_fixture().await;
+            tool.notified().await;
+            Err(failure)
+        }
     });
     peer.initialize(LEGACY[4]).await;
     peer.id += 1;
@@ -238,10 +246,42 @@ async fn keychain_wait_notice_reaches_stdio_clients_during_a_slow_write() {
     let notice = peer.receive().await;
     assert_eq!(notice["method"], "notifications/progress");
     assert_eq!(notice["params"]["message"], crate::auth::WAIT_MESSAGE);
+    resume.notify_one();
     // The write's own result follows; the notice thread did not replace it.
     let response = peer.receive().await;
     let text = response["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("fixture write finished"), "{text}");
+    peer.finish().await;
+}
+
+#[tokio::test]
+async fn a_save_warning_precedes_an_immediate_tool_result() {
+    let mut peer = Peer::start_with_package_handler(|_: PkgInfoInput| async {
+        // Finish in the same poll that reports the failed save. There is no
+        // intervening network wait for a detached notification to run in.
+        crate::auth::warn_unsaved_refresh_fixture();
+        Err(crate::Failure::new(
+            "UNKNOWN",
+            "fixture request finished",
+            false,
+        ))
+    });
+    peer.initialize(LEGACY[4]).await;
+    peer.id += 1;
+    peer.transmit(json!({
+        "jsonrpc": "2.0", "id": peer.id, "method": "tools/call", "params": {
+            "name": "pkg_info", "arguments": {"target": "pypi:apsw", "format": "json"},
+        }
+    }))
+    .await;
+    let first = peer.receive().await;
+    let second = peer.receive().await;
+    assert_eq!(
+        first["method"], "notifications/message",
+        "received {first} then {second}"
+    );
+    assert_eq!(first["params"]["logger"], "githits.auth");
+    assert_eq!(second["id"], peer.id);
     peer.finish().await;
 }
 
@@ -278,7 +318,10 @@ async fn an_unsaved_refresh_is_reported_to_stdio_clients() {
             assert_eq!(progress["params"]["message"], crate::auth::WAIT_MESSAGE);
             if level == Some("warning") || (version != MODERN && level.is_none()) {
                 let notice = peer.receive().await;
-                assert_eq!(notice["method"], "notifications/message");
+                assert_eq!(
+                    notice["method"], "notifications/message",
+                    "received {notice} before the warning"
+                );
                 assert_eq!(notice["params"]["logger"], "githits.auth");
                 assert_eq!(notice["params"]["level"], "warning");
                 assert_eq!(

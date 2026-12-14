@@ -58,12 +58,17 @@ pub(crate) async fn slow_keychain_write_fixture() -> Failure {
     .expect_err("the fixture reports its marker failure")
 }
 
+#[cfg(test)]
+pub(crate) fn warn_unsaved_refresh_fixture() {
+    session::emit_unsaved_warning(StorageMode::Keychain);
+}
+
 /// The report for a refresh whose save failed, sent as `settle` sends it.
 #[cfg(test)]
 pub(crate) async fn unsaved_refresh_fixture() -> Failure {
     session::blocking::<()>(|| {
         keychain::read::notify_slow_write_fixture();
-        session::emit_unsaved_warning(StorageMode::Keychain);
+        warn_unsaved_refresh_fixture();
         Err(Failure::new("UNKNOWN", "fixture request finished", false))
     })
     .await
