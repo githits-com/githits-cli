@@ -68,7 +68,7 @@ fn compare_init_hosts() {
         let home = root.join("agent home");
         let project = root.join("project");
         let bin = root.join("bin");
-        let global = root.join("global");
+        let global = root.join("global & tools");
         for dir in [&home, &project, &bin, &global] {
             fs::create_dir(dir).unwrap();
         }
@@ -100,10 +100,11 @@ fn compare_init_hosts() {
             };
             fs::create_dir_all(&dir).unwrap();
             stub(&dir, "pi", "echo ok");
+            fs::write(project.join("global-dir.txt"), global.to_str().unwrap()).unwrap();
             let output = if cfg!(windows) {
-                "echo %GLOBAL_BIN%"
+                "type global-dir.txt"
             } else {
-                "echo \"$GLOBAL_BIN\""
+                "/bin/cat global-dir.txt"
             };
             stub(&bin, if npm { "npm" } else { "pnpm" }, output);
         }
@@ -119,7 +120,6 @@ fn compare_init_hosts() {
             .env("HOME", &home)
             .env("USERPROFILE", &home)
             .env("PATH", &bin)
-            .env("GLOBAL_BIN", &global)
             .env("TEST_BUN", &bun)
             .env("VARIANT", variant);
         #[cfg(windows)]
