@@ -24,6 +24,7 @@ fn request() -> VulnerabilityRequest<'static> {
         include_withdrawn: None,
         include_bundled_only_findings: None,
         limit: None,
+        transitive_advisory_limit: None,
         after: None,
     }
 }
@@ -118,4 +119,39 @@ async fn omits_unset_filters_and_retains_typed_version_recovery() {
     assert!(wire.starts_with(
         "GET /v1/packages/npm/@fixture%2Fexample/vulnerabilities?version=9.0.0 HTTP/1.1\r\n"
     ));
+}
+
+#[tokio::test]
+async fn dependency_counts_and_limited_findings_use_distinct_selectors() {
+    use VulnerabilityGroup::{Evidence, Transitive, TransitiveAdvisories};
+    for (fields, limit, query) in [
+        (&[Transitive][..], None, "fields=vulnerabilities.transitive"),
+        (
+            &[TransitiveAdvisories, Evidence][..],
+            Some(5),
+            "fields=vulnerabilities.transitive.advisories%2Cvulnerabilities.evidence&transitive_advisory_limit=5",
+        ),
+    ] {
+        let (url, capture) = server(200, PAGE).await;
+        let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+        client
+            .package_vulnerabilities(VulnerabilityRequest {
+                fields,
+                transitive_advisory_limit: limit,
+                ..request()
+            })
+            .await
+            .unwrap();
+        let request = capture.await.unwrap();
+        assert_eq!(
+            request
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .split_once('?')
+                .unwrap()
+                .1,
+            query
+        );
+    }
 }

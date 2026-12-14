@@ -98,9 +98,13 @@ impl VulnerabilityOutcome {
             );
         }
         let mut result = json!({"registry":package.registry,"name":package.name,"version":package.version,"summary":summary});
-        if !self.related.is_empty() {
-            let advisories = self
-                .related
+        if self.query.include_transitive {
+            result["transitive"] = self.transitive_json();
+        }
+        if let Some(related) = &self.related
+            && (!compact || !related.is_empty())
+        {
+            let advisories = related
                 .iter()
                 .map(|row| {
                     let mut projected = advisory(row, compact);
@@ -190,6 +194,66 @@ impl VulnerabilityOutcome {
             result["upgradePathsStatus"] = json!("candidates_only");
             result["upgradePaths"] = json!(upgrade_paths(&self.upgrade_paths));
         }
+        result
+    }
+
+    fn transitive_json(&self) -> Value {
+        let Some(graph) = &self.transitive else {
+            return Value::Null;
+        };
+        let mut summary = json!({
+            "totalPackagesAnalyzed": graph.resolved_version_count,
+            "affectedPackageCount": graph.affected_package_count,
+            "affectedCount": graph.affected_finding_count,
+            "nonAffectingCount": graph.non_affecting_finding_count,
+            "unknownCount": graph.unknown_finding_count,
+            "totalCount": graph.affected_finding_count + graph.non_affecting_finding_count + graph.unknown_finding_count,
+        });
+        let mut result = json!({
+            "scope":"resolved_dependencies",
+            "advisoryScope":self.query.scope.unwrap_or(VulnerabilityScope::Affected),
+            "withdrawnAdvisoriesIncluded":false,
+        });
+        if let Some(page) = &graph.advisories {
+            summary["packageCount"] = json!(page.package_count);
+            summary["occurrenceCount"] = json!(page.total_count);
+            summary["bySeverity"] = json!(page.by_severity);
+            result["truncated"] = json!(page.truncated);
+            let mut packages = BTreeMap::new();
+            for row in &page.entries {
+                let mut occurrence = omit_nulls(json!({
+                    "id":row.osv_id, "aliases":row.aliases, "summary":row.summary,
+                    "resolvedVersion":row.version,
+                    "severityLabel":severity_band(row.severity_score),
+                    "severityType":row.severity_type, "isMalicious":row.is_malicious,
+                    "assessmentStatus":row.assessment_status.to_ascii_uppercase(),
+                    "assessmentReasons":row.assessment_reasons,
+                    "affectsResolvedVersion":row.assessment_status == "affected",
+                    "matchedAffectedVersionRanges":row.matched_affected_version_ranges,
+                    "fixedIn":row.fixed_in_versions, "nearestFixedVersion":row.nearest_fixed_version,
+                    "advisoryPublications":row.advisory_publications,
+                }));
+                occurrence["severity"] = json!(row.severity_score);
+                packages
+                    .entry((&row.registry, &row.name))
+                    .or_insert_with(Vec::new)
+                    .push(occurrence);
+            }
+            result["packages"] = Value::Array(
+                packages
+                    .into_iter()
+                    .map(|((registry, name), occurrences)| {
+                        let mut package =
+                            json!({"registry":registry,"name":name,"occurrences":occurrences});
+                        if !page.truncated {
+                            package["occurrenceCount"] = json!(occurrences.len());
+                        }
+                        package
+                    })
+                    .collect(),
+            );
+        }
+        result["summary"] = summary;
         result
     }
 }

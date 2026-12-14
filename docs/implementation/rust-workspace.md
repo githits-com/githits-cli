@@ -178,8 +178,8 @@ commit, and lists advisory IDs. Verbose reports can select advisory metadata fro
 and join it by group member ID. The public API owns registry admission, distinct
 counts, group membership and row classification. It supplies each bundled
 group's highest score and advisory IDs grouped by severity band, score and
-score type under `component_severity`. JSON requests summary coverage and
-Related rows. Compact JSON carries the score buckets under `componentSeverity`. It
+score type under `component_severity`. Both formats request Related rows, independently paginated and labeled as
+unproved for the inspected release. JSON also requests summary coverage. Compact JSON carries the score buckets under `componentSeverity`. It
 includes the relevant advisory record URL and keeps Related rows outside the
 direct package counts. Text counts advisory IDs per band. Verbose JSON uses
 the score buckets to attach severity to each advisory. The client preserves
@@ -193,9 +193,30 @@ actions and retry times. Verbose text shows the messages and
 recovery steps. Verbose JSON preserves the check, reason, message, next step,
 and any advisory ID and retry time under `summary.coverageGaps`.
 Both offer a typed retry when the API supplies published version alternatives.
-The native report currently covers direct evidence and bundled groups. Full
-advisory source details and transitive assessments are unavailable through the
-native adapters.
+Full OSV source reports remain unavailable in the native adapters.
+
+CLI `--transitive` and MCP `include_transitive: true` add findings on
+resolved direct and indirect dependency versions, except for vcpkg. Scope
+selects rows, minimum severity filters both assessments, and withdrawn
+dependency advisories are always excluded. The initial request selects
+`vulnerabilities.transitive.advisories` (includes counts) and
+`vulnerabilities.evidence` for publication links. The API client also exposes
+`vulnerabilities.transitive` for counts alone. Neither graph selector nor the
+row limit travels with package or Related cursors. Compact MCP text requests
+five findings. CLI, verbose MCP and JSON use the API maximum of 500.
+The graph uses the shared 250-second client deadline. MCP emits a progress
+notice when the caller provides a progress token.
+
+JSON `transitive.summary.totalPackagesAnalyzed` counts resolved versions.
+Affected, non-affecting and unknown totals cover all scopes. Package,
+occurrence and severity counts cover the full selected scope, including rows
+omitted when `transitive.truncated` is true. Per-package occurrence counts
+are only populated for complete lists. An unavailable requested graph is
+`transitive: null`, distinct from a zero count and an unrequested graph.
+The API supplies matched ranges, publisher fixes, the nearest confirmed
+higher fix when available, and original links. It does not expose graph
+calculation time, per-package excluded counts, full historical advisory
+ranges, dates, or the full list of checked higher fixes.
 The native projection shares the direct scope, fix evidence, candidate status
 and unknown feed coverage semantics. The REST projection lacks the GraphQL
 corpus checks, publication sample and latest advisory edit. Native text and JSON omit those
