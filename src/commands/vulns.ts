@@ -2,6 +2,7 @@ import {
   type AdvisoryLookup,
   AdvisoryLookupError,
   type AdvisoryService,
+  getEnvSessionId,
   normalizeAdvisoryId,
 } from "@githits/core-internal";
 import type { Command } from "commander";
@@ -109,7 +110,7 @@ function classify(result: VulnsResult): VulnsResult {
 export async function readAdvisoryReports(
   inputs: string[],
   detailed: boolean,
-  service: AdvisoryService,
+  source: AdvisoryService | (() => Promise<AdvisoryService>),
 ): Promise<VulnsResult[]> {
   const results: VulnsResult[] = [];
   const pending: Array<{ result: VulnsResult; id: string }> = [];
@@ -122,6 +123,8 @@ export async function readAdvisoryReports(
       result.error = mapVulnsError(error);
     }
   }
+  if (pending.length === 0) return results;
+  const service = typeof source === "function" ? await source() : source;
   let stopped: VulnsError | undefined;
   for (const input of pending) {
     const { result } = input;
@@ -216,7 +219,7 @@ export async function readAdvisoryReports(
 export async function vulnsAction(
   ids: string[],
   options: VulnsOptions,
-  deps: { advisoryService: AdvisoryService },
+  deps: { advisoryService: AdvisoryService | (() => Promise<AdvisoryService>) },
 ): Promise<void> {
   const results = await readAdvisoryReports(
     ids,
@@ -236,7 +239,10 @@ export async function vulnsAction(
     process.exitCode = 1;
 }
 
-export function registerVulnsCommand(program: Command): Command {
+export function registerVulnsCommand(
+  program: Command,
+  autoLogin?: (command: Command) => Promise<void>,
+): Command {
   return program
     .command("vulns")
     .summary("Look up CVE/OSV IDs and their known affected packages")
@@ -272,8 +278,13 @@ IDs are case-sensitive; input order and duplicates are preserved.`)
       "--json",
       "Emit compact package evidence, sources, coverage and recovery actions",
     )
-    .action(async (ids: string[], options: VulnsOptions) => {
-      const deps = await createContainer();
-      await vulnsAction(ids, options, deps);
+    .action(async (ids: string[], options: VulnsOptions, command: Command) => {
+      await vulnsAction(ids, options, {
+        advisoryService: async () => {
+          getEnvSessionId();
+          await autoLogin?.(command);
+          return (await createContainer()).advisoryService;
+        },
+      });
     });
 }

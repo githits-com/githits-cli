@@ -1093,7 +1093,13 @@ pub async fn serve_stdio() -> Result<(), Failure> {
             }),
             ..TextOptions::default()
         };
-        execute(&input, options, Surface::Mcp).await
+        execute(
+            &input,
+            options,
+            Surface::Mcp,
+            crate::prepare_package_info(&input, Surface::Mcp),
+        )
+        .await
     });
     let failure = || {
         Failure::new(

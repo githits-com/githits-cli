@@ -178,7 +178,7 @@ fn grep_cli_rejects_wait_outside_the_advertised_range() {
 }
 
 #[test]
-fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
+fn grep_cli_accepts_hyphen_values_and_checks_arguments_before_auth() {
     for (flag, value, message) in [
         (
             "-A",
@@ -220,7 +220,8 @@ fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(error["code"], "AUTH_REQUIRED");
+    assert_eq!(error["code"], "INVALID_ARGUMENT");
+    assert!(error["error"].as_str().unwrap().contains("--wait"));
 }
 
 #[test]

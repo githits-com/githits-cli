@@ -60,34 +60,7 @@ export async function grepAction(
 ): Promise<void> {
   try {
     requireAuth(deps);
-    const symmetric = contextValue(options.context, "--context");
-    const before = contextValue(options.beforeContext, "--before-context");
-    const after = contextValue(options.afterContext, "--after-context");
-    const context = resolveGrepContext(before ?? symmetric, after ?? symmetric);
-    const pathSelectors = options.pathSelectors ?? [];
-    const sourceOptions =
-      options.corpus !== undefined || pathSelectors.length > 0;
-    if (sourceOptions && targets.every(isGrepSiteTarget))
-      throw new InvalidGrepRequestError(
-        "targets",
-        "Source flags require a package or repository operand.",
-      );
-    const params = buildGrepParams({
-      pattern,
-      targets: targets.map((target) =>
-        isGrepSiteTarget(target)
-          ? { target }
-          : { target, corpus: options.corpus, pathSelectors },
-      ),
-      patternType: options.fixedStrings ? "literal" : "regex",
-      ignoreCase: options.ignoreCase,
-      contextLinesBefore: context.contextLinesBefore,
-      contextLinesAfter: context.contextLinesAfter,
-      maxMatches: numeric(options.limit),
-      waitTimeoutMs: numeric(options.wait),
-      cursor: options.cursor,
-      includeDetailedFields: options.json === true,
-    });
+    const { params, context } = prepareGrep(pattern, targets, options);
     if (!options.json) {
       const notice = buildGrepContextClampingNotice(context.contextClamping);
       if (notice) console.error(notice);
@@ -110,41 +83,7 @@ export async function grepAction(
         `${formatGrepText(result, { useColors: shouldUseColors(), width: process.stdout.columns || 80, syntax: "cli", requestedTargets: params.targets.map((target) => target.target) })}\n`,
       );
   } catch (error) {
-    const mapped = withIndexingRetryAction(mapGrepError(error), "grep", "cli");
-    if (error instanceof InvalidGrepRequestError) {
-      const label = CLI_FIELDS[error.field];
-      if (label) mapped.message = mapped.message.replace(error.field, label);
-    }
-    recordCliErrorClassification("grep", error, mapped);
-    if (options.json)
-      console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
-    else {
-      const safeMapped = {
-        ...mapped,
-        message: sanitizeTerminalText(mapped.message),
-        details: {
-          ...mapped.details,
-          ...(mapped.details?.hint
-            ? {
-                hint: mapped.details.hint
-                  .split("\n")
-                  .map(sanitizeTerminalText)
-                  .join("\n"),
-              }
-            : {}),
-        },
-      };
-      console.error(
-        mapped.code === "INDEXING"
-          ? formatMappedErrorText(safeMapped, {
-              width: process.stderr.columns,
-              indexingOutcome: "No matches available yet.",
-              indexingTarget: targets.length === 1 ? targets[0] : undefined,
-            })
-          : formatMappedErrorForTerminal(safeMapped),
-      );
-    }
-    process.exit(1);
+    handleGrepError(error, options, targets);
   }
 }
 const CLI_FIELDS: Record<string, string> = {
@@ -266,4 +205,95 @@ export function registerGrepCommand(
     );
   }
   return command;
+}
+
+function handleGrepError(
+  error: unknown,
+  options: GrepCommandOptions,
+  targets: string[],
+): never {
+  const mapped = withIndexingRetryAction(mapGrepError(error), "grep", "cli");
+  if (error instanceof InvalidGrepRequestError) {
+    const label = CLI_FIELDS[error.field];
+    if (label) mapped.message = mapped.message.replace(error.field, label);
+  }
+  recordCliErrorClassification("grep", error, mapped);
+  if (options.json)
+    console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
+  else {
+    const safeMapped = {
+      ...mapped,
+      message: sanitizeTerminalText(mapped.message),
+      details: {
+        ...mapped.details,
+        ...(mapped.details?.hint
+          ? {
+              hint: mapped.details.hint
+                .split("\n")
+                .map(sanitizeTerminalText)
+                .join("\n"),
+            }
+          : {}),
+      },
+    };
+    console.error(
+      mapped.code === "INDEXING"
+        ? formatMappedErrorText(safeMapped, {
+            width: process.stderr.columns,
+            indexingOutcome: "No matches available yet.",
+            indexingTarget: targets.length === 1 ? targets[0] : undefined,
+          })
+        : formatMappedErrorForTerminal(safeMapped),
+    );
+  }
+  process.exit(1);
+}
+
+function prepareGrep(
+  pattern: string,
+  targets: string[],
+  options: GrepCommandOptions,
+): {
+  params: ReturnType<typeof buildGrepParams>;
+  context: ReturnType<typeof resolveGrepContext>;
+} {
+  const symmetric = contextValue(options.context, "--context");
+  const before = contextValue(options.beforeContext, "--before-context");
+  const after = contextValue(options.afterContext, "--after-context");
+  const context = resolveGrepContext(before ?? symmetric, after ?? symmetric);
+  const pathSelectors = options.pathSelectors ?? [];
+  const sourceOptions =
+    options.corpus !== undefined || pathSelectors.length > 0;
+  if (sourceOptions && targets.every(isGrepSiteTarget))
+    throw new InvalidGrepRequestError(
+      "targets",
+      "Source flags require a package or repository operand.",
+    );
+  const params = buildGrepParams({
+    pattern,
+    targets: targets.map((target) =>
+      isGrepSiteTarget(target)
+        ? { target }
+        : { target, corpus: options.corpus, pathSelectors },
+    ),
+    patternType: options.fixedStrings ? "literal" : "regex",
+    ignoreCase: options.ignoreCase,
+    contextLinesBefore: context.contextLinesBefore,
+    contextLinesAfter: context.contextLinesAfter,
+    maxMatches: numeric(options.limit),
+    waitTimeoutMs: numeric(options.wait),
+    cursor: options.cursor,
+    includeDetailedFields: options.json === true,
+  });
+  return { params, context };
+}
+
+export function validateGrepBeforeAction(command: Command): void {
+  const [pattern, targets] = command.processedArgs as [string, string[]];
+  const options = command.opts<GrepCommandOptions>();
+  try {
+    prepareGrep(pattern, targets, options);
+  } catch (error) {
+    handleGrepError(error, options, targets);
+  }
 }

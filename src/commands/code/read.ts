@@ -89,41 +89,10 @@ export async function pkgReadAction(
       );
     }
 
-    // Commander binds two optional positionals left-to-right.
-    // Resolve our (spec, path) pair based on whether repo-URL mode
-    // is active:
-    //   `code read <spec> <path>`         → firstArg=spec, secondArg=path
-    //   `code read --repo-url X [--git-ref Y] <path>`
-    //                                     → firstArg=path, secondArg=undefined
-    const hasRepoUrl = Boolean(options.repoUrl);
-    const { spec, path } = resolvePositionals(firstArg, secondArg, hasRepoUrl);
-    requestedTarget = spec ?? options.repoUrl;
-    if (!path || path.trim().length === 0) {
-      throw new InvalidPackageSpecError(
-        "A <path> argument is required — pass the path to the file within the package or repo.",
-      );
-    }
-
-    const target = resolveCliCodeNavTarget(spec, options);
-    const pathWithRange = options.literalPath
-      ? { filePath: path }
-      : parsePathWithOptionalRange(path);
-    requestedFilePath = pathWithRange.filePath;
-    const range = resolveLineRange(options, pathWithRange);
-    const wait = parseIntCliOption(
-      options.wait,
-      "--wait",
-      0,
-      MAX_WAIT_TIMEOUT_MS,
-    );
-
-    const build = buildCliReadFileParams({
-      target,
-      filePath: pathWithRange.filePath,
-      startLine: range.startLine,
-      endLine: range.endLine,
-      waitTimeoutMs: wait,
-    });
+    const prepared = preparePkgRead(firstArg, secondArg, options);
+    const { target, build } = prepared;
+    requestedTarget = prepared.requestedTarget;
+    requestedFilePath = prepared.requestedFilePath;
     const spinner = startSpinner(SPINNER_MESSAGES.code, !options.json);
     const result = await deps.codeNavigationService
       .readFile(build.params)
@@ -389,4 +358,74 @@ export function registerCodeReadCommand(pkgCommand: Command): Command {
         });
       },
     );
+}
+
+function preparePkgRead(
+  firstArg: string | undefined,
+  secondArg: string | undefined,
+  options: PkgReadCommandOptions,
+): {
+  target: ReturnType<typeof resolveCliCodeNavTarget>;
+  build: ReadFileRequestBuildResult;
+  requestedFilePath: string;
+  requestedTarget: string | undefined;
+} {
+  // Commander binds two optional positionals left-to-right.
+  // Resolve our (spec, path) pair based on whether repo-URL mode
+  // is active:
+  //   `code read <spec> <path>`         → firstArg=spec, secondArg=path
+  //   `code read --repo-url X [--git-ref Y] <path>`
+  //                                     → firstArg=path, secondArg=undefined
+  const hasRepoUrl = Boolean(options.repoUrl);
+  const { spec, path } = resolvePositionals(firstArg, secondArg, hasRepoUrl);
+
+  if (!path || path.trim().length === 0) {
+    throw new InvalidPackageSpecError(
+      "A <path> argument is required — pass the path to the file within the package or repo.",
+    );
+  }
+
+  const target = resolveCliCodeNavTarget(spec, options);
+  const pathWithRange = options.literalPath
+    ? { filePath: path }
+    : parsePathWithOptionalRange(path);
+
+  const range = resolveLineRange(options, pathWithRange);
+  const wait = parseIntCliOption(
+    options.wait,
+    "--wait",
+    0,
+    MAX_WAIT_TIMEOUT_MS,
+  );
+
+  const build = buildCliReadFileParams({
+    target,
+    filePath: pathWithRange.filePath,
+    startLine: range.startLine,
+    endLine: range.endLine,
+    waitTimeoutMs: wait,
+  });
+  return {
+    target,
+    build,
+    requestedTarget: spec ?? options.repoUrl,
+    requestedFilePath: pathWithRange.filePath,
+  };
+}
+
+export function validatePkgReadBeforeAction(command: Command): void {
+  const [firstArg, secondArg] = command.processedArgs as [
+    string | undefined,
+    string | undefined,
+  ];
+  const options = command.opts<PkgReadCommandOptions>();
+  try {
+    preparePkgRead(firstArg, secondArg, options);
+  } catch (error) {
+    handleCodeNavCommandError(
+      error,
+      options.json ?? false,
+      formatFileErrorWithFilesHint,
+    );
+  }
 }

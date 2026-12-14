@@ -12,7 +12,7 @@ mod storage;
 
 use crate::app_config::{ConfigFile, default_config_path, read_config_file};
 use crate::{Failure, auth_failure, configuration, service_url};
-pub(crate) use auto_login::AutoLogin;
+pub(crate) use auto_login::{AutoLogin, LoginService};
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, ApiError, BearerToken, Url};
 #[cfg(test)]
@@ -81,6 +81,7 @@ pub struct Environment {
 impl Environment {
     pub fn from_env() -> Result<Self, Failure> {
         let development = is_development()?;
+        crate::attribution::validate_session_override()?;
         let app_url = if development {
             "https://dev.githits.com/"
         } else {

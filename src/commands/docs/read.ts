@@ -52,14 +52,7 @@ export async function docsReadAction(
       );
     }
 
-    const range =
-      options.lines !== undefined ? parseLinesOption(options.lines) : undefined;
-
-    const build = buildReadPackageDocParams({
-      pageId,
-      startLine: range?.startLine,
-      endLine: range?.endLine,
-    });
+    const build = prepareDocsRead(pageId, options);
     const spinner = startSpinner(SPINNER_MESSAGES.docs, !options.json);
     const result = await deps.packageIntelligenceService
       .readPackageDoc(build.params)
@@ -130,4 +123,28 @@ export function registerDocsReadCommand(docsCommand: Command): Command {
         mcpUrl: deps.mcpUrl,
       });
     });
+}
+
+function prepareDocsRead(
+  pageId: string,
+  options: DocsReadCommandOptions,
+): ReturnType<typeof buildReadPackageDocParams> {
+  const range =
+    options.lines !== undefined ? parseLinesOption(options.lines) : undefined;
+
+  return buildReadPackageDocParams({
+    pageId,
+    startLine: range?.startLine,
+    endLine: range?.endLine,
+  });
+}
+
+export function validateDocsReadBeforeAction(command: Command): void {
+  const [pageId] = command.processedArgs as [string];
+  const options = command.opts<DocsReadCommandOptions>();
+  try {
+    prepareDocsRead(pageId, options);
+  } catch (error) {
+    handleDocsReadError(error, options.json ?? false);
+  }
 }

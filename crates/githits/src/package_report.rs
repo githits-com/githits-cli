@@ -4,16 +4,22 @@ use githits_tools::Format;
 use std::io::{Write, stdout};
 use std::{env, process::ExitCode};
 
-pub(crate) async fn run_cli(
+pub(crate) async fn run_cli<T>(
     spec: &str,
     format: Format,
     width: usize,
-    run: impl AsyncFnOnce(Environment, Credential) -> Result<String, Failure>,
+    auto_login: Option<crate::AutoLogin>,
+    request: Result<T, Failure>,
+    run: impl AsyncFnOnce(T, Environment, Credential) -> Result<String, Failure>,
 ) -> ExitCode {
+    if let Err(exit) = crate::AutoLogin::after_validation(auto_login, &request).await {
+        return exit;
+    }
     let result = async {
+        let request = request?;
         let environment = Environment::from_env()?;
         let credential = environment.credential().await?;
-        run(environment, credential).await
+        run(request, environment, credential).await
     }
     .await;
     print_cli_result(spec, format, width, result)

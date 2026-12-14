@@ -11,6 +11,7 @@ import {
   renderPackageSummaryBatch,
   requireAuth,
   shouldUseColors,
+  validatePackageSummaryBatchSize,
 } from "@githits/mcp/internal";
 import type { Command } from "commander";
 import { createContainer } from "../../container.js";
@@ -55,16 +56,7 @@ export async function pkgInfoAction(
       );
     }
 
-    const packages = options.package?.length ? options.package : undefined;
-    if (packages && spec !== undefined)
-      throw new InvalidPackageSpecError(
-        "Pass a positional package spec or repeatable --package entries, not both.",
-      );
-    const input = packages ?? spec;
-    if (input === undefined)
-      throw new InvalidPackageSpecError(
-        "Pass a positional package spec or repeatable --package entries.",
-      );
+    const input = preparePkgInfo(spec, options);
     if (typeof input !== "string" || options.json) {
       const batch = await renderPackageSummaryBatch(
         deps.packageIntelligenceService,
@@ -167,11 +159,7 @@ export function registerPkgInfoCommand(pkgCommand: Command): Command {
         options: PkgInfoCommandOptions,
         command: Command,
       ) => {
-        // Missing input still uses Commander's pre-auth argument error.
-        if (spec === undefined && !options.package?.length)
-          command.error("error: missing required argument 'spec'", {
-            code: "commander.missingArgument",
-          });
+        requirePackageSelection(command, spec, options);
         const deps = await createContainer();
         await pkgInfoAction(spec, options, {
           packageIntelligenceService: deps.packageIntelligenceService,
@@ -181,4 +169,50 @@ export function registerPkgInfoCommand(pkgCommand: Command): Command {
         });
       },
     );
+}
+
+function preparePkgInfo(
+  spec: string | undefined,
+  options: PkgInfoCommandOptions,
+): string | string[] {
+  const packages = options.package?.length ? options.package : undefined;
+  if (packages && spec !== undefined)
+    throw new InvalidPackageSpecError(
+      "Pass a positional package spec or repeatable --package entries, not both.",
+    );
+  const input = packages ?? spec;
+  if (input === undefined)
+    throw new InvalidPackageSpecError(
+      "Pass a positional package spec or repeatable --package entries.",
+    );
+  return input;
+}
+
+export function validatePkgInfoBeforeAction(command: Command): void {
+  const [spec] = command.processedArgs as [string | undefined];
+  const options = command.opts<PkgInfoCommandOptions>();
+  requirePackageSelection(command, spec, options);
+  try {
+    const input = preparePkgInfo(spec, options);
+    if (typeof input === "string")
+      parsePackageSummaryTarget(options.json ? input.trim() : input);
+    else {
+      validatePackageSummaryBatchSize(input);
+      for (const target of input) parsePackageSummaryTarget(target.trim());
+    }
+  } catch (error) {
+    handlePkgInfoCommandError(error, options);
+  }
+}
+
+function requirePackageSelection(
+  command: Command,
+  spec: string | undefined,
+  options: PkgInfoCommandOptions,
+): void {
+  // Missing input still uses Commander's pre-auth argument error.
+  if (spec === undefined && !options.package?.length)
+    command.error("error: missing required argument 'spec'", {
+      code: "commander.missingArgument",
+    });
 }

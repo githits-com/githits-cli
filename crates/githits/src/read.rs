@@ -48,7 +48,7 @@ pub(crate) struct ReadArgs {
 }
 
 impl ReadArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<crate::AutoLogin>) -> ExitCode {
         let options = ReadTextOptions {
             syntax: ReadSyntax::Cli,
             verbose: self.verbose,
@@ -56,10 +56,20 @@ impl ReadArgs {
             color: crate::terminal::stdout_color(),
         };
         let json = self.json;
-        let result = match self.input() {
-            Ok(input) => execute(input, options).await,
-            Err(error) => Err(error),
-        };
+        let read = self
+            .input()
+            .and_then(|input| input.prepare(ReadSyntax::Cli));
+        if let Err(exit) = crate::AutoLogin::after_validation(auto_login, &read).await {
+            return exit;
+        }
+        let result = async {
+            let read = read?;
+            let environment = crate::Environment::from_env()?;
+            let credential = environment.credential().await?;
+            let api = client(environment, credential)?;
+            read.run(&api, options).await
+        }
+        .await;
         match result {
             Ok(output) => {
                 let mut out = stdout().lock();

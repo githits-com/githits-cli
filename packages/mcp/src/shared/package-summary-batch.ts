@@ -37,6 +37,16 @@ interface BatchOutput {
   throttled: boolean;
 }
 
+/** Shared size limit for CLI preflight and batch execution. */
+export function validatePackageSummaryBatchSize(
+  targets: readonly string[],
+): void {
+  if (targets.length < 1 || targets.length > PACKAGE_SUMMARY_MAX_TARGETS)
+    throw new InvalidPackageSpecError(
+      `Package info batches accept 1 to ${PACKAGE_SUMMARY_MAX_TARGETS} targets.`,
+    );
+}
+
 /** Report positions in input order and reuse the per-release overview on both surfaces. */
 export async function renderPackageSummaryBatch(
   service: PackageIntelligenceService,
@@ -45,10 +55,7 @@ export async function renderPackageSummaryBatch(
   signal?: AbortSignal,
 ): Promise<BatchOutput> {
   const targets = typeof input === "string" ? [input] : input;
-  if (targets.length < 1 || targets.length > PACKAGE_SUMMARY_MAX_TARGETS)
-    throw new InvalidPackageSpecError(
-      `Package info batches accept 1 to ${PACKAGE_SUMMARY_MAX_TARGETS} targets.`,
-    );
+  validatePackageSummaryBatchSize(targets);
   const json = options.format === "json";
   const fields = {
     includeVerboseFields: json || options.verbose === true,

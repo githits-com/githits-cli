@@ -172,7 +172,7 @@ def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out, stderr_w
 
 
 def run(server, entry, args, *, mode="success", tty=(True, True),
-        confirmation=None, seed=None, accounts_url=None, stderr_width=None):
+        confirmation=None, seed=None, accounts_url=None, stderr_width=None, overrides=None):
     server.mode, server.requests = mode, []
     with tempfile.TemporaryDirectory(prefix="githits-auto-login-") as root:
         home = Path(root)
@@ -192,6 +192,7 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
                 "MCP", "API", "CODE_NAV", "PUBLIC_API", "ACCOUNTS",
             )},
         }
+        env.update(overrides or {})
         if accounts_url is not None:
             env["GITHITS_ACCOUNTS_URL"] = accounts_url
         auth = home / "githits" / "auth"
@@ -207,13 +208,20 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
             (auth / "metadata.json").write_text(json.dumps({
                 "version": 1, "sessions": {server.base: metadata},
             }))
-            if seed == "stored":
+            if seed in ("stored", "expired"):
+                expires = now + timedelta(hours=-1 if seed == "expired" else 1)
+                (auth / "client.json").write_text(json.dumps({
+                    "version": 1, "clients": {server.base: {
+                        "clientId": "fixture-client", "clientSecret": "fixture-secret",
+                        "registeredAt": now.isoformat(), "redirectUri": server.base,
+                    }},
+                }))
                 (auth / "auth.json").write_text(json.dumps({
                     "version": 1, "tokens": {server.base: {
                         "accessToken": TOKENS["access_token"],
                         "refreshToken": TOKENS["refresh_token"],
-                        "createdAt": now.isoformat(),
-                        "expiresAt": (now + timedelta(hours=1)).isoformat(),
+                        "createdAt": (now - timedelta(hours=2)).isoformat(),
+                        "expiresAt": expires.isoformat(),
                     }},
                 }))
         code, output = launch(entry, args, home, env, mode, confirmation, *tty, stderr_width)
@@ -225,6 +233,83 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
         if any(path == "/token" for _, path in server.requests) and mode == "success":
             assert (auth / "auth.json").is_file(), "Successful sign-in did not save its session"
         return code, output["stdout"], output["stderr"], server.requests
+
+
+INVALID_REQUESTS = [
+    ["grep", "x", "npm:express", "--limit", "0"],
+    ["list", "npm:express", "--limit", "0"],
+    ["read", "npm:express", "index.js", "--lines", "1-3", "--start", "2"],
+    ["resolve", "express", "--limit", "0"],
+    ["search", "express", "--in", "npm:express", "--limit", "0"],
+    ["search-status", "fixture", "--wait", "-1"],
+    ["code", "diff", "npm:express", "4.18.1...4.18.2"],
+    ["pkg", "info"],
+    ["pkg", "info", "npm:express", "--package", "npm:zod"],
+    ["pkg", "info", "--package", "invalid"],
+    ["pkg", "deps", "npm:express", "--depth", "0"],
+    ["pkg", "changelog", "npm:express", "--limit", "0"],
+    ["pkg", "upgrade-review", "npm:express"],
+    ["pkg", "vulns", "invalid"],
+]
+TS_REQUESTS = [
+    ["code", "files", "npm:express", "--limit", "0"],
+    ["code", "read", "npm:express", "index.js", "--lines", "0"],
+    ["code", "grep", "npm:express", "x", "--limit", "0"],
+    ["docs", "list", "npm:express", "--limit", "0"],
+    ["docs", "read", "page", "--lines", "0"],
+    ["read", "--repo-url", "https://github.com/org/repo", "file", "--lines", "0"],
+]
+
+
+def check_preparation(server, entry, native):
+    for args in INVALID_REQUESTS + ([] if native else TS_REQUESTS):
+        for terminal, seed in [(True, None), (False, "expired")]:
+            code, stdout, stderr, calls = run(
+                server, entry, [*args, "--json"], tty=(terminal, terminal), seed=seed,
+            )
+            assert code != 0 and stdout == "" and not calls, (args, seed, calls)
+            assert json.loads(stderr)["code"] == "INVALID_ARGUMENT", (args, stderr)
+
+    for terminal, seed in [(True, None), (True, "expired"), (False, "expired")]:
+        code, stdout, stderr, calls = run(
+            server, entry, ["example", "why", "--json"], seed=seed, tty=(terminal, terminal),
+            overrides={"GITHITS_SESSION_ID": "invalid value"},
+        )
+        assert code == 1 and stdout == "" and not calls, (seed, calls)
+        assert json.loads(stderr)["code"] == "INVALID_ARGUMENT" and "GITHITS_SESSION_ID" in stderr
+
+    if not native:
+        for seed in (None, "expired"):
+            code, stdout, stderr, calls = run(
+                server, entry, ["vulns", "bad id", "--json"], seed=seed,
+                overrides={"GITHITS_SESSION_ID": "invalid value"},
+            )
+            assert code == 1 and stderr == "" and not calls
+            assert json.loads(stdout)["results"][0]["diagnostics"][0]["code"] == "VALIDATION_ERROR"
+        code, stdout, stderr, calls = run(
+            server, entry, ["vulns", "bad id", "CVE-2026-26996", "--json"], mode="cancel",
+        )
+        assert code == 1 and not stdout and calls == [("GET", DISCOVER), ("POST", "/register")]
+        assert json.loads(stderr.splitlines()[-1])["code"] == "AUTH_REQUIRED"
+
+    if native:
+        code, stdout, stderr, calls = run(
+            server, entry, [*TERMS, "--json"],
+            overrides={"GITHITS_PUBLIC_API_URL": "unused", "GITHITS_SESSION_ID": "unused value"},
+        )
+        assert code == 0 and json.loads(stdout) == {"terms_required": True}
+        assert calls[-1] == ("GET", SETTINGS)
+        for args in [["example", "why"], RESEARCH_ARGS, ["search", "x", "--in", "npm:express"],
+                     ["resolve", "express"], ["code", "diff", "npm:express", "1..2"],
+                     ["pkg", "vulns", "npm:express"], ["grep", "x", "npm:express"]]:
+            for key, value in [("GITHITS_ENV", "staging"), ("GITHITS_PUBLIC_API_URL", "bad")]:
+                for seed in (None, "expired"):
+                    code, stdout, stderr, calls = run(
+                        server, entry, [*args, "--json"], seed=seed, overrides={key: value},
+                    )
+                    assert code == 1 and stdout == "" and not calls, (args, key, seed, calls)
+                    error = json.loads(stderr)
+                    assert error["code"] == "INVALID_ARGUMENT" and key in error["error"], error
 
 
 def check_accounts_config(server, entry):
@@ -429,6 +514,7 @@ def main():
                     )
                     assert code == 1 and stdout == "" and not calls
                     assert json.loads(stderr)["code"] == "INVALID_ARGUMENT"
+                check_preparation(server, entry, name == "Rust")
                 check_accounts_config(server, entry)
                 check(server, entry, research_path)
                 print(f"{name} automatic sign-in parity cases passed")

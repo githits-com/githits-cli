@@ -6,19 +6,38 @@ use std::io::{IsTerminal, stdin, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+pub(crate) enum LoginService {
+    PublicApi,
+    Accounts,
+}
+
 /// The CLI supplies the continuation message and output mode after parsing.
 pub(crate) struct AutoLogin {
+    pub(crate) service: LoginService,
     pub(crate) continuation: &'static str,
     pub(crate) json: bool,
 }
 
 impl AutoLogin {
+    /// Let the command render its own preparation failure without touching credentials.
+    pub(crate) async fn after_validation<T>(
+        login: Option<Self>,
+        request: &Result<T, Failure>,
+    ) -> Result<(), ExitCode> {
+        if request.is_ok()
+            && let Some(login) = login
+        {
+            login.run().await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn run(&self) -> Result<(), ExitCode> {
         if !stdin().is_terminal() || !stdout().is_terminal() || super::raw_env_api_token().is_some()
         {
             return Ok(());
         }
-        let store = match prepare().await {
+        let store = match prepare(&self.service).await {
             Ok(Some(store)) => store,
             Ok(None) => return Ok(()),
             Err(error) => {
@@ -52,10 +71,14 @@ impl AutoLogin {
     }
 }
 
-async fn prepare() -> Result<Option<Arc<LocalAuth>>, Failure> {
+async fn prepare(service: &LoginService) -> Result<Option<Arc<LocalAuth>>, Failure> {
     crate::proxy::scheme_proxies()?;
-    let store = blocking(|| {
-        let scope = auth_scope();
+    let scope = match service {
+        LoginService::PublicApi => super::Environment::from_env()?.mcp_namespace,
+        // Settings has already validated its own endpoint and selector.
+        LoginService::Accounts => auth_scope(),
+    };
+    let store = blocking(move || {
         if LocalAuth::has_recent_session(&scope) {
             return Ok(None);
         }
