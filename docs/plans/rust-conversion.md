@@ -474,17 +474,10 @@ execution in the native binary. The host crate owns setup because it controls
 terminal interaction, filesystem paths, subprocesses and login. Keep these
 out of the transport-neutral tool library.
 
-1. **Bare MCP entry point and comparison fixtures.** Make the native MCP
-   subcommand optional. Only bare invocation with both stdin and stdout on
-   terminals prints the TypeScript setup instructions and exits before
-   startup. Otherwise use the existing `mcp start` path, including skill
-   upkeep. Compare the terminal output and all three redirected combinations
-   with explicit start as a control, using an initialize and tools/list
-   exchange. The baseline bare help groups Cursor with VS Code under a local
-   command despite Cursor's hosted init policy. It also uses `mcpServers`
-   for VS Code, whose config requires `servers`. Correct both examples in
-   a separate TypeScript PR from main with a CLI change fragment.
-   Match main in Rust and rerun the comparison when the copy fix lands.
+1. **Bare MCP entry point and comparison fixtures.** [#679](https://github.com/githits-com/githits-cli/pull/679)
+   added the [terminal and stdio comparisons](../implementation/rust-workspace.md#local-checks).
+   Keep both hosts aligned on Cursor's hosted setup and VS Code's `servers`
+   example. Run the comparisons for each subsequent setup change.
 2. **Shared host data and availability.** Use plugin generation
    checks for canonical guidance assets. Following [#672](https://github.com/githits-com/githits-cli/pull/672),
    move names, path templates, routes and availability rules from the

@@ -254,20 +254,24 @@ fn show_mcp_setup() {
     };
     println!(
         r#"MCP Server Setup
-────────────────
+Guided setup adds MCP and skills.
+  npx githits@latest init
 
-Add GitHits to your AI assistant's MCP configuration.
+{highlight}Claude Code{reset}
+  claude mcp add --transport stdio githits -- npx -y githits@latest mcp start
 
-For agents that support skills, prefer `githits init` so the githits-mcp skill and a short instruction pointer are installed too. Use `--no-guidance` only for plain MCP setup.
+{highlight}Cursor{reset}
+  User: ~/.cursor/mcp.json
+  Project: .cursor/mcp.json
+{dim}  {{ "mcpServers": {{ "GitHits": {{ "url": "https://mcp.githits.com" }} }} }}{reset}
+  Sign in under Customize > MCPs.
 
-{highlight}Claude Code{reset} {dim}(recommended){reset}
-  claude mcp add githits -- githits mcp start
+{highlight}VS Code{reset}
+  Project: .vscode/mcp.json
+{dim}  {{"servers":{{"GitHits":{{"type":"stdio","command":"npx","args":["-y","githits@latest","mcp","start"]}}}}}}{reset}
 
-{highlight}Cursor / VS Code{reset}
-  Add to your MCP settings JSON:
-{dim}  {{ "mcpServers": {{ "githits": {{ "command": "githits", "args": ["mcp", "start"] }} }} }}{reset}
-
-Learn more at https://githits.com"#
+Troubleshooting:
+  https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md"#
     );
 }
 

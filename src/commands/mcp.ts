@@ -1,5 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { type AgentInfo, getEnvSessionId } from "@githits/core-internal";
+import {
+  type AgentInfo,
+  DEFAULT_MCP_URL,
+  getEnvSessionId,
+} from "@githits/core-internal";
 import {
   loadGitHitsSkill,
   type McpServerMetadata,
@@ -26,6 +30,10 @@ import { loadExperimentalSettings } from "../services/experimental-config.js";
 import { FileSystemServiceImpl } from "../services/filesystem-service.js";
 import { keychainWaitNotice } from "../services/keyring-service.js";
 import { updateInstalledMcpSkill } from "../services/mcp-skill-update.js";
+import {
+  GITHITS_MCP_INVOCATION,
+  getStandardMcpServerConfig,
+} from "./init/agent-definitions.js";
 
 const LOCAL_MCP_SERVER_METADATA = { name: "githits", version };
 
@@ -175,29 +183,36 @@ function showMcpSetupInstructions(): void {
   const useColors = shouldUseColors();
 
   console.log("MCP Server Setup");
-  console.log("────────────────\n");
+  console.log("Guided setup adds MCP and skills.");
+  console.log("  npx githits@latest init\n");
 
-  console.log("Add GitHits to your AI assistant's MCP configuration.\n");
+  console.log(highlight("Claude Code", useColors));
   console.log(
-    "For agents that support skills, prefer `githits init` so the githits-mcp skill and a short instruction pointer are installed too. Use `--no-guidance` only for plain MCP setup.\n",
+    `  claude mcp add --transport stdio githits -- ${GITHITS_MCP_INVOCATION.join(" ")}\n`,
   );
 
-  console.log(
-    `${highlight("Claude Code", useColors)} ${dim("(recommended)", useColors)}`,
-  );
-  console.log("  claude mcp add githits -- githits mcp start\n");
-
-  console.log(highlight("Cursor / VS Code", useColors));
-  console.log("  Add to your MCP settings JSON:");
+  console.log(highlight("Cursor", useColors));
+  console.log("  User: ~/.cursor/mcp.json");
+  console.log("  Project: .cursor/mcp.json");
   console.log(
     dim(
-      '  { "mcpServers": { "githits": { "command": "githits", "args": ["mcp", "start"] } } }',
+      `  { "mcpServers": { "GitHits": { "url": "${DEFAULT_MCP_URL}" } } }`,
       useColors,
     ),
   );
-  console.log("");
+  console.log("  Sign in under Customize > MCPs.\n");
 
-  console.log("Learn more at https://githits.com");
+  console.log(highlight("VS Code", useColors));
+  console.log("  Project: .vscode/mcp.json");
+  const server = { type: "stdio", ...getStandardMcpServerConfig() };
+  console.log(
+    dim(`  ${JSON.stringify({ servers: { GitHits: server } })}`, useColors),
+  );
+  console.log("");
+  console.log("Troubleshooting:");
+  console.log(
+    "  https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md",
+  );
 }
 
 /**

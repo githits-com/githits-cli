@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
+import { stripVTControlCharacters } from "node:util";
 import {
   type AgenticAskService,
   AuthenticationError,
@@ -53,6 +54,11 @@ import {
   flushTelemetry,
   resetTelemetryCollectorForTests,
 } from "../shared/telemetry.js";
+import {
+  agentDefinitions,
+  getAgentSetupConfig,
+} from "./init/agent-definitions.js";
+import { classifyConfigSetupContent } from "./init/setup-handlers.js";
 import {
   type CreateMcpCommandStartupOptions,
   createMcpCommandStartup,
@@ -1063,6 +1069,45 @@ describe("createMcpCommandStartup", () => {
           ).rejects.toMatchObject({ code: "commander.helpDisplayed" });
         else await program.parseAsync(["node", "test", ...args]);
       }
+      const lines = stripVTControlCharacters(
+        log.mock.calls.map(([line]) => line).join("\n"),
+      ).split("\n");
+      function example(host: string): unknown {
+        const heading = lines.indexOf(host);
+        expect(heading).toBeGreaterThan(-1);
+        const json = lines
+          .slice(heading + 1)
+          .find((line) => line.trim().startsWith("{"));
+        return JSON.parse(json ?? "");
+      }
+      expect(lines).toContain("  npx githits@latest init");
+      expect(lines).toContain("  User: ~/.cursor/mcp.json");
+      expect(lines).toContain("  Project: .cursor/mcp.json");
+      expect(lines).toContain("  Sign in under Customize > MCPs.");
+      expect(lines).toContain(
+        "  claude mcp add --transport stdio githits -- npx -y githits@latest mcp start",
+      );
+      expect(example("Cursor")).toEqual({
+        mcpServers: { GitHits: { url: "https://mcp.githits.com" } },
+      });
+      for (const [id, label] of [
+        ["cursor", "Cursor"],
+        ["vscode", "VS Code"],
+      ] as const) {
+        const agent = agentDefinitions.find((entry) => entry.id === id);
+        if (!agent) throw new Error(`Missing host ${id}`);
+        const config = getAgentSetupConfig(
+          agent,
+          new FileSystemServiceImpl(),
+          "project",
+        );
+        if (config?.method !== "config-file")
+          throw new Error(`Missing project config for ${id}`);
+        expect(
+          classifyConfigSetupContent(config, JSON.stringify(example(label))),
+        ).toBe("configured");
+      }
+      expect(lines).toContain("  Project: .vscode/mcp.json");
       expect(createStartup).not.toHaveBeenCalled();
     } finally {
       log.mockRestore();
