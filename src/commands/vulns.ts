@@ -4,6 +4,7 @@ import {
   type AdvisoryService,
   getEnvSessionId,
   normalizeAdvisoryId,
+  SessionIdConfigError,
 } from "@githits/core-internal";
 import type { Command } from "commander";
 import { createContainer } from "../container.js";
@@ -124,7 +125,16 @@ export async function readAdvisoryReports(
     }
   }
   if (pending.length === 0) return results;
-  const service = typeof source === "function" ? await source() : source;
+  let service: AdvisoryService;
+  try {
+    service = typeof source === "function" ? await source() : source;
+  } catch (error) {
+    // Session validation moved ahead of login, but its diagnostic still
+    // belongs to each lookup. Login and container failures remain global.
+    if (!(error instanceof SessionIdConfigError)) throw error;
+    for (const { result } of pending) result.error = mapVulnsError(error);
+    return results;
+  }
   let stopped: VulnsError | undefined;
   for (const input of pending) {
     const { result } = input;
