@@ -7,7 +7,10 @@ import {
   type AgenticAskService,
   AuthenticationError,
 } from "@githits/core-internal";
-import { TermsAcceptanceRequiredError } from "@githits/core-internal/browser";
+import {
+  FetchTimeoutError,
+  TermsAcceptanceRequiredError,
+} from "@githits/core-internal/browser";
 import { z } from "zod";
 import displayContract from "../../../core-internal/src/services/fixtures/ask-display-contract.json";
 import {
@@ -50,6 +53,23 @@ function invoke(
 }
 
 describe("research MCP adapter", () => {
+  it("runs Research once without progress when progress setup times out", async () => {
+    const ask = mock(async () => response());
+    const tool = createResearchTool(createService(ask));
+    const result = await tool.handler(
+      { question: "How?", format: "json" },
+      {
+        progress: {
+          begin: async () => {
+            throw new FetchTimeoutError(1000);
+          },
+        },
+      },
+    );
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(result.content[0]!.text)).toEqual(response());
+  });
+
   it.each([undefined, "text", "json"] as const)(
     "renders research failures in %s format with stable identifiers",
     async (format) => {

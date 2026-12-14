@@ -41,6 +41,8 @@ export function createCliFetch(options: CliFetchOptions = {}): typeof fetch {
   if (!proxyConfig.httpProxy && !proxyConfig.httpsProxy) {
     return baseFetch;
   }
+  validateProxySelection(proxyConfig.httpProxy);
+  validateProxySelection(proxyConfig.httpsProxy);
   if (
     isNativeEnvProxyActive({
       env,
@@ -51,9 +53,6 @@ export function createCliFetch(options: CliFetchOptions = {}): typeof fetch {
   ) {
     return baseFetch;
   }
-
-  validateProxySelection(proxyConfig.httpProxy);
-  validateProxySelection(proxyConfig.httpsProxy);
 
   const fetchWithDispatcher = options.undiciFetch ?? undiciFetch;
   const createProxyAgent =
@@ -188,6 +187,9 @@ function validateProxySelection(
   let parsed: URL;
   try {
     parsed = new URL(selection.value);
+    // The proxy dispatcher decodes userinfo before it can send a request.
+    decodeURIComponent(parsed.username);
+    decodeURIComponent(parsed.password);
   } catch {
     throw new ServiceUrlConfigError(
       `${selection.name} must be an http:// or https:// proxy URL.`,
