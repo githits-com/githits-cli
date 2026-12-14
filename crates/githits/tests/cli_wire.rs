@@ -2333,6 +2333,30 @@ fn expired_credential_distinguishes_transient_oauth_failures_from_rejection() {
     }
 }
 
+#[test]
+fn cli_example_validates_operands_before_authentication() {
+    for (args, message) in [
+        (vec![""], "Provide a non-empty example query."),
+        (vec!["\u{feff}"], "Provide a non-empty example query."),
+        (
+            vec!["why", "--lang", " "],
+            "Provide a non-empty --lang or omit it.",
+        ),
+    ] {
+        let output = without_npm_update_check()
+            .args(["example", "--json"])
+            .args(args)
+            .env("GITHITS_ENV", "invalid")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr).unwrap(),
+            serde_json::json!({"code":"INVALID_ARGUMENT","error":message,"retryable":false})
+        );
+    }
+}
+
 mod research {
     use super::*;
     use serde_json::json;
@@ -2926,6 +2950,9 @@ mod research {
                 "Provide a question, optionally preceded by a target.",
             ),
             (vec![" "], "Provide a non-empty question."),
+            (vec!["\u{85}"], "Provide a non-empty question."),
+            (vec!["\u{feff}"], "Provide a non-empty question."),
+            (vec![" ", "Why?"], "Provide a non-empty target or omit it."),
             (
                 vec!["Continue?", "--source-format", "mcp"],
                 "error: option '--source-format <format>' argument 'mcp' is invalid. Allowed choices are cli, url.",
