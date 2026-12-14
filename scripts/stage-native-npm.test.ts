@@ -197,3 +197,38 @@ it.skipIf(process.platform === "win32")(
   },
   30000,
 );
+
+it("exposes the staged version to an isolated NodeNext consumer", async () => {
+  const root = await mkdtemp(join(tmpdir(), "native-consumer-"));
+  try {
+    const manifest = await stageLauncher(join(root, "node_modules/githits"));
+    const source = 'import { version } from "githits";';
+    await writeFile(
+      join(root, "consumer.mts"),
+      source + "\nconst installed: string = version;\n",
+    );
+    const types = spawnSync(
+      "node",
+      [
+        join(import.meta.dir, "../node_modules/typescript/bin/tsc"),
+        "--strict",
+        "--module",
+        "NodeNext",
+        "--noEmit",
+        "consumer.mts",
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    expect(types.stdout + types.stderr).toBe("");
+    expect(types.status).toBe(0);
+    expect(
+      execFileSync(
+        "node",
+        ["--input-type=module", "-e", source + " console.log(version)"],
+        { cwd: root, encoding: "utf8" },
+      ).trim(),
+    ).toBe(manifest.version);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20000);

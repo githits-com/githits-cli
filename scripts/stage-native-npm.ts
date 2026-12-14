@@ -60,8 +60,26 @@ export async function stageLauncher(dir: string): Promise<typeof launcher> {
     join(checkout, "src/cli/native-targets.mjs"),
     join(dir, "dist/native-targets.mjs"),
   );
-  // The version-only public entry is valid as a declaration file as written.
-  await copyFile(join(checkout, "src/index.ts"), join(dir, root.types));
+  // Emit from the public entry so staged types follow the same API as bunup.
+  execFileSync(
+    "node",
+    [
+      join(checkout, "node_modules/typescript/bin/tsc"),
+      "--ignoreConfig",
+      "--declaration",
+      "--emitDeclarationOnly",
+      "--module",
+      "preserve",
+      "--resolveJsonModule",
+      "--skipLibCheck",
+      "--rootDir",
+      "src",
+      "--outDir",
+      resolve(dir, "dist"),
+      "src/index.ts",
+    ],
+    { cwd: checkout },
+  );
   const build = await Bun.build({
     entrypoints: [join(checkout, "src/index.ts")],
     target: "node",
