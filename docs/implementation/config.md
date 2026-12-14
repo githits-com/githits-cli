@@ -406,7 +406,7 @@ remains a compatibility alias for `githits uninstall`.
 
 - Parsing flow first attempts strict JSON, then falls back to JSONC parsing.
 - If parsing still fails, setup reports a parse error and leaves the file unchanged.
-- Successful setup and uninstall writes are still emitted as canonical JSON with 2-space indentation and a trailing newline.
+- Setup and uninstall [edit existing JSON and JSONC in place](init-guidance-and-expanded-agent-support.md#json-and-jsonc-configuration-edits). New files use two-space JSON with a trailing newline.
 - Uninstall removes only GitHits/case-variant server entries and leaves other MCP servers, config files, and directories in place.
 
 ## Key Reference Files

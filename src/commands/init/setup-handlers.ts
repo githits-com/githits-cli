@@ -1,16 +1,16 @@
 import {
+  getNodeValue,
   type ParseError,
-  parse as parseJsonc,
+  parseTree,
   printParseErrorCode,
 } from "jsonc-parser";
-import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import { parse as parseToml } from "smol-toml";
 import {
   type Document,
   isMap,
   isScalar,
   parseDocument,
   parse as parseYaml,
-  stringify as stringifyYaml,
   type YAMLMap,
 } from "yaml";
 import { version } from "../../../package.json";
@@ -39,6 +39,7 @@ import {
   readSkillSourceFiles,
 } from "./guidance-assets.js";
 import { traceProbeEnd, traceProbeStart } from "./init-trace.js";
+import { editJsonServer } from "./json-server-edit.js";
 import {
   describeConfigAsUnchanged,
   formatCliCommand,
@@ -211,13 +212,13 @@ function parseConfigObject(content: string): ParsedConfigResult {
     };
   } catch (jsonError) {
     const parseErrors: ParseError[] = [];
-    const parsed = parseJsonc(normalizedContent, parseErrors, {
+    const tree = parseTree(normalizedContent, parseErrors, {
       allowTrailingComma: true,
       disallowComments: false,
       allowEmptyContent: false,
     });
 
-    if (parseErrors.length > 0) {
+    if (!tree || parseErrors.length > 0) {
       const firstParseError = parseErrors[0];
       const strictErrorMessage =
         jsonError instanceof Error ? jsonError.message : String(jsonError);
@@ -230,6 +231,8 @@ function parseConfigObject(content: string): ParsedConfigResult {
       };
     }
 
+    // A literal __proto__ is a setting, not a prototype assignment.
+    const parsed: unknown = getNodeValue(tree);
     if (!isPlainObject(parsed)) {
       return {
         format: "invalid",
@@ -542,21 +545,6 @@ export function parseConfigObjectForFormat(
   return { value: parsed.value };
 }
 
-function renderConfigObjectForFormat(
-  config: Record<string, unknown>,
-  format: ConfigFileFormat = "json",
-): string {
-  if (format === "yaml") {
-    const rendered = stringifyYaml(config);
-    return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
-  }
-  if (format === "toml") {
-    const rendered = stringifyToml(config);
-    return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
-  }
-  return `${JSON.stringify(config, null, 2)}\n`;
-}
-
 function getConfigObjectFormatName(format: ConfigFileFormat = "json"): string {
   if (format === "yaml") return "YAML";
   if (format === "toml") return "TOML";
@@ -800,6 +788,30 @@ export interface UninstallResult {
   changes?: UninstallChange[];
 }
 
+function editJsonConfig(
+  source: string,
+  serversKey: string,
+  serverName: string,
+  replacement: Record<string, unknown> | undefined,
+  expected: Record<string, unknown>,
+): string {
+  const content = editJsonServer(
+    source,
+    serversKey,
+    serverName,
+    replacement,
+    expected,
+  );
+  // Read back with the same strict JSON and JSONC semantics as preflight.
+  const actual = parseConfigObject(content);
+  if (actual.format === "invalid" || !deepEqual(actual.value, expected)) {
+    throw new Error(
+      "Cannot edit the GitHits JSON entry while preserving other settings. File left unchanged.",
+    );
+  }
+  return content;
+}
+
 /**
  * Merge a new MCP server entry into existing JSON config content.
  * Pure function — no IO, no side effects.
@@ -874,16 +886,13 @@ export function mergeServerConfig(
 
   return {
     status: hadExisting ? "updated" : "added",
-    content:
-      format === "toml"
-        ? editTomlServer(
-            existingContent,
-            serversKey,
-            serverName,
-            serverConfig,
-            config,
-          )
-        : renderConfigObjectForFormat(config, format),
+    content: (format === "toml" ? editTomlServer : editJsonConfig)(
+      existingContent,
+      serversKey,
+      serverName,
+      serverConfig,
+      config,
+    ),
   };
 }
 
@@ -937,16 +946,13 @@ export function removeServerConfig(
 
   return {
     status: "removed",
-    content:
-      format === "toml"
-        ? editTomlServer(
-            existingContent,
-            serversKey,
-            serverName,
-            undefined,
-            config,
-          )
-        : renderConfigObjectForFormat(config, format),
+    content: (format === "toml" ? editTomlServer : editJsonConfig)(
+      existingContent,
+      serversKey,
+      serverName,
+      undefined,
+      config,
+    ),
   };
 }
 
