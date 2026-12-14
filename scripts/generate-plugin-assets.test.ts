@@ -1,5 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -213,7 +221,7 @@ describe("plugin asset generation", () => {
       await writeFile(join(root, "server.json"), JSON.stringify(serverJson));
       const manifest = join(root, "crates/githits/Cargo.toml");
       const lock = join(root, "Cargo.lock");
-      const host = 'name = "githits"\nversion = "1.2.2"\n';
+      const host = 'name = "githits"\n# CLI version\n\nversion = "1.2.2"\n';
       const tools = '[[package]]\nname = "githits-tools"\nversion = "1.2.2"\n';
       await mkdir(join(root, "crates/githits"), { recursive: true });
       await writeFile(
@@ -252,8 +260,15 @@ describe("plugin asset generation", () => {
       await expect(generatePluginAssets({ root, check: true })).rejects.toThrow(
         "crates/githits/Cargo.toml",
       );
-      const updated = host.replace("1.2.2", "1.2.3");
       await generatePluginAssets({ root });
+      for (const path of [manifest, lock]) {
+        await utimes(path, 1, 1);
+      }
+      await generatePluginAssets({ root });
+      for (const path of [manifest, lock]) {
+        expect((await stat(path)).mtimeMs).toBe(1000);
+      }
+      const updated = host.replace("1.2.2", "1.2.3");
       expect(await readFile(manifest, "utf8")).toBe(
         `[package]\n${updated}\n[dependencies]\nexample = "1.2.2"\n`,
       );

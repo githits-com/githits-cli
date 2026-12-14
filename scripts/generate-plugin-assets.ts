@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import semver from "semver";
 import { parse as parseYaml } from "yaml";
+import { FileSystemServiceImpl } from "../src/services/filesystem-service.js";
 
 export const CANONICAL_SKILL_NAMES = [
   "githits-code",
@@ -546,25 +547,30 @@ async function nativeVersionAssets(
   root: string,
   version: string,
 ): Promise<GeneratedPluginAsset[]> {
-  const sources = [
-    [
-      "crates/githits/Cargo.toml",
-      /^(\[package\]\r?\nname = "githits"\r?\nversion = )"[^"\r\n]*"/gm,
-    ],
-    [
-      "Cargo.lock",
-      /^(\[\[package\]\]\r?\nname = "githits"\r?\nversion = )"[^"\r\n]*"/gm,
-    ],
-  ] as const;
-  return Promise.all(
-    sources.map(async ([path, pattern]) => {
-      const source = await readFile(join(root, path), "utf8");
-      if (source.match(pattern)?.length !== 1) {
-        throw new Error(`Expected one githits package version in ${path}`);
-      }
-      return { path, content: source.replace(pattern, `$1"${version}"`) };
-    }),
-  );
+  const changes: GeneratedPluginAsset[] = [];
+  for (const [path, header] of [
+    ["crates/githits/Cargo.toml", "[package]"],
+    ["Cargo.lock", "[[package]]"],
+  ] as const) {
+    const source = await readFile(join(root, path), "utf8");
+    // Match by package table, independent of field order and comments.
+    const sections = source.split(/(?=^[ \t]*\[)/m);
+    const hosts = sections.filter(
+      (section) =>
+        section.trimStart().startsWith(header) &&
+        /^[ \t]*name[ \t]*=[ \t]*["']githits["']/m.test(section),
+    );
+    const host = hosts[0];
+    const field = /^([ \t]*version[ \t]*=[ \t]*)(["'])[^"'\r\n]*\2/gm;
+    if (hosts.length !== 1 || !host || host.match(field)?.length !== 1) {
+      throw new Error(`Expected one githits package version in ${path}`);
+    }
+    const updated = host.replace(field, `$1$2${version}$2`);
+    if (updated !== host) {
+      changes.push({ path, content: source.replace(host, () => updated) });
+    }
+  }
+  return changes;
 }
 
 export async function generatePluginAssets(
@@ -583,7 +589,7 @@ export async function generatePluginAssets(
   await assertInternalSkills(root);
   const inputs = createPluginAssetInputs(packageJson, serverJson, skillNames);
   const assets = renderPluginAssets(inputs);
-  assets.push(...(await nativeVersionAssets(root, inputs.version)));
+  const nativeChanges = await nativeVersionAssets(root, inputs.version);
   const claudePayload = await renderClaudePayload(root, assets, skillNames);
   assets.push(...claudePayload);
 
@@ -609,6 +615,16 @@ export async function generatePluginAssets(
   }
 
   const stalePaths: string[] = [];
+  for (const change of nativeChanges) {
+    if (options.check) {
+      stalePaths.push(change.path);
+    } else {
+      await new FileSystemServiceImpl().atomicWriteFile(
+        join(root, change.path),
+        change.content,
+      );
+    }
+  }
   for (const asset of assets) {
     const outputPath = join(root, asset.path);
     if (options.check) {
