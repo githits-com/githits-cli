@@ -509,6 +509,23 @@ hosted runner's Credential Manager and checks replacement across the chunk
 limit in both directions. The no-libdbus check inspects the Linux release ELF
 and runs help, version and a loopback API request in a pinned stock image.
 
+## Native setup status
+
+The CLI host resolves the shared init catalog and checks each available
+agent before choosing an MCP transport. The file classifier reads JSONC,
+TOML and YAML without editing them. Command checks use a temporary working
+directory for Codex user scope and the discovered Pi executable for the
+adapter check. Probe output and config contents stay out of reported status.
+Claude Desktop reports a manual directory action and tracks legacy config
+separately. Project support is checked after availability.
+
+Explicit profiles inspect the requested route. Preserve mode begins with
+the local-first route and checks the hosted alternative only for a
+noncanonical entry. Only a configured alternate changes the profile.
+A disabled entry or failed probe on that second check takes precedence
+over the original mismatch. The shared host comparison exercises both
+scopes and all three modes against the TypeScript factories.
+
 ## Local checks
 
 After `bun run build` and the release build, run

@@ -11,6 +11,28 @@ describe("startNarrowingSpinner", () => {
     },
   });
 
+  it("fits each mark and whole graphemes to stderr as the pane resizes", () => {
+    for (const start of [startSpinner, startNarrowingSpinner]) {
+      const writes: string[] = [];
+      const markWidth = start === startSpinner ? 1 : 6;
+      const terminal = { ...runtime(writes), columns: markWidth + 7 };
+      const spinner = start("界e\u0301🔎more", true, terminal);
+      try {
+        expect(writes[0]?.slice(5 + markWidth)).toBe(" 界e\u0301...");
+        terminal.columns = 3;
+        spinner.update?.("Researching...");
+        expect(writes.at(-1)?.slice(5).length).toBeLessThanOrEqual(3);
+        terminal.columns = 80;
+        spinner.update?.("Reading\u000bsources...");
+        expect(writes.at(-1)).not.toContain("\u000b");
+        spinner.update?.("Reading sources...");
+        expect(writes.at(-1)).toEndWith(" Reading sources...");
+      } finally {
+        spinner.stop();
+      }
+    }
+  });
+
   it("draws the braille mark before the label and updates live", () => {
     const writes: string[] = [];
     const spinner = startNarrowingSpinner(

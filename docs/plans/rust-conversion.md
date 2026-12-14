@@ -388,8 +388,9 @@ explicit `--explain` is rejected before generation. See the
 Rust `research` uses the public event stream and authored display through the
 CLI and stdio MCP. Both preserve thread continuation and typed recovery. The
 blocking display route handles explicit stream unavailability. Loopback fakes
-cover these paths. Live development verification of generation and streamed
-progress requires explicit approval for a paid Research request.
+cover these paths. On Ctrl-C after submission, both CLIs still need to show
+the Agent sessions recovery instructions and preserve exit status 130.
+An interrupt before submission should stay silent.
 See [Native Research](../implementation/research.md#native-cli-and-mcp).
 
 ## Phase 5: Host features
@@ -694,14 +695,6 @@ Settings already defers sign-in through local confirmation and Accounts
 configuration validation in both hosts. Keep that boundary and inherited
 JSON behavior. The remaining increments are grouped by contract.
 
-1. **Both CLIs, paid input.** Reject empty or whitespace-only example
-   queries, explicit languages and Research targets before login. Preserve
-   existing question checks, omitted targets, inferred languages and valid
-   strings. Check parsed Example arguments before login without quoting
-   whitespace in errors. Use Research's positional resolution to distinguish
-   a target from a question.
-   Verify zero requests in signed-out terminals and INVALID_ARGUMENT in
-   piped JSON, plus successful continuation for valid input.
 2. **Both CLIs, request preparation.** Check remaining eligible commands
    and aliases against registration, including lazy TypeScript groups.
    Reuse command-owned pure argument preparation before the root login
@@ -736,12 +729,6 @@ JSON behavior. The remaining increments are grouped by contract.
    transport across service, OAuth and doctor diagnostics. Resolve a bare
    executable name from the running binary, preserving explicit paths.
    Test a conflicting local entry and malformed HTTPS overrides.
-6. **Both hosts, Research terminal output.** Fit progress to one stderr row
-   including the mark and Unicode display widths. Wrap native error prose
-   at stderr width. Test a long daily-limit error, narrow and ordinary
-   terminals, redirected output and unchanged JSON. Include auth recovery
-   with piped stdout and 24-column stderr. The shared renderer currently
-   leaves recovery prose unwrapped. Keep login commands copyable.
 
 For each increment reproduce failures first with isolated inputs, inspect
 narrow plain output and machine envelopes, then run affected unit tests,
