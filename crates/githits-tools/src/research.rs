@@ -12,13 +12,11 @@ const DAILY_LIMIT: &str = "Research daily request limit reached for this account
 const REQUEST_LIMIT: &str = "Research request rate limit reached. Wait the returned delay, or pause briefly if none is given, before any Research call, including other targets, questions, or threads. Use direct lookups only for a specific missing fact.";
 const PROVIDER_LIMIT: &str = "Research reached a repository provider rate limit. Respect any returned retry delay. Use a direct lookup for a specific missing fact.";
 const MALFORMED_RESPONSE: &str = "GitHits returned an invalid Research response.";
-const GATEWAY_MESSAGE: &str =
-    "Research failed. The run may have completed. Do not resubmit automatically.";
-const TIMEOUT_MESSAGE: &str =
-    "Research timed out. The run may have completed. Do not resubmit automatically.";
+const GATEWAY_MESSAGE: &str = "Research failed.";
+const TIMEOUT_MESSAGE: &str = "Research timed out.";
 const CONNECTION_MESSAGE: &str =
     "Could not connect to GitHits. Check your connection and try again.";
-const INTERRUPTION_MESSAGE: &str = "The Research response was interrupted. The run may have completed. Do not resubmit automatically.";
+const INTERRUPTION_MESSAGE: &str = "The Research response was interrupted.";
 
 #[derive(Debug, Deserialize)]
 pub struct ResearchInput {
@@ -114,6 +112,9 @@ pub async fn run_research(
                 );
             let mut thread_id = thread_id;
             if uncertain {
+                error
+                    .message
+                    .push_str(" The run may have completed. Do not resubmit automatically.");
                 error.message.push_str(&format!(
                 " Open Agent sessions at {app_url} and select the Research call for your question."
             ));
@@ -144,12 +145,13 @@ pub async fn run_research(
                         IncompleteReason::Interrupted => {
                             ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false)
                         }
-                        IncompleteReason::Malformed => ToolError::new(
-                            "PROTOCOL_ERROR",
-                            "GitHits returned an invalid Research response. The run may have completed. Do not resubmit automatically.",
-                            false,
-                        ),
-                        IncompleteReason::Gateway { status, retry_after_seconds } => {
+                        IncompleteReason::Malformed => {
+                            ToolError::new("PROTOCOL_ERROR", MALFORMED_RESPONSE, false)
+                        }
+                        IncompleteReason::Gateway {
+                            status,
+                            retry_after_seconds,
+                        } => {
                             let mut error = match status {
                                 503 => ToolError::new(
                                     "BACKEND_ERROR",
@@ -296,7 +298,7 @@ fn map_problem(problem: &ResearchProblem, request: &ResearchRequest, cli: bool) 
         ),
         "QUOTA_EXCEEDED" => ("RATE_LIMITED", common.detail.as_str(), false),
         "QUOTA_UNAVAILABLE" => ("BACKEND_ERROR", common.detail.as_str(), true),
-        "TIMEOUT" if common.retryable == Some(true) => ("TIMEOUT", "Research timed out.", true),
+        "TIMEOUT" if common.retryable == Some(true) => ("TIMEOUT", TIMEOUT_MESSAGE, true),
         "TIMEOUT" => ("TIMEOUT", TIMEOUT_MESSAGE, false),
         "UPSTREAM_UNAVAILABLE" => (
             "BACKEND_ERROR",

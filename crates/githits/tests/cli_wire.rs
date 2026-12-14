@@ -2613,6 +2613,7 @@ mod research {
             "thread-missing",
             "rejected",
             "upstream",
+            "internal",
             "reset-before-headers",
             "eof",
             "body-closed",
@@ -2631,6 +2632,11 @@ mod research {
                 );
                 match scenario {
                     "reset-before-headers"=>{},
+                    "internal" => respond(
+                        &mut client,
+                        "500 Internal Server Error",
+                        r#"{"code":"INTERNAL_SERVER_ERROR","detail":"Internal failure."}"#,
+                    ),
                     "upstream" => respond(
                         &mut client,
                         "502 Bad Gateway",
@@ -2689,9 +2695,17 @@ mod research {
             assert_eq!(error["code"], expected);
             if matches!(
                 scenario,
-                "eof" | "body-closed" | "reset-before-headers" | "upstream"
+                "eof" | "body-closed" | "reset-before-headers" | "upstream" | "internal"
             ) {
                 assert_eq!(error["thread_id"], THREAD);
+                assert_eq!(
+                    error["error"]
+                        .as_str()
+                        .unwrap()
+                        .matches("Do not resubmit automatically.")
+                        .count(),
+                    1
+                );
                 assert!(
                     error["error"]
                         .as_str()
