@@ -13,7 +13,6 @@ function target(os, cpu, triple, runner) {
 }
 
 export const targets = [
-  target("darwin", "x64", "x86_64-apple-darwin", "macos-15-intel"),
   target("darwin", "arm64", "aarch64-apple-darwin", "macos-15"),
   target("win32", "x64", "x86_64-pc-windows-msvc", "windows-2022"),
   target("win32", "arm64", "aarch64-pc-windows-msvc", "windows-11-arm"),

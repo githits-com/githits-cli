@@ -21,7 +21,6 @@ it("launches the matching optional package locally with unchanged streams, argv,
     const target = targets.find(
       (t) => t.os === process.platform && t.cpu === process.arch,
     );
-    if (!target) throw new Error("Missing test platform");
     expect(manifest.optionalDependencies).toEqual(
       Object.fromEntries(targets.map((t) => [t.name, manifest.version])),
     );
@@ -44,14 +43,26 @@ it("launches the matching optional package locally with unchanged streams, argv,
       });
     const unsupported = launch(
       "--import",
-      "data:text/javascript,Object.defineProperty(process,'arch',{value:'other'})",
+      "data:text/javascript,Object.defineProperties(process,{platform:{value:'darwin'},arch:{value:'x64'}})",
       entry,
     );
     expect(unsupported.status).toBe(1);
-    expect(unsupported.stderr).toContain(`${process.platform}-other`);
+    expect(unsupported.stderr).toContain("Unsupported platform darwin-x64");
+    expect(unsupported.stderr.replace(/\s+/g, " ")).toContain(
+      "last TypeScript CLI release",
+    );
+    expect(manifest.optionalDependencies).not.toHaveProperty(
+      "@githits/cli-darwin-x64",
+    );
     expect(unsupported.stdout).toBe("");
     const missing = launch(entry);
     expect(missing.status).toBe(1);
+    if (!target) {
+      expect(missing.stderr).toContain(
+        `Unsupported platform ${process.platform}-${process.arch}`,
+      );
+      return;
+    }
     expect(missing.stderr).toContain(target.name);
     expect(missing.stderr).toContain("--include=optional");
     expect(
