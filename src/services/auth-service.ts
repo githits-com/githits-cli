@@ -26,12 +26,18 @@ export { TokenRefreshError };
 export class OAuthResponseError extends Error {
   readonly code: "BACKEND_ERROR" | "PROTOCOL_ERROR";
   readonly retryable: boolean;
+  readonly details?: { action: string };
 
   constructor(message: string, status?: number) {
     super(message);
     this.name = "OAuthResponseError";
     this.code = status === undefined ? "PROTOCOL_ERROR" : "BACKEND_ERROR";
     this.retryable = status !== undefined && status >= 500;
+    if (status === undefined) {
+      this.details = {
+        action: "If this keeps happening, contact support@githits.com.",
+      };
+    }
   }
 }
 

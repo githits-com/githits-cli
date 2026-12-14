@@ -197,12 +197,12 @@ export async function runAuthLifecycleSmoke(
       ],
       [
         () => Response.json({}),
-        "The GitHits sign-in service returned an incomplete response.\n",
+        "The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n",
         true,
       ],
       [
         () => Response.json({}),
-        "The GitHits sign-in service returned an incomplete response.\n",
+        "The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n",
       ],
     ] as const) {
       discoveryFailure = discovery ? response : undefined;
