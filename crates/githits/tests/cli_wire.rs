@@ -4200,6 +4200,19 @@ mod research {
     }
 
     #[test]
+    fn mcp_research_denial_keeps_the_terms_command_copyable() {
+        let (url, server) = super::api_fixture_server("403 Forbidden", "");
+        let result = call_mcp_tool(&mut command(&url), "research", json!({"question":"Why?"}));
+        server.join().unwrap();
+        assert!(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("\n\n  githits settings terms")
+        );
+    }
+
+    #[test]
     fn mcp_interrupted_follow_up_keeps_the_thread_and_dev_destination() {
         let (url, listener) = listen();
         let server = std::thread::spawn(move || {

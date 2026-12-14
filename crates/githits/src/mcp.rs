@@ -637,6 +637,11 @@ async fn call_research(mut arguments: Value, progress: Option<&RequestProgress>)
             add_access_recovery(&mut failure.error);
             let output = match format {
                 Format::Json => failure.json(),
+                // Keep the Research terms command on its own line, as in the CLI.
+                Format::Text if failure.error.code == "ACCESS_DENIED" => failure.text(
+                    githits_tools::wrap_terminal_prose(&failure.error.message, 80),
+                    false,
+                ),
                 Format::Text => failure.text(failure.error.text(80, None), false),
             };
             CallToolResult::error(vec![ContentBlock::text(output)])
