@@ -4,6 +4,14 @@ use std::fs;
 use std::process::Command as Process;
 
 #[test]
+fn rejects_unknown_global_probe_fields() {
+    let mut catalog: Value =
+        serde_json::from_str(include_str!("../../data/init-hosts.json")).unwrap();
+    catalog["globalBins"][0]["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<Catalog>(catalog).is_err());
+}
+
+#[test]
 fn catalog_matches_the_skill_hosts_and_scopes() {
     let catalog = Catalog::load();
     let skills: Value =

@@ -23,6 +23,7 @@ pub struct Catalog {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct GlobalBin {
     command: String,
     args: Vec<String>,
