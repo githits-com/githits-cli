@@ -273,45 +273,74 @@ pub fn interrupted_research(
     request: &ResearchRequest,
     app_url: &str,
 ) -> ResearchInterruption {
-    let (message, tool_call_id, thread_id) = match state {
+    let (status, delay, tool_call_id, thread_id) = match state {
         ResearchState::Idle => return ResearchInterruption::Silent,
         ResearchState::Complete(result) => {
             return ResearchInterruption::Complete(
                 result.map_err(|error| map_failure(error, request, true, app_url)),
             );
         }
-        ResearchState::RateLimited {
-            retry_after_seconds,
-        } => {
-            let mut error = ToolError::new("RATE_LIMITED", "Research rate limit reached.", true);
-            let mut details = json!({"status":429});
-            if let Some(delay) = retry_after_seconds {
-                details["retryAfterSeconds"] = json!(delay);
-            }
-            error.details = Some(details);
-            return ResearchInterruption::Pending(error.into());
-        }
-        ResearchState::Dispatched => (
-            "GitHits may have received your Research request.",
-            None,
-            None,
-        ),
+        ResearchState::Dispatched => (None, None, None, None),
         ResearchState::Received {
+            status,
+            retry_after_seconds,
             tool_call_id,
             thread_id,
-        } => (
-            "GitHits received your Research request.",
-            tool_call_id,
-            thread_id,
-        ),
+        } => (Some(status), retry_after_seconds, tool_call_id, thread_id),
     };
-    let error = ToolError::new(
-        "NETWORK",
+    let known = tool_call_id.is_some() || thread_id.is_some();
+    let receipt = if known || matches!(status, Some(200..=299)) {
+        "GitHits received your Research request."
+    } else {
+        "GitHits may have received your Research request."
+    };
+    let recovery = || {
         format!(
-            "{message} Running it again may use more credits. If your project saves sessions, open Agent sessions at {app_url} and select the Research call for your question."
-        ),
-        false,
-    );
+            "{receipt} Running it again may use more credits. If your project saves sessions, open Agent sessions at {app_url} and select the Research call for your question."
+        )
+    };
+    let error = match status {
+        Some(400 | 403) if !known => {
+            let mut error = if status == Some(400) {
+                ToolError::new(
+                    "INVALID_ARGUMENT",
+                    "GitHits rejected your Research request. Check the target and question.",
+                    false,
+                )
+            } else {
+                ToolError::new(
+                    "ACCESS_DENIED",
+                    "GitHits denied access to Research. Check your project permissions.",
+                    false,
+                )
+            };
+            error.details = Some(json!({"status":status}));
+            error
+        }
+        Some(429) => {
+            // The body identifies the quota scope. Do not promise a short-term retry.
+            let mut details = json!({"status":429});
+            if let Some(seconds) = delay {
+                details["retryAfterSeconds"] = json!(seconds);
+            }
+            let advice = match delay {
+                Some(1) => "Wait at least 1 second before trying again.".into(),
+                Some(seconds) if seconds > 1 => {
+                    format!("Wait at least {seconds} seconds before trying again.")
+                }
+                _ => "Check your limits before trying again.".into(),
+            };
+            let mut message = format!("Research rate limit reached. {advice}");
+            if known {
+                message.push(' ');
+                message.push_str(&recovery());
+            }
+            let mut error = ToolError::new("RATE_LIMITED", message, false);
+            error.details = Some(details);
+            error
+        }
+        _ => ToolError::new("NETWORK", recovery(), false),
+    };
     ResearchInterruption::Pending(ResearchFailure {
         error: Box::new(error),
         tool_call_id,

@@ -104,10 +104,9 @@ pub enum ResearchState {
     #[default]
     Idle,
     Dispatched,
-    RateLimited {
-        retry_after_seconds: Option<u64>,
-    },
     Received {
+        status: u16,
+        retry_after_seconds: Option<u64>,
         tool_call_id: Option<String>,
         thread_id: Option<String>,
     },
@@ -197,26 +196,15 @@ impl ApiClient {
                 }
             })?;
         diagnostics.status = Some(response.status().as_u16());
-        let tool_call_id = header_id(response.headers(), "x-githits-tool-call-id");
-        let thread_id = header_id(response.headers(), "x-githits-thread-id");
-        if response.status().is_success() || tool_call_id.is_some() || thread_id.is_some() {
-            *state = ResearchState::Received {
-                tool_call_id,
-                thread_id,
-            };
-        } else if response.status() == StatusCode::TOO_MANY_REQUESTS {
-            *state = ResearchState::RateLimited {
-                retry_after_seconds: response
-                    .headers()
-                    .get(header::RETRY_AFTER)
-                    .and_then(retry_after),
-            };
-        } else if matches!(
-            response.status(),
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-        ) {
-            *state = ResearchState::Idle;
-        }
+        *state = ResearchState::Received {
+            status: response.status().as_u16(),
+            retry_after_seconds: response
+                .headers()
+                .get(header::RETRY_AFTER)
+                .and_then(retry_after),
+            tool_call_id: header_id(response.headers(), "x-githits-tool-call-id"),
+            thread_id: header_id(response.headers(), "x-githits-thread-id"),
+        };
         if !response.status().is_success() {
             return Err(read_problem(&mut response, &mut diagnostics.bytes).await);
         }
@@ -439,6 +427,7 @@ async fn read_stream(
             && let ResearchState::Received {
                 tool_call_id,
                 thread_id,
+                ..
             } = state
         {
             problem.tool_call_id = problem.tool_call_id.take().or_else(|| tool_call_id.take());

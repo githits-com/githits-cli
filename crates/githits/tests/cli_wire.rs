@@ -3200,6 +3200,49 @@ mod research {
 
     #[cfg(unix)]
     #[test]
+    fn cli_research_interrupt_with_full_debug_pipe() {
+        use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::{Pid, pipe};
+        use std::os::fd::AsFd;
+
+        let (_reader, writer) = pipe().unwrap();
+        let mut writer = std::fs::File::from(writer);
+        loop {
+            let mut fds = [PollFd::new(writer.as_fd(), PollFlags::POLLOUT)];
+            if poll(&mut fds, PollTimeout::ZERO).unwrap() == 0 {
+                break;
+            }
+            writer.write_all(&[0; 4096]).unwrap();
+        }
+        let (url, listener) = listen();
+        let mut child = command(&url)
+            .args(["research", "Why?", "--json"])
+            .env("GITHITS_DEBUG", "http-request")
+            .stderr(writer)
+            .spawn()
+            .unwrap();
+        let mut socket = accept_fixture_client(&listener);
+        read_request(&mut socket);
+        let pid = Pid::from_raw(child.id() as i32);
+        kill(pid, Signal::SIGINT).unwrap();
+        // The API request has been cancelled when the connection closes.
+        let _ = socket.read(&mut [0]);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("blocked HTTP diagnostics prevented cancellation");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = kill(pid, Signal::SIGINT);
+        }
+        assert_eq!(child.wait().unwrap().code(), Some(130));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn cli_research_interrupt_preserves_headers_and_complete_events() {
         use nix::sys::signal::{Signal, kill};
         use nix::unistd::Pid;

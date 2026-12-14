@@ -312,6 +312,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn interrupted_rate_limit_keeps_timing_and_ids_without_guessing_the_quota_scope() {
+        let request = ResearchRequest {
+            target: None,
+            thread_id: Some("existing".into()),
+            question: "Why?".into(),
+            source_format: ResearchSourceFormat::Cli,
+        };
+        for known in [false, true] {
+            let state = ResearchState::Received {
+                status: 429,
+                retry_after_seconds: Some(37),
+                tool_call_id: known.then(|| "run".to_owned()),
+                thread_id: None,
+            };
+            let ResearchInterruption::Pending(error) =
+                interrupted_research(state, &request, "https://app.githits.com/")
+            else {
+                panic!("expected rate limit")
+            };
+            let body: Value = serde_json::from_str(&error.json()).unwrap();
+            assert_eq!(body["code"], "RATE_LIMITED");
+            assert_eq!(body["retryable"], false);
+            assert_eq!(body["thread_id"], "existing");
+            assert_eq!(body.get("tool_call_id").is_some(), known);
+            assert_eq!(body["details"]["retryAfterSeconds"], 37);
+            assert!(error.error.message.contains("Wait at least 37 seconds"));
+            assert_eq!(error.error.message.contains("Agent sessions"), known);
+        }
+    }
+
+    #[test]
     fn invalid_target_hint_is_shown_once() {
         let hint = "Choose a safe published version of this package and specify its exact version in the target.";
         let mut failure = crate::configuration(&format!("Could not resolve target. {hint}"));
