@@ -60,12 +60,12 @@ pub(crate) async fn slow_keychain_write_fixture() -> Failure {
     .expect_err("the fixture reports its marker failure")
 }
 
-/// A refresh whose save failed, reported as `settle` reports it.
+/// The report for a refresh whose save failed, sent as `settle` sends it.
 #[cfg(test)]
 pub(crate) async fn unsaved_refresh_fixture() -> Failure {
     session::blocking::<()>(|| {
         let cause = Failure::new("UNKNOWN", "fixture storage error", false);
-        session::report_unsaved(&cause);
+        keychain::read::report(&session::unsaved_message(&cause));
         Err(Failure::new("UNKNOWN", "fixture request finished", false))
     })
     .await

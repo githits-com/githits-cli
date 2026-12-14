@@ -144,14 +144,18 @@ fn settle(
 
 /// The stored record still holds the refresh token the exchange consumed, so
 /// the stored sign-in is lost. Says so once per process.
-pub(super) fn report_unsaved(error: &Failure) {
+fn report_unsaved(error: &Failure) {
     static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        super::keychain::read::report(&format!(
-            "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\n{}",
-            error.message
-        ));
+        super::keychain::read::report(&unsaved_message(error));
     }
+}
+
+pub(super) fn unsaved_message(error: &Failure) -> String {
+    format!(
+        "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\n{}",
+        error.message
+    )
 }
 
 pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Credential>, Failure> {
