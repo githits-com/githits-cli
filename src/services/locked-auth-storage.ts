@@ -141,16 +141,6 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
     );
   }
 
-  saveTokensIfUnchanged(
-    baseUrl: string,
-    expected: TokenData | null,
-    data: TokenData,
-  ): Promise<boolean> {
-    return this.withAuthStorageLock(() =>
-      this.storage.saveTokensIfUnchanged(baseUrl, expected, data),
-    );
-  }
-
   clearTokens(baseUrl: string): Promise<void> {
     return this.withAuthStorageLock(() => this.storage.clearTokens(baseUrl));
   }

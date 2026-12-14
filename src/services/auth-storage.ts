@@ -61,13 +61,6 @@ export interface AuthStorage {
   /** Save tokens for a specific base URL */
   saveTokens(baseUrl: string, data: TokenData): Promise<void>;
 
-  /** Save tokens only when the currently stored token still matches expected */
-  saveTokensIfUnchanged(
-    baseUrl: string,
-    expected: TokenData | null,
-    data: TokenData,
-  ): Promise<boolean>;
-
   /** Clear tokens for a specific base URL */
   clearTokens(baseUrl: string): Promise<void>;
 
@@ -170,17 +163,6 @@ export class AuthStorageImpl implements AuthStorage {
       JSON.stringify(stored, null, 2),
       FILE_MODE,
     );
-  }
-
-  async saveTokensIfUnchanged(
-    baseUrl: string,
-    expected: TokenData | null,
-    data: TokenData,
-  ): Promise<boolean> {
-    const current = await this.loadTokens(baseUrl);
-    if (!sameTokenData(current, expected)) return false;
-    await this.saveTokens(baseUrl, data);
-    return true;
   }
 
   async clearTokens(baseUrl: string, confirmReadable = false): Promise<void> {

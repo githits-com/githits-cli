@@ -110,7 +110,7 @@ describe("pure helpers", () => {
 });
 
 describe("ChunkingKeyringService", () => {
-  it("preserves a timed-out sentinel read and skips keychain mutations", async () => {
+  it("stops a delete when the sentinel read times out", async () => {
     const timeout = new KeychainReadTimeoutError();
     const inner = createMockKeyringService({
       getPassword: mock(async () => {
@@ -118,15 +118,36 @@ describe("ChunkingKeyringService", () => {
       }),
     });
     const keyring = new ChunkingKeyringService(inner);
-    await expect(keyring.setPassword(SERVICE, ACCOUNT, "fixture")).rejects.toBe(
-      timeout,
-    );
     await expect(keyring.deletePassword(SERVICE, ACCOUNT)).rejects.toBe(
       timeout,
     );
-    expect(inner.setPassword).not.toHaveBeenCalled();
     expect(inner.deletePassword).not.toHaveBeenCalled();
   });
+
+  it("writes a chunked value when the sentinel read times out", async () => {
+    const writes: Array<[string, string]> = [];
+    const inner = createMockKeyringService({
+      getPassword: mock(async () => {
+        throw new KeychainReadTimeoutError();
+      }),
+      setPassword: mock(async (_service, account, password) => {
+        writes.push([account, password]);
+      }),
+    });
+    const keyring = new ChunkingKeyringService(inner, 4);
+
+    await keyring.setPassword(SERVICE, ACCOUNT, "rotated");
+
+    expect(writes.map(([, value]) => value).slice(0, 2)).toEqual([
+      "rota",
+      "ted",
+    ]);
+    // The sentinel is published only after every chunk exists.
+    expect(writes[2]?.[0]).toBe(ACCOUNT);
+    expect(writes[2]?.[1]).toMatch(/^CHUNKED:[a-z0-9]+:2$/);
+    expect(inner.deletePassword).not.toHaveBeenCalled();
+  });
+
   const SERVICE = "githits";
   const ACCOUNT = "v1:tokens:https://mcp.githits.com";
 

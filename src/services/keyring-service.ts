@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { KeychainReadTimeoutError } from "@githits/core-internal";
-import { AsyncEntry, Entry } from "@napi-rs/keyring";
+import { AsyncEntry } from "@napi-rs/keyring";
 
 export { KeychainReadTimeoutError };
 
@@ -40,6 +40,15 @@ function waitMessage(): string {
           ? "Secret Service"
           : "system keychain";
   return `Waiting for ${store} access. Approve the prompt or unlock the keychain.`;
+}
+
+/**
+ * Report something the user must know about their stored sign-in: on stderr,
+ * and to the MCP client when a tool call is running.
+ */
+export function reportCredentialNotice(message: string): void {
+  console.error(message);
+  keychainWaitNotice.getStore()?.(message);
 }
 
 /**
@@ -93,9 +102,10 @@ function wrapKeyringError(error: unknown): never {
 }
 
 /**
- * Read off the JS thread so an OS prompt or stalled credential service cannot
- * indefinitely block credential acquisition. Writes still complete under the
- * auth storage lock before the caller can continue.
+ * Read and write off the JS thread so an OS prompt or stalled credential
+ * service cannot block the process. Reads have a deadline. Writes and
+ * deletes have none and complete under the auth storage lock before the
+ * caller can continue. Every operation shows the waiting notice when slow.
  */
 export class KeyringServiceImpl implements KeyringService {
   constructor(
@@ -165,23 +175,35 @@ export class KeyringServiceImpl implements KeyringService {
     return current;
   }
 
+  /** Run a write or delete, which has no deadline, with the slow-wait notice. */
+  private async withWaitNotice<T>(operation: () => Promise<T>): Promise<T> {
+    const notify = keychainWaitNotice.getStore() ?? this.onWait;
+    const notice = setTimeout(() => notify(waitMessage()), this.noticeAfterMs);
+    try {
+      return await operation();
+    } catch (error) {
+      wrapKeyringError(error);
+    } finally {
+      clearTimeout(notice);
+    }
+  }
+
   async setPassword(
     service: string,
     account: string,
     password: string,
   ): Promise<void> {
-    try {
-      new Entry(service, account).setPassword(password);
-    } catch (error) {
-      wrapKeyringError(error);
-    }
+    // Off the JS thread: a write can wait on an OS prompt, and a stdio MCP
+    // server must keep answering meanwhile. It has no deadline because the
+    // value can be a rotated credential that exists nowhere else.
+    await this.withWaitNotice(() =>
+      new AsyncEntry(service, account).setPassword(password),
+    );
   }
 
   async deletePassword(service: string, account: string): Promise<boolean> {
-    try {
-      return new Entry(service, account).deleteCredential();
-    } catch (error) {
-      wrapKeyringError(error);
-    }
+    return this.withWaitNotice(() =>
+      new AsyncEntry(service, account).deleteCredential(),
+    );
   }
 }

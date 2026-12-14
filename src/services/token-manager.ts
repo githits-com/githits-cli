@@ -11,7 +11,10 @@ import {
   type TerminalRefreshFailureReason,
 } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
-import { rethrowKeychainReadTimeout } from "./keyring-service.js";
+import {
+  reportCredentialNotice,
+  rethrowKeychainReadTimeout,
+} from "./keyring-service.js";
 import {
   type LockingAuthStorage,
   withAuthStorageLock,
@@ -110,6 +113,7 @@ export class TokenManager implements TokenProvider {
   private cachedToken: TokenData | null = null;
   private softRefreshPromise: Promise<RefreshResult> | null = null;
   private forceRefreshPromise: Promise<RefreshResult> | null = null;
+  private failedSaveReported = false;
 
   constructor(deps: TokenManagerDeps) {
     this.authService = deps.authService;
@@ -304,8 +308,6 @@ export class TokenManager implements TokenProvider {
           throw error;
         }
 
-        // A successful exchange can consume the previous refresh token.
-        // Fall back only while the original credentials still represent the session.
         this.cachedToken = null;
         const newTokenData: TokenData = {
           accessToken: response.accessToken,
@@ -319,73 +321,33 @@ export class TokenManager implements TokenProvider {
           createdAt: new Date().toISOString(),
         };
 
-        const saved = await withTelemetrySpan("token-manager.save-tokens", () =>
-          this.authStorage.saveTokensIfUnchanged(
-            this.mcpUrl,
-            tokens,
-            newTokenData,
-          ),
-        );
-        if (!saved) {
-          return this.resolveSuccessfulRefreshConflict(
-            tokens,
-            response,
-            newTokenData,
-          );
-        }
+        // The exchange consumed the previous refresh token, so the new tokens
+        // are the only usable credential. Save them without reading the store
+        // again: every supported writer waits for the auth lock held here, and
+        // a failed or timed-out read must not discard them.
+        await withTelemetrySpan("token-manager.save-tokens", () =>
+          this.authStorage.saveTokens(this.mcpUrl, newTokenData),
+        ).catch((error) => this.reportFailedSave(error));
+        // Also after a failed save: the access token is valid, so it serves
+        // this process until its next refresh. The save is not retried later,
+        // because a delayed write could overwrite a newer sign-in.
         this.cachedToken = newTokenData;
         return refreshResult(response.accessToken, true);
       }),
     );
   }
 
-  private async resolveSuccessfulRefreshConflict(
-    refreshedFrom: TokenData,
-    response: RefreshTokenResponse,
-    newTokenData: TokenData,
-  ): Promise<RefreshResult> {
-    const currentToken = await withTelemetrySpan(
-      "token-manager.reload-tokens",
-      () => this.authStorage.loadTokens(this.mcpUrl),
+  /**
+   * The stored record still holds the refresh token the exchange consumed, so
+   * the stored sign-in is lost. Say so once; the caller still gets its token.
+   */
+  private reportFailedSave(error: unknown): void {
+    if (this.failedSaveReported) return;
+    this.failedSaveReported = true;
+    const reason = error instanceof Error ? error.message : String(error);
+    reportCredentialNotice(
+      `Could not save your refreshed GitHits sign-in, so you will need to run \`githits login\` again. This run continues.\n${reason}`,
     );
-
-    // Respect explicit logout/deletion that happened while refresh was in flight.
-    if (!currentToken) {
-      this.cachedToken = null;
-      return refreshResult(undefined, false);
-    }
-
-    // If the server did not rotate the refresh token, or storage now belongs to
-    // a different session/refresh lineage, the external writer should win.
-    if (
-      !response.refreshToken ||
-      currentToken.refreshToken !== refreshedFrom.refreshToken
-    ) {
-      this.cachedToken = currentToken;
-      return refreshResult(currentToken.accessToken, false);
-    }
-
-    const saved = await withTelemetrySpan(
-      "token-manager.save-rotated-tokens-after-conflict",
-      () =>
-        this.authStorage.saveTokensIfUnchanged(
-          this.mcpUrl,
-          currentToken,
-          newTokenData,
-        ),
-    );
-
-    if (saved) {
-      this.cachedToken = newTokenData;
-      return refreshResult(newTokenData.accessToken, true);
-    }
-
-    const latestToken = await withTelemetrySpan(
-      "token-manager.reload-tokens",
-      () => this.authStorage.loadTokens(this.mcpUrl),
-    );
-    this.cachedToken = latestToken;
-    return refreshResult(latestToken?.accessToken, false);
   }
 
   private async clearTerminalRefreshFailure(
