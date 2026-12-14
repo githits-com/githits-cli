@@ -40,6 +40,7 @@ pub use error::{ToolError, has_retry_guidance};
 pub use example::{ExampleInput, ExampleOutcome};
 pub use format::{
     TextOptions, format_json, format_pkg_info_batch, format_pkg_info_json, format_text,
+    wrap_terminal_prose,
 };
 pub use githits_api::{
     ApiClient, ApiError, BearerToken, ClientAttribution, DataGroup, GrepApi, GrepError, GrepHit,

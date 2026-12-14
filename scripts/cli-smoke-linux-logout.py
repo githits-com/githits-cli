@@ -3,9 +3,11 @@
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
+import textwrap
 
 import dbus
 import dbus.service
@@ -21,9 +23,13 @@ PROPERTIES = "org.freedesktop.DBus.Properties"
 PROMPT_PATH = ROOT + "/prompt/fixture"
 SCOPE = "http://127.0.0.1:51345"
 OTHER = SCOPE + "/other"
-WARNING = (
-    "The system keychain still holds your OAuth tokens. "
-    "Unlock it and rerun githits logout.\n"
+WARNING = textwrap.fill(
+    "The system keychain still holds your OAuth tokens. Unlock it, "
+    "run the command below, and approve any prompt.", 80
+) + "\n  GITHITS_AUTH_STORAGE=keychain githits logout\n"
+INVALID_DOCUMENT = '{"version":2,"tokens":{}}'
+REQUIRES_INTERACTION = (
+    "locked", "delete-prompt", "relock", "invalid-file",
 )
 
 
@@ -72,7 +78,7 @@ class SecretService(dbus.service.Object):
         home = Path(os.environ["HOME"])
         assert (home / ".githits/auth.lock/owner.json").is_file()
         if self.scenario != "active":
-            assert_plaintext_cleared(home)
+            assert_plaintext_cleared(home, invalid_file=self.scenario == "invalid-file")
         matches = [
             item for item in self.items
             if not item.deleted and attributes == {
@@ -120,7 +126,7 @@ def serve(scenario):
     DBusGMainLoop(set_as_default=True)
     bus = dbus.service.BusName(DESTINATION, bus=dbus.SessionBus())
     items = [
-        Item(bus, "tokens", "tokens", scenario, locked=scenario in ("locked", "active")),
+        Item(bus, "tokens", "tokens", scenario, locked=scenario in ("locked", "active", "invalid-file")),
         Item(bus, "client", "client", scenario),
     ]
     if scenario == "duplicate":
@@ -138,18 +144,23 @@ def documents(home):
     yield canonical / "metadata.json", "sessions"
 
 
-def assert_plaintext_cleared(home):
+def assert_plaintext_cleared(home, invalid_file=False):
     for path, field in documents(home):
+        if invalid_file and path == home / ".githits/auth.json":
+            assert path.read_text() == INVALID_DOCUMENT
+            continue
         entries = json.loads(path.read_text())[field]
         assert set(entries) == {OTHER}, (path.name, list(entries))
 
 
-def verify(command, scenario, socket):
+def verify(command, scenario, transport, alternate_address=False):
     with tempfile.TemporaryDirectory(prefix="githits-logout-") as directory:
         home = Path(directory)
         for path, field in documents(home):
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             path.write_text(json.dumps({"version": 1, field: {SCOPE: {}, OTHER: {}}}))
+        if scenario == "invalid-file":
+            (home / ".githits/auth.json").write_text(INVALID_DOCUMENT)
         env = {
             "PATH": os.environ["PATH"],
             "HOME": directory,
@@ -162,12 +173,12 @@ def verify(command, scenario, socket):
         (home / "runtime").mkdir(mode=0o700)
         with subprocess.Popen(
             ["dbus-daemon", "--session", "--nofork", "--print-address=1",
-             f"--address=unix:{socket}={home}/bus"],
+             f"--address=unix:{transport}={home}/bus"],
             env=env, stdout=subprocess.PIPE, text=True,
         ) as daemon:
             try:
                 env["DBUS_SESSION_BUS_ADDRESS"] = daemon.stdout.readline().strip()
-                assert env["DBUS_SESSION_BUS_ADDRESS"].startswith(f"unix:{socket}=")
+                assert env["DBUS_SESSION_BUS_ADDRESS"].startswith(f"unix:{transport}=")
                 with (home / "calls").open("w+") as calls, subprocess.Popen(
                     [sys.executable, __file__, "--service", scenario],
                     env=env, stdout=calls, text=True,
@@ -177,8 +188,13 @@ def verify(command, scenario, socket):
                             ["gdbus", "wait", "--session", "--timeout=5", DESTINATION],
                             env=env, check=True, timeout=6,
                         )
+                        cli_env = env.copy()
+                        if alternate_address:
+                            cli_env["DBUS_SESSION_BUS_ADDRESS"] = (
+                                f"unix:path={home}/missing;" + env["DBUS_SESSION_BUS_ADDRESS"]
+                            )
                         result = subprocess.run(
-                            [*command, "logout"], env=env, text=True,
+                            [*command, "logout"], env=cli_env, text=True,
                             capture_output=True, timeout=8,
                         )
                     finally:
@@ -191,17 +207,58 @@ def verify(command, scenario, socket):
         expected = ["Search tokens"]
         if scenario == "active":
             expected.extend(["Unlock tokens", "Prompt"])
-        if scenario not in ("locked", "duplicate"):
+        if scenario not in ("locked", "duplicate", "invalid-file"):
             expected.append("Delete tokens")
         expected.extend(["Search client", "Delete client"])
         assert trace == expected, (scenario, trace, result.stderr)
-        assert result.returncode == 0, (scenario, result.returncode, result.stderr)
-        assert result.stdout == "Logged out.\n", (scenario, result.stdout)
-        expected_warning = WARNING if scenario in ("locked", "delete-prompt", "relock") else ""
-        assert result.stderr == expected_warning, (scenario, result.stderr)
-        assert_plaintext_cleared(home)
+        if scenario == "invalid-file":
+            assert result.returncode == 1, result.stderr
+            assert result.stdout == "", result.stdout
+            assert WARNING in result.stderr and "auth.json" in result.stderr, result.stderr
+        else:
+            assert result.returncode == 0, (scenario, result.returncode, result.stderr)
+            assert result.stdout == "Logged out.\n", (scenario, result.stdout)
+            expected_warning = WARNING if scenario in REQUIRES_INTERACTION else ""
+            assert result.stderr == expected_warning, (scenario, result.stderr)
+        assert_plaintext_cleared(home, invalid_file=scenario == "invalid-file")
         assert not (home / ".githits/auth.lock").exists()
-        print(f"{Path(command[0]).name} {socket} socket, {scenario}: passed")
+        route = f"{transport} socket" if not alternate_address else "alternate bus address"
+        print(f"{Path(command[0]).name} {route}, {scenario}: passed")
+
+
+def verify_stalled_hello(command):
+    with tempfile.TemporaryDirectory(prefix="githits-hello-") as home, socket.socket(
+        socket.AF_UNIX
+    ) as bus:
+        path = str(Path(home) / "bus")
+        bus.bind(path)
+        bus.listen()
+        bus.settimeout(4)
+        env = {
+            "PATH": os.environ["PATH"],
+            "HOME": home,
+            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={path}",
+            "GITHITS_AUTH_STORAGE": "file",
+            "GITHITS_MCP_URL": SCOPE,
+        }
+        with subprocess.Popen(
+            [*command, "logout"], env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True,
+        ) as process:
+            try:
+                connection, _ = bus.accept()
+                with connection, connection.makefile("rb") as request:
+                    connection.settimeout(4)
+                    assert request.readline().startswith(b"\0AUTH EXTERNAL")
+                    connection.sendall(b"OK 0123456789abcdef0123456789abcdef\r\n")
+                    assert request.readline() == b"BEGIN\r\n"
+                    # Keep the bus connected while withholding the Hello reply.
+                    stdout, stderr = process.communicate(timeout=6)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        assert (process.returncode, stdout, stderr) == (0, "Logged out.\n", "")
+        print("node stalled D-Bus Hello: passed")
 
 
 if __name__ == "__main__":
@@ -211,6 +268,8 @@ if __name__ == "__main__":
         native = [str(Path(sys.argv[1]).resolve())]
         typescript = ["node", str(Path(sys.argv[2]).resolve())]
         for command in (native, typescript):
-            for case in ("locked", "unlocked", "duplicate", "relock", "delete-prompt", "active"):
+            for case in ("locked", "unlocked", "duplicate", "relock", "delete-prompt", "active", "invalid-file"):
                 verify(command, case, "path")
             verify(command, "locked", "abstract")
+        verify(typescript, "locked", "path", alternate_address=True)
+        verify_stalled_hello(typescript)

@@ -34,6 +34,7 @@ import {
   type ServiceDiagnostics,
   type TokenProvider,
 } from "@githits/core-internal";
+import { wrapTerminalProse } from "@githits/mcp/internal";
 import { version } from "../package.json";
 import {
   getAuthConfigPath,
@@ -178,7 +179,11 @@ function createAuthStorageForMode(
       legacyStorage,
       mode,
       configPath,
-      (message) => console.error(message),
+      (message, command) => {
+        const lines = wrapTerminalProse(message, process.stderr.columns);
+        if (command) lines.push(`  ${command}`);
+        console.error(lines.join("\n"));
+      },
       metadataStorage,
       additionalLegacyStores,
       process.platform === "linux"

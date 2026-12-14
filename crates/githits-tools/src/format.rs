@@ -10,6 +10,11 @@ use serde_json::{Value, json};
 use std::{borrow::Cow, fmt::Write as _};
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
+
+/// Wrap one paragraph of terminal prose without splitting words.
+pub fn wrap_terminal_prose(text: &str, width: usize) -> String {
+    wrap(text, width, false)
+}
 use time::{Date, OffsetDateTime, UtcOffset};
 
 /// Render the single-target result envelope or an error that applies to the whole call.

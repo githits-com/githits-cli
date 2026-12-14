@@ -43,7 +43,10 @@ export class MigratingAuthStorage implements AuthStorage {
     private readonly legacy: AuthStorage,
     private readonly mode: AuthStorageMode,
     private readonly configPath = "your GitHits config.toml",
-    private readonly onWarning: (message: string) => void = () => {},
+    private readonly onWarning: (
+      message: string,
+      command?: string,
+    ) => void = () => {},
     private readonly metadata?: AuthSessionMetadataStore,
     private readonly additionalLegacyStores: AuthStorage[] = [],
     private readonly clearInactiveKeychain?: (
@@ -251,16 +254,17 @@ export class MigratingAuthStorage implements AuthStorage {
       if (options) await this.metadata?.clear(baseUrl, options);
       else await this.metadata?.clear(baseUrl);
     });
-    const keychainNeedsUnlock = await clearInactiveKeychain?.(baseUrl);
+    const keychainNeedsAttention = await clearInactiveKeychain?.(baseUrl);
+    if (keychainNeedsAttention?.length) {
+      this.onWarning(
+        `The system keychain still holds your ${keychainNeedsAttention.join(" and ")}. Unlock it, run the command below, and approve any prompt.`,
+        "GITHITS_AUTH_STORAGE=keychain githits logout",
+      );
+    }
     const localError = fileError ?? metadataError;
     if (this.mode === "file" && localError) throw localError;
     if (primaryError && !(primaryError instanceof KeychainUnavailableError)) {
       throw primaryError;
-    }
-    if (keychainNeedsUnlock?.length) {
-      this.onWarning(
-        `The system keychain still holds your ${keychainNeedsUnlock.join(" and ")}. Unlock it and rerun githits logout.`,
-      );
     }
   }
 

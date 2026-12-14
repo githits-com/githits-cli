@@ -1,6 +1,6 @@
 //! Host adapter for the existing GitHits entries in Linux Secret Service.
 
-use super::{Keyring, SERVICE, SystemKeyring};
+use super::{InactiveDelete, Keyring, SERVICE, SystemKeyring};
 use keyring_core::{Entry, Error, Result, api::CredentialStoreApi, error::decode_password};
 use secret_service::{
     EncryptionType, Error as ServiceError, SearchItemsResult,
@@ -75,7 +75,7 @@ impl Keyring for SystemKeyring {
         )
     }
 
-    fn delete_without_prompt(&self, account: &str) -> Result<()> {
+    fn delete_without_prompt(&self, account: &str) -> Result<InactiveDelete> {
         use_store(
             account,
             |store, connection| {
@@ -84,14 +84,14 @@ impl Keyring for SystemKeyring {
                     .map_err(store_error)?;
                 let locked = !found.locked.is_empty();
                 let Some(item) = only_match(found)? else {
-                    return Ok(());
+                    return Ok(InactiveDelete::Done);
                 };
                 if locked {
-                    return Err(store_error(ServiceError::Locked));
+                    return Ok(InactiveDelete::NeedsPrompt);
                 }
                 delete_item_without_prompt(connection, &item.item_path)
             },
-            delete_keyutils,
+            |entry| delete_keyutils(entry).map(|()| InactiveDelete::Done),
         )
     }
 }
@@ -103,8 +103,11 @@ fn delete_keyutils(entry: Entry) -> Result<()> {
     }
 }
 
-fn delete_item_without_prompt(connection: &zbus::Connection, path: &OwnedObjectPath) -> Result<()> {
-    // Item::delete can unlock a newly locked item and run a confirmation prompt.
+fn delete_item_without_prompt(
+    connection: &zbus::Connection,
+    path: &OwnedObjectPath,
+) -> Result<InactiveDelete> {
+    // Item::delete can run a confirmation prompt.
     // Send only Delete and leave any prompt returned by the provider untouched.
     let response = tokio::runtime::Handle::current().block_on(connection.call_method(
         Some(SECRET_SERVICE),
@@ -117,7 +120,7 @@ fn delete_item_without_prompt(connection: &zbus::Connection, path: &OwnedObjectP
         Err(zbus::Error::MethodError(name, _, _))
             if name.as_str() == "org.freedesktop.Secret.Error.IsLocked" =>
         {
-            return Err(store_error(ServiceError::Locked));
+            return Ok(InactiveDelete::NeedsPrompt);
         }
         result => result.map_err(|error| store_error(error.into()))?,
     };
@@ -126,9 +129,9 @@ fn delete_item_without_prompt(connection: &zbus::Connection, path: &OwnedObjectP
         .deserialize()
         .map_err(|error| store_error(error.into()))?;
     if prompt.as_str() != "/" {
-        return Err(store_error(ServiceError::Prompt));
+        return Ok(InactiveDelete::NeedsPrompt);
     }
-    Ok(())
+    Ok(InactiveDelete::Done)
 }
 
 fn use_store<T>(

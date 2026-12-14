@@ -1,3 +1,4 @@
+import { getDiffieHellman } from "node:crypto";
 import { join } from "node:path";
 import { Entry } from "@napi-rs/keyring";
 import { DBusError, type MessageBus, sessionBus } from "dbus-native";
@@ -14,7 +15,7 @@ export async function clearLinuxKeychainWithoutPrompt(
   accounts: readonly string[],
 ): Promise<Set<string>> {
   const bus = await connectSecretService();
-  const needsUnlock = new Set<string>();
+  const needsAttention = new Set<string>();
   if (!bus) {
     for (const account of accounts) {
       try {
@@ -25,49 +26,73 @@ export async function clearLinuxKeychainWithoutPrompt(
         // The inactive kernel keyring cleanup is best effort too.
       }
     }
-    return needsUnlock;
+    return needsAttention;
   }
   try {
     for (const account of accounts) {
       try {
         if (await needsPromptToDelete(bus, service, account)) {
-          needsUnlock.add(account);
+          needsAttention.add(account);
         }
       } catch {
         // Try the other account even if one connected-store call fails.
       }
     }
-    return needsUnlock;
+    return needsAttention;
   } finally {
     await bus.close();
   }
 }
 
 async function connectSecretService(): Promise<MessageBus | undefined> {
-  let bus: MessageBus | undefined;
+  const bus = await connectSessionBus();
+  if (!bus) return undefined;
   try {
-    const runtimeDir =
-      process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.geteuid?.()}`;
-    const address = process.env.DBUS_SESSION_BUS_ADDRESS;
-    bus = sessionBus({
-      ...(address
-        ? { busAddress: address }
-        : { socket: join(runtimeDir, "bus") }),
-      timeout: METHOD_TIMEOUT_MS,
+    // Match keyring initialization without reading or transferring any secrets.
+    const publicKey = getDiffieHellman("modp2").generateKeys();
+    const [, session] = await bus.invoke<[unknown, string]>({
+      destination: DESTINATION,
+      path: SERVICE_PATH,
+      interface: SERVICE_INTERFACE,
+      member: "OpenSession",
+      signature: "sv",
+      body: ["dh-ietf1024-sha256-aes128-cbc-pkcs7", ["ay", publicKey]],
     });
-    const connection = bus.connection;
-    connection.on("error", () => connection.stream.destroy());
-    // Let D-Bus find or activate the service. No secrets need to be exchanged.
-    await bus.invokeDbus({
-      member: "StartServiceByName",
-      signature: "su",
-      body: [DESTINATION, 0],
-    });
-    return bus;
+    if (session !== "/") return bus;
   } catch {
-    await bus?.close();
-    return undefined;
+    // The provider did not establish a Secret Service session.
   }
+  await bus.close();
+  return undefined;
+}
+
+async function connectSessionBus(): Promise<MessageBus | undefined> {
+  const runtimeDir =
+    process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.geteuid?.()}`;
+  const addresses = process.env.DBUS_SESSION_BUS_ADDRESS?.split(";");
+  const endpoints = addresses?.map((busAddress) => ({ busAddress })) ?? [
+    { socket: join(runtimeDir, "bus") },
+  ];
+  for (const endpoint of endpoints) {
+    let bus: MessageBus | undefined;
+    try {
+      // Await Hello directly so a timeout rejects instead of throwing from
+      // dbus-native's automatic Hello callback.
+      bus = sessionBus({
+        ...endpoint,
+        direct: true,
+        timeout: METHOD_TIMEOUT_MS,
+      });
+      const connection = bus.connection;
+      connection.on("error", () => connection.stream.destroy());
+      bus.name = await bus.invokeDbus<string>({ member: "Hello" });
+      return bus;
+    } catch {
+      bus?.connection.stream.destroy();
+      await bus?.close();
+    }
+  }
+  return undefined;
 }
 
 async function needsPromptToDelete(

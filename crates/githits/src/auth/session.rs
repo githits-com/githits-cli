@@ -203,7 +203,7 @@ mod tests {
                     })
                     .unwrap();
             } else {
-                transaction.logout().unwrap();
+                transaction.logout().result.unwrap();
             }
 
             let result = settle(

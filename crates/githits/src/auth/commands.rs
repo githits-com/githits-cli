@@ -195,13 +195,18 @@ pub(crate) async fn logout() -> ExitCode {
         session::blocking(|| {
             let outcome = Arc::new(LocalAuth::for_logout(auth_scope())?)
                 .acquire()?
-                .logout()?;
-            if !outcome.keychain_needs_unlock.is_empty() {
+                .logout();
+            if !outcome.keychain_needs_attention.is_empty() {
+                let warning = format!(
+                    "The system keychain still holds your {}. Unlock it, run the command below, and approve any prompt.",
+                    outcome.keychain_needs_attention.join(" and ")
+                );
                 eprintln!(
-                    "The system keychain still holds your {}. Unlock it and rerun githits logout.",
-                    outcome.keychain_needs_unlock.join(" and ")
+                    "{}\n  GITHITS_AUTH_STORAGE=keychain githits logout",
+                    githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80))
                 );
             }
+            outcome.result?;
             Ok("Logged out.\n".into())
         })
         .await,
