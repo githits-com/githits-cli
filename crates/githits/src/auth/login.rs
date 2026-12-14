@@ -334,6 +334,13 @@ fn start_failure(error: Failure) -> Failure {
 pub(super) fn write_login_error(message: &str) {
     use std::io::IsTerminal;
 
+    if message.ends_with(oauth::SERVICE_URL_ADVICE) {
+        super::write_stderr(githits_tools::wrap_terminal_prose(
+            message,
+            crate::terminal::stderr_width(80),
+        ));
+        return;
+    }
     // Preserve structured storage guidance and the piped error format.
     if std::io::stderr().is_terminal() && !message.contains('\n') {
         let prose = githits_tools::wrap_terminal_prose(message, crate::terminal::stderr_width(80));
