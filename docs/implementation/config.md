@@ -214,6 +214,13 @@ process, or generates a UUID if that parent is unavailable. Set
 `GITHITS_SESSION_ID` to group across shell processes in a Windows console that
 does not provide a session marker.
 
+The staged native npm launcher passes its own PID and its caller's PID to
+the child as decimal `launcher,caller` in the private `GITHITS_LAUNCHER_PIDS`
+environment variable. At the parent fallback only, the native CLI uses the
+caller if its direct parent matches the launcher and both PIDs are valid.
+This keeps a new launcher per invocation from splitting sessions. Descendants
+that inherit the value still use their own parent.
+
 A valid explicit identifier is sent unchanged as `x-githits-session-id`, without
 hashing, so factories can query analytics by their own session labels.
 GitHits hashes automatically detected identifiers with SHA-256 and sends the
