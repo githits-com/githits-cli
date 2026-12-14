@@ -1789,6 +1789,111 @@ describe("initAction", () => {
     );
   });
 
+  function piWarningExec(firstOk = false) {
+    let calls = 0;
+    return createMockExecService({
+      exec: mock(async (command: string, args: string[]) => {
+        const key = `${command} ${args.join(" ")}`;
+        if (key === `${lookupCommandFor()} pi`)
+          return { exitCode: 0, stdout: "/usr/bin/pi\n", stderr: "" };
+        if (key === "pi list")
+          return {
+            exitCode: 0,
+            stdout: "Project packages:\n  npm:other\n",
+            stderr:
+              firstOk && calls++ === 0
+                ? ""
+                : "Warning (package command, global settings): read failed",
+          };
+        return { exitCode: 1, stdout: "", stderr: "" };
+      }),
+    });
+  }
+  it("stops a late Pi probe failure before installing the adapter", async () => {
+    const execService = piWarningExec(true);
+    const fs = createFsWithDetection([]);
+    await initAction(
+      { installAgents: "pi", guidance: false, skipLogin: true, json: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService,
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    expect(execService.exec).not.toHaveBeenCalledWith("pi", [
+      "install",
+      "npm:pi-mcp-adapter",
+    ]);
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    const outcome = JSON.parse(getLogOutput()[0]!).outcomes[0];
+    expect(outcome.status).toBe("failed");
+    expect(outcome.message).toContain(
+      "Run `pi list` to see the error, then retry.",
+    );
+  });
+  it("does not preselect Pi on a failed package probe", async () => {
+    const checkbox = mock(async () => []);
+    await initAction(
+      { guidance: false, skipLogin: true, local: true },
+      {
+        fileSystemService: createFsWithDetection([]),
+        promptService: createLocalFirstPromptService({ checkbox }),
+        execService: piWarningExec(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    expect(checkbox).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.arrayContaining([
+        expect.objectContaining({
+          value: "pi",
+          checked: false,
+          name: "Pi (settings unreadable)",
+          description: expect.stringContaining(
+            "Could not read Pi's settings. Run `pi list` to see the error",
+          ),
+        }),
+      ]),
+    );
+    expect(normalizeHumanOutput()).toContain("pi list");
+  });
+  it("reports Pi package probe failures under terminal --yes", async () => {
+    await initAction(
+      { yes: true, guidance: false, skipLogin: true, local: true },
+      {
+        fileSystemService: createFsWithDetection([]),
+        promptService: createMockPromptService(),
+        execService: piWarningExec(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    expect(normalizeHumanOutput()).not.toContain(
+      "all detected tools are configured",
+    );
+    expect(normalizeHumanOutput()).toContain("pi list");
+    expect(process.exitCode).toBe(1);
+  });
+  it("removes a verified Pi entry despite an incomplete package probe", async () => {
+    const path = "/home/test/.pi/agent/mcp.json";
+    const files = { [path]: '{"mcpServers":{"GitHits":{},"other":{}}}' };
+    const execService = piWarningExec();
+    await initUninstallAction(
+      { yes: true, keepGuidance: true },
+      {
+        fileSystemService: createFsWithDetection([], files),
+        promptService: createMockPromptService(),
+        execService,
+      },
+    );
+    expect(JSON.parse(files[path]!).mcpServers).toEqual({ other: {} });
+    expect(execService.exec).not.toHaveBeenCalledWith("pi", [
+      "remove",
+      "npm:pi-mcp-adapter",
+    ]);
+    expect(normalizeHumanOutput()).toContain("pi list");
+    expect(process.exitCode).toBe(1);
+  });
   it("sets up Pi project config through adapter and shared .mcp.json", async () => {
     const configFiles: Record<string, string> = {};
     const fs = createFsWithDetection(["/repo"], configFiles);
@@ -8751,7 +8856,9 @@ describe("initUninstallAction", () => {
         scenario === "global warning" ||
         scenario === "invalid encoding";
       expect(attempted).toBe(!blocked);
-      expect(configs[file].includes("GitHits")).toBe(blocked);
+      expect(configs[file].includes("GitHits")).toBe(
+        scenario === "invalid encoding",
+      );
       expect(configs[file]).toContain("keep");
       const removed = scenario === "absent" || scenario === "project only";
       expect(process.exitCode).toBe(removed ? 0 : 1);
@@ -8769,7 +8876,9 @@ describe("initUninstallAction", () => {
       }
       if (scenario === "failed verification")
         expect(output).toContain("after uninstall");
-      if (!blocked && scenario !== "false absence")
+      if (scenario === "failed list" || scenario === "global warning")
+        expect(output).toContain("Adapter removal skipped.");
+      if (scenario !== "invalid encoding" && scenario !== "false absence")
         expect(output).toContain("updated");
     });
   }

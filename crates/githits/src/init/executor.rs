@@ -35,6 +35,7 @@ pub(super) enum Change {
 
 enum Step<'a> {
     File,
+    FileWithoutAdapter(&'a str),
     Command(&'a str, Invocation),
 }
 
@@ -126,18 +127,21 @@ impl Catalog {
             Method::Composite => {
                 let binary = binary?;
                 // The aggregate scan cannot distinguish a malformed entry from a failed adapter probe.
+                let name = binary.to_str()?;
                 if removing && status::pi_adapter(binary, scope).await == Check::ProbeFailed {
-                    return None;
-                }
-                let verb = if removing { "remove" } else { "install" };
-                let adapter = Step::Command(
-                    binary.to_str()?,
-                    Invocation::new(&[verb, "npm:pi-mcp-adapter"]),
-                );
-                if removing {
-                    vec![Step::File, adapter]
+                    if !file::has_entry(&route) {
+                        return None;
+                    }
+                    vec![Step::FileWithoutAdapter(name)]
                 } else {
-                    vec![adapter, Step::File]
+                    let verb = if removing { "remove" } else { "install" };
+                    let adapter =
+                        Step::Command(name, Invocation::new(&[verb, "npm:pi-mcp-adapter"]));
+                    if removing {
+                        vec![Step::File, adapter]
+                    } else {
+                        vec![adapter, Step::File]
+                    }
                 }
             }
         };
@@ -262,7 +266,7 @@ fn cli_commands(id: &str, route: &Route<'_>, action: Action) -> Option<Vec<Invoc
 impl Plan<'_> {
     pub(super) fn preview(&self) -> impl Iterator<Item = Preview<'_>> + '_ {
         self.steps.iter().map(|step| match step {
-            Step::File => Preview::File(&self.route.path),
+            Step::File | Step::FileWithoutAdapter(_) => Preview::File(&self.route.path),
             Step::Command(binary, cmd) => Preview::Command(cmd.display(binary)),
         })
     }
@@ -272,7 +276,7 @@ impl Plan<'_> {
         self.steps
             .iter()
             .filter_map(|step| match step {
-                Step::File => None,
+                Step::File | Step::FileWithoutAdapter(_) => None,
                 Step::Command(binary, cmd) => Some(windows_line(binary, &cmd.args)),
             })
             .collect()
@@ -290,7 +294,7 @@ impl Plan<'_> {
         };
         for step in &self.steps {
             let changed = match step {
-                Step::File => {
+                Step::File | Step::FileWithoutAdapter(_) => {
                     let path = &self.route.path;
                     let change = match file::execute(&self.route, self.action) {
                         Ok(change) => change,
@@ -310,6 +314,12 @@ impl Plan<'_> {
                         path: path.to_owned(),
                         change,
                     });
+                    if let Step::FileWithoutAdapter(binary) = step {
+                        result.outcome = Outcome::Failed(format!(
+                            "Cannot inspect Pi: {binary} list failed. Adapter removal skipped."
+                        ));
+                        return result;
+                    }
                     changed
                 }
                 Step::Command(binary, cmd) => match self.run(binary, cmd).await {
@@ -383,10 +393,16 @@ impl Plan<'_> {
         }
         let mut cmd = if self.route.method == Method::Composite {
             let path = Path::new(binary);
-            if self.action == Action::Install
-                && status::pi_adapter(path, self.scope).await == Check::Configured
-            {
-                return Ok(false);
+            if self.action == Action::Install {
+                match status::pi_adapter(path, self.scope).await {
+                    Check::Configured => return Ok(false),
+                    Check::NotConfigured => (),
+                    _ => {
+                        return Err(format!(
+                            "Could not read the settings. Run `{binary} list` to see the error, then retry."
+                        ));
+                    }
+                }
             }
             let mut cmd = status::pi_command(path);
             cmd.args(&step.args);

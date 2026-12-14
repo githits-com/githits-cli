@@ -572,9 +572,11 @@ Pi lists user packages before project packages. Only project setup may
 count either section as evidence of installation. A warning about a
 required scope without a positive list entry leaves the check inconclusive.
 User checks ignore project settings diagnostics. Setup checks
-the adapter again before installing it and then edits the file.
-User removal checks the adapter before any edit, removes the file entry
-first, then removes the adapter and verifies it independently. An absent
+the adapter again and installs only on confirmed absence before editing
+the file. User removal checks the adapter separately. If that check
+fails, it removes only a verified file entry and reports the skipped
+adapter as a failure. Otherwise it removes the file entry first, then
+removes the adapter and verifies it independently. An absent
 adapter is unchanged. An unsuccessful list without an adapter match
 cannot establish absence. With no executable only the stale file is
 cleaned up. Project removal always leaves the global adapter installed.

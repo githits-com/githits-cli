@@ -169,7 +169,9 @@ function getClaudeUserMcpPresenceCheck(fs: FileSystemService): FileSetupCheck {
     ...check,
     evaluateContent: (contents) => {
       const status = check.evaluateContent(contents);
-      return status === "non_canonical" ? "configured" : status;
+      return status === "non_canonical" || status === "disabled"
+        ? "configured"
+        : status;
     },
   };
 }
@@ -297,7 +299,10 @@ export interface AgentDefinition {
   /** Setup context resolved during scan, including any detected command path. */
   resolvedSetupContext?: AgentSetupContext;
   /** Uninstall config resolved during uninstall scan for special cases. */
-  resolvedUninstallConfig?: UninstallConfig;
+  resolvedUninstallConfig?: UninstallConfig & {
+    /** A verified file is removable even when adapter inspection failed. */
+    inspectionFailure?: string;
+  };
   /** Skip generic scan-based verification when uninstall scan used config-only fallback cleanup. */
   skipUninstallVerification?: boolean;
 }

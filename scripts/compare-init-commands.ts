@@ -16,6 +16,7 @@ import {
   executeCompositeUninstall,
   executeConfigFileSetup,
   executeConfigFileUninstall,
+  getConfigUninstallCheckStatus,
   getSetupCheckStatus,
   type SetupCheckStatus,
   type SetupResult,
@@ -99,8 +100,23 @@ async function run(): Promise<unknown> {
         break;
       case "composite":
         if (!adapter) throw new Error("Missing adapter");
-        if ((await getSetupCheckStatus(adapter, fs, exec)) === "probe_failed")
-          return null;
+        if ((await getSetupCheckStatus(adapter, fs, exec)) === "probe_failed") {
+          if (
+            !file ||
+            (await getConfigUninstallCheckStatus(file, fs)).status !==
+              "configured"
+          )
+            return null;
+          const partial = await executeConfigFileUninstall(file, fs);
+          const check = adapter.check;
+          if (check?.kind !== "command") throw new Error("Missing command");
+          result = {
+            ...partial,
+            status: "failed",
+            message: `Cannot inspect ${agent.name}: ${check.command} ${check.args.join(" ")} failed. Adapter removal skipped.`,
+          };
+          break;
+        }
         commands = removal.steps.flatMap(({ step }) =>
           step.method === "cli" ? step.commands : [],
         );

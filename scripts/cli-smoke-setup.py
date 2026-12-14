@@ -316,10 +316,11 @@ def compare_init(commands):
                                for a, b in zip(expected[1:], actual[1:]))
                 raise AssertionError((flags, tty, expected[0], actual[0], diff[:1200]))
             count += 1
+            return actual[1]
 
         def detect(flags=""):
             compare("--detect-agents " + flags)
-            compare("--detect-agents --json " + flags)
+            return json.loads(compare("--detect-agents --json " + flags))
 
         for flags in ("", "--project --local --no-guidance", "--yes", "-y --remote --project",
                       "--json", "--remote --local --json", "--yes --detect-agents",
@@ -395,6 +396,32 @@ def compare_init(commands):
         (home / ".junie").mkdir()
         (home / ".cline").mkdir()
         write(home / ".cline/skills/githits-mcp/SKILL.md", "old")
+        claude = home / ".claude.json"
+        write(claude, '\ufeff{// user\n"mcpServers":{"githits":{"type":"http","url":"https://mcp.githits.com"},}}')
+        detect()
+        write(claude, '{"mcpServers":{"githits":{"enabled":false}}}')
+        detect("--local")
+        write(claude, '{"mcpServers":{"githits":{"disabled":true}}}')
+        detect("--remote")
+        # A failed settings read omits one scope from an otherwise successful list.
+        pi = binaries / ("pi.cmd" if os.name == "nt" else "pi")
+        warning = "Warning (package command, global settings): failed to read"
+        for package in ("npm:other", "npm:pi-mcp-adapter"):
+            lines = ["echo Project packages:", f"echo   {package}"]
+            if os.name == "nt":
+                body = "\r\n".join(["@echo off", *lines, f"echo {warning} 1>&2", ""])
+            else:
+                body = "\n".join(["#!/bin/sh", *lines, f"echo '{warning}' >&2", ""])
+            write(pi, body)
+            result = detect()
+            entry = next(agent for agent in result["agents"] if agent["id"] == "pi")
+            assert entry["status"] == "probe_failed" and "pi list" in entry["reason"], entry
+            assert "pi" not in result["actionableIds"]
+            project_result = detect("--project")
+            project_entry = next(agent for agent in project_result["agents"] if agent["id"] == "pi")
+            expected = "probe_failed" if package == "npm:other" else "needs_setup"
+            assert project_entry["status"] == expected, project_entry
+        stub("pi")
         write(home / ".claude.json", '{"mcpServers":{"githits":{"type":"http","url":"https://mcp.githits.com"}}}')
         (home / ".claude/skills").mkdir(parents=True)
         shutil.copytree(skill.parent, home / ".claude/skills/githits-mcp")

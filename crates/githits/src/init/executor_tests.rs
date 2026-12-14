@@ -408,9 +408,25 @@ fn compare(
                     assert_eq!(fs::read_to_string(&target).unwrap(), "{");
                     fs::remove_file(&target).unwrap();
                 }
-                if scenario == "lost-probe" && action == "remove" {
-                    assert!(result.is_null(), "{native} {result}");
-                    assert!(fs::read_to_string(&target).unwrap().contains("old"));
+                if scenario == "lost-probe" && action == "install" {
+                    assert_eq!(result["outcome"], "failed");
+                    assert_eq!(result["changes"], json!([]));
+                    assert!(result["error"].as_str().unwrap().contains("`pi list`"));
+                }
+                if action == "remove"
+                    && matches!(
+                        scenario,
+                        "lost-probe" | "failed-inspection" | "settings-warning"
+                    )
+                {
+                    assert_eq!(result["outcome"], "failed", "{result}");
+                    assert_eq!(result["changes"].as_array().unwrap().len(), 1);
+                    assert_eq!(
+                        result["error"],
+                        "Cannot inspect Pi: pi list failed. Adapter removal skipped."
+                    );
+                    assert!(!fs::read_to_string(&target).unwrap().contains("old"));
+                    assert!(!fs::read_to_string(&calls).unwrap().contains("remove"));
                 }
                 if scope == Scope::Project && action == "remove" {
                     assert!(project.join("adapter").exists());

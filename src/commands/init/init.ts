@@ -275,7 +275,12 @@ interface GuidanceUninstallFailure {
 type UninstallInspectionResult =
   | "configured"
   | "not_configured"
-  | { status: "failed"; message: string; invalidUtf8?: boolean };
+  | {
+      status: "failed";
+      message: string;
+      invalidUtf8?: boolean;
+      verifiedFile?: ConfigFileSetup;
+    };
 
 interface UninstallScanResult {
   configured: (typeof agentDefinitions)[number][];
@@ -1376,16 +1381,19 @@ function buildInitAgentChoices(
           checked: true,
         };
       if (entry.status === "needs_setup") {
-        const disabled = scan.needsSetup.some(
-          (agent) =>
-            agent.id === entry.id &&
-            agent.resolvedSetupCheckStatus === "disabled",
+        const blocked = scan.needsSetup.find(
+          (agent) => agent.id === entry.id && isSetupBlocked(agent),
         );
+        const label =
+          blocked?.resolvedSetupCheckStatus === "disabled"
+            ? "disabled"
+            : "settings unreadable";
         return {
-          name: disabled ? `${entry.name} (disabled)` : entry.name,
+          name: blocked ? `${entry.name} (${label})` : entry.name,
           value: entry.id,
           short: entry.name,
-          checked: !disabled,
+          checked: !blocked,
+          ...(entry.reason ? { description: entry.reason } : {}),
         };
       }
       if (entry.guidanceStatus === "needs_setup") {
@@ -1490,7 +1498,9 @@ function printScanSummary(
       agent.name,
       agent.resolvedSetupCheckStatus === "disabled"
         ? "disabled"
-        : "needs setup",
+        : agent.resolvedSetupCheckStatus === "probe_failed"
+          ? "unreadable"
+          : "needs setup",
       useColors,
     );
   }
@@ -1564,10 +1574,7 @@ async function buildStagedDetection(
     const status = agent.resolvedFileError
       ? "probe_failed"
       : agent.resolvedSetupCheckStatus;
-    if (
-      purpose === "detect" &&
-      (status === "disabled" || status === "probe_failed")
-    ) {
+    if (status === "disabled" || status === "probe_failed") {
       const config = getResolvedSetupConfig(agent, fileSystemService);
       const recovery =
         status === "disabled"
@@ -1576,8 +1583,11 @@ async function buildStagedDetection(
             ? `${fileProblemMessage(agent.resolvedFileError, fileSystemService, "check")}.`
             : probeFailureMessage(agent, config, fileSystemService);
       statuses.set(agent.id, {
-        status,
-        reason: `${recovery} Rerun detection after resolving it.`,
+        status: purpose === "detect" ? status : "needs_setup",
+        reason:
+          purpose === "detect"
+            ? `${recovery} Rerun detection after resolving it.`
+            : recovery,
       });
     } else {
       statuses.set(agent.id, { status: "needs_setup" });
@@ -3834,7 +3844,15 @@ async function uninstallSelectedAgents(
                   execService,
                 );
 
-    if (
+    const inspectionFailure = agent.resolvedUninstallConfig?.inspectionFailure;
+    if (inspectionFailure) {
+      const reason = result.status === "failed" ? `${result.message} ` : "";
+      result = {
+        ...result,
+        status: "failed",
+        message: `${reason}${inspectionFailure} Adapter removal skipped.`,
+      };
+    } else if (
       !agent.skipUninstallVerification &&
       result.status !== "failed" &&
       setupConfig.method === "composite" &&
@@ -4211,6 +4229,12 @@ function probeFailureMessage(
   fs: FileSystemService,
 ): string {
   const paths = setupConfigPaths(config, fs);
+  if (agent.id === "pi") {
+    const command = agent.resolvedSetupContext?.command;
+    const executable =
+      command && command !== "pi" ? ` using \`${command}\`` : "";
+    return `Could not read Pi's settings. Run \`pi list\`${executable} to see the error, then check permissions, syntax and the GitHits entry in ${paths.join(", ")}.`;
+  }
   const location = paths.length ? ` in ${paths.join(", ")}` : "";
   return `Could not read the ${agent.name} settings. Check permissions, syntax and the GitHits entry${location}.`;
 }
@@ -5053,14 +5077,27 @@ export async function inspectCompositeRemoval(
 ): Promise<
   | { status: "not_configured" }
   | { status: "configured"; message: string }
-  | { status: "probe_failed"; message: string; invalidUtf8?: boolean }
+  | {
+      status: "probe_failed";
+      message: string;
+      invalidUtf8?: boolean;
+      verifiedFile?: ConfigFileSetup;
+    }
 > {
   let remaining: SetupStep | undefined;
+  let verifiedFile: ConfigFileSetup | undefined;
+  let failure:
+    | Extract<UninstallInspectionResult, { status: "failed" }>
+    | undefined;
   for (const step of config.steps) {
     const check = await inspectSetupForUninstall(agent, step, fs, exec);
-    if (typeof check === "object") return { ...check, status: "probe_failed" };
-    if (check === "configured") remaining ??= step;
+    if (typeof check === "object") failure ??= check;
+    if (check === "configured") {
+      remaining ??= step;
+      if (step.method === "config-file") verifiedFile = step;
+    }
   }
+  if (failure) return { ...failure, status: "probe_failed", verifiedFile };
   if (!remaining) return { status: "not_configured" };
   return {
     status: "configured",
@@ -5131,6 +5168,14 @@ async function scanAgentsForUninstall(
       result.configured.push(agent);
     } else if (check === "not_configured") {
       result.notConfigured.push(agent);
+    } else if (agent.id === "pi" && check.verifiedFile) {
+      result.configured.push({
+        ...agent,
+        resolvedUninstallConfig: {
+          ...check.verifiedFile,
+          inspectionFailure: check.message,
+        },
+      });
     } else {
       result.failed.push({
         id: agent.id,
@@ -5544,14 +5589,13 @@ export async function initAction(
     printTask("success", "Selected tools needing setup", "--yes", useColors);
   }
 
-  for (const agent of scan.needsSetup) {
+  for (const entry of detection.entries) {
     if (
-      agent.resolvedSetupCheckStatus === "disabled" &&
-      !selectedIds.includes(agent.id)
+      entry.status === "needs_setup" &&
+      entry.reason &&
+      !selectedIds.includes(entry.id)
     )
-      printInitProse(
-        `  ${agent.name}: ${disabledEntryMessage(getResolvedSetupConfig(agent, fileSystemService), fileSystemService)}`,
-      );
+      printInitProse(`  ${entry.name}: ${entry.reason}`);
   }
   let selection = getInteractiveInitSelection(
     detection,
