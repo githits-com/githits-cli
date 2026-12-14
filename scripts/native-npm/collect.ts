@@ -65,7 +65,7 @@ export async function collect(
     assert.deepEqual(
       execFileSync("tar", ["-tf", file], { cwd: archives, encoding: "utf8" })
         .trim()
-        .split("\n")
+        .split(/\r?\n/)
         .sort(),
       [target.executable, "manifest.json"].sort(),
     );
