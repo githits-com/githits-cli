@@ -43,9 +43,24 @@ export interface TokenManagerDeps {
 }
 
 interface RefreshResult {
-  accessToken: string | undefined;
+  tokens: TokenData | undefined;
   refreshedViaEndpoint: boolean;
   invalidatedCurrentToken: boolean;
+  /** False when the tokens came from an exchange and could not be stored. */
+  saved: boolean;
+}
+
+/**
+ * The sign-in a single-shot refresh ended with.
+ */
+export interface ExpiredTokenRefresh {
+  tokens: TokenData;
+  /**
+   * Whether the store holds these tokens. False after an exchange whose save
+   * failed: the tokens serve this process only, and the store still holds the
+   * expired record.
+   */
+  saved: boolean;
 }
 
 /**
@@ -84,20 +99,22 @@ export function shouldRefreshToken(
 /**
  * Single-shot refresh of an expired token.
  * Delegates to a temporary TokenManager instance to avoid logic duplication.
- * Returns the new access token on success, undefined on failure.
+ * Returns the resulting tokens and whether the store holds them, or undefined
+ * on failure. Callers report from this result instead of reading the store
+ * again, so a stalled read after the exchange cannot fail them.
  */
 export async function refreshExpiredToken(
   authService: AuthService,
   authStorage: LockingAuthStorage,
   mcpUrl: string,
-): Promise<string | undefined> {
+): Promise<ExpiredTokenRefresh | undefined> {
   const manager = new TokenManager({
     authService,
     authStorage,
     mcpUrl,
     refreshFailureMode: "return-undefined",
   });
-  return manager.forceRefresh();
+  return manager.refreshExpired();
 }
 
 /**
@@ -127,7 +144,7 @@ export class TokenManager implements TokenProvider {
     return withTelemetrySpan("token-manager.get-token", async () => {
       const activeForceRefresh = this.forceRefreshPromise;
       if (activeForceRefresh) {
-        return (await activeForceRefresh).accessToken;
+        return (await activeForceRefresh).tokens?.accessToken;
       }
 
       // Join an active refresh before loading credentials from storage.
@@ -139,7 +156,7 @@ export class TokenManager implements TokenProvider {
         );
         const startedForceRefresh = this.forceRefreshPromise;
         if (startedForceRefresh) {
-          return (await startedForceRefresh).accessToken;
+          return (await startedForceRefresh).tokens?.accessToken;
         }
         if (!this.softRefreshPromise) this.cachedToken ??= storedToken;
       }
@@ -201,9 +218,17 @@ export class TokenManager implements TokenProvider {
     }
   }
 
+  /**
+   * Refresh at the token endpoint and say whether the result was stored.
+   */
+  async refreshExpired(): Promise<ExpiredTokenRefresh | undefined> {
+    const { tokens, saved } = await this.forceEndpointRefresh();
+    return tokens && { tokens, saved };
+  }
+
   private async refreshAfterAuthFailure(): Promise<string | undefined> {
     const result = await this.forceEndpointRefresh();
-    return result.accessToken;
+    return result.tokens?.accessToken;
   }
 
   private async forceEndpointRefresh(): Promise<RefreshResult> {
@@ -216,7 +241,7 @@ export class TokenManager implements TokenProvider {
       const softResult = await this.softRefreshPromise?.catch(
         rethrowKeychainReadTimeout,
       );
-      if (softResult?.accessToken && softResult.refreshedViaEndpoint) {
+      if (softResult?.tokens && softResult.refreshedViaEndpoint) {
         return softResult;
       }
       return this.executeRefresh();
@@ -239,8 +264,7 @@ export class TokenManager implements TokenProvider {
             PROACTIVE_REFRESH_RATIO,
             new Date(),
           );
-          if (!shouldRefresh)
-            return refreshResult(candidate.tokens.accessToken, false);
+          if (!shouldRefresh) return refreshResult(candidate.tokens, false);
         }
         const tokens = candidate.tokens;
 
@@ -278,8 +302,7 @@ export class TokenManager implements TokenProvider {
           const terminalFailure = classifyTerminalRefreshError(error);
           if (terminalFailure) this.cachedToken = null;
           const reloadedToken = await this.loadExternallyUpdatedToken(tokens);
-          if (reloadedToken)
-            return refreshResult(reloadedToken.accessToken, false);
+          if (reloadedToken) return refreshResult(reloadedToken, false);
 
           const isExpired = tokens.expiresAt
             ? new Date() >= new Date(tokens.expiresAt)
@@ -289,7 +312,7 @@ export class TokenManager implements TokenProvider {
           }
 
           if (candidate.externallyUpdated && !isExpired) {
-            return refreshResult(tokens.accessToken, false);
+            return refreshResult(tokens, false);
           }
 
           // Reload once more in case another writer landed after the first
@@ -299,7 +322,7 @@ export class TokenManager implements TokenProvider {
             const currentStoredTokens =
               await this.loadExternallyUpdatedToken(tokens);
             if (currentStoredTokens) {
-              return refreshResult(currentStoredTokens.accessToken, false);
+              return refreshResult(currentStoredTokens, false);
             }
           }
           if (this.refreshFailureMode === "return-undefined") {
@@ -325,14 +348,20 @@ export class TokenManager implements TokenProvider {
         // are the only usable credential. Save them without reading the store
         // again: every supported writer waits for the auth lock held here, and
         // a failed or timed-out read must not discard them.
-        await withTelemetrySpan("token-manager.save-tokens", () =>
+        const saved = await withTelemetrySpan("token-manager.save-tokens", () =>
           this.authStorage.saveTokens(this.mcpUrl, newTokenData),
-        ).catch((error) => this.reportFailedSave(error));
+        ).then(
+          () => true,
+          (error) => {
+            this.reportFailedSave(error);
+            return false;
+          },
+        );
         // Also after a failed save: the access token is valid, so it serves
         // this process until its next refresh. The save is not retried later,
         // because a delayed write could overwrite a newer sign-in.
         this.cachedToken = newTokenData;
-        return refreshResult(response.accessToken, true);
+        return refreshResult(newTokenData, true, false, saved);
       }),
     );
   }
@@ -369,7 +398,7 @@ export class TokenManager implements TokenProvider {
         () => this.authStorage.loadTokens(this.mcpUrl),
       );
       this.cachedToken = latestToken;
-      return refreshResult(latestToken?.accessToken, false, !latestToken);
+      return refreshResult(latestToken ?? undefined, false, !latestToken);
     }
 
     this.cachedToken = null;
@@ -440,9 +469,10 @@ function areSameTokenData(a: TokenData, b: TokenData): boolean {
 }
 
 function refreshResult(
-  accessToken: string | undefined,
+  tokens: TokenData | undefined,
   refreshedViaEndpoint: boolean,
   invalidatedCurrentToken = false,
+  saved = true,
 ): RefreshResult {
-  return { accessToken, refreshedViaEndpoint, invalidatedCurrentToken };
+  return { tokens, refreshedViaEndpoint, invalidatedCurrentToken, saved };
 }
