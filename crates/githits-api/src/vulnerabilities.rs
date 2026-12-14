@@ -21,6 +21,7 @@ pub struct VulnerabilityRequest<'a> {
     pub include_withdrawn: Option<bool>,
     pub include_bundled_only_findings: Option<bool>,
     pub limit: Option<u8>,
+    pub transitive_advisory_limit: Option<u16>,
     pub after: Option<&'a str>,
 }
 
@@ -32,6 +33,9 @@ pub enum VulnerabilityGroup {
     Related,
     UpgradePaths,
     Bundled,
+    Transitive,
+    TransitiveAdvisories,
+    Evidence,
 }
 
 impl VulnerabilityGroup {
@@ -42,6 +46,9 @@ impl VulnerabilityGroup {
             Self::Advisories => "vulnerabilities.advisories",
             Self::Related => "vulnerabilities.related",
             Self::UpgradePaths => "vulnerabilities.upgrade_paths",
+            Self::Transitive => "vulnerabilities.transitive",
+            Self::TransitiveAdvisories => "vulnerabilities.transitive.advisories",
+            Self::Evidence => "vulnerabilities.evidence",
             Self::Bundled => "vulnerabilities.bundled",
         }
     }
@@ -93,7 +100,67 @@ pub struct VulnerabilityEvidence {
     pub advisories: Option<VulnerabilityAdvisories>,
     pub related: Option<VulnerabilityAdvisories>,
     pub bundled: Option<VulnerabilityBundled>,
+    pub transitive: Option<VulnerabilityTransitive>,
     pub upgrade_paths: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityTransitive {
+    pub resolved_version_count: u64,
+    pub affected_package_count: u64,
+    pub affected_finding_count: u64,
+    pub non_affecting_finding_count: u64,
+    pub unknown_finding_count: u64,
+    pub advisories: Option<VulnerabilityTransitiveAdvisories>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityTransitiveAdvisories {
+    pub total_count: u64,
+    pub package_count: u64,
+    pub by_severity: VulnerabilityTransitiveSeverityCounts,
+    pub truncated: bool,
+    pub entries: Vec<VulnerabilityTransitiveAdvisory>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct VulnerabilityTransitiveSeverityCounts {
+    pub malware: u64,
+    pub critical: u64,
+    pub high: u64,
+    pub medium: u64,
+    pub low: u64,
+    pub unrated: u64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityTransitiveAdvisory {
+    pub registry: String,
+    pub name: String,
+    pub version: String,
+    pub osv_id: String,
+    pub aliases: Option<Vec<String>>,
+    pub summary: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub severity_score: Option<f64>,
+    pub severity_type: Option<String>,
+    pub is_malicious: Option<bool>,
+    pub assessment_status: String,
+    pub assessment_reasons: Vec<String>,
+    pub matched_affected_version_ranges: Vec<String>,
+    pub fixed_in_versions: Option<Vec<String>>,
+    pub nearest_fixed_version: Option<String>,
+    pub advisory_publications: Option<Vec<VulnerabilityPublication>>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct VulnerabilityPublication {
+    #[serde(rename(serialize = "advisoryId"))]
+    pub advisory_id: String,
+    #[serde(rename(serialize = "sourcePublisher"))]
+    pub source: String,
+    #[serde(rename(serialize = "url"))]
+    pub advisory_url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -232,6 +299,7 @@ impl VulnerabilityApi for ApiClient {
             include_withdrawn: Option<bool>,
             include_bundled_only_findings: Option<bool>,
             limit: Option<u8>,
+            transitive_advisory_limit: Option<u16>,
             after: Option<&'a str>,
         }
         let url = self.package_url(request.registry, request.name, Some("vulnerabilities"))?;
@@ -250,6 +318,7 @@ impl VulnerabilityApi for ApiClient {
             include_withdrawn: request.include_withdrawn,
             include_bundled_only_findings: request.include_bundled_only_findings,
             limit: request.limit,
+            transitive_advisory_limit: request.transitive_advisory_limit,
             after: request.after,
         };
         let call = self.http.get(url.clone()).query(&parameters);

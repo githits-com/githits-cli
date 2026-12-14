@@ -474,8 +474,8 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   ].join("\n");
   const regularWithReason = `${nativeText}\n\nRelated findings are not established as affecting this package.`;
   expect(compareVulnerabilityText(regularWithReason, withRelated)).toEqual({
-    known: ["related advisory rows", "full source report guidance"],
-    unexpected: [],
+    known: ["full source report guidance"],
+    unexpected: ["terminal text"],
   });
   expect(compareVulnerabilityText(nativeText, withRelated).unexpected).toEqual([
     "terminal text",

@@ -22,7 +22,8 @@ pub(crate) struct VulnerabilityArgs {
     /// Include withdrawn advisories.
     #[arg(long)]
     include_withdrawn: bool,
-    /// Request a transitive assessment (unavailable in this native build).
+    /// Include resolved direct and indirect dependency findings (up to 500).
+    /// Applies severity and scope, always excludes withdrawn advisories. Unavailable for vcpkg.
     #[arg(long)]
     transitive: bool,
     /// Request full source reports (unavailable in this native build).
@@ -88,7 +89,10 @@ impl VulnerabilityArgs {
     }
 }
 
-pub(crate) async fn execute(input: VulnerabilityInput) -> Result<String, Failure> {
+pub(crate) async fn execute(
+    input: VulnerabilityInput,
+    progress: Option<&crate::mcp::RequestProgress>,
+) -> Result<String, Failure> {
     let options = VulnerabilityTextOptions {
         syntax: VulnerabilitySyntax::Mcp,
         verbose: input.verbose == Some(true),
@@ -96,9 +100,18 @@ pub(crate) async fn execute(input: VulnerabilityInput) -> Result<String, Failure
         color: false,
     };
     let format = input.format;
-    let query = input.prepare()?;
+    let transitive = input.include_transitive == Some(true);
+    let query = input.prepare_for(VulnerabilitySyntax::Mcp)?;
     let environment = Environment::from_env()?;
     let credential = environment.credential().await?;
+    if transitive && let Some(progress) = progress {
+        progress
+            .emit(
+                0.0,
+                "Checking resolved dependencies for vulnerabilities".into(),
+            )
+            .await;
+    }
     let result = query.run(&client(environment, credential)?).await?;
     Ok(render(&result, format, options))
 }
