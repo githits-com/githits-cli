@@ -803,8 +803,9 @@ Prove that a clean npm install and `npx githits@latest` run the intended
 release binary through the real launcher. Run an on-demand CI rehearsal against
 a loopback registry for one pinned commit. Use a manual workflow dispatch
 with the selected commit SHA, read-only repository access and Actions
-artifacts. Avoid charging every PR for six builds. The rehearsal is a
-cutover gate and is outside the required PR checks. Keep the published
+artifacts. Land the dispatch-only workflow on the [default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+before its first manual run. Dispatch the rehearsal against the implementation
+PR’s head SHA. The six builds are a cutover gate outside required PR checks. Keep the published
 TypeScript entry point, release workflows and registry untouched until host
 parity, tool parity and public API availability are verified. No registry
 credentials, signing services, tags, publication or deployment.
@@ -892,7 +893,10 @@ floor, and are worth considering if the static artifacts fail these checks.
   loopback npm registry serving metadata, integrity hashes and local
   tarballs for the launcher and all targets with `latest` set to `V`.
   Isolate home, npm config, cache, prefix and working
-  directory outside the checkout. Disable audit and external registry access.
+  directory outside the checkout. Give npx its own empty global prefix
+  and keep the global install off its PATH. Verify the resolved entry lives
+  under the npx cache, since npm can reuse a matching global package.
+  Disable audit and external registry access.
   On each native runner use fresh caches for `npx --yes githits@latest --version`
   and `npm install --global --prefix <prefix> githits@latest`. Check the registry log
   for the launcher and only the matching platform tarball. Verify binary
