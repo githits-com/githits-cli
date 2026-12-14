@@ -1740,6 +1740,29 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(output).toContain("(requested v4.18.0)");
   });
 
+  it.each([
+    { paths: ["3.3.10"], cli: "'3.3.10'", mcp: '"3.3.10"' },
+    { paths: ["3.3.10", "3.3.10"], cli: "'3.3.10'", mcp: '"3.3.10"' },
+    { paths: ["3.3.10", "4.0.0"], cli: "TARGET", mcp: '"TARGET"' },
+    { paths: [], cli: "TARGET", mcp: '"TARGET"' },
+    { paths: [`3'rc"1`], cli: `'3'"'"'rc"1'`, mcp: String.raw`"3'rc\"1"` },
+  ])("formats the upgrade-review target for $paths", ({ paths, cli, mcp }) => {
+    const report = cloneFixture();
+    if (report.security) report.security.upgradePaths = [...paths];
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        useColors: false,
+        terminalWidth: 48,
+      });
+      expect(text).toContain(
+        surface === "cli"
+          ? `githits pkg upgrade-review 'npm:express@4.18.0' --to ${cli}`
+          : `target_version=${mcp}`,
+      );
+    }
+  });
+
   it("renders Candidate fix versions: A, B, C. for multiple paths", () => {
     const fixture = cloneFixture();
     if (fixture.security) {
@@ -2974,11 +2997,11 @@ it("cites the primary project publication once and keeps extensive proof in verb
     expect(text).toContain("CVE-example");
     expect(text).toContain(
       surface === "cli"
-        ? "githits pkg upgrade-review 'npm:clean@1.0.0' --to TARGET"
+        ? "githits pkg upgrade-review 'npm:clean@1.0.0' --to '2'"
         : 'pkg_upgrade_review registry="npm" package_name="clean"',
     );
     if (surface === "mcp")
-      expect(text).toContain('current_version="1.0.0" target_version="TARGET"');
+      expect(text).toContain('current_version="1.0.0" target_version="2"');
     expect(text).not.toContain("Candidate fix version");
     expect(text).not.toContain("<0.5");
   }
