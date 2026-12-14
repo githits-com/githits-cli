@@ -64,7 +64,13 @@ export interface KeyringService {
     service: string,
     account: string,
     password: string,
-    purpose?: "sign-in" | "rotation",
+    purpose?: "rotation",
+  ): Promise<void>;
+
+  /** Chunked stores read all prior sentinels before replacing a sign-in. */
+  setPasswords?(
+    service: string,
+    entries: readonly [account: string, password: string][],
   ): Promise<void>;
 
   /** Delete a password from the keychain. Returns false if not found. */

@@ -30,8 +30,8 @@ WARNING = textwrap.fill(
 ) + "\n"
 DUPLICATES = ("duplicate", "duplicate-locked", "duplicate-unlocked")
 DUPLICATE_WARNING = textwrap.fill(
-    "The system keychain holds duplicate entries for your OAuth tokens. Open your keychain "
-    "manager and remove the duplicate GitHits entries for this server.", 80
+    "The system keychain holds duplicate entries for your OAuth tokens. "
+    f"In your keychain manager, remove all matching GitHits entries for {SCOPE}.", 80
 ) + "\n"
 INVALID_DOCUMENT = '{"version":2,"tokens":{}}'
 REQUIRES_INTERACTION = (

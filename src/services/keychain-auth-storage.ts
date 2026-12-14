@@ -91,20 +91,12 @@ export class KeychainAuthStorage implements AuthStorage {
   }
 
   async saveTokens(baseUrl: string, data: TokenData): Promise<void> {
-    return this.writeTokens(baseUrl, data, "rotation");
-  }
-
-  private async writeTokens(
-    baseUrl: string,
-    data: TokenData,
-    purpose: "sign-in" | "rotation",
-  ): Promise<void> {
     const key = `${TOKEN_PREFIX}${normalizeBaseUrl(baseUrl)}`;
     await this.keyring.setPassword(
       SERVICE_NAME,
       key,
       JSON.stringify(data),
-      purpose,
+      "rotation",
     );
   }
 
@@ -159,8 +151,17 @@ export class KeychainAuthStorage implements AuthStorage {
     client: ClientRegistration,
     tokens: TokenData,
   ): Promise<void> {
-    await this.saveClient(baseUrl, client);
-    await this.writeTokens(baseUrl, tokens, "sign-in");
+    const namespace = normalizeBaseUrl(baseUrl);
+    const entries: [string, string][] = [
+      [`${CLIENT_PREFIX}${namespace}`, JSON.stringify(client)],
+      [`${TOKEN_PREFIX}${namespace}`, JSON.stringify(tokens)],
+    ];
+    if (this.keyring.setPasswords) {
+      return this.keyring.setPasswords(SERVICE_NAME, entries);
+    }
+    for (const [account, value] of entries) {
+      await this.keyring.setPassword(SERVICE_NAME, account, value);
+    }
   }
 
   async clearAuthSession(baseUrl: string): Promise<void> {

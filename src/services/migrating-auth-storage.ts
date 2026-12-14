@@ -1,3 +1,4 @@
+import { authNamespaceForDisplay } from "../shared/auth-namespace.js";
 import type { AuthStorageMode } from "./auth-config.js";
 import type { AuthSessionMetadataStore } from "./auth-session-metadata-storage.js";
 import type {
@@ -244,7 +245,7 @@ export class MigratingAuthStorage implements AuthStorage {
     const pending = await clearInactiveKeychain?.(baseUrl);
     if (pending?.duplicates.length) {
       this.onWarning(
-        `The system keychain holds duplicate entries for your ${pending.duplicates.join(" and ")}. Open your keychain manager and remove the duplicate GitHits entries for this server.`,
+        `The system keychain holds duplicate entries for your ${pending.duplicates.join(" and ")}. In your keychain manager, remove all matching GitHits entries for ${authNamespaceForDisplay(baseUrl) ?? "the selected server"}.`,
       );
     }
     if (pending?.prompts.length) {

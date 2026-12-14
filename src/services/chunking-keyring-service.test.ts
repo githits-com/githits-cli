@@ -138,13 +138,13 @@ describe("ChunkingKeyringService", () => {
       );
       const url = "https://mcp.githits.com";
       const account = `v1:${kind}:${url}`;
-      const signIn = (): Promise<void> =>
+      const signIn = (clientId: string): Promise<void> =>
         storage.saveAuthSession(
           url,
-          defaultClientRegistration,
+          { ...defaultClientRegistration, clientId },
           createValidTokenData(),
         );
-      await signIn();
+      await signIn("previous");
       const get = inner.getPassword;
       const sentinel = await get(SERVICE, account);
       const old = parseChunkedSentinel(sentinel!)!;
@@ -154,9 +154,12 @@ describe("ChunkingKeyringService", () => {
         if (key === account) throw new KeychainReadTimeoutError();
         return get(service, key);
       };
-      await expect(signIn()).rejects.toBeInstanceOf(KeychainReadTimeoutError);
+      await expect(signIn("replacement")).rejects.toBeInstanceOf(
+        KeychainReadTimeoutError,
+      );
       expect(await get(SERVICE, account)).toBe(sentinel);
       inner.getPassword = get;
+      expect((await storage.loadClient(url))?.clientId).toBe("previous");
       await storage.clearAuthSession(url);
       expect(await get(SERVICE, chunk)).toBeNull();
     },
