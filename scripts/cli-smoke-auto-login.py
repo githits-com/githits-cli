@@ -727,8 +727,8 @@ def main():
                 ("Rust", [str(native)], RESEARCH_STREAM),
             ]:
                 check_research_terminal(server, entry, research_path)
+                check_research_interrupt(server, entry, research_path)
                 if name == "TypeScript":
-                    check_research_interrupt(server, entry, research_path)
                     for key, value in [
                         ("GITHITS_ENV", "staging"), ("GITHITS_MCP_URL", "bad"),
                         ("GITHITS_API_URL", "bad"), ("GITHITS_CODE_NAV_URL", "bad"),

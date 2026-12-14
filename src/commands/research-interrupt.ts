@@ -24,7 +24,7 @@ export class ResearchInterrupt extends Error {
     const ids = { toolCallId, threadId: threadId ?? submittedThread };
     const status = this.response?.status;
     const knownRun = toolCallId || threadId;
-    if (!knownRun && (status === 400 || status === 403)) {
+    if (!knownRun && (status === 400 || status === 401 || status === 403)) {
       return {
         ...ids,
         mapped: {
@@ -32,7 +32,7 @@ export class ResearchInterrupt extends Error {
           message:
             status === 400
               ? "GitHits rejected your Research request. Check the target and question."
-              : "GitHits denied access to Research. Check your project permissions.",
+              : "GitHits rejected your Research request before it ran.",
           details: { status },
           retryable: false,
         },

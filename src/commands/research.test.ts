@@ -958,7 +958,12 @@ describe("Research answer guidance", () => {
 });
 
 describe("Research interrupt before the response body", () => {
-  it.each([400, 403])(
+  it("uses the app name when an embedded service provides no URL", () => {
+    const { mapped } = new ResearchInterrupt(new Response(null)).failure();
+    expect(mapped.message).toContain("open Agent sessions in the GitHits app");
+  });
+
+  it.each([400, 401, 403])(
     "reports an HTTP %i rejection without suggesting a paid run",
     (status) => {
       const { mapped, threadId } = new ResearchInterrupt(

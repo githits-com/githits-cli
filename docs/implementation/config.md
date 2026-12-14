@@ -205,7 +205,9 @@ from the shared GraphQL and REST transports. Each event includes the method,
 URL path, HTTP status when received, duration in milliseconds, and response
 body bytes after HTTP decoding. The event excludes query parameters, headers,
 and request and response content. The experimental Rust binary emits these
-fields for its public API calls. See [Rust workspace](rust-workspace.md) and
+fields for its public API calls. On Unix, it skips the diagnostic if the
+stderr pipe is full so a blocked log reader cannot delay cancellation.
+See [Rust workspace](rust-workspace.md) and
 [Native Research](research.md#native-cli-and-mcp) for Research stream diagnostics.
 
 ### Request session identifiers
