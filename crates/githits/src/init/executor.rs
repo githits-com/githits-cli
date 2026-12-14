@@ -69,6 +69,7 @@ pub(super) struct Plan<'a> {
     paths: &'a Paths<'a>,
     id: &'a str,
     profile: Profile,
+    scope: Scope,
     route: Route<'a>,
     binary: &'a str,
     action: Action,
@@ -173,6 +174,7 @@ impl Catalog {
             paths,
             id,
             profile: scan.profile,
+            scope,
             route,
             binary,
             action,
@@ -233,7 +235,7 @@ impl Plan<'_> {
         if !matches!(result.outcome, Outcome::Absent) {
             let state = self
                 .catalog
-                .scan_host(self.id, self.paths, Scope::User, Some(self.profile))
+                .scan_host(self.id, self.paths, self.scope, Some(self.profile))
                 .await
                 .state;
             let expected = if self.action == Action::Install {
@@ -273,7 +275,7 @@ impl Plan<'_> {
             })?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if cfg!(windows) && !output.status.success() && NOT_FOUND.is_match(&stderr) {
+        if cfg!(windows) && status::windows_command_missing(&output) {
             return Err(self.missing());
         }
         let combined = format!("{stdout} {stderr}");
@@ -311,9 +313,6 @@ impl Plan<'_> {
     }
 }
 
-static NOT_FOUND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*'[^']+' is not recognized as an internal or external command,").unwrap()
-});
 static EXISTS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)already (?:exists|configured|added)|extension\s+"githits"\s+is\s+already\s+installed"#).unwrap()
 });
