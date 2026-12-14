@@ -186,14 +186,10 @@ impl VulnerabilityQuery {
             .await?;
         project::sort_advisories(&mut advisories);
 
-        let related = if let Some(mut first) = vulnerabilities.related {
+        let related = if let Some(first) = vulnerabilities.related {
             let total_count = first.page_info.total_count;
-            let entries = if self.compact_mcp {
-                // On a combined request, limit controls only the package page.
-                first.entries.truncate(usize::from(MCP_PREVIEW));
-                first.entries
-            } else {
-                self.collect_pages(
+            let entries = self
+                .collect_pages(
                     api,
                     &package,
                     &VulnerabilityRequest {
@@ -205,8 +201,7 @@ impl VulnerabilityQuery {
                     first,
                     None,
                 )
-                .await?
-            };
+                .await?;
             Some(RelatedAdvisories {
                 entries,
                 total_count,
@@ -312,10 +307,15 @@ impl VulnerabilityQuery {
             if wanted.as_ref().is_some_and(HashSet::is_empty) {
                 return Ok(rows);
             }
+            if !page.page_info.has_next_page && count != total {
+                return Err(malformed());
+            }
+            if self.compact_mcp && request.fields == [Related] {
+                // Validate the entire first page before limiting the preview.
+                rows.truncate(usize::from(MCP_PREVIEW));
+                return Ok(rows);
+            }
             if !page.page_info.has_next_page {
-                if count != total {
-                    return Err(malformed());
-                }
                 return if wanted.is_none() {
                     Ok(rows)
                 } else {

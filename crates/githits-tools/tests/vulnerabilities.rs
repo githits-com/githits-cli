@@ -1131,3 +1131,84 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
         }
     }
 }
+
+#[tokio::test]
+async fn compact_related_validates_the_entire_first_page_before_truncating() {
+    use githits_tools::VulnerabilitySyntax::Mcp;
+    let mut duplicates = (0..5)
+        .map(|id| row(&format!("related-{id}")))
+        .collect::<Vec<_>>();
+    duplicates.push(row("related-0"));
+    for (entries, total, cursor) in [
+        (duplicates, 7, Some("next")),
+        (vec![row("one"), row("two")], 1, Some("next")),
+        (vec![row("one")], 2, None),
+    ] {
+        let mut first = page(&[], 0, None, false);
+        summary(&mut first, 0, &[]);
+        first["vulnerabilities"]["related"] =
+            page(&entries, total, cursor, false)["vulnerabilities"]["advisories"].take();
+        for format in [Format::Text, Format::Json] {
+            let api = Fixture::new([Ok(first.clone())]);
+            let error = input("npm:fixture", format)
+                .prepare_for(Mcp)
+                .unwrap()
+                .run(&api)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(error.code, "PROTOCOL_ERROR");
+        }
+    }
+}
+
+#[tokio::test]
+async fn unknown_dependency_rows_only_promise_reasons_when_present() {
+    use githits_tools::{
+        VulnerabilitySyntax::{Cli, Mcp},
+        VulnerabilityTextOptions,
+    };
+    for with_reason in [false, true] {
+        let mut first = page(&[], 0, None, false);
+        summary(&mut first, 0, &[]);
+        first["filters"]["advisory_scope"] = json!("unknown");
+        let mut entries = vec![json!({
+            "registry":"npm","name":"dep","version":"1.0.0","osv_id":"GHSA-one",
+            "severity_score":7.5,"assessment_status":"unknown","assessment_reasons":[],
+            "matched_affected_version_ranges":[]
+        })];
+        if with_reason {
+            let mut other = entries[0].clone();
+            other["osv_id"] = json!("GHSA-two");
+            other["assessment_reasons"] = json!(["lookup_failed"]);
+            entries.push(other);
+        }
+        let count = entries.len();
+        first["vulnerabilities"]["transitive"] = json!({
+            "resolved_version_count":1,"affected_package_count":0,"affected_finding_count":0,
+            "non_affecting_finding_count":0,"unknown_finding_count":count,
+            "advisories":{"total_count":count,"package_count":1,"truncated":false,
+                "by_severity":{"malware":0,"critical":0,"high":count,"medium":0,"low":0,"unrated":0},
+                "entries":entries}
+        });
+        for syntax in [Cli, Mcp] {
+            let api = Fixture::new([Ok(first.clone())]);
+            let mut args = input("npm:fixture", Format::Text);
+            args.advisory_scope = Some("unknown".into());
+            args.include_transitive = Some(true);
+            let result = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
+            let text = result.text(VulnerabilityTextOptions {
+                syntax,
+                verbose: false,
+                color: false,
+                width: 80,
+            });
+            assert_eq!(text.contains("reasons below"), with_reason);
+            assert_eq!(text.contains("Advisory lookup failed"), with_reason);
+            assert_eq!(
+                text.matches("This finding could not be evaluated.").count(),
+                1
+            );
+        }
+    }
+}

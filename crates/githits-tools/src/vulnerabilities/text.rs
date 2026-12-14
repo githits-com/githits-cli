@@ -524,7 +524,14 @@ impl VulnerabilityOutcome {
             return lines.join("\n");
         };
         let scope = self.query.scope.unwrap_or(VulnerabilityScope::Affected);
-        if graph.unknown_finding_count > 0 && scope != VulnerabilityScope::All {
+        if graph.unknown_finding_count > 0
+            && scope != VulnerabilityScope::All
+            && (scope != VulnerabilityScope::Unknown
+                || page
+                    .entries
+                    .iter()
+                    .any(|row| !row.assessment_reasons.is_empty()))
+        {
             lines.push(wrap_prose(unknown_hint(scope, options.syntax), width));
         }
         let counts = &page.by_severity;
@@ -610,7 +617,9 @@ impl VulnerabilityOutcome {
             {
                 detail(&format!("Source-reported fixes {}", list(fixes)));
             }
-            if row.assessment_status != "affected" {
+            if scope == VulnerabilityScope::Unknown && row.assessment_reasons.is_empty() {
+                detail("This finding could not be evaluated.");
+            } else if row.assessment_status != "affected" {
                 for reason in &row.assessment_reasons {
                     detail(&assessment_reason(reason));
                 }
