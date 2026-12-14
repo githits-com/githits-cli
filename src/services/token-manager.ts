@@ -346,7 +346,7 @@ export class TokenManager implements TokenProvider {
     this.failedSaveReported = true;
     const reason = error instanceof Error ? error.message : String(error);
     reportCredentialNotice(
-      `Could not save your refreshed GitHits sign-in (${reason}). This run continues, but you will need to run \`githits login\` again.`,
+      `Could not save your refreshed GitHits sign-in, so you will need to run \`githits login\` again. This run continues.\n${reason}`,
     );
   }
 

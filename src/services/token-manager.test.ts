@@ -1661,7 +1661,7 @@ describe("TokenManager", () => {
           for (const report of [stderr, mcpNotice]) {
             expect(report).toHaveBeenCalledTimes(1);
             expect(report.mock.calls[0]?.[0]).toMatch(
-              /Could not save your refreshed GitHits sign-in \(keychain write denied\)\. .*run `githits login` again/,
+              /^Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again\. This run continues\.\nkeychain write denied$/,
             );
           }
         } finally {

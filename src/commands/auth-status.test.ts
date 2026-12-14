@@ -5,6 +5,7 @@ import {
   createMockAuthStorage,
   createValidTokenData,
   defaultClientRegistration,
+  defaultTokenResponse,
 } from "../services/test-helpers.js";
 import { authStatusAction, authTokenAction } from "./auth-status.js";
 
@@ -88,6 +89,7 @@ describe("authStatusAction", () => {
       expiresAt: new Date(Date.now() - 3600_000).toISOString(),
     });
     const refreshedToken = createValidTokenData({
+      accessToken: defaultTokenResponse.accessToken,
       expiresAt: new Date(Date.now() + 3600_000).toISOString(),
     });
 
@@ -109,6 +111,34 @@ describe("authStatusAction", () => {
     expect(output).not.toContain("Token expired");
     expect(output).toContain("Storage:");
     consoleSpy.mockRestore();
+  });
+
+  it("shows the stored sign-in as expired when the refreshed token could not be saved", async () => {
+    const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
+    const stderr = spyOn(console, "error").mockImplementation(() => {});
+    const expiredToken = createValidTokenData({
+      expiresAt: new Date(Date.now() - 3600_000).toISOString(),
+    });
+    const authStorage = createMockAuthStorage({
+      loadTokens: mock(() => Promise.resolve(expiredToken)),
+      loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
+      saveTokens: mock(() => Promise.reject(new Error("write denied"))),
+    });
+
+    try {
+      await authStatusAction(
+        createDeps({ authStorage, authService: createMockAuthService() }),
+      );
+
+      const output = consoleSpy.mock.calls.map((c) => c[0]).join("\n");
+      expect(output).toContain("Token expired");
+      expect(output).not.toContain("Authenticated");
+      expect(output).toContain("githits login");
+      expect(stderr).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleSpy.mockRestore();
+      stderr.mockRestore();
+    }
   });
 
   it("shows env token info when envApiToken is provided", async () => {
