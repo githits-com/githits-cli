@@ -22,6 +22,18 @@ import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
  * by CLI and MCP callers.
  */
 export function mapCredentialError(error: unknown): MappedError | undefined {
+  if (error instanceof OAuthNetworkError)
+    return { code: "NETWORK", message: error.message, retryable: true };
+  if (error instanceof OAuthTimeoutError || isTokenRefreshTimeout(error)) {
+    return {
+      code: "TIMEOUT",
+      message: "The GitHits sign-in service did not respond in time.",
+      retryable: true,
+      ...(error instanceof OAuthTimeoutError && {
+        details: { timeoutMs: error.timeoutMs },
+      }),
+    };
+  }
   if (error instanceof MissingSignInDetailsError)
     return {
       code: "AUTH_REQUIRED",
@@ -29,7 +41,7 @@ export function mapCredentialError(error: unknown): MappedError | undefined {
       retryable: false,
       details: {
         authSource: error.source,
-        action: "Sign in again:\n  githits login --force",
+        action: `${error.environmentReminder}Sign in again:\n  githits login --force`,
       },
     };
   if (error instanceof OAuthResponseError && error.code === "PROTOCOL_ERROR")
@@ -85,18 +97,6 @@ export function mapGitHitsServiceError(
     };
   }
 
-  if (error instanceof OAuthTimeoutError || isTokenRefreshTimeout(error)) {
-    return {
-      code: "TIMEOUT",
-      message: "The GitHits sign-in service did not respond in time.",
-      retryable: true,
-      ...(error instanceof OAuthTimeoutError && {
-        details: { timeoutMs: error.timeoutMs },
-      }),
-    };
-  }
-  if (error instanceof OAuthNetworkError)
-    return { code: "NETWORK", message: error.message, retryable: true };
   if (
     error instanceof ExampleRequestError &&
     (error.code === "INVALID_ARGUMENT" || error.code === "ACCESS_DENIED")
@@ -132,10 +132,7 @@ export function mapGitHitsServiceError(
   if (error instanceof FetchTimeoutError) {
     return {
       code: "TIMEOUT",
-      message:
-        error instanceof OAuthTimeoutError
-          ? "The GitHits sign-in service did not respond in time."
-          : operationFailureMessage(operation, error.message),
+      message: operationFailureMessage(operation, error.message),
       retryable: true,
       details: { timeoutMs: error.timeoutMs },
     };

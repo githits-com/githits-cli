@@ -560,6 +560,29 @@ fn auth_failure(code: &'static str, message: &str, source: &str) -> Failure {
     }
 }
 
+fn auth_environment_reminder(scope: &str) -> String {
+    githits_tools::Url::parse(scope)
+        .ok()
+        .and_then(|mut url| {
+            let environment = if env::var("GITHITS_MCP_URL").is_ok() {
+                "a custom"
+            } else if env::var("GITHITS_ENV").as_deref() == Ok("dev") {
+                "the development"
+            } else {
+                return None;
+            };
+            url.set_password(None).ok()?;
+            url.set_username("").ok()?;
+            url.set_query(None);
+            url.set_fragment(None);
+            let namespace = url.as_str().trim_end_matches('/');
+            Some(format!(
+                "  Environment: {namespace}\n  You're using {environment} environment.\n\n"
+            ))
+        })
+        .unwrap_or_default()
+}
+
 fn error_text(error: &Failure, width: usize) -> String {
     let action = match error.code {
         "AUTH_REQUIRED"
@@ -595,26 +618,7 @@ fn error_text(error: &Failure, width: usize) -> String {
         }
         _ => return error.text(width, None),
     };
-    let namespace = githits_tools::Url::parse(&auth::auth_scope())
-        .ok()
-        .and_then(|mut url| {
-            let environment = if env::var("GITHITS_MCP_URL").is_ok() {
-                "a custom"
-            } else if env::var("GITHITS_ENV").as_deref() == Ok("dev") {
-                "the development"
-            } else {
-                return None;
-            };
-            url.set_password(None).ok()?;
-            url.set_username("").ok()?;
-            url.set_query(None);
-            url.set_fragment(None);
-            let namespace = url.as_str().trim_end_matches('/');
-            Some(format!(
-                "  Environment: {namespace}\n  You're using {environment} environment.\n\n"
-            ))
-        })
-        .unwrap_or_default();
+    let namespace = auth_environment_reminder(&auth::auth_scope());
     let recovery = format!(
         "{namespace}To authenticate:\n  {action}\n\nOr set GITHITS_API_TOKEN environment variable.\n\nNeed help? support@githits.com"
     );

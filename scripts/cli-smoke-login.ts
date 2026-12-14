@@ -34,7 +34,7 @@ const CASES = [
     seed: "valid",
     outcome: "transient",
     force: true,
-    invalidCallback: "https://example.test/callback",
+    invalidCallback: "http://127.0.0.1: 65535/callback",
   },
   { name: "forced reuse", seed: "valid", outcome: "success", force: true },
   {
@@ -378,7 +378,7 @@ async function runLogin(
       if ("invalidCallback" in scenario) {
         const callback = new URL(url.searchParams.get("redirect_uri") ?? "");
         port = Number(callback.port);
-        ok(port > 0);
+        ok(port >= 8000 && port < 10000);
         baseCallback = `http://127.0.0.1:${port}/callback`;
         attributed = `${baseCallback}?${ATTRIBUTION}`;
         deepStrictEqual(registrations.length, 1);

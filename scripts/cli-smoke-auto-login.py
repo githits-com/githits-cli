@@ -63,7 +63,7 @@ class Fixture(BaseHTTPRequestHandler):
         self.server.requests.append((self.command, path))
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
-        if self.server.mode == "bad-refresh" and path in (*EXAMPLE_PATHS, "/ask", RESEARCH_STREAM):
+        if self.server.mode in ("bad-refresh", "missing-client") and path in (*EXAMPLE_PATHS, "/ask", RESEARCH_STREAM):
             self.reply({"code": "AUTHENTICATION_REQUIRED", "detail": "Sign in."}, 401)
         elif self.server.mode == "bad-refresh" and path == "/token":
             self.reply_bytes(b"{", 200, "application/json")
@@ -605,11 +605,20 @@ def check(server, entry, research_path):
 
     eligible = ["pkg", "info", "npm:express", "--json"]
     action = "If this keeps happening, contact support@githits.com."
-    code, stdout, stderr, calls = run(
-        server, entry, eligible[:-1], mode="missing-client", seed="expired", tty=(False, False),
-    )
-    assert code == 1 and not stdout and not calls
-    assert stderr.endswith("\n\nSign in again:\n  githits login --force\n")
+    recovery = (f"  Environment: {server.base}\n  You're using a custom environment.\n\n"
+                "Sign in again:\n  githits login --force")
+    for seed, command in [("expired", eligible[:-1]), ("stored", ["example", "why"])]:
+        for flags in ([], ["--json"]):
+            code, stdout, stderr, calls = run(
+                server, entry, [*command, *flags], mode="missing-client", seed=seed, tty=(False, False),
+            )
+            assert code == 1 and not stdout and len(calls) == (1 if seed == "stored" else 0)
+            if flags:
+                payload = json.loads(stderr)
+                assert payload["code"] == "AUTH_REQUIRED"
+                assert payload["details"] == {"authSource": "local", "action": recovery}
+            else:
+                assert stderr.endswith(f"\n\n{recovery}\n")
     for command in (["example", "why"], RESEARCH_ARGS):
         for flags in ([], ["--json"]):
             code, stdout, stderr, calls = run(

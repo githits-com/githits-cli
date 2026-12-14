@@ -184,7 +184,10 @@ export async function loginFlow(
   );
   const port =
     options.port ??
-    (isValidOAuthCallbackPort(savedPort) ? savedPort : randomPort());
+    (isValidOAuthCallbackPort(savedPort) &&
+    client?.redirectUri === `http://127.0.0.1:${savedPort}/callback`
+      ? savedPort
+      : randomPort());
   const redirectUri = `http://127.0.0.1:${port}/callback`;
   if (!client || client.redirectUri !== redirectUri) {
     let registration: Awaited<ReturnType<typeof authService.registerClient>>;

@@ -136,7 +136,8 @@ impl LoginArgs {
                 .redirect_uri
                 .strip_prefix("http://127.0.0.1:")?
                 .strip_suffix("/callback")?;
-            parse_port(port).ok()
+            let parsed = parse_port(port).ok()?;
+            (port == parsed.to_string()).then_some(parsed)
         });
         let port = match self.port.or(saved_port) {
             Some(port) => port,

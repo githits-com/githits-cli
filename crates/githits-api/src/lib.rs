@@ -131,6 +131,8 @@ pub enum ApiError {
     #[error("{message}")]
     AuthenticationRefreshProtocol { message: String, action: String },
     #[error("{message}")]
+    MissingSignInDetails { message: String, action: String },
+    #[error("{message}")]
     KeychainReadTimeout { message: String },
     /// Local credential storage failed while refreshing after a rejection.
     #[error("{message}")]

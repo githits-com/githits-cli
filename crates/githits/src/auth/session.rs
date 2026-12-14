@@ -93,7 +93,7 @@ pub(super) async fn refresh(
         Failure {
             details: Some(serde_json::json!({
                 "authSource": "local",
-                "action": "Sign in again:\n  githits login --force"
+                "action": format!("{}Sign in again:\n  githits login --force", crate::auth_environment_reminder(&scope))
             })),
             ..Failure::new("AUTH_REQUIRED",
                 "GitHits could not refresh your sign-in because saved sign-in details are missing or unreadable.",

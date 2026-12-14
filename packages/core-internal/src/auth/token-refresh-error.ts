@@ -3,7 +3,7 @@ import { parseHttpErrorDetail } from "../shared/http-error-detail.js";
 
 /** The saved session lacks the registration needed for refresh. */
 export class MissingSignInDetailsError extends AuthenticationError {
-  constructor() {
+  constructor(readonly environmentReminder = "") {
     super(
       "GitHits could not refresh your sign-in because saved sign-in details are missing or unreadable.",
       "local",
