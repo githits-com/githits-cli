@@ -651,13 +651,6 @@ fn rate_limited(message: &str, response: &reqwest::Response) -> Failure {
     )
 }
 
-/// Match TypeScript on Unicode whitespace and a pasted byte order mark.
-fn is_blank_argument(value: &str) -> bool {
-    value
-        .chars()
-        .all(|ch| ch.is_whitespace() || ch == '\u{feff}')
-}
-
 fn configuration(message: &str) -> Failure {
     Failure::new("INVALID_ARGUMENT", message, false)
 }

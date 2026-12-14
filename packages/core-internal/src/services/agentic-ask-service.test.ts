@@ -667,19 +667,19 @@ describe("AgenticAskServiceImpl", () => {
       500,
       "EXECUTION_FAILED",
       false,
-      "Research failed. The run may have completed. Do not resubmit automatically. Check existing results first.",
+      "Research failed. The run may have completed. Do not resubmit automatically.",
     ],
     [
       503,
       "SERVICE_UNAVAILABLE",
       false,
-      "Research is temporarily unavailable. The run may have completed. Do not resubmit automatically. Check existing results first.",
+      "Research is temporarily unavailable. The run may have completed. Do not resubmit automatically.",
     ],
     [
       504,
       "TIMEOUT",
       false,
-      "Research timed out. The run may have completed. Do not resubmit automatically. Check existing results first.",
+      "Research timed out. The run may have completed. Do not resubmit automatically.",
     ],
     [418, "HTTP_ERROR", false, "Research request failed with status 418."],
   ] as const)(
@@ -816,7 +816,7 @@ describe("AgenticAskServiceImpl", () => {
     expect(timeoutError).toBeInstanceOf(AgenticAskRequestTimeoutError);
     expect(timeoutError).toMatchObject({
       message:
-        "Research timed out. The run may have completed. Do not resubmit automatically. Check existing results first.",
+        "Research timed out. The run may have completed. Do not resubmit automatically.",
     });
     expect(capturedSignal?.aborted).toBe(true);
   });
@@ -1279,3 +1279,11 @@ it.each([
     });
   },
 );
+
+it("derives the hosted Research recovery destination without an explicit app URL", () => {
+  const service = new AgenticAskServiceImpl(
+    "https://api-dev.githits.com/",
+    createMockTokenProvider(),
+  );
+  expect(service.appUrl).toBe("https://dev.githits.com/");
+});

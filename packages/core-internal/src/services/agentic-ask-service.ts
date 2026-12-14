@@ -3,7 +3,7 @@ import { parseHttpErrorDetail } from "../shared/http-error-detail.js";
 import { throwIfProviderReauthenticationRequired } from "../shared/provider-reauthentication.js";
 import type { ClientHeaderBuilder } from "../shared/request-headers.js";
 import { throwIfTermsAcceptanceRequired } from "../shared/terms-acceptance.js";
-import { validateServiceUrl } from "./config.js";
+import { getAppUrlForApiUrl, validateServiceUrl } from "./config.js";
 import { executeWithTokenRefresh } from "./execute-with-token-refresh.js";
 import {
   isTokenRefreshableError,
@@ -70,6 +70,8 @@ export interface AgenticAskResponse {
 }
 
 export interface AgenticAskService {
+  /** App that owns this account's Agent sessions, when known to the host. */
+  readonly appUrl?: string;
   ask(
     request: AgenticAskRequest,
     options?: AgenticAskRequestOptions,
@@ -115,8 +117,7 @@ export class AgenticAskHttpError extends Error {
   }
 }
 
-const UNCERTAIN =
-  "The run may have completed. Do not resubmit automatically. Check existing results first.";
+const UNCERTAIN = "The run may have completed. Do not resubmit automatically.";
 export class AgenticAskInterruptedError extends Error {
   constructor(
     readonly toolCallId?: string,
@@ -164,6 +165,7 @@ export class AgenticAskResponseTooLargeError extends Error {
 }
 
 export interface AgenticAskServiceRuntimeOptions {
+  appUrl?: string;
   clientHeaders?: ClientHeaderBuilder;
   userAgent?: string;
   timeoutMs?: number;
@@ -177,6 +179,10 @@ export class AgenticAskServiceImpl implements AgenticAskService {
     private readonly fetchFn: typeof fetch = globalThis.fetch,
     private readonly runtime: AgenticAskServiceRuntimeOptions = {},
   ) {}
+
+  get appUrl(): string {
+    return this.runtime.appUrl ?? getAppUrlForApiUrl(this.apiUrl);
+  }
 
   async ask(
     request: AgenticAskRequest,

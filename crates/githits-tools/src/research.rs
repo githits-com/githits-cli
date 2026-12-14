@@ -12,11 +12,13 @@ const DAILY_LIMIT: &str = "Research daily request limit reached for this account
 const REQUEST_LIMIT: &str = "Research request rate limit reached. Wait the returned delay, or pause briefly if none is given, before any Research call, including other targets, questions, or threads. Use direct lookups only for a specific missing fact.";
 const PROVIDER_LIMIT: &str = "Research reached a repository provider rate limit. Respect any returned retry delay. Use a direct lookup for a specific missing fact.";
 const MALFORMED_RESPONSE: &str = "GitHits returned an invalid Research response.";
-const GATEWAY_MESSAGE: &str = "Research failed. The run may have completed. Do not resubmit automatically. Check existing results first.";
-const TIMEOUT_MESSAGE: &str = "Research timed out. The run may have completed. Do not resubmit automatically. Check existing results first.";
+const GATEWAY_MESSAGE: &str =
+    "Research failed. The run may have completed. Do not resubmit automatically.";
+const TIMEOUT_MESSAGE: &str =
+    "Research timed out. The run may have completed. Do not resubmit automatically.";
 const CONNECTION_MESSAGE: &str =
     "Could not connect to GitHits. Check your connection and try again.";
-const INTERRUPTION_MESSAGE: &str = "The Research response was interrupted. The run may have completed. Do not resubmit automatically. Check existing results first.";
+const INTERRUPTION_MESSAGE: &str = "The Research response was interrupted. The run may have completed. Do not resubmit automatically.";
 
 #[derive(Debug, Deserialize)]
 pub struct ResearchInput {
@@ -32,7 +34,7 @@ impl ResearchInput {
     /// Validate local syntax before looking up credentials or starting progress.
     pub fn prepare(self, surface: ResearchSourceFormat) -> Result<ResearchRequest, ToolError> {
         let cli = surface == ResearchSourceFormat::Cli;
-        if self.question.trim().is_empty() {
+        if crate::is_blank_argument(&self.question) {
             return Err(ToolError::argument("Provide a non-empty question."));
         }
         if self.target.is_some() && self.thread_id.is_some() {
@@ -41,6 +43,11 @@ impl ResearchInput {
             } else {
                 "Provide at most one of target or thread_id."
             }));
+        }
+        if self.target.as_deref().is_some_and(crate::is_blank_argument) {
+            return Err(ToolError::argument(
+                "Provide a non-empty target or omit it.",
+            ));
         }
         if let Some(target) = self.target.as_deref()
             && let Some(Err(error @ RepositoryTargetError::LegacyRef { .. })) =
@@ -75,7 +82,27 @@ pub async fn run_research(
     request: &ResearchRequest,
     on_progress: impl FnMut(ResearchProgress) + Send,
     cli: bool,
+    app_url: &str,
 ) -> Result<ResearchDisplay, ResearchFailure> {
+    let recover = |mut error: ToolError, tool_call_id, thread_id: Option<String>| {
+        let uncertain = !error.retryable
+            && matches!(
+                error.code,
+                "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
+            );
+        let mut thread_id = thread_id;
+        if uncertain {
+            error.message.push_str(&format!(
+                " Open Agent sessions at {app_url} and select the Research call for your question."
+            ));
+            thread_id = thread_id.or_else(|| request.thread_id.clone());
+        }
+        ResearchFailure {
+            error: Box::new(error),
+            tool_call_id,
+            thread_id,
+        }
+    };
     client
         .research(request, on_progress)
         .await
@@ -97,7 +124,7 @@ pub async fn run_research(
                         }
                         IncompleteReason::Malformed => ToolError::new(
                             "PROTOCOL_ERROR",
-                            "GitHits returned an invalid Research response. The run may have completed. Do not resubmit automatically. Check existing results first.",
+                            "GitHits returned an invalid Research response. The run may have completed. Do not resubmit automatically.",
                             false,
                         ),
                         IncompleteReason::Gateway { status, retry_after_seconds } => {
@@ -118,11 +145,7 @@ pub async fn run_research(
                             error
                         }
                     };
-                    return ResearchFailure {
-                        error: Box::new(error),
-                        tool_call_id,
-                        thread_id,
-                    };
+                    return recover(error, tool_call_id, thread_id);
                 }
                 ResearchError::Api(ApiError::Network) => {
                     return ToolError::new("NETWORK", CONNECTION_MESSAGE, true).into();
@@ -131,11 +154,11 @@ pub async fn run_research(
                     return error::source_transport(error, MALFORMED_RESPONSE).into();
                 }
             };
-            ResearchFailure {
-                error: Box::new(map_problem(&problem, request, cli)),
-                tool_call_id: problem.tool_call_id,
-                thread_id: problem.thread_id,
-            }
+            recover(
+                map_problem(&problem, request, cli),
+                problem.tool_call_id,
+                problem.thread_id,
+            )
         })
 }
 

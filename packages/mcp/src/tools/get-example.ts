@@ -2,6 +2,7 @@ import type { ProgressRequest } from "@githits/core-internal";
 import { z } from "zod";
 import { extractSolutionId } from "../shared/extract-solution-id.js";
 import { GET_EXAMPLE_GUARDRAIL } from "./guardrails.js";
+import { paidArgument, validatePaidInput } from "./paid-input.js";
 import { withErrorHandling } from "./shared.js";
 import {
   OPEN_WORLD_STATEFUL_TOOL_ANNOTATIONS,
@@ -43,13 +44,10 @@ export interface GetExampleService {
 }
 
 const schema: ZodRawShape = {
-  query: z
-    .string()
-    .min(1)
-    .describe("Natural-language query describing the code example you need."),
-  language: z
-    .string()
-    .min(1)
+  query: paidArgument.describe(
+    "Natural-language query describing the code example you need.",
+  ),
+  language: paidArgument
     .optional()
     .describe(
       "Optional programming language. Omit to infer it. If GitHits cannot match it, retry with a suggested language from the error, or omit this field.",
@@ -74,6 +72,8 @@ Default output is markdown with source repository provenance and generated refer
 
 ${GET_EXAMPLE_GUARDRAIL}`;
 
+const input = z.object(schema);
+
 export function createGetExampleTool(
   service: GetExampleService,
 ): ToolDefinition<GetExampleInput, typeof schema> {
@@ -83,6 +83,8 @@ export function createGetExampleTool(
     schema,
     annotations: OPEN_WORLD_STATEFUL_TOOL_ANNOTATIONS,
     handler: async (args, context) => {
+      const invalid = validatePaidInput(input, args, context);
+      if (invalid) return invalid;
       return withErrorHandling(
         "get example",
         async () => {

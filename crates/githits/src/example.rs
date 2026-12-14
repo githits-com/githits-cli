@@ -49,14 +49,8 @@ impl ExampleArgs {
                 "--explain is not available through the public API. Omit --explain to generate an example.",
                 false,
             ))
-        } else if crate::is_blank_argument(&input.query) {
-            Err(configuration("Provide a non-empty example query."))
-        } else if input
-            .language
-            .as_deref()
-            .is_some_and(crate::is_blank_argument)
-        {
-            Err(configuration("Provide a non-empty --lang or omit it."))
+        } else if let Err(error) = validate_example(&input, "--lang") {
+            Err(error)
         } else {
             if let Some(auto_login) = auto_login
                 && let Err(exit) = auto_login.run().await
@@ -108,10 +102,27 @@ async fn generate(input: ExampleInput, surface: Surface) -> Result<ExampleOutcom
 }
 
 pub(crate) async fn execute(input: ExampleInput) -> Result<String, Failure> {
+    validate_example(&input, "language")?;
     let format = input.format;
     let outcome = generate(input, Surface::Mcp).await?;
     Ok(match format {
         Format::Json => outcome.json(),
         Format::Text => outcome.mcp_text(),
     })
+}
+
+fn validate_example(input: &ExampleInput, language: &str) -> Result<(), Failure> {
+    if githits_tools::is_blank_argument(&input.query) {
+        return Err(configuration("Provide a non-empty example query."));
+    }
+    if input
+        .language
+        .as_deref()
+        .is_some_and(githits_tools::is_blank_argument)
+    {
+        return Err(configuration(&format!(
+            "Provide a non-empty {language} or omit it."
+        )));
+    }
+    Ok(())
 }

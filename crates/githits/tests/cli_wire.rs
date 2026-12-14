@@ -2438,6 +2438,33 @@ fn cli_example_validates_operands_before_authentication() {
     }
 }
 
+#[test]
+fn mcp_paid_operands_reject_blanks_before_authentication() {
+    use serde_json::json;
+    for blank in [" ", "\u{85}", "\u{feff}", "\u{3000}\u{feff}"] {
+        for (name, args) in [
+            ("get_example", json!({"query":blank})),
+            ("get_example", json!({"query":"why", "language":blank})),
+            ("research", json!({"question":blank})),
+            ("research", json!({"question":"why", "target":blank})),
+        ] {
+            let result = call_mcp_tool(
+                without_npm_update_check().env("GITHITS_ENV", "invalid"),
+                name,
+                args,
+            );
+            assert_eq!(result["isError"], true);
+            assert!(
+                result["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("non-empty"),
+                "{result}"
+            );
+        }
+    }
+}
+
 mod research {
     use super::*;
     use serde_json::json;
@@ -2648,6 +2675,13 @@ mod research {
             };
             assert_eq!(error["code"], expected);
             if matches!(scenario, "eof" | "body-closed" | "reset-before-headers") {
+                assert_eq!(error["thread_id"], THREAD);
+                assert!(
+                    error["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Agent sessions at https://app.githits.com/")
+                );
                 assert_eq!(error["retryable"], false);
                 assert!(
                     error["error"]
@@ -3173,6 +3207,37 @@ mod research {
         server.join().unwrap();
         reader.join().unwrap();
         assert!(receive.try_recv().is_err());
+    }
+
+    #[test]
+    fn mcp_interrupted_follow_up_keeps_the_thread_and_dev_destination() {
+        let (url, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            check(
+                &read_request(&mut client),
+                true,
+                json!({
+                    "thread_id":THREAD,"question":"Continue?", "source_format":"mcp"
+                }),
+            );
+        });
+        let result = call_mcp_tool(
+            command(&url).env("GITHITS_ENV", "dev"),
+            "research",
+            json!({"question":"Continue?", "thread_id":THREAD, "format":"json"}),
+        );
+        server.join().unwrap();
+        let error: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(error["thread_id"], THREAD);
+        assert_eq!(error["retryable"], false);
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .contains("Agent sessions at https://dev.githits.com/")
+        );
     }
 
     #[test]

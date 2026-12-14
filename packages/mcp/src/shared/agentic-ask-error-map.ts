@@ -26,7 +26,13 @@ export interface AgenticAskMappedError {
 }
 
 /** Map transport-neutral Ask failures for both CLI and MCP surfaces. */
-export function mapAgenticAskError(error: unknown): AgenticAskMappedError {
+export function mapAgenticAskError(
+  error: unknown,
+  requestThreadId?: string,
+  appUrl?: string,
+): AgenticAskMappedError {
+  const location = appUrl ? `at ${appUrl}` : "in the GitHits app";
+  const recovery = `Open Agent sessions ${location} and select the Research call for your question.`;
   const providerError = mapProviderReauthenticationError(error);
   if (providerError) return { mapped: providerError };
   const sessionError = mapSessionIdError(error);
@@ -36,8 +42,12 @@ export function mapAgenticAskError(error: unknown): AgenticAskMappedError {
 
   if (error instanceof AgenticAskInterruptedError)
     return {
-      mapped: { code: "NETWORK", message: error.message, retryable: false },
-      threadId: error.threadId,
+      mapped: {
+        code: "NETWORK",
+        message: `${error.message} ${recovery}`,
+        retryable: false,
+      },
+      threadId: error.threadId ?? requestThreadId,
       toolCallId: error.toolCallId,
     };
   if (
@@ -49,10 +59,11 @@ export function mapAgenticAskError(error: unknown): AgenticAskMappedError {
   )
     return { mapped: mapGitHitsServiceError("authenticate", error) };
   if (error instanceof AgenticAskHttpError) {
+    const uncertain = error.status >= 500 && !error.retryable;
     return {
       mapped: {
         code: mapHttpErrorCode(error),
-        message: error.message,
+        message: uncertain ? `${error.message} ${recovery}` : error.message,
         retryable: error.retryable,
         details: {
           status: error.status,
@@ -77,7 +88,7 @@ export function mapAgenticAskError(error: unknown): AgenticAskMappedError {
         },
       },
       toolCallId: error.toolCallId,
-      threadId: error.threadId,
+      threadId: error.threadId ?? (uncertain ? requestThreadId : undefined),
     };
   }
   if (error instanceof AuthenticationError) {
@@ -96,12 +107,12 @@ export function mapAgenticAskError(error: unknown): AgenticAskMappedError {
     return {
       mapped: {
         code: "TIMEOUT",
-        message: error.message,
+        message: `${error.message} ${recovery}`,
         retryable: false,
         details: { timeoutMs: error.timeoutMs },
       },
       toolCallId: error.toolCallId,
-      threadId: error.threadId,
+      threadId: error.threadId ?? requestThreadId,
     };
   }
   if (error instanceof AgenticAskConnectionError) {

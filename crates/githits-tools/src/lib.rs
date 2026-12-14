@@ -116,3 +116,10 @@ pub use research::{
     ResearchDisplay, ResearchFailure, ResearchInput, ResearchProgress, ResearchRequest,
     ResearchSourceFormat, research_output, run_research, sanitize_research_text,
 };
+
+/// Match TypeScript on Unicode whitespace and a pasted byte order mark.
+pub fn is_blank_argument(value: &str) -> bool {
+    value
+        .chars()
+        .all(|ch| ch.is_whitespace() || ch == '\u{feff}')
+}
