@@ -3568,7 +3568,7 @@ mod research {
                     error["error"]
                         .as_str()
                         .unwrap()
-                        .matches("Do not resubmit automatically.")
+                        .matches("Running it again may use more credits.")
                         .count(),
                     1
                 );
@@ -3905,10 +3905,37 @@ mod research {
                     serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
                 assert_eq!(error["retryable"], safe, "{code} {retry:?} stream={stream}");
                 let message = error["error"].as_str().unwrap();
-                assert_eq!(message.contains("Do not resubmit automatically."), !safe);
+                assert_eq!(
+                    message.contains("Running it again may use more credits."),
+                    !safe
+                );
                 assert_eq!(message.contains("Agent sessions"), !safe);
                 assert_eq!(error["thread_id"].as_str(), (!safe).then_some(THREAD));
             }
+        }
+    }
+
+    #[test]
+    fn research_denied_suggests_checking_terms_and_project_access() {
+        for body in [
+            r#"{"code":"FORBIDDEN","detail":"Access denied."}"#,
+            r#"{"code":"UNFAMILIAR","detail":"Access denied."}"#,
+            "",
+        ] {
+            let (url, server) = super::api_fixture_server("403 Forbidden", body);
+            let output = command(&url)
+                .args(["research", "Why?", "--json"])
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "ACCESS_DENIED");
+            assert_eq!(error["retryable"], false);
+            assert_eq!(error["details"]["status"], 403);
+            let message = error["error"].as_str().unwrap();
+            assert!(message.ends_with("\n\n  githits settings terms"));
+            assert!(message.contains("personal token"));
+            assert!(message.contains("project has Research access"));
         }
     }
 
@@ -3927,7 +3954,9 @@ mod research {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        assert!(message.contains("Agent sessions at https://app.githits.com/"));
+        assert!(message.contains(
+            "If your project saves sessions, open Agent sessions at https://app.githits.com/"
+        ));
         assert!(!message.contains("Try again"));
     }
 
@@ -4171,6 +4200,19 @@ mod research {
     }
 
     #[test]
+    fn mcp_research_denial_keeps_the_terms_command_copyable() {
+        let (url, server) = super::api_fixture_server("403 Forbidden", "");
+        let result = call_mcp_tool(&mut command(&url), "research", json!({"question":"Why?"}));
+        server.join().unwrap();
+        assert!(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("\n\n  githits settings terms")
+        );
+    }
+
+    #[test]
     fn mcp_interrupted_follow_up_keeps_the_thread_and_dev_destination() {
         let (url, listener) = listen();
         let server = std::thread::spawn(move || {
@@ -4193,12 +4235,9 @@ mod research {
             serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(error["thread_id"], THREAD);
         assert_eq!(error["retryable"], false);
-        assert!(
-            error["error"]
-                .as_str()
-                .unwrap()
-                .contains("Agent sessions at https://dev.githits.com/")
-        );
+        assert!(error["error"].as_str().unwrap().contains(
+            "If your project saves sessions, open Agent sessions at https://dev.githits.com/"
+        ));
     }
 
     #[test]
