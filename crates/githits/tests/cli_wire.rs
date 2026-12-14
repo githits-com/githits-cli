@@ -3568,7 +3568,7 @@ mod research {
                     error["error"]
                         .as_str()
                         .unwrap()
-                        .matches("Do not resubmit automatically.")
+                        .matches("Running it again may use more credits.")
                         .count(),
                     1
                 );
@@ -3905,7 +3905,10 @@ mod research {
                     serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
                 assert_eq!(error["retryable"], safe, "{code} {retry:?} stream={stream}");
                 let message = error["error"].as_str().unwrap();
-                assert_eq!(message.contains("Do not resubmit automatically."), !safe);
+                assert_eq!(
+                    message.contains("Running it again may use more credits."),
+                    !safe
+                );
                 assert_eq!(message.contains("Agent sessions"), !safe);
                 assert_eq!(error["thread_id"].as_str(), (!safe).then_some(THREAD));
             }
@@ -3914,20 +3917,26 @@ mod research {
 
     #[test]
     fn research_denied_suggests_checking_terms_and_project_access() {
-        let (url, server) = super::api_fixture_server(
-            "403 Forbidden",
+        for body in [
             r#"{"code":"FORBIDDEN","detail":"Access denied."}"#,
-        );
-        let output = command(&url)
-            .args(["research", "Why?", "--json"])
-            .output()
-            .unwrap();
-        server.join().unwrap();
-        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-        assert_eq!(error["code"], "ACCESS_DENIED");
-        let message = error["error"].as_str().unwrap();
-        assert!(message.contains("githits settings terms"));
-        assert!(message.contains("project has Research access"));
+            r#"{"code":"UNFAMILIAR","detail":"Access denied."}"#,
+            "",
+        ] {
+            let (url, server) = super::api_fixture_server("403 Forbidden", body);
+            let output = command(&url)
+                .args(["research", "Why?", "--json"])
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "ACCESS_DENIED");
+            assert_eq!(error["retryable"], false);
+            assert_eq!(error["details"]["status"], 403);
+            let message = error["error"].as_str().unwrap();
+            assert!(message.ends_with("\n\n  githits settings terms"));
+            assert!(message.contains("personal token"));
+            assert!(message.contains("project has Research access"));
+        }
     }
 
     #[test]

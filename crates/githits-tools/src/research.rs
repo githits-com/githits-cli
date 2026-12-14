@@ -14,7 +14,7 @@ const DAILY_LIMIT: &str = "Research daily request limit reached for this account
 const REQUEST_LIMIT: &str = "Research request rate limit reached. Wait the returned delay, or pause briefly if none is given, before any Research call, including other targets, questions, or threads. Use direct lookups only for a specific missing fact.";
 const PROVIDER_LIMIT: &str = "Research reached a repository provider rate limit. Respect any returned retry delay. Use a direct lookup for a specific missing fact.";
 const MALFORMED_RESPONSE: &str = "GitHits returned an invalid Research response.";
-const ACCESS_DENIED: &str = "Access to Research is denied. Run `githits settings terms` to check whether you need to accept the GitHits terms, and confirm that your project has Research access.";
+const ACCESS_DENIED: &str = "Access to Research is denied. Confirm that your project has Research access. To check whether you need to accept the GitHits terms, use a personal token or sign in to the same GitHits account and run:\n\n  githits settings terms";
 const GATEWAY_MESSAGE: &str = "Research failed.";
 const TIMEOUT_MESSAGE: &str = "Research timed out.";
 const CONNECTION_MESSAGE: &str =
@@ -155,7 +155,7 @@ fn map_failure(
             if uncertain {
                 error.message.push_str(" The run may have completed.");
                 error.message.push_str(&format!(
-                    " Do not resubmit automatically. {}",
+                    " Running it again may use more credits. {}",
                     session_guidance(app_url)
                 ));
                 thread_id = thread_id.or_else(|| request.thread_id.clone());
@@ -209,6 +209,11 @@ fn map_failure(
         }
         ResearchError::Api(ApiError::Network) => {
             return ToolError::new("NETWORK", CONNECTION_MESSAGE, true).into();
+        }
+        ResearchError::Api(ApiError::Forbidden) => {
+            let mut error = ToolError::new("ACCESS_DENIED", ACCESS_DENIED, false);
+            error.details = Some(json!({"status":403}));
+            return error.into();
         }
         ResearchError::Api(error) => {
             return error::source_transport(error, MALFORMED_RESPONSE).into();
@@ -436,6 +441,7 @@ fn map_problem(problem: &ResearchProblem, request: &ResearchRequest, cli: bool) 
             common.retryable == Some(true),
         ),
         "UPSTREAM_ERROR" => ("BACKEND_ERROR", GATEWAY_MESSAGE, false),
+        _ if common.status == 403 => ("ACCESS_DENIED", ACCESS_DENIED, false),
         _ if matches!(common.status, 400 | 422) => {
             ("INVALID_ARGUMENT", common.detail.as_str(), false)
         }
