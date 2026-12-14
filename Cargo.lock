@@ -626,6 +626,7 @@ dependencies = [
  "hyper-util",
  "icu_datetime",
  "icu_locale",
+ "indexmap",
  "jiff",
  "keyring-core",
  "linux-keyutils-keyring-store",

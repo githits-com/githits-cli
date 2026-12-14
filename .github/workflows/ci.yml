@@ -99,6 +99,7 @@ jobs:
         run: |
           bun run build
           python3 scripts/cli-smoke-setup.py target/release/githits
+          cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored
 
       - name: Test file-mode logout with locked Linux keychain credentials
         run: /usr/bin/python3 scripts/cli-smoke-linux-logout.py target/release/githits dist/cli.js
@@ -257,6 +258,7 @@ jobs:
         run: |
           bun run build
           python scripts/cli-smoke-setup.py target/release/githits.exe
+          cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored
 
       - name: Test TypeScript and native session attribution on Windows
         if: runner.os == 'Windows'
