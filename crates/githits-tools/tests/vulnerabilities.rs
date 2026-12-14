@@ -1090,7 +1090,8 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
             "unknown_finding_count":1,"advisories":{"total_count":1,"package_count":1,"truncated":false,
             "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
             "entries":[{"registry":"npm","name":"dep","version":"1.0.0","osv_id":"GHSA-one",
-            "severity_score":7.5,"assessment_status":status,
+            "severity_score":match scope {"unknown"=>Value::Null,"all"=>json!(0.0),_=>json!(7.5)},
+            "severity_type":"CVSS_V3","is_malicious":scope=="affected","assessment_status":status,
             "assessment_reasons":if unknown {vec!["future_Reason"]}else{vec![]},
             "matched_affected_version_ranges":if scope=="affected" {vec!["<2"]}else{vec![]}}]}
         });
@@ -1100,6 +1101,15 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
         args.include_transitive = Some(true);
         let result = args.prepare().unwrap().run(&api).await.unwrap();
         let occurrence = &result.json()["transitive"]["packages"][0]["occurrences"][0];
+        assert!(occurrence.get("severityType").is_none());
+        assert_eq!(
+            occurrence.get("isMalicious"),
+            (scope == "affected").then_some(&json!(true))
+        );
+        assert_eq!(
+            occurrence.get("severity"),
+            (!unknown).then_some(&json!(7.5))
+        );
         if unknown {
             assert_eq!(
                 occurrence["assessmentStatus"],

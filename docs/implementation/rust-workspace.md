@@ -227,7 +227,8 @@ omitted when `transitive.truncated` is true. Per-package occurrence counts
 are only populated for complete lists. An unavailable requested graph is
 `transitive: null`, distinct from a zero count and an unrequested graph.
 Dependency occurrences follow the [assessment contract](package-vulnerability-assessments.md).
-JSON omits implied statuses and empty reasons and preserves unfamiliar
+JSON omits nonpositive or absent severity scores, false malware flags,
+implied statuses and empty reasons. It preserves unfamiliar
 status and reason strings. Text omits reasons on confirmed matches and
 points to the host's unknown-scope option when unresolved rows are excluded.
 In unknown scope, the dependency report points to reasons only when it
@@ -467,8 +468,12 @@ takes precedence over `[auth].storage` in `config.toml`. Keychain mode uses
 macOS Keychain, Windows Credential Manager, or Linux Secret Service by
 default. A locally rebuilt macOS binary may prompt for Keychain access. On
 Windows, the host reads and writes the TypeScript chunk format and removes
-retired chunks after replacing or clearing a record. A write whose read of
-the previous sentinel times out still proceeds and leaves those chunks behind.
+retired chunks after replacing or clearing a record. Windows sign-in reads both
+old sentinels before replacing either record. A timeout leaves the pair
+intact. Token rotation still saves the new credential on a sentinel timeout
+because the previous refresh token has already been spent.
+Linux file-mode logout leaves duplicate Secret Service entries untouched
+and names the affected records and server for manual removal.
 For the shared auth lock,
 the native host checks the Windows process handle's termination signal
 without blocking. An exited

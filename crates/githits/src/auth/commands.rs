@@ -248,9 +248,17 @@ fn status_locale() -> Option<Locale> {
 pub(crate) async fn logout() -> ExitCode {
     print_result(
         session::blocking(|| {
-            let outcome = Arc::new(LocalAuth::for_logout(auth_scope())?)
+            let scope = auth_scope();
+            let outcome = Arc::new(LocalAuth::for_logout(scope.clone())?)
                 .acquire()?
                 .logout();
+            if !outcome.keychain_duplicates.is_empty() {
+                let warning = format!(
+                    "The system keychain holds duplicate entries for your {}. In your keychain manager, remove all matching GitHits entries for {}.",
+                    outcome.keychain_duplicates.join(" and "), display_scope(&scope)
+                );
+                super::write_stderr(githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80)));
+            }
             if !outcome.keychain_needs_attention.is_empty() {
                 let warning = format!(
                     "The system keychain still holds your {}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.",

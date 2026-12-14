@@ -222,11 +222,12 @@ impl VulnerabilityOutcome {
             result["truncated"] = json!(page.truncated);
             let mut packages = BTreeMap::new();
             for row in &page.entries {
-                let mut occurrence = omit_nulls(json!({
+                let occurrence = omit_nulls(json!({
                     "id":row.osv_id, "aliases":row.aliases, "summary":row.summary,
                     "resolvedVersion":row.version,
                     "severityLabel":severity_band(row.severity_score),
-                    "severityType":row.severity_type, "isMalicious":row.is_malicious,
+                    "severity":row.severity_score.filter(|score| *score > 0.0),
+                    "isMalicious":row.is_malicious.filter(|value| *value),
                     "assessmentStatus":match row.assessment_status.as_str() {
                         "affected" | "non_affecting" => None,
                         "unknown" => Some("UNKNOWN"),
@@ -240,7 +241,6 @@ impl VulnerabilityOutcome {
                     "fixedIn":row.fixed_in_versions, "nearestFixedVersion":row.nearest_fixed_version,
                     "advisoryPublications":row.advisory_publications,
                 }));
-                occurrence["severity"] = json!(row.severity_score);
                 packages
                     .entry((&row.registry, &row.name))
                     .or_insert_with(Vec::new)
