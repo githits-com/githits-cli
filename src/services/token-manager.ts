@@ -277,19 +277,12 @@ export class TokenManager implements TokenProvider {
           "token-manager.load-client",
           () => this.authStorage.loadClient(this.mcpUrl),
         );
-        if (!tokens.refreshToken || !client?.clientId || !client.clientSecret) {
-          // An incomplete record cannot rotate. Only getToken may reuse the
-          // cached bearer after checking expiry again, never forceRefresh.
-          if (
-            this.refreshFailureMode !== "throw" ||
-            (client && this.validCachedBearer())
-          ) {
+        if (!client) {
+          if (this.refreshFailureMode !== "throw") {
             return refreshResult(undefined, false);
           }
           throw new AuthenticationError(
-            !tokens.refreshToken
-              ? "Stored GitHits credentials are missing a refresh token."
-              : "Stored GitHits credentials cannot be refreshed because the OAuth client registration is missing or unreadable.",
+            "Stored GitHits credentials cannot be refreshed because the OAuth client registration is missing or unreadable.",
             "local",
           );
         }

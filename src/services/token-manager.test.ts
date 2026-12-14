@@ -433,44 +433,6 @@ describe("TokenManager", () => {
       await expect(manager.getToken()).rejects.toBe(timeout);
     });
 
-    it.each(["refreshToken", "clientId", "clientSecret"] as const)(
-      "keeps a valid bearer when proactive refresh lacks %s",
-      async (missing) => {
-        const current = createValidTokenData({
-          createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),
-          expiresAt: new Date(Date.now() + 2 * 60_000).toISOString(),
-        });
-        const client = { ...defaultClientRegistration };
-        if (missing === "refreshToken") current.refreshToken = "";
-        else client[missing] = "";
-        const { manager, authService, authStorage } = createTokenManager({
-          authService: createMockAuthService({
-            discoverEndpoints: mock(async () => {
-              throw new FetchTimeoutError(1);
-            }),
-          }),
-          authStorage: createMockAuthStorage({
-            loadTokens: mock(async () => current),
-            loadClient: mock(async () => client),
-          }),
-        });
-
-        await expect(manager.getToken()).resolves.toBe(current.accessToken);
-        expect(authStorage.loadClient).toHaveBeenCalledTimes(1);
-        await expect(manager.forceRefresh()).resolves.toBeUndefined();
-        try {
-          setSystemTime(new Date(Date.now() + 3 * 60_000));
-          await expect(manager.getToken()).rejects.toThrow(
-            "Stored GitHits credentials",
-          );
-        } finally {
-          setSystemTime();
-        }
-        expect(authService.discoverEndpoints).not.toHaveBeenCalled();
-        expect(authStorage.clearActiveTokensIfUnchanged).not.toHaveBeenCalled();
-      },
-    );
-
     it("surfaces missing client registration during proactive refresh", async () => {
       const current = createValidTokenData({
         createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),

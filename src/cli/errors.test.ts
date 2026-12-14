@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   AuthenticationError,
   FetchTimeoutError,
+  OAuthTimeoutError,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
   SessionIdConfigError,
   TokenRefreshError,
@@ -178,6 +179,19 @@ describe("handleCliError", () => {
       error: "Token refresh failed with HTTP 503.",
       code: "BACKEND_ERROR",
       retryable: true,
+    });
+  });
+
+  it("identifies an OAuth client deadline and preserves its retry metadata", () => {
+    const timeout = new OAuthTimeoutError(120_000);
+    expect(captureCliError(timeout).output).toBe(
+      "GitHits OAuth request timed out.\n\nTry again.\n",
+    );
+    expect(JSON.parse(captureCliError(timeout, true).output)).toEqual({
+      error: "GitHits OAuth request timed out.",
+      code: "TIMEOUT",
+      retryable: true,
+      details: { timeoutMs: 120_000 },
     });
   });
 

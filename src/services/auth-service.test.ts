@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { once } from "node:events";
 import { createServer, ServerResponse } from "node:http";
 import { connect } from "node:net";
-import { FetchTimeoutError } from "@githits/core-internal";
+import { OAuthTimeoutError } from "@githits/core-internal";
 import {
   AuthServiceImpl,
   type CallbackServerHandle,
@@ -139,7 +139,7 @@ describe("AuthServiceImpl", () => {
 
       await expect(
         timeoutService.discoverEndpoints("https://mcp.example.com"),
-      ).rejects.toThrow(FetchTimeoutError);
+      ).rejects.toThrow(OAuthTimeoutError);
     });
 
     it("returns validated OAuth metadata", async () => {
@@ -654,7 +654,7 @@ describe("AuthServiceImpl", () => {
           clientSecret: "client-secret",
           refreshToken: "refresh-token",
         }),
-      ).rejects.toThrow(FetchTimeoutError);
+      ).rejects.toThrow(OAuthTimeoutError);
     });
 
     it("throws typed refresh errors for OAuth error responses", async () => {
@@ -1056,7 +1056,7 @@ it.each(["discover", "refresh"])(
             clientSecret: "fixture",
             refreshToken: "fixture",
           });
-    await expect(request).rejects.toBeInstanceOf(FetchTimeoutError);
+    await expect(request).rejects.toBeInstanceOf(OAuthTimeoutError);
   },
   300,
 );

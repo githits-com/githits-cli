@@ -5,6 +5,7 @@ import {
   isTokenRefreshTimeout,
   normalizeSingleLineText,
   OAuthNetworkError,
+  OAuthTimeoutError,
   ServiceUrlConfigError,
   SessionIdConfigError,
   TokenRefreshError,
@@ -92,6 +93,9 @@ export function handleCliError(
       error instanceof SettingsError || error instanceof OAuthResponseError
         ? error
         : mapGitHitsServiceError("run command", error, "cli");
+    if (error instanceof OAuthTimeoutError) {
+      mapped.message = "GitHits OAuth request timed out.";
+    }
     const output = deps.json
       ? JSON.stringify(buildCliMappedErrorPayload(mapped))
       : formatMappedErrorText(mapped);

@@ -3,12 +3,14 @@ import type { Socket } from "node:net";
 import {
   ApiRateLimitError,
   DEFAULT_FETCH_TIMEOUT_MS,
+  FetchTimeoutError,
   fetchWithTimeout,
   generateCodeChallenge,
   generateCodeVerifier,
   generateState,
   OAUTH_ERROR_DETAIL_FIELDS,
   OAuthNetworkError,
+  OAuthTimeoutError,
   parseHttpErrorDetail,
   parseOAuthErrorBody,
   parseRetryAfterSeconds,
@@ -487,6 +489,9 @@ export class AuthServiceImpl implements AuthService {
         },
       );
     } catch (error) {
+      if (error instanceof FetchTimeoutError) {
+        throw new OAuthTimeoutError(error.timeoutMs, { cause: error });
+      }
       if (error instanceof TypeError) throw new OAuthNetworkError();
       throw error;
     }
