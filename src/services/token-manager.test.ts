@@ -118,7 +118,8 @@ describe("refreshExpiredToken", () => {
 
     const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
 
-    expect(result).toBe(defaultTokenResponse.accessToken);
+    expect(result?.tokens.accessToken).toBe(defaultTokenResponse.accessToken);
+    expect(result?.saved).toBe(true);
     expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
     expect(authService.discoverEndpoints).toHaveBeenCalledWith(MCP_URL);
     expect(authService.refreshAccessToken).toHaveBeenCalledTimes(1);
@@ -145,12 +146,38 @@ describe("refreshExpiredToken", () => {
 
     const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
 
-    expect(result).toBe("new-access-token");
+    expect(result?.tokens.accessToken).toBe("new-access-token");
     expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
     expect(authStorage.saveTokens).toHaveBeenCalledWith(
       MCP_URL,
       expect.objectContaining({ refreshToken: "existing-refresh-token" }),
     );
+  });
+
+  it("returns the new tokens as unsaved when the save fails", async () => {
+    const stderr = spyOn(console, "error").mockImplementation(() => {});
+    const expiredToken = createValidTokenData({
+      createdAt: new Date(Date.now() - 7200_000).toISOString(),
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const authStorage = createMockAuthStorage({
+      loadTokens: mock(() => Promise.resolve(expiredToken)),
+      loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
+      saveTokens: mock(() => Promise.reject(new Error("write denied"))),
+    });
+
+    try {
+      const result = await refreshExpiredToken(
+        createMockAuthService(),
+        authStorage,
+        MCP_URL,
+      );
+
+      expect(result?.tokens.accessToken).toBe(defaultTokenResponse.accessToken);
+      expect(result?.saved).toBe(false);
+    } finally {
+      stderr.mockRestore();
+    }
   });
 
   it("retains expired credentials on transient refresh failure", async () => {

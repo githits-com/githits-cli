@@ -88,18 +88,8 @@ describe("authStatusAction", () => {
     const expiredToken = createValidTokenData({
       expiresAt: new Date(Date.now() - 3600_000).toISOString(),
     });
-    const refreshedToken = createValidTokenData({
-      accessToken: defaultTokenResponse.accessToken,
-      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-    });
-
-    let loadCount = 0;
     const authStorage = createMockAuthStorage({
-      loadTokens: mock(() => {
-        loadCount++;
-        // First call returns expired, second returns refreshed
-        return Promise.resolve(loadCount === 1 ? expiredToken : refreshedToken);
-      }),
+      loadTokens: mock(() => Promise.resolve(expiredToken)),
       loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
     });
     const authService = createMockAuthService();
@@ -108,9 +98,44 @@ describe("authStatusAction", () => {
 
     const output = consoleSpy.mock.calls.map((c) => c[0]).join("\n");
     expect(output).toContain("Authenticated (token refreshed)");
+    expect(output).toContain("Expires: in 60 minutes");
     expect(output).not.toContain("Token expired");
     expect(output).toContain("Storage:");
     consoleSpy.mockRestore();
+  });
+
+  it("shows the refreshed status when store reads stall after the exchange", async () => {
+    const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
+    const expiredToken = createValidTokenData({
+      expiresAt: new Date(Date.now() - 3600_000).toISOString(),
+    });
+    let exchanged = false;
+    const authStorage = createMockAuthStorage({
+      // A read after the exchange never settles, like a stalled keychain.
+      loadTokens: mock(() =>
+        exchanged
+          ? new Promise<never>(() => {})
+          : Promise.resolve(expiredToken),
+      ),
+      loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
+    });
+    const authService = createMockAuthService({
+      refreshAccessToken: mock(() => {
+        exchanged = true;
+        return Promise.resolve(defaultTokenResponse);
+      }),
+    });
+
+    try {
+      await authStatusAction(createDeps({ authStorage, authService }));
+
+      const output = consoleSpy.mock.calls.map((c) => c[0]).join("\n");
+      expect(output).toContain("Authenticated (token refreshed)");
+      expect(output).toContain("Expires: in 60 minutes");
+      expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleSpy.mockRestore();
+    }
   });
 
   it("shows the stored sign-in as expired when the refreshed token could not be saved", async () => {
