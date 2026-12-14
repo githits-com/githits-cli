@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import semver from "semver";
 import { parse as parseYaml } from "yaml";
 
 export const CANONICAL_SKILL_NAMES = [
@@ -158,7 +159,12 @@ export function createPluginAssetInputs(
   skillNames: string[],
 ): PluginAssetInputs {
   const name = requireString(packageJson.name, "package.json#name");
-  const version = requireString(packageJson.version, "package.json#version");
+  const version = packageJson.version;
+  // npm normalizes prefixes, whitespace and build metadata. Every host must
+  // report exactly the version npm will use.
+  if (typeof version !== "string" || semver.valid(version) !== version) {
+    throw new Error("Expected a canonical npm version in package.json#version");
+  }
   const serverVersion = requireString(
     serverJson.version,
     "server.json#version",
@@ -534,6 +540,33 @@ async function assertInternalSkills(root: string): Promise<void> {
   }
 }
 
+/** Change only the host version in the two Cargo-owned files, preserving
+ * dependency versions, comments, line endings and the lockfile format. */
+async function nativeVersionAssets(
+  root: string,
+  version: string,
+): Promise<GeneratedPluginAsset[]> {
+  const sources = [
+    [
+      "crates/githits/Cargo.toml",
+      /^(\[package\]\r?\nname = "githits"\r?\nversion = )"[^"\r\n]*"/gm,
+    ],
+    [
+      "Cargo.lock",
+      /^(\[\[package\]\]\r?\nname = "githits"\r?\nversion = )"[^"\r\n]*"/gm,
+    ],
+  ] as const;
+  return Promise.all(
+    sources.map(async ([path, pattern]) => {
+      const source = await readFile(join(root, path), "utf8");
+      if (source.match(pattern)?.length !== 1) {
+        throw new Error(`Expected one githits package version in ${path}`);
+      }
+      return { path, content: source.replace(pattern, `$1"${version}"`) };
+    }),
+  );
+}
+
 export async function generatePluginAssets(
   options: GeneratePluginAssetsOptions = {},
 ): Promise<GeneratedPluginAsset[]> {
@@ -548,9 +581,9 @@ export async function generatePluginAssets(
   );
   const skillNames = await discoverSkillNames(root);
   await assertInternalSkills(root);
-  const assets = renderPluginAssets(
-    createPluginAssetInputs(packageJson, serverJson, skillNames),
-  );
+  const inputs = createPluginAssetInputs(packageJson, serverJson, skillNames);
+  const assets = renderPluginAssets(inputs);
+  assets.push(...(await nativeVersionAssets(root, inputs.version)));
   const claudePayload = await renderClaudePayload(root, assets, skillNames);
   assets.push(...claudePayload);
 

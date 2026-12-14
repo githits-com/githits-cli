@@ -167,6 +167,23 @@ describe("plugin asset generation", () => {
     });
   });
 
+  it.each(["v1.2.3", "01.2.3", "1.2", "1.2.3+build", "1.2.3-"])(
+    "rejects a noncanonical CLI version even when the registry agrees: %s",
+    (version) => {
+      expect(() =>
+        createPluginAssetInputs(
+          { ...packageJson, version },
+          {
+            ...serverJson,
+            version,
+            packages: [{ identifier: "githits", version }],
+          },
+          [...CANONICAL_SKILL_NAMES],
+        ),
+      ).toThrow("package.json#version");
+    },
+  );
+
   it("rejects release and canonical skill drift", () => {
     expect(() =>
       createPluginAssetInputs(
@@ -194,6 +211,16 @@ describe("plugin asset generation", () => {
     try {
       await writeFile(join(root, "package.json"), JSON.stringify(packageJson));
       await writeFile(join(root, "server.json"), JSON.stringify(serverJson));
+      const manifest = join(root, "crates/githits/Cargo.toml");
+      const lock = join(root, "Cargo.lock");
+      const host = 'name = "githits"\nversion = "1.2.2"\n';
+      const tools = '[[package]]\nname = "githits-tools"\nversion = "1.2.2"\n';
+      await mkdir(join(root, "crates/githits"), { recursive: true });
+      await writeFile(
+        manifest,
+        `[package]\n${host}\n[dependencies]\nexample = "1.2.2"\n`,
+      );
+      await writeFile(lock, `version = 4\n\n${tools}\n[[package]]\n${host}`);
       await writeFile(join(root, "LICENSE"), "License fixture\n");
       await writeFile(join(root, "githits-icon.svg"), "<svg/>\n");
       for (const skillName of CANONICAL_SKILL_NAMES) {
@@ -222,10 +249,29 @@ describe("plugin asset generation", () => {
         "---\nname: internal-evals\ndescription: Internal skill.\nmetadata:\n  internal: true\n---\n",
       );
 
+      await expect(generatePluginAssets({ root, check: true })).rejects.toThrow(
+        "crates/githits/Cargo.toml",
+      );
+      const updated = host.replace("1.2.2", "1.2.3");
       await generatePluginAssets({ root });
-      await expect(
-        generatePluginAssets({ root, check: true }),
-      ).resolves.toHaveLength(20);
+      expect(await readFile(manifest, "utf8")).toBe(
+        `[package]\n${updated}\n[dependencies]\nexample = "1.2.2"\n`,
+      );
+      expect(await readFile(lock, "utf8")).toBe(
+        `version = 4\n\n${tools}\n[[package]]\n${updated}`,
+      );
+      await generatePluginAssets({ root, check: true });
+      for (const path of [manifest, lock]) {
+        const stale = (await readFile(path, "utf8")).replace(updated, host);
+        await writeFile(path, stale);
+        await expect(
+          generatePluginAssets({ root, check: true }),
+        ).rejects.toThrow(
+          path === lock ? "Cargo.lock" : "crates/githits/Cargo.toml",
+        );
+        expect(await readFile(path, "utf8")).toBe(stale);
+        await generatePluginAssets({ root });
+      }
       expect(
         await readFile(
           join(
