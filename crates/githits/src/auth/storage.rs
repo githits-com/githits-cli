@@ -1058,6 +1058,12 @@ pub(super) mod tests {
     /// A keychain session whose reads can time out and whose writes can fail.
     pub(in crate::auth) fn session_fixture_with_keychain_faults()
     -> (tempfile::TempDir, Arc<LocalAuth>, KeychainFaults) {
+        session_fixture_with_keychain_faults_at(SCOPE)
+    }
+
+    pub(in crate::auth) fn session_fixture_with_keychain_faults_at(
+        scope: &str,
+    ) -> (tempfile::TempDir, Arc<LocalAuth>, KeychainFaults) {
         struct Faulty(FakeKeyring, KeychainFaults);
 
         impl Keyring for Faulty {
@@ -1082,14 +1088,21 @@ pub(super) mod tests {
             }
         }
 
-        let (home, mut store, inner) = set_up();
+        let (home, mut store, inner) = set_up_at_scope(scope);
         let token = StoredToken {
             access_token: "fake-access".into(),
             refresh_token: Some("fake-refresh".into()),
             expires_at: None,
             created_at: Some("2025-01-01T00:00:00.000Z".into()),
         };
+        let client = ClientRegistration {
+            client_id: "fake-id".into(),
+            client_secret: "fake-secret".into(),
+            redirect_uri: "http://127.0.0.1:1".into(),
+            registered_at: "2025-01-01T00:00:00.000Z".into(),
+        };
         keychain::save_tokens(&inner, &store.namespace, &token).unwrap();
+        keychain::save_client(&inner, &store.namespace, &client).unwrap();
         let faults = KeychainFaults::default();
         store.mode = StorageMode::Keychain;
         store.keyring = Box::new(Faulty(inner, faults.clone()));
