@@ -15,6 +15,47 @@ import {
 } from "../services/test-helpers.js";
 import { authStatusAction, authTokenAction } from "./auth-status.js";
 
+it.each(["status", "token"])(
+  "auth %s records a terminal rejection for doctor",
+  async (command) => {
+    const authDiagnostics = {
+      recordClear: mock(async () => {}),
+      load: mock(async () => null),
+    };
+    const expired = createValidTokenData({
+      expiresAt: new Date(0).toISOString(),
+    });
+    const deps = {
+      authStorage: createMockAuthStorage({
+        loadTokens: mock(async () => expired),
+        loadClient: mock(async () => defaultClientRegistration),
+      }),
+      authService: createMockAuthService({
+        refreshAccessToken: mock(async () => {
+          throw new TokenRefreshError(400, '{"error":"invalid_client"}');
+        }),
+      }),
+      envApiToken: undefined,
+      mcpUrl: "https://mcp.githits.com",
+      authDiagnostics,
+    };
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      if (command === "status") await authStatusAction(deps);
+      else
+        await expect(
+          authTokenAction(deps, { write: mock(() => {}) }),
+        ).rejects.toBeInstanceOf(AuthRequiredError);
+      expect(authDiagnostics.recordClear).toHaveBeenCalledWith(
+        deps.mcpUrl,
+        "terminal_invalid_client",
+      );
+    } finally {
+      log.mockRestore();
+    }
+  },
+);
+
 describe("authStatusAction", () => {
   const mcpUrl = "https://mcp.githits.com";
 
@@ -26,6 +67,10 @@ describe("authStatusAction", () => {
     } = {},
   ) {
     return {
+      authDiagnostics: {
+        recordClear: mock(async () => {}),
+        load: mock(async () => null),
+      },
       authStorage: overrides.authStorage ?? createMockAuthStorage(),
       authService: overrides.authService ?? createMockAuthService(),
       mcpUrl,
@@ -218,6 +263,10 @@ describe("authTokenAction", () => {
     } = {},
   ) {
     return {
+      authDiagnostics: {
+        recordClear: mock(async () => {}),
+        load: mock(async () => null),
+      },
       authStorage: overrides.authStorage ?? createMockAuthStorage(),
       authService: overrides.authService ?? createMockAuthService(),
       mcpUrl,
@@ -322,7 +371,7 @@ describe("authTokenAction", () => {
   for (const error of [
     new OAuthNetworkError(),
     new OAuthTimeoutError(1000),
-    new ApiRateLimitError("GitHits OAuth request rate limited.", 7),
+    new ApiRateLimitError("Too many GitHits sign-in requests.", 7),
     new TokenRefreshError(503, '{"error":"invalid_grant"}'),
     new TokenRefreshError(504, ""),
   ]) {

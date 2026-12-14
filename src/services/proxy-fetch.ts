@@ -1,4 +1,7 @@
-import { connectionFailureCode } from "@githits/core-internal";
+import {
+  connectionFailureCode,
+  ServiceUrlConfigError,
+} from "@githits/core-internal";
 import { type Dispatcher, ProxyAgent, fetch as undiciFetch } from "undici";
 
 export interface CliFetchOptions {
@@ -38,6 +41,8 @@ export function createCliFetch(options: CliFetchOptions = {}): typeof fetch {
   if (!proxyConfig.httpProxy && !proxyConfig.httpsProxy) {
     return baseFetch;
   }
+  validateProxySelection(proxyConfig.httpProxy);
+  validateProxySelection(proxyConfig.httpsProxy);
   if (
     isNativeEnvProxyActive({
       env,
@@ -48,9 +53,6 @@ export function createCliFetch(options: CliFetchOptions = {}): typeof fetch {
   ) {
     return baseFetch;
   }
-
-  validateProxySelection(proxyConfig.httpProxy);
-  validateProxySelection(proxyConfig.httpsProxy);
 
   const fetchWithDispatcher = options.undiciFetch ?? undiciFetch;
   const createProxyAgent =
@@ -186,7 +188,7 @@ function validateProxySelection(
   try {
     parsed = new URL(selection.value);
   } catch {
-    throw new Error(
+    throw new ServiceUrlConfigError(
       `${selection.name} must be an http:// or https:// proxy URL.`,
     );
   }
@@ -194,8 +196,17 @@ function validateProxySelection(
     (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
     !parsed.host
   ) {
-    throw new Error(
+    throw new ServiceUrlConfigError(
       `${selection.name} must be an http:// or https:// proxy URL.`,
+    );
+  }
+  // The proxy dispatcher decodes userinfo before it can send a request.
+  try {
+    decodeURIComponent(parsed.username);
+    decodeURIComponent(parsed.password);
+  } catch {
+    throw new ServiceUrlConfigError(
+      `${selection.name} credentials must be percent-encoded.`,
     );
   }
 }

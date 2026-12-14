@@ -363,12 +363,12 @@ unknowns. See the [public client and field contract](https://github.com/githits-
 and [native hosts and comparisons](https://github.com/githits-com/githits-cli/pull/633).
 [Compact native batches](../implementation/pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 request original publication links for target advisories and display links for
-up to two confirmed findings per target. Verify the Rack 3.1.23 and 3.1.24 comparison against
-the deployed upgrade-review API when the selector is available. Publication
-parity for detailed text and JSON remains open. Latest version, advisory
-assessment, statement evidence, ranking, migration guides and Pub admission
-remain public API gaps. Standalone changelog statements differ from upgrade
-review's range analysis.
+up to two confirmed findings per target. Detailed text and JSON need
+publication records on introduced, fixed and unchanged direct advisories and
+on transitive package rows in the public aggregate. JSON also needs them on
+current-version advisories. Latest version, advisory assessment, statement
+evidence, ranking, migration guides and Pub admission remain public API gaps.
+Standalone changelog statements differ from upgrade review's range analysis.
 
 Rust `resolve` and `resolve_target` rank packages, repositories and documentation
 sites through the public target resolution route. Both hosts keep rank and
@@ -376,8 +376,7 @@ ambiguity evidence, avoid unsafe continuations, and share the TypeScript
 descriptor. See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/635)
 and [native hosts](https://github.com/githits-com/githits-cli/pull/636).
 Distinct producer replay locators and Pub filter admission remain public API
-gaps. Production host comparison and measurement remain open pending working
-[credential retrieval](https://github.com/githits-com/githits-cli/pull/636#issuecomment-7567340646).
+gaps.
 
 Rust `example` and `get_example` generate and save examples through the public
 example route. The CLI, MCP and embedding library preserve Markdown, reference
@@ -389,7 +388,8 @@ explicit `--explain` is rejected before generation. See the
 Rust `research` uses the public event stream and authored display through the
 CLI and stdio MCP. Both preserve thread continuation and typed recovery. The
 blocking display route handles explicit stream unavailability. Loopback fakes
-cover these paths. Live development verification follows public API rollout.
+cover these paths. Live development verification of generation and streamed
+progress requires explicit approval for a paid Research request.
 See [Native Research](../implementation/research.md#native-cli-and-mcp).
 
 ## Phase 5: Host features
@@ -775,14 +775,6 @@ shares that attribution with local progress relay requests. TypeScript and
 Rust use the same precedence and hash inputs. Windows uses terminal markers
 and parent-shell fallback. See the [request session contract](../implementation/config.md#request-session-identifiers).
 
-### Native proxy selection
-
-Native clients rely on reqwest defaults, so an HTTPS refresh can bypass a
-required proxy when only `HTTP_PROXY` is set. Match the [CLI proxy contract](../implementation/cli-commands.md#proxy-support)
-across OAuth, public API and update checks. Verify HTTPS fallback to the HTTP
-proxy, lowercase precedence, bypass rules and redacted failures with isolated
-proxy fixtures. Keep local commands independent of proxy configuration.
-
 ### Native TLS trust
 
 The native CLI uses OS roots and retains certificate and hostname verification.
@@ -800,33 +792,191 @@ either local MCP or the isolated skills CLI shim. See
 The cutover release notes must tell users how to migrate custom CAs from
 `NODE_EXTRA_CA_CERTS` to the [native TLS configuration](../implementation/config.md#native-tls-trust).
 The TypeScript CLI retains its Node TLS behavior through cutover.
+Also announce the [native proxy extensions](../implementation/config.md#native-proxy-settings), `ALL_PROXY` fallback and CIDR entries in `NO_PROXY`.
 
-Rehearse npm packaging when the native host and tool parity gates are ready
-for the switch. Keep root `package.json` as the authored CLI version, and
-derive the native Cargo version and exact platform package versions from it.
-At the rehearsal, verify one version across the tarballs, CLI version, MCP
-server identity, API attribution, npm deprecation lookup and update cache.
-Stage the launcher and platform packages with exact optional dependencies so
-`npx githits@latest` still loads the correct binary. The local fixture has
-proved that a cold npm cache can resolve `latest` from staged tarballs and
-request only the matching platform tarball. Review the
-[Aigrep release workflow](https://github.com/githits-com/aigrep/blob/main/.github/workflows/release.yml)
-for the early version guard and artifact collection pattern.
+### Unsigned npm rehearsal
 
-Decide the supported platform matrix, Linux artifact baseline, and signing
-configuration when the cutover work starts. A static musl ARM64 prototype
-ran on Alpine, and the same loopback package batch had comparable timings
-on the GNU and musl prototypes. Verify the final portable artifacts against
-the maintained Secret Service adapter and the selected TLS trust policy.
-The launcher preserves stdio, exit status, supported signals and the settled
-terminal-session attribution across actual npm launch paths.
+Prove that a clean npm install and `npx githits@latest` run the intended
+release binary through the real launcher. Run an on-demand CI rehearsal against
+a loopback registry for one pinned commit. Use a manual workflow dispatch
+with the selected commit SHA, read-only repository access and Actions
+artifacts. Land the dispatch-only workflow on the [default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+before its first manual run. Dispatch with that branch as the workflow
+`ref` and the full implementation PR head SHA as a required input. Check
+out that exact commit in each job and record it in the artifact manifest.
+The six builds are a cutover gate outside required PR checks. Keep the
+published TypeScript entry point, release workflows and registry untouched until host
+parity, tool parity and public API availability are verified. No registry
+credentials, signing services, tags, publication or deployment.
 
-Rehearse pinned artifacts in CI before the switch. Validate the intended
-Developer ID signing and notarization path on macOS and the approved
-Authenticode and timestamping path on Windows. The unsigned rehearsal uses
-local tarballs and Actions artifacts. Signing services, publishing, tags,
-and registry changes require their own approval. Linux can use the existing
-npm integrity and provenance path.
+#### Proposed targets pending approval
+
+Use Node's `process.platform` and `process.arch` for selection. The proposed
+matrix covers x64 and arm64 for each OS, including users of native Windows
+Arm Node. GitHub lists [matching hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+for all six builds. Check the chosen images against the pinned Rust and Node
+toolchains before making them required.
+
+| npm os | x64 Rust target | arm64 Rust target | Native runners (x64, arm64) |
+| --- | --- | --- | --- |
+| darwin | `x86_64-apple-darwin` | `aarch64-apple-darwin` | `macos-15-intel`, `macos-15` |
+| win32 | `x86_64-pc-windows-msvc` | `aarch64-pc-windows-msvc` | `windows-2022`, `windows-11-arm` |
+| linux | `x86_64-unknown-linux-musl` | `aarch64-unknown-linux-musl` | `ubuntu-24.04`, `ubuntu-24.04-arm` |
+
+The [public npm counts](https://github.com/npm/registry/blob/main/docs/download-counts.md)
+give package and version totals. The [GitHits monthly response](https://api.npmjs.org/downloads/point/2026-11-14:2026-12-13/githits)
+gave 11,618 downloads without OS or architecture. This gives no measured
+share for any target. Dropping Windows arm64 saves one build and excludes
+native Arm Node there. At cutover, users outside the matrix (for example
+Linux arm32 or FreeBSD) lose the CLI on `latest`. Give the last TypeScript
+version to pin while it remains supported. The alternative is to delay the
+switch and keep shipping TypeScript to all current users. There is no
+TypeScript fallback inside the proposed launcher.
+
+Prefer one static musl executable per Linux CPU. The ARM64 prototype ran on
+Alpine, with comparable loopback package batch times on GNU and musl.
+Prove both final executables have no ELF interpreter or shared-library
+requirements and run each unchanged in pinned Alpine and stock glibc images
+without libdbus. Verify DNS, loopback API requests, system TLS trust and PEM
+overrides with the existing native TLS fixture. Run the private session bus
+Secret Service interoperability fixture against each final executable. A
+failure blocks the baseline decision. Separate GNU and musl builds would
+increase six packages to eight, require libc selection and a tested glibc
+floor, and are worth considering if the static artifacts fail these checks.
+
+#### Build and collect one version
+
+1. Root `package.json` owns the CLI version. Extend existing release preparation
+   to generate the `crates/githits/Cargo.toml` package version and its
+   `Cargo.lock` entry. Include initial synchronization in that increment.
+   Check the root version against locked Cargo metadata and generated plugin
+   versions before matrix work. Reject drift and invalid versions before
+   compilation. Leave the tools crate and independently released
+   `@githits/mcp` versions alone. In disposable staging copies of the same
+   checkout, seed the TypeScript control at the root version, then set the
+   root version to a synthetic higher version `V` for the native candidate
+   and to a still higher version for the TypeScript rollback. Regenerate
+   and recheck all derived versions in each copy before building. Use the
+   exact same inputs in every job. Never push these synthetic versions.
+2. Build each target with `cargo build --locked --release -p githits --target <triple>`.
+   Record commit, target, version and executable SHA-256. Transfer as an
+   archive preserving Unix execute bits. Collect artifacts from this run only.
+   Reject missing, duplicate, unexpected, misversioned or mismatched inputs.
+   Follow the existing [version guard and artifact collection pattern](https://github.com/githits-com/aigrep/blob/main/.github/workflows/release.yml).
+3. Keep the staging script under `scripts/` alongside the existing package
+   validator. The bin entry belongs to the root npm package, so keep its
+   launcher in `src/cli/` as a dependency-free Node 20 `.mjs` file with
+   `// @ts-check`. Copy it verbatim to the staged executable entry only for
+   the native candidate. Leave the published bunup build unchanged.
+   Leave the private CLI package placeholder unchanged. One target table
+   drives CI, packaging and launcher mapping. Stage the proposed
+   `@githits/cli-<os>-<cpu>@V` with npm `os` and `cpu` restrictions, license
+   and only its executable (`bin/githits` or `bin/githits.exe`). Stage
+   `githits@V` with exact `optionalDependencies` for every approved target.
+   Keep the root Node engine range, public version export and types, package
+   metadata, skills and generated assistant assets. Replace the staged bin
+   with the Node launcher and omit the TypeScript command bundle and its
+   runtime dependencies. Pack outside the workspace with `npm pack --ignore-scripts`.
+   Inspect unpacked manifests, allowlists, executable modes, byte hashes and
+   asset parity. Reject platform dependency ranges, private workspace
+   references and extra bins.
+4. The launcher resolves the selected package relative to itself and checks
+   its version before spawning the packaged executable without a shell.
+   Unsupported targets, omitted optionals and mismatched versions must fail
+   on stderr with the target and corrective action. Exercise each case.
+   Keep selection local. Do not fetch a binary in an install hook or search
+   PATH for GitHits.
+
+#### Exercise the packed launch paths
+
+- The earlier cold-cache prototype resolved `latest` from staged tarballs
+  and fetched only the matching platform tarball. Recreate that shape with a
+  loopback npm registry serving metadata, integrity hashes and local
+  tarballs for the launcher and all targets with `latest` set to `V`.
+  Isolate home, npm config, cache, prefix and working
+  directory outside the checkout. Give npx its own empty global prefix
+  and keep the global install off its PATH. Verify the resolved entry lives
+  under the npx cache, since npm can reuse a matching global package.
+  Disable audit and external registry access.
+  On each native runner use fresh caches for `npx --yes githits@latest --version`
+  and `npm install --global --prefix <prefix> githits@latest`. Check the registry log
+  for the launcher and only the matching platform tarball. Verify binary
+  bytes against the build digest and exercise the installed shims including
+  both `githits.cmd` and `githits.ps1`. Import the version and resolve types
+  in a separate consumer. Run the pinned Node version on all six targets.
+  Repeat fresh and upgrade cases on Linux and Windows x64 with the engine
+  floor Node 20.18.1 and its npm 10. Run a Linux x64 `bunx githits@latest`
+  launch against the fixture and verify ephemeral behavior.
+- Rehearse the normal upgrade and rollback without clearing the npx cache
+  or global prefix. Serve the built TypeScript tarballs and their public
+  dependency closure locally, with integrity checked against the lockfile.
+  Populate both installs at the control version. Move fixture `latest` to
+  `V`, rerun the same `npx -y githits@latest` command and repeat the global
+  install. Verify the native hash and matching optional package, launch MCP
+  and check its version. Move `latest` to the higher TypeScript rollback
+  version as a real rollback would. Require both paths to execute that JS
+  version with no native binary required. Also start two concurrent npx
+  invocations against one empty cache, checking both identities and exits.
+- Compare direct binary, installed command and npx. Require version `V` from
+  CLI, MCP server identity and `x-githits-client-version` on loopback API
+  calls from CLI and MCP. Assert the existing `githits-cli` and
+  `githits-cli/mcp` names and agent identity. Keep npm lifecycle variables
+  intact. Seed fresh latest and installed-version records in the isolated
+  update cache for each launch version, including both TypeScript builds,
+  before timing or signal tests. Block and fail on external registry
+  attempts, including the native checker's hardcoded npm endpoint.
+  For npx assert the ephemeral policy skips the update cache and registry
+  check even with a cached deprecation. For installed use, exercise the
+  matching version fixture from `update_check_wire`. Test that another
+  version's deprecation cannot block startup in the injected-registry
+  tests, where a fresh lookup of the installed version is expected. Extend the
+  `update_check` release tests to use the compiled `CURRENT_VERSION` against
+  their injected loopback registry. Assert `GET /githits/V`,
+  `currentVersionStatus.version` in `githits/update-check.json`, required
+  update refusal for that version, and separate latest-tag advisory lookup.
+  Do not point the shipped checker at a test registry via a new user option.
+- Inherit all three streams, environment, cwd and exact argv, including
+  spaces, Unicode and literal shell punctuation. Compare success and nonzero
+  statuses, redirected JSON and stderr, interactive prompts, MCP initialization,
+  a tool call, cancellation and EOF. Keep stdout free of launcher text.
+  Test POSIX SIGINT and SIGTERM directed at the launcher and terminal Ctrl-C
+  through npm, plus Windows console Ctrl-C where supported. Propagate child
+  termination, verify client-observed status against the corresponding
+  TypeScript launch path and check that no child or listener survives.
+  Model a host stopping stdio MCP by closing stdin and terminating the
+  outer npx process (SIGTERM on POSIX, process termination on Windows).
+  Observe the native child PID and require its exit in this case too.
+- Extend `scripts/cli-smoke-session.ts` to execute actual npm launch paths.
+  Compare `x-githits-session-id` against the [session contract](../implementation/config.md#request-session-identifiers)
+  for explicit and invalid overrides, Claude and Codex markers, shared and
+  separate controlling terminals, Windows Terminal and marker-free detached
+  processes. Use the same calling process for CLI and MCP. The launcher adds
+  a parent process. Pass `process.pid` and `process.ppid` together in a
+  private child environment value `GITHITS_LAUNCHER_PIDS` as decimal
+  `launcher,caller`. Document this internal channel in the session contract
+  with the implementation. Native attribution uses the caller PID only at
+  the parent fallback and only when its direct parent matches the launcher.
+  Check a descendant inheriting the value cannot accidentally reuse it.
+  Keep precedence, hashing and validation in native attribution. Verify
+  fallback against the caller observed at each entry point, never the new
+  launcher PID. Use equivalent npm wrappers for the TypeScript control.
+  The actual calling shell PID can differ between npx invocations.
+
+Record compressed tarball sizes and compare cold and warm npx time to MCP
+initialization with the TypeScript control using the same loopback registry
+and runner. On each Linux CPU compare locked release GNU and musl builds
+on the same glibc runner with the prototype package batch and one large
+`grep --json` fixture. Hold payload and server constant, check equal results
+and record repeated elapsed times. Use measured compatibility and performance
+to decide the Linux baseline. Attach the artifact manifest, comparisons and
+platform gaps to the rehearsal PR.
+
+### Distribution prerequisites outside the rehearsal
+
+Before actual distribution, macOS Developer ID signing and notarization need
+the Apple Developer account. Windows needs approved Authenticode signing and
+timestamping. Linux can use npm integrity and provenance. Those steps and
+any publication require separate approval.
 
 Release candidates and 1.0.0 require Developer ID signing with a stable
 designated requirement on macOS. An ad-hoc signature ties keychain trust to

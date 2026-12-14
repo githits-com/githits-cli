@@ -38,6 +38,12 @@ canonical `githits-mcp` skill, and read its Markdown at
 directory expose the same file. These methods are served directly from the
 embedded contract and require no credentials.
 
+The binary's `proxy` module reads [native proxy settings](config.md#native-proxy-settings)
+and builds the HTTP transport for OAuth, account settings, update checks and
+the public API. `ApiClient::with_http_builder` accepts the host's transport
+while the API library retains redirect, retry and deadline policy. Embedders
+can continue using `ApiClient::new` without the CLI's environment policy.
+
 Native HTTPS clients use the platform verifier selected by `reqwest`'s
 `rustls` feature. The verifier owns root loading and certificate and hostname
 checks for the public API, account settings, OAuth, and npm update clients.
@@ -221,7 +227,8 @@ omitted when `transitive.truncated` is true. Per-package occurrence counts
 are only populated for complete lists. An unavailable requested graph is
 `transitive: null`, distinct from a zero count and an unrequested graph.
 Dependency occurrences follow the [assessment contract](package-vulnerability-assessments.md).
-JSON omits implied statuses and empty reasons and preserves unfamiliar
+JSON omits nonpositive or absent severity scores, false malware flags,
+implied statuses and empty reasons. It preserves unfamiliar
 status and reason strings. Text omits reasons on confirmed matches and
 points to the host's unknown-scope option when unresolved rows are excluded.
 In unknown scope, the dependency report points to reasons only when it
@@ -278,8 +285,14 @@ direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
 
-Publication parity remains open for detailed native text and JSON. The
-aggregate currently lacks latest-version metadata, statement selection and
+The public selector supplies `advisory_publications` only on target-version
+direct advisories. Detailed text and JSON also need original links on the
+introduced, fixed and unchanged lists and on transitive packages. Transitive
+rows identify findings only by `advisory_ids`. JSON also needs links on
+current-version advisories. The host keeps the single aggregate request so
+evidence comes from one comparison.
+
+The aggregate currently lacks latest-version metadata, statement selection and
 coverage, migration guides, and per-advisory assessment status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
 matches do not stand in for statements or the sampled release set. Pub is
@@ -455,8 +468,12 @@ takes precedence over `[auth].storage` in `config.toml`. Keychain mode uses
 macOS Keychain, Windows Credential Manager, or Linux Secret Service by
 default. A locally rebuilt macOS binary may prompt for Keychain access. On
 Windows, the host reads and writes the TypeScript chunk format and removes
-retired chunks after replacing or clearing a record. A write whose read of
-the previous sentinel times out still proceeds and leaves those chunks behind.
+retired chunks after replacing or clearing a record. Windows sign-in reads both
+old sentinels before replacing either record. A timeout leaves the pair
+intact. Token rotation still saves the new credential on a sentinel timeout
+because the previous refresh token has already been spent.
+Linux file-mode logout leaves duplicate Secret Service entries untouched
+and names the affected records and server for manual removal.
 For the shared auth lock,
 the native host checks the Windows process handle's termination signal
 without blocking. An exited

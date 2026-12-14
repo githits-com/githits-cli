@@ -144,7 +144,7 @@ describe("handleCliError", () => {
     const text = captureCliError(error);
     const json = captureCliError(error, true);
     expect(text.exitCodes).toEqual([1]);
-    expect(text.output).toContain(
+    expect(text.output.trim().replace(/\s+/g, " ")).toContain(
       "Approve any keychain access prompt or unlock the keychain, then retry.",
     );
     expect(json.exitCodes).toEqual([1]);
@@ -152,6 +152,45 @@ describe("handleCliError", () => {
       error: error.message,
       code: "KEYCHAIN_TIMEOUT",
       retryable: true,
+    });
+  });
+
+  it("uses the default width on unsized terminals", () => {
+    const error = new FetchTimeoutError(1234);
+    expect(captureCliError(error, false, 0).output).toBe(
+      captureCliError(error).output,
+    );
+  });
+
+  it("wraps keychain timeouts and prints debug stacks only as text", () => {
+    const error = new KeychainReadTimeoutError();
+    process.env.GITHITS_DEBUG = "cli";
+    const text = captureCliError(error, false, 24).output;
+    expect(text).toContain(error.stack!);
+    expect(
+      text
+        .split(error.stack!)[0]!
+        .split("\n")
+        .every((line) => line.length <= 24),
+    ).toBe(true);
+    expect(JSON.parse(captureCliError(error, true, 24).output).code).toBe(
+      "KEYCHAIN_TIMEOUT",
+    );
+  });
+
+  it("wraps mapped startup timeouts on stderr and keeps CLI debug stacks out of JSON", () => {
+    const error = new FetchTimeoutError(1234);
+    process.env.GITHITS_DEBUG = "cli";
+    const text = captureCliError(error, false, 24).output;
+    expect(text).toContain(error.stack!);
+    const prose = text.split(error.stack!)[0]!;
+    expect(prose).toContain("Try again.");
+    expect(prose.split("\n").every((line) => line.length <= 24)).toBe(true);
+    expect(JSON.parse(captureCliError(error, true, 24).output)).toEqual({
+      error: "Failed to run command: Request timed out after 1234ms.",
+      code: "TIMEOUT",
+      retryable: true,
+      details: { timeoutMs: 1234 },
     });
   });
 
@@ -194,6 +233,20 @@ describe("handleCliError", () => {
       retryable: true,
       details: { timeoutMs: 120_000 },
     });
+  });
+
+  it("keeps the issuer response out of the OAuth debug stack", () => {
+    process.env.GITHITS_DEBUG = "cli";
+    const timeout = new TokenRefreshError(
+      504,
+      '{"detail":"fixture gateway timeout"}',
+    );
+    const text = captureCliError(timeout, false, 24).output;
+    expect(text).toContain("TokenRefreshError");
+    expect(text).not.toContain("fixture gateway timeout");
+    expect(JSON.parse(captureCliError(timeout, true, 24).output).code).toBe(
+      "TIMEOUT",
+    );
   });
 
   it("reports an OAuth HTTP 504 during startup as a retryable timeout", () => {

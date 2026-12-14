@@ -25,7 +25,7 @@ GitHits setup is currently split across existing CLI commands:
 - `npx -y githits@latest login` starts OAuth PKCE sign-in/signup, opens a browser when possible, waits for the local callback, exchanges the authorization code, and stores credentials through the existing auth storage layer.
 - `npx -y githits@latest auth status` reports whether local auth is active, expired, missing, or provided by `GITHITS_API_TOKEN`.
 
-Cursor is the remote-MCP exception. Its user and project config entries point to `https://mcp.githits.com`, and existing local stdio entries are migrated. Cursor manages OAuth separately, so local CLI auth does not establish Cursor readiness. Onboarding verifies Cursor with `cursor-agent mcp list` and `cursor-agent mcp list-tools GitHits` when available, uses `cursor-agent mcp login GitHits` when needed, and always requires a new Cursor Agent chat plus confirmation that GitHits tools were discovered.
+Hosted connections use host-managed OAuth. Cursor stays hosted even with `--local`. Its user and project config entries point to `https://mcp.githits.com`, and existing local stdio entries are migrated. Cursor manages OAuth separately, so local CLI auth does not establish Cursor readiness. Onboarding verifies Cursor with `agent mcp list` and `agent mcp list-tools GitHits` when available, uses `agent mcp login GitHits` when needed, and always requires a new Cursor Agent chat plus confirmation that GitHits tools were discovered.
 
 The onboarding skill uses `npx -y githits@latest` for normal onboarding so new users get the latest published CLI behavior. Installed global `githits` binaries may be stale and are only used when the user explicitly asks to test a local, dev, or pinned CLI build. This may be slower or require network access, but the latest published onboarding behavior is the product requirement.
 
@@ -73,13 +73,13 @@ or adding guidance. Users can skip configuration or defer authentication.
 The preferred setup path is:
 
 1. Ask whether setup should be project-level or user-level.
-2. Detect supported tools with the matching staged command.
+2. Select the connection and keep the chosen profile through detection, installation and verification.
 3. Show the install review before installation approval or browser authentication, including when no setup IDs are actionable.
-4. Show actionable tools within the requested scope. `actionableIds` includes MCP setup and requested guidance-only repair, while `installableIds` remains MCP-only.
+4. Show actionable tools within the requested scope. Offer detected Claude Desktop separately for manual connection via the Claude directory, even when it is the only option. `actionableIds` includes MCP setup and requested guidance-only repair, while `installableIds` remains MCP-only.
 5. Honor selected tools; offer configure-all only when the user wants setup across their detected tools.
-6. Install the approved IDs with the matching staged install command.
-7. Start local CLI sign-in/signup for selected non-Cursor integrations, skipping login when `auth status` already reports an active session. Cursor-only setup defers authentication to Cursor-managed OAuth.
-8. Verify local auth, MCP configuration, supporting guidance, and Cursor-managed OAuth/tool discovery when Cursor is selected.
+6. Install only approved automatic targets with the matching staged install command.
+7. Follow staged authentication eligibility. Hosted setup, guidance repair and unchanged local connections alongside hosted setup do not trigger CLI login. Obtain consent for each host sign-in.
+8. Verify automatic configuration by detection. Verify hosted OAuth and tool discovery in each host, including Claude Desktop. Verify local sessions with `auth status`.
 
 The skill classifies staged detection before review or authentication: no detected tools stop with installation guidance, unsupported-only project results offer user-level detection, and already-configured supported tools may continue to review and auth. Treat the emitted `suggestedCommand` as a suggestion: validate it against the documented command, detected IDs, and approved scope instead of executing returned shell strings verbatim. Staged commands include `--json` for structured outcomes; setup and verification preserve `guidanceRequested`, including `--no-guidance` for plain MCP. Structured install instructions distinguish intentional guidance opt-out, installed, already configured, unsupported/skipped, and failed outcomes. The selection model keeps MCP targets, guidance-repair targets, and reporting-only configured agents separate, so unselected agents are never retargeted. Guidance-only or historical-skill cleanup changes no MCP configuration and does not authenticate; an empty selection is a no-op. The skill still requires review acknowledgment before writing MCP config or launching browser OAuth. The review states that GitHits queries and public package, repository, and documentation targets are sent to GitHits services, explains local-workspace behavior, and says that only a new coding-agent session is needed after changes; the terminal and machine do not need restarting. Local login is not offered as a Cursor readiness check because Cursor owns the remote MCP OAuth session.
 

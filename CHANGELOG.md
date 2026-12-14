@@ -5,6 +5,83 @@ changes use independent files under [`changes/`](changes/README.md) and are
 consolidated here only during release preparation. Dated, versioned sections
 are historical records and change only to correct blatant factual errors.
 
+## [githits 0.45.0] - 2026-12-14
+
+### Added
+
+- **Guided MCP sign-in** - Interactive init checks supported hosts and offers to run each missing sign-in command with explicit confirmation, retaining instructions for unresolved connections.
+- **Kernel.org repositories** - Search, list, read and compare indexed code using exact HTTPS origins such as `https://git.kernel.org/pub/scm/git/git.git`. Append `@ref` to select a revision and reuse returned commit pointers for reads.
+- **Choose remote or local MCP setup during init** - Interactive setup defaults to hosted remote MCP with the `githits-mcp` skill and verified host guidance; `--remote` and `--local` select explicit profiles, with local-first setup as an alternative. Fresh staged installs without a selector default to local-first, while no-selector reruns preserve the existing canonical transport. Claude Desktop receives a manual directory handoff, and remote authentication stays with the host.
+
+### Changed
+
+- **Breaking vulnerability JSON change** - Default JSON groups bundled advisory IDs by score, links regular advisories individually and omits empty `related` results. Use `--verbose --json` for individual bundled matches, full range and publication evidence, and coverage guidance. Reports across registries now separate component severity and unresolved checks from regular findings. The backend must support the new evidence fields.
+- **Release advisory evidence** - Package overviews and vulnerability reports show which advisory sources were checked and flag refresh issues even when no advisory matches. Verbose output adds per-source refresh times when available. Compact reports retain recovery steps and distinguish exclusive range bounds from reported fixes. The CLI can show an exact GitHub project advisory when OSV has no entry.
+- **Direct vulnerability evidence** - Version checks cite excluded advisories when available, distinguish advisory edits from feed freshness, and separate source-reported fixes from range bounds and unverified upgrade candidates in text and JSON.
+- **Make setup sign-in steps easier to scan** - Hosted MCP next steps group authentication actions under tool headings and link to the setup troubleshooting guide. Verification commands move out of the completion block; structured agent instructions retain them.
+- **Choose a connection, then supporting guidance** - Init defaults to remote MCP and offers local MCP or direct CLI use. MCP setup separately offers recommended skills and instructions or MCP only. Selectors wrap at word boundaries in narrow terminals. Direct CLI setup installs the code/package skills with their reference files, checks sign-in even on unchanged reruns, and keeps existing MCP settings.
+
+### Fixed
+
+- **Bundled advisory checks** - Compact CLI and MCP reports group matching unresolved Git checks by cause, recovery step and retry minute. Compact text rounds retries up to the next minute when needed. Verbose text and JSON keep exact times.
+- **Upgrade review guidance** - When a vulnerability report has one candidate fix version, `pkg vulns` and `pkg_vulns` now fill it into the suggested upgrade review.
+- **Paid MCP requests** - Reject blank Example queries, languages, Research questions and targets before starting a paid request. Omit optional fields to request inference.
+- **Interrupted Research** - CLI and MCP errors now direct you to Agent sessions to check for a saved answer before resubmitting and retain the known thread ID on interrupted follow-ups.
+- **Setup recovery** - Interactive init leaves disabled MCP entries unchecked, shows where to fix them, and wraps setup instructions for narrow terminals. Noninteractive project setup keeps staged commands scoped to the project.
+- **Auth status after a refresh** - `githits auth status` reports a just-refreshed sign-in without reading the credential store again, so a keychain that stalls after the refresh no longer makes the command fail.
+- **Rotated sign-in credentials** - After the server accepts a token refresh, the CLI saves the new credentials even when the keychain stalls or cannot be read, so a slow keychain no longer signs you out. If the new credentials cannot be saved, the current command still completes and the CLI says once that you need to sign in again. A keychain write or delete that waits on a system prompt now shows the waiting notice. When sharing stored credentials across CLI installations, use GitHits 0.6.4 or later on each.
+- **CLI sign-in guidance** - The environment line in local sign-in guidance identifies the development preset and reserves the custom label for MCP URL overrides. The TypeScript CLI also redacts sensitive URL components in sign-in guidance and `githits auth status`.
+- **OAuth and Settings failures** - Report timeouts, connection failures, throttling and rejected settings with actionable error codes and retry guidance.
+- **CLI errors** - The TypeScript CLI now uses the parsed `--json` flag for errors after argument parsing, so a literal `--json` operand stays in text mode.
+- **Search and list** - Highlight whole Unicode characters in search titles, identify code candidates and keep inspection paths paired with their line ranges. MCP text offers the same bounded read as JSON and shows how to read the rest of the selection. Pending lists use a single supplied indexing estimate for timing and wait guidance when no aggregate entries are available.
+- **Fix Amazon Q MCP removal** - Uninstall passes the required `--name githits` argument to Amazon Q's native removal command.
+- **OAuth retry delays** - Code navigation and package tools preserve rate limits and retry delays when refreshing credentials. Hosted MCP needs a package update and deployment.
+- **Claude sign-in detection** - Recognize the current Claude Code connected-status checkmark so init skips sign-in for an already authenticated connection.
+- **Preserve linked agent configuration** - MCP config and instruction setup/removal update the existing symlink target, retaining dotfile-managed links and unrelated settings. Uninstall clears an otherwise empty instruction target while retaining its user-managed link. Credential write behavior is unchanged.
+- **Keep setup recovery actionable** - Interactive partial failures retain sign-in steps for successfully configured and unchanged hosted agents, including mixed Claude Desktop directory reruns, return a nonzero exit status, and identify known configuration files to repair without exposing their contents.
+- **Keep init focused on the tools you choose** - Next steps follow the selected tools, option help is concise, and tool names no longer carry opaque MCP/transport suffixes. Cursor instructions use Customize > MCPs and the current `agent mcp` commands.
+- **Keychain read deadline** - Local CLI and stdio MCP share concurrent reads of the same credential, show a delayed keychain waiting notice, and report a timeout with recovery guidance. MCP sends the notice as progress or a protocol log and preserves the `KEYCHAIN_TIMEOUT` error code.
+- **Keychain timeout recovery** - File-mode logout completes when a read from the inactive keychain times out and local files are removed. A keychain read deadline during refresh or credential cleanup remains visible and gives unlock or approval guidance. An automatic sign-in that hits a keychain deadline while saving credentials reports a retryable timeout and explains how to retry sign-in.
+- **Linux file-mode logout** - Clear plaintext credentials and report any inactive keychain credentials that need an unlock or confirmation before removal.
+- **MCP keychain notices** - Informational keychain logs respect the client logging threshold, and progress notices continue to reach requests with a progress token.
+- **MCP setup examples** - Interactive `githits mcp` now shows hosted Cursor setup, the correct VS Code `servers` key, and local `npx` commands for Claude Code and VS Code. It links to migration, sign-in and SSH troubleshooting.
+- **Package advisory guidance** - Scheduled retries include the UTC date. Zig package overviews retain advisory counts and omit the unsupported report action.
+- **Example and Research** - The CLI rejects an example query, `--lang` value or Research target if it is blank before sign-in or submission. Omit the language or target to let GitHits infer it.
+- **Example and Research recovery** - Check for saved results after uncertain submissions. Research allows 250 seconds per request.
+- **Preserve Codex configuration annotations** - User and project TOML setup/removal edits only GitHits server entries, preserving surrounding comments, formatting, line endings, and unrelated settings instead of rewriting the entire file.
+- **Respect disabled MCP configuration during init** - Config-file checks now report disabled GitHits entries before setup instead of silently replacing and re-enabling them. Malformed or unreadable configuration also blocks automatic MCP mutation.
+- **Search recovery** - Search and search status now distinguish indexed refs from suggested refs that may still need indexing.
+- **Settings sign-in** - The CLI rejects invalid Accounts URLs before browser sign-in. Settings and doctor use the same normalized base and flag invalid overrides without displaying them.
+- **Settings JSON** - Automatic sign-in failures now return a JSON error when `--json` appears before the Settings subcommand.
+- **Advisory coverage guidance** - Compact vulnerability reports show the backend's explanation and next step for unresolved checks without an established summary. Each advisory has one entry, and report-wide notices follow the advisory checks. Scheduled retries show a UTC time.
+
+## [@githits/mcp 0.45.0] - 2026-12-14
+
+### Added
+
+- **Kernel.org repositories** - Search, list, read and compare indexed code using exact HTTPS origins such as `https://git.kernel.org/pub/scm/git/git.git`. Append `@ref` to select a revision and reuse returned commit pointers for reads.
+
+### Changed
+
+- **Breaking vulnerability JSON change** - Default JSON groups bundled advisory IDs by score, links regular advisories individually and omits empty `related` results. Use `verbose: true` with `format: "json"` for individual bundled matches, full range and publication evidence, and coverage guidance. Reports across registries now separate component severity and unresolved checks from regular findings. The backend must support the new evidence fields.
+- **Release advisory evidence** - Package overviews and vulnerability reports show which advisory sources were checked and flag refresh issues even when no advisory matches. Verbose output adds per-source refresh times when available. Compact reports retain recovery steps and distinguish exclusive range bounds from reported fixes.
+- **Direct vulnerability evidence** - Version checks cite excluded advisories when available, distinguish advisory edits from feed freshness, and separate source-reported fixes from range bounds and unverified upgrade candidates in text and JSON.
+
+### Fixed
+
+- **Bundled advisory checks** - Compact CLI and MCP reports group matching unresolved Git checks by cause, recovery step and retry minute. Compact text rounds retries up to the next minute when needed. Verbose text and JSON keep exact times.
+- **Upgrade review guidance** - When a vulnerability report has one candidate fix version, `pkg vulns` and `pkg_vulns` now fill it into the suggested upgrade review.
+- **Paid MCP requests** - Reject blank Example queries, languages, Research questions and targets before starting a paid request. Omit optional fields to request inference.
+- **Interrupted Research** - CLI and MCP errors now direct you to Agent sessions to check for a saved answer before resubmitting and retain the known thread ID on interrupted follow-ups.
+- **Search and list** - Highlight whole Unicode characters in search titles, identify code candidates and keep inspection paths paired with their line ranges. MCP text offers the same bounded read as JSON and shows how to read the rest of the selection. Pending lists use a single supplied indexing estimate for timing and wait guidance when no aggregate entries are available.
+- **OAuth retry delays** - Code navigation and package tools preserve rate limits and retry delays when refreshing credentials. Hosted MCP needs a package update and deployment.
+- **Keychain read deadline** - MCP preserves the `KEYCHAIN_TIMEOUT` code and delivers waiting notices from local credential providers as progress or protocol logs.
+- **MCP keychain notices** - Informational keychain logs respect the client logging threshold, and progress notices continue to reach requests with a progress token.
+- **Package advisory guidance** - Scheduled retries include the UTC date. Zig package overviews retain advisory counts and omit the unsupported report action.
+- **Example and Research recovery** - Check for saved results after uncertain submissions. Research allows 250 seconds per request. Injected example services can supply an app URL through `GitHitsRequestTimeoutError`. Hosted behavior requires a package update and deployment.
+- **Search recovery** - Search and search status now distinguish indexed refs from suggested refs that may still need indexing.
+- **Advisory coverage guidance** - Compact vulnerability reports show the backend's explanation and next step for unresolved checks without an established summary. Each advisory has one entry, and report-wide notices follow the advisory checks. Scheduled retries show a UTC time.
+
 ## [githits 0.44.0] - 2026-12-11
 
 ### Added

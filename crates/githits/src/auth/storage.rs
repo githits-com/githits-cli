@@ -25,6 +25,7 @@ pub(super) struct LocalAuth {
 }
 
 pub(super) struct LogoutOutcome {
+    pub(super) keychain_duplicates: Vec<&'static str>,
     pub(super) keychain_needs_attention: Vec<&'static str>,
     pub(super) result: Result<(), Failure>,
 }
@@ -199,26 +200,7 @@ impl LockedAuth {
         client: &ClientRegistration,
         tokens: &StoredToken,
     ) -> Result<(), Failure> {
-        self.write_session(&self.store.namespace, client, tokens)
-    }
-
-    fn write_session(
-        &self,
-        namespace: &str,
-        client: &ClientRegistration,
-        tokens: &StoredToken,
-    ) -> Result<(), Failure> {
-        let store = &self.store;
-        match store.mode {
-            StorageMode::Keychain => {
-                keychain::save_client(store.keyring.as_ref(), namespace, client)
-                    .map_err(|error| store.keychain_error(error))?
-            }
-            StorageMode::File => CLIENTS
-                .update(&store.canonical, namespace, Some(json!(client)))
-                .map_err(file_error)?,
-        }
-        self.write_tokens(namespace, tokens)
+        self.write_credentials(&self.store.namespace, Some(client), tokens)
     }
 
     pub(super) fn probe_persistence(&self) -> Result<(), Failure> {
@@ -226,14 +208,14 @@ impl LockedAuth {
         const EPOCH: &str = "1970-01-01T00:00:00.000Z";
         let store = &self.store;
         let namespace = format!("{}/{PROBE}", store.namespace);
-        let written = self.write_session(
+        let written = self.write_credentials(
             &namespace,
-            &ClientRegistration {
+            Some(&ClientRegistration {
                 client_id: PROBE.into(),
                 client_secret: PROBE.into(),
                 redirect_uri: "http://127.0.0.1:1/callback".into(),
                 registered_at: EPOCH.into(),
-            },
+            }),
             &StoredToken {
                 access_token: PROBE.into(),
                 refresh_token: Some(PROBE.into()),
@@ -289,19 +271,31 @@ impl LockedAuth {
     }
 
     pub(super) fn save_tokens(&self, tokens: &StoredToken) -> Result<(), Failure> {
-        self.write_tokens(&self.store.namespace, tokens)
+        self.write_credentials(&self.store.namespace, None, tokens)
     }
 
-    fn write_tokens(&self, namespace: &str, tokens: &StoredToken) -> Result<(), Failure> {
+    fn write_credentials(
+        &self,
+        namespace: &str,
+        client: Option<&ClientRegistration>,
+        tokens: &StoredToken,
+    ) -> Result<(), Failure> {
         let store = &self.store;
         match store.mode {
             StorageMode::Keychain => {
-                keychain::save_tokens(store.keyring.as_ref(), namespace, tokens)
+                keychain::save_credentials(store.keyring.as_ref(), namespace, client, tokens)
                     .map_err(|error| store.keychain_error(error))?;
             }
-            StorageMode::File => TOKENS
-                .update(&store.canonical, namespace, Some(json!(tokens)))
-                .map_err(file_error)?,
+            StorageMode::File => {
+                if let Some(client) = client {
+                    CLIENTS
+                        .update(&store.canonical, namespace, Some(json!(client)))
+                        .map_err(file_error)?;
+                }
+                TOKENS
+                    .update(&store.canonical, namespace, Some(json!(tokens)))
+                    .map_err(file_error)?;
+            }
         }
         files::save_metadata(&store.canonical, namespace, tokens);
         Ok(())
@@ -356,19 +350,22 @@ impl LockedAuth {
         #[cfg(target_os = "linux")]
         if store.mode == StorageMode::File {
             let files = self.clear_logout_files();
+            let mut keychain_duplicates = Vec::new();
             let mut keychain_needs_attention = Vec::new();
             for (kind, label) in [
                 (Account::Tokens, "OAuth tokens"),
                 (Account::Client, "client registration"),
             ] {
-                if matches!(
-                    keychain::clear_inactive(store.keyring.as_ref(), &store.namespace, kind),
-                    Ok(keychain::InactiveDelete::NeedsPrompt)
-                ) {
-                    keychain_needs_attention.push(label);
+                match keychain::clear_inactive(store.keyring.as_ref(), &store.namespace, kind) {
+                    Ok(keychain::InactiveDelete::NeedsPrompt) => {
+                        keychain_needs_attention.push(label)
+                    }
+                    Ok(keychain::InactiveDelete::Duplicate) => keychain_duplicates.push(label),
+                    Ok(keychain::InactiveDelete::Done) | Err(_) => {}
                 }
             }
             return LogoutOutcome {
+                keychain_duplicates,
                 keychain_needs_attention,
                 result: files.map_err(file_error),
             };
@@ -378,6 +375,7 @@ impl LockedAuth {
         let client = self.clear_keychain_best_effort(Account::Client);
         let files = self.clear_logout_files();
         LogoutOutcome {
+            keychain_duplicates: Vec::new(),
             keychain_needs_attention: Vec::new(),
             result: match store.mode {
                 StorageMode::File => files.map_err(file_error),
@@ -734,7 +732,7 @@ pub(super) mod tests {
                 ),
                 created_at: crate::auth::format_timestamp(now - time::Duration::minutes(58)),
             };
-            keychain::save_tokens(&keyring, &store.namespace, &token).unwrap();
+            keychain::save_credentials(&keyring, &store.namespace, None, &token).unwrap();
             store.mode = StorageMode::Keychain;
             store.keyring = Box::new(StalledRegistration(keyring));
             let result = crate::auth::session::resolve(Arc::new(store)).await;
@@ -1027,8 +1025,7 @@ pub(super) mod tests {
             redirect_uri: "http://127.0.0.1:1".into(),
             registered_at: timestamp(),
         };
-        keychain::save_tokens(&inner, &store.namespace, &token).unwrap();
-        keychain::save_client(&inner, &store.namespace, &client).unwrap();
+        keychain::save_credentials(&inner, &store.namespace, Some(&client), &token).unwrap();
         store.mode = StorageMode::Keychain;
         store.keyring = Box::new(StalledClientClear {
             inner,
@@ -1101,8 +1098,7 @@ pub(super) mod tests {
             redirect_uri: "http://127.0.0.1:1".into(),
             registered_at: "2025-01-01T00:00:00.000Z".into(),
         };
-        keychain::save_tokens(&inner, &store.namespace, &token).unwrap();
-        keychain::save_client(&inner, &store.namespace, &client).unwrap();
+        keychain::save_credentials(&inner, &store.namespace, Some(&client), &token).unwrap();
         let faults = KeychainFaults::default();
         store.mode = StorageMode::Keychain;
         store.keyring = Box::new(Faulty(inner, faults.clone()));

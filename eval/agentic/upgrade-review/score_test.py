@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -58,6 +60,29 @@ class ScorerTests(unittest.TestCase):
                 (output / "candidate-probe.log").read_text(), "private diagnostic"
             )
 
+    def assert_rejected_output(self, root: Path, output: Path, message: str) -> None:
+        # Exercise the real argument parser without starting another interpreter.
+        argv = [
+            score.__file__,
+            "--baseline",
+            str(root / "baseline"),
+            "--repo",
+            str(root / "candidate"),
+            "--probe",
+            str(root / "probe.py"),
+            "--out",
+            str(output),
+        ]
+        stderr = StringIO()
+        with (
+            patch.object(sys, "argv", argv),
+            redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            score.main()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn(message, stderr.getvalue())
+
     def test_existing_score_is_not_overwritten(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -65,24 +90,7 @@ class ScorerTests(unittest.TestCase):
             output.mkdir()
             evidence = output / "score.json"
             evidence.write_text("original evidence\n")
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    str(Path(score.__file__)),
-                    "--baseline",
-                    str(root / "baseline"),
-                    "--repo",
-                    str(root / "candidate"),
-                    "--probe",
-                    str(root / "probe.py"),
-                    "--out",
-                    str(output),
-                ],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(completed.returncode, 2)
-            self.assertIn("already exists", completed.stderr)
+            self.assert_rejected_output(root, output, "already exists")
             self.assertEqual(evidence.read_text(), "original evidence\n")
 
     def test_scoring_output_cannot_modify_an_input_tree(self) -> None:
@@ -90,24 +98,7 @@ class ScorerTests(unittest.TestCase):
             root = Path(temporary)
             candidate = root / "candidate"
             candidate.mkdir()
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    str(Path(score.__file__)),
-                    "--baseline",
-                    str(root / "baseline"),
-                    "--repo",
-                    str(candidate),
-                    "--probe",
-                    str(root / "probe.py"),
-                    "--out",
-                    str(candidate / "score"),
-                ],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(completed.returncode, 2)
-            self.assertIn("outside", completed.stderr)
+            self.assert_rejected_output(root, candidate / "score", "outside")
             self.assertEqual(list(candidate.iterdir()), [])
 
     def test_null_missing_and_numeric_types_are_not_equal(self) -> None:

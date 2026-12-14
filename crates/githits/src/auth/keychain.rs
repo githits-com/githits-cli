@@ -2,7 +2,7 @@ use super::{ClientRegistration, StoredToken};
 #[cfg(not(target_os = "linux"))]
 use keyring_core::Entry;
 use keyring_core::Error;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
 const SERVICE: &str = "githits";
@@ -42,6 +42,7 @@ pub(super) trait Keyring: Send + Sync {
 pub(super) enum InactiveDelete {
     Done,
     NeedsPrompt,
+    Duplicate,
 }
 
 pub(super) struct SystemKeyring;
@@ -116,37 +117,32 @@ pub(super) fn load_client(
         .filter(ClientRegistration::is_complete))
 }
 
-pub(super) fn save_tokens(
+pub(super) fn save_credentials(
     storage: &dyn Keyring,
     namespace: &str,
+    client: Option<&ClientRegistration>,
     tokens: &StoredToken,
 ) -> keyring_core::Result<()> {
-    write_record(storage, namespace, Account::Tokens, tokens)
-}
-
-pub(super) fn save_client(
-    storage: &dyn Keyring,
-    namespace: &str,
-    client: &ClientRegistration,
-) -> keyring_core::Result<()> {
-    write_record(storage, namespace, Account::Client, client)
-}
-
-fn write_record(
-    storage: &dyn Keyring,
-    namespace: &str,
-    kind: Account,
-    record: &impl Serialize,
-) -> keyring_core::Result<()> {
-    let account = kind.name(namespace);
-    let value = serde_json::to_string(record).expect("credential record serializes to JSON");
+    let account = Account::Tokens.name(namespace);
+    let value = serde_json::to_string(tokens).expect("tokens serialize to JSON");
+    let registration = client.map(|record| {
+        (
+            Account::Client.name(namespace),
+            serde_json::to_string(record).expect("registration serializes to JSON"),
+        )
+    });
     read::with_wait_notice(|| {
         #[cfg(windows)]
         {
-            write_chunked(storage, &account, &value)
+            write_chunked(storage, &account, &value, registration)
         }
         #[cfg(not(windows))]
-        storage.write(&account, &value)
+        {
+            if let Some((key, client)) = registration {
+                storage.write(&key, &client)?;
+            }
+            storage.write(&account, &value)
+        }
     })
 }
 
@@ -277,11 +273,32 @@ fn delete_chunked(storage: &dyn Keyring, account: &str) -> keyring_core::Result<
 }
 
 #[cfg(any(windows, test))]
-fn write_chunked(storage: &dyn Keyring, account: &str, value: &str) -> keyring_core::Result<()> {
-    // The old sentinel only locates chunks to delete after the write. The
-    // value can be the only usable credential, so a read that times out skips
-    // that cleanup and never stops the write.
-    let old = old_sentinel(storage, account).unwrap_or_default();
+fn write_chunked(
+    storage: &dyn Keyring,
+    account: &str,
+    value: &str,
+    registration: Option<(String, String)>,
+) -> keyring_core::Result<()> {
+    // A replacement sign-in must locate both old records before touching
+    // either one. Rotation has already spent the previous refresh token.
+    let old = if let Some((key, client)) = registration {
+        let old_client = old_sentinel(storage, &key)?;
+        let old_tokens = old_sentinel(storage, account)?;
+        write_chunks(storage, &key, &client, old_client)?;
+        old_tokens
+    } else {
+        old_sentinel(storage, account).unwrap_or_default()
+    };
+    write_chunks(storage, account, value, old)
+}
+
+#[cfg(any(windows, test))]
+fn write_chunks(
+    storage: &dyn Keyring,
+    account: &str,
+    value: &str,
+    old: Option<(String, usize)>,
+) -> keyring_core::Result<()> {
     let chunks = split_chunks(value);
     if chunks.len() == 1 {
         storage.write(account, value)?;
@@ -341,6 +358,7 @@ mod tests {
         entries: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
         operations: std::sync::Mutex<Vec<String>>,
         refuse_commit: bool,
+        stalled: Option<&'static str>,
     }
 
     impl ChunkFixture {
@@ -359,6 +377,9 @@ mod tests {
 
     impl Keyring for ChunkFixture {
         fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+            if self.stalled == Some(account) {
+                return Err(read_timeout());
+            }
             Ok(self.entries.lock().unwrap().get(account).cloned())
         }
 
@@ -391,7 +412,7 @@ mod tests {
     fn windows_chunk_write_commits_last_and_preserves_old_value_on_failure() {
         let password = "x".repeat(1400);
         let fixture = ChunkFixture::seeded(false);
-        write_chunked(&fixture, "entry", &password).unwrap();
+        write_chunked(&fixture, "entry", &password, None).unwrap();
         let recovered = read_chunked("entry", |key| fixture.read(key))
             .unwrap()
             .unwrap();
@@ -409,7 +430,7 @@ mod tests {
         );
 
         let failed = ChunkFixture::seeded(true);
-        assert!(write_chunked(&failed, "entry", &password).is_err());
+        assert!(write_chunked(&failed, "entry", &password, None).is_err());
         let previous = read_chunked("entry", |key| failed.read(key)).unwrap();
         assert_eq!(previous.as_deref(), Some("fake-old-password"));
         assert!(
@@ -423,7 +444,59 @@ mod tests {
     }
 
     #[test]
-    fn windows_chunk_write_proceeds_and_delete_stops_when_the_sentinel_read_times_out() {
+    fn windows_sign_in_replaces_both_records_and_cleans_up_old_chunks() {
+        let storage = ChunkFixture::seeded(false);
+        storage.entries.lock().unwrap().extend([
+            ("client".into(), "CHUNKED:old:2".into()),
+            ("client:chunk:old:0".into(), "old-".into()),
+            ("client:chunk:old:1".into(), "registration".into()),
+        ]);
+        let tokens = "t".repeat(1400);
+        let client = "c".repeat(1300);
+        write_chunked(
+            &storage,
+            "entry",
+            &tokens,
+            Some(("client".into(), client.clone())),
+        )
+        .unwrap();
+        for (account, expected) in [("entry", tokens), ("client", client)] {
+            assert_eq!(
+                read_chunked(account, |key| storage.read(key)).unwrap(),
+                Some(expected)
+            );
+            for i in 0..2 {
+                assert!(
+                    storage
+                        .read(&format!("{account}:chunk:old:{i}"))
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn windows_sign_in_timeout_keeps_old_chunks_reachable_for_logout() {
+        for account in ["client", "entry"] {
+            let mut storage = ChunkFixture::seeded(false);
+            storage.stalled = Some(account);
+            let result = write_chunked(
+                &storage,
+                "entry",
+                "replacement",
+                Some(("client".into(), "new registration".into())),
+            );
+            assert!(is_read_timeout(&result.unwrap_err()));
+            assert!(storage.operations.lock().unwrap().is_empty());
+            storage.stalled = None;
+            delete_chunked(&storage, "entry").unwrap();
+            assert!(storage.entries.lock().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn windows_rotation_proceeds_and_delete_stops_when_the_sentinel_read_times_out() {
         #[derive(Default)]
         struct StalledSentinel(std::sync::Mutex<Vec<String>>);
 
@@ -444,7 +517,7 @@ mod tests {
         }
 
         let storage = StalledSentinel::default();
-        write_chunked(&storage, "entry", &"x".repeat(1400)).unwrap();
+        write_chunked(&storage, "entry", &"x".repeat(1400), None).unwrap();
         let writes = storage.0.lock().unwrap().clone();
         assert_eq!(writes.len(), 3);
         assert!(

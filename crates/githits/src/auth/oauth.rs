@@ -82,7 +82,7 @@ pub(super) struct Endpoints {
 }
 
 pub(super) fn transport() -> Result<Client, Failure> {
-    Client::builder()
+    crate::proxy::client_builder()?
         .timeout(OAUTH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())

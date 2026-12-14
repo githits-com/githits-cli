@@ -41,6 +41,8 @@ Deprecated compatibility commands may continue to use the legacy
 `fetchCodeContext`, `getDocPage`, and `listRepoFiles` roots, but those roots are
 not fallback paths for compact reads or lists.
 
+The TypeScript local stdio MCP server checks session and storage configuration at startup. Discovery, tool listing and `quick_start` remain available with malformed proxy, environment selector or service URL settings. The first network operation checks the proxy and OAuth namespace, then resolves the REST or package/source endpoint it needs. Direct CLI requests validate network configuration before automatic sign-in. When native proxy support is enabled, Node itself can reject malformed proxy settings before starting the CLI.
+
 Network URL validation is deferred until a network-capable path resolves or uses the endpoint. Local-only recovery paths such as help, version output, `doctor`, uninstall, auth metadata cleanup, and `logout` remain available when an endpoint override or `GITHITS_ENV` is malformed. `doctor` reports an invalid selector; auth composition rejects it before discovery, registration, exchange, or refresh requests. Storage-only local inspection and cleanup do not validate the selector or URLs. If the selector is invalid and no `GITHITS_MCP_URL` override is set, those recovery paths use the production MCP storage namespace; this fallback cannot route a network request. A bad network setting must not prevent diagnostics or credential removal.
 
 Settings appends its route to the same normalized Accounts base that doctor
@@ -55,6 +57,36 @@ The selected MCP URL is also used as the storage key for tokens and client regis
 OAuth endpoint discovery appends `/.well-known/oauth-authorization-server` to
 that URL's path and omits its query and fragment. Credential lookup uses the
 configured namespace with the usual trailing-slash handling.
+
+## Native proxy settings
+
+The native CLI and local MCP use the [CLI proxy contract](cli-commands.md#proxy-support)
+for the public API, account settings, OAuth and npm update checks. Set
+`HTTP_PROXY` for HTTP and `HTTPS_PROXY` for HTTPS. HTTPS falls back to
+`HTTP_PROXY`. A lowercase variable takes precedence over its uppercase
+equivalent, including when empty.
+
+`NO_PROXY` accepts comma- or whitespace-separated hosts, optionally with a
+port. A domain, `.domain` and `*.domain` match that domain and its subdomains.
+Use brackets for IPv6 with a port. A standalone `*` entry bypasses every proxy.
+
+The native client adds two extensions to the TypeScript fallback. It uses
+`ALL_PROXY` (or `all_proxy`) only after the scheme-specific choices and the
+HTTPS fallback to `HTTP_PROXY`. If that fallback reaches an invalid or
+unsupported `ALL_PROXY`, the request goes direct. `GITHITS_DEBUG=http-request`
+reports why it was ignored once per process, without printing its value.
+The native client also accepts CIDR networks in `NO_PROXY`
+for IP literal destinations, such as `127.0.0.0/8` or `::1/128`.
+
+Proxy URLs must use HTTP or HTTPS. Login and authenticated network commands
+validate both `HTTP_PROXY` and `HTTPS_PROXY` before reading the session.
+MCP discovery works with invalid proxy settings. So does `auth token` when
+it reads `GITHITS_API_TOKEN` or a usable stored token. If an expired token
+needs refresh, `auth token` reports invalid proxy settings as `INVALID_ARGUMENT`.
+When `auth status` needs to refresh, it surfaces configuration errors and still
+reports an expired session for transient exchange failures. Configuration
+errors identify the variable. Transport errors omit proxy URLs and credentials.
+Update checks remain best effort.
 
 ## Native TLS trust
 
@@ -374,7 +406,7 @@ remains a compatibility alias for `githits uninstall`.
 
 - Parsing flow first attempts strict JSON, then falls back to JSONC parsing.
 - If parsing still fails, setup reports a parse error and leaves the file unchanged.
-- Successful setup and uninstall writes are still emitted as canonical JSON with 2-space indentation and a trailing newline.
+- Setup and uninstall [edit existing JSON and JSONC in place](init-guidance-and-expanded-agent-support.md#json-and-jsonc-configuration-edits). New files use two-space JSON with a trailing newline.
 - Uninstall removes only GitHits/case-variant server entries and leaves other MCP servers, config files, and directories in place.
 
 ## Key Reference Files

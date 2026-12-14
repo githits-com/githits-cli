@@ -821,6 +821,17 @@ fn code_diff_mcp_renders_a_typed_missing_version_action() {
     );
 }
 
+fn initialize_mcp(input: &mut impl Write, output: &mut std::io::Lines<impl BufRead>) {
+    writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"wire","version":"1"}}})).unwrap();
+    let response: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
+    assert_eq!(response["id"], 1);
+    writeln!(
+        input,
+        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+    )
+    .unwrap();
+}
+
 fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
     let mut child = command
         .args(["mcp", "start"])
@@ -831,14 +842,7 @@ fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
         .unwrap();
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-    writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"wire","version":"1"}}})).unwrap();
-    let response: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
-    assert_eq!(response["id"], 1);
-    writeln!(
-        input,
-        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
-    )
-    .unwrap();
+    initialize_mcp(&mut input, &mut output);
     writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
     let response: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
     drop(input);
@@ -1808,6 +1812,280 @@ fn oauth_test_server(
     (url, server)
 }
 
+fn proxy_cli(home: &std::path::Path, proxy: &str) -> Command {
+    let mut cli = file_auth_cli(home, "http://127.0.0.1:1");
+    cli.env("npm_lifecycle_event", "npx")
+        .env("HTTP_PROXY", proxy)
+        .env("NO_PROXY", "")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("ALL_PROXY");
+    #[cfg(not(windows))]
+    for key in ["http_proxy", "https_proxy", "no_proxy", "all_proxy"] {
+        cli.env_remove(key);
+    }
+    cli
+}
+
+#[test]
+fn proxy_configuration_is_lazy_and_redacted() {
+    let home = tempfile::tempdir().unwrap();
+    let cli = || {
+        let mut cli = proxy_cli(
+            home.path(),
+            "ftp://hidden:private@localhost/secret?q#fragment",
+        );
+        cli.env("GITHITS_API_TOKEN", "fake-token")
+            .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1");
+        cli
+    };
+    let local = cli().args(["auth", "token"]).output().unwrap();
+    assert!(local.status.success());
+    assert_eq!(local.stdout, b"fake-token\n");
+    let guide = call_mcp_tool(&mut cli(), "quick_start", serde_json::json!({}));
+    assert!(guide["content"][0]["text"].is_string());
+    let remote = cli()
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(remote.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&remote.stderr).unwrap();
+    assert_eq!(
+        error["error"].as_str().unwrap().to_ascii_uppercase(),
+        "HTTP_PROXY MUST BE AN HTTP:// OR HTTPS:// PROXY URL."
+    );
+    assert!(!String::from_utf8_lossy(&remote.stderr).contains("hidden"));
+}
+
+#[test]
+fn proxy_validation_precedes_login_storage_writes() {
+    let home = tempfile::tempdir().unwrap();
+    let store = home.path().join("githits/auth");
+    save_auth_fixture(&store, "http://127.0.0.1:1", None);
+    let result = proxy_cli(home.path(), "ftp://hidden:private@localhost/secret")
+        .args(["login", "--no-browser", "--force"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .to_ascii_lowercase()
+            .contains("http_proxy must be an http:// or https:// proxy url.")
+    );
+    assert!(result.stdout.is_empty());
+    assert!(!store.join("metadata.json").exists());
+}
+
+#[test]
+fn proxy_routes_oauth_and_accounts_requests() {
+    let home = tempfile::tempdir().unwrap();
+    let scope = "http://127.0.0.1:1";
+    save_auth_fixture(
+        &home.path().join("githits/auth"),
+        scope,
+        Some("2025-01-01T01:00:00.000Z"),
+    );
+    let (proxy, server) = oauth_test_server(|_| {
+        vec![
+            oauth_metadata(scope),
+            (
+                "200 OK",
+                r#"{"access_token":"fake-fresh-access","expires_in":9000}"#.into(),
+            ),
+            ("503 Service Unavailable", "{}".into()),
+        ]
+    });
+    let output = proxy_cli(home.path(), &proxy)
+        .args(["auth", "token"])
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"fake-fresh-access\n");
+    let output = proxy_cli(home.path(), &proxy)
+        .env("GITHITS_ACCOUNTS_URL", scope)
+        .env("GITHITS_API_TOKEN", "fake-token")
+        .args(["settings", "show", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let requests = server.join().unwrap();
+    assert!(requests[0].starts_with(&format!(
+        "GET {scope}/.well-known/oauth-authorization-server "
+    )));
+    assert!(requests[1].starts_with(&format!("POST {scope}/token ")));
+    assert!(requests[2].starts_with(&format!("GET {scope}/functions/v1/settings/me ")));
+}
+
+#[test]
+fn proxy_tunnels_https_api_with_http_fallback_and_redacts_failures() {
+    let home = tempfile::tempdir().unwrap();
+    let (proxy, server) =
+        oauth_test_server(|_| vec![("407 Proxy Authentication Required", "{}".into())]);
+    let proxy = format!(
+        "{}/private-path?private-query#private-fragment",
+        proxy.replace("http://", "http://private-user:private-pass@")
+    );
+    let output = proxy_cli(home.path(), &proxy)
+        .env("GITHITS_PUBLIC_API_URL", "https://127.0.0.1:1")
+        .env("ALL_PROXY", "http://127.0.0.1:1")
+        .env("GITHITS_API_TOKEN", "fake-token")
+        .env("GITHITS_DEBUG", "*")
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private-"));
+    let request = &server.join().unwrap()[0];
+    assert!(request.starts_with("CONNECT 127.0.0.1:1 "));
+    assert!(
+        request
+            .to_ascii_lowercase()
+            .contains("proxy-authorization: basic ")
+    );
+    assert!(!request.contains("fake-token"));
+}
+
+#[test]
+fn proxy_errors_precede_sign_in_and_expired_status() {
+    let home = tempfile::tempdir().unwrap();
+    let settings = proxy_cli(home.path(), "wrong")
+        .args(["settings", "show", "--json"])
+        .output()
+        .unwrap();
+    let error: Value = serde_json::from_slice(&settings.stderr).unwrap();
+    assert_eq!(error["code"], "INVALID_ARGUMENT");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .to_ascii_lowercase()
+            .contains("http_proxy")
+    );
+    save_auth_fixture(
+        &home.path().join("githits/auth"),
+        "http://127.0.0.1:1",
+        Some("2025-01-01T01:00:00Z"),
+    );
+    let status = proxy_cli(home.path(), "")
+        .env("HTTPS_PROXY", "wrong")
+        .args(["auth", "status"])
+        .output()
+        .unwrap();
+    assert_eq!(status.status.code(), Some(1));
+    assert!(status.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&status.stderr)
+            .to_ascii_lowercase()
+            .contains("https_proxy")
+    );
+}
+
+#[test]
+fn proxy_invalid_all_is_ignored_only_when_needed() {
+    let home = tempfile::tempdir().unwrap();
+    let cli = || {
+        let mut cli = proxy_cli(home.path(), "");
+        cli.env("ALL_PROXY", "socks5://hidden:private@localhost/private")
+            .env("GITHITS_API_TOKEN", "fake-token")
+            .env("GITHITS_DEBUG", "http-request");
+        cli
+    };
+    let (proxy, server) = oauth_test_server(|_| vec![("502 Bad Gateway", "{}".into())]);
+    let https = cli()
+        .env("HTTPS_PROXY", proxy)
+        .env("GITHITS_PUBLIC_API_URL", "https://127.0.0.1:1")
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&https.stderr)
+            .to_ascii_lowercase()
+            .contains("all_proxy")
+    );
+    assert!(server.join().unwrap()[0].starts_with("CONNECT 127.0.0.1:1 "));
+    let (origin, server) = oauth_test_server(|_| vec![("200 OK", EXPRESS.into())]);
+    let direct = cli()
+        .env("GITHITS_PUBLIC_API_URL", origin)
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert!(direct.status.success());
+    assert!(server.join().unwrap()[0].starts_with("GET /"));
+    let debug = String::from_utf8(direct.stderr)
+        .unwrap()
+        .to_ascii_lowercase();
+    assert_eq!(debug.matches("all_proxy").count(), 1);
+    assert!(!debug.contains("hidden") && !debug.contains("private"));
+}
+
+#[test]
+fn proxy_all_is_the_last_fallback() {
+    let home = tempfile::tempdir().unwrap();
+    let (proxy, server) = oauth_test_server(|_| vec![("200 OK", EXPRESS.into())]);
+    let output = proxy_cli(home.path(), "")
+        .env("ALL_PROXY", &proxy)
+        .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+        .env("GITHITS_API_TOKEN", "fake-token")
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(server.join().unwrap()[0].starts_with("GET http://127.0.0.1:1/"));
+}
+
+#[test]
+fn proxy_bypass_keeps_proxy_authorization_off_the_origin() {
+    for subnet in [true, false] {
+        let home = tempfile::tempdir().unwrap();
+        let (origin, server) = oauth_test_server(|_| vec![("200 OK", EXPRESS.into())]);
+        let output = proxy_cli(home.path(), "http://fixture:password@127.0.0.1:1")
+            .env(
+                "NO_PROXY",
+                format!(
+                    "example.test {}",
+                    if subnet {
+                        "127.0.0.0/8"
+                    } else {
+                        origin.trim_start_matches("http://")
+                    }
+                ),
+            )
+            .env("GITHITS_PUBLIC_API_URL", &origin)
+            .env("GITHITS_API_TOKEN", "fake-token")
+            .args(["pkg", "info", "npm:express", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let request = &server.join().unwrap()[0];
+        assert!(request.starts_with("GET /"));
+        assert!(!request.to_ascii_lowercase().contains("proxy-authorization"));
+    }
+}
+
+#[test]
+fn proxy_update_check_prefers_https_proxy() {
+    let home = tempfile::tempdir().unwrap();
+    let (proxy, server) = oauth_test_server(|_| vec![("502 Bad Gateway", "{}".into())]);
+    // Keep stdio open until the background check connects, independent of the exit flush budget.
+    let mut child = proxy_cli(home.path(), "http://127.0.0.1:1")
+        .env_remove("npm_lifecycle_event")
+        .env_remove("npm_command")
+        .env("HTTPS_PROXY", proxy)
+        .env("GITHITS_DISABLE_SKILL_UPDATE", "1")
+        .args(["mcp", "start"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap()).lines();
+    initialize_mcp(child.stdin.as_mut().unwrap(), &mut stdout);
+    let requests = server.join();
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    assert!(requests.unwrap()[0].starts_with("CONNECT registry.npmjs.org:443 "));
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+}
+
 fn oauth_metadata(url: &str) -> (&'static str, String) {
     (
         "200 OK",
@@ -1998,9 +2276,10 @@ fn login_rejects_incomplete_registration_without_opening_a_browser() {
 #[test]
 fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
     let home = tempfile::tempdir().unwrap();
-    let (scope, server) = oauth_test_server(|url| {
+    let scope = String::from("http://127.0.0.1:1");
+    let (proxy, server) = oauth_test_server(|_| {
         vec![
-            oauth_metadata(url),
+            oauth_metadata(&scope),
             (
                 "200 OK",
                 r#"{"client_id":"fake-new-client","client_secret":"fake-new-secret"}"#.into(),
@@ -2016,7 +2295,7 @@ fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = reservation.local_addr().unwrap();
     drop(reservation);
-    let mut child = file_auth_cli(home.path(), &scope)
+    let mut child = proxy_cli(home.path(), &proxy)
         .args(["login", "--force", "--no-browser", "--port"])
         .arg(address.port().to_string())
         .stdout(Stdio::piped())
@@ -2078,7 +2357,8 @@ fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
     );
     assert_eq!(lines.collect::<Vec<_>>(), [""]);
     let requests = server.join().unwrap();
-    assert!(requests[2].starts_with("POST /token "));
+    assert!(requests[1].starts_with(&format!("POST {scope}/register ")));
+    assert!(requests[2].starts_with(&format!("POST {scope}/token ")));
     assert!(requests[2].contains("grant_type=authorization_code"));
 
     assert!(auth_path.is_dir());
@@ -2277,7 +2557,7 @@ fn auth_token_surfaces_invalid_environment_only_when_refresh_needs_it() {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     assert_eq!(output.stderr, b"Invalid GITHITS_ENV: use prod or dev.\n");
-    assert!(run("status").stdout.starts_with(b"Token expired."));
+    assert_eq!(run("status").stderr, output.stderr);
 }
 
 #[test]

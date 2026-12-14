@@ -107,6 +107,7 @@ export async function refreshExpiredToken(
   authService: AuthService,
   authStorage: LockingAuthStorage,
   mcpUrl: string,
+  authDiagnostics: AuthDiagnosticsStore,
   refreshFailureMode:
     | "throw-exchange-errors"
     | "return-undefined" = "return-undefined",
@@ -115,6 +116,7 @@ export async function refreshExpiredToken(
     authService,
     authStorage,
     mcpUrl,
+    authDiagnostics,
     refreshFailureMode,
   });
   return manager.refreshExpired();
@@ -407,6 +409,7 @@ export class TokenManager implements TokenProvider {
     }
 
     this.cachedToken = null;
+    await this.authDiagnostics?.recordClear(this.mcpUrl, `terminal_${reason}`);
     if (reason === "invalid_client") {
       await withTelemetrySpan(
         "token-manager.clear-invalid-client",
@@ -414,8 +417,6 @@ export class TokenManager implements TokenProvider {
         { reason: "terminal_invalid_client" },
       ).catch(rethrowKeychainReadTimeout);
     }
-
-    await this.authDiagnostics?.recordClear(this.mcpUrl, `terminal_${reason}`);
 
     return refreshResult(undefined, false, true);
   }

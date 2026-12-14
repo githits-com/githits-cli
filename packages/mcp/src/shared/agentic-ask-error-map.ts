@@ -16,7 +16,7 @@ import {
 import { mapGitHitsServiceError } from "./githits-service-error-map.js";
 import type { MappedError } from "./mapped-error.js";
 import { mapProviderReauthenticationError } from "./provider-reauthentication-error-map.js";
-import { mapSessionIdError } from "./session-id-error-map.js";
+import { mapRequestConfigError } from "./request-config-error-map.js";
 import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
 
 export interface AgenticAskMappedError {
@@ -35,8 +35,8 @@ export function mapAgenticAskError(
   const recovery = `Open Agent sessions ${location} and select the Research call for your question.`;
   const providerError = mapProviderReauthenticationError(error);
   if (providerError) return { mapped: providerError };
-  const sessionError = mapSessionIdError(error);
-  if (sessionError) return { mapped: sessionError };
+  const configError = mapRequestConfigError(error);
+  if (configError) return { mapped: configError };
   const termsError = mapTermsAcceptanceError(error);
   if (termsError) return { mapped: termsError };
 

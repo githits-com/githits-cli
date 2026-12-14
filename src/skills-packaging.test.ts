@@ -240,6 +240,7 @@ describe("agent skills packaging", () => {
 
     expectContainsAll(content, [
       "Authentication Timeout",
+      "Retry hosted sign-in in the same host",
       "keychain",
       "login --no-browser",
       "GITHITS_API_TOKEN",
@@ -249,7 +250,7 @@ describe("agent skills packaging", () => {
       "CLI-emitted verification instruction",
       "Preserve `--project`",
       "`--no-guidance`",
-      "Skip local CLI authentication for Cursor-only setup",
+      "Skip local CLI authentication for hosted-only setup",
       "Cursor-managed OAuth and tool discovery",
     ]);
   });
@@ -289,7 +290,22 @@ describe("agent skills packaging", () => {
       "stop onboarding without installing or starting authentication",
       "https://mcp.githits.com",
       "Cursor-managed OAuth",
-      "cursor-agent mcp list-tools GitHits",
+      "agent mcp list-tools GitHits",
+      "Customize > MCPs",
+      "direct CLI with skills, or Exit",
+      "bypass that guidance question",
+      "preserves existing CLI skills",
+      "--keep-guidance",
+      "workspace, private and modified code",
+      "`--remote` for hosted MCP",
+      "`--local` for local stdio",
+      "manual_action_required",
+      "Offer Claude Desktop as a separate manual option",
+      "automatically managed tools",
+      "unchanged local connection",
+      "https://claude.ai/directory/githits",
+      "managed_by_host",
+      "remoteAuth",
       "new Cursor Agent chat",
     ]);
     const reviewIndex = content.indexOf("show the install review before");

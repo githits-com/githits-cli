@@ -28,6 +28,11 @@ WARNING = textwrap.fill(
     "your logout command with GITHITS_AUTH_STORAGE=keychain. "
     "Approve any prompt to finish keychain cleanup.", 80
 ) + "\n"
+DUPLICATES = ("duplicate", "duplicate-locked", "duplicate-unlocked")
+DUPLICATE_WARNING = textwrap.fill(
+    "The system keychain holds duplicate entries for your OAuth tokens. "
+    f"In your keychain manager, remove all matching GitHits entries for {SCOPE}.", 80
+) + "\n"
 INVALID_DOCUMENT = '{"version":2,"tokens":{}}'
 REQUIRES_INTERACTION = (
     "locked", "delete-prompt", "relock", "invalid-file",
@@ -127,11 +132,11 @@ def serve(scenario):
     DBusGMainLoop(set_as_default=True)
     bus = dbus.service.BusName(DESTINATION, bus=dbus.SessionBus())
     items = [
-        Item(bus, "tokens", "tokens", scenario, locked=scenario in ("locked", "active", "invalid-file")),
+        Item(bus, "tokens", "tokens", scenario, locked=scenario in ("locked", "active", "invalid-file", "duplicate-locked")),
         Item(bus, "client", "client", scenario),
     ]
-    if scenario == "duplicate":
-        items.append(Item(bus, "duplicate", "tokens", scenario, locked=True))
+    if scenario in DUPLICATES:
+        items.append(Item(bus, "duplicate", "tokens", scenario, locked=scenario != "duplicate-unlocked"))
     service = SecretService(bus, items, scenario)
     prompt = Prompt(bus, items, scenario)
     GLib.MainLoop().run()
@@ -210,7 +215,7 @@ def verify(command, scenario, transport, bus_address="standard"):
         expected = ["Search tokens"]
         if scenario == "active":
             expected.extend(["Unlock tokens", "Prompt"])
-        if scenario not in ("locked", "duplicate", "invalid-file"):
+        if scenario not in ("locked", *DUPLICATES, "invalid-file"):
             expected.append("Delete tokens")
         expected.extend(["Search client", "Delete client"])
         assert trace == expected, (scenario, trace, result.stderr)
@@ -222,6 +227,8 @@ def verify(command, scenario, transport, bus_address="standard"):
             assert result.returncode == 0, (scenario, result.returncode, result.stderr)
             assert result.stdout == "Logged out.\n", (scenario, result.stdout)
             expected_warning = WARNING if scenario in REQUIRES_INTERACTION else ""
+            if scenario in DUPLICATES and command[0] != "node":
+                expected_warning = DUPLICATE_WARNING
             assert result.stderr == expected_warning, (scenario, result.stderr)
         assert_plaintext_cleared(home, invalid_file=scenario == "invalid-file")
         assert not (home / ".githits/auth.lock").exists()
@@ -274,6 +281,8 @@ if __name__ == "__main__":
             for case in ("locked", "unlocked", "duplicate", "relock", "delete-prompt", "active", "invalid-file"):
                 verify(command, case, "path")
             verify(command, "locked", "abstract")
+        for case in ("duplicate-locked", "duplicate-unlocked"):
+            verify(native, case, "path")
         verify(typescript, "locked", "path", bus_address="alternate")
         verify(typescript, "locked", "path", bus_address="empty")
         verify_stalled_hello(typescript)
