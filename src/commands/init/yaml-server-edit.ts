@@ -1,0 +1,289 @@
+import { isDeepStrictEqual } from "node:util";
+import {
+  type Document,
+  isMap,
+  isScalar,
+  parse,
+  stringify,
+  type YAMLMap,
+} from "yaml";
+
+type Member = YAMLMap.Parsed["items"][number];
+
+interface Edit {
+  start: number;
+  end: number;
+  text: string;
+}
+
+function indent(source: string, offset: number): string {
+  const start = source.lastIndexOf("\n", offset - 1) + 1;
+  return source.slice(start, offset).match(/^ */)?.[0] ?? "";
+}
+
+function flow(value: unknown): string {
+  return stringify(value, { collectionStyle: "flow", lineWidth: 0 }).trimEnd();
+}
+
+function block(
+  value: unknown,
+  padding: string,
+  unit: number,
+  newline: string,
+): string {
+  return stringify(value, { indent: unit, lineWidth: 0 })
+    .trimEnd()
+    .replaceAll("\n", newline + padding);
+}
+
+function insert(offset: number, text: string): Edit {
+  return { start: offset, end: offset, text };
+}
+
+// The concrete token stream distinguishes a separator from a comma inside
+// a comment, quoted key, or nested flow collection.
+function commas(map: YAMLMap.Parsed): number[] {
+  if (map.srcToken?.type !== "flow-collection") return [];
+  return map.srcToken.items.flatMap((item) =>
+    item.start.filter((t) => t.type === "comma").map((t) => t.offset),
+  );
+}
+
+function append(
+  source: string,
+  map: YAMLMap.Parsed,
+  entry: Record<string, unknown>,
+  unit: number,
+  newline: string,
+): Edit[] {
+  const [start, end] = map.range;
+  const padding = indent(source, start);
+  if (!map.flow) {
+    const terminated = source[end - 1] === "\n";
+    const text = padding + block(entry, padding, unit, newline);
+    return [insert(end, terminated ? text + newline : newline + text)];
+  }
+  const last = map.items.at(-1);
+  const close = end - 1;
+  const line = source.lastIndexOf("\n", close - 1) + 1;
+  const edits: Edit[] = [];
+  const trailing = !!last && commas(map).length === map.items.length;
+  if (last && !trailing)
+    edits.push(insert((last.value ?? last.key).range[1], ","));
+  const text = flow(entry).slice(2, -2) + (trailing ? "," : "");
+  if (line > start && !source.slice(line, close).trim()) {
+    const pad =
+      last && source.slice(start, last.key.range[0]).includes("\n")
+        ? indent(source, last.key.range[0])
+        : source.slice(line, close) + " ".repeat(unit);
+    edits.push(insert(line, pad + text + newline));
+  } else {
+    const offset = start + 1 + source.slice(start + 1, close).trimEnd().length;
+    edits.push(insert(offset, (last ? " " : "") + text));
+  }
+  return edits;
+}
+
+// Implicit nulls have zero-width ranges, sometimes after a comment.
+// Insert immediately after the colon instead of replacing that range.
+function setEmpty(pair: Member, value: unknown): Edit {
+  const colon = pair.srcToken?.sep?.find(
+    (token) => token.type === "map-value-ind",
+  );
+  return colon
+    ? insert(colon.offset + 1, ` ${flow(value)}`)
+    : insert(pair.key.range[1], `: ${flow(value)}`);
+}
+
+function replace(
+  source: string,
+  pair: Member,
+  name: string,
+  value: Record<string, unknown>,
+  unit: number,
+  newline: string,
+): Edit[] {
+  const [start, end] = pair.key.range;
+  const edits: Edit[] = [{ start, end, text: name }];
+  if (!pair.value || pair.value.range[0] === pair.value.range[1])
+    return [...edits, setEmpty(pair, value)];
+  const [from, to] = pair.value.range;
+  if (source.slice(end, from).includes("\n")) {
+    const padding = indent(source, from);
+    const suffix = source.slice(from, to).match(/\r?\n$/)?.[0] ?? "";
+    edits.push({
+      start: from,
+      end: to,
+      text: block(value, padding, unit, newline) + suffix,
+    });
+  } else {
+    edits.push({ start: from, end: to, text: flow(value) });
+  }
+  return edits;
+}
+
+function removeBlock(source: string, pair: Member, empty: boolean): Edit {
+  const start = pair.key.range[0];
+  const end = (pair.value ?? pair.key).range[1];
+  const text = empty ? "{}" : "";
+  const finish =
+    source[end - 1] === "\n" ? end - (source[end - 2] === "\r" ? 2 : 1) : end;
+  const comments =
+    pair.srcToken?.sep?.filter(
+      (token) => token.type === "comment" && token.offset < finish,
+    ) ?? [];
+  if (comments.length) {
+    const padding = indent(source, start);
+    const newline = source.includes("\r\n") ? "\r\n" : "\n";
+    const kept = comments.map((token) => token.source).join(newline + padding);
+    return { start, end: finish, text: empty ? `{} ${kept}` : kept };
+  }
+  if (empty) return { start, end: finish, text };
+  const line = source.lastIndexOf("\n", start - 1) + 1;
+  const suffix = /^[ \t]*(?:\r?\n|$)/.exec(source.slice(finish));
+  return suffix
+    ? { start: line, end: finish + suffix[0].length, text }
+    : { start, end: finish, text };
+}
+
+function removeFlow(
+  source: string,
+  map: YAMLMap.Parsed,
+  removed: Set<Member>,
+): Edit[] {
+  const separators = commas(map);
+  const edits: Edit[] = [];
+  let retained = 0;
+  for (const [index, pair] of map.items.entries()) {
+    if (!removed.has(pair)) {
+      retained++;
+      continue;
+    }
+    const start = pair.key.range[0];
+    const end = (pair.value ?? pair.key).range[1];
+    const gap =
+      source.slice(map.range[0], start).match(/,([ \t]+)$/)?.[1] ?? "";
+    const line = source.lastIndexOf("\n", start - 1) + 1;
+    const comma = separators[index];
+    const through = comma === end ? end + 1 : end;
+    const nl = /^[ \t]*\r?\n/.exec(source.slice(through));
+    if (line > map.range[0] && !source.slice(line, start).trim() && nl) {
+      edits.push({ start: line, end: through + nl[0].length, text: "" });
+    } else {
+      edits.push({ start: start - gap.length, end: through, text: "" });
+    }
+    if (comma !== undefined && comma !== end)
+      edits.push({ start: comma, end: comma + 1, text: "" });
+    const next = map.items[index + 1];
+    if (!retained && comma !== undefined && next && !removed.has(next)) {
+      const stop = next.key.range[0];
+      if (/^[ \t]+$/.test(source.slice(comma + 1, stop)))
+        edits.push({ start: comma + 1, end: stop, text: "" });
+    }
+  }
+  if (separators.length < map.items.length) {
+    const last = map.items.findLastIndex((pair) => !removed.has(pair));
+    const offset = separators[last];
+    if (offset !== undefined)
+      edits.push({ start: offset, end: offset + 1, text: "" });
+  }
+  return edits;
+}
+
+function patch(
+  source: string,
+  root: YAMLMap.Parsed,
+  key: string,
+  name: string,
+  value: Record<string, unknown> | undefined,
+): Edit[] {
+  const newline = source.includes("\r\n") ? "\r\n" : "\n";
+  const section = root.items.find(
+    (p) => isScalar(p.key) && p.key.value === key,
+  );
+  const map = section?.value;
+  const unit =
+    root.items
+      .map((pair) =>
+        pair.value && isMap(pair.value) && !pair.value.flow
+          ? indent(source, pair.value.range[0]).length -
+            indent(source, pair.key.range[0]).length
+          : 0,
+      )
+      .find((n) => n > 0) ?? 2;
+  const entry = { [name]: value };
+  if (!section) return append(source, root, { [key]: entry }, unit, newline);
+  if (!isMap(map)) {
+    if (!map || map.range[0] === map.range[1])
+      return [setEmpty(section, entry)];
+    const [start, end] = map.range;
+    return [{ start, end, text: flow(entry) }];
+  }
+  const matches = map.items.filter(
+    (pair) =>
+      isScalar(pair.key) &&
+      typeof pair.key.value === "string" &&
+      pair.key.value.toLowerCase() === name.toLowerCase(),
+  );
+  if (!matches.length) return append(source, map, entry, unit, newline);
+  const edits: Edit[] = [];
+  const first = matches[0];
+  if (first && value) {
+    edits.push(...replace(source, first, name, value, unit, newline));
+    matches.shift();
+  }
+  if (map.flow) edits.push(...removeFlow(source, map, new Set(matches)));
+  else
+    for (const [index, pair] of matches.entries())
+      edits.push(
+        removeBlock(
+          source,
+          pair,
+          index === 0 && matches.length === map.items.length,
+        ),
+      );
+  return edits;
+}
+
+/** Only the server entry belongs to setup. Verify every other setting before writing. */
+export function editYamlServer(
+  original: string,
+  doc: Document.Parsed,
+  key: string,
+  name: string,
+  value: Record<string, unknown> | undefined,
+): string {
+  const bom = original.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const source = original.slice(bom.length);
+  if (!source.trim())
+    return (
+      bom +
+      stringify({ [key]: { [name]: value } }).replaceAll(
+        "\n",
+        source.includes("\r\n") ? "\r\n" : "\n",
+      )
+    );
+  try {
+    const root = doc.contents;
+    if (!isMap(root)) throw new Error();
+    const expected = doc.toJS();
+    const servers = { ...expected[key] };
+    for (const k of Object.keys(servers))
+      if (k.toLowerCase() === name.toLowerCase()) delete servers[k];
+    if (value) servers[name] = value;
+    expected[key] = servers;
+    const edits = patch(source, root, key, name, value);
+    let result = source;
+    // Apply later source ranges first. At a shared offset the comma
+    // must precede the added member, so apply the member first.
+    for (const edit of edits.reverse().sort((a, b) => b.start - a.start))
+      result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
+    if (!value && !source.endsWith("\n")) result = result.replace(/\r?\n$/, "");
+    if (!isDeepStrictEqual(parse(result), expected)) throw new Error();
+    return bom + result;
+  } catch {
+    throw new Error(
+      "Cannot edit the GitHits YAML entry while preserving other settings. File left unchanged.",
+    );
+  }
+}

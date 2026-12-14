@@ -46,6 +46,7 @@ import {
   type UninstallChange,
 } from "./setup-format.js";
 import { editTomlServer } from "./toml-server-edit.js";
+import { editYamlServer } from "./yaml-server-edit.js";
 
 /** Shared fields for a read-only command setup check. */
 interface CommandSetupCheckFields {
@@ -298,7 +299,7 @@ function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
 
   let doc: Document.Parsed;
   try {
-    doc = parseDocument(source);
+    doc = parseDocument(source, { keepSourceTokens: true });
   } catch (err) {
     return {
       status: "error",
@@ -368,52 +369,7 @@ function yamlNodeToJsValue(value: unknown): unknown {
   return value;
 }
 
-function createEmptyYamlMapNode(): YAMLMap<unknown, unknown> {
-  const map = parseDocument("{}\n").contents;
-  if (!map || !isMap(map)) {
-    throw new Error("Failed to initialize YAML object node");
-  }
-  return map;
-}
-
-function ensureYamlServersMapForSetup(
-  root: YAMLMap<unknown, unknown>,
-  serversKey: string,
-): ParsedYamlServersMapResult {
-  const existingServers = root.get(serversKey, true);
-  if (
-    existingServers === undefined ||
-    existingServers === null ||
-    (isScalar(existingServers) && existingServers.value === null)
-  ) {
-    root.set(serversKey, createEmptyYamlMapNode());
-    const initializedServers = root.get(serversKey, true);
-    if (!initializedServers || !isMap(initializedServers)) {
-      return {
-        status: "error",
-        error: toYamlConfigShapeError(serversKey),
-      };
-    }
-    return {
-      status: "ok",
-      serversMap: initializedServers,
-    };
-  }
-
-  if (!isMap(existingServers)) {
-    return {
-      status: "error",
-      error: toYamlConfigShapeError(serversKey),
-    };
-  }
-
-  return {
-    status: "ok",
-    serversMap: existingServers,
-  };
-}
-
-function getYamlServersMapForUninstall(
+function getYamlServersMap(
   root: YAMLMap<unknown, unknown>,
   serversKey: string,
 ): ParsedYamlServersMapResult {
@@ -437,11 +393,6 @@ function getYamlServersMapForUninstall(
   };
 }
 
-function renderYamlDocument(doc: Document.Parsed): string {
-  const rendered = doc.toString();
-  return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
-}
-
 function mergeYamlServerConfig(
   existingContent: string,
   serversKey: string,
@@ -453,35 +404,34 @@ function mergeYamlServerConfig(
     return { status: "parse_error", error: parsed.error };
   }
 
-  const serversResult = ensureYamlServersMapForSetup(parsed.root, serversKey);
-  if (serversResult.status !== "ok") {
-    return {
-      status: "parse_error",
-      error:
-        serversResult.status === "error"
-          ? serversResult.error
-          : toYamlConfigShapeError(serversKey),
-    };
-  }
-
-  const { serversMap } = serversResult;
-  const matchingKeys = getYamlMatchingServerKeys(serversMap, serverName);
-  if (matchingKeys.length === 1 && matchingKeys[0] === serverName) {
+  const serversResult = getYamlServersMap(parsed.root, serversKey);
+  if (serversResult.status === "error")
+    return { status: "parse_error", error: serversResult.error };
+  const serversMap =
+    serversResult.status === "ok" ? serversResult.serversMap : undefined;
+  const matchingKeys = serversMap
+    ? getYamlMatchingServerKeys(serversMap, serverName)
+    : [];
+  if (
+    serversMap &&
+    matchingKeys.length === 1 &&
+    matchingKeys[0] === serverName
+  ) {
     const existingValue = yamlNodeToJsValue(serversMap.get(serverName, true));
     if (isEquivalentConfiguredValue(existingValue, serverConfig)) {
       return { status: "already_configured" };
     }
   }
 
-  for (const key of matchingKeys) {
-    serversMap.delete(key);
-  }
-  const hadExisting = matchingKeys.length > 0;
-  serversMap.set(serverName, serverConfig);
-
   return {
-    status: hadExisting ? "updated" : "added",
-    content: renderYamlDocument(parsed.doc),
+    status: matchingKeys.length ? "updated" : "added",
+    content: editYamlServer(
+      existingContent,
+      parsed.doc,
+      serversKey,
+      serverName,
+      serverConfig,
+    ),
   };
 }
 
@@ -495,7 +445,7 @@ function removeYamlServerConfig(
     return { status: "parse_error", error: parsed.error };
   }
 
-  const serversResult = getYamlServersMapForUninstall(parsed.root, serversKey);
+  const serversResult = getYamlServersMap(parsed.root, serversKey);
   if (serversResult.status === "not_configured") {
     return { status: "not_configured" };
   }
@@ -514,13 +464,15 @@ function removeYamlServerConfig(
     return { status: "not_configured" };
   }
 
-  for (const key of matchingKeys) {
-    serversResult.serversMap.delete(key);
-  }
-
   return {
     status: "removed",
-    content: renderYamlDocument(parsed.doc),
+    content: editYamlServer(
+      existingContent,
+      parsed.doc,
+      serversKey,
+      serverName,
+      undefined,
+    ),
   };
 }
 

@@ -235,6 +235,17 @@ discovery. Before changing guidance locations for a custom Gemini home, verify
 whether the native host also reads the standard location; the investigation
 criteria are recorded in [the backlog](../plans/open-backlog.md#verify-gemini-custom-home-guidance-discovery).
 
+### Hermes YAML configuration edits
+
+Setup and uninstall use the YAML parser's source ranges to edit GitHits in
+`mcp_servers`. They preserve unrelated settings, comments, quoting, the BOM
+and the file's line endings. New entries go at the end of the mapping before
+footer comments. Block mappings use the first nested block's indentation
+(default two spaces). Flow mappings keep their trailing comma convention.
+Removing the last server leaves an explicit empty mapping (`{}`).
+The editor parses the result and compares it with the requested change before
+writing. Edits that would also change an alias elsewhere leave the file intact.
+
 ## Supporting MCP guidance
 
 Guided setup writes a managed GitHits block into each selected agent's
