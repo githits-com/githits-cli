@@ -1336,6 +1336,8 @@ For complex commands with multiple submodules, a subdirectory (`src/commands/xxx
 - **Debug stacks** — Set `GITHITS_DEBUG=cli` or `GITHITS_DEBUG=*` to include the original stack for terminal diagnostics. The root JSON error envelope never appends a stack.
 - **JSON errors** — Under `--json`, command failures and root startup/registration/action failures emit `{error, code, retryable, details?}` on stderr. Both CLI hosts report parser failures (missing arguments or option values, unknown options or commands, and excess arguments) as `INVALID_ARGUMENT`. Before parsing succeeds, the presence of a standalone `--json` token selects the error envelope even when the command is unknown. After parsing succeeds, the parsed options determine the output mode. Existing configuration argument errors keep that code; root auth failures reuse `AUTH_REQUIRED`, while unclassified root failures, including storage failures, use `UNKNOWN`. These root failures exit 1 and set `retryable: false`; command-specific mapped codes and retryability remain unchanged. Do not infer retry safety from `UNKNOWN`.
 
+When several arguments are invalid, each host may report a different error first while keeping the same JSON envelope, `INVALID_ARGUMENT` code and exit status 1. For `login --bogus --port 0 --json`, native reports the unknown option and TypeScript reports the invalid port, and for `login -- --json`, native reports an unsupported option and TypeScript reports an extra operand.
+
 The root CLI configures Commander's JSON error interception before constructing
 child commands, including the lazily registered command groups. Commander does
 not write parser diagnostics or error-help pages directly in that mode. The
