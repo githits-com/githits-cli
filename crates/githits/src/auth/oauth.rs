@@ -95,12 +95,16 @@ pub(super) enum DiscoveryError {
     Status(StatusCode),
     InvalidJson,
     MissingEndpoints,
+    InvalidServiceUrl(&'static str),
 }
 
 impl DiscoveryError {
     pub(super) fn login_failure(self) -> Failure {
         match self {
             Self::Failed(error) => error,
+            Self::InvalidServiceUrl(reason) => protocol_error(format!(
+                "the sign-in service returned {reason}. {SERVICE_URL_ADVICE}"
+            )),
             Self::Status(status) => protocol_error(format!(
                 "Failed to discover OAuth endpoints: {} {}",
                 status.as_u16(),
@@ -114,6 +118,9 @@ impl DiscoveryError {
     fn refresh_failure(self) -> Failure {
         match self {
             Self::Failed(error) => error,
+            Self::InvalidServiceUrl(reason) => protocol_error(format!(
+                "The sign-in service returned {reason}. {SERVICE_URL_ADVICE}"
+            )),
             Self::Status(status) => http_error("The GitHits sign-in service returned", status),
             Self::InvalidJson | Self::MissingEndpoints => incomplete_response(),
         }
@@ -151,17 +158,10 @@ pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, 
     {
         return Err(DiscoveryError::MissingEndpoints);
     }
-    let endpoint = |value, name| oauth_url(value, name).map_err(DiscoveryError::Failed);
     Ok(Endpoints {
-        authorization: endpoint(
-            &metadata.authorization_endpoint,
-            "Invalid OAuth authorization endpoint",
-        )?,
-        registration: endpoint(
-            &metadata.registration_endpoint,
-            "Invalid OAuth registration endpoint",
-        )?,
-        token: endpoint(&metadata.token_endpoint, "Invalid OAuth token endpoint")?,
+        authorization: oauth_url(&metadata.authorization_endpoint)?,
+        registration: oauth_url(&metadata.registration_endpoint)?,
+        token: oauth_url(&metadata.token_endpoint)?,
     })
 }
 
@@ -354,8 +354,11 @@ fn decode_tokens(
 }
 
 fn discovery_url(mcp_url: &str) -> Result<Url, Failure> {
-    let mut url = oauth_url(mcp_url, "Invalid GITHITS_MCP_URL")
-        .map_err(|error| configuration(&error.message))?;
+    let mut url = crate::service_url::parse(mcp_url, "GITHITS_MCP_URL").map_err(|error| {
+        configuration(&format!(
+            "{error} To use the default GitHits service, unset GITHITS_MCP_URL."
+        ))
+    })?;
     url.set_path(&format!(
         "{}/.well-known/oauth-authorization-server",
         url.path().trim_end_matches('/')
@@ -403,16 +406,19 @@ pub(super) fn bounded_line(value: &str) -> String {
     String::from_utf16_lossy(&units)
 }
 
-fn oauth_url(value: &str, message: &str) -> Result<Url, Failure> {
-    let url = Url::parse(value)
-        .map_err(|_| protocol_error(format!("{message}: expected a valid URL.")))?;
+pub(super) const SERVICE_URL_ADVICE: &str = "Contact support@githits.com.";
+
+fn oauth_url(value: &str) -> Result<Url, DiscoveryError> {
+    use DiscoveryError::InvalidServiceUrl;
+    let url = Url::parse(value).map_err(|_| InvalidServiceUrl("an invalid URL"))?;
     let https = url.scheme() == "https";
     let loopback = url.scheme() == "http"
         && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if !(https || loopback) || !url.username().is_empty() || url.password().is_some() {
-        return Err(protocol_error(format!(
-            "{message}: use HTTPS or a loopback HTTP URL."
-        )));
+    if !(https || loopback) {
+        return Err(InvalidServiceUrl("an insecure URL"));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(InvalidServiceUrl("a URL with a user name or password"));
     }
     Ok(url)
 }
@@ -503,6 +509,15 @@ fn classify_rejection(status: StatusCode, bytes: &[u8]) -> Option<Rejection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_reports_userinfo_without_echoing_it() {
+        let error = discovery_url("https://fixture@mcp.example.test").unwrap_err();
+        assert_eq!(
+            error.message,
+            "Invalid GITHITS_MCP_URL: remove the user name and password. To use the default GitHits service, unset GITHITS_MCP_URL."
+        );
+    }
 
     #[test]
     fn oauth_error_detail_replaces_terminal_controls() {

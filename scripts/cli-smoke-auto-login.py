@@ -282,6 +282,20 @@ TS_REQUESTS = [
 
 
 def check_preparation(server, entry, native):
+    code, stdout, stderr, calls = run(
+        server, entry, [*TERMS, "--json"], overrides={"GITHITS_MCP_URL": "bad-url"},
+    )
+    assert code == 1 and not stdout and not calls
+    error = json.loads(stderr)
+    assert error["code"] == "INVALID_ARGUMENT" and "GITHITS_MCP_URL" in error["error"], error
+    if native:
+        assert "To use the default GitHits service, unset GITHITS_MCP_URL." in error["error"]
+        code, stdout, stderr, calls = run(
+            server, entry, TERMS, overrides={"GITHITS_MCP_URL": "bad-url"},
+        )
+        assert code == 1 and not stdout and not calls
+        assert "To use the default GitHits service, unset GITHITS_MCP_URL." in " ".join(stderr.split())
+        assert "githits login" not in stderr and "githits auth status" not in stderr
     for args in INVALID_REQUESTS + ([] if native else TS_REQUESTS):
         for terminal, seed in [(True, None), (False, "expired")]:
             code, stdout, stderr, calls = run(
