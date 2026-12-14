@@ -44,23 +44,31 @@ impl AuthCommand {
             Self::Token => print_result(token().await),
         }
     }
+}
 
-    // Both auth commands treat failed exchanges as unavailable credentials,
-    // but must surface failures reading the store.
-    async fn refresh_unusable(
-        self,
-        store: Arc<LocalAuth>,
-    ) -> Result<Option<session::Refreshed>, Failure> {
-        match session::refresh(store, RefreshWhen::Unusable).await {
-            Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
-                Err(error)
-            }
-            Err(error) if matches!(self, Self::Token) && error.code == "INVALID_ARGUMENT" => {
-                Err(error)
-            }
-            Err(_) => Ok(None),
-            result => result,
+enum ConfigErrors {
+    Report,
+    Ignore,
+}
+
+// Both auth commands treat failed exchanges as unavailable credentials,
+// but must surface failures reading the store.
+async fn refresh_unusable(
+    store: Arc<LocalAuth>,
+    config_errors: ConfigErrors,
+) -> Result<Option<session::Refreshed>, Failure> {
+    match session::refresh(store, RefreshWhen::Unusable).await {
+        Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
+            Err(error)
         }
+        Err(error)
+            if matches!(config_errors, ConfigErrors::Report)
+                && error.code == "INVALID_ARGUMENT" =>
+        {
+            Err(error)
+        }
+        Err(_) => Ok(None),
+        result => result,
     }
 }
 
@@ -89,8 +97,7 @@ async fn token() -> Result<String, Failure> {
     if matches!(session::usable_bearer(&tokens), Ok(Some(_))) {
         return Ok(format!("{}\n", tokens.access_token));
     }
-    let tokens = AuthCommand::Token
-        .refresh_unusable(store)
+    let tokens = refresh_unusable(store, ConfigErrors::Report)
         .await?
         .ok_or_else(required)?
         .tokens;
@@ -123,7 +130,7 @@ pub(super) async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure>
     if let Some(expired_at) = tokens.expiry().filter(|expiry| *expiry < now) {
         // Status describes the persisted sign-in, even when this invocation
         // could use a refreshed token that failed to save.
-        if let Some(refreshed) = AuthCommand::Status.refresh_unusable(store.clone()).await?
+        if let Some(refreshed) = refresh_unusable(store.clone(), ConfigErrors::Ignore).await?
             && refreshed.saved
         {
             return Ok(current_status(

@@ -3,7 +3,6 @@ use super::login::{LoginArgs, LoginOutcome, auto_login_recovery};
 use super::session::{blocking, resolve};
 use super::{LocalAuth, auth_scope, write_stderr};
 use crate::{Failure, error_text, terminal};
-use std::env;
 use std::io::{IsTerminal, stdin, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -16,9 +15,7 @@ pub(crate) struct AutoLogin {
 
 impl AutoLogin {
     pub(crate) async fn run(&self) -> Result<(), ExitCode> {
-        if !stdin().is_terminal()
-            || !stdout().is_terminal()
-            || env::var_os("GITHITS_API_TOKEN").is_some_and(|token| !token.is_empty())
+        if !stdin().is_terminal() || !stdout().is_terminal() || super::raw_env_api_token().is_some()
         {
             return Ok(());
         }

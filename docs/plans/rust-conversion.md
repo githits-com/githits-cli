@@ -404,7 +404,7 @@ and [#642](https://github.com/githits-com/githits-cli/pull/642),
 [#647](https://github.com/githits-com/githits-cli/pull/647) and
 [#646](https://github.com/githits-com/githits-cli/pull/646).
 
-The public API accepts personal tokens (confirmed on 2026-12-14).
+The public API accepts personal tokens ([confirmed by the product owner on 2026-12-14](https://github.com/githits-com/githits-cli/pull/709#issuecomment-7705261455)).
 Native [`githits auth token`](../implementation/auth.md#rust-host-compatibility)
 supports command substitution.
 

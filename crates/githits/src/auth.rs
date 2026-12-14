@@ -252,14 +252,16 @@ fn write_stderr(message: impl std::fmt::Display) {
     let _ = writeln!(std::io::stderr().lock(), "{message}");
 }
 
+// Presence checks must not discard a non-Unicode override and select OAuth.
+fn raw_env_api_token() -> Option<std::ffi::OsString> {
+    env::var_os("GITHITS_API_TOKEN").filter(|value| !value.is_empty())
+}
+
 fn env_api_token() -> Result<Option<String>, Failure> {
-    match env::var("GITHITS_API_TOKEN") {
-        Ok(value) => Ok((!value.is_empty()).then_some(value)),
-        Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => {
-            Err(configuration("GITHITS_API_TOKEN must be valid UTF-8."))
-        }
-    }
+    raw_env_api_token()
+        .map(std::ffi::OsString::into_string)
+        .transpose()
+        .map_err(|_| configuration("GITHITS_API_TOKEN must be valid UTF-8."))
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]

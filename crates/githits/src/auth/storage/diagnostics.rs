@@ -5,7 +5,7 @@ use crate::app_config::{ConfigFile, ConfigLocation, default_config_path, read_co
 use crate::auth::files::{CLIENTS, DIAGNOSTICS, DocumentError, Records, SESSIONS, TOKENS};
 use crate::auth::{
     AuthConfigError, AuthConfigShape, StorageMode, auth_scope, env_storage_mode,
-    parse_auth_storage_mode,
+    parse_auth_storage_mode, raw_env_api_token,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -141,11 +141,7 @@ pub(crate) fn read() -> Result<AuthSnapshot, Failure> {
         Some(override_mode) => environment_mode(default_config_path()?, &override_mode),
         None => configured_mode(read_config_file()?),
     };
-    Ok(snapshot(
-        &paths,
-        config,
-        std::env::var_os("GITHITS_API_TOKEN").is_some_and(|value| !value.is_empty()),
-    ))
+    Ok(snapshot(&paths, config, raw_env_api_token().is_some()))
 }
 
 fn environment_mode(path: PathBuf, value: &str) -> StorageConfig {
