@@ -682,63 +682,6 @@ for Rust), and targeted agent evaluation for changed tool behavior. Record
 review receipts and CI on the PRs. Hosted changes require a package release
 and host update.
 
-### Local validation, startup and diagnostics before cutover
-
-Assume a signed-out terminal can offer browser login. A local MCP client
-must be able to discover tools without credentials or working network configuration.
-Preserve existing command eligibility, credential namespaces, machine output
-and valid request shapes. Check each eligible command and alias against its
-host's registration, including local-only code paths. Keep these delivery units
-independently reviewable.
-
-Settings already defers sign-in through local confirmation and Accounts
-configuration validation in both hosts. Keep that boundary and inherited
-JSON behavior. The remaining increments are grouped by contract.
-
-2. **Both CLIs, request preparation.** Check remaining eligible commands
-   and aliases against registration, including lazy TypeScript groups.
-   Reuse command-owned pure argument preparation before the root login
-   hook or inside deferred actions. In Rust, prepare before invoking login
-   as Example, Research, search, resolve, code diff and `pkg vulns` already
-   do. Cover code diff ranges, grep limits, read ranges, mixed package forms,
-   dependency and upgrade options. In native automatic login preparation
-   (`auth/auto_login.rs::prepare`), validate the required environment before
-   session resolution for every eligible command, including Example, Research,
-   search, resolve, code diff and `pkg vulns`. Argument checks alone do not
-   validate service configuration. Prove no login or token refresh on local
-   errors, including with an invalid selector or public API URL. Keep
-   local-only paths available.
-   Correct the localhost OAuth base example without changing discovery.
-3. **TypeScript local MCP startup.** Defer network composition through first
-   use, including proxy, URL selection, runtime defaults and progress relay.
-   Preserve the TypeScript root sign-in hook's URL and proxy checks before
-   browser login. Test malformed overrides and proxy settings in a signed-out
-   CLI terminal and assert zero OAuth requests. Test handshake, catalog and local
-   guidance under malformed environment values, then the first affected
-   network operation.
-4. **TypeScript terminal and authentication errors.** Treat EOF as a decline
-   in the shared confirmation prompt and test Terms and an init confirmation
-   under Node. Fix root mapped error wrapping at stderr width and debug stack
-   output while keeping JSON parseable. Record rejected status/token refresh
-   clears through the existing session diagnostics store for doctor.
-5. **Both hosts, doctor.** In keychain mode, base recovery advice on session
-   and clear timestamps even with a stale file. Preserve file-mode and newer
-   session suppression. Wrap recommendations with hanging indentation on
-   stdout. Check narrow and ordinary widths and unchanged JSON.
-   In native diagnostics, distinguish invalid URL components from insecure
-   transport across service, OAuth and doctor diagnostics. Resolve a bare
-   executable name from the running binary, preserving explicit paths.
-   Test a conflicting local entry and malformed HTTPS overrides.
-
-For each increment reproduce failures first with isolated inputs, inspect
-narrow plain output and machine envelopes, then run affected unit tests,
-CLI and MCP smoke suites and matching release-binary smoke cases. Update
-the affected implementation contracts, including the eligible commands in
-`auth.md` and the network validation boundaries in `config.md`. Add release
-fragments with explicit impact on both public packages for each visible
-change. Record review and CI evidence on each PR. Preserve the existing
-paid-request classification and Accounts response mapping.
-
 ## Distribution (Phase 6)
 
 The release-binary credential proof, terminal-session attribution, system TLS

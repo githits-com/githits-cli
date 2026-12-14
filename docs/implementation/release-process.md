@@ -256,3 +256,25 @@ runners, platform packages and runtime selection. The staged bin comes from
 running Node OS and CPU and requires an exact version match. The child
 inherits arguments, streams and environment, including the private
 [session handoff](config.md#request-session-identifiers).
+
+Run **Unsigned native npm rehearsal** manually from the default branch with
+the full 40-character commit SHA to test. The workflow checks out that SHA
+with read-only access. It exports disposable build trees, verifies the
+committed version and derives two successive patch versions for the native
+candidate and TypeScript rollback. It never pushes these versions or uses
+registry credentials.
+
+Each build uploads an executable and its manifest in a tar archive. The
+collector validates the target set, revision, version and binary hashes
+before packing. It fetches the TypeScript dependencies anonymously and
+checks the bytes against `bun.lock`. The `local-registry` artifact contains
+the tarballs and `manifest.json` with versions, build digests and sizes.
+The launch jobs serve these packages on loopback. Each install uses a
+physical cache path because npm can misidentify packages beneath symlinks
+and replace them during a concurrent launch.
+
+Inspect the `launch-<triple>-<node>` reports alongside the job results.
+They include process statuses and cold and warm time to MCP initialization.
+The workflow exercises all approved targets with the pinned Node version,
+plus the Node engine floor on Linux and Windows x64. These are unsigned
+test artifacts for validating installation, upgrade and rollback.
