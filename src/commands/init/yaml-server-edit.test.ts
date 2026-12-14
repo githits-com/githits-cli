@@ -35,6 +35,11 @@ describe("Hermes YAML source edits", () => {
       "mcp_servers: {other: {}, GitHits: { url: fixture },}",
     ],
     [
+      "padded empty flow",
+      "mcp_servers: {  }\n",
+      "mcp_servers: {GitHits: { url: fixture }  }\n",
+    ],
+    [
       "empty flow",
       "mcp_servers: {}\n",
       "mcp_servers: {GitHits: { url: fixture }}\n",
@@ -194,4 +199,15 @@ describe("Hermes YAML source edits", () => {
       content: "mcp_servers: {\n  # note\n  other: {}\n}\n",
     });
   });
+  for (const [label, source] of [
+    ["block", "mcp_servers:\n  GitHits: {url: old} # note\n  x: {}\n"],
+    ["flow", "mcp_servers: {\n  GitHits: {url: old}, # note\n  x: {}\n}\n"],
+  ] as const) {
+    it(`aligns a trailing comment in a ${label} mapping on removal`, () => {
+      expect(remove(source)).toEqual({
+        status: "removed",
+        content: source.replace(/GitHits: \{url: old\},? /, ""),
+      });
+    });
+  }
 });

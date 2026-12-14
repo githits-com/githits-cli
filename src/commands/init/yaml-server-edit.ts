@@ -151,6 +151,12 @@ function replace(
   return edits;
 }
 
+// When a comment is all that remains on the line, keep the member's
+// indentation without the spaces that separated its value from the comment.
+function commentStart(source: string, end: number): number {
+  return end + (/^[ \t]+(?=#)/.exec(source.slice(end))?.[0].length ?? 0);
+}
+
 function removeBlock(source: string, pair: Member, empty: boolean): Edit {
   const start = pairStart(pair);
   const end = (pair.value ?? pair.key).range[1];
@@ -166,7 +172,7 @@ function removeBlock(source: string, pair: Member, empty: boolean): Edit {
   const suffix = /^[ \t]*(?:\r?\n|$)/.exec(source.slice(finish));
   return suffix
     ? { start: line, end: finish + suffix[0].length, text }
-    : { start, end: finish, text };
+    : { start, end: commentStart(source, finish), text };
 }
 
 function removeFlow(
@@ -191,15 +197,20 @@ function removeFlow(
     const through = comma === end ? end + 1 : end;
     const nl = /^[ \t]*\r?\n/.exec(source.slice(through));
     const kept = keyComments(source, pair, end);
+    const ownLine = line > map.range[0] && !source.slice(line, start).trim();
     if (kept) {
       const suffix = nl
         ? ""
         : (source.includes("\r\n") ? "\r\n" : "\n") + indent(source, start);
       edits.push({ start, end: through, text: kept + suffix });
-    } else if (line > map.range[0] && !source.slice(line, start).trim() && nl) {
+    } else if (ownLine && nl) {
       edits.push({ start: line, end: through + nl[0].length, text: "" });
     } else {
-      edits.push({ start: start - gap.length, end: through, text: "" });
+      edits.push({
+        start: start - gap.length,
+        end: ownLine ? commentStart(source, through) : through,
+        text: "",
+      });
     }
     if (comma !== undefined && comma !== end)
       edits.push({ start: comma, end: comma + 1, text: "" });

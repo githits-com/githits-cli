@@ -242,7 +242,8 @@ Setup and uninstall use the YAML parser's source ranges to edit GitHits in
 and the file's line endings. New entries go at the end of the mapping before
 footer comments. Block mappings use the first nested block's indentation
 (default two spaces). Flow mappings keep their trailing comma convention.
-Removing the last server leaves an explicit empty mapping (`{}`).
+Removing the last server leaves an explicit empty mapping. Block mappings
+become `{}` and flow mappings keep the spacing inside their braces.
 The editor parses the result and compares it with the requested change before
 writing. Edits that would also change an alias elsewhere leave the file intact.
 
