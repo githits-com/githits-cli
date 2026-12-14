@@ -97,6 +97,9 @@ impl ToolError {
             .as_ref()
             .and_then(|details| details.get("retryAfterSeconds"))
             .and_then(Value::as_u64);
+        // Host recovery is prose with standalone commands. Structured tool actions
+        // can be complete shell invocations or MCP arguments and must stay intact.
+        let host_recovery = recovery.is_some();
         let recovery = recovery.or_else(|| self.details.as_ref()?.get("action")?.as_str());
         let mut lines = if let Some((package, requested, suggestions)) = self.version_details() {
             let mut lines = vec![format!("Version not found: {package}@{requested}.")];
@@ -143,7 +146,13 @@ impl ToolError {
             text.push_str(
                 &recovery
                     .lines()
-                    .map(format::sanitize)
+                    .map(|line| {
+                        if host_recovery {
+                            wrap_recovery(line, width)
+                        } else {
+                            format::sanitize(line)
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
@@ -428,6 +437,18 @@ pub(crate) fn repository_details(
         details["action"] = json!(action);
     }
     details
+}
+
+fn wrap_recovery(line: &str, width: usize) -> String {
+    let (indent, text) = line.split_at(line.len() - line.trim_start().len());
+    if text.starts_with("githits ") || text.starts_with("npx githits@") {
+        return format::sanitize(if line.len() > width { text } else { line });
+    }
+    format::wrap(text, width.saturating_sub(indent.len()), false)
+        .lines()
+        .map(|line| format!("{indent}{line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]

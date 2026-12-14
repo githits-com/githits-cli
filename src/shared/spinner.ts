@@ -4,6 +4,7 @@ import {
   focusForStage,
   narrowingFrame,
   type TerminalColor,
+  terminalWidth,
 } from "@githits/mcp/internal";
 
 const SPINNER_FRAMES = ["|", "/", "-", "\\"] as const;
@@ -23,10 +24,27 @@ export interface Spinner {
 }
 
 interface SpinnerRuntime {
+  columns?: number;
   stdoutIsTTY?: boolean;
   stderrIsTTY?: boolean;
   writeStderr?: (chunk: string) => void;
   useColors?: boolean;
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function spinnerLabel(label: string, available: number): string {
+  if (available < 2) return "";
+  const text = label.replace(/[\r\n\t]/g, " ");
+  if (terminalWidth(text) < available) return ` ${text}`;
+  let remaining = available - 2; // Separator and ellipsis.
+  let prefix = "";
+  for (const { segment } of graphemes.segment(text)) {
+    remaining -= terminalWidth(segment);
+    if (remaining < 0) break;
+    prefix += segment;
+  }
+  return ` ${prefix}…`;
 }
 
 /**
@@ -58,12 +76,13 @@ export function startSpinner(
   const useColors = runtime.useColors ?? process.env.NO_COLOR === undefined;
   let frame = 0;
   const render = (): void => {
+    const width = runtime.columns || process.stderr.columns || 80;
     const glyph = SPINNER_FRAMES[frame % SPINNER_FRAMES.length] ?? "|";
     const label =
       messages[Math.floor(frame / framesPerMessage) % messages.length] ?? "";
     frame += 1;
     writeStderr(
-      `\r\x1b[2K${colorizeBrand(glyph, "primary", useColors)} ${label}`,
+      `\r\x1b[2K${colorizeBrand(glyph, "primary", useColors)}${spinnerLabel(label, width - 1)}`,
     );
   };
 
@@ -140,11 +159,13 @@ export function startNarrowingSpinner(
   let frame = 0;
   let stopped = false;
   const render = (): void => {
+    const width = runtime.columns || process.stderr.columns || 80;
     const mark = narrowingFrame(frame, {
       width: NARROWING_WIDTH,
       period: NARROWING_PERIOD,
       focus,
     })
+      .slice(0, width)
       .map(({ char, tone }) =>
         tone >= 0.9
           ? colorizeTerminal(char, HIT, useColors)
@@ -154,7 +175,9 @@ export function startNarrowingSpinner(
       )
       .join("");
     frame += 1;
-    writeStderr(`\r\x1b[2K${mark} ${label}`);
+    writeStderr(
+      `\r\x1b[2K${mark}${spinnerLabel(label, width - NARROWING_WIDTH)}`,
+    );
   };
 
   render();

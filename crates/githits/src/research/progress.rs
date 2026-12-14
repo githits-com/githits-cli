@@ -9,6 +9,7 @@ use tokio::{
     time::{Instant, MissedTickBehavior, interval_at},
 };
 
+const MARK_WIDTH: usize = 6;
 const CLEAR: &str = "\r\x1b[2K";
 
 pub(super) fn updates() -> (
@@ -36,10 +37,9 @@ pub(super) async fn terminal(
     let mut animator = Animator::new(target);
     let mut interval = timer(80);
     loop {
-        let label = spinner_label(&animator.message);
-        let mark = animator.mark(30, color);
+        let frame = animator.terminal_frame(color, crate::terminal::stderr_width(80));
         let mut output = stderr().lock();
-        let _ = write!(output, "{CLEAR}{mark} {label}").and_then(|()| output.flush());
+        let _ = write!(output, "{CLEAR}{frame}").and_then(|()| output.flush());
         drop(output);
 
         animator.advance();
@@ -57,7 +57,11 @@ pub(super) async fn mcp(
     let mut animator = Animator::new(target);
     let mut interval = timer(500);
     loop {
-        let message = format!("{} {}", animator.mark(6, Color::Plain), animator.message);
+        let message = format!(
+            "{} {}",
+            animator.mark(6, Color::Plain, MARK_WIDTH),
+            animator.message
+        );
         if !progress.emit(animator.value(), message).await
             || !animator.wait(&mut interval, &mut updates, true).await
         {
@@ -178,9 +182,22 @@ impl Animator {
         true
     }
 
-    fn mark(&self, period: u32, color: Color) -> String {
+    fn terminal_frame(&self, color: Color, width: usize) -> String {
+        let mut frame = self.mark(30, color, width);
+        if width > MARK_WIDTH + 1 {
+            let label = spinner_label(&self.message).replace(['\n', '\t'], " ");
+            frame.push(' ');
+            frame.push_str(&githits_tools::truncate_terminal_label(
+                &label,
+                width - MARK_WIDTH - 1,
+            ));
+        }
+        frame
+    }
+
+    fn mark(&self, period: u32, color: Color, width: usize) -> String {
         const BITS: [[u8; 2]; 4] = [[1, 8], [2, 16], [4, 32], [64, 128]];
-        let mut cells = [0; 6];
+        let mut cells = [0; MARK_WIDTH];
         let mut light = |x: i32, y: i32| {
             if (0..12).contains(&x) && (0..4).contains(&y) {
                 cells[x as usize / 2] |= BITS[y as usize][x as usize % 2];
@@ -201,7 +218,7 @@ impl Animator {
             0.2 + 0.6 * (1.0 - spread)
         };
         let mut mark = String::new();
-        for code in cells {
+        for code in cells.into_iter().take(width) {
             // The six cells share a tone except for unlit background cells.
             let glyph = char::from_u32(0x2800 + u32::from(code)).expect("Braille code point");
             color.push(&mut mark, glyph, if code == 0 { 0.0 } else { tone });
@@ -272,9 +289,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn narrow_frame_keeps_whole_graphemes_and_fits_the_mark() {
+        let mut animator = Animator::new(None);
+        animator.message = "界e\u{301}🔎more".into();
+        assert_eq!(
+            animator.terminal_frame(Color::Plain, 11),
+            "⠐⠴⣄⠂⡒⠁ 界e\u{301}…"
+        );
+        assert_eq!(animator.terminal_frame(Color::Plain, 3), "⠐⠴⣄");
+        assert_eq!(
+            animator.terminal_frame(Color::Plain, 80),
+            "⠐⠴⣄⠂⡒⠁ 界e\u{301}🔎more"
+        );
+    }
+
+    #[test]
     fn research_animator_matches_typescript_frames_and_labels() {
         let mut animator = Animator::new(Some("npm:express"));
-        assert_eq!(animator.mark(30, Color::Plain), "⠐⠴⣄⠂⡒⠁");
+        assert_eq!(animator.mark(30, Color::Plain, MARK_WIDTH), "⠐⠴⣄⠂⡒⠁");
         assert_eq!(spinner_label(&animator.message), "Resolving npm:express...");
         animator.set(&ResearchProgress {
             sequence: 2,
@@ -282,14 +314,14 @@ mod tests {
             message: "Ranking.".into(),
         });
         animator.frame = 8;
-        assert_eq!(animator.mark(30, Color::Plain), "⠀⠰⠶⠖⠀⠀");
+        assert_eq!(animator.mark(30, Color::Plain, MARK_WIDTH), "⠀⠰⠶⠖⠀⠀");
         assert_eq!(spinner_label(&animator.message), "Ranking...");
         animator.set(&ResearchProgress {
             sequence: 4,
             stage: "completed".into(),
             message: "Ready".into(),
         });
-        assert_eq!(animator.mark(30, Color::Plain), "⠀⠀⠰⠀⠀⠀");
+        assert_eq!(animator.mark(30, Color::Plain, MARK_WIDTH), "⠀⠀⠰⠀⠀⠀");
         assert_eq!(spinner_label(&animator.message), "Ready");
         assert_eq!(opening(Some("untrusted\nmessage")), "Researching…");
     }

@@ -14,7 +14,36 @@ use time::{Date, OffsetDateTime, UtcOffset};
 
 /// Wrap one paragraph of terminal prose without splitting words.
 pub fn wrap_terminal_prose(text: &str, width: usize) -> String {
-    wrap(text, width, false)
+    // A suggested operand may contain non-breaking spaces. Preserve its spelling.
+    wrap_words(
+        &text.split_ascii_whitespace().collect::<Vec<_>>().join(" "),
+        width,
+        false,
+    )
+}
+
+/// Fit a plain, single-line label into terminal cells without cutting a grapheme.
+pub fn truncate_terminal_label(label: &str, width: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+
+    if width == 0 {
+        return String::new();
+    }
+    if label.width() <= width {
+        return label.to_owned();
+    }
+    let mut remaining = width - 1;
+    let mut prefix = String::new();
+    for grapheme in label.graphemes(true) {
+        let Some(rest) = remaining.checked_sub(grapheme.width()) else {
+            break;
+        };
+        remaining = rest;
+        prefix.push_str(grapheme);
+    }
+    prefix.push('…');
+    prefix
 }
 
 /// Render the single-target result envelope or an error that applies to the whole call.

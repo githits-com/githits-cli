@@ -702,9 +702,9 @@ fn error_text(error: &Failure, width: usize) -> String {
                 .and_then(serde_json::Value::as_str)
                 == Some("server") =>
         {
-            return format!(
-                "{error} Re-authenticate with `githits login` or update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com."
-            );
+            return error.text(width, Some(
+                "Re-authenticate with:\n  githits login\n\nOr update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.",
+            ));
         }
         "AUTH_REQUIRED" => "githits login",
         "REAUTH_REQUIRED"
