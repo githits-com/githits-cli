@@ -117,9 +117,18 @@ export interface VulnsDiagnostic {
   retryAfterSeconds?: number;
   notAttempted?: true;
 }
+type ProjectOriginal = NonNullable<
+  AdvisoryLookup["githubProjectRecords"]
+>[number];
 export interface VulnsReport {
   inputId: string;
   status: VulnsResult["status"];
+  githubProjectRecords?: Array<
+    Omit<ProjectOriginal, "summary" | "withdrawnAt"> & {
+      summary?: string;
+      withdrawnAt?: string;
+    }
+  >;
   advisory?: VulnsSourceDetail &
     Partial<OsvSourceMetadata> & {
       id: string;
@@ -163,6 +172,14 @@ function buildReport(result: VulnsResult, verbose: boolean): VulnsReport {
     status: result.status,
   };
   const lookup = result.lookup;
+  if (lookup?.githubProjectRecords?.length)
+    report.githubProjectRecords = lookup.githubProjectRecords.map(
+      ({ summary, withdrawnAt, ...record }) => ({
+        ...record,
+        ...(summary && !isPlaceholderSummary(summary) ? { summary } : {}),
+        ...(withdrawnAt ? { withdrawnAt } : {}),
+      }),
+    );
   const advisory = lookup?.advisory;
   if (advisory) {
     report.advisory = {
@@ -428,6 +445,11 @@ function buildReport(result: VulnsResult, verbose: boolean): VulnsReport {
         result.inputId,
       ),
     );
+  }
+  if (report.githubProjectRecords?.length) {
+    for (const diagnostic of diagnostics)
+      if (diagnostic.section === "ADVISORY" && diagnostic.code === "NOT_FOUND")
+        delete diagnostic.hint;
   }
   if (diagnostics.length) report.diagnostics = diagnostics;
   return report;

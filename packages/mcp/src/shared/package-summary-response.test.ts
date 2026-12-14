@@ -1144,3 +1144,47 @@ it("reports a scheduled coverage check even without unresolved advisory rows", (
     buildPackageSummarySuccessPayload(fixture).vulnerabilities?.coverageGaps,
   ).toEqual([gap]);
 });
+
+it("retains positives and groups repeated release limitations in overviews", () => {
+  const fixture = happyFixture();
+  const corpusChecks = [
+    {
+      corpus: "GITHUB_PROJECT_PACKAGES",
+      state: "PARTIAL",
+      acquisitionStatus: "FAILED",
+      lastSuccessAt: "2026-12-12T10:00:00Z",
+      lastFullSuccessAt: null,
+    },
+  ];
+  const gap = {
+    advisoryId: "CVE-A",
+    check: "package_applicability",
+    reason: "related_component_unproved",
+    message: "Lengthy message",
+    nextStep: "Check files",
+  };
+  fixture.security = {
+    vulnerabilityCount: 2,
+    assessmentComplete: false,
+    assessmentStatus: "AFFECTED",
+    corpusChecks,
+    coverageGaps: [gap, { ...gap, advisoryId: "CVE-B" }],
+  };
+  expect(
+    buildPackageSummarySuccessPayload(fixture).vulnerabilities?.corpusChecks,
+  ).toEqual({
+    GITHUB_PROJECT_PACKAGES: { state: "PARTIAL", refresh: "FAILED" },
+  });
+  expect(
+    buildPackageSummarySuccessPayload(fixture, { verbose: true })
+      .vulnerabilities?.corpusChecks,
+  ).toEqual(corpusChecks);
+  const text = formatPackageSummaryTerminal(fixture);
+  expect(text).toContain("2 affected");
+  expect(text).toContain("Partial: GitHub project (refresh failed)");
+  expect(formatPackageSummaryTerminal(fixture, { verbose: true })).toContain(
+    "GitHub project poll: partial, refresh failed, success 2026-12-12 10:00Z",
+  );
+  expect(text.match(/Component inclusion unverified/g)).toHaveLength(1);
+  expect(text).not.toContain("Lengthy message");
+});

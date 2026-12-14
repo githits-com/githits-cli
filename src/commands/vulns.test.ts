@@ -15,6 +15,8 @@ import {
   registerVulnsCommand,
   vulnsAction,
 } from "./vulns.js";
+import { formatVulns } from "./vulns-format.js";
+import { buildVulnsResponse } from "./vulns-response.js";
 
 function item(id = "CVE-example"): AdvisoryLookup {
   return { ...structuredClone(defaultAdvisoryLookup), requestedId: id };
@@ -433,4 +435,70 @@ describe("drained diagnostic attribution", () => {
     expect(result?.status).toBe("partial");
     expect(result?.packagePagination?.complete).toBe(true);
   });
+});
+
+it("retains an exact project GHSA independently of an OSV miss", async () => {
+  const id = "GHSA-5gxj-9r28-x6r4";
+  const lookup = item(id);
+  lookup.advisory = null;
+  lookup.affectedPackages = null;
+  lookup.unknownDetails = [
+    { ...unknown("NOT_FOUND"), message: "No OSV advisory." },
+  ];
+  lookup.githubProjectRecords = [
+    {
+      osvId: id,
+      sourceUrl: `https://github.com/axios/axios/security/advisories/${id}`,
+      summary: "Fetch response size",
+      withdrawnAt: null,
+      affected: [
+        {
+          package: { ecosystem: "npm", name: "axios" },
+          vulnerableVersionRange: ">=1.16.0",
+          patchedVersions: "",
+        },
+      ],
+    },
+  ];
+  const results = await readAdvisoryReports(
+    [id],
+    false,
+    createMockAdvisoryService({ lookup: async () => [lookup] }),
+  );
+  expect(results[0]?.status).toBe("partial");
+  expect(buildVulnsResponse(results).results[0]?.githubProjectRecords).toEqual([
+    {
+      osvId: id,
+      summary: "Fetch response size",
+      sourceUrl: `https://github.com/axios/axios/security/advisories/${id}`,
+      affected: lookup.githubProjectRecords[0]?.affected ?? [],
+    },
+  ]);
+  const text = formatVulns(results);
+  expect(text).toContain("npm:axios >=1.16.0 | no patch declared");
+  expect(text).toContain("NOT_FOUND: No OSV advisory.");
+  expect(text).not.toContain("Check the original publication");
+
+  const project = results[0]?.lookup?.githubProjectRecords?.[0];
+  if (!project) throw new Error("Missing project fixture");
+  project.summary = "No summary available";
+  expect(text.indexOf("NOT_FOUND:")).toBeLessThan(text.indexOf("npm:axios"));
+  expect(formatVulns(results)).not.toContain(project.summary);
+  expect(
+    buildVulnsResponse(results).results[0]?.githubProjectRecords?.[0],
+  ).not.toHaveProperty("summary");
+});
+
+it("omits empty project lists in mixed lookup JSON", async () => {
+  const ids = ["CVE-example", "GHSA-5gxj-9r28-x6r4"];
+  const results = await readAdvisoryReports(
+    ids,
+    false,
+    createMockAdvisoryService({
+      lookup: async () =>
+        ids.map((id) => ({ ...item(id), githubProjectRecords: [] })),
+    }),
+  );
+  for (const report of buildVulnsResponse(results).results)
+    expect(report).not.toHaveProperty("githubProjectRecords");
 });

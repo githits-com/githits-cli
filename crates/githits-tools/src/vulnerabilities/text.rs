@@ -240,7 +240,8 @@ impl VulnerabilityOutcome {
         if self.package.version.is_none() || self.summary.assessment_status == "not_assessed" {
             return "Direct vulnerability assessment unavailable.".into();
         }
-        if self.summary.unknown_vulnerability_count > 0
+        if self.summary.assessment_complete == Some(false)
+            || self.summary.unknown_vulnerability_count > 0
             || self.summary.assessment_status != "non_affecting"
         {
             return "No confirmed vulnerabilities affect this version.".into();
@@ -651,7 +652,21 @@ fn advisory_text(
             format!("{} (source-reported)", list(&row.fixed_in_versions)),
         );
     } else if affecting {
-        detail("fix", "none reported".into());
+        let bound = matched.iter().any(|range| {
+            range
+                .split('<')
+                .skip(1)
+                .any(|s| s.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+        });
+        detail(
+            "fix",
+            if bound {
+                "none reported (upper bound only)"
+            } else {
+                "none reported"
+            }
+            .into(),
+        );
     }
     if options.verbose {
         if !row.aliases.is_empty() {
@@ -854,6 +869,14 @@ fn gap_wording(reason: &str) -> Option<(&'static str, GapAction)> {
         "exact_publisher_unproved" => Some((
             "repository identity unverified",
             NextStep("Retry when it is available."),
+        )),
+        "publisher_coverage_limited" => Some((
+            "only selected port advisories covered",
+            Check("the recipe and patches with the port maintainer"),
+        )),
+        "missing_recipe_source" => Some((
+            "upstream commit unverified",
+            Check("the publisher's source declaration"),
         )),
         "source_unavailable" => Some((
             "release source unavailable",

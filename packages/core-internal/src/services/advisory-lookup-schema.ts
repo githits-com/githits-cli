@@ -107,8 +107,33 @@ const connection = z.object({
   }),
   coverage: z.object({ sourceStatus: z.string(), localStatus: z.string() }),
 });
+interface ProjectRecord {
+  osvId: string;
+  sourceUrl: string;
+  summary: string | null;
+  withdrawnAt: string | null;
+  affected: Array<{
+    package: { ecosystem: string; name: string } | null;
+    vulnerableVersionRange: string | null;
+    patchedVersions: string | null;
+  }>;
+}
+const projectRecord: z.ZodType<ProjectRecord> = z.object({
+  osvId: z.string(),
+  sourceUrl: z.string(),
+  summary: z.string().nullable(),
+  withdrawnAt: z.string().nullable(),
+  affected: z.array(
+    z.object({
+      package: z.object({ ecosystem: z.string(), name: z.string() }).nullable(),
+      vulnerableVersionRange: z.string().nullable(),
+      patchedVersions: z.string().nullable(),
+    }),
+  ),
+});
 const lookupSchema = z.object({
   requestedId: z.string(),
+  githubProjectRecords: z.array(projectRecord).nullish(),
   advisory: compactAdvisory
     .extend(osvSourceMetadataSchema.partial().shape)
     .extend({
@@ -294,6 +319,7 @@ export interface LookupPackageConnection {
 /** Evidence remains ordered and producer vocabularies remain open. */
 export interface AdvisoryLookup {
   requestedId: string;
+  githubProjectRecords?: ProjectRecord[] | null;
   advisory?: AdvisorySummary | null;
   affectedPackages: LookupPackageConnection | null;
   unknownDetails: LookupUnknown[];
