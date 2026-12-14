@@ -47,6 +47,17 @@ pub(crate) async fn stalled_keychain_fixture_error() -> Failure {
         .expect("a stalled keychain read returns a failure")
 }
 
+/// A keychain write that outlasts the notice delay, run as storage runs it.
+#[cfg(test)]
+pub(crate) async fn slow_keychain_write_fixture() -> Failure {
+    session::blocking::<()>(|| {
+        keychain::read::notify_slow_write_fixture();
+        Err(Failure::new("UNKNOWN", "fixture write finished", false))
+    })
+    .await
+    .expect_err("the fixture reports its marker failure")
+}
+
 pub struct Environment {
     pub api_url: Url,
     pub mcp_namespace: String,

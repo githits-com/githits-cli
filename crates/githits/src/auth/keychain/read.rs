@@ -75,6 +75,14 @@ pub(super) fn with_wait_notice<T>(operation: impl FnOnce() -> T) -> T {
     notify_while_waiting(NOTICE_AFTER, notice, operation)
 }
 
+#[cfg(test)]
+pub(in crate::auth) fn notify_slow_write_fixture() {
+    let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
+    notify_while_waiting(Duration::from_millis(5), notice, || {
+        thread::sleep(Duration::from_millis(100));
+    });
+}
+
 fn notify_while_waiting<T>(
     notice_after: Duration,
     notice: Option<WaitNotice>,
@@ -82,7 +90,7 @@ fn notify_while_waiting<T>(
 ) -> T {
     let (done, finished) = std::sync::mpsc::channel::<()>();
     thread::scope(|scope| {
-        // Without the watcher the operation still runs; only the notice is lost.
+        // If the watcher cannot start, the operation still runs without a notice.
         let _ = thread::Builder::new()
             .name("githits-keychain-notice".into())
             .spawn_scoped(scope, move || {
