@@ -81,13 +81,19 @@ describe("shouldRefreshToken", () => {
 });
 
 describe("refreshExpiredToken", () => {
+  const diagnostics = { recordClear: async () => {}, load: async () => null };
   const MCP_URL = "https://mcp.githits.com";
 
   it("returns undefined when no tokens are stored", async () => {
     const authService = createMockAuthService();
     const authStorage = createMockAuthStorage();
 
-    const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
+    const result = await refreshExpiredToken(
+      authService,
+      authStorage,
+      MCP_URL,
+      diagnostics,
+    );
     expect(result).toBeUndefined();
   });
 
@@ -101,7 +107,12 @@ describe("refreshExpiredToken", () => {
       loadTokens: mock(() => Promise.resolve(expiredToken)),
     });
 
-    const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
+    const result = await refreshExpiredToken(
+      authService,
+      authStorage,
+      MCP_URL,
+      diagnostics,
+    );
     expect(result).toBeUndefined();
   });
 
@@ -116,7 +127,12 @@ describe("refreshExpiredToken", () => {
       loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
     });
 
-    const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
+    const result = await refreshExpiredToken(
+      authService,
+      authStorage,
+      MCP_URL,
+      diagnostics,
+    );
 
     expect(result?.tokens.accessToken).toBe(defaultTokenResponse.accessToken);
     expect(result?.saved).toBe(true);
@@ -144,7 +160,12 @@ describe("refreshExpiredToken", () => {
       loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
     });
 
-    const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
+    const result = await refreshExpiredToken(
+      authService,
+      authStorage,
+      MCP_URL,
+      diagnostics,
+    );
 
     expect(result?.tokens.accessToken).toBe("new-access-token");
     expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
@@ -171,6 +192,7 @@ describe("refreshExpiredToken", () => {
         createMockAuthService(),
         authStorage,
         MCP_URL,
+        diagnostics,
       );
 
       expect(result?.tokens.accessToken).toBe(defaultTokenResponse.accessToken);
@@ -195,7 +217,12 @@ describe("refreshExpiredToken", () => {
       loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
     });
 
-    const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
+    const result = await refreshExpiredToken(
+      authService,
+      authStorage,
+      MCP_URL,
+      diagnostics,
+    );
 
     expect(result).toBeUndefined();
     expect(authStorage.clearActiveTokensIfUnchanged).not.toHaveBeenCalled();
@@ -511,7 +538,7 @@ describe("TokenManager", () => {
         expiresAt: new Date(Date.now() + 2 * 60_000).toISOString(),
       });
       const timeout = new KeychainReadTimeoutError();
-      const { manager } = createTokenManager({
+      const { manager, authDiagnostics } = createTokenManager({
         authService: createMockAuthService({
           refreshAccessToken: mock(async () => {
             throw new TokenRefreshError(400, '{"error":"invalid_client"}');
@@ -527,6 +554,10 @@ describe("TokenManager", () => {
         }),
       });
       await expect(manager.getToken()).rejects.toBe(timeout);
+      expect(authDiagnostics.recordClear).toHaveBeenCalledWith(
+        MCP_URL,
+        "terminal_invalid_client",
+      );
     });
 
     it("returns the current token when non-throwing proactive refresh fails", async () => {
