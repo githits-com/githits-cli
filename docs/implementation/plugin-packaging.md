@@ -36,7 +36,10 @@ The workflow first regenerates the embedded Rust MCP contract and the body
 after the frontmatter in `skills/githits-mcp/SKILL.md`. The TypeScript tool
 factories and the stable guide builder are their authoring locations. The
 plugin stage then copies the resulting public skill into the Claude payload.
-The check runs the same stages without writing files.
+This same step synchronizes the native CLI version in the Cargo manifest
+and lockfile from root `package.json` so release preparation has one version
+source. Neither Cargo file ships in a plugin. The check runs the same stages
+without writing files.
 
 The plugin asset generator owns:
 

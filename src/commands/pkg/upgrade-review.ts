@@ -54,26 +54,7 @@ export async function pkgUpgradeReviewAction(
       );
     }
 
-    const packageOperand = options.package?.length ? "--package" : "<spec>";
-    const request = buildPackageUpgradeReviewRequest(
-      {
-        ...parseSingleSpec(spec, options),
-        packages: parsePackageOptions(options.package),
-        includeTransitiveSecurity: options.transitiveSecurity,
-        includeDependencyIssues: options.dependencyIssues,
-        minSeverity: options.minSeverity,
-        changes: options.changes,
-        format: options.json ? "json" : "text",
-        verbose: options.verbose === true,
-      },
-      {
-        current: `current version in ${packageOperand}`,
-        target:
-          spec !== undefined && options.to !== undefined
-            ? "--to"
-            : `target version in ${packageOperand}`,
-      },
-    );
+    const request = preparePkgUpgradeReview(spec, options);
     const response = await buildPackageUpgradeReview(
       deps.packageIntelligenceService,
       request.packages,
@@ -366,4 +347,40 @@ export function registerPkgUpgradeReviewCommand(pkgCommand: Command): Command {
 function collectPackage(value: string, previous: string[]): string[] {
   previous.push(value);
   return previous;
+}
+
+function preparePkgUpgradeReview(
+  spec: string | undefined,
+  options: PkgUpgradeReviewCommandOptions,
+): ReturnType<typeof buildPackageUpgradeReviewRequest> {
+  const packageOperand = options.package?.length ? "--package" : "<spec>";
+  return buildPackageUpgradeReviewRequest(
+    {
+      ...parseSingleSpec(spec, options),
+      packages: parsePackageOptions(options.package),
+      includeTransitiveSecurity: options.transitiveSecurity,
+      includeDependencyIssues: options.dependencyIssues,
+      minSeverity: options.minSeverity,
+      changes: options.changes,
+      format: options.json ? "json" : "text",
+      verbose: options.verbose === true,
+    },
+    {
+      current: `current version in ${packageOperand}`,
+      target:
+        spec !== undefined && options.to !== undefined
+          ? "--to"
+          : `target version in ${packageOperand}`,
+    },
+  );
+}
+
+export function validatePkgUpgradeReviewBeforeAction(command: Command): void {
+  const [spec] = command.processedArgs as [string | undefined];
+  const options = command.opts<PkgUpgradeReviewCommandOptions>();
+  try {
+    preparePkgUpgradeReview(spec, options);
+  } catch (error) {
+    handlePkgUpgradeReviewCommandError(error, options.json ?? false);
+  }
 }

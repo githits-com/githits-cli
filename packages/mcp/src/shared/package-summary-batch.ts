@@ -37,18 +37,35 @@ interface BatchOutput {
   throttled: boolean;
 }
 
-/** Report positions in input order and reuse the per-release overview on both surfaces. */
-export async function renderPackageSummaryBatch(
-  service: PackageIntelligenceService,
+interface PreparedBatch {
+  targets: readonly string[];
+  parsed: ReturnType<typeof parsePackageSummaryTarget>[];
+  single: boolean;
+}
+
+/** Preserve the original labels alongside the validated request targets. */
+export function preparePackageSummaryBatch(
   input: string | readonly string[],
-  options: BatchOptions,
-  signal?: AbortSignal,
-): Promise<BatchOutput> {
+): PreparedBatch {
   const targets = typeof input === "string" ? [input] : input;
   if (targets.length < 1 || targets.length > PACKAGE_SUMMARY_MAX_TARGETS)
     throw new InvalidPackageSpecError(
       `Package info batches accept 1 to ${PACKAGE_SUMMARY_MAX_TARGETS} targets.`,
     );
+  return {
+    targets,
+    parsed: targets.map((target) => parsePackageSummaryTarget(target.trim())),
+    single: typeof input === "string",
+  };
+}
+
+/** Report positions in input order and reuse the per-release overview on both surfaces. */
+export async function renderPackageSummaryBatch(
+  service: PackageIntelligenceService,
+  { targets, parsed, single }: PreparedBatch,
+  options: BatchOptions,
+  signal?: AbortSignal,
+): Promise<BatchOutput> {
   const json = options.format === "json";
   const fields = {
     includeVerboseFields: json || options.verbose === true,
@@ -58,16 +75,14 @@ export async function renderPackageSummaryBatch(
   if (service.packageSummaryBatch) {
     items = await service.packageSummaryBatch(
       {
-        targets: targets.map((target) =>
-          parsePackageSummaryTarget(target.trim()),
-        ),
+        targets: parsed,
         ...fields,
       },
       ...serviceRequestArgs(signal),
     );
-  } else if (typeof input === "string") {
+  } else if (single) {
     // MCP hosts can still inject an implementation with just packageSummary.
-    const params = parsePackageSummaryTarget(input.trim());
+    const params = parsed[0] as ReturnType<typeof parsePackageSummaryTarget>;
     try {
       const info = await service.packageSummary(
         { ...params, ...fields },

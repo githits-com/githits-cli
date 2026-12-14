@@ -1842,8 +1842,8 @@ async function runListCliSubset(options: CliSmokeOptions): Promise<void> {
     const overCap = ["list", SMOKE_PACKAGE_SPEC, "--wait", "210001", "--json"];
     assertJsonErrorCode(
       await runCliWithEnv(overCap, isolated.env),
-      "list auth before wait validation",
-      "AUTH_REQUIRED",
+      "list wait validation before auth",
+      "INVALID_ARGUMENT",
     );
     const validationEnv = {
       ...isolated.env,

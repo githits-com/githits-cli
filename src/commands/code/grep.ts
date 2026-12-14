@@ -79,73 +79,9 @@ export async function pkgGrepAction(
       );
     }
 
-    const hasRepoUrl = Boolean(options.repoUrl);
-    const { spec, pattern, pathPrefix } = resolvePositionals(
-      first,
-      second,
-      third,
-      hasRepoUrl,
-    );
-    requestedTarget = spec ?? options.repoUrl;
-    if (pattern === undefined) {
-      throw new InvalidPackageSpecError(
-        "A <pattern> argument is required — pass the text to search for.",
-      );
-    }
-
-    const target = resolveCliCodeNavTarget(spec, options);
-    const contextLines = parseIntCliOption(
-      options.context,
-      "--context",
-      0,
-      Number.MAX_SAFE_INTEGER,
-    );
-    const beforeContext = parseIntCliOption(
-      options.beforeContext,
-      "--before-context",
-      0,
-      Number.MAX_SAFE_INTEGER,
-    );
-    const afterContext = parseIntCliOption(
-      options.afterContext,
-      "--after-context",
-      0,
-      Number.MAX_SAFE_INTEGER,
-    );
-    const maxMatches = parseIntCliOption(options.limit, "--limit", 1, 1000);
-    const maxMatchesPerFile = parseIntCliOption(
-      options.perFileLimit,
-      "--per-file-limit",
-      0,
-      1000,
-    );
-    const wait = parseIntCliOption(
-      options.wait,
-      "--wait",
-      0,
-      MAX_WAIT_TIMEOUT_MS,
-    );
-
-    const build = buildCliGrepParams({
-      target,
-      pattern,
-      path: options.path,
-      pathPrefix,
-      globs: options.glob,
-      extensions: options.ext,
-      patternType: options.regex ? "regex" : undefined,
-      caseSensitive: options.caseSensitive,
-      excludeDocFiles: options.excludeDocs,
-      excludeTestFiles: options.excludeTests,
-      contextLines,
-      contextLinesBefore: beforeContext,
-      contextLinesAfter: afterContext,
-      maxMatches,
-      maxMatchesPerFile,
-      cursor: options.cursor,
-      symbolFields: options.symbolField,
-      waitTimeoutMs: wait,
-    });
+    const prepared = preparePkgGrep(first, second, third, options);
+    const { target, build, pathPrefix, contextLines } = prepared;
+    requestedTarget = prepared.requestedTarget;
     const spinner = startSpinner(SPINNER_MESSAGES.code, !options.json);
     const result = await deps.codeNavigationService
       .grepRepo(build.params)
@@ -399,4 +335,112 @@ export function registerCodeGrepCommand(pkgCommand: Command): Command {
         });
       },
     );
+}
+
+function preparePkgGrep(
+  first: string | undefined,
+  second: string | undefined,
+  third: string | undefined,
+  options: PkgGrepCommandOptions,
+): {
+  target: ReturnType<typeof resolveCliCodeNavTarget>;
+  build: ReturnType<typeof buildCliGrepParams>;
+  pathPrefix: string | undefined;
+  contextLines: number | undefined;
+  requestedTarget: string | undefined;
+} {
+  const hasRepoUrl = Boolean(options.repoUrl);
+  const { spec, pattern, pathPrefix } = resolvePositionals(
+    first,
+    second,
+    third,
+    hasRepoUrl,
+  );
+
+  if (pattern === undefined) {
+    throw new InvalidPackageSpecError(
+      "A <pattern> argument is required — pass the text to search for.",
+    );
+  }
+
+  const target = resolveCliCodeNavTarget(spec, options);
+  const contextLines = parseIntCliOption(
+    options.context,
+    "--context",
+    0,
+    Number.MAX_SAFE_INTEGER,
+  );
+  const beforeContext = parseIntCliOption(
+    options.beforeContext,
+    "--before-context",
+    0,
+    Number.MAX_SAFE_INTEGER,
+  );
+  const afterContext = parseIntCliOption(
+    options.afterContext,
+    "--after-context",
+    0,
+    Number.MAX_SAFE_INTEGER,
+  );
+  const maxMatches = parseIntCliOption(options.limit, "--limit", 1, 1000);
+  const maxMatchesPerFile = parseIntCliOption(
+    options.perFileLimit,
+    "--per-file-limit",
+    0,
+    1000,
+  );
+  const wait = parseIntCliOption(
+    options.wait,
+    "--wait",
+    0,
+    MAX_WAIT_TIMEOUT_MS,
+  );
+
+  const build = buildCliGrepParams({
+    target,
+    pattern,
+    path: options.path,
+    pathPrefix,
+    globs: options.glob,
+    extensions: options.ext,
+    patternType: options.regex ? "regex" : undefined,
+    caseSensitive: options.caseSensitive,
+    excludeDocFiles: options.excludeDocs,
+    excludeTestFiles: options.excludeTests,
+    contextLines,
+    contextLinesBefore: beforeContext,
+    contextLinesAfter: afterContext,
+    maxMatches,
+    maxMatchesPerFile,
+    cursor: options.cursor,
+    symbolFields: options.symbolField,
+    waitTimeoutMs: wait,
+  });
+  return {
+    target,
+    build,
+    pathPrefix,
+    contextLines,
+    requestedTarget: spec ?? options.repoUrl,
+  };
+}
+
+export function validatePkgGrepBeforeAction(command: Command): void {
+  const [first, second, third] = command.processedArgs as [
+    string | undefined,
+    string | undefined,
+    string | undefined,
+  ];
+  const options = command.opts<PkgGrepCommandOptions>();
+  try {
+    preparePkgGrep(first, second, third, options);
+  } catch (error) {
+    handleCodeNavCommandError(
+      error,
+      options.json ?? false,
+      formatFileErrorWithFilesHint,
+      2,
+      withCliGrepFileRecovery,
+    );
+  }
 }

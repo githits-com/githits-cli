@@ -188,9 +188,9 @@ extra body hydration is made.
   MCP presentation caps selected code to 150 lines by default or 300 with an
   explicit end, then supplies an exact-file continuation; CLI keeps full output.
 - Compact code `target#symbol` uses the same result presentation and optional
-  exact-path narrowing as an explicit selector. Empty fragments and a fragment
-  combined with an explicit selector surface the backend's invalid argument
-  response without a documentation retry.
+  exact-path narrowing as an explicit selector. Both CLIs reject a fragment
+  combined with an explicit selector before sign-in. Empty fragments surface
+  the backend's invalid argument response without a documentation retry.
 - MCP docs text displays at most 150 selected lines by default, or 300 with an
   explicit end. MCP docs JSON retains the full backend selection. MCP exact-file
   code reads cap before fetching at 150 lines by default or 300 with an explicit

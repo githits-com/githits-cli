@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// @ts-check
+/** @param {string} message */
+function fail(message) {
+  const separator = process.argv.indexOf("--", 2);
+  if (
+    process.argv
+      .slice(2, separator < 0 ? undefined : separator)
+      .includes("--json")
+  ) {
+    console.error(
+      JSON.stringify({ error: message, code: "UNKNOWN", retryable: false }),
+    );
+  } else {
+    const width = process.stderr.columns || 80;
+    let line = "githits:";
+    for (const word of message.split(/\s+/)) {
+      if (line.length + word.length + 1 > width) {
+        console.error(line);
+        line = word;
+      } else {
+        line += ` ${word}`;
+      }
+    }
+    console.error(line);
+  }
+  process.exitCode = 1;
+}
+
+async function launch() {
+  // A preserved extensionless npm symlink may start under the CommonJS
+  // loader. Dynamic imports work under either loader.
+  const { spawn } = await import("node:child_process");
+  const { readFileSync, realpathSync } = await import("node:fs");
+  const { createRequire } = await import("node:module");
+  const { dirname, join } = await import("node:path");
+  const { pathToFileURL } = await import("node:url");
+  const entry = pathToFileURL(
+    realpathSync(/** @type {string} */ (process.argv[1])),
+  );
+  /** @type {typeof import("./native-targets.mjs")} */
+  const { targets } = await import(new URL("./native-targets.mjs", entry).href);
+  const platform = `${process.platform}-${process.arch}`;
+  const target = targets.find(
+    (t) => t.os === process.platform && t.cpu === process.arch,
+  );
+  if (!target) {
+    return fail(
+      `Unsupported platform ${platform}. Use a supported Node platform or install the last TypeScript CLI release.`,
+    );
+  }
+
+  const require = createRequire(entry);
+  const { version } = JSON.parse(
+    readFileSync(new URL("../package.json", entry), "utf8"),
+  );
+  const reinstall = `Reinstall githits@${version} from the same source with --include=optional.`;
+  let manifest, installed;
+  try {
+    manifest = require.resolve(`${target.name}/package.json`);
+    installed = require(manifest);
+  } catch {
+    return fail(`Missing or invalid ${target.name}. ${reinstall}`);
+  }
+  if (installed.version !== version) {
+    return fail(
+      `Found ${target.name}@${installed.version}, expected ${version}. ${reinstall}`,
+    );
+  }
+  const child = spawn(
+    join(dirname(manifest), target.executable),
+    process.argv.slice(2),
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        GITHITS_LAUNCHER_PIDS: `${process.pid},${process.ppid}`,
+      },
+    },
+  );
+  const interrupt = () => child.kill("SIGINT");
+  const terminate = () => child.kill("SIGTERM");
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", terminate);
+  child.on("error", (err) =>
+    fail(`Cannot run ${target.name}. ${err.message}. ${reinstall}`),
+  );
+  child.on("close", (code, signal) => {
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", terminate);
+    if (signal) process.kill(process.pid, signal);
+    else if (code !== null && code >= 0) process.exitCode = code;
+  });
+}
+
+launch();

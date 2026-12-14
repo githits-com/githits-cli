@@ -86,23 +86,7 @@ export async function searchAction(
 
   try {
     const service = requireSearchService(deps);
-    const built = buildUnifiedSearchParams({
-      targets: parseTargetSpecs(options.in),
-      query,
-      sources: parseSources(options.source),
-      kind: toSymbolKind(options.kind),
-      category: toSymbolCategory(options.category),
-      pathPrefix: options.pathPrefix,
-      fileIntent: toFileIntent(options.intent),
-      publicOnly: options.public,
-      name: options.name,
-      language: options.lang,
-      allowPartialResults: options.allowPartial,
-      limit: parseOptionalInt(options.limit, "--limit", 1, 100),
-      offset: parseOptionalInt(options.offset, "--offset", 0),
-      waitTimeoutMs: parseWaitMs(options.wait),
-    });
-
+    const built = prepareSearch(query, options);
     const spinner = startSpinner(SPINNER_MESSAGES.search, !options.json);
     const outcome = await service
       .search(built.params)
@@ -140,8 +124,7 @@ export async function searchStatusAction(
   try {
     const service = requireSearchService(deps);
     const outcome = await service.searchStatus(
-      searchRef,
-      parseWaitMs(options.wait) ?? DEFAULT_WAIT_TIMEOUT_MS,
+      ...prepareSearchStatus(searchRef, options),
     );
     const payload = buildUnifiedSearchStatusPayload(outcome);
 
@@ -424,4 +407,56 @@ function cliSearchTextOptions(): UnifiedSearchTextOptions {
     actionSyntax: "cli",
     width: process.stdout.columns,
   };
+}
+
+function prepareSearch(
+  query: string,
+  options: SearchCommandOptions,
+): ReturnType<typeof buildUnifiedSearchParams> {
+  return buildUnifiedSearchParams({
+    targets: parseTargetSpecs(options.in),
+    query,
+    sources: parseSources(options.source),
+    kind: toSymbolKind(options.kind),
+    category: toSymbolCategory(options.category),
+    pathPrefix: options.pathPrefix,
+    fileIntent: toFileIntent(options.intent),
+    publicOnly: options.public,
+    name: options.name,
+    language: options.lang,
+    allowPartialResults: options.allowPartial,
+    limit: parseOptionalInt(options.limit, "--limit", 1, 100),
+    offset: parseOptionalInt(options.offset, "--offset", 0),
+    waitTimeoutMs: parseWaitMs(options.wait),
+  });
+}
+
+export function validateSearchBeforeAction(command: Command): void {
+  const [query] = command.processedArgs as [string];
+  const options = command.opts<SearchCommandOptions>();
+  try {
+    prepareSearch(query, options);
+  } catch (error) {
+    handleSearchError(error, options.json ?? false);
+  }
+}
+
+function prepareSearchStatus(
+  searchRef: string,
+  options: SearchStatusCommandOptions,
+): [string, number] {
+  const wait = parseWaitMs(options.wait) ?? DEFAULT_WAIT_TIMEOUT_MS;
+  if (searchRef === "")
+    throw new InvalidArgumentError("Provide a non-empty <search-ref>.");
+  return [searchRef, wait];
+}
+
+export function validateSearchStatusBeforeAction(command: Command): void {
+  const [searchRef] = command.processedArgs as [string];
+  const options = command.opts<SearchStatusCommandOptions>();
+  try {
+    prepareSearchStatus(searchRef, options);
+  } catch (error) {
+    handleSearchError(error, options.json ?? false, "status");
+  }
 }
