@@ -135,7 +135,7 @@ export async function runAuthLifecycleSmoke(
     } else {
       deepStrictEqual(baseline, {
         exitCode: 0,
-        stdout: expected + "\n",
+        stdout: `${expected}\n`,
         stderr: "",
       });
     }
@@ -175,7 +175,20 @@ export async function runAuthLifecycleSmoke(
     deepStrictEqual(await runAuthSmokeCommand(native, env), baseline);
 
     unavailable = true;
-    await compareToken(env, undefined, true);
+    // TypeScript still reports missing credentials on an OAuth outage.
+    // Compare the shell contract and check native retry guidance separately.
+    await seed(true);
+    const tokenArgs = ["auth", "token"];
+    const failed = await runAuthSmokeCommand(typescript, env, tokenArgs);
+    deepStrictEqual(failed.exitCode, 1);
+    deepStrictEqual(failed.stdout, "");
+    await seed(true);
+    const outage = await runAuthSmokeCommand(native, env, tokenArgs);
+    deepStrictEqual(outage, {
+      exitCode: failed.exitCode,
+      stdout: failed.stdout,
+      stderr: "Token refresh failed with HTTP 503.\n\nTry again.\n",
+    });
     for (const locale of ["en_US.UTF-8", "en_GB.UTF-8", "fi_FI.UTF-8"]) {
       await seed(true);
       const local = { ...env, LC_ALL: locale, TZ: "UTC" };

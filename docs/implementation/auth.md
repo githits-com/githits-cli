@@ -294,7 +294,10 @@ Without an override, the command attempts refresh if the stored bearer is
 invalid or its expiry has passed or cannot be parsed. It checks usability
 again after saving. Even if saving fails, it prints a usable refreshed token
 and sends the notice to stderr. Without a usable token it exits with status 1
-and never starts interactive sign-in. Plain `githits login` uses the same
+and never starts interactive sign-in. Missing or rejected credentials prompt
+sign-in guidance. Other refresh failures preserve the stored session and
+report the underlying error with retry guidance when applicable.
+Plain `githits login` uses the same
 usability check before reporting that the user is already signed in.
 
 Authenticated native tool calls also refresh at 90 percent of the stored

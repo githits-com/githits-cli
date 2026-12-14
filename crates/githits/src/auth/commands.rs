@@ -46,28 +46,23 @@ impl AuthCommand {
     }
 }
 
-enum ConfigErrors {
+enum RefreshErrors {
     Report,
     Ignore,
 }
 
-// Both auth commands treat failed exchanges as unavailable credentials,
-// but must surface failures reading the store.
+// A missing refresh token or client requires sign-in. Status also treats
+// failed exchanges as expired, but both commands surface storage errors.
 async fn refresh_unusable(
     store: Arc<LocalAuth>,
-    config_errors: ConfigErrors,
+    refresh_errors: RefreshErrors,
 ) -> Result<Option<session::Refreshed>, Failure> {
     match session::refresh(store, RefreshWhen::Unusable).await {
+        Err(error) if error.code == "AUTH_REQUIRED" => Ok(None),
         Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
             Err(error)
         }
-        Err(error)
-            if matches!(config_errors, ConfigErrors::Report)
-                && error.code == "INVALID_ARGUMENT" =>
-        {
-            Err(error)
-        }
-        Err(_) => Ok(None),
+        Err(_) if matches!(refresh_errors, RefreshErrors::Ignore) => Ok(None),
         result => result,
     }
 }
@@ -97,7 +92,7 @@ async fn token() -> Result<String, Failure> {
     if matches!(session::usable_bearer(&tokens), Ok(Some(_))) {
         return Ok(format!("{}\n", tokens.access_token));
     }
-    let tokens = refresh_unusable(store, ConfigErrors::Report)
+    let tokens = refresh_unusable(store, RefreshErrors::Report)
         .await?
         .ok_or_else(required)?
         .tokens;
@@ -130,7 +125,7 @@ pub(super) async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure>
     if let Some(expired_at) = tokens.expiry().filter(|expiry| *expiry < now) {
         // Status describes the persisted sign-in, even when this invocation
         // could use a refreshed token that failed to save.
-        if let Some(refreshed) = refresh_unusable(store.clone(), ConfigErrors::Ignore).await?
+        if let Some(refreshed) = refresh_unusable(store.clone(), RefreshErrors::Ignore).await?
             && refreshed.saved
         {
             return Ok(current_status(
