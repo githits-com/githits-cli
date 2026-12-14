@@ -10,12 +10,13 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import root from "../package.json";
 import { targets } from "../src/cli/native-targets.mjs";
 
@@ -116,6 +117,7 @@ async function pack(
       "--offline",
       "--ignore-scripts",
       "--silent",
+      "--no-json",
       "--pack-destination",
       out,
     ],
@@ -148,14 +150,20 @@ export async function stageNativePackages(
   try {
     await mkdir(out, { recursive: true });
     assert.deepEqual(await readdir(out), []);
-    for (const t of targets) {
-      const dir = join(temp, t.triple);
-      await stagePlatform(dir, t, join(input, t.triple, t.executable));
-      await pack(dir, out, t.executable);
+    const archives = await mkdtemp(join(dirname(out), ".native-archives-"));
+    try {
+      for (const t of targets) {
+        const dir = join(temp, t.triple);
+        await stagePlatform(dir, t, join(input, t.triple, t.executable));
+        await pack(dir, archives, t.executable);
+      }
+      const dir = join(temp, "launcher");
+      await stageLauncher(dir);
+      await pack(dir, archives, root.bin.githits);
+      await rename(archives, out);
+    } finally {
+      await rm(archives, { recursive: true, force: true });
     }
-    const dir = join(temp, "launcher");
-    await stageLauncher(dir);
-    await pack(dir, out, root.bin.githits);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

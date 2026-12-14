@@ -1,6 +1,14 @@
 import { expect, it } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { targets } from "../src/cli/native-targets.mjs";
@@ -46,6 +54,13 @@ it("launches the matching optional package locally with unchanged streams, argv,
     expect(missing.status).toBe(1);
     expect(missing.stderr).toContain(target.name);
     expect(missing.stderr).toContain("--include=optional");
+    const json = launch(entry, "doctor", "--json");
+    expect(JSON.parse(json.stderr)).toEqual({
+      error: expect.stringContaining(target.name),
+      code: "UNKNOWN",
+      retryable: false,
+    });
+    expect(json.stdout).toBe("");
     const dir = join(root, "node_modules", target.name);
     await mkdir(join(dir, "bin"), { recursive: true });
     const install = (version: string) =>
@@ -53,6 +68,10 @@ it("launches the matching optional package locally with unchanged streams, argv,
         join(dir, "package.json"),
         JSON.stringify({ name: target.name, version }),
       );
+    await writeFile(join(dir, "package.json"), "{");
+    expect(JSON.parse(launch(entry, "--json").stderr).error).toContain(
+      target.name,
+    );
     await install("0.0.0");
     const mismatch = launch(entry);
     expect(mismatch.status).toBe(1);
@@ -60,6 +79,14 @@ it("launches the matching optional package locally with unchanged streams, argv,
     expect(mismatch.stderr).toContain("0.0.0");
     await install(manifest.version);
     await copyFile(node, join(dir, target.executable));
+    if (process.platform !== "win32") {
+      const link = join(root, "node_modules", ".bin", "githits");
+      await mkdir(join(root, "node_modules", ".bin"));
+      await symlink(entry, link);
+      expect(launch("--preserve-symlinks-main", link, "--version").status).toBe(
+        0,
+      );
+    }
     const args = ["space here", "雪", "$(echo no)", "*", ""];
     const child = launch(
       entry,
@@ -103,8 +130,17 @@ it.skipIf(process.platform === "win32")(
         await mkdir(join(dir, "bin"), { recursive: true });
         await writeFile(join(dir, target.executable), target.triple);
       }
-      await stageNativePackages(input, out);
-      const { readdir } = await import("node:fs/promises");
+      const last = targets.at(-1)!;
+      const path = join(input, last.triple, last.executable);
+      await rm(path);
+      await expect(stageNativePackages(input, out)).rejects.toThrow();
+      expect(await readdir(out)).toEqual([]);
+      await writeFile(path, last.triple);
+      execFileSync(
+        process.execPath,
+        ["scripts/stage-native-npm.ts", input, out],
+        { env: { ...process.env, npm_config_json: "true" } },
+      );
       const files = await readdir(out);
       expect(files.length).toBe(targets.length + 1);
       for (const file of files) {
