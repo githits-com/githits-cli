@@ -2251,6 +2251,23 @@ fn save_auth_fixture(dir: &std::path::Path, scope: &str, expires: Option<&str>) 
 }
 
 #[test]
+fn login_rejects_credentials_in_advertised_urls_without_echoing_them() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) =
+        oauth_test_server(|_| vec![oauth_metadata("https://fixture@example.test")]);
+    let result = file_auth_cli(home.path(), &scope)
+        .args(["login", "--no-browser"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(
+        result.stderr,
+        b"Could not start sign-in: The sign-in service returned a URL with a user name or password. Contact GitHits support.\n\n"
+    );
+    assert_eq!(server.join().unwrap().len(), 1);
+}
+
+#[test]
 fn login_rejects_incomplete_registration_without_opening_a_browser() {
     let home = tempfile::tempdir().unwrap();
     let (scope, server) = oauth_test_server(|url| {

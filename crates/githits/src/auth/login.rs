@@ -77,7 +77,7 @@ impl LoginArgs {
         {
             Ok(store) => store,
             Err(error) => {
-                super::write_stderr(format_args!("{}\n", error.message));
+                write_login_error(&error.message);
                 return ExitCode::FAILURE;
             }
         };
@@ -87,7 +87,7 @@ impl LoginArgs {
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                super::write_stderr(format_args!("{}\n", error.message));
+                write_login_error(&error.message);
                 if needs_login_recovery(&error) {
                     recovery(&error.message);
                 }
@@ -327,6 +327,18 @@ fn start_failure(error: Failure) -> Failure {
             "Could not start sign-in: {}",
             bounded_line(&error.message)
         )),
+    }
+}
+
+pub(super) fn write_login_error(message: &str) {
+    use std::io::IsTerminal;
+
+    // Preserve structured storage guidance and the piped error format.
+    if std::io::stderr().is_terminal() && !message.contains('\n') {
+        let prose = githits_tools::wrap_terminal_prose(message, crate::terminal::stderr_width(80));
+        super::write_stderr(format_args!("{prose}\n"));
+    } else {
+        super::write_stderr(format_args!("{message}\n"));
     }
 }
 

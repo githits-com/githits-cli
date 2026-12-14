@@ -666,7 +666,7 @@ describe("doctor", () => {
     expect(
       report.recommendations.some(
         (line) =>
-          line.includes("Your GitHits sign-in is no longer valid.") &&
+          line.includes("GitHits rejected your saved sign-in.") &&
           line.includes("githits login"),
       ),
     ).toBe(true);
@@ -807,7 +807,7 @@ describe("doctor", () => {
       expect(
         report.recommendations.some(
           (line) =>
-            line.includes("Your GitHits sign-in is no longer valid.") &&
+            line.includes("GitHits rejected your saved sign-in.") &&
             line.includes("githits login"),
         ),
       ).toBe(true);

@@ -807,7 +807,7 @@ fn format_doctor_prose(text: &str, width: usize) -> String {
             }
         }
         if line.len() + word.len() > width {
-            if word.starts_with('`') {
+            if word.len() <= width || word.starts_with('`') {
                 line.truncate(width.saturating_sub(word.len()));
             } else {
                 line.truncate(width - 1);
@@ -849,7 +849,7 @@ fn recommendations(environment: &Environment, auth: &Auth) -> Vec<String> {
         {
             recommendations.push(match event.reason {
                 auth::ClearReason::TerminalInvalidRefreshToken => {
-                    "Your GitHits sign-in is no longer valid. Run `githits login` to sign in again."
+                    "GitHits rejected your saved sign-in. Run `githits login` to sign in again."
                         .into()
                 }
                 auth::ClearReason::TerminalInvalidClient => {

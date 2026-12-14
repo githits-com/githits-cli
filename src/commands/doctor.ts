@@ -808,7 +808,7 @@ function formatDoctorProse(text: string, width: number): string {
       }
     }
     if (line.length + word.length > width) {
-      if (word.startsWith("`")) {
+      if (word.length <= width || word.startsWith("`")) {
         line = line.slice(0, Math.max(0, width - word.length));
       } else {
         line = line.slice(0, width - 1);
@@ -832,7 +832,7 @@ function lastClearRecommendation(event: {
 }): string {
   switch (event.reason) {
     case "terminal_invalid_refresh_token":
-      return "Your GitHits sign-in is no longer valid. Run `githits login` to sign in again.";
+      return "GitHits rejected your saved sign-in. Run `githits login` to sign in again.";
     case "terminal_invalid_client":
       return "GitHits no longer recognizes this CLI. Run `githits login` to sign in again.";
     case "logout":

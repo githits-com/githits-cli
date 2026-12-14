@@ -409,10 +409,15 @@ fn oauth_url(value: &str, message: &str) -> Result<Url, Failure> {
     let https = url.scheme() == "https";
     let loopback = url.scheme() == "http"
         && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if !(https || loopback) || !url.username().is_empty() || url.password().is_some() {
+    if !(https || loopback) {
         return Err(protocol_error(format!(
             "{message}: use HTTPS or a loopback HTTP URL."
         )));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(protocol_error(
+            "The sign-in service returned a URL with a user name or password. Contact GitHits support.",
+        ));
     }
     Ok(url)
 }

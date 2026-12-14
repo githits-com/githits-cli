@@ -179,10 +179,35 @@ def doctor(cli):
             (directory / name).write_text(json.dumps({"version": 1, key: {url: record}}))
 
         invalid = {**env, "GITHITS_ACCOUNTS_URL": "https://accounts.example.test?query"}
-        text = subprocess.check_output([*cli, "doctor"], env=invalid, text=True)
-        accounts = text.split("  Accounts URL: ", 1)[1].split("  Code navigation URL", 1)[0]
-        assert len(("  Accounts URL: " + accounts).splitlines()[0]) <= 80
-        assert "remove the user name, password, query and fragment." in " ".join(accounts.split())
+        def render(environment, width):
+            with ExitStack() as stack:
+                master, slave = terminal(stack)
+                termios.tcsetwinsize(slave, (24, width))
+                with subprocess.Popen([*cli, "doctor"], env=environment, stdout=slave) as child:
+                    slave.close()
+                    text = drain(master).decode()
+                    assert child.wait() == 0
+                    return text
+
+        for width in (22, 80):
+            services = render(invalid, width).split("Services:\n")[1].split("Config:")[0]
+            assert "GITHITS_ACCOUNTS_URL:" in services, services
+            assert "remove the user name, password, query and fragment." in " ".join(services.split())
+            accounts = services.split("  Accounts URL:", 1)[1].split("  Code navigation", 1)[0]
+            assert all(len(line) <= width for line in ("  Accounts URL:" + accounts).splitlines())
+
+        if len(cli) == 1:  # Native login rejects user names before discovery.
+            login_env = {**env, "GITHITS_AUTH_STORAGE": "file", "GITHITS_MCP_URL": "https://fixture@example.test"}
+            with ExitStack() as stack:
+                master, slave = terminal(stack)
+                termios.tcsetwinsize(slave, (24, 80))
+                with subprocess.Popen([*cli, "login", "--no-browser"], env=login_env,
+                                      stderr=slave, stdout=subprocess.DEVNULL) as child:
+                    slave.close()
+                    lines = drain(master).decode().splitlines()
+                    assert child.wait() == 1
+            assert "remove the user name and password." in " ".join(lines)
+            assert all(len(line) <= 80 for line in lines), lines
 
         def recommendations():
             report = json.loads(subprocess.check_output([*cli, "doctor", "--json"], env=env))
@@ -194,17 +219,11 @@ def doctor(cli):
         write("diagnostics.json", "events", {"at": when, "reason": "terminal_invalid_refresh_token"})
         advice = recommendations()
         for width in (24, 32, 48, 120):
-            with ExitStack() as stack:
-                master, slave = terminal(stack)
-                termios.tcsetwinsize(slave, (24, width))
-                with subprocess.Popen([*cli, "doctor"], env=env, stdout=slave) as child:
-                    slave.close()
-                    lines = drain(master).decode().split("Recommendations:\n")[1].splitlines()
-                    assert child.wait() == 0
+            lines = render(env, width).split("Recommendations:\n")[1].splitlines()
             assert all(len(line) <= width for line in lines), lines
             assert any("`githits doctor --json`" in line for line in lines)
             assert all(line.startswith("    ") or line.startswith("  XDG_CONFIG_HOME") or
-                       line.startswith("  Your GitHits") or line.lstrip().startswith("`") for line in lines), lines
+                       line.startswith("  GitHits rejected") or line.lstrip().startswith("`") for line in lines), lines
             if width >= 48:
                 assert sum(not line.startswith("    ") for line in lines) == len(advice)
                 assert " ".join(line.strip() for line in lines) == " ".join(advice)
@@ -212,7 +231,7 @@ def doctor(cli):
                 assert "".join("".join(lines).split()) == "".join("".join(advice).split())
             assert all("\n" not in item for item in advice)
 
-        assert any("Your GitHits sign-in is no longer valid." in line and "githits login" in line for line in advice)
+        assert any("GitHits rejected your saved sign-in." in line and "githits login" in line for line in advice)
         env["GITHITS_AUTH_STORAGE"] = "file"
         assert not any("githits login" in line for line in recommendations())
         env["GITHITS_AUTH_STORAGE"] = "keychain"
