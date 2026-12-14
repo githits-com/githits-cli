@@ -484,6 +484,7 @@ describe("pkg_info batch input", () => {
     expect(packageSummaryBatch).toHaveBeenCalledWith({
       targets: [{ registry: "NPM", packageName: "express" }],
       includeVerboseFields: true,
+      compactJson: true,
     });
   });
 

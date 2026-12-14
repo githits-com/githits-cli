@@ -1,6 +1,27 @@
 import type { PackageSecurityOverview } from "@githits/core-internal";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 
+type Checks = NonNullable<PackageSecurityOverview["corpusChecks"]>;
+export type CorpusEvidence =
+  | Checks
+  | Record<string, { state: string; refresh?: string }>;
+
+export function corpusEvidence(
+  checks: Checks,
+  compact: boolean,
+): CorpusEvidence {
+  if (!compact) return checks;
+  return Object.fromEntries(
+    checks.map(({ corpus, state, acquisitionStatus }) => [
+      corpus,
+      {
+        state,
+        ...(acquisitionStatus !== null ? { refresh: acquisitionStatus } : {}),
+      },
+    ]),
+  );
+}
+
 const scopes: Record<string, string> = {
   OSV_PACKAGES: "OSV registry",
   CVE_LIST_PACKAGES: "CVE compatible import",

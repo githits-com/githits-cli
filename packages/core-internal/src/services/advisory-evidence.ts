@@ -12,8 +12,6 @@ export const PROJECT_FIELDS =
 
 export const COMPACT_CORPUS_FIELDS =
   "corpusChecks { corpus state acquisitionStatus }";
-export const OVERVIEW_CORPUS_FIELDS =
-  "corpusChecks { corpus state acquisitionStatus lastSuccessAt @include(if: $includeVerboseFields) lastFullSuccessAt @include(if: $includeVerboseFields) }";
 
 export interface CorpusCheck {
   corpus: string;
@@ -51,12 +49,7 @@ export async function postAdvisoryQuery(
   if (response.status !== 200 && response.status !== 400) return response;
   const result = validationFailure.safeParse(response.parsedBody);
   if (!result.success) return response;
-  for (const fields of [
-    CORPUS_FIELDS,
-    COMPACT_CORPUS_FIELDS,
-    OVERVIEW_CORPUS_FIELDS,
-    PROJECT_FIELDS,
-  ]) {
+  for (const fields of [CORPUS_FIELDS, COMPACT_CORPUS_FIELDS, PROJECT_FIELDS]) {
     const field = fields.split(" ")[0];
     if (
       request.query.includes(fields) &&

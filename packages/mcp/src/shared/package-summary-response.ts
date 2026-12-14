@@ -31,7 +31,11 @@ import type {
   VulnerabilityOverview,
 } from "@githits/core-internal";
 import { toPkgseerRegistryLowercase } from "@githits/core-internal";
-import { formatCorpusChecks } from "./advisory-corpus.js";
+import {
+  type CorpusEvidence,
+  corpusEvidence,
+  formatCorpusChecks,
+} from "./advisory-corpus.js";
 import { formatCompactCoverageGaps } from "./advisory-coverage.js";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
@@ -82,7 +86,7 @@ export interface LeanVulnerabilities {
   assessmentStatus?: string;
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
-  corpusChecks?: PackageSecurityOverview["corpusChecks"];
+  corpusChecks?: CorpusEvidence;
   coverageGaps?: VulnerabilityCoverageGap[];
   unknownVulnerabilityCount?: number;
   /** @deprecated Native history alias; use advisoryHistory.recent. */
@@ -230,6 +234,7 @@ export function buildPackageSummarySuccessPayload(
     summary.security,
     advisoryHistory?.recent,
     summary.requestedVersion !== undefined,
+    !options.verbose,
   );
   if (vulns) payload.vulnerabilities = vulns;
 
@@ -395,6 +400,7 @@ function buildVulnerabilities(
   security: PackageSecurityOverview | undefined,
   recent: LeanVulnerability[] | undefined,
   explicitSelection: boolean,
+  compact: boolean,
 ): LeanVulnerabilities | undefined {
   if (typeof security?.vulnerabilityCount !== "number") return undefined;
   return {
@@ -413,7 +419,9 @@ function buildVulnerabilities(
     ...(security.assessmentReasons !== undefined
       ? { assessmentReasons: security.assessmentReasons }
       : {}),
-    ...(security.corpusChecks ? { corpusChecks: security.corpusChecks } : {}),
+    ...(security.corpusChecks?.length
+      ? { corpusChecks: corpusEvidence(security.corpusChecks, compact) }
+      : {}),
     ...(security.coverageGaps?.length
       ? { coverageGaps: security.coverageGaps }
       : {}),
@@ -575,6 +583,7 @@ export function formatPackageSummaryTerminal(
   }
   const coverage = formatAdvisoryCoverage(
     lean,
+    summary.security?.corpusChecks,
     options.surface ?? "cli",
     width,
     options.verbose ?? false,
@@ -643,6 +652,7 @@ export function formatPackageSummaryTerminal(
 /** Explain the failed checks and route unresolved advisories to their report. */
 function formatAdvisoryCoverage(
   lean: LeanPackageSummary,
+  checks: PackageSecurityOverview["corpusChecks"],
   surface: "cli" | "mcp",
   width: number,
   verbose: boolean,
@@ -650,7 +660,7 @@ function formatAdvisoryCoverage(
   const assessment = lean.vulnerabilities;
   if (!assessment) return "";
   const lines = formatCorpusChecks(
-    assessment.corpusChecks,
+    checks,
     width,
     verbose,
     assessment.coverageGaps,

@@ -31,7 +31,6 @@
 import type {
   AdvisoryPublication,
   BundledAdvisoryGroup,
-  PackageSecurityOverview,
   RegistryRepository,
   TransitiveDependencyVulnerability,
   TransitiveVulnerabilityAuditCounts,
@@ -43,7 +42,11 @@ import type {
   VulnerabilitySourceEntry,
 } from "@githits/core-internal";
 import { toPkgseerRegistryLowercase } from "@githits/core-internal";
-import { formatCorpusChecks } from "./advisory-corpus.js";
+import {
+  type CorpusEvidence,
+  corpusEvidence,
+  formatCorpusChecks,
+} from "./advisory-corpus.js";
 import {
   COMPACT_ADVISORY_ID_LIMIT,
   formatAdvisoryIds,
@@ -179,7 +182,7 @@ export interface LeanVulnerabilitySummary {
   latestAdvisoryModifiedAt?: string;
   nonAffectingExamples?: ExcludedAdvisory[];
   samplePublishers?: string[];
-  corpusChecks?: PackageSecurityOverview["corpusChecks"];
+  corpusChecks?: CorpusEvidence;
   sourceCoverage?: "unknown";
   feedFreshness?: "unknown";
   assessmentComplete?: boolean;
@@ -527,7 +530,8 @@ function buildSummary(
     summary.unknownVulnerabilityCount = security.unknownVulnerabilityCount;
     summary.assessmentStatus = security.assessmentStatus;
     summary.assessmentComplete = security.assessmentComplete;
-    if (security.corpusChecks) summary.corpusChecks = security.corpusChecks;
+    if (security.corpusChecks?.length)
+      summary.corpusChecks = corpusEvidence(security.corpusChecks, compact);
     if (!compact || security.assessmentReasons?.length)
       summary.assessmentReasons = security.assessmentReasons;
     if (security.coverageGaps?.length)
@@ -543,7 +547,7 @@ function buildSummary(
   }
 
   if (total === 0) {
-    if (!summary.corpusChecks?.length) {
+    if (!security?.corpusChecks?.length) {
       summary.sourceCoverage = "unknown";
       summary.feedFreshness = "unknown";
     }
@@ -1299,7 +1303,7 @@ export function formatPackageVulnerabilitiesTerminal(
     .flatMap((line) => wrapTerminalProse(line, width))
     .join("\n");
   const corpus = formatCorpusChecks(
-    payload.summary.corpusChecks,
+    report.security?.corpusChecks,
     width,
     verbose,
     gaps,

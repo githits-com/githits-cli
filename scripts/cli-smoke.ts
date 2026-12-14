@@ -3808,8 +3808,7 @@ export function compareVulnerabilityJson(
   const summary = asComparisonRecord(asComparisonRecord(reference)?.summary);
   if (
     summary?.total === 0 &&
-    Array.isArray(summary.corpusChecks) &&
-    summary.corpusChecks.length &&
+    summary.corpusChecks &&
     !asComparisonRecord(asComparisonRecord(actual)?.summary)?.corpusChecks
   ) {
     summary.sourceCoverage = "unknown";

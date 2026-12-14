@@ -3109,7 +3109,15 @@ describe("release corpus evidence", () => {
       const summary = buildPackageVulnerabilitiesSuccessPayload(report, {
         compactJson: true,
       }).summary;
-      expect(summary.corpusChecks).toEqual(corpusChecks);
+      expect(summary.corpusChecks).toEqual({
+        OSV_PACKAGES: { state: "READ", refresh: "SUCCEEDED" },
+        CVE_LIST_PACKAGES: { state: "EMPTY", refresh: "FAILED" },
+        OSV_REPOSITORY: { state: "READ" },
+        GITHUB_PROJECT_PACKAGES: { state: "EMPTY", refresh: "NOT_TRACKED" },
+      });
+      expect(
+        buildPackageVulnerabilitiesSuccessPayload(report).summary.corpusChecks,
+      ).toEqual(corpusChecks);
       expect(summary.sourceCoverage).toBeUndefined();
       expect(summary.feedFreshness).toBeUndefined();
       for (const surface of ["cli", "mcp"] as const) {

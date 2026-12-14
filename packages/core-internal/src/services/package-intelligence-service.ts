@@ -37,9 +37,10 @@ import {
 } from "../shared/pkgseer-registry.js";
 import type { ClientHeaderBuilder } from "../shared/request-headers.js";
 import {
+  COMPACT_CORPUS_FIELDS,
+  CORPUS_FIELDS,
   type CorpusCheck,
   corpusChecksSchema,
-  OVERVIEW_CORPUS_FIELDS,
   postAdvisoryQuery,
 } from "./advisory-evidence.js";
 import {
@@ -108,6 +109,7 @@ export interface PackageSummaryTarget {
 export interface PackageSummaryParams extends PackageSummaryTarget {
   /** Include verbose/json-only fields such as recent advisories and changes. */
   includeVerboseFields?: boolean;
+  compactJson?: boolean;
 }
 
 export const PACKAGE_SUMMARY_MAX_TARGETS = 30;
@@ -115,6 +117,7 @@ export const PACKAGE_SUMMARY_MAX_TARGETS = 30;
 export interface PackageSummaryBatchParams {
   targets: readonly PackageSummaryTarget[];
   includeVerboseFields?: boolean;
+  compactJson?: boolean;
 }
 
 export interface PackageSummaryBatchFieldError extends PkgseerErrorDetails {
@@ -1447,7 +1450,18 @@ const packageInfoOverviewGraphQLResponseSchema = z.object({
   errors: z.array(graphQLErrorSchema).optional(),
 });
 
-function packageInfoOverviewQuery(explicitSelection: boolean): string {
+function overviewCorpusFields(
+  params: PackageSummaryParams | PackageSummaryBatchParams,
+): string {
+  return params.compactJson || params.includeVerboseFields === false
+    ? COMPACT_CORPUS_FIELDS
+    : CORPUS_FIELDS;
+}
+
+function packageInfoOverviewQuery(
+  explicitSelection: boolean,
+  corpusFields: string,
+): string {
   return `
 query PackageInfoOverview(
   $registry: Registry!
@@ -1504,7 +1518,7 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      ${OVERVIEW_CORPUS_FIELDS} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
+      ${corpusFields} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1531,7 +1545,7 @@ const packageInfoBatchGraphQLResponseSchema = z.object({
 });
 
 // Keep the qualified backend projection within the 30-target complexity limit.
-const PACKAGE_INFO_BATCH_QUERY = `
+const packageInfoBatchQuery = (corpusFields: string): string => `
 query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!) {
   packageInfoBatch(targets: $targets) {
     info {
@@ -1603,7 +1617,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentStatus
         assessmentComplete
         assessmentReasons
-        ${OVERVIEW_CORPUS_FIELDS} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
+        ${corpusFields} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
         affectedVulnerabilityCount
         unknownVulnerabilityCount
       }
@@ -3508,7 +3522,10 @@ export class PackageIntelligenceServiceImpl
   ): Promise<PackageSummary> {
     return this.requestPackageOverview(
       "pkg-intel.summary.request",
-      packageInfoOverviewQuery(params.version !== undefined),
+      packageInfoOverviewQuery(
+        params.version !== undefined,
+        overviewCorpusFields(params),
+      ),
       {
         registry: params.registry,
         name: params.packageName,
@@ -3532,7 +3549,7 @@ export class PackageIntelligenceServiceImpl
       );
     return this.requestPackageOverview(
       "pkg-intel.summary-batch.request",
-      PACKAGE_INFO_BATCH_QUERY,
+      packageInfoBatchQuery(overviewCorpusFields(params)),
       {
         targets: params.targets.map(({ registry, packageName, version }) => ({
           registry,

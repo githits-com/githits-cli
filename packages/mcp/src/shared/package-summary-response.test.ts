@@ -1172,6 +1172,12 @@ it("retains positives and groups repeated release limitations in overviews", () 
   };
   expect(
     buildPackageSummarySuccessPayload(fixture).vulnerabilities?.corpusChecks,
+  ).toEqual({
+    GITHUB_PROJECT_PACKAGES: { state: "PARTIAL", refresh: "FAILED" },
+  });
+  expect(
+    buildPackageSummarySuccessPayload(fixture, { verbose: true })
+      .vulnerabilities?.corpusChecks,
   ).toEqual(corpusChecks);
   const text = formatPackageSummaryTerminal(fixture);
   expect(text).toContain("2 affected");

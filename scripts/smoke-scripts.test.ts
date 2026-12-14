@@ -1979,7 +1979,7 @@ it("checks native unknown coverage and counts when GraphQL supplies scoped check
     comparePkgInfoText("Overview", `Overview\n\n${checks}`).unexpected,
   ).toEqual([]);
   const reference = {
-    summary: { total: 0, corpusChecks: [{ state: "EMPTY" }] },
+    summary: { total: 0, corpusChecks: { OSV_PACKAGES: { state: "EMPTY" } } },
   };
   const native = {
     summary: { total: 0, sourceCoverage: "unknown", feedFreshness: "unknown" },

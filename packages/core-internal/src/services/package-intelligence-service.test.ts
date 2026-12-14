@@ -413,7 +413,7 @@ describe("PackageIntelligenceServiceImpl", () => {
       "packageInfo(registry: $registry, name: $name, version: $version)",
     );
     expect(parsed.query).toContain(
-      "corpusChecks { corpus state acquisitionStatus lastSuccessAt @include(if: $includeVerboseFields) lastFullSuccessAt @include(if: $includeVerboseFields) }",
+      "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
     );
     expect(parsed.query).not.toContain("packageSummary");
     expect(parsed.query).toContain(
@@ -4472,9 +4472,13 @@ describe("packageSummaryBatch", () => {
     };
   }
 
-  it.each([false, true])(
-    "uses one qualified operation for ordered targets (detailed=%s)",
-    async (includeVerboseFields) => {
+  it.each([
+    [false, false],
+    [true, false],
+    [true, true],
+  ] as const)(
+    "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
+    async (includeVerboseFields, compactJson) => {
       const targets = [unpinned, exact, prefix, exact];
       const wire = mock((_url: unknown, _init?: RequestInit) =>
         Promise.resolve(
@@ -4498,6 +4502,7 @@ describe("packageSummaryBatch", () => {
       const results = await service.packageSummaryBatch({
         targets,
         includeVerboseFields,
+        compactJson,
       });
       expect(wire).toHaveBeenCalledTimes(1);
       const { query, variables } = JSON.parse(
@@ -4516,7 +4521,9 @@ describe("packageSummaryBatch", () => {
         "query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!)",
       );
       expect(query).toContain(
-        "corpusChecks { corpus state acquisitionStatus lastSuccessAt @include(if: $includeVerboseFields) lastFullSuccessAt @include(if: $includeVerboseFields) }",
+        !includeVerboseFields || compactJson
+          ? "corpusChecks { corpus state acquisitionStatus }"
+          : "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
       );
       expect(query).toMatch(/\blatestVersion\s*\n/);
       expect(query).toContain(
