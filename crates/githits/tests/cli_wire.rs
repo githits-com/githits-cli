@@ -3435,8 +3435,7 @@ mod vulnerability_batch {
         for specs in [
             vec![SPECS[0]; 31],
             vec![SPECS[0], "npm:foo"],
-            vec![SPECS[0], "npm:foo@latest"],
-            vec![SPECS[0], "npm:foo@^1.0.0"],
+            vec![SPECS[0], "npm:foo@"],
             vec![SPECS[0], SPECS[1], "--scope", "all"],
         ] {
             let output = command("invalid")
@@ -3450,6 +3449,30 @@ mod vulnerability_batch {
                 "INVALID_ARGUMENT"
             );
         }
+    }
+
+    #[test]
+    fn exact_lookup_rejects_selectors_per_position_without_losing_valid_siblings() {
+        let rows = json!([result(0, "affected"), {"index":1, "error":{
+            "code":"VALIDATION_ERROR", "detail":"Invalid exact published version.", "status":400
+        }}]);
+        let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
+        let output = command(&url)
+            .args([SPECS[0], "npm:form-data@^4.0.6", "--json"])
+            .output()
+            .unwrap();
+        let request = server.join().unwrap();
+        let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["targets"][1]["version"], "^4.0.6");
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["results"][0]["assessment"]["affectedVulnerabilityCount"],
+            1
+        );
+        assert_eq!(report["results"][1]["code"], "VALIDATION_ERROR");
+        assert_eq!(report["results"][1]["details"]["status"], 400);
     }
 
     #[test]

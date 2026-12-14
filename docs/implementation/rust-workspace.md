@@ -178,7 +178,9 @@ githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
 
 Every coordinate requires an exact version. Duplicates count toward the limit
 and cost one lookup per position. The API owns exact release matching and
-verified upgrade paths. The CLI accepts `--verbose` for aliases and gap details
+verified upgrade paths. The CLI requires a version before sign-in. The service
+rejects selectors such as ranges at their submitted positions so other results
+survive. The CLI accepts `--verbose` for aliases and gap details
 and `--json` for the full ordered `results` array. Each row identifies the input
 `target` and contains an `assessment` or the error, code, retryability and problem
 details. Failed lookups preserve successful siblings on stdout and set exit

@@ -29,19 +29,13 @@ impl<'a> VulnerabilityBatchQuery<'a> {
                     name,
                     version,
                 } = Target::parse(spec)?;
-                // Literal versions can have fewer than three components (e.g. PyPI).
-                // Leave registry-specific resolution to the exact lookup endpoint.
-                let version = version
-                    .filter(|v| {
-                        !v.eq_ignore_ascii_case("latest")
-                            && !v.contains(['*', '^', '~', '<', '>', '=', '|', ',', ' '])
-                            && !v.contains("..")
-                    })
-                    .ok_or_else(|| {
-                        ToolError::argument(format!(
-                            "Expected registry:name@version with an exact version for '{spec}'."
-                        ))
-                    })?;
+                // The exact endpoint rejects ranges per position. Rejecting a selector
+                // here would discard valid siblings and duplicate registry rules.
+                let version = version.ok_or_else(|| {
+                    ToolError::argument(format!(
+                        "Expected registry:name@version with an exact version for '{spec}'."
+                    ))
+                })?;
                 Ok(VulnerabilityTarget {
                     registry,
                     name,
