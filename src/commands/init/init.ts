@@ -2846,7 +2846,7 @@ async function runInitAuthentication(
           );
         } catch (err) {
           if (err instanceof ExitPromptError) {
-            console.log("\n  Setup cancelled.\n");
+            console.log("\n  Setup cancelled. No changes made.\n");
             return "cancelled";
           }
           throw err;
