@@ -585,8 +585,10 @@ and ask the user to check Agent sessions in the same app. It also says the
 example can take 5-10 minutes to appear. Both JSON envelopes mark the example
 timeout as non-retryable. An OAuth client deadline or HTTP 504 from the token
 exchange reports a retryable `TIMEOUT` before an example request can be
-accepted. On the Rust forced-refresh path after a bearer rejection, a refresh
-network failure also reports a retryable `TIMEOUT`. OAuth throttling reports
+accepted. In Rust, refresh connection failures report retryable `NETWORK`,
+including after a bearer rejection. Local OAuth deadlines include
+`details.timeoutMs`. HTTP 504 during discovery or exchange reports `TIMEOUT`
+without a local duration. OAuth throttling reports
 `RATE_LIMITED` with any Retry-After delay. A local credential storage failure
 before the exchange during that refresh reports `UNKNOWN` with the storage
 message. A failed save of rotated tokens does not fail the request: it

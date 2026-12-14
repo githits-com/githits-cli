@@ -2100,6 +2100,48 @@ fn oauth_metadata(url: &str) -> (&'static str, String) {
 }
 
 #[test]
+fn refresh_gateway_timeout_survives_truncated_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let scope = format!("http://{}", listener.local_addr().unwrap());
+    let (status, metadata) = oauth_metadata(&scope);
+    let server = std::thread::spawn(move || {
+        let mut discovery = accept_fixture_client(&listener);
+        assert!(
+            read_request(&mut discovery)
+                .starts_with("GET /.well-known/oauth-authorization-server ")
+        );
+        respond(&mut discovery, status, &metadata);
+        drop(discovery);
+        let mut token = accept_fixture_client(&listener);
+        assert!(read_request(&mut token).starts_with("POST /token "));
+        write!(
+            token,
+            "HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort"
+        )
+        .unwrap();
+    });
+    let home = tempfile::tempdir().unwrap();
+    save_auth_fixture(
+        &home.path().join("githits/auth"),
+        &scope,
+        Some("2025-01-02T03:04:05.000Z"),
+    );
+    let output = file_auth_cli(home.path(), &scope)
+        .env("GITHITS_PUBLIC_API_URL", &scope)
+        .env("GITHITS_DISABLE_UPDATE_CHECK", "1")
+        .args(["pkg", "info", "npm:fixture", "--json"])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "TIMEOUT");
+    assert_eq!(error["retryable"], true);
+    assert!(error.get("details").is_none());
+}
+
+#[test]
 fn example_hosts_distinguish_oauth_and_generation_timeouts() {
     const GATEWAY_TIMEOUT: &str = "504 Gateway Timeout";
     for mcp in [false, true] {
