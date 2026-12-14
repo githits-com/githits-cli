@@ -109,6 +109,21 @@ export function formatCompactCoverageGaps(
   return lines.concat([...reportWide].sort());
 }
 
+function compactGapMessage(gap: VulnerabilityCoverageGap): string {
+  const { advisoryId, message } = gap;
+  if (!advisoryId) return message;
+  // Bundled Git checks share a reason code but carry the specific causes in prose.
+  if (gap.reason === "bundled_git_scope_unresolved") {
+    const prefix = `The retained repository assessment for ${advisoryId} did not settle the shipped source (`;
+    if (message.startsWith(prefix) && message.endsWith(").")) {
+      const causes = message.slice(prefix.length, -2);
+      return `Bundled code match unresolved (${causes}).`;
+    }
+  }
+  const prefix = `${advisoryId} — `;
+  return message.startsWith(prefix) ? message.slice(prefix.length) : message;
+}
+
 function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {
   const conditions = new Set<string>();
   const checks = new Set<string>();
@@ -121,7 +136,10 @@ function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {
     const known = COMPACT_GAP_WORDING.get(gap.reason);
     const retryMs = gap.retryAt ? Date.parse(gap.retryAt) : Number.NaN;
     const retry = Number.isFinite(retryMs)
-      ? new Date(retryMs).toISOString().slice(0, 16).replace("T", " ")
+      ? new Date(retryMs)
+          .toISOString()
+          .replace(/(:00)?\.000Z$|Z$/, "")
+          .replace("T", " ")
       : undefined;
     if (known && !retry) {
       conditions.add(known.condition);
@@ -129,16 +147,10 @@ function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {
       else steps.add(known.nextStep);
       continue;
     }
-    // The compact heading already shows the ID prefixed by the backend.
-    const prefix = gap.advisoryId ? `${gap.advisoryId} — ` : undefined;
-    const message =
-      prefix && gap.message.startsWith(prefix)
-        ? gap.message.slice(prefix.length)
-        : gap.message;
     const guidance = known
       ? `${coverageConditionSentence(known.condition)} ${"check" in known ? `Check ${known.check}.` : known.nextStep}`
       : sanitizeTerminalText(
-          `${message} ${gap.nextStep}`.replace(/\s+/g, " "),
+          `${compactGapMessage(gap)} ${gap.nextStep}`.replace(/\s+/g, " "),
         ).trim();
     details.add(
       retry
