@@ -228,9 +228,7 @@ impl LoginArgs {
                     return Err(error);
                 }
                 if login_action(&error.failure).is_some() {
-                    let mut failure = *error.failure;
-                    failure.message = format!("Could not finish sign-in: {}", failure.message);
-                    return Err(failure);
+                    return Err(finish_failure(*error.failure));
                 }
                 return Err(protocol_error(format!(
                     "Failed to complete authentication: {}",
@@ -242,7 +240,7 @@ impl LoginArgs {
         let expiry = now
             .checked_add(received.lifetime)
             .and_then(format_timestamp)
-            .ok_or_else(oauth::incomplete_response)?;
+            .ok_or_else(|| finish_failure(oauth::incomplete_response()))?;
         let tokens = StoredToken {
             access_token: received.access,
             refresh_token: received.refresh,
@@ -311,6 +309,11 @@ fn storage_failure(error: Failure) -> Failure {
         "Cannot persist OAuth credentials: {}",
         bounded_line(&error.message)
     ))
+}
+
+fn finish_failure(mut error: Failure) -> Failure {
+    error.message = format!("Could not finish sign-in: {}", error.message);
+    error
 }
 
 fn start_failure(mut error: Failure) -> Failure {

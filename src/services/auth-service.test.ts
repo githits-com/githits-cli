@@ -425,6 +425,7 @@ describe("AuthServiceImpl", () => {
         { access_token: 123, refresh_token: "refresh-token" },
         { access_token: "invalid\nheader", refresh_token: "refresh-token" },
         { access_token: "invalid\u0001header", refresh_token: "refresh-token" },
+        { access_token: "invalidéheader", refresh_token: "refresh-token" },
         { access_token: "invalidπheader", refresh_token: "refresh-token" },
         {
           access_token: "access-token",

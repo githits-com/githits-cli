@@ -27,6 +27,13 @@ impl ToolError {
         }
     }
 
+    fn refresh_protocol(message: String, action: String) -> Self {
+        Self {
+            details: Some(json!({"action": action})),
+            ..Self::new("PROTOCOL_ERROR", message, false)
+        }
+    }
+
     fn refresh_timeout(message: String, timeout_ms: Option<u64>) -> Self {
         Self {
             details: timeout_ms.map(|ms| json!({"timeoutMs": ms})),
@@ -263,6 +270,9 @@ impl ToolError {
                 ..Self::new("RATE_LIMITED", message, true)
             },
             ApiError::Timeout => Self::new("TIMEOUT", message, true),
+            ApiError::AuthenticationRefreshProtocol { action, .. } => {
+                ToolError::refresh_protocol(message, action)
+            }
             ApiError::AuthenticationRefreshTimeout { timeout_ms, .. } => {
                 Self::refresh_timeout(message, timeout_ms)
             }
@@ -357,6 +367,9 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
         ApiError::Forbidden => ToolError::new("ACCESS_DENIED", message, false),
         ApiError::TermsAcceptanceRequired(problem) => source_terms(&problem, false),
         ApiError::Timeout => ToolError::new("TIMEOUT", message, true),
+        ApiError::AuthenticationRefreshProtocol { action, .. } => {
+            ToolError::refresh_protocol(message, action)
+        }
         ApiError::AuthenticationRefreshTimeout { timeout_ms, .. } => {
             ToolError::refresh_timeout(message, timeout_ms)
         }

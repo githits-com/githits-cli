@@ -63,6 +63,7 @@ const CASES = [
     outcome: "missing-registration",
   },
   { name: "bad exchange JSON", seed: "none", outcome: "exchange-json" },
+  { name: "oversized expiry", seed: "none", outcome: "expiry-overflow" },
   { name: "missing token fields", seed: "none", outcome: "missing-token" },
   { name: "bind failure", seed: "none", outcome: "bind" },
   { name: "storage failure", seed: "none", outcome: "storage" },
@@ -246,7 +247,8 @@ async function runLogin(
           return Response.json({
             access_token: `fixture-${label}-access`,
             refresh_token: `fixture-${label}-refresh`,
-            expires_in: "3600",
+            expires_in:
+              outcome === "expiry-overflow" ? 1_000_000_000_000 : "3600",
           });
         }
         default:
@@ -484,6 +486,7 @@ async function runLogin(
         "registration-json",
         "missing-registration",
         "exchange-json",
+        "expiry-overflow",
         "missing-token",
       ].includes(outcome)
     ) {

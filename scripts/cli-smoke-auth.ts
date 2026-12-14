@@ -216,6 +216,21 @@ export async function runAuthLifecycleSmoke(
       ),
       [() => new Response("invalid JSON"), incomplete, true],
       [() => new Response("invalid JSON"), incomplete],
+      [() => Response.json({ access_token: "invalidéheader" }), incomplete],
+      [
+        () =>
+          new Response(
+            new Uint8Array([
+              ...new TextEncoder().encode(
+                '{"access_token":"fixture","refresh_token":"',
+              ),
+              0xff,
+              0x22,
+              0x7d,
+            ]),
+          ),
+        incomplete,
+      ],
       [() => Response.json({}), incomplete, true],
       [() => Response.json({}), incomplete],
     ] as const) {

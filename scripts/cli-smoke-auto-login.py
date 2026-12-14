@@ -63,7 +63,11 @@ class Fixture(BaseHTTPRequestHandler):
         self.server.requests.append((self.command, path))
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
-        if self.server.mode == f"malformed-{path}":
+        if self.server.mode == "bad-refresh" and path in (*EXAMPLE_PATHS, "/ask", RESEARCH_STREAM):
+            self.reply({"code": "AUTHENTICATION_REQUIRED", "detail": "Sign in."}, 401)
+        elif self.server.mode == "bad-refresh" and path == "/token":
+            self.reply_bytes(b"{", 200, "application/json")
+        elif self.server.mode == f"malformed-{path}":
             self.reply_bytes(b"{", 200, "application/json")
         elif path == DISCOVER and self.server.mode.startswith("bad-url:"):
             self.reply({f"{name}_endpoint": self.server.mode.removeprefix("bad-url:")
@@ -599,6 +603,21 @@ def check(server, entry, research_path):
 
     eligible = ["pkg", "info", "npm:express", "--json"]
     action = "If this keeps happening, contact support@githits.com."
+    for command in (["example", "why"], RESEARCH_ARGS):
+        for flags in ([], ["--json"]):
+            code, stdout, stderr, calls = run(
+                server, entry, [*command, *flags], seed="stored", mode="bad-refresh", tty=(False, False),
+            )
+            assert code == 1 and not stdout and len(calls) == 3
+            assert calls[1:] == [("GET", DISCOVER), ("POST", "/token")]
+            message = "The GitHits sign-in service returned an incomplete response."
+            if flags:
+                assert json.loads(stderr) == {
+                    "error": message, "code": "PROTOCOL_ERROR", "retryable": False,
+                    "details": {"action": action},
+                }
+            else:
+                assert stderr == f"{message}\n\n{action}\n"
     for url, reason in [
         ("not-a-url", "an invalid URL"),
         ("http://example.test", "an insecure URL"),

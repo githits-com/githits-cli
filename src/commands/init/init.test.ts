@@ -10,6 +10,7 @@ import {
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
+import { ServiceUrlConfigError } from "@githits/core-internal";
 import { ExitPromptError } from "@inquirer/core";
 import { Command } from "commander";
 import { version } from "../../../package.json";
@@ -5948,6 +5949,31 @@ describe("initAction", () => {
         expect.any(Object),
         expect.any(Object),
       );
+    });
+
+    it("reports invalid environment configuration without prompting for another login", async () => {
+      const error = new ServiceUrlConfigError(
+        "Invalid GITHITS_ENV: use prod or dev.",
+      );
+      await expect(
+        initAction(
+          {},
+          {
+            fileSystemService: createFsWithDetection([
+              "/home/test/.cursor",
+              "/home/test/.codeium/windsurf",
+            ]),
+            promptService: createLocalFirstPromptService({
+              confirm3: mock(() => Promise.resolve("yes" as ConfirmChoice)),
+            }),
+            execService: createMockExecService(),
+            createLoginDeps: async () => {
+              throw error;
+            },
+          },
+        ),
+      ).rejects.toBe(error);
+      expect(normalizeHumanOutput()).not.toContain("githits login --force");
     });
 
     it("defaults to continuing setup after a sign-in service response error", async () => {

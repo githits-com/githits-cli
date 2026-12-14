@@ -1,3 +1,4 @@
+import { ServiceUrlConfigError } from "@githits/core-internal";
 import {
   colorize,
   colorizeBrand,
@@ -2812,7 +2813,11 @@ async function runInitAuthentication(
         createInitLoginOutput(),
       );
     } catch (error) {
-      if (error instanceof KeychainReadTimeoutError) throw error;
+      if (
+        error instanceof KeychainReadTimeoutError ||
+        error instanceof ServiceUrlConfigError
+      )
+        throw error;
       const msg = error instanceof Error ? error.message : String(error);
       loginResult = { status: "failed", message: msg };
     }

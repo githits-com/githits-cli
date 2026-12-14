@@ -234,6 +234,16 @@ impl Credential {
                             timeout_ms: error.details.and_then(|d| d["timeoutMs"].as_u64()),
                         });
                     }
+                    Err(ref error)
+                        if error.code == "PROTOCOL_ERROR"
+                            && let Some(action) =
+                                error.details.as_ref().and_then(|d| d["action"].as_str()) =>
+                    {
+                        return Err(ApiError::AuthenticationRefreshProtocol {
+                            message: error.message.clone(),
+                            action: action.to_owned(),
+                        });
+                    }
                     Err(error) if error.code == "NETWORK" => {
                         return Err(ApiError::AuthenticationRefreshNetwork {
                             message: error.message,

@@ -1,9 +1,4 @@
-import {
-  createServer,
-  type Server,
-  type ServerResponse,
-  validateHeaderValue,
-} from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import {
   ApiRateLimitError,
@@ -15,6 +10,7 @@ import {
   generateState,
   OAUTH_ERROR_DETAIL_FIELDS,
   OAuthNetworkError,
+  OAuthResponseError,
   OAuthTimeoutError,
   parseHttpErrorDetail,
   parseOAuthErrorBody,
@@ -25,26 +21,7 @@ import {
 import { z } from "zod";
 import { errorHtml, RETRY_CTA, successHtml } from "./auth-callback-pages.js";
 
-export { TokenRefreshError };
-
-/** Safe response diagnostics, without issuer-supplied bodies or status text. */
-export class OAuthResponseError extends Error {
-  readonly code: "BACKEND_ERROR" | "PROTOCOL_ERROR";
-  readonly retryable: boolean;
-  readonly details?: { action: string };
-
-  constructor(message: string, status?: number) {
-    super(message);
-    this.name = "OAuthResponseError";
-    this.code = status === undefined ? "PROTOCOL_ERROR" : "BACKEND_ERROR";
-    this.retryable = status !== undefined && status >= 500;
-    if (status === undefined) {
-      this.details = {
-        action: "If this keeps happening, contact support@githits.com.",
-      };
-    }
-  }
-}
+export { OAuthResponseError, TokenRefreshError };
 
 /**
  * OAuth Authorization Server metadata from .well-known endpoint.
@@ -475,7 +452,17 @@ export class AuthServiceImpl implements AuthService {
               ),
             );
           }
-          return { response, text: await response.text() };
+          if (!response.ok) return { response, text: await response.text() };
+          // Do not silently replace invalid bytes in a credential before saving it.
+          const bytes = await response.arrayBuffer();
+          try {
+            return {
+              response,
+              text: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+            };
+          } catch {
+            throw incompleteResponse();
+          }
         },
       );
     } catch (error) {
@@ -597,17 +584,7 @@ const EXPIRES_IN_SCHEMA = z
   );
 
 // Both exchange and refresh must produce a usable HTTP header before saving.
-const ACCESS_TOKEN_SCHEMA = z
-  .string()
-  .min(1)
-  .refine((value) => {
-    try {
-      validateHeaderValue("Authorization", `Bearer ${value}`);
-      return true;
-    } catch {
-      return false;
-    }
-  });
+const ACCESS_TOKEN_SCHEMA = z.string().regex(/^[\t -~]+$/);
 
 const TOKEN_RESPONSE_SCHEMA = z.object({
   access_token: ACCESS_TOKEN_SCHEMA,
@@ -626,10 +603,14 @@ function parseSignInResponse<T>(text: string, schema: z.ZodType<T>): T {
   try {
     return schema.parse(JSON.parse(text));
   } catch {
-    throw new OAuthResponseError(
-      "The GitHits sign-in service returned an incomplete response.",
-    );
+    throw incompleteResponse();
   }
+}
+
+function incompleteResponse(): OAuthResponseError {
+  return new OAuthResponseError(
+    "The GitHits sign-in service returned an incomplete response.",
+  );
 }
 
 const KNOWN_OAUTH_ERROR_MESSAGES: Record<string, string> = {
