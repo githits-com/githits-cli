@@ -307,6 +307,12 @@ pub fn interrupted_research(
                     "GitHits rejected your Research request. Check the target and question.",
                     false,
                 )
+            } else if status == Some(403) {
+                ToolError::new(
+                    "ACCESS_DENIED",
+                    "Access to Research is denied. Run `githits settings terms` to check whether you need to accept the GitHits terms, and confirm that your project has Research access.",
+                    false,
+                )
             } else {
                 ToolError::new(
                     "ACCESS_DENIED",
@@ -330,16 +336,18 @@ pub fn interrupted_research(
                 }
                 _ => "Check your limits before trying again.".into(),
             };
-            let mut message = format!("Research rate limit reached. {advice}");
-            if known {
-                message.push(' ');
-                message.push_str(&recovery());
-            }
+            let message = if known {
+                format!(
+                    "GitHits received your Research request but hit the Research rate limit. {advice} If your project saves sessions, open Agent sessions at {app_url} to check whether it finished."
+                )
+            } else {
+                format!("Research rate limit reached. {advice}")
+            };
             let mut error = ToolError::new("RATE_LIMITED", message, false);
             error.details = Some(details);
             error
         }
-        _ => ToolError::new("NETWORK", recovery(), false),
+        _ => ToolError::new("CANCELLED", recovery(), false),
     };
     ResearchInterruption::Pending(ResearchFailure {
         error: Box::new(error),

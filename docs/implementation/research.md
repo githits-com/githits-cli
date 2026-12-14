@@ -178,7 +178,8 @@ transport failure during close.
 
 Ctrl-C during initial sign-in or refresh after rejection exits silently.
 After dispatch the native CLI exits 130 with Agent sessions guidance on
-stderr. Until successful response headers or run IDs arrive, receipt is
+stderr. JSON reports `CANCELLED` with `retryable: false` for a pending answer
+and preserves known rejection codes. Until successful response headers or run IDs arrive, receipt is
 uncertain. Text and JSON retain known run and thread IDs, falling back to
 the submitted thread ID. The recovery link applies to projects that save
 sessions. A 429 reports the rate limit and any Retry-After delay without

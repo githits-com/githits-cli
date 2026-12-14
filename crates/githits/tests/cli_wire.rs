@@ -3454,7 +3454,7 @@ mod research {
                 let body: Value = serde_json::from_slice(&result.stderr).unwrap();
                 assert_eq!(body["thread_id"], THREAD);
                 assert_eq!(body["retryable"], false);
-                assert_eq!(body["code"], "NETWORK");
+                assert_eq!(body["code"], "CANCELLED");
                 body["error"].as_str().unwrap().to_owned()
             } else {
                 let text = String::from_utf8(result.stderr).unwrap();
