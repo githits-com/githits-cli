@@ -209,6 +209,47 @@ describe("disabled project setup", () => {
   const options = { project: true, remote: true, guidance: false };
   const ids = ["claude-code", "codex-cli", "zed"];
 
+  for (const [status, contents, recovery] of [
+    ["disabled", seed, "Re-enable"],
+    ["probe_failed", "[invalid", "Check"],
+  ] as const) {
+    it(`excludes ${status} tools even when guidance needs repair`, async () => {
+      const f = fixture(["codex-cli"], { [path]: contents });
+      const detect = { project: true, remote: true, detectAgents: true };
+      await f.run({ ...detect, json: true });
+      const result = f.json();
+      expect(
+        result.agents.find((entry: { id: string }) => entry.id === "codex-cli"),
+      ).toMatchObject({
+        status,
+        reason: expect.stringContaining(recovery),
+        guidanceStatus: "needs_setup",
+      });
+      expect(result.installableIds).toEqual([]);
+      expect(result.actionableIds).toEqual([]);
+      expect(result.suggestedCommand).toBeNull();
+      expect(result.instructions.join(" ")).toContain(recovery);
+      const text = await f.run(detect);
+      expect(text).toContain(recovery);
+      expect(text).not.toContain("--install-agents");
+      expect(text).not.toContain("already configured");
+      expect(f.files[path]).toBe(contents);
+      expect(f.createLoginDeps).not.toHaveBeenCalled();
+    });
+  }
+
+  it("recommends only unblocked tools in a mixed scan", async () => {
+    const f = fixture(ids, { [path]: seed });
+    await f.run({ ...options, detectAgents: true, json: true });
+    const result = f.json();
+    expect(result.installableIds).toEqual(["claude-code", "zed"]);
+    expect(result.actionableIds).toEqual(result.installableIds);
+    expect(result.suggestedCommand).toContain(
+      "--install-agents claude-code,zed",
+    );
+    expect(result.instructions.join(" ")).toContain("Re-enable");
+  });
+
   it("leaves disabled hosts unchecked and explains recovery", async () => {
     const f = fixture(ids, { [path]: seed });
     const output = await f.run(options);
@@ -876,6 +917,15 @@ describe("Desktop directory handoff", () => {
     expect(f.createLoginDeps).not.toHaveBeenCalled();
     return payload;
   }
+
+  it("ends Desktop-only text detection at the manual handoff", async () => {
+    const f = fixture(["claude-desktop"]);
+    const text = await f.run({ detectAgents: true });
+    expect(text).toContain(CLAUDE_DIRECTORY_URL);
+    expect(text).not.toContain("already configured");
+    expect(text).not.toContain("No detected tools need");
+    expect(text).not.toContain("--install-agents");
+  });
 
   it("reports the directory handoff in explicit remote detect JSON", async () => {
     const f = fixture(["claude-desktop"]);

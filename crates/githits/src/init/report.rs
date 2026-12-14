@@ -67,9 +67,28 @@ pub(super) fn verification(id: &str, name: &str) -> Vec<String> {
     ]
 }
 
-fn configured(entries: &[Entry<'_>]) -> Vec<&'static str> {
-    let mut result =
-        vec!["Tell the user that GitHits MCP is already configured for detected tools."];
+fn pending(entries: &[Entry<'_>]) -> bool {
+    entries
+        .iter()
+        .any(|e| e.needs_recovery() || e.status == "manual_action_required")
+}
+
+fn configured_tools(entries: &[Entry<'_>]) -> String {
+    let names = entries
+        .iter()
+        .filter(|e| e.status == "already_configured")
+        .map(|e| e.name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("Tell the user that GitHits MCP is already configured for {names}.")
+}
+
+fn configured(entries: &[Entry<'_>]) -> Vec<String> {
+    let mut result = vec![if pending(entries) {
+        configured_tools(entries)
+    } else {
+        "Tell the user that GitHits MCP is already configured for detected tools.".into()
+    }];
     for (status, message) in [
         (
             "not_requested",
@@ -84,8 +103,11 @@ fn configured(entries: &[Entry<'_>]) -> Vec<&'static str> {
             "Tell the user that some detected tools do not have a verified supporting-guidance target.",
         ),
     ] {
-        if entries.iter().any(|e| e.guidance_status == status) {
-            result.push(message);
+        if entries
+            .iter()
+            .any(|e| e.status == "already_configured" && e.guidance_status == status)
+        {
+            result.push(message.into());
         }
     }
     result
@@ -100,7 +122,7 @@ fn instructions(entries: &[Entry<'_>], options: Options) -> Vec<String> {
         ];
     }
     let actionable = entries.iter().any(Entry::actionable);
-    if !actionable && !has("already_configured") && has("manual_action_required") {
+    if !actionable && !has("already_configured") && !has("unsupported_project_config") {
         return vec![]; // Added once below with the remaining per-host instructions.
     }
     let mut lines = vec!["Show detected tools to the user.".to_string()];
@@ -123,9 +145,15 @@ fn instructions(entries: &[Entry<'_>], options: Options) -> Vec<String> {
             lines.extend(REVIEW.map(String::from));
         }
         if unsupported {
-            lines.push(if has("already_configured") {
-                "Explain that GitHits is already configured for detected project-configurable tools."
-            } else {"Explain that no detected tools have verified project-level MCP support."}.into());
+            if pending(entries) {
+                if has("already_configured") {
+                    lines.push(configured_tools(entries));
+                }
+            } else {
+                lines.push(if has("already_configured") {
+                    "Explain that GitHits is already configured for detected project-configurable tools."
+                } else {"Explain that no detected tools have verified project-level MCP support."}.into());
+            }
             lines.push("Explain that tools with unsupported_project_config status cannot be installed with --project.".into());
             lines.push("Do not ask the user to choose project install IDs.".into());
             let user = Options {
@@ -134,7 +162,7 @@ fn instructions(entries: &[Entry<'_>], options: Options) -> Vec<String> {
             };
             lines.push(format!("Offer user-level detection with {} if they want GitHits for unsupported project tools.",user.command(None)));
         } else {
-            lines.extend(configured(entries).into_iter().map(String::from));
+            lines.extend(configured(entries));
             if let Some(cursor) = entries
                 .iter()
                 .find(|e| e.id == "cursor" && e.status == "already_configured")
@@ -169,6 +197,13 @@ pub(super) fn json(entries: &[Entry<'_>], options: Options) {
         .filter(|e| e.status == "needs_setup")
         .filter_map(|e| e.shared_config_notice.map(String::from))
         .collect();
+    for entry in entries {
+        if entry.needs_recovery()
+            && let Some(reason) = entry.reason
+        {
+            lines.insert(format!("{}: {reason}", entry.name));
+        }
+    }
     lines.extend(instructions(entries, options));
     for entry in entries {
         if entry.status == "manual_action_required"

@@ -293,7 +293,11 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
                 p.prose(&format!("  {message}"));
             }
             if let Some(reason) = entry.reason {
-                println!("  {:18} {:21} {reason}", "", "");
+                if entry.needs_recovery() {
+                    p.prose(&format!("  {reason}"));
+                } else {
+                    println!("  {:18} {:21} {reason}", "", "");
+                }
             }
         }
     }
@@ -319,18 +323,33 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
         return;
     }
     if actionable.is_empty() {
-        if project && detected.iter().any(|e| e.reason.is_some()) {
+        let pending = pending(entries);
+        let ready = detected.iter().any(|e| e.status == "already_configured");
+        let unsupported = detected
+            .iter()
+            .any(|e| e.status == "unsupported_project_config");
+        if pending && !ready && !unsupported {
+            return;
+        }
+        if project && unsupported {
             p.prose("No detected tools can be installed with project-level config.");
             println!();
-            let ready = detected.iter().any(|e| e.status == "already_configured");
             if ready {
                 p.review();
             }
             println!("Next step for agents:");
             if ready {
-                p.prose("  Tell the user GitHits is already configured for the detected project-configurable tools.");
+                if pending {
+                    p.prose(&format!("  {}", configured_tools(entries)));
+                } else {
+                    p.prose("  Tell the user GitHits is already configured for the detected project-configurable tools.");
+                }
             }
-            p.prose("  Tell the user the other detected tools do not have verified project-level MCP support.");
+            p.prose(if pending {
+                "  Offer user-level setup only for tools marked unsupported project config."
+            } else {
+                "  Tell the user the other detected tools do not have verified project-level MCP support."
+            });
             println!(
                 "  Offer user-level install with {} if they want GitHits for those tools.",
                 Options {
@@ -341,7 +360,9 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
             );
         } else {
             p.review();
-            p.prose("No detected tools need MCP or guidance setup.");
+            if !pending {
+                p.prose("No detected tools need MCP or guidance setup.");
+            }
             println!("\nNext step for agents:");
             for instruction in configured(entries) {
                 p.prose(&format!("  {instruction}"));

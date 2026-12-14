@@ -10080,6 +10080,15 @@ describe("registerInitCommand", () => {
     ).toBe(true);
   });
 
+  it("returns an argument error as JSON for an unknown action", async () => {
+    await parseRegisteredInit(["init", "foo", "--detect-agents", "--json"]);
+    expect(process.exitCode).toBe(1);
+    expect(JSON.parse(getErrorOutput().join(""))).toMatchObject({
+      code: "INVALID_ARGUMENT",
+      error: expect.stringContaining("Unknown init action: foo"),
+    });
+  });
+
   it("rejects unknown init action with generic guidance", async () => {
     await parseRegisteredInit(["init", "foo"]);
 

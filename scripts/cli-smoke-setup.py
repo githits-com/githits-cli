@@ -325,7 +325,7 @@ def compare_init(commands):
                       "--json", "--remote --local --json", "--yes --detect-agents",
                       "--detect-agents --install-agents cursor --json", "--install-agents",
                       "--detect-agents --port x --json", "--bad --json", "bad",
-                      "bad extra --json", "--detect-agents --remot", "--detect-agents --remote=1 --json",
+                      "bad --detect-agents --json", "bad --json", "bad extra --json", "--detect-agents --remot", "--detect-agents --remote=1 --json",
                       "--detect-agents --foo=bar", "--detect-agents --port --json",
                       "--bad -- --json", "--bad --port", "--bad --json --port",
                       "--detect-agents --bad --install-agents", "--verison", "-yxz",
@@ -341,11 +341,24 @@ def compare_init(commands):
             compare("", tty=True)
         app = home if os.name == "nt" else (home / "Library/Application Support"
                                             if sys.platform == "darwin" else home / ".config")
+        cursor = home / ".cursor/mcp.json"
+        write(cursor, '{"mcpServers":{"GitHits":{"disabled":true}}}')
+        detect()
+        detect("--no-guidance")
+        write(cursor, "{invalid")
+        detect("--remote")
+        write(project / ".cursor/mcp.json", "{invalid")
+        detect("--project")
+        cursor.unlink()
+        cursor.parent.rmdir()
         desktop = app / "Claude/claude_desktop_config.json"
         write(desktop, '{"mcpServers":{"GitHits":{"disabled":true}}}')
         detect()
         detect("--project")
-        cursor = home / ".cursor/mcp.json"
+        cursor.parent.mkdir()
+        detect("--project")
+        write(cursor, "{invalid")
+        detect()
         write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
         detect("--no-guidance")
         detect("--remote")
@@ -374,6 +387,9 @@ def compare_init(commands):
         data = json.loads(Path("crates/githits/data/init-guidance.json").read_text())
         write(home / ".claude/CLAUDE.md", "\n".join(("user text", data["marker"], data["block"], data["marker"], "")))
         detect()
+        write(cursor, "{invalid")
+        detect("--remote")
+        detect("--no-guidance")
         instructions = home / ".claude/CLAUDE.md"
         original = instructions.read_bytes()
         instructions.write_bytes(b"\xef\xbb\xbf" + original)

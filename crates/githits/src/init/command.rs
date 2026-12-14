@@ -137,7 +137,12 @@ pub(super) struct Entry<'a> {
 
 impl Entry<'_> {
     pub fn actionable(&self) -> bool {
-        self.status == "needs_setup" || self.guidance_status == "needs_setup"
+        self.status == "needs_setup"
+            || (self.status == "already_configured" && self.guidance_status == "needs_setup")
+    }
+
+    pub fn needs_recovery(&self) -> bool {
+        matches!(self.status, "disabled" | "probe_failed")
     }
 }
 
@@ -181,6 +186,8 @@ fn entry<'a>(
         State::Unsupported => "unsupported_project_config",
         State::Manual { .. } => "manual_action_required",
         State::Checked(Check::Configured) => "already_configured",
+        State::Checked(Check::Disabled) => "disabled",
+        State::Checked(Check::ProbeFailed) => "probe_failed",
         State::Checked(_) => "needs_setup",
     };
     let guidance_status = match scan.state {
@@ -215,13 +222,21 @@ fn entry<'a>(
         transport: manual_action
             .is_none()
             .then_some(if http { "http" } else { "stdio" }),
-        verification_instructions: (manual_action.is_none() && http)
-            .then(|| report::verification(id, &host.name)),
+        verification_instructions: (manual_action.is_none()
+            && http
+            && !matches!(status, "disabled" | "probe_failed"))
+        .then(|| report::verification(id, &host.name)),
         manual_action,
-        reason: host
-            .unsupported
-            .as_deref()
-            .filter(|_| scan.state == State::Unsupported),
+        reason: match status {
+            "disabled" => {
+                Some("Re-enable or remove the disabled GitHits entry, then rerun detection.")
+            }
+            "probe_failed" => {
+                Some("Check the MCP configuration and tool access, then rerun detection.")
+            }
+            "unsupported_project_config" => host.unsupported.as_deref(),
+            _ => None,
+        },
     }
 }
 
@@ -242,7 +257,7 @@ impl InitArgs {
                 &format!(
                     "Unknown init action: {action}. Use \"githits uninstall\" to remove GitHits MCP config."
                 ),
-                false,
+                self.json,
                 false,
             );
         }

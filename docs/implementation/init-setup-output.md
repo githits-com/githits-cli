@@ -62,6 +62,15 @@ successes/failures. Staged output reports `manual_action_required`,
 `installableIds` and `actionableIds`. Explicit staged Desktop requests return
 the same handoff. Existing local Desktop config is retained during init.
 
+Detection reports `disabled` and `probe_failed` with a recovery `reason`.
+These targets keep their independent guidance status but are excluded from
+both ID lists and suggested commands, even when guidance needs repair.
+A scan with only blocked or manual targets gives the recovery or handoff
+without a configured claim or authentication review. Mixed scans name only
+configured tools in that claim. Explicit install requests and terminal
+selection still report a scoped failure for blocked targets. Unknown init
+actions honor `--json` with an `INVALID_ARGUMENT` error on stderr.
+
 Staged output reports top-level setupProfile (`remote`, `local`, `preserve`)
 and per-agent effective profile/transport. Explicit selectors survive every
 suggested install/verification command. Cursor-only staged auth keeps its
