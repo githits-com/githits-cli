@@ -256,6 +256,16 @@ function prepareRead(
     : (firstArg ?? "");
   const path = options.repoUrl ? firstArg : secondArg;
   const locator = resolveReadLocator(target, path);
+  if (selector !== undefined) {
+    if (/\p{Cc}/u.test(selector))
+      throw new InvalidPackageSpecError(
+        "Selector cannot contain control characters.",
+      );
+    if (locator.target.includes("#"))
+      throw new InvalidPackageSpecError(
+        "Provide selector or a target fragment, not both.",
+      );
+  }
 
   const exactFile =
     selector === undefined &&

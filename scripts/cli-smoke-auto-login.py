@@ -236,6 +236,10 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
 
 
 INVALID_REQUESTS = [
+    ["search-status", ""],
+    ["read", "npm:express#Router", "--selector", "Router"],
+    ["read", "npm:express", "--selector", "a\nb"],
+    ["read", "npm:", "index.js"],
     ["grep", "x", "npm:express", "--limit", "0"],
     ["list", "npm:express", "--limit", "0"],
     ["read", "npm:express", "index.js", "--lines", "1-3", "--start", "2"],
@@ -293,6 +297,18 @@ def check_preparation(server, entry, native):
         assert json.loads(stderr.splitlines()[-1])["code"] == "AUTH_REQUIRED"
 
     if native:
+        for seed in (None, "expired"):
+            code, stdout, stderr, calls = run(
+                server, entry, ["list", "npm:express", "--json"], seed=seed,
+                overrides={"GITHITS_ENV": b"\xff"},
+            )
+            assert code == 1 and not stdout and not calls
+            assert json.loads(stderr)["code"] == "INVALID_ARGUMENT" and "GITHITS_ENV" in stderr
+        code, stdout, stderr, calls = run(
+            server, entry, ["doctor", "--json"], overrides={"GITHITS_ENV": b"\xff"},
+        )
+        assert code == 0 and not calls
+        assert json.loads(stdout)["environment"]["backendEnvironment"]["status"] == "invalid"
         code, stdout, stderr, calls = run(
             server, entry, [*TERMS, "--json"],
             overrides={"GITHITS_PUBLIC_API_URL": "unused", "GITHITS_SESSION_ID": "unused value"},

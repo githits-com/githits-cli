@@ -438,6 +438,8 @@ export function validateSearchBeforeAction(command: Command): void {
   if (command.name() === "search-status") {
     try {
       parseWaitMs(options.wait);
+      if (query === "")
+        throw new InvalidArgumentError("Provide a non-empty <search-ref>.");
     } catch (error) {
       handleSearchError(error, options.json ?? false, "status");
     }

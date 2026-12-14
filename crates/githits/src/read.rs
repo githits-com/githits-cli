@@ -97,6 +97,7 @@ impl ReadArgs {
     }
 
     fn input(self) -> Result<ReadInput, Failure> {
+        let compact = self.repo_url.is_none();
         let (target, mut path) = match self.repo_url {
             Some(url) => {
                 if self.path.is_some() {
@@ -165,6 +166,9 @@ impl ReadArgs {
                 parse_cli_number(self.end.as_deref(), "--end", 1, MAX_READ_LINE)?,
             )
         };
+        if compact && exact_file {
+            githits_tools::validate_read_file_target(&target)?;
+        }
         Ok(ReadInput {
             target,
             path,

@@ -247,10 +247,10 @@ pub(crate) fn auth_scope() -> String {
 }
 
 pub(crate) fn is_development() -> Result<bool, Failure> {
-    match env::var("GITHITS_ENV").ok().as_deref() {
-        Some("dev") => Ok(true),
-        None | Some("prod") => Ok(false),
-        Some(value) if value.trim().is_empty() => Ok(false),
+    match env::var("GITHITS_ENV").as_deref() {
+        Ok("dev") => Ok(true),
+        Err(env::VarError::NotPresent) | Ok("prod") => Ok(false),
+        Ok(value) if value.trim().is_empty() => Ok(false),
         _ => Err(configuration("Invalid GITHITS_ENV: use prod or dev.")),
     }
 }
