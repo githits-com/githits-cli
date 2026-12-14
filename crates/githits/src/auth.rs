@@ -242,12 +242,14 @@ impl Credential {
     }
 }
 
+pub(crate) const DEFAULT_MCP_URL: &str = "https://mcp.githits.com";
+
 pub(crate) fn auth_scope() -> String {
     env::var("GITHITS_MCP_URL").unwrap_or_else(|_| {
         if env::var("GITHITS_ENV").as_deref() == Ok("dev") {
             "https://mcp-dev.githits.com".into()
         } else {
-            "https://mcp.githits.com".into()
+            DEFAULT_MCP_URL.into()
         }
     })
 }

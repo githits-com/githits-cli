@@ -8,6 +8,10 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
 
+mod config;
+#[cfg(test)]
+mod config_tests;
+mod status;
 #[cfg(test)]
 mod tests;
 
@@ -113,7 +117,7 @@ pub enum Scope {
     Project,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Profile {
     Local,
     Remote,
@@ -134,7 +138,7 @@ pub struct Route<'a> {
 pub struct Paths<'a> {
     pub home: &'a Path,
     pub cwd: &'a Path,
-    pub variable: fn(&str) -> Option<String>,
+    pub variable: &'a (dyn Fn(&str) -> Option<String> + Sync),
 }
 
 // Match node:path.join without following symlinks or requiring paths to exist.
@@ -344,25 +348,29 @@ pub struct Available {
 }
 
 // Only checked-in probe names and arguments reach cmd.exe (for Windows shims).
-async fn run(command: &str, args: &[&str], timeout_ms: u64) -> Option<String> {
+fn probe_command(command: &str) -> Command {
     #[cfg(windows)]
-    let mut cmd = {
+    {
         let mut cmd = Command::new(env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()));
         cmd.args(["/d", "/s", "/c", command]);
         cmd
-    };
+    }
     #[cfg(not(windows))]
-    let mut cmd = Command::new(command);
-    let output = cmd
-        .args(args)
-        .kill_on_drop(true)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
-    let result = tokio::time::timeout(Duration::from_millis(timeout_ms), output)
+    Command::new(command)
+}
+
+async fn output(mut cmd: Command, timeout_ms: u64) -> Option<std::process::Output> {
+    let output = cmd.kill_on_drop(true).stdin(Stdio::null()).output();
+    tokio::time::timeout(Duration::from_millis(timeout_ms), output)
         .await
         .ok()?
-        .ok()?;
+        .ok()
+}
+
+async fn run(command: &str, args: &[&str], timeout_ms: u64) -> Option<String> {
+    let mut cmd = probe_command(command);
+    cmd.args(args).stderr(Stdio::null());
+    let result = output(cmd, timeout_ms).await?;
     result
         .status
         .success()

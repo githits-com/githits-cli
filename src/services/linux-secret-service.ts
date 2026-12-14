@@ -20,13 +20,13 @@ const MODP_1024_PRIME = Buffer.from(
   "hex",
 );
 
-/** Clear inactive Linux entries and return the accounts that need interactive cleanup. */
+/** Clear inactive Linux entries and return the reason each remaining account needs attention. */
 export async function clearLinuxKeychainWithoutPrompt(
   service: string,
   accounts: readonly string[],
-): Promise<Set<string>> {
+): Promise<Map<string, "prompt" | "duplicate">> {
   const bus = await connectSecretService();
-  const needsAttention = new Set<string>();
+  const needsAttention = new Map<string, "prompt" | "duplicate">();
   if (!bus) {
     for (const account of accounts) {
       try {
@@ -42,9 +42,8 @@ export async function clearLinuxKeychainWithoutPrompt(
   try {
     for (const account of accounts) {
       try {
-        if (await needsPromptToDelete(bus, service, account)) {
-          needsAttention.add(account);
-        }
+        const reason = await deleteUniqueItem(bus, service, account);
+        if (reason) needsAttention.set(account, reason);
       } catch {
         // Try the other account even if one connected-store call fails.
       }
@@ -106,11 +105,11 @@ async function connectSessionBus(): Promise<MessageBus | undefined> {
   return undefined;
 }
 
-async function needsPromptToDelete(
+async function deleteUniqueItem(
   bus: MessageBus,
   service: string,
   account: string,
-): Promise<boolean> {
+): Promise<"prompt" | "duplicate" | undefined> {
   const [unlocked, locked] = await bus.invoke<[string[], string[]]>({
     destination: DESTINATION,
     path: SERVICE_PATH,
@@ -119,8 +118,9 @@ async function needsPromptToDelete(
     signature: "a{ss}",
     body: [{ service, username: account }],
   });
-  if (unlocked.length + locked.length !== 1) return false;
-  if (locked.length) return true;
+  if (unlocked.length + locked.length > 1) return "duplicate";
+  if (locked.length) return "prompt";
+  if (!unlocked.length) return undefined;
 
   // The N-API delete can unlock a newly locked item and run a confirmation
   // prompt. Use the item path directly and leave any prompt untouched.
@@ -131,13 +131,13 @@ async function needsPromptToDelete(
       interface: ITEM_INTERFACE,
       member: "Delete",
     });
-    return prompt !== "/";
+    return prompt !== "/" ? "prompt" : undefined;
   } catch (error) {
     if (
       error instanceof DBusError &&
       error.dbusName === "org.freedesktop.Secret.Error.IsLocked"
     ) {
-      return true;
+      return "prompt";
     }
     throw error;
   }

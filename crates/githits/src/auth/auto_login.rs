@@ -61,7 +61,7 @@ impl AutoLogin {
                 } else if !needs_login_recovery(&error) {
                     write_stderr(error_text(&error, terminal::stderr_width(80)));
                 } else {
-                    write_stderr(format_args!("{}\n", error.message));
+                    super::login::write_login_error(&error.message);
                     auto_login_recovery(&error.message);
                 }
                 return Err(ExitCode::FAILURE);

@@ -134,6 +134,7 @@ export async function authTokenAction(
       authStorage,
       mcpUrl,
       deps.authDiagnostics,
+      "throw-exchange-errors",
     );
     if (!refreshed) {
       throw new AuthRequiredError(

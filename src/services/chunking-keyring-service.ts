@@ -145,14 +145,42 @@ export class ChunkingKeyringService implements KeyringService {
     service: string,
     account: string,
     password: string,
+    purpose?: "rotation",
   ): Promise<void> {
-    // The old sentinel only locates chunks to delete after the write. The
-    // value being written can be the only usable credential, so a read that
-    // times out skips that cleanup and never stops the write.
-    const oldValue = await this.readOldSentinel(service, account).catch(
-      () => null,
-    );
+    // Only rotation has already spent the previous refresh token. Sign-in
+    // must keep the sentinel pointing to live chunks if cleanup cannot read it.
+    const previous = this.readOldSentinel(service, account);
+    const oldValue = await (purpose === "rotation"
+      ? previous.catch(() => null)
+      : previous);
 
+    await this.writePassword(service, account, password, oldValue);
+  }
+
+  async setPasswords(
+    service: string,
+    entries: readonly [string, string][],
+  ): Promise<void> {
+    // Reads must be serial. A timeout on either record must leave both intact.
+    const writes = [];
+    for (const [account, password] of entries) {
+      writes.push({
+        account,
+        password,
+        old: await this.readOldSentinel(service, account),
+      });
+    }
+    for (const { account, password, old } of writes) {
+      await this.writePassword(service, account, password, old);
+    }
+  }
+
+  private async writePassword(
+    service: string,
+    account: string,
+    password: string,
+    oldValue: { writeId: string; count: number } | null,
+  ): Promise<void> {
     if (password.length <= this.maxEntrySize) {
       // Value fits in a single entry — write directly.
       await this.inner.setPassword(service, account, password);

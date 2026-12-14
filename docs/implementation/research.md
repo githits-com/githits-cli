@@ -160,7 +160,11 @@ authored Markdown. The CLI strips terminal controls while preserving indentation
 and line breaks. JSON mode preserves `display_markdown` and any returned
 `tool_call_id` and `thread_id`. Clarification can return Markdown without IDs.
 
-An interactive CLI renders the narrowing animation on stderr. Piping output
+Both interactive CLIs fit the narrowing animation to one stderr row on
+each frame. They reserve cells for the mark and separator, then shorten
+the label at a grapheme boundary. The native CLI wraps diagnostic prose
+and hints at stderr width up to 80 columns after adding any retry guidance. Login commands
+and the daily-limit search example occupy their own lines. Piping output
 and `--json` suppress it. MCP sends request-scoped progress notifications only
 when the caller supplies a progress token. The live sequence becomes the
 notification's progress value. Animation frames between steps have values

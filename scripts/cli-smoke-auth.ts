@@ -72,13 +72,15 @@ export async function runAuthLifecycleSmoke(
     };
   }
   let pending: ReturnType<typeof gateRefresh> | undefined;
-  let unavailable = false;
+  let discoveryFailure: (() => Response) | undefined;
+  let failure: (() => Response) | undefined;
   const oauth = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request): Promise<Response> {
       const current = new URL(request.url);
       if (current.pathname === "/.well-known/oauth-authorization-server") {
+        if (discoveryFailure) return discoveryFailure();
         return Response.json({
           authorization_endpoint: new URL("/authorize", current),
           registration_endpoint: new URL("/register", current),
@@ -88,7 +90,7 @@ export async function runAuthLifecycleSmoke(
       if (current.pathname === "/token" && request.method === "POST") {
         const form = await request.text();
         ok(form.includes("refresh_token=fake-refresh"));
-        if (unavailable) return new Response(null, { status: 503 });
+        if (failure) return failure();
         if (pending) {
           pending.entered.resolve();
           await pending.released.promise;
@@ -174,22 +176,54 @@ export async function runAuthLifecycleSmoke(
     await seed(true);
     deepStrictEqual(await runAuthSmokeCommand(native, env), baseline);
 
-    unavailable = true;
-    // TypeScript still reports missing credentials on an OAuth outage.
-    // Compare the shell contract and check native retry guidance separately.
-    await seed(true);
-    const tokenArgs = ["auth", "token"];
-    const failed = await runAuthSmokeCommand(typescript, env, tokenArgs);
-    deepStrictEqual(failed.exitCode, 1);
-    deepStrictEqual(failed.stdout, "");
-    await seed(true);
-    const outage = await runAuthSmokeCommand(native, env, tokenArgs);
-    deepStrictEqual(outage, {
-      exitCode: failed.exitCode,
-      stdout: failed.stdout,
-      stderr:
+    for (const [response, expected, discovery] of [
+      [
+        () => new Response(null, { status: 503 }),
+        "The GitHits sign-in service returned HTTP 503.\n\nTry again.\n",
+        true,
+      ],
+      [
+        () => new Response("private fixture", { status: 503 }),
         "Could not refresh your GitHits sign-in: the sign-in service returned HTTP 503.\n\nTry again.\n",
-    });
+      ],
+      [
+        () => new Response(null, { status: 504 }),
+        "The GitHits sign-in service did not respond in time.\n\nTry again.\n",
+      ],
+      [
+        () =>
+          new Response(null, { status: 429, headers: { "Retry-After": "7" } }),
+        "Too many GitHits sign-in requests. Try again in 7 seconds.\n",
+      ],
+      [
+        () => Response.json({}),
+        "The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n",
+        true,
+      ],
+      [
+        () => Response.json({}),
+        "The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n",
+      ],
+    ] as const) {
+      discoveryFailure = discovery ? response : undefined;
+      failure = discovery ? undefined : response;
+      for (const target of [typescript, native]) {
+        await seed(true);
+        const before = await storage.loadTokens(scope);
+        deepStrictEqual(
+          await runAuthSmokeCommand(target, env, ["auth", "token"]),
+          {
+            exitCode: 1,
+            stdout: "",
+            stderr: expected,
+          },
+        );
+        deepStrictEqual(await storage.loadTokens(scope), before);
+      }
+    }
+    failure = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+    await compareToken(env, undefined, true);
+    failure = () => new Response(null, { status: 503 });
     for (const locale of ["en_US.UTF-8", "en_GB.UTF-8", "fi_FI.UTF-8"]) {
       await seed(true);
       const local = { ...env, LC_ALL: locale, TZ: "UTC" };
@@ -216,7 +250,7 @@ export async function runAuthLifecycleSmoke(
         );
       }
     }
-    unavailable = false;
+    failure = undefined;
 
     // Keep Rust's normal refresh transaction open while TypeScript attempts
     // a write to the same credential file through its actual auth lock.

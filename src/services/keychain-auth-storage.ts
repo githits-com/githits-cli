@@ -10,6 +10,11 @@ import {
 } from "./auth-storage.js";
 import type { KeyringService } from "./keyring-service.js";
 
+export interface InactiveKeychainCleanup {
+  prompts: string[];
+  duplicates: string[];
+}
+
 const SERVICE_NAME = "githits";
 const TOKEN_PREFIX = "v1:tokens:";
 const CLIENT_PREFIX = "v1:client:";
@@ -87,7 +92,12 @@ export class KeychainAuthStorage implements AuthStorage {
 
   async saveTokens(baseUrl: string, data: TokenData): Promise<void> {
     const key = `${TOKEN_PREFIX}${normalizeBaseUrl(baseUrl)}`;
-    await this.keyring.setPassword(SERVICE_NAME, key, JSON.stringify(data));
+    await this.keyring.setPassword(
+      SERVICE_NAME,
+      key,
+      JSON.stringify(data),
+      "rotation",
+    );
   }
 
   async clearTokens(baseUrl: string): Promise<void> {
@@ -141,8 +151,17 @@ export class KeychainAuthStorage implements AuthStorage {
     client: ClientRegistration,
     tokens: TokenData,
   ): Promise<void> {
-    await this.saveClient(baseUrl, client);
-    await this.saveTokens(baseUrl, tokens);
+    const namespace = normalizeBaseUrl(baseUrl);
+    const entries: [string, string][] = [
+      [`${CLIENT_PREFIX}${namespace}`, JSON.stringify(client)],
+      [`${TOKEN_PREFIX}${namespace}`, JSON.stringify(tokens)],
+    ];
+    if (this.keyring.setPasswords) {
+      return this.keyring.setPasswords(SERVICE_NAME, entries);
+    }
+    for (const [account, value] of entries) {
+      await this.keyring.setPassword(SERVICE_NAME, account, value);
+    }
   }
 
   async clearAuthSession(baseUrl: string): Promise<void> {
@@ -152,22 +171,26 @@ export class KeychainAuthStorage implements AuthStorage {
     );
   }
 
-  async clearInactiveLinuxSession(baseUrl: string): Promise<string[]> {
+  async clearInactiveLinuxSession(
+    baseUrl: string,
+  ): Promise<InactiveKeychainCleanup> {
     const { clearLinuxKeychainWithoutPrompt } = await import(
       "./linux-secret-service.js"
     );
     const namespace = normalizeBaseUrl(baseUrl);
     const accounts = [
-      [`${TOKEN_PREFIX}${namespace}`, "OAuth tokens"],
-      [`${CLIENT_PREFIX}${namespace}`, "client registration"],
+      [`${TOKEN_PREFIX}${namespace}`, TOKEN_PREFIX],
+      [`${CLIENT_PREFIX}${namespace}`, CLIENT_PREFIX],
     ] as const;
-    const locked = await clearLinuxKeychainWithoutPrompt(
+    const pending = await clearLinuxKeychainWithoutPrompt(
       SERVICE_NAME,
       accounts.map(([account]) => account),
     );
-    return accounts
-      .filter(([account]) => locked.has(account))
-      .map(([, label]) => label);
+    const prefixes = (reason: "prompt" | "duplicate"): string[] =>
+      accounts
+        .filter(([account]) => pending.get(account) === reason)
+        .map(([, prefix]) => prefix);
+    return { prompts: prefixes("prompt"), duplicates: prefixes("duplicate") };
   }
 
   getStorageLocation(): string {

@@ -407,11 +407,8 @@ and [#642](https://github.com/githits-com/githits-cli/pull/642),
 
 The public API accepts personal tokens ([confirmed by the product owner on 2026-12-14](https://github.com/githits-com/githits-cli/pull/709#issuecomment-7705261455)).
 Native [`githits auth token`](../implementation/auth.md#rust-host-compatibility)
-supports command substitution. Align TypeScript `auth token` with native
-refresh diagnostics. An OAuth outage currently sends TypeScript users to
-login even though the session is retained. Verify both CLIs return status 1,
-empty stdout and the underlying refresh error with appropriate retry guidance
-for transient failures. Keep sign-in guidance for missing or rejected credentials.
+supports command substitution. Both CLIs report refresh outages without
+asking users to sign in again.
 
 ### Browser login
 
@@ -698,14 +695,6 @@ Settings already defers sign-in through local confirmation and Accounts
 configuration validation in both hosts. Keep that boundary and inherited
 JSON behavior. The remaining increments are grouped by contract.
 
-1. **Both CLIs, paid input.** Reject empty or whitespace-only example
-   queries, explicit languages and Research targets before login. Preserve
-   existing question checks, omitted targets, inferred languages and valid
-   strings. Check parsed Example arguments before login without quoting
-   whitespace in errors. Use Research's positional resolution to distinguish
-   a target from a question.
-   Verify zero requests in signed-out terminals and INVALID_ARGUMENT in
-   piped JSON, plus successful continuation for valid input.
 2. **Both CLIs, request preparation.** Check remaining eligible commands
    and aliases against registration, including lazy TypeScript groups.
    Reuse command-owned pure argument preparation before the root login
@@ -740,12 +729,6 @@ JSON behavior. The remaining increments are grouped by contract.
    transport across service, OAuth and doctor diagnostics. Resolve a bare
    executable name from the running binary, preserving explicit paths.
    Test a conflicting local entry and malformed HTTPS overrides.
-6. **Both hosts, Research terminal output.** Fit progress to one stderr row
-   including the mark and Unicode display widths. Wrap native error prose
-   at stderr width. Test a long daily-limit error, narrow and ordinary
-   terminals, redirected output and unchanged JSON. Include auth recovery
-   with piped stdout and 24-column stderr. The shared renderer currently
-   leaves recovery prose unwrapped. Keep login commands copyable.
 
 For each increment reproduce failures first with isolated inputs, inspect
 narrow plain output and machine envelopes, then run affected unit tests,

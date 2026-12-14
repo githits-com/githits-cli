@@ -59,11 +59,26 @@ export interface KeyringService {
   /** Get a password from the keychain. Returns null if not found. */
   getPassword(service: string, account: string): Promise<string | null>;
 
-  /** Set a password in the keychain. Throws KeychainUnavailableError on failure. */
+  /**
+   * Set a password in the keychain. Only rotation may skip cleanup after
+   * a sentinel read timeout because the previous refresh token is spent.
+   * Platform writes throw KeychainUnavailableError on failure. Non-rotation
+   * writes propagate KeychainReadTimeoutError if the old sentinel stalls.
+   */
   setPassword(
     service: string,
     account: string,
     password: string,
+    purpose?: "rotation",
+  ): Promise<void>;
+
+  /**
+   * Chunked stores read all prior sentinels before replacing a sign-in.
+   * A KeychainReadTimeoutError stops the batch before any platform write.
+   */
+  setPasswords?(
+    service: string,
+    entries: readonly [account: string, password: string][],
   ): Promise<void>;
 
   /** Delete a password from the keychain. Returns false if not found. */

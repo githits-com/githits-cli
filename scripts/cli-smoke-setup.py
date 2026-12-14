@@ -161,6 +161,85 @@ def decline_with_ctrl_d(cli, args, prompts, expected):
                     child.kill()
 
 
+def doctor(cli):
+    import termios
+
+    with tempfile.TemporaryDirectory() as root:
+        env = {
+            "HOME": root, "XDG_CONFIG_HOME": root, "PATH": root,
+            "npm_lifecycle_event": "npx", "NO_COLOR": "1",
+            "GITHITS_AUTH_STORAGE": "keychain",
+        }
+        directory = Path(root) / "githits" / "auth"
+        directory.mkdir(parents=True)
+        url = "https://mcp.githits.com"
+        when = "2026-01-02T03:04:05.000Z"
+
+        def write(name, key, record):
+            (directory / name).write_text(json.dumps({"version": 1, key: {url: record}}))
+
+        invalid = {**env, "GITHITS_ACCOUNTS_URL": "https://accounts.example.test?query"}
+        def render(environment, width):
+            with ExitStack() as stack:
+                master, slave = terminal(stack)
+                termios.tcsetwinsize(slave, (24, width))
+                with subprocess.Popen([*cli, "doctor"], env=environment, stdout=slave) as child:
+                    slave.close()
+                    text = drain(master).decode()
+                    assert child.wait() == 0
+                    return text
+
+        for width in (22, 80):
+            services = render(invalid, width).split("Services:\n")[1].split("Config:")[0]
+            assert "GITHITS_ACCOUNTS_URL:" in services, services
+            assert "remove the user name, password, query and fragment." in " ".join(services.split())
+            accounts = services.split("  Accounts URL:", 1)[1].split("  Code navigation", 1)[0]
+            assert all(len(line) <= width for line in ("  Accounts URL:" + accounts).splitlines())
+
+        if len(cli) == 1:  # Native login rejects user names before discovery.
+            login_env = {**env, "GITHITS_AUTH_STORAGE": "file", "GITHITS_MCP_URL": "https://fixture@example.test"}
+            with ExitStack() as stack:
+                master, slave = terminal(stack)
+                termios.tcsetwinsize(slave, (24, 80))
+                with subprocess.Popen([*cli, "login", "--no-browser"], env=login_env,
+                                      stderr=slave, stdout=subprocess.DEVNULL) as child:
+                    slave.close()
+                    lines = drain(master).decode().splitlines()
+                    assert child.wait() == 1
+            assert "remove the user name and password." in " ".join(lines)
+            assert all(len(line) <= 80 for line in lines), lines
+
+        def recommendations():
+            report = json.loads(subprocess.check_output([*cli, "doctor", "--json"], env=env))
+            assert report["auth"]["files"][0]["token"]["status"] == "present"
+            return report["recommendations"]
+
+        write("auth.json", "tokens", {"accessToken": "fixture", "refreshToken": "fixture",
+                                     "createdAt": when, "expiresAt": None})
+        write("diagnostics.json", "events", {"at": when, "reason": "terminal_invalid_refresh_token"})
+        advice = recommendations()
+        for width in (24, 32, 48, 120):
+            lines = render(env, width).split("Recommendations:\n")[1].splitlines()
+            assert all(len(line) <= width for line in lines), lines
+            assert any("`githits doctor --json`" in line for line in lines)
+            assert all(line.startswith("    ") or line.startswith("  XDG_CONFIG_HOME") or
+                       line.startswith("  GitHits rejected") or line.lstrip().startswith("`") for line in lines), lines
+            if width >= 48:
+                assert sum(not line.startswith("    ") for line in lines) == len(advice)
+                assert " ".join(line.strip() for line in lines) == " ".join(advice)
+            else:
+                assert "".join("".join(lines).split()) == "".join("".join(advice).split())
+            assert all("\n" not in item for item in advice)
+
+        assert any("GitHits rejected your saved sign-in." in line and "githits login" in line for line in advice)
+        env["GITHITS_AUTH_STORAGE"] = "file"
+        assert not any("githits login" in line for line in recommendations())
+        env["GITHITS_AUTH_STORAGE"] = "keychain"
+        write("metadata.json", "sessions", {"createdAt": when, "expiresAt": None,
+                                          "updatedAt": "2026-01-03T03:04:05.000Z"})
+        assert not any("githits login" in line for line in recommendations())
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Run setup comparisons with Python assertions enabled")
@@ -193,6 +272,10 @@ def main():
             print(f"PASS terminal setup color={color}")
 
     commands = (typescript, native)
+    if os.name != "nt":
+        for cli in commands:
+            doctor(cli)
+        print("PASS doctor recovery and terminal width")
     controls = [run(cli, ["mcp", "start"], False, False) for cli in commands]
     assert discovery(controls[0]) == discovery(controls[1])
     print("PASS mcp start stdin_tty=False stdout_tty=False")

@@ -2301,6 +2301,52 @@ fn save_auth_fixture(dir: &std::path::Path, scope: &str, expires: Option<&str>) 
 }
 
 #[test]
+fn login_reports_invalid_mcp_configuration_without_auth_recovery() {
+    let home = tempfile::tempdir().unwrap();
+    let result = file_auth_cli(home.path(), "bad-url")
+        .args(["login", "--no-browser"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(result.stderr).unwrap().trim(),
+        "Invalid GITHITS_MCP_URL: enter a full https:// URL. To use the default GitHits service, unset GITHITS_MCP_URL."
+    );
+}
+
+#[test]
+fn login_explains_invalid_service_urls_without_echoing_them() {
+    for (url, reason) in [
+        (
+            "https://fixture@example.test",
+            "a URL with a user name or password",
+        ),
+        ("not-a-url", "an invalid URL"),
+        ("http://example.test", "an insecure URL"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (scope, server) = oauth_test_server(move |_| vec![oauth_metadata(url)]);
+        let result = file_auth_cli(home.path(), &scope)
+            .args(["login", "--no-browser"])
+            .output()
+            .unwrap();
+        assert!(result.stdout.is_empty(), "unexpected login recovery");
+        assert_eq!(result.status.code(), Some(1));
+        let text = String::from_utf8(result.stderr).unwrap();
+        assert!(!text.ends_with("\n\n"));
+        assert!(text.lines().all(|line| line.len() <= 80));
+        assert_eq!(
+            text.lines().collect::<Vec<_>>().join(" "),
+            format!(
+                "Could not start sign-in: the sign-in service returned {reason}. Contact support@githits.com."
+            )
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+}
+
+#[test]
 fn login_rejects_incomplete_registration_without_opening_a_browser() {
     let home = tempfile::tempdir().unwrap();
     let (scope, server) = oauth_test_server(|url| {
