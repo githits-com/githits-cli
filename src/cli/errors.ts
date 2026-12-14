@@ -7,6 +7,7 @@ import {
   OAuthNetworkError,
   ServiceUrlConfigError,
   SessionIdConfigError,
+  TokenRefreshError,
 } from "@githits/core-internal";
 import {
   AuthRequiredError,
@@ -21,6 +22,7 @@ import {
   formatCliMappedError,
 } from "../commands/format-mapped-error.js";
 import { AuthConfigError } from "../services/auth-config.js";
+import { OAuthResponseError } from "../services/auth-service.js";
 import { ExperimentalConfigError } from "../services/experimental-config.js";
 import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
@@ -69,7 +71,17 @@ export function handleCliError(
     deps.exit(1);
   }
 
+  // TokenRefreshError includes issuer-supplied text for rejection classification.
+  // Only a safe HTTP status belongs in a command diagnostic.
+  if (error instanceof TokenRefreshError && !isTokenRefreshTimeout(error)) {
+    error = new OAuthResponseError(
+      `Token refresh failed with HTTP ${error.status}.`,
+      error.status,
+    );
+  }
+
   if (
+    error instanceof OAuthResponseError ||
     error instanceof SettingsError ||
     error instanceof ApiRateLimitError ||
     error instanceof OAuthNetworkError ||
@@ -77,7 +89,7 @@ export function handleCliError(
     isTokenRefreshTimeout(error)
   ) {
     const mapped =
-      error instanceof SettingsError
+      error instanceof SettingsError || error instanceof OAuthResponseError
         ? error
         : mapGitHitsServiceError("run command", error, "cli");
     const output = deps.json

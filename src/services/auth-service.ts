@@ -20,6 +20,19 @@ import { errorHtml, RETRY_CTA, successHtml } from "./auth-callback-pages.js";
 
 export { TokenRefreshError };
 
+/** Safe response diagnostics, without issuer-supplied bodies or status text. */
+export class OAuthResponseError extends Error {
+  readonly code: "BACKEND_ERROR" | "PROTOCOL_ERROR";
+  readonly retryable: boolean;
+
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "OAuthResponseError";
+    this.code = status === undefined ? "PROTOCOL_ERROR" : "BACKEND_ERROR";
+    this.retryable = status !== undefined && status >= 500;
+  }
+}
+
 /**
  * OAuth Authorization Server metadata from .well-known endpoint.
  */
@@ -206,8 +219,9 @@ export class AuthServiceImpl implements AuthService {
     const { response, text } = await this.oauthRequest(url.href, {});
 
     if (!response.ok) {
-      throw new Error(
-        `Failed to discover OAuth endpoints: ${response.status} ${response.statusText}`,
+      throw new OAuthResponseError(
+        `Failed to discover OAuth endpoints: ${response.status}.`,
+        response.status,
       );
     }
 
@@ -217,7 +231,9 @@ export class AuthServiceImpl implements AuthService {
     );
     const parsed = OAUTH_METADATA_SCHEMA.safeParse(data);
     if (!parsed.success) {
-      throw new Error("OAuth metadata missing required endpoints");
+      throw new OAuthResponseError(
+        "OAuth metadata missing required endpoints.",
+      );
     }
 
     return {
@@ -571,8 +587,8 @@ const REFRESH_TOKEN_RESPONSE_SCHEMA = z.object({
 function parseJsonResponse(text: string, message: string): unknown {
   try {
     return JSON.parse(text);
-  } catch (cause) {
-    throw new Error(message, { cause });
+  } catch {
+    throw new OAuthResponseError(message);
   }
 }
 
@@ -591,7 +607,7 @@ function parseTokenResponse(data: unknown): TokenResponse {
 function parseRefreshTokenResponse(data: unknown): RefreshTokenResponse {
   const parsed = REFRESH_TOKEN_RESPONSE_SCHEMA.safeParse(data);
   if (!parsed.success) {
-    throw new Error("Token response missing required fields");
+    throw new OAuthResponseError("Token response missing required fields.");
   }
   return {
     accessToken: parsed.data.access_token,

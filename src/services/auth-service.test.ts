@@ -109,16 +109,29 @@ describe("AuthServiceImpl", () => {
   });
 
   describe("discoverEndpoints", () => {
-    it("throws on non-ok response", async () => {
-      const fetchFn = mock(() =>
-        Promise.resolve(new Response("unavailable", { status: 503 })),
-      );
-      const injectedService = new AuthServiceImpl(asFetchFn(fetchFn));
-
-      await expect(
-        injectedService.discoverEndpoints("https://mcp.example.com"),
-      ).rejects.toThrow("Failed to discover OAuth endpoints: 503");
-    });
+    it.each([
+      [503, "private fixture", "BACKEND_ERROR", true],
+      [403, "private fixture", "BACKEND_ERROR", false],
+      [200, "private fixture", "PROTOCOL_ERROR", false],
+      [200, "{}", "PROTOCOL_ERROR", false],
+    ] as const)(
+      "classifies discovery HTTP %i with body %s",
+      async (status, body, code, retryable) => {
+        const service = new AuthServiceImpl(
+          asFetchFn(
+            async () =>
+              new Response(body, { status, statusText: "private fixture" }),
+          ),
+        );
+        await expect(
+          service.discoverEndpoints("https://mcp.example.com"),
+        ).rejects.toMatchObject({
+          code,
+          retryable,
+          message: expect.not.stringContaining("private fixture"),
+        });
+      },
+    );
 
     it("times out stalled discovery requests", async () => {
       const fetchFn = mock(() => new Promise<Response>(() => {}));

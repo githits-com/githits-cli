@@ -1,4 +1,10 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
+import {
+  ApiRateLimitError,
+  FetchTimeoutError,
+  OAuthNetworkError,
+  TokenRefreshError,
+} from "@githits/core-internal";
 import { AuthRequiredError } from "@githits/mcp/internal";
 import {
   createMockAuthService,
@@ -313,21 +319,84 @@ describe("authTokenAction", () => {
     expect(output.write).not.toHaveBeenCalled();
   });
 
-  it("throws AuthRequiredError when expired token cannot refresh", async () => {
-    const authStorage = createMockAuthStorage({
-      loadTokens: mock(() =>
-        Promise.resolve(
+  for (const error of [
+    new OAuthNetworkError(),
+    new FetchTimeoutError(1000),
+    new ApiRateLimitError("GitHits OAuth request rate limited.", 7),
+    new TokenRefreshError(503, '{"error":"invalid_grant"}'),
+    new TokenRefreshError(504, ""),
+  ]) {
+    it(`preserves the session and propagates ${error.message}`, async () => {
+      const authStorage = createMockAuthStorage({
+        loadTokens: mock(async () =>
           createValidTokenData({
-            expiresAt: new Date(Date.now() - 3600_000).toISOString(),
+            expiresAt: "2020-01-01T00:00:00Z",
+            createdAt: "2019-01-01T00:00:00Z",
           }),
         ),
-      ),
+        loadClient: mock(async () => defaultClientRegistration),
+      });
+      const authService = createMockAuthService({
+        refreshAccessToken: mock(async () => {
+          throw error;
+        }),
+      });
+      const { output, chunks } = createOutput();
+      await expect(
+        authTokenAction(createDeps({ authStorage, authService }), output),
+      ).rejects.toBe(error);
+      expect(chunks).toEqual([]);
+      expect(authStorage.clearActiveTokensIfUnchanged).not.toHaveBeenCalled();
+      expect(authStorage.saveTokens).not.toHaveBeenCalled();
     });
-    const { output } = createOutput();
+  }
 
+  it("asks for sign-in after the issuer rejects the refresh token", async () => {
+    const expired = createValidTokenData({ expiresAt: "2020-01-01T00:00:00Z" });
+    const authStorage = createMockAuthStorage({
+      loadTokens: mock(async () => expired),
+      loadClient: mock(async () => defaultClientRegistration),
+    });
+    const authService = createMockAuthService({
+      refreshAccessToken: mock(async () => {
+        throw new TokenRefreshError(400, '{"error":"invalid_grant"}');
+      }),
+    });
+    const { output, chunks } = createOutput();
     await expect(
-      authTokenAction(createDeps({ authStorage }), output),
-    ).rejects.toBeInstanceOf(AuthRequiredError);
-    expect(output.write).not.toHaveBeenCalled();
+      authTokenAction(createDeps({ authStorage, authService }), output),
+    ).rejects.toThrow("Authentication required to print token.");
+    expect(chunks).toEqual([]);
+    expect(authStorage.clearActiveTokensIfUnchanged).toHaveBeenCalledWith(
+      mcpUrl,
+      expired,
+    );
   });
+
+  it.each([
+    ["", defaultClientRegistration],
+    ["fake-refresh", null],
+    ["fake-refresh", { ...defaultClientRegistration, clientSecret: "" }],
+    ["fake-refresh", { ...defaultClientRegistration, clientId: "" }],
+  ] as const)(
+    "requires sign-in for incomplete refresh credentials (case %#)",
+    async (refreshToken, client) => {
+      const authStorage = createMockAuthStorage({
+        loadTokens: mock(async () =>
+          createValidTokenData({
+            refreshToken,
+            expiresAt: "2020-01-01T00:00:00Z",
+          }),
+        ),
+        loadClient: mock(async () => client),
+      });
+      const authService = createMockAuthService();
+      const { output } = createOutput();
+      await expect(
+        authTokenAction(createDeps({ authStorage, authService }), output),
+      ).rejects.toBeInstanceOf(AuthRequiredError);
+      expect(output.write).not.toHaveBeenCalled();
+      expect(authService.discoverEndpoints).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -166,6 +166,21 @@ describe("handleCliError", () => {
     });
   });
 
+  it("reports a retryable OAuth outage without echoing the response body", () => {
+    const error = new TokenRefreshError(
+      503,
+      '{"detail":"fixture-private-detail"}',
+    );
+    expect(captureCliError(error).output).toBe(
+      "Token refresh failed with HTTP 503.\n\nTry again.\n",
+    );
+    expect(JSON.parse(captureCliError(error, true).output)).toEqual({
+      error: "Token refresh failed with HTTP 503.",
+      code: "BACKEND_ERROR",
+      retryable: true,
+    });
+  });
+
   it("reports an OAuth HTTP 504 during startup as a retryable timeout", () => {
     const timeout = new TokenRefreshError(
       504,

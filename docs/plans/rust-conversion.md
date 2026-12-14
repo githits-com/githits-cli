@@ -406,11 +406,8 @@ and [#642](https://github.com/githits-com/githits-cli/pull/642),
 
 The public API accepts personal tokens ([confirmed by the product owner on 2026-12-14](https://github.com/githits-com/githits-cli/pull/709#issuecomment-7705261455)).
 Native [`githits auth token`](../implementation/auth.md#rust-host-compatibility)
-supports command substitution. Align TypeScript `auth token` with native
-refresh diagnostics. An OAuth outage currently sends TypeScript users to
-login even though the session is retained. Verify both CLIs return status 1,
-empty stdout and the underlying refresh error with appropriate retry guidance
-for transient failures. Keep sign-in guidance for missing or rejected credentials.
+supports command substitution. Both CLIs report refresh outages without
+asking users to sign in again.
 
 ### Browser login
 
