@@ -291,8 +291,11 @@ async function runLogin(
     mkdirSync(join(configRoot, "githits"), { recursive: true });
     writeFileSync(dir, "blocked fixture directory");
   }
-  // Force the bundled xdg-open to honor BROWSER even on a desktop with gio.
+  // In generic mode xdg-open still prefers a desktop URL handler over
+  // BROWSER when a display is available. Keep the fixture headless.
   env.XDG_CURRENT_DESKTOP = "X-Generic";
+  delete env.DISPLAY;
+  delete env.WAYLAND_DISPLAY;
   const browserLog = join(isolated.root, "opened.txt");
   if (outcome === "browser") {
     env.PATH = `${isolated.root}:${env.PATH}`;
