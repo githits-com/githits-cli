@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
 import { AuthStorageImpl } from "./auth-storage.js";
+import type { InactiveKeychainCleanup } from "./keychain-auth-storage.js";
 import {
   KeychainReadTimeoutError,
   KeychainUnavailableError,
@@ -224,14 +225,22 @@ describe("MigratingAuthStorage", () => {
     const legacy = createMockAuthStorage();
     const onWarning = mock((_warning: string): void => {});
     const options = { confirmPlaintextRemoval: true } as const;
-    const clearInactiveKeychain = mock(async (): Promise<string[]> => {
-      expect(file.clearAuthSession).toHaveBeenLastCalledWith(BASE_URL, options);
-      expect(legacy.clearAuthSession).toHaveBeenLastCalledWith(
-        BASE_URL,
-        options,
-      );
-      return ["OAuth tokens"];
-    });
+    const clearInactiveKeychain = mock(
+      async (): Promise<InactiveKeychainCleanup> => {
+        expect(file.clearAuthSession).toHaveBeenLastCalledWith(
+          BASE_URL,
+          options,
+        );
+        expect(legacy.clearAuthSession).toHaveBeenLastCalledWith(
+          BASE_URL,
+          options,
+        );
+        return {
+          prompts: ["OAuth tokens"],
+          duplicates: ["client registration"],
+        };
+      },
+    );
     const storage = new MigratingAuthStorage(
       primary,
       file,
@@ -251,7 +260,10 @@ describe("MigratingAuthStorage", () => {
     await storage.clearAuthSession(BASE_URL, options);
     expect(primary.clearAuthSession).toHaveBeenCalledTimes(1);
     expect(clearInactiveKeychain).toHaveBeenCalledWith(BASE_URL);
-    expect(onWarning).toHaveBeenCalledTimes(1);
+    expect(onWarning).toHaveBeenCalledTimes(2);
+    expect(onWarning.mock.calls[0]?.[0]).toContain(
+      "duplicate entries for your client registration",
+    );
     expect(onWarning.mock.lastCall?.[0]).toContain("OAuth tokens");
   });
 

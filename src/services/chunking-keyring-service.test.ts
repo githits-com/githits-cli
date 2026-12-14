@@ -6,11 +6,16 @@ import {
   parseChunkedSentinel,
   splitIntoChunks,
 } from "./chunking-keyring-service.js";
+import { KeychainAuthStorage } from "./keychain-auth-storage.js";
 import {
   KeychainReadTimeoutError,
   type KeyringService,
 } from "./keyring-service.js";
-import { createMockKeyringService } from "./test-helpers.js";
+import {
+  createMockKeyringService,
+  createValidTokenData,
+  defaultClientRegistration,
+} from "./test-helpers.js";
 
 /**
  * In-memory KeyringService for integration-style tests where
@@ -124,6 +129,39 @@ describe("ChunkingKeyringService", () => {
     expect(inner.deletePassword).not.toHaveBeenCalled();
   });
 
+  it.each(["tokens", "client"])(
+    "keeps live Windows %s chunks reachable for logout if replacement sign-in stalls",
+    async (kind) => {
+      const inner = createInMemoryKeyring();
+      const storage = new KeychainAuthStorage(
+        new ChunkingKeyringService(inner, 40),
+      );
+      const url = "https://mcp.githits.com";
+      const account = `v1:${kind}:${url}`;
+      const signIn = (): Promise<void> =>
+        storage.saveAuthSession(
+          url,
+          defaultClientRegistration,
+          createValidTokenData(),
+        );
+      await signIn();
+      const get = inner.getPassword;
+      const sentinel = await get(SERVICE, account);
+      const old = parseChunkedSentinel(sentinel!)!;
+      const chunk = chunkKey(account, old.writeId, 0);
+      expect(await get(SERVICE, chunk)).not.toBeNull();
+      inner.getPassword = async (service, key) => {
+        if (key === account) throw new KeychainReadTimeoutError();
+        return get(service, key);
+      };
+      await expect(signIn()).rejects.toBeInstanceOf(KeychainReadTimeoutError);
+      expect(await get(SERVICE, account)).toBe(sentinel);
+      inner.getPassword = get;
+      await storage.clearAuthSession(url);
+      expect(await get(SERVICE, chunk)).toBeNull();
+    },
+  );
+
   it("writes a chunked value when the sentinel read times out", async () => {
     const writes: Array<[string, string]> = [];
     const inner = createMockKeyringService({
@@ -136,7 +174,7 @@ describe("ChunkingKeyringService", () => {
     });
     const keyring = new ChunkingKeyringService(inner, 4);
 
-    await keyring.setPassword(SERVICE, ACCOUNT, "rotated");
+    await keyring.setPassword(SERVICE, ACCOUNT, "rotated", "rotation");
 
     expect(writes.map(([, value]) => value).slice(0, 2)).toEqual([
       "rota",

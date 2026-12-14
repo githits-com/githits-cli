@@ -64,6 +64,7 @@ export interface KeyringService {
     service: string,
     account: string,
     password: string,
+    purpose?: "sign-in" | "rotation",
   ): Promise<void>;
 
   /** Delete a password from the keychain. Returns false if not found. */

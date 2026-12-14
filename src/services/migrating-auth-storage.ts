@@ -6,6 +6,7 @@ import type {
   ClientRegistration,
   TokenData,
 } from "./auth-storage.js";
+import type { InactiveKeychainCleanup } from "./keychain-auth-storage.js";
 import {
   KeychainReadTimeoutError,
   KeychainUnavailableError,
@@ -48,7 +49,7 @@ export class MigratingAuthStorage implements AuthStorage {
     private readonly additionalLegacyStores: AuthStorage[] = [],
     private readonly clearInactiveKeychain?: (
       baseUrl: string,
-    ) => Promise<string[]>,
+    ) => Promise<InactiveKeychainCleanup>,
   ) {}
 
   async loadTokens(
@@ -240,10 +241,15 @@ export class MigratingAuthStorage implements AuthStorage {
       if (options) await this.metadata?.clear(baseUrl, options);
       else await this.metadata?.clear(baseUrl);
     });
-    const keychainNeedsAttention = await clearInactiveKeychain?.(baseUrl);
-    if (keychainNeedsAttention?.length) {
+    const pending = await clearInactiveKeychain?.(baseUrl);
+    if (pending?.duplicates.length) {
       this.onWarning(
-        `The system keychain still holds your ${keychainNeedsAttention.join(" and ")}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.`,
+        `The system keychain holds duplicate entries for your ${pending.duplicates.join(" and ")}. Open your keychain manager and remove the duplicate GitHits entries for this server.`,
+      );
+    }
+    if (pending?.prompts.length) {
+      this.onWarning(
+        `The system keychain still holds your ${pending.prompts.join(" and ")}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.`,
       );
     }
     const localError = fileError ?? metadataError;
