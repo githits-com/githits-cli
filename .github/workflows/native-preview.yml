@@ -97,7 +97,7 @@ jobs:
               exit 1
             fi
           else
-            lipo -verify_arch arm64 "$bin"
+            lipo "$bin" -verify_arch arm64
             codesign --verify --strict "$bin"
             codesign -dv "$bin" 2>&1 | grep -Fx 'Signature=adhoc'
           fi

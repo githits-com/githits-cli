@@ -230,8 +230,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
             }
         }
         Command::Mcp { command: None } if stdin().is_terminal() && stdout().is_terminal() => {
-            show_mcp_setup();
-            ExitCode::SUCCESS
+            show_mcp_setup()
         }
         Command::Mcp { .. } => match mcp::serve_stdio().await {
             Ok(()) => ExitCode::SUCCESS,
@@ -243,16 +242,24 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
     }
 }
 
-fn show_mcp_setup() {
+fn show_mcp_setup() -> ExitCode {
     if crate::PREVIEW_VERSION.is_some() {
+        let path = match env::current_exe() {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("Cannot determine the preview executable path: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
         println!(
             "MCP Server Setup\n\
              Configure a local stdio server with this preview's absolute path.\n\
-             Command: /path/to/githits\n\
+             Command: {}\n\
              Arguments: mcp\n\
-             To sign in, run the same executable with the login command."
+             To sign in, run the same executable with the login command.",
+            path.display()
         );
-        return;
+        return ExitCode::SUCCESS;
     }
     let (highlight, dim, reset) = if terminal::stdout_color() {
         ("\x1b[1m\x1b[36m", "\x1b[2m", "\x1b[0m")
@@ -280,6 +287,7 @@ Guided setup adds MCP and skills.
 Troubleshooting:
   https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md"#
     );
+    ExitCode::SUCCESS
 }
 
 fn auto_login_continuation(path: &[&str]) -> Option<&'static str> {

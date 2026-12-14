@@ -167,7 +167,7 @@ def main():
     native = [str(Path(sys.argv[1]).resolve(strict=True))]
     if sys.argv[2:] == ["--preview"]:
         setup = run(native, ["mcp"], True, True)
-        assert b"absolute path" in setup and b"Arguments: mcp" in setup
+        assert os.fsencode(native[0]) in setup and b"Arguments: mcp" in setup
         assert b"npx" not in setup and b"https://" not in setup
         hello, _ = run(native, ["mcp"], False, False)
         assert hello["serverInfo"]["version"] == os.environ["GITHITS_NATIVE_PREVIEW_VERSION"]

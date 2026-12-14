@@ -275,15 +275,16 @@ bin="$HOME/.local/githits-preview/githits"
 
 The preview shares existing credentials and settings. Run `"$bin" login` if
 needed, including when a recovery message suggests npm login. Disable
-other GitHits servers for the test session. Replace `/path/githits` with
-the absolute path to the preview and restart the agent. For Claude Code,
-use the project's `.mcp.json`.
+other GitHits servers for the test session and restart the agent after
+setup. For Claude Code, run this from the test project to keep the absolute
+path in your local settings.
 
-```json
-{"mcpServers":{"githits-preview":{"command":"/path/githits","args":["mcp"]}}}
+```sh
+claude mcp add --scope local githits-preview -- "$bin" mcp
 ```
 
-For Codex, add to `~/.codex/config.toml`:
+For Codex, add this to `~/.codex/config.toml`, replacing `/path/githits`
+with the absolute path printed by `"$bin" mcp` in a terminal.
 
 ```toml
 [mcp_servers.githits-preview]
