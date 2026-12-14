@@ -6,7 +6,7 @@ import {
 } from "./keyring-service.js";
 
 /**
- * Mock Entry class that replaces @napi-rs/keyring Entry in tests.
+ * Mock AsyncEntry class that replaces @napi-rs/keyring AsyncEntry in tests.
  * Each test creates a fresh mock with configurable behavior.
  */
 let mockGetPassword: (
