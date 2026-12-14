@@ -3,4 +3,4 @@
 "@githits/mcp": patch
 ---
 
-- **Bundled advisory checks** - Compact CLI and MCP reports group matching unresolved Git checks while keeping different causes, recovery steps and retry times separate.
+- **Bundled advisory checks** - Compact CLI and MCP reports group matching unresolved Git checks by cause, recovery step and retry minute. Compact text rounds retries up to the next minute when needed. Verbose text and JSON keep exact times.

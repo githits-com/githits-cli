@@ -127,10 +127,11 @@ function compactGapMessage(gap: VulnerabilityCoverageGap): string {
 function compactRetryTime(value: string): string | undefined {
   const ms = Date.parse(value);
   if (!Number.isFinite(ms)) return undefined;
-  // Normalize the offset with Date, but keep the backend's microsecond precision.
-  const utc = new Date(ms).toISOString().slice(0, 19).replace("T", " ");
-  const fraction = value.match(/\.(\d+)/)?.[1]?.replace(/0+$/, "");
-  return fraction ? `${utc}.${fraction}` : utc.replace(/:00$/, "");
+  // Date.parse drops microseconds, so 00.000001 seconds can look exactly on the minute.
+  const minute = 60_000;
+  const onMinute = ms % minute === 0 && !/\.\d*[1-9]/.test(value);
+  const retry = onMinute ? ms : (Math.floor(ms / minute) + 1) * minute;
+  return new Date(retry).toISOString().slice(0, 16).replace("T", " ");
 }
 
 function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {

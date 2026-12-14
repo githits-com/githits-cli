@@ -3082,18 +3082,27 @@ it("groups identical bundled checks regardless of their arrival order", () => {
   expect(text.match(/invalid range/g)).toHaveLength(1);
 });
 
-it("keeps microsecond retry times distinct across bundled checks", () => {
+it("groups bundled retries by the first UTC minute at or after each retry", () => {
   const report = zeroVulnsFixture();
-  report.security!.coverageGaps = [
-    { ...bundledGap("A"), retryAt: "2026-12-10T12:15:30.123100+02:00" },
-    { ...bundledGap("B"), retryAt: "2026-12-10T10:15:30.123900Z" },
+  const gaps = [
+    { ...bundledGap("A"), retryAt: "2026-12-11T01:59:37.482913+02:00" },
+    { ...bundledGap("B"), retryAt: "2026-12-10T23:59:00.000001Z" },
+    { ...bundledGap("C"), retryAt: "2026-12-11T00:00:00.000000Z" },
   ];
+  report.security!.coverageGaps = gaps;
   const text = formatPackageVulnerabilitiesTerminal(report).replace(
     /\s+/g,
     " ",
   );
-  expect(text).toContain("retry after 2026-12-10 10:15:30.1231 UTC");
-  expect(text).toContain("retry after 2026-12-10 10:15:30.1239 UTC");
+  expect(text).toContain("A, B, C: Bundled code match unresolved");
+  expect(text).toContain("retry after 2026-12-11 00:00 UTC");
+  const verbose = formatPackageVulnerabilitiesTerminal(report, {
+    verbose: true,
+  });
+  for (const gap of gaps) expect(verbose).toContain(gap.retryAt);
+  expect(
+    buildPackageVulnerabilitiesSuccessPayload(report).summary.coverageGaps,
+  ).toEqual(gaps);
 });
 
 it("groups only matching bundled source checks and preserves complete evidence", () => {
@@ -3130,7 +3139,7 @@ it("groups only matching bundled source checks and preserves complete evidence",
       "D: Bundled code match unresolved (invalid events). Inspect the build.",
     );
     expect(text).toContain("retry after 2026-12-10 10:15 UTC");
-    expect(text).toContain("retry after 2026-12-10 10:15:30 UTC");
+    expect(text).toContain("retry after 2026-12-10 10:16 UTC");
     expect(text).toContain(`G: ${bundledGap("G").message}`);
     expect(text).toContain("H: Other evidence for H.");
     expect(text).toContain(`I: ${bundledGap("other").message}`);
