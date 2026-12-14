@@ -7,7 +7,6 @@ mod dependencies;
 mod doctor;
 mod example;
 mod grep;
-#[expect(dead_code, reason = "init status will consume the host catalog")]
 mod init;
 mod list;
 mod mcp;
@@ -55,6 +54,8 @@ enum Command {
         command: auth::AuthCommand,
     },
     Login(auth::LoginArgs),
+    /// Connect GitHits to your coding agents.
+    Init(init::InitArgs),
     /// Remove stored credentials.
     #[command(long_about = "Remove stored credentials.
 
@@ -146,6 +147,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
     match cli.command {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
+        Command::Init(args) => args.run().await,
         Command::Logout => auth::logout().await,
         Command::Code {
             command: CodeCommand::Diff(args),
@@ -322,6 +324,9 @@ fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
         } else {
             ExitCode::FAILURE
         });
+    }
+    if argv.get(1).is_some_and(|arg| arg == "init") {
+        return Err(init::argument_error(argv, &error));
     }
     parser_error::print(&command, argv, &error);
     Err(ExitCode::FAILURE)
@@ -629,6 +634,10 @@ mod tests {
             (
                 "doctor",
                 "Diagnoses local configuration and credential storage.",
+            ),
+            (
+                "init",
+                "Setup handles sign-in after the user chooses tools.",
             ),
             ("mcp", "Setup instructions and stdio never start sign-in."),
             (

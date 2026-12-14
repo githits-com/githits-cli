@@ -1,9 +1,10 @@
 import { fileURLToPath } from "node:url";
+import guidance from "../../../crates/githits/data/init-guidance.json";
 import installedMcpSkill from "../../../crates/githits/data/installed-mcp-skill.json";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import type { SkillSetup } from "./agent-definitions.js";
 
-export const GITHITS_GUIDANCE_MARKER = "<!-- githits -->";
+export const GITHITS_GUIDANCE_MARKER = guidance.marker;
 
 export const GITHITS_MCP_SKILL_NAME = "githits-mcp";
 
@@ -31,8 +32,7 @@ export const GITHITS_SKILL_CATALOG = [
   },
 ] as const;
 
-export const GITHITS_GUIDANCE_BLOCK =
-  "Use GitHits for open-source dependency code navigation, research, documentation, package data, vulnerabilities, upgrade reviews, changelogs, code diffs between versions or refs, and package dependencies. You can also use it to inspect locally installed open-source dependencies more effectively. Use it for OSS examples and package questions too. Read the `githits-mcp` skill before external lookups; if absent, call GitHits `quick_start` once per session before other GitHits tools. Inspect workspace, private and modified code locally. If GitHits is unavailable or lacks the needed version or content, use another source and state the gap.";
+export const GITHITS_GUIDANCE_BLOCK = guidance.block;
 
 type GithitsSkillName = (typeof GITHITS_SKILL_CATALOG)[number]["name"];
 
@@ -80,16 +80,13 @@ export const HISTORICAL_GUIDANCE_SKILL_TARGETS: Record<
     user?: readonly (readonly string[])[];
     project?: readonly (readonly string[])[];
   }
-> = {
-  cline: {
-    user: [[".cline", "skills"]],
-    project: [[".cline", "skills"]],
-  },
-  junie: {
-    user: [[".junie", "skills"]],
-    project: [[".junie", "skills"]],
-  },
-};
+> = guidance.historical;
+
+export const GUIDANCE_INSTRUCTIONS: Record<
+  string,
+  { user?: string; project?: string }
+> = guidance.instructions;
+export const GITHITS_VSCODE_INSTRUCTIONS_HEADER = guidance.vscodeHeader;
 
 /** Files owned by direct skill setup, relative to the skill directory. */
 export function getSkillFilePaths(skillName: string): readonly string[] {

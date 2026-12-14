@@ -68,6 +68,8 @@ import {
   GITHITS_MCP_SKILL_NAME,
   GITHITS_SKILL_CATALOG,
   GITHITS_SKILL_SOURCE_PATHS,
+  GITHITS_VSCODE_INSTRUCTIONS_HEADER,
+  GUIDANCE_INSTRUCTIONS,
   GUIDANCE_SKILL_TARGETS,
   getSkillFilePaths,
   HISTORICAL_GUIDANCE_SKILL_TARGETS,
@@ -972,12 +974,6 @@ function printInstallReview(
   console.log();
 }
 
-const GITHITS_VSCODE_INSTRUCTIONS_HEADER = `---
-name: GitHits
-description: Prefer GitHits MCP and the installed githits-mcp skill for OSS and package context.
-applyTo: "**"
----`;
-
 function getGuidanceSkillSetups(
   agents: AgentDefinition[],
   fileSystemService: FileSystemService,
@@ -1149,88 +1145,18 @@ function getInstructionTargetSetup(
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
 ): ManagedBlockSetup | null {
-  const cwd = fileSystemService.getCwd();
-  const home = fileSystemService.getHomeDir();
-  if (scope === "project") {
-    if (agentId === "claude-code") {
-      return getGuidanceManagedBlock(
-        fileSystemService.joinPath(cwd, "CLAUDE.md"),
-      );
-    }
-    if (agentId === "gemini-cli" || agentId === "google-antigravity") {
-      return getGuidanceManagedBlock(
-        fileSystemService.joinPath(cwd, "GEMINI.md"),
-      );
-    }
-    if (
-      agentId === "cursor" ||
-      agentId === "windsurf" ||
-      agentId === "vscode" ||
-      agentId === "codex-cli" ||
-      agentId === "opencode" ||
-      agentId === "zed" ||
-      agentId === "kiro"
-    ) {
-      return getGuidanceManagedBlock(
-        fileSystemService.joinPath(cwd, "AGENTS.md"),
-      );
-    }
-    return null;
-  }
-
-  if (agentId === "claude-code") {
-    return getGuidanceManagedBlock(
-      fileSystemService.joinPath(home, ".claude", "CLAUDE.md"),
-    );
-  }
-  if (agentId === "windsurf") {
-    return getGuidanceManagedBlock(
-      fileSystemService.joinPath(
-        home,
-        ".codeium",
-        "windsurf",
-        "memories",
-        "global_rules.md",
-      ),
-    );
-  }
-  if (agentId === "vscode") {
-    return getGuidanceManagedBlock(
-      fileSystemService.joinPath(
-        home,
-        ".copilot",
-        "instructions",
-        "githits.instructions.md",
-      ),
-      GITHITS_VSCODE_INSTRUCTIONS_HEADER,
-    );
-  }
-  if (agentId === "gemini-cli" || agentId === "google-antigravity") {
-    return getGuidanceManagedBlock(
-      fileSystemService.joinPath(home, ".gemini", "GEMINI.md"),
-    );
-  }
-  if (agentId === "codex-cli") {
-    return getGuidanceManagedBlock(
-      fileSystemService.joinPath(home, ".codex", "AGENTS.md"),
-    );
-  }
-  if (agentId === "opencode") {
-    return getGuidanceManagedBlock(
-      fileSystemService.joinPath(home, ".config", "opencode", "AGENTS.md"),
-    );
-  }
-  if (agentId === "zed") {
-    return getGuidanceManagedBlock(
-      fileSystemService.joinPath(home, ".config", "zed", "AGENTS.md"),
-    );
-  }
-  if (agentId === "kiro") {
-    return getGuidanceManagedBlock(
-      fileSystemService.joinPath(home, ".kiro", "steering", "AGENTS.md"),
-    );
-  }
-  return null;
+  const target = GUIDANCE_INSTRUCTIONS[agentId]?.[scope];
+  if (!target) return null;
+  const base =
+    scope === "project"
+      ? fileSystemService.getCwd()
+      : fileSystemService.getHomeDir();
+  return getGuidanceManagedBlock(
+    fileSystemService.joinPath(base, ...target.split("/")),
+    scope === "user" && agentId === "vscode"
+      ? GITHITS_VSCODE_INSTRUCTIONS_HEADER
+      : undefined,
+  );
 }
 
 function getGuidanceManagedBlock(

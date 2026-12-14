@@ -8,6 +8,8 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
 
+mod command;
+pub(crate) use command::{InitArgs, argument_error};
 mod config;
 #[cfg(test)]
 mod config_tests;
@@ -21,6 +23,8 @@ mod config_tests;
 mod executor;
 #[cfg(test)]
 mod executor_tests;
+mod guidance;
+mod report;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -245,6 +249,12 @@ impl Paths<'_> {
     }
 }
 
+impl Host {
+    fn http(&self, profile: Profile) -> bool {
+        profile == Profile::Remote || self.local == Shape::Url
+    }
+}
+
 impl Catalog {
     pub fn load() -> Self {
         serde_json::from_str(include_str!("../data/init-hosts.json"))
@@ -295,7 +305,7 @@ impl Catalog {
             format: host.format,
             server_name: name.or(host.server_name.as_deref()).unwrap_or("GitHits"),
             shape: shape.unwrap_or(if remote { host.remote } else { host.local }),
-            http: remote || host.local == Shape::Url,
+            http: host.http(profile),
             directory_url: host.directory_url.as_deref(),
         })
     }

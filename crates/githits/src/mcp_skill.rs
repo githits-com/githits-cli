@@ -19,19 +19,19 @@ const WRITE_WARNING: &str = "GitHits could not update an installed MCP skill; co
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillData {
-    roots: BTreeMap<String, SkillRoots>,
+pub(crate) struct SkillData {
+    pub(crate) roots: BTreeMap<String, SkillRoots>,
     legacy_hashes: Vec<String>,
 }
 
 #[derive(Deserialize)]
-struct SkillRoots {
-    user: Vec<Vec<String>>,
+pub(crate) struct SkillRoots {
+    pub(crate) user: Vec<Vec<String>>,
     #[serde(default)]
-    project: Vec<Vec<String>>,
+    pub(crate) project: Vec<Vec<String>>,
 }
 
-fn data() -> SkillData {
+pub(crate) fn data() -> SkillData {
     serde_json::from_str(DATA).expect("checked-in installed MCP skill data")
 }
 
@@ -264,7 +264,7 @@ fn render_managed(content: &str, version: &str) -> Option<String> {
     ))
 }
 
-fn inspect_managed(content: &str) -> Option<(Version, String)> {
+pub(crate) fn inspect_managed(content: &str) -> Option<(Version, String)> {
     if content.matches(MARKER).count() != 1 {
         return None;
     }
