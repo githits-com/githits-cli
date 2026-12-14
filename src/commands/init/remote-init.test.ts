@@ -1276,8 +1276,7 @@ describe("native hosted route regressions", () => {
       "--force",
       "--command",
       "npx",
-      "--args",
-      JSON.stringify(LOCAL.args),
+      ...LOCAL.args.flatMap((arg) => ["--args", arg]),
     ]);
     f.createLoginDeps.mockClear();
     await f.run({

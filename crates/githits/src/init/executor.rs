@@ -237,17 +237,21 @@ fn cli_commands(id: &str, route: &Route<'_>, action: Action) -> Option<Vec<Invoc
             Action::Remove => Invocation::new(&["mcp", "remove", name]),
         }],
         "amazon-q-cli" => vec![match action {
-            Action::Install => Invocation::new(&[
-                "mcp",
-                "add",
-                "--name",
-                name,
-                "--force",
-                "--command",
-                INVOCATION[0],
-                "--args",
-                &serde_json::to_string(&INVOCATION[1..]).unwrap(),
-            ]),
+            Action::Install => {
+                let mut args = vec![
+                    "mcp",
+                    "add",
+                    "--name",
+                    name,
+                    "--force",
+                    "--command",
+                    INVOCATION[0],
+                ];
+                for arg in &INVOCATION[1..] {
+                    args.extend(["--args", *arg]);
+                }
+                Invocation::new(&args)
+            }
             Action::Remove => Invocation::new(&["mcp", "remove", "--name", name]),
         }],
         _ => return None,
@@ -337,7 +341,11 @@ impl Plan<'_> {
                 };
             }
         }
-        if self.route.method == Method::Composite || !matches!(result.outcome, Outcome::Absent) {
+        // Codex can still see the server in a different configuration layer.
+        if self.route.method == Method::Composite
+            || self.id == "codex-cli"
+            || !matches!(result.outcome, Outcome::Absent)
+        {
             let state = if self.action == Action::Remove && self.route.method != Method::Cli {
                 // File steps verify their own writes. A missing entry alone would mask a stale adapter.
                 let Some(Step::Command(binary, _)) = self.steps.last() else {
@@ -404,8 +412,13 @@ impl Plan<'_> {
             return Err(self.missing(binary));
         }
         let combined = format!("{stdout} {stderr}");
-        if ((step.kind != Kind::Required || self.action == Action::Remove)
-            && ABSENT.is_match(&combined))
+        let codex_absent = self.id == "codex-cli"
+            && self.action == Action::Remove
+            && output.status.success()
+            && stdout.trim() == "No MCP server named 'githits' found.";
+        if codex_absent
+            || ((step.kind != Kind::Required || self.action == Action::Remove)
+                && ABSENT.is_match(&combined))
             || (self.action == Action::Install && EXISTS.is_match(&combined))
         {
             return Ok(false);

@@ -2592,6 +2592,51 @@ describe("executeCliUninstall", () => {
     commands: [{ command: "codex", args: ["mcp", "remove", "githits"] }],
   };
 
+  it("reports Codex's successful missing-server response as unchanged", async () => {
+    const execService = createMockExecService({
+      exec: mock(async () => ({
+        exitCode: 0,
+        stdout: "No MCP server named 'githits' found.\r\n",
+        stderr: "",
+      })),
+    });
+    const result = await executeCliUninstall(
+      uninstall,
+      fileSystem,
+      execService,
+    );
+    expect(result.status).toBe("not_configured");
+    expect(result.changes).toEqual([
+      {
+        kind: "command",
+        command: "codex mcp remove githits",
+        change: "unchanged",
+      },
+    ]);
+  });
+
+  it("only treats the exact successful Codex removal response as absence", async () => {
+    for (const [command, stdout, exitCode] of [
+      ["codex", "No MCP server named 'other' found.", 0],
+      ["codex", "No MCP server named 'githits' found. More output", 0],
+      ["codex", "No MCP server named 'githits' found.", 1],
+      ["claude", "No MCP server named 'githits' found.", 0],
+      ["claude", 'No MCP server named "githits" in project scope', 1],
+    ] as const) {
+      const execService = createMockExecService({
+        exec: mock(async () => ({ exitCode, stdout, stderr: "" })),
+      });
+      const result = await executeCliUninstall(
+        {
+          method: "cli",
+          commands: [{ command, args: ["mcp", "remove", "githits"] }],
+        },
+        fileSystem,
+        execService,
+      );
+      expect(result.status).toBe(exitCode === 0 ? "removed" : "failed");
+    }
+  });
   it("returns removed on exit code 0", async () => {
     const execService = createMockExecService({
       exec: mock(() =>

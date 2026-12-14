@@ -1705,7 +1705,13 @@ async function executeCliUninstallCommand(
     const result = await execService.exec(cmd.command, cmd.args);
     const combined = `${result.stdout} ${result.stderr}`;
 
-    if (isAlreadyAbsentOutput(combined)) {
+    // Codex remove prints this on stdout and succeeds even for a missing server.
+    const codexAbsent =
+      cmd.command === "codex" &&
+      cmd.args.join(" ") === "mcp remove githits" &&
+      result.exitCode === 0 &&
+      result.stdout.trim() === "No MCP server named 'githits' found.";
+    if (codexAbsent || isAlreadyAbsentOutput(combined)) {
       return {
         status: "not_configured",
         message: `GitHits not configured via ${cmd.command}`,

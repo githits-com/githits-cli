@@ -174,6 +174,19 @@ only legacy Desktop local config and the normal verified guidance targets; it
 does not claim to disconnect that account-level connector.
 
 
+## Command display and removal results
+
+Both hosts pass each Amazon Q launch argument with its own `--args`
+flag. The fixed launch arguments need no shell quoting, so the preview
+can be pasted as displayed. Both `q` and `qchat` use the same arguments.
+
+When `codex mcp remove githits` succeeds and prints exactly
+`No MCP server named 'githits' found.` on standard output, the command change
+is unchanged. Uninstall checks the effective configuration again. If the
+entry is absent, it shows the same “not configured” row as discovery,
+without a command detail. An entry still active in another layer fails
+verification.
+
 ## Partial failures
 
 The interactive picker shows disabled entries unchecked. Terminal `--yes`
