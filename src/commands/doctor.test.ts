@@ -742,56 +742,77 @@ describe("doctor", () => {
     ).toBe(false);
   });
 
-  it("still recommends login when the clear is newer than the session", async () => {
-    const fs = createMockFileSystemService({
-      exists: mock((path: string) =>
-        Promise.resolve(
-          path.endsWith("diagnostics.json") || path.endsWith("metadata.json"),
+  it.each([true, false])(
+    "recommends keychain login for a newer clear (file token present: %s)",
+    async (hasToken: boolean) => {
+      const fs = createMockFileSystemService({
+        exists: mock((path: string) =>
+          Promise.resolve(
+            (hasToken && path.endsWith("auth.json")) ||
+              path.endsWith("diagnostics.json") ||
+              path.endsWith("metadata.json"),
+          ),
         ),
-      ),
-      readFile: mock((path: string) => {
-        if (path.endsWith("diagnostics.json")) {
-          return Promise.resolve(
-            JSON.stringify({
-              version: 1,
-              events: {
-                "https://mcp.githits.com": {
-                  reason: "terminal_invalid_refresh_token",
-                  at: "2026-05-27T10:00:00.000Z",
+        readFile: mock((path: string) => {
+          if (path.endsWith("diagnostics.json")) {
+            return Promise.resolve(
+              JSON.stringify({
+                version: 1,
+                events: {
+                  "https://mcp.githits.com": {
+                    reason: "terminal_invalid_refresh_token",
+                    at: "2026-05-27T10:00:00.000Z",
+                  },
                 },
-              },
-            }),
-          );
-        }
-        if (path.endsWith("metadata.json")) {
-          // Session predates the clear — credentials were cleared after login.
-          return Promise.resolve(
-            JSON.stringify({
-              version: 1,
-              sessions: {
-                "https://mcp.githits.com": {
-                  createdAt: "2026-05-27T08:00:00.000Z",
-                  expiresAt: "2026-05-27T12:00:00.000Z",
-                  updatedAt: "2026-05-27T08:30:00.000Z",
+              }),
+            );
+          }
+          if (hasToken && path.endsWith("auth.json")) {
+            return Promise.resolve(
+              JSON.stringify({
+                version: 1,
+                tokens: {
+                  "https://mcp.githits.com": {
+                    createdAt: "2026-05-27T08:00:00.000Z",
+                    expiresAt: null,
+                  },
                 },
-              },
-            }),
-          );
-        }
-        return Promise.reject(new Error("File not found"));
-      }),
-    });
+              }),
+            );
+          }
+          if (path.endsWith("metadata.json")) {
+            // Session predates the clear — credentials were cleared after login.
+            return Promise.resolve(
+              JSON.stringify({
+                version: 1,
+                sessions: {
+                  "https://mcp.githits.com": {
+                    createdAt: "2026-05-27T08:00:00.000Z",
+                    expiresAt: "2026-05-27T12:00:00.000Z",
+                    updatedAt: "2026-05-27T08:30:00.000Z",
+                  },
+                },
+              }),
+            );
+          }
+          return Promise.reject(new Error("File not found"));
+        }),
+      });
 
-    const report = await buildDoctorReport(createDeps({ fs }));
+      const report = await buildDoctorReport(createDeps({ fs }));
 
-    expect(
-      report.recommendations.some(
-        (line) =>
-          line.includes("terminal_invalid_refresh_token") &&
-          line.includes("githits login"),
-      ),
-    ).toBe(true);
-  });
+      expect(report.auth.files[0]?.token.status).toBe(
+        hasToken ? "present" : "missing",
+      );
+      expect(
+        report.recommendations.some(
+          (line) =>
+            line.includes("terminal_invalid_refresh_token") &&
+            line.includes("githits login"),
+        ),
+      ).toBe(true);
+    },
+  );
 
   it("flags a malformed last-clear event as invalid instead of surfacing it", async () => {
     const fs = createMockFileSystemService({
