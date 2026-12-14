@@ -1,7 +1,8 @@
 use super::oauth::{self, Rejection};
 use super::storage::{LocalAuth, LockedAuth};
 use super::{
-    KEYCHAIN_WAIT_NOTICE, StoredToken, expired_credential, format_timestamp, oauth_failure,
+    KEYCHAIN_WAIT_NOTICE, StorageMode, StoredToken, expired_credential, format_timestamp,
+    oauth_failure,
 };
 use crate::Failure;
 use githits_tools::BearerToken;
@@ -141,7 +142,7 @@ fn settle(
             // here, and a failed or timed-out read must not discard them.
             let saved = transaction
                 .save_tokens(&tokens)
-                .map_err(|error| report_unsaved(&error))
+                .inspect_err(|_| report_unsaved(transaction.mode()))
                 .is_ok();
             // Also after a failed save: the access token is valid, so this
             // request completes. The save is not retried later, because a
@@ -167,19 +168,18 @@ fn settle(
 
 /// The stored record still holds the refresh token the exchange consumed, so
 /// the stored sign-in is lost. Says so once per process.
-fn report_unsaved(error: &Failure) {
+fn report_unsaved(mode: StorageMode) {
     static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        emit_unsaved_warning(error);
+        emit_unsaved_warning(mode);
     }
 }
 
-pub(super) fn emit_unsaved_warning(error: &Failure) {
-    super::keychain::read::report(
-        "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.",
-        "githits login --force",
-        &error.message,
-    );
+pub(super) fn emit_unsaved_warning(mode: StorageMode) {
+    super::keychain::read::report_unsaved_sign_in(match mode {
+        StorageMode::Keychain => "the system keychain is unavailable",
+        StorageMode::File => "the sign-in file could not be written",
+    });
 }
 
 // A keychain save may wait for user input past the new token's expiry.
@@ -314,7 +314,7 @@ mod tests {
         let fresh = KEYCHAIN_WAIT_NOTICE
             .sync_scope(Some(notice), || {
                 let result = settle(transaction, before.clone(), renewed());
-                report_unsaved(&Failure::new("UNKNOWN", "second failure", false));
+                report_unsaved(StorageMode::Keychain);
                 result
             })
             .unwrap()
@@ -324,11 +324,9 @@ mod tests {
         assert_eq!(fresh.tokens.access_token, "fake-renewed-access");
         let report = reports.try_recv().unwrap();
         assert!(reports.try_recv().is_err());
-        assert!(
-            report.starts_with(
-                "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.\ngithits login --force\nSystem keychain is unavailable."
-            ),
-            "{report}"
+        assert_eq!(
+            report,
+            "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. This session continues. Once credential storage is writable, sign in again:\ngithits login --force"
         );
         assert!(store.load_tokens().unwrap() == Some(before));
     }

@@ -47,17 +47,16 @@ function waitMessage(): string {
  * Report something the user must know about their stored sign-in: on stderr,
  * and to the MCP client when a tool call is running.
  */
-export function reportCredentialNotice(
-  intro: string,
-  command: string,
-  reason: string,
-): void {
-  const prose = (value: string): string =>
-    process.stderr.isTTY
-      ? wrapTerminalProse(value, process.stderr.columns).join("\n")
-      : value;
-  console.error(`${prose(intro)}\n${command}\n${prose(reason)}`);
-  keychainWaitNotice.getStore()?.(`${intro}\n${command}\n${reason}`, "warning");
+export function reportUnsavedSignIn(reason: string): void {
+  const notify = keychainWaitNotice.getStore();
+  const scope = notify ? "session" : "command";
+  const intro = `Could not save your refreshed GitHits sign-in: ${reason}. This ${scope} continues. Once credential storage is writable, sign in again:`;
+  const command = "githits login --force";
+  const prose = process.stderr.isTTY
+    ? wrapTerminalProse(intro, process.stderr.columns).join("\n")
+    : intro;
+  console.error(`${prose}\n${command}`);
+  notify?.(`${intro}\n${command}`, "warning");
 }
 
 /**

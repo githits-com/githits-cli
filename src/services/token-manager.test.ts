@@ -6,6 +6,7 @@ import {
   KeychainReadTimeoutError,
   keychainWaitNotice,
 } from "./keyring-service.js";
+import { AuthStoragePolicyError } from "./mode-aware-file-auth-storage.js";
 import {
   createMockAuthService,
   createMockAuthStorage,
@@ -1687,7 +1688,11 @@ describe("TokenManager", () => {
           loadTokens: mock(() => Promise.resolve(staleToken)),
           loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
           saveTokens: mock(() =>
-            Promise.reject(new Error("keychain write denied")),
+            Promise.reject(
+              new AuthStoragePolicyError(
+                "System keychain is unavailable. Additional storage options.",
+              ),
+            ),
           ),
         });
         const authService = createMockAuthService();
@@ -1720,7 +1725,7 @@ describe("TokenManager", () => {
           await keychainWaitNotice.run(mcpNotice, () => manager.forceRefresh());
           expect(authStorage.saveTokens).toHaveBeenCalledTimes(2);
           const message =
-            "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.\ngithits login --force\nkeychain write denied";
+            "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. This session continues. Once credential storage is writable, sign in again:\ngithits login --force";
           expect(mcpNotice).toHaveBeenCalledTimes(1);
           expect(mcpNotice).toHaveBeenCalledWith(message, "warning");
           expect(stderr).toHaveBeenCalledTimes(1);

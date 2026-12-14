@@ -605,7 +605,10 @@ export async function createContainer(
       ...source,
       apiToken,
       hasValidToken: apiToken !== undefined,
-      refreshSignIn: tokenManager instanceof TokenManager ? () => tokenManager.refreshSignIn() : undefined,
+      refreshSignIn:
+        tokenManager instanceof TokenManager
+          ? () => tokenManager.refreshSignIn()
+          : undefined,
     };
   });
 }

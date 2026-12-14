@@ -12,13 +12,14 @@ import {
 } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
 import {
-  reportCredentialNotice,
+  reportUnsavedSignIn,
   rethrowKeychainReadTimeout,
 } from "./keyring-service.js";
 import {
   type LockingAuthStorage,
   withAuthStorageLock,
 } from "./locked-auth-storage.js";
+import { AuthStoragePolicyError } from "./mode-aware-file-auth-storage.js";
 
 /**
  * Ratio of token lifetime at which proactive refresh triggers.
@@ -381,10 +382,11 @@ export class TokenManager implements TokenProvider {
   private reportFailedSave(error: unknown): void {
     if (this.failedSaveReported) return;
     this.failedSaveReported = true;
-    const reason = error instanceof Error ? error.message : String(error);
-    const intro =
-      "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.";
-    reportCredentialNotice(intro, "githits login --force", reason);
+    reportUnsavedSignIn(
+      error instanceof AuthStoragePolicyError
+        ? "the system keychain is unavailable"
+        : "the sign-in file could not be written",
+    );
   }
 
   private async clearTerminalRefreshFailure(

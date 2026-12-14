@@ -283,7 +283,7 @@ async fn an_unsaved_refresh_is_reported_to_stdio_clients() {
                 assert_eq!(notice["params"]["level"], "warning");
                 assert_eq!(
                     notice["params"]["data"],
-                    "Could not save your refreshed GitHits sign-in. This run continues. Once credential storage is writable, sign in again.\ngithits login --force\nfixture storage error"
+                    "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. This session continues. Once credential storage is writable, sign in again:\ngithits login --force"
                 );
             }
             let response = peer.receive().await;

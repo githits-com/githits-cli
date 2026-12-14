@@ -63,8 +63,7 @@ pub(crate) async fn slow_keychain_write_fixture() -> Failure {
 pub(crate) async fn unsaved_refresh_fixture() -> Failure {
     session::blocking::<()>(|| {
         keychain::read::notify_slow_write_fixture();
-        let cause = Failure::new("UNKNOWN", "fixture storage error", false);
-        session::emit_unsaved_warning(&cause);
+        session::emit_unsaved_warning(StorageMode::Keychain);
         Err(Failure::new("UNKNOWN", "fixture request finished", false))
     })
     .await
