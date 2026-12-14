@@ -128,4 +128,20 @@ describe("localized JSON and JSONC server edits", () => {
       content: source.replace("]}}", ']},"GitHits":{"url":"fixture"}}'),
     });
   });
+  it("recognizes CR-only comment terminators", () => {
+    const source = '{"mcpServers":{"x":{} // keep\r}}';
+    const added =
+      '{"mcpServers":{"x":{}, // keep\r"GitHits": {\r  "url": "fixture"\r}\r}}';
+    expect(add(source)).toEqual({ status: "added", content: added });
+    expect(remove(added)).toEqual({ status: "removed", content: source });
+  });
+
+  for (const prefix of ["", "// header\n"]) {
+    it(`keeps literal __proto__ keys in ${prefix ? "JSONC" : "strict JSON"}`, () => {
+      const source = `${prefix}{"mcpServers":{"__proto__":{"custom":true}}}`;
+      const added = source.replace("}}}", '},"GitHits":{"url":"fixture"}}}');
+      expect(add(source)).toEqual({ status: "added", content: added });
+      expect(remove(added)).toEqual({ status: "removed", content: source });
+    });
+  }
 });

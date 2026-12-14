@@ -1,6 +1,7 @@
 import {
+  getNodeValue,
   type ParseError,
-  parse as parseJsonc,
+  parseTree,
   printParseErrorCode,
 } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
@@ -211,13 +212,13 @@ function parseConfigObject(content: string): ParsedConfigResult {
     };
   } catch (jsonError) {
     const parseErrors: ParseError[] = [];
-    const parsed = parseJsonc(normalizedContent, parseErrors, {
+    const tree = parseTree(normalizedContent, parseErrors, {
       allowTrailingComma: true,
       disallowComments: false,
       allowEmptyContent: false,
     });
 
-    if (parseErrors.length > 0) {
+    if (!tree || parseErrors.length > 0) {
       const firstParseError = parseErrors[0];
       const strictErrorMessage =
         jsonError instanceof Error ? jsonError.message : String(jsonError);
@@ -230,6 +231,8 @@ function parseConfigObject(content: string): ParsedConfigResult {
       };
     }
 
+    // A literal __proto__ is a setting, not a prototype assignment.
+    const parsed: unknown = getNodeValue(tree);
     if (!isPlainObject(parsed)) {
       return {
         format: "invalid",
@@ -785,6 +788,30 @@ export interface UninstallResult {
   changes?: UninstallChange[];
 }
 
+function editJsonConfig(
+  source: string,
+  serversKey: string,
+  serverName: string,
+  replacement: Record<string, unknown> | undefined,
+  expected: Record<string, unknown>,
+): string {
+  const content = editJsonServer(
+    source,
+    serversKey,
+    serverName,
+    replacement,
+    expected,
+  );
+  // Read back with the same strict JSON and JSONC semantics as preflight.
+  const actual = parseConfigObject(content);
+  if (actual.format === "invalid" || !deepEqual(actual.value, expected)) {
+    throw new Error(
+      "Cannot edit the GitHits JSON entry while preserving other settings. File left unchanged.",
+    );
+  }
+  return content;
+}
+
 /**
  * Merge a new MCP server entry into existing JSON config content.
  * Pure function — no IO, no side effects.
@@ -859,7 +886,7 @@ export function mergeServerConfig(
 
   return {
     status: hadExisting ? "updated" : "added",
-    content: (format === "toml" ? editTomlServer : editJsonServer)(
+    content: (format === "toml" ? editTomlServer : editJsonConfig)(
       existingContent,
       serversKey,
       serverName,
@@ -919,7 +946,7 @@ export function removeServerConfig(
 
   return {
     status: "removed",
-    content: (format === "toml" ? editTomlServer : editJsonServer)(
+    content: (format === "toml" ? editTomlServer : editJsonConfig)(
       existingContent,
       serversKey,
       serverName,

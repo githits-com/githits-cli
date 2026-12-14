@@ -1,11 +1,8 @@
-import { isDeepStrictEqual } from "node:util";
 import {
   applyEdits,
   createScanner,
   type Edit,
   type Node,
-  type ParseError,
-  parse,
   parseTree,
 } from "jsonc-parser";
 
@@ -25,8 +22,17 @@ function end(node: Node): number {
   return node.offset + node.length;
 }
 
+function lineStart(source: string, offset: number): number {
+  return (
+    Math.max(
+      source.lastIndexOf("\n", offset - 1),
+      source.lastIndexOf("\r", offset - 1),
+    ) + 1
+  );
+}
+
 function indent(source: string, offset: number): string {
-  const start = source.lastIndexOf("\n", offset - 1) + 1;
+  const start = lineStart(source, offset);
   return source.slice(start, offset).match(/^[\t ]*/)?.[0] ?? "";
 }
 
@@ -63,7 +69,7 @@ function append(
 ): Edit[] {
   const last = properties(parent).at(-1);
   const close = end(parent) - 1;
-  const line = source.lastIndexOf("\n", close - 1) + 1;
+  const line = lineStart(source, close);
   const multiline =
     line > parent.offset && /^[\t ]*$/.test(source.slice(line, close));
   const edits: Edit[] = [];
@@ -103,10 +109,10 @@ function remove(
   property: Property,
   separator: number | undefined,
 ): Edit[] {
-  const start = source.lastIndexOf("\n", property.offset - 1) + 1;
+  const start = lineStart(source, property.offset);
   const finish = end(property);
   const through = separator === undefined ? finish : separator + 1;
-  const newline = /^[ \t]*\r?\n/.exec(source.slice(through));
+  const newline = /^[ \t]*(?:\r\n|[\r\n])/.exec(source.slice(through));
   if (
     newline &&
     /^[ \t]*$/.test(source.slice(start, property.offset)) &&
@@ -141,7 +147,7 @@ function patch(
   serverName: string,
   replacement: Record<string, unknown> | undefined,
 ): Edit[] {
-  const newline = source.includes("\r\n") ? "\r\n" : "\n";
+  const newline = source.match(/\r\n|[\r\n]/)?.[0] ?? "\n";
   const top = properties(root);
   const section = top.findLast((p) => p.children[0].value === serversKey);
   const servers = section?.children[1];
@@ -176,7 +182,7 @@ function patch(
     matches.shift();
     const [key, value] = first.children;
     const padding = indent(source, first.offset);
-    const multiline = source.slice(servers.offset, end(servers)).includes("\n");
+    const multiline = /[\r\n]/.test(source.slice(servers.offset, end(servers)));
     edits.push(
       {
         offset: key.offset,
@@ -205,7 +211,7 @@ function patch(
   return edits;
 }
 
-/** Patch the validated JSON/JSONC document, then compare it to the intended config before writing. */
+/** Patch a validated JSON/JSONC document without reformatting unrelated settings. */
 export function editJsonServer(
   original: string,
   serversKey: string,
@@ -222,11 +228,5 @@ export function editJsonServer(
     source,
     patch(source, root, serversKey, serverName, replacement),
   );
-  const errors: ParseError[] = [];
-  const actual = parse(content, errors, options);
-  if (errors.length || !isDeepStrictEqual(actual, expected))
-    throw new Error(
-      "Cannot edit the GitHits JSON entry while preserving other settings. File left unchanged.",
-    );
   return bom + content;
 }
