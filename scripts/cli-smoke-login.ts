@@ -296,8 +296,10 @@ async function runLogin(
     env.PATH = `${isolated.root}:${env.PATH}`;
     env.FAKE_BROWSER_LOG = browserLog;
     const browser = process.platform === "darwin" ? "open" : "xdg-open";
+    // The Node launcher can use its bundled xdg-open instead of searching PATH.
+    env.BROWSER = join(isolated.root, browser);
     writeFileSync(
-      join(isolated.root, browser),
+      env.BROWSER,
       '#!/bin/sh\nprintf "%s" "$1" > "$FAKE_BROWSER_LOG"\n',
       { mode: 0o700 },
     );
@@ -309,6 +311,7 @@ async function runLogin(
     }).trim();
     symlinkSync(node, join(isolated.root, "node"));
     env.PATH = isolated.root;
+    env.BROWSER = join(isolated.root, "missing-browser");
   }
   const options =
     outcome === "missing-port"
@@ -679,11 +682,19 @@ export async function runLoginSmoke(
     }
     if (scenario.outcome === "browser-failure") {
       for (const result of [actual, expected]) {
-        ok(result.stdout.includes("Could not open browser automatically:"));
-        result.stdout = result.stdout.replace(
-          /^Could not open browser automatically: .*$/m,
-          "Could not open browser automatically: <platform error>",
+        // On Linux Node launches its bundled helper successfully, even when
+        // the helper cannot open a browser. Native spawns xdg-open directly.
+        const warning = /^Could not open browser automatically: .+\n\n/m;
+        deepStrictEqual(
+          warning.test(result.stdout),
+          result === actual || process.platform !== "linux",
         );
+        ok(
+          result.stdout.includes(
+            "If the browser did not open, open this URL:\n\n  <sign-in URL>",
+          ),
+        );
+        result.stdout = result.stdout.replace(warning, "");
       }
     }
     ok(
