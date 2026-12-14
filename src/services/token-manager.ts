@@ -11,7 +11,10 @@ import {
   type TerminalRefreshFailureReason,
 } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
-import { rethrowKeychainReadTimeout } from "./keyring-service.js";
+import {
+  reportCredentialNotice,
+  rethrowKeychainReadTimeout,
+} from "./keyring-service.js";
 import {
   type LockingAuthStorage,
   withAuthStorageLock,
@@ -110,8 +113,7 @@ export class TokenManager implements TokenProvider {
   private cachedToken: TokenData | null = null;
   private softRefreshPromise: Promise<RefreshResult> | null = null;
   private forceRefreshPromise: Promise<RefreshResult> | null = null;
-  /** Save errors raised after an exchange consumed the stored refresh token. */
-  private readonly failedSaves = new WeakSet<object>();
+  private failedSaveReported = false;
 
   constructor(deps: TokenManagerDeps) {
     this.authService = deps.authService;
@@ -211,12 +213,9 @@ export class TokenManager implements TokenProvider {
       // A force refresh must not reuse a softer getToken refresh that may
       // return externally written credentials without hitting the token
       // endpoint, but later getToken calls should join this stricter work.
-      const softResult = await this.softRefreshPromise?.catch((error) => {
-        rethrowKeychainReadTimeout(error);
-        // That refresh already spent the stored refresh token. Report its
-        // failed save instead of sending the spent token again.
-        if (this.failedSaves.has(error)) throw error;
-      });
+      const softResult = await this.softRefreshPromise?.catch(
+        rethrowKeychainReadTimeout,
+      );
       if (softResult?.accessToken && softResult.refreshedViaEndpoint) {
         return softResult;
       }
@@ -328,13 +327,26 @@ export class TokenManager implements TokenProvider {
         // a failed or timed-out read must not discard them.
         await withTelemetrySpan("token-manager.save-tokens", () =>
           this.authStorage.saveTokens(this.mcpUrl, newTokenData),
-        ).catch((error) => {
-          if (error instanceof Object) this.failedSaves.add(error);
-          throw error;
-        });
+        ).catch((error) => this.reportFailedSave(error));
+        // Also after a failed save: the access token is valid, so this
+        // process keeps working. The save is not retried later, because a
+        // delayed write could overwrite a newer sign-in.
         this.cachedToken = newTokenData;
         return refreshResult(response.accessToken, true);
       }),
+    );
+  }
+
+  /**
+   * The stored record still holds the refresh token the exchange consumed, so
+   * the stored sign-in is lost. Say so once; the caller still gets its token.
+   */
+  private reportFailedSave(error: unknown): void {
+    if (this.failedSaveReported) return;
+    this.failedSaveReported = true;
+    const reason = error instanceof Error ? error.message : String(error);
+    reportCredentialNotice(
+      `Could not save your refreshed GitHits sign-in (${reason}). This run continues, but you will need to run \`githits login\` again.`,
     );
   }
 

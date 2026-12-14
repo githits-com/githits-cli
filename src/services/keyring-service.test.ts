@@ -13,8 +13,8 @@ let mockGetPassword: (
   service: string,
   account: string,
 ) => string | null | Promise<string | null> = () => null;
-let mockSetPassword: (password: string) => void = () => {};
-let mockDeleteCredential: () => boolean = () => false;
+let mockSetPassword: (password: string) => void | Promise<void> = () => {};
+let mockDeleteCredential: () => boolean | Promise<boolean> = () => false;
 
 mock.module("@napi-rs/keyring", () => ({
   AsyncEntry: class MockAsyncEntry {
@@ -26,7 +26,7 @@ mock.module("@napi-rs/keyring", () => ({
       return mockGetPassword(this.service, this.account);
     }
     async setPassword(password: string): Promise<void> {
-      mockSetPassword(password);
+      await mockSetPassword(password);
     }
     async deleteCredential(): Promise<boolean> {
       return mockDeleteCredential();
@@ -35,7 +35,9 @@ mock.module("@napi-rs/keyring", () => ({
 }));
 
 // Import after mock.module so the mock is active
-const { KeyringServiceImpl } = await import("./keyring-service.js");
+const { KeyringServiceImpl, keychainWaitNotice } = await import(
+  "./keyring-service.js"
+);
 
 describe("KeyringServiceImpl", () => {
   describe("getPassword", () => {
@@ -99,6 +101,51 @@ describe("KeyringServiceImpl", () => {
     const service = new KeyringServiceImpl(5, 100, onWait);
     expect(await service.getPassword("githits", "fast")).toBe("fixture");
     expect(onWait).not.toHaveBeenCalled();
+  });
+
+  it("reports a slow write or delete once and stays silent for fast ones", async () => {
+    const write = Promise.withResolvers<void>();
+    const remove = Promise.withResolvers<boolean>();
+    mockSetPassword = () => write.promise;
+    mockDeleteCredential = () => remove.promise;
+    let noticed = Promise.withResolvers<string>();
+    const onWait = mock((message: string) => noticed.resolve(message));
+    const service = new KeyringServiceImpl(5, undefined, onWait);
+
+    const writing = service.setPassword("githits", "fixture", "value");
+    expect(await noticed.promise).toMatch(/Waiting for .+ access/);
+    write.resolve();
+    await writing;
+
+    noticed = Promise.withResolvers<string>();
+    const removing = service.deletePassword("githits", "fixture");
+    expect(await noticed.promise).toMatch(/Waiting for .+ access/);
+    remove.resolve(true);
+    expect(await removing).toBe(true);
+    expect(onWait).toHaveBeenCalledTimes(2);
+
+    mockSetPassword = () => {};
+    mockDeleteCredential = () => false;
+    await service.setPassword("githits", "fixture", "value");
+    await service.deletePassword("githits", "fixture");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(onWait).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends a slow write notice to the MCP request that waits on it", async () => {
+    const write = Promise.withResolvers<void>();
+    mockSetPassword = () => write.promise;
+    const noticed = Promise.withResolvers<string>();
+    const onWait = mock(() => {});
+    const service = new KeyringServiceImpl(5, undefined, onWait);
+    const writing = keychainWaitNotice.run(noticed.resolve, () =>
+      service.setPassword("githits", "fixture", "value"),
+    );
+    expect(await noticed.promise).toMatch(/Waiting for .+ access/);
+    write.resolve();
+    await writing;
+    expect(onWait).not.toHaveBeenCalled();
+    mockSetPassword = () => {};
   });
 
   it("reports one slow wait and shares the same read across callers", async () => {

@@ -1,8 +1,11 @@
-import { describe, expect, it, mock, setSystemTime } from "bun:test";
+import { describe, expect, it, mock, setSystemTime, spyOn } from "bun:test";
 import { FetchTimeoutError } from "@githits/core-internal";
 import { TokenRefreshError } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
-import { KeychainReadTimeoutError } from "./keyring-service.js";
+import {
+  KeychainReadTimeoutError,
+  keychainWaitNotice,
+} from "./keyring-service.js";
 import {
   createMockAuthService,
   createMockAuthStorage,
@@ -325,7 +328,7 @@ describe("TokenManager", () => {
       },
     );
 
-    it("surfaces a settlement deadline to every caller waiting on proactive rotation", async () => {
+    it("gives every caller the new token when the save of a proactive rotation times out", async () => {
       const current = createValidTokenData({
         createdAt: new Date(Date.now() - 59 * 60_000).toISOString(),
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
@@ -347,18 +350,23 @@ describe("TokenManager", () => {
         }),
       });
 
-      const first = manager.getToken();
-      await entered.promise;
-      const second = manager.getToken();
-      const results = Promise.allSettled([first, second]);
-      await Promise.resolve();
-      settle.reject(timeout);
-      expect(await results).toEqual([
-        { status: "rejected", reason: timeout },
-        { status: "rejected", reason: timeout },
-      ]);
-      expect(loadTokens).toHaveBeenCalledTimes(2);
-      expect(saveTokens).toHaveBeenCalledTimes(1);
+      const stderr = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const first = manager.getToken();
+        await entered.promise;
+        const second = manager.getToken();
+        await Promise.resolve();
+        settle.reject(timeout);
+        expect(await Promise.all([first, second])).toEqual([
+          defaultTokenResponse.accessToken,
+          defaultTokenResponse.accessToken,
+        ]);
+        expect(loadTokens).toHaveBeenCalledTimes(2);
+        expect(saveTokens).toHaveBeenCalledTimes(1);
+        expect(stderr).toHaveBeenCalledTimes(1);
+      } finally {
+        stderr.mockRestore();
+      }
     });
 
     it("does not use a previous-session bearer when the refresh time reload fails", async () => {
@@ -1611,28 +1619,54 @@ describe("TokenManager", () => {
       ["getToken", (manager: TokenManager) => manager.getToken()],
       ["forceRefresh", (manager: TokenManager) => manager.forceRefresh()],
     ])(
-      "%s reports a failed save after a successful exchange",
+      "%s returns the new access token and reports once when the save fails",
       async (_name, refresh) => {
         const staleToken = createValidTokenData({
           createdAt: new Date(Date.now() - 7200_000).toISOString(),
           expiresAt: new Date(Date.now() - 60_000).toISOString(),
         });
-        const writeFailure = new Error("keychain write denied");
         const authStorage = createMockAuthStorage({
           loadTokens: mock(() => Promise.resolve(staleToken)),
           loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
-          saveTokens: mock(() => Promise.reject(writeFailure)),
+          saveTokens: mock(() =>
+            Promise.reject(new Error("keychain write denied")),
+          ),
         });
+        const authService = createMockAuthService();
         const manager = new TokenManager({
-          authService: createMockAuthService(),
+          authService,
           authStorage,
           mcpUrl: MCP_URL,
-          refreshFailureMode: "return-undefined",
         });
+        const stderr = spyOn(console, "error").mockImplementation(() => {});
+        const mcpNotice = mock((_message: string) => {});
+        try {
+          const token = await keychainWaitNotice.run(mcpNotice, () =>
+            refresh(manager),
+          );
+          expect(token).toBe(defaultTokenResponse.accessToken);
+          // The unsaved tokens serve this process without another exchange.
+          expect(await manager.getToken()).toBe(
+            defaultTokenResponse.accessToken,
+          );
+          expect(authService.refreshAccessToken).toHaveBeenCalledTimes(1);
+          expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
+          expect(
+            authStorage.clearActiveTokensIfUnchanged,
+          ).not.toHaveBeenCalled();
 
-        await expect(refresh(manager)).rejects.toBe(writeFailure);
-        expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
-        expect(authStorage.clearActiveTokensIfUnchanged).not.toHaveBeenCalled();
+          // A second failed save in the same process is not reported again.
+          await keychainWaitNotice.run(mcpNotice, () => manager.forceRefresh());
+          expect(authStorage.saveTokens).toHaveBeenCalledTimes(2);
+          for (const report of [stderr, mcpNotice]) {
+            expect(report).toHaveBeenCalledTimes(1);
+            expect(report.mock.calls[0]?.[0]).toMatch(
+              /Could not save your refreshed GitHits sign-in \(keychain write denied\)\. .*run `githits login` again/,
+            );
+          }
+        } finally {
+          stderr.mockRestore();
+        }
       },
     );
 
@@ -1641,7 +1675,6 @@ describe("TokenManager", () => {
         createdAt: new Date(Date.now() - 7200_000).toISOString(),
         expiresAt: new Date(Date.now() - 60_000).toISOString(),
       });
-      const writeFailure = new Error("keychain write denied");
       const exchangeStarted = Promise.withResolvers<void>();
       const exchange = Promise.withResolvers<typeof defaultTokenResponse>();
       const refreshAccessToken = mock(() => {
@@ -1653,22 +1686,28 @@ describe("TokenManager", () => {
         authStorage: createMockAuthStorage({
           loadTokens: mock(() => Promise.resolve(staleToken)),
           loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
-          saveTokens: mock(() => Promise.reject(writeFailure)),
+          saveTokens: mock(() =>
+            Promise.reject(new Error("keychain write denied")),
+          ),
         }),
         mcpUrl: MCP_URL,
       });
+      const stderr = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const soft = manager.getToken();
+        await exchangeStarted.promise;
+        const forced = manager.forceRefresh();
+        exchange.resolve(defaultTokenResponse);
 
-      const soft = manager.getToken();
-      await exchangeStarted.promise;
-      const forced = manager.forceRefresh();
-      const results = Promise.allSettled([soft, forced]);
-      exchange.resolve(defaultTokenResponse);
-
-      expect(await results).toEqual([
-        { status: "rejected", reason: writeFailure },
-        { status: "rejected", reason: writeFailure },
-      ]);
-      expect(refreshAccessToken).toHaveBeenCalledTimes(1);
+        expect(await Promise.all([soft, forced])).toEqual([
+          defaultTokenResponse.accessToken,
+          defaultTokenResponse.accessToken,
+        ]);
+        expect(refreshAccessToken).toHaveBeenCalledTimes(1);
+        expect(stderr).toHaveBeenCalledTimes(1);
+      } finally {
+        stderr.mockRestore();
+      }
     });
 
     it("resets createdAt on refresh so a fresh token is not immediately refreshed again", async () => {
