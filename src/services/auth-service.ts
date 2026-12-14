@@ -222,7 +222,7 @@ export class AuthServiceImpl implements AuthService {
 
     if (!response.ok) {
       throw new OAuthResponseError(
-        `Failed to discover OAuth endpoints: ${response.status}.`,
+        `Failed to discover OAuth endpoints with HTTP ${response.status}.`,
         response.status,
       );
     }

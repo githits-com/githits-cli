@@ -72,6 +72,7 @@ export async function runAuthLifecycleSmoke(
     };
   }
   let pending: ReturnType<typeof gateRefresh> | undefined;
+  let discoveryFailure: (() => Response) | undefined;
   let failure: (() => Response) | undefined;
   const oauth = Bun.serve({
     hostname: "127.0.0.1",
@@ -79,6 +80,7 @@ export async function runAuthLifecycleSmoke(
     async fetch(request): Promise<Response> {
       const current = new URL(request.url);
       if (current.pathname === "/.well-known/oauth-authorization-server") {
+        if (discoveryFailure) return discoveryFailure();
         return Response.json({
           authorization_endpoint: new URL("/authorize", current),
           registration_endpoint: new URL("/register", current),
@@ -174,7 +176,12 @@ export async function runAuthLifecycleSmoke(
     await seed(true);
     deepStrictEqual(await runAuthSmokeCommand(native, env), baseline);
 
-    for (const [response, expected] of [
+    for (const [response, expected, discovery] of [
+      [
+        () => new Response(null, { status: 503 }),
+        "Failed to discover OAuth endpoints with HTTP 503.\n\nTry again.\n",
+        true,
+      ],
       [
         () => new Response("private fixture", { status: 503 }),
         "Token refresh failed with HTTP 503.\n\nTry again.\n",
@@ -190,7 +197,8 @@ export async function runAuthLifecycleSmoke(
       ],
       [() => Response.json({}), "Token response missing required fields.\n"],
     ] as const) {
-      failure = response;
+      discoveryFailure = discovery ? response : undefined;
+      failure = discovery ? undefined : response;
       for (const target of [typescript, native]) {
         await seed(true);
         const before = await storage.loadTokens(scope);
