@@ -340,7 +340,10 @@ mod tests {
                 }
             );
             assert!(!error.error.message.contains("Agent sessions"));
-            assert!(!error.error.message.contains("permissions"));
+            assert_eq!(
+                error.error.message.contains("githits settings terms"),
+                status == 403
+            );
         }
         for known in [false, true] {
             let state = ResearchState::Received {
@@ -362,6 +365,7 @@ mod tests {
             assert_eq!(body["details"]["retryAfterSeconds"], 37);
             assert!(error.error.message.contains("Wait at least 37 seconds"));
             assert_eq!(error.error.message.contains("Agent sessions"), known);
+            assert!(!error.error.message.contains("more credits"));
         }
     }
 

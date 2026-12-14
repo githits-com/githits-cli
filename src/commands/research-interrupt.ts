@@ -32,7 +32,9 @@ export class ResearchInterrupt extends Error {
           message:
             status === 400
               ? "GitHits rejected your Research request. Check the target and question."
-              : "GitHits rejected your Research request before it ran.",
+              : status === 403
+                ? "Access to Research is denied. Run `githits settings terms` to check whether you need to accept the GitHits terms, and confirm that your project has Research access."
+                : "GitHits rejected your Research request before it ran.",
           details: { status },
           retryable: false,
         },
@@ -57,7 +59,9 @@ export class ResearchInterrupt extends Error {
         ...ids,
         mapped: {
           code: "RATE_LIMITED",
-          message: `Research rate limit reached. ${advice}${knownRun ? ` ${recovery}` : ""}`,
+          message: knownRun
+            ? `GitHits received your Research request but hit the Research rate limit. ${advice} If your project saves sessions, open Agent sessions ${location} to check whether it finished.`
+            : `Research rate limit reached. ${advice}`,
           retryable: false,
           details: { status, retryAfterSeconds: delay },
         },

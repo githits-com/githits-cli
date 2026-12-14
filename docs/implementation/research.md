@@ -85,7 +85,9 @@ authentication and delivery of the recovery message. MCP clients with a
 short default request timeout need a longer per-tool timeout for research.
 
 After dispatch, Ctrl-C stops the TypeScript CLI with exit status 130 and
-prints Agent sessions guidance on stderr. Receipt is uncertain until the
+prints Agent sessions guidance on stderr. JSON reports `CANCELLED` with
+`retryable: false` for a pending answer and preserves known rejection codes.
+Receipt is uncertain until the
 client receives successful response headers or run IDs. Text and JSON keep
 known run and thread IDs, falling back to the submitted thread ID. Initial
 sign-in and refresh after a rejected sign-in remain silent on Ctrl-C.
@@ -187,7 +189,8 @@ transport failure during close.
 
 Ctrl-C during initial sign-in or refresh after rejection exits silently.
 After dispatch the native CLI exits 130 with Agent sessions guidance on
-stderr. Until successful response headers or run IDs arrive, receipt is
+stderr. JSON reports `CANCELLED` with `retryable: false` for a pending answer
+and preserves known rejection codes. Until successful response headers or run IDs arrive, receipt is
 uncertain. Text and JSON retain known run and thread IDs, falling back to
 the submitted thread ID. The recovery link applies to projects that save
 sessions. A 429 reports the rate limit and any Retry-After delay without

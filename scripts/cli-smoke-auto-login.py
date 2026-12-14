@@ -447,7 +447,7 @@ def check_research_interrupt(server, entry, research_path):
         assert code == 130 and not stdout, (code, stdout, stderr)
         if json_mode:
             body = json.loads(stderr)
-            assert body["code"] == "NETWORK" and body["retryable"] is False
+            assert body["code"] == "CANCELLED" and body["retryable"] is False
             assert body["thread_id"] == thread
             message = body["error"]
         else:

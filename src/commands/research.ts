@@ -123,6 +123,10 @@ export async function researchAction(
       const payload = buildCliMappedErrorPayload(failure.mapped);
       output = JSON.stringify({
         ...payload,
+        // Cancellation is a CLI exit cause outside the shared MCP error vocabulary.
+        ...(interrupted && payload.code === "NETWORK"
+          ? { code: "CANCELLED" }
+          : {}),
         ...(example ? { details: { ...payload.details, example } } : {}),
         ...(failure.toolCallId ? { tool_call_id: failure.toolCallId } : {}),
         ...(failure.threadId ? { thread_id: failure.threadId } : {}),

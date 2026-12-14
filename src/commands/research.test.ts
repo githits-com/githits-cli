@@ -973,6 +973,9 @@ describe("Research interrupt before the response body", () => {
         status === 400 ? "INVALID_ARGUMENT" : "ACCESS_DENIED",
       );
       expect(mapped.message).not.toContain("Agent sessions");
+      expect(mapped.message.includes("githits settings terms")).toBe(
+        status === 403,
+      );
       expect(threadId).toBe("existing");
     },
   );
@@ -992,6 +995,7 @@ describe("Research interrupt before the response body", () => {
       });
       expect(mapped.message).toContain("Wait at least 37 seconds");
       expect(mapped.message.includes("Agent sessions")).toBe(received);
+      expect(mapped.message).not.toContain("more credits");
       expect(toolCallId).toBe(received ? "run" : undefined);
       expect(threadId).toBe("existing");
     },
