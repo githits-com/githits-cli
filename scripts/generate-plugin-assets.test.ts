@@ -275,7 +275,9 @@ describe("plugin asset generation", () => {
       expect(await readFile(lock, "utf8")).toBe(
         `version = 4\n\n${tools}\n[[package]]\n${updated}`,
       );
-      await generatePluginAssets({ root, check: true });
+      await expect(
+        generatePluginAssets({ root, check: true }),
+      ).resolves.toHaveLength(20);
       for (const path of [manifest, lock]) {
         const stale = (await readFile(path, "utf8")).replace(updated, host);
         await writeFile(path, stale);
