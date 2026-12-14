@@ -248,7 +248,9 @@ githits example "react hooks patterns" -l typescript --explain
 githits example "react hooks patterns" -l typescript --json
 ```
 
-The query and any explicit `--lang` must contain non-whitespace text.
+The query and any explicit `--lang` must contain non-whitespace text. Both
+CLIs treat Unicode whitespace and byte order marks alone as blank in Example
+and Research arguments.
 
 Default output is markdown with source provenance. `--lang` is optional; omit it to infer the language. If GitHits cannot match `--lang`, the error lists languages to retry with. With `--explain`, an AI-generated explanation is included alongside the code example. With `--json`, output is `{ "result": "<markdown>", "solution_id": "<uuid>" }` (`solution_id` is included when the markdown ends with the saved-example footer). The MCP `get_example` tool always sends `include_explanation: false` since LLMs don't need the extra context.
 

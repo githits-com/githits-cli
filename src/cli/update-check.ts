@@ -9,6 +9,7 @@ import {
   shouldRunRequiredUpdateEnforcement,
   shouldRunUpdateCheck,
 } from "../services/update-check-service.js";
+import { isJsonInvocation } from "./arguments.js";
 
 interface UpdateCheckTask {
   promise: Promise<UpdateCheckNotice | undefined>;
@@ -150,10 +151,6 @@ async function waitForUpdateWork<T>(
   } finally {
     clearTimeout(timeout);
   }
-}
-
-function isJsonInvocation(args: string[]): boolean {
-  return args.includes("--json");
 }
 
 function requiredUpdateEnvelope(notice: RequiredUpdateNotice): {

@@ -54,10 +54,11 @@ impl ResearchArgs {
                 ));
             }
         };
-        if target
-            .as_deref()
-            .is_some_and(|value| value.trim().is_empty())
-        {
+        if crate::is_blank_argument(&question) {
+            return Err(crate::configuration("Provide a non-empty question."));
+        }
+        // Shared preparation diagnoses a target combined with --thread first.
+        if self.thread.is_none() && target.as_deref().is_some_and(crate::is_blank_argument) {
             return Err(crate::configuration(
                 "Provide a non-empty target or omit it.",
             ));
@@ -180,7 +181,7 @@ async fn execute_mcp(
 
 fn cli_diagnostic(error: &Failure) -> String {
     let mut text = match error.code {
-        "AUTH_REQUIRED" | "REAUTH_REQUIRED" => {
+        "AUTH_REQUIRED" | "REAUTH_REQUIRED" | "INVALID_ARGUMENT" => {
             crate::error_text(error, crate::terminal::stderr_width(80))
         }
         _ => sanitize_research_text(&error.message),

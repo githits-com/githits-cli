@@ -9,6 +9,7 @@ import {
   requireAuth,
 } from "@githits/mcp/internal";
 import { type Command, InvalidArgumentError, Option } from "commander";
+import { isBlankArgument } from "../cli/arguments.js";
 import {
   beginSpinnerProgress,
   createCommandProgress,
@@ -115,10 +116,10 @@ export function validateExampleCommandBeforeAction(command: Command): void {
   if (command.name() !== "example") return;
   const [query] = command.processedArgs as [string];
   const { lang } = command.opts<ExampleOptions>();
-  if (!query.trim()) {
+  if (isBlankArgument(query)) {
     throw new InvalidArgumentError("Provide a non-empty example query.");
   }
-  if (lang !== undefined && !lang.trim()) {
+  if (lang !== undefined && isBlankArgument(lang)) {
     throw new InvalidArgumentError("Provide a non-empty --lang or omit it.");
   }
 }

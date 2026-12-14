@@ -49,12 +49,12 @@ impl ExampleArgs {
                 "--explain is not available through the public API. Omit --explain to generate an example.",
                 false,
             ))
-        } else if input.query.trim().is_empty() {
+        } else if crate::is_blank_argument(&input.query) {
             Err(configuration("Provide a non-empty example query."))
         } else if input
             .language
             .as_deref()
-            .is_some_and(|lang| lang.trim().is_empty())
+            .is_some_and(crate::is_blank_argument)
         {
             Err(configuration("Provide a non-empty --lang or omit it."))
         } else {
@@ -81,7 +81,7 @@ impl ExampleArgs {
                 crate::auth::add_terms_action(&mut error);
                 let output = match format {
                     Format::Json => error.json(),
-                    Format::Text => error_text(&error, terminal::stdout_width(80)),
+                    Format::Text => error_text(&error, terminal::stderr_width(80)),
                 };
                 eprintln!("{output}");
                 ExitCode::FAILURE

@@ -58,6 +58,15 @@ fn cached_required_update_runs_before_cli_parsing_and_mcp_startup() {
         )
     );
 
+    let literal = run(&["example", "--", "--json"]);
+    assert_eq!(literal.status.code(), Some(1));
+    assert!(literal.stdout.is_empty());
+    assert!(
+        literal
+            .stderr
+            .starts_with(b"Update required: Fixture deprecation")
+    );
+
     let help = run(&["pkg", "--help"]);
     assert!(help.status.success());
     assert!(help.stderr.is_empty());

@@ -343,7 +343,7 @@ pub(crate) async fn run(args: &[OsString], action: impl Future<Output = ExitCode
         &env::var("npm_config_user_agent").unwrap_or_default(),
         &env::var("npm_execpath").unwrap_or_default(),
     );
-    let json = args.iter().any(|arg| arg == "--json");
+    let json = crate::is_json_invocation(args);
     if let Some(notice) = cache.required_notice(CURRENT_VERSION, command, json) {
         eprintln!("{notice}");
         return ExitCode::FAILURE;

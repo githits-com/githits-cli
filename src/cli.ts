@@ -2,6 +2,7 @@
 import { colorizeBrand, shouldUseColors } from "@githits/mcp/internal";
 import { Command } from "commander";
 import { description as productDescription, version } from "../package.json";
+import { isJsonInvocation } from "./cli/arguments.js";
 import { runCliMain } from "./cli/errors.js";
 import {
   registerCliCommands,
@@ -25,7 +26,7 @@ import {
 
 const program = new Command();
 const argv = process.argv.slice(2);
-const json = argv.includes("--json");
+const json = isJsonInvocation(argv);
 if (json) {
   // Children inherit these settings at registration. Route parser failures
   // through our JSON boundary instead of Commander's write-and-exit path.

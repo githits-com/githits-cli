@@ -20,6 +20,7 @@ import {
   shellQuoteExact,
 } from "@githits/mcp/internal";
 import { type Command, InvalidArgumentError, Option } from "commander";
+import { isBlankArgument } from "../cli/arguments.js";
 import { createContainer } from "../container.js";
 import {
   beginSpinnerProgress,
@@ -229,10 +230,7 @@ export function resolveResearchCommandPositionals(
   thread: string | undefined,
 ): { target: string | undefined; question: string } {
   const effectiveQuestion = question ?? targetOrQuestion;
-  if (
-    effectiveQuestion !== undefined &&
-    effectiveQuestion.trim().length === 0
-  ) {
+  if (effectiveQuestion !== undefined && isBlankArgument(effectiveQuestion)) {
     throw new InvalidArgumentError("Provide a non-empty question.");
   }
 
@@ -258,7 +256,7 @@ export function resolveResearchCommandPositionals(
   if (question === undefined) {
     return { target: undefined, question: targetOrQuestion };
   }
-  if (!targetOrQuestion.trim()) {
+  if (isBlankArgument(targetOrQuestion)) {
     throw new InvalidArgumentError("Provide a non-empty target or omit it.");
   }
   return { target: targetOrQuestion, question };
