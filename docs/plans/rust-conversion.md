@@ -960,11 +960,7 @@ failure blocks cutover until the approved Linux targets pass.
 
 Record compressed tarball sizes and compare cold and warm npx time to MCP
 initialization with the TypeScript control using the same loopback registry
-and runner. On each Linux CPU compare locked release GNU and musl builds
-on the same glibc runner with the prototype package batch and one large
-`grep --json` fixture. Hold payload and server constant, check equal results
-and record repeated elapsed times. Use measured compatibility and performance
-to decide the Linux baseline. Attach the artifact manifest, comparisons and
+and runner. Attach the artifact manifest, comparisons and
 platform gaps to the rehearsal PR.
 
 ### Distribution prerequisites outside the rehearsal
