@@ -1,3 +1,4 @@
+// Run `bun run build` first so dist/cli.js reflects the current sources.
 // --posix runs the controlling-terminal cases. The default cases need
 // Windows or a detached shell without an inherited POSIX terminal.
 import { deepStrictEqual, ok } from "node:assert";
