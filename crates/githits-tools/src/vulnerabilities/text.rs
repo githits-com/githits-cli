@@ -1110,6 +1110,22 @@ fn gap_wording(reason: &str) -> Option<(&'static str, GapAction)> {
     }
 }
 
+fn compact_gap_message(gap: &VulnerabilityCoverageGap) -> String {
+    let Some(id) = gap.advisory_id.as_deref() else {
+        return gap.message.clone();
+    };
+    if gap.reason == "bundled_git_scope_unresolved" {
+        let prefix = format!("GitHits could not tell whether {id} affects the bundled code. ");
+        if let Some(cause) = gap.message.strip_prefix(&prefix) {
+            return format!("Bundled code match unresolved. {cause}");
+        }
+    }
+    gap.message
+        .strip_prefix(&format!("{id} — "))
+        .unwrap_or(&gap.message)
+        .to_owned()
+}
+
 fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
     gaps.sort_by(|left, right| left.reason.cmp(&right.reason));
     let mut conditions = Vec::new();
@@ -1138,13 +1154,7 @@ fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
                 GapAction::NextStep(step) => format!("{sentence} {step}"),
             }
         } else {
-            // The compact heading already shows the ID prefixed by the backend.
-            let message = gap
-                .advisory_id
-                .as_deref()
-                .and_then(|id| gap.message.strip_prefix(id)?.strip_prefix(" — "))
-                .unwrap_or(&gap.message);
-            prose(&format!("{message} {}", gap.next_step))
+            prose(&format!("{} {}", compact_gap_message(gap), gap.next_step))
         };
         if let Some(timestamp) = retry {
             let utc = timestamp.to_offset(UtcOffset::UTC);
@@ -1216,6 +1226,24 @@ fn paint(value: &str, code: u8, color: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_bundled_git_checks_group_only_matching_ids() {
+        let gaps = [("A", "A"), ("B", "B"), ("C", "D")].map(|(id, embedded)| VulnerabilityCoverageGap {
+            check: "shipped_components".into(),
+            reason: "bundled_git_scope_unresolved".into(),
+            message: format!("GitHits could not tell whether {embedded} affects the bundled code. The advisory does not give a usable range of commits."),
+            next_step: "Check affected releases.".into(),
+            retry_at: None,
+            advisory_id: Some(id.into()),
+        });
+        let lines = compact_coverage_gaps(&gaps);
+        assert!(lines.contains(&"  A, B: Bundled code match unresolved. The advisory does not give a usable range of commits. Check affected releases.".to_string()));
+        assert!(lines.contains(&format!(
+            "  C: {} Check affected releases.",
+            gaps[2].message
+        )));
+    }
 
     #[test]
     fn compact_labels_count_only_truncated_advisory_id_lists() {

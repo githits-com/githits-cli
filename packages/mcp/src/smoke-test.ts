@@ -984,7 +984,6 @@ async function runPkgInfoSmoke(
       target,
       context,
     );
-    assertRecord(metadata, context);
     assert(
       metadata.registry === "crates" && metadata.name === "serde",
       `${context}: expected canonical crates identity`,
@@ -997,7 +996,6 @@ async function runPkgInfoSmoke(
       );
     rustVersion = metadata.version;
   }
-  assertRecord(pkgInfoJson, "pkg_info json");
   assert(pkgInfoJson.registry === "npm", "pkg_info json registry mismatch");
   assert(pkgInfoJson.name === "express", "pkg_info json name mismatch");
   assert(
@@ -1023,7 +1021,6 @@ async function runPkgInfoSmoke(
     "npm:express@4.21.2",
     "selectedInfo",
   );
-  assertRecord(selectedInfo, "pkg_info selected release");
   assert(
     selectedInfo.requestedVersion === "4.21.2" &&
       selectedInfo.version === "4.21.2" &&
@@ -1051,7 +1048,6 @@ async function runPkgInfoSmoke(
     "npm:express",
     "pkgInfoVerboseJson",
   );
-  assertRecord(pkgInfoVerboseJson, "pkg_info verbose json");
   for (const [mode, payload] of [
     ["default", pkgInfoJson],
     ["verbose", pkgInfoVerboseJson],
@@ -1425,14 +1421,23 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
   );
-  assertRecord(vulnsJson.related, "related vulnerabilities");
+  const verboseVulns = assertJsonResult(
+    await callTool(caller, "pkg_vulns", {
+      target: "npm:express",
+      verbose: true,
+      format: "json",
+    }),
+    "pkg_vulns verbose json",
+  );
+  assertRecord(verboseVulns, "verbose vulnerabilities");
+  assertRecord(verboseVulns.related, "related vulnerabilities");
   assert(
-    Array.isArray(vulnsJson.related.advisories),
+    Array.isArray(verboseVulns.related.advisories),
     "missing Related advisory rows",
   );
   assert(
-    "summary" in vulnsJson || "advisories" in vulnsJson,
-    "pkg_vulns json missing vulnerability data",
+    typeof verboseVulns.related.totalCount === "number",
+    "missing Related advisory count",
   );
 
   const filteredVulnsJson = assertJsonResult(
@@ -2332,9 +2337,11 @@ async function runResolveSmoke(caller: McpSmokeCaller): Promise<void> {
   );
   assert(
     /\d+% name similarity/.test(verbose) &&
-      verbose.includes(
-        "Name similarity is coarse lexical support; candidate order follows broader backend policy.",
-      ),
+      verbose
+        .replace(/\s+/g, " ")
+        .includes(
+          "Name similarity is coarse lexical support; candidate order follows broader backend policy.",
+        ),
     "fuzzy resolve verbose text should qualify lexical evidence",
   );
 

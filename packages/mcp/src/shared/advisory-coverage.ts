@@ -114,6 +114,10 @@ function compactGapMessage(gap: VulnerabilityCoverageGap): string {
   if (!advisoryId) return message;
   // Bundled Git checks share a reason code but carry the specific causes in prose.
   if (gap.reason === "bundled_git_scope_unresolved") {
+    const current = `GitHits could not tell whether ${advisoryId} affects the bundled code. `;
+    if (message.startsWith(current)) {
+      return `Bundled code match unresolved. ${message.slice(current.length)}`;
+    }
     const prefix = `The retained repository assessment for ${advisoryId} did not settle the shipped source (`;
     if (message.startsWith(prefix) && message.endsWith(").")) {
       const causes = message.slice(prefix.length, -2);

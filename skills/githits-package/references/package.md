@@ -38,6 +38,12 @@ limits appear as `securityError` in JSON. Preserve that uncertainty and use
 `pkg vulns` when you need advisory-level evidence. For unresolved findings,
 follow the suggested exact-release `pkg vulns --scope unknown` call.
 
+When available, `pkg info` and `pkg vulns` show which advisory sources were
+checked for the release. A source can have records and no applicable findings.
+Keep partial, unavailable and unchecked sources unresolved. Use `--verbose`
+for per-source refresh times. Compact JSON keys `corpusChecks` by source.
+Verbose JSON returns an array of observations.
+
 Default output includes lifecycle warnings for the selected release and applicable
 package-wide findings. Use `--verbose` for the full publisher explanation and
 source evidence. Treat publisher advice as evidence to verify before migrating.
@@ -56,7 +62,7 @@ Swift package targets use `swift:github.com/<owner>/<repo>` or `swift:gitlab.com
 
 ## Advisory ID Lookup (CLI-only)
 
-`githits vulns <ids...>` looks up CVE/OSV IDs and reports affected packages,
+`githits vulns <ids...>` looks up CVE, OSV and GHSA IDs and reports affected packages,
 source-attributed ranges/fixes, and acquisition or pagination limits. IDs are
 case-sensitive; preserve returned IDs and aliases rather than silently changing
 case. Multiple IDs retain input order and independent outcomes.
@@ -67,6 +73,11 @@ Markdown, schema version, related/upstream IDs and credits, also with `--json`.
 Partial results remain usable but exit nonzero; preserve diagnostics and coverage
 limits. Source fix lists are not verified releases or safe-upgrade advice.
 
+For an exact `GHSA-` ID, inspect `githubProjectRecords` even if OSV returns
+`NOT_FOUND`. Preserve the partial status and cite the project original.
+Only nonempty `patchedVersions` in a project declaration reports a patch.
+An exclusive upper bound alone does not establish a fix.
+
 Use a returned package target with an installed version in `githits pkg vulns`
 for applicability. Go results can identify an import path or toolchain: establish
 the module or Go release first. Unknown registries and unverified Swift providers
@@ -75,26 +86,32 @@ successful lookup establishes safety. This command has no MCP equivalent.
 
 ## Vulnerabilities
 
-`githits pkg vulns <registry:name[@version]>` lists known OSV/CVE advisories. Omit the version for latest.
+`githits pkg vulns <registry:name[@version]>` lists known advisories. Omit the version for latest.
 
 Flags: `--severity low|medium|high|critical`, `--scope affected|non_affecting|unknown|all`, `--include-withdrawn`, `--transitive`, `--details`, `--verbose`, `--json`.
 
 Direct-only is the default. `--transitive` adds vulnerability evidence for versions in the resolved dependency graph, at additional graph-analysis cost; it does not inspect a local application lockfile. `--severity` and `--scope` apply to root and dependency rows. `--include-withdrawn` affects direct rows only; transitive withdrawn advisories remain excluded. Use `--scope all` for affected, historical and unknown advisories, `--scope non_affecting` for historical rows, or `--scope unknown` for advisories that could not be evaluated, with readable reasons. Reports show unknown counts; treat an unknown assessment as unresolved, not as affected or safe, and verify it before concluding.
 
-CLI text shows every selected direct and transitive advisory row. `--verbose` adds aliases, dates, malicious-advisory markers, and complete range/fix evidence; `--json` retains structured advisory-wide affected ranges and fixed versions. Compact MCP text remains capped; use `verbose:true` for all selected rows.
+CLI text shows every selected direct and transitive advisory row. `--verbose` adds aliases, dates, malicious-advisory markers, and complete range/fix evidence; use `--verbose --json` for both matched and advisory-wide ranges. Compact MCP text remains capped; use `verbose:true` for all selected rows.
 
 When available, text links displayed findings to original advisory
-publications and lists each URL once. JSON retains the source associations
+publications and lists each URL once. Verbose JSON retains the source associations
 under `advisoryPublications` on each row.
 
 Repository findings attributed to the package join its advisory list and counts.
-Use `--verbose` or `--json` for per-finding provenance. Related matches have
+Add `--verbose` to text or JSON for per-finding provenance. Related matches have
 unproved package applicability and sit outside the package counts and scope filter.
 
-In npm reports, look for `Potentially applicable advisories for bundled components`
+Across supported registries, look for `Potentially applicable advisories for bundled components`
 for shipped component evidence. Use the regular package advisory count for findings
-that affect the package itself. Use `--verbose` or `--json` for per-advisory
-executable evidence and verified fixes when available.
+that affect the package itself. Compact JSON groups bundled IDs by score.
+Use `--verbose` with text or JSON for detailed matches and coverage gaps.
+Keep unresolved checks separate from findings. Cite non-affecting examples
+when available. Advisory edit dates do not establish feed freshness.
+Distinguish source-reported fixes from range bounds and upgrade candidates.
+A prefilled upgrade review target is a candidate. Verify it before recommending it.
+Compact reports group unresolved Git checks and round retry times up to the
+minute. Use verbose text or JSON for exact retry times.
 
 Use `githits pkg vulns npm:minimatch@10.2.1 --details` for full current OSV
 Markdown and source metadata for selected direct advisories and Related
@@ -113,7 +130,7 @@ verified safe upgrade.
 Supported registries include npm, PyPI, Hex, Crates, NuGet, Maven, vcpkg, Packagist, RubyGems, Go, Swift, and Pub. vcpkg advisory coverage is partial. Quote exact port revisions when invoking the CLI, for example `githits pkg vulns 'vcpkg:openssl@3.6.1#2'`. Zig is unsupported.
 
 For vcpkg Related advisories, a verified source fix names the exact port release
-whose source contains the upstream fix. Use `--verbose` or `--json` for the
+whose source contains the upstream fix. Add `--verbose` to text or JSON for the
 source and fix commits. Package applicability remains unproved.
 
 Use a direct vulnerability report for vcpkg ports. Transitive vulnerability analysis is unavailable for vcpkg.
