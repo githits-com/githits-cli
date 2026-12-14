@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/native-preview.yml
       - src/cli/native-targets.mjs
+      - scripts/cli-smoke-setup.py
   workflow_dispatch:
     inputs:
       publish:
@@ -13,11 +14,12 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   prepare:
+    permissions:
+      contents: read
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     outputs:
@@ -25,7 +27,8 @@ jobs:
       version: ${{ steps.preview.outputs.version }}
       tag: ${{ steps.preview.outputs.tag }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: preview
@@ -46,6 +49,8 @@ jobs:
           NODE
 
   build:
+    permissions:
+      contents: read
     needs: prepare
     strategy:
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -54,7 +59,8 @@ jobs:
       TARGET: ${{ matrix.triple }}
       GITHITS_NATIVE_PREVIEW_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install musl compiler
@@ -70,6 +76,10 @@ jobs:
           cargo test --locked --release -p githits --target "$TARGET" \
             --test cli_wire --test update_check_wire -- cancelling_a_stdio_tool \
             pkg_info_uses_the_public_api_override cached_required_update
+      - name: Set up Python for terminal smoke tests
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Package and verify extracted executable
         shell: bash
         run: |
@@ -92,11 +102,14 @@ jobs:
             codesign -dv "$bin" 2>&1 | grep -Fx 'Signature=adhoc'
           fi
           test "$("$bin" --version)" = "githits $GITHITS_NATIVE_PREVIEW_VERSION"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          python3 scripts/cli-smoke-setup.py "$bin" --preview
+      - name: Upload verified archive and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: preview-${{ matrix.triple }}
           path: githits-*.tar.gz*
           if-no-files-found: error
+          overwrite: true
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
@@ -105,7 +118,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Download verified builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: preview-*
           merge-multiple: true

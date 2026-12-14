@@ -807,7 +807,7 @@ Use the synchronized root version and the launcher's
 Ubuntu for C dependencies. Build locked releases, prove static linkage and
 verify the macOS ad-hoc signature, then smoke the extracted archives on
 their native runners. Exercise the read-only jobs as optional PR
-checks for changes to the preview workflow or shared target table.
+checks for changes to the preview workflow, setup smoke test or shared target table.
 
 Require the repository owner's explicit approval of each publication.
 Only a manual dispatch on main with publication selected may create a

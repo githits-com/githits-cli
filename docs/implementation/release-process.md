@@ -248,9 +248,13 @@ These are test builds without publisher signatures or notarization. Checksums
 detect corruption, they do not establish publisher identity.
 
 ```sh
-archive=githits-x86_64-unknown-linux-musl.tar.gz   # Linux x64
-# archive=githits-aarch64-apple-darwin.tar.gz     # Apple Silicon
-shasum -a 256 -c "$archive.sha256" &&
+case "$(uname -s)" in
+  Linux) archive=githits-x86_64-unknown-linux-musl.tar.gz
+         sha256sum -c "$archive.sha256" ;;
+  Darwin) archive=githits-aarch64-apple-darwin.tar.gz
+          shasum -a 256 -c "$archive.sha256" ;;
+  *) false ;;
+esac &&
   mkdir -p "$HOME/.local/githits-preview" &&
   tar -xzf "$archive" -C "$HOME/.local/githits-preview"
 ```
@@ -263,15 +267,17 @@ linker's ad-hoc signature permits native execution but Keychain can prompt
 again for each new build.
 
 ```sh
+export PATH="$HOME/.local/githits-preview:$PATH"  # This shell only
 bin="$HOME/.local/githits-preview/githits"
 "$bin" --version
 "$bin" pkg info npm:express
 ```
 
 The preview shares existing credentials and settings. Run `"$bin" login` if
-needed. For a test session disable other GitHits servers, use the absolute
-path below in place of `/path/githits`, and restart the agent. For Claude
-Code, set this in the project's `.mcp.json`:
+needed, including when a recovery message suggests npm login. Disable
+other GitHits servers for the test session. Replace `/path/githits` with
+the absolute path to the preview and restart the agent. For Claude Code,
+use the project's `.mcp.json`.
 
 ```json
 {"mcpServers":{"githits-preview":{"command":"/path/githits","args":["mcp"]}}}
@@ -296,8 +302,8 @@ and package vulnerability reports can lack per-artifact evidence. See the
 ### Creating a preview
 
 Run **Native preview** on main with **publish** unchecked for Actions artifacts
-only. PRs changing the workflow or target table also run these read-only
-checks. For each publication, obtain the repository owner's explicit approval
+only. PRs changing the workflow, setup smoke test or target table also run
+these read-only checks. For each publication, obtain the repository owner's explicit approval
 in the release conversation for the main commit and its tag and prerelease.
 Check **publish** only for that approved dispatch. The run records the actor
 and commit. It uses the workflow run number N, keeps previous previews and

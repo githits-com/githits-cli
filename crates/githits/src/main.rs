@@ -244,6 +244,16 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
 }
 
 fn show_mcp_setup() {
+    if crate::PREVIEW_VERSION.is_some() {
+        println!(
+            "MCP Server Setup\n\
+             Configure a local stdio server with this preview's absolute path.\n\
+             Command: /path/to/githits\n\
+             Arguments: mcp\n\
+             To sign in, run the same executable with the login command."
+        );
+        return;
+    }
     let (highlight, dim, reset) = if terminal::stdout_color() {
         ("\x1b[1m\x1b[36m", "\x1b[2m", "\x1b[0m")
     } else {
