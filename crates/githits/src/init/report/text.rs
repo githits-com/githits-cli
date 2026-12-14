@@ -307,10 +307,12 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
         }
     }
     p.remote(entries);
-    println!(
-        "\nNot detected:\n  {}\n",
+    println!("\nNot detected:");
+    p.prose(&format!(
+        "  {}",
         if absent.is_empty() { "none" } else { &absent }
-    );
+    ));
+    println!();
     if detected.is_empty() {
         println!("No supported AI coding tools detected.\n\nNext step for agents:");
         p.prose(&format!("  {NO_TOOLS}"));
@@ -364,8 +366,13 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
         .map(|e| e.id)
         .collect::<Vec<_>>()
         .join(",");
+    let question = if actionable.len() == 1 {
+        "Should I configure it?"
+    } else {
+        "Which should I configure?"
+    };
     p.prose(&format!(
-        "    \"GitHits setup is available for {names}. Which should I configure?\""
+        "    \"GitHits setup is available for {names}. {question}\""
     ));
     println!("\n  If the user approves all detected tools needing setup, run:");
     println!("    {}", p.command(&options.command(Some(&ids))));

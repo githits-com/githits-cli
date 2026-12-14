@@ -1802,7 +1802,7 @@ function printAgenticDetectSummary(
   if (printRemoteInstructions(configuredAgents)) printTroubleshootingLink();
   console.log();
   console.log("Not detected:");
-  console.log(
+  printInitProse(
     `  ${notDetected.length > 0 ? notDetected.map((entry) => entry.id).join(", ") : "none"}`,
   );
   console.log();
@@ -1862,8 +1862,12 @@ function printAgenticDetectSummary(
   console.log("Next step for agents:");
   console.log();
   console.log("  Ask the user:");
+  const question =
+    actionable.length === 1
+      ? "Should I configure it?"
+      : "Which should I configure?";
   printInitProse(
-    `    "GitHits setup is available for ${actionable.map((entry) => entry.name).join(", ")}. Which should I configure?"`,
+    `    "GitHits setup is available for ${actionable.map((entry) => entry.name).join(", ")}. ${question}"`,
   );
   console.log();
   console.log("  If the user approves all detected tools needing setup, run:");
