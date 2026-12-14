@@ -1,0 +1,236 @@
+//! Read-only MCP entry classification. Never include config data in probe errors.
+
+use super::status::Check;
+use super::{ConfigFormat, Method, Route, Shape};
+use crate::auth::DEFAULT_MCP_URL as URL;
+use serde_json::{Value, json};
+
+const INVOCATION: [&str; 5] = ["npx", "-y", "githits@latest", "mcp", "start"];
+const URL_KEYS: [&str; 3] = ["url", "serverUrl", "httpUrl"];
+
+impl Shape {
+    pub(super) fn entry(self) -> Value {
+        let command = INVOCATION[0];
+        let args = &INVOCATION[1..];
+        match self {
+            Self::Stdio => json!({"command":command,"args":args}),
+            Self::Typed => json!({"type":"stdio","command":command,"args":args}),
+            Self::Array => json!({"type":"local","command":INVOCATION,"enabled":true}),
+            Self::Zed => json!({"source":"custom","command":{"path":command,"args":args}}),
+            Self::Pi => {
+                json!({"command":command,"args":args,"lifecycle":"eager","directTools":true})
+            }
+            Self::Url => json!({"url":URL}),
+            Self::Http => json!({"type":"http","url":URL}),
+            Self::StreamableHttp => json!({"type":"streamableHttp","url":URL}),
+            Self::ServerUrl => json!({"serverUrl":URL}),
+            Self::HttpUrl => json!({"httpUrl":URL}),
+            Self::Remote => json!({"type":"remote","url":URL,"enabled":true}),
+            Self::Oauth => json!({"url":URL,"auth":"oauth"}),
+            Self::PiHttp => json!({"url":URL,"lifecycle":"eager","directTools":true}),
+        }
+    }
+}
+
+fn parse(format: ConfigFormat, text: &str) -> Option<Value> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.trim().is_empty() {
+        return Some(json!({}));
+    }
+    match format {
+        ConfigFormat::Json => serde_json::from_str(text).ok().or_else(|| {
+            jsonc_parser::parse_to_serde_value(
+                text,
+                &jsonc_parser::ParseOptions {
+                    allow_comments: true,
+                    allow_trailing_commas: true,
+                    allow_loose_object_property_names: false,
+                    allow_missing_commas: false,
+                    allow_single_quoted_strings: false,
+                    allow_hexadecimal_numbers: false,
+                    allow_unary_plus_numbers: false,
+                    allow_bare_decimal_point_numbers: false,
+                    allow_non_finite_numbers: false,
+                    allow_extended_string_escapes: false,
+                },
+            )
+            .ok()
+        }),
+        ConfigFormat::Toml => toml::from_str::<toml::Table>(text)
+            .ok()
+            .and_then(|table| serde_json::to_value(table).ok()),
+        ConfigFormat::Yaml => match serde_saphyr::from_str::<Value>(text).ok()? {
+            Value::Null => Some(json!({})),
+            value => Some(value),
+        },
+    }
+}
+
+fn strings(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|items| items.iter().all(Value::is_string))
+}
+
+fn valid_command(value: &Value) -> bool {
+    value.is_string() || strings(value) || (value["path"].is_string() && strings(&value["args"]))
+}
+
+fn nonempty(value: &Value) -> bool {
+    match value {
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(_) => nonempty(&value["path"]) || nonempty(&value["args"]),
+        _ => false,
+    }
+}
+
+fn local_invocation(entry: &Value) -> bool {
+    let command = &entry["command"];
+    let (program, args) = match command {
+        Value::Array(items) => match items.split_first() {
+            Some(parts) => parts,
+            None => return false,
+        },
+        Value::Object(_) => (
+            &command["path"],
+            command["args"].as_array().map_or(&[][..], Vec::as_slice),
+        ),
+        _ => (
+            command,
+            entry["args"].as_array().map_or(&[][..], Vec::as_slice),
+        ),
+    };
+    program == INVOCATION[0]
+        && args.len() == 4
+        && args[0] == INVOCATION[1]
+        && args[1]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(INVOCATION[2]))
+        && args[2] == INVOCATION[3]
+        && args[3] == INVOCATION[4]
+}
+
+fn equivalent(entry: &Value, shape: Shape) -> bool {
+    let expected = shape.entry();
+    let remote = URL_KEYS.iter().any(|key| expected.get(key).is_some());
+    if remote {
+        if nonempty(&entry["command"])
+            || nonempty(&entry["args"])
+            || URL_KEYS
+                .iter()
+                .any(|key| nonempty(&entry[key]) && entry[key] != URL)
+            || entry
+                .get("type")
+                .is_some_and(|kind| *kind != expected["type"])
+        {
+            return false;
+        }
+    } else if !local_invocation(entry)
+        || URL_KEYS.iter().any(|key| nonempty(&entry[key]))
+        || (expected.get("type").is_none()
+            && matches!(entry["type"].as_str(), Some("http" | "streamableHttp")))
+    {
+        return false;
+    }
+    expected.as_object().unwrap().iter().all(|(key, value)| {
+        matches!(key.as_str(), "args" | "command") || entry.get(key) == Some(value)
+    })
+}
+
+fn classify_servers(servers: &Value, route: &Route<'_>) -> Check {
+    let Some(servers) = servers.as_object() else {
+        return Check::ProbeFailed;
+    };
+    let mut matched = None;
+    for (key, entry) in servers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case(route.server_name))
+    {
+        if !entry.is_object()
+            || ["enabled", "disabled"]
+                .iter()
+                .any(|k| entry.get(k).is_some_and(|v| !v.is_boolean()))
+        {
+            return Check::ProbeFailed;
+        }
+        if entry["enabled"] == false || entry["disabled"] == true {
+            return Check::Disabled;
+        }
+        if ["url", "serverUrl", "httpUrl", "type"]
+            .iter()
+            .any(|k| entry.get(k).is_some_and(|v| !v.is_string()))
+            || entry.get("command").is_some_and(|v| !valid_command(v))
+            || entry.get("args").is_some_and(|v| !strings(v))
+        {
+            return Check::ProbeFailed;
+        }
+        matched = Some(
+            if matched.is_none()
+                && key == route.server_name
+                && (equivalent(entry, route.shape)
+                    || (route.method == Method::Cli
+                        && route.shape == Shape::HttpUrl
+                        && equivalent(entry, Shape::Http)))
+            {
+                Check::Configured
+            } else {
+                Check::NonCanonical
+            },
+        );
+    }
+    matched.unwrap_or(Check::NotConfigured)
+}
+
+// Claude's user CLI probe checks a case-sensitive key and exact invocation.
+// Project files use the ordinary classifier shared with Pi.
+fn claude_user(text: &str, route: &Route<'_>) -> Check {
+    let Ok(Value::Object(root)) = serde_json::from_str(text) else {
+        return Check::ProbeFailed;
+    };
+    let Some(servers) = root.get(route.key) else {
+        return Check::NotConfigured;
+    };
+    let Some(servers) = servers.as_object() else {
+        return Check::ProbeFailed;
+    };
+    let Some(entry) = servers.get(route.server_name) else {
+        return Check::NotConfigured;
+    };
+    if !entry.is_object()
+        || ["type", "url", "command"]
+            .iter()
+            .any(|k| entry.get(k).is_some_and(|v| !v.is_string()))
+        || entry.get("args").is_some_and(|v| !strings(v))
+    {
+        return Check::ProbeFailed;
+    }
+    let canonical = if route.http {
+        entry["type"] == "http"
+            && entry["url"] == URL
+            && !nonempty(&entry["command"])
+            && !nonempty(&entry["args"])
+    } else {
+        entry.get("type").is_none_or(|v| v == "stdio")
+            && entry["command"] == INVOCATION[0]
+            && entry["args"] == json!(&INVOCATION[1..])
+            && !nonempty(&entry["url"])
+    };
+    if canonical {
+        Check::Configured
+    } else {
+        Check::NonCanonical
+    }
+}
+
+pub(super) fn classify(id: &str, route: &Route<'_>, text: &str) -> Check {
+    if id == "claude-code" && route.method == Method::Cli {
+        return claude_user(text, route);
+    }
+    let Some(Value::Object(root)) = parse(route.format, text) else {
+        return Check::ProbeFailed;
+    };
+    root.get(route.key).map_or(Check::NotConfigured, |servers| {
+        classify_servers(servers, route)
+    })
+}
