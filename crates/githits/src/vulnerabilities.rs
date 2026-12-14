@@ -9,7 +9,16 @@ use std::process::ExitCode;
 
 #[derive(Args)]
 #[command(
-    after_help = "One package accepts a default release or numeric prefix and includes bundled evidence. For 2 to 30 packages, supply exact versions for direct checks. Each position counts, including duplicates. Only --verbose and --json apply to batches.\n\nExample: githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7"
+    after_help = "One package accepts a default release or numeric prefix and includes bundled evidence.
+
+For 2 to 30 direct checks, supply exact versions. Each position counts,
+including duplicates. Only --verbose and --json apply to batches.
+Results follow input order. Text shows the inspected version when it differs
+from your request and flags unconfirmed releases. JSON keeps your input in
+target and the inspected release in assessment.version (null if unconfirmed).
+Failed lookups set exit status 1 and leave other results on stdout.
+
+Example: githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7"
 )]
 pub(crate) struct VulnerabilityArgs {
     /// Package registry:name[@version], e.g. npm:express@4.17.1.

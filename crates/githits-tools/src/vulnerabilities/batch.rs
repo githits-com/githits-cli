@@ -136,6 +136,14 @@ impl VulnerabilityBatchOutcome<'_> {
                 }
                 Ok(assessment) => assessment,
             };
+            let requested = target.rsplit_once('@').map(|(_, version)| version.trim());
+            match assessment.version.as_deref() {
+                Some(version) if Some(version) != requested => {
+                    lines.push(format!("Inspected version: {version}"));
+                }
+                None => lines.push("Inspected version unconfirmed.".into()),
+                _ => {}
+            }
             lines.push(assessment_summary(assessment));
             if options.verbose || assessment.coverage_gaps.is_empty() {
                 lines.extend(
@@ -201,7 +209,8 @@ fn is_complete(assessment: &VulnerabilityAssessment) -> bool {
     matches!(
         assessment.assessment_status.as_str(),
         "affected" | "non_affecting"
-    ) && assessment.assessment_complete
+    ) && assessment.version.is_some()
+        && assessment.assessment_complete
         && assessment.coverage_gaps.is_empty()
         && assessment.unknown_vulnerability_count == 0
         && assessment

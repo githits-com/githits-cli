@@ -183,7 +183,11 @@ rejects selectors such as ranges at their submitted positions so other results
 survive. The CLI accepts `--verbose` for aliases and gap details
 and `--json` for the full ordered `results` array. Each row identifies the input
 `target` and contains an `assessment` or the error, code, retryability and problem
-details. Failed lookups preserve successful siblings on stdout and set exit
+details. The required `assessment.version` is the release actually inspected,
+including any vcpkg revision, or null when unconfirmed. A finding owns its
+`osvId` and `sourceUrl`. Each publication retains its `originalId`,
+`sourcePublisher` and `url`. Coverage gaps keep their own advisory IDs.
+Failed lookups preserve successful siblings on stdout and set exit
 status 1. Unknown or unsupported assessments remain evidence with explicit
 incomplete coverage. Missing or misindexed rows fail the whole call.
 A single positional coordinate and the native MCP tool retain the single

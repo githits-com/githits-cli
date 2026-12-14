@@ -3441,10 +3441,10 @@ mod vulnerability_batch {
         command
     }
 
-    fn result(index: usize, status: &str) -> Value {
+    fn result(index: usize, status: &str, version: Option<&str>) -> Value {
         let complete = matches!(status, "affected" | "non_affecting");
         let mut assessment = json!({
-            "assessment_status":status,"assessment_complete":complete,
+            "version":version,"assessment_status":status,"assessment_complete":complete,
             "assessment_reasons":[],"coverage_gaps":[],
             "affected_vulnerability_count":u8::from(status=="affected"),
             "unknown_vulnerability_count":u8::from(status=="unknown"),
@@ -3455,7 +3455,7 @@ mod vulnerability_batch {
                 "osv_id":"GHSA-example", "source_url":"https://example.org/source", "aliases":["CVE-example"], "severity_score":null,
                 "severity_type":null, "is_malicious":false, "assessment_status":status,
                 "assessment_complete":complete, "advisory_publications":[{
-                    "advisory_id":"GHSA-example","original_id":"example",
+                    "original_id":"example",
                     "source_publisher":"github","url":"https://example.org/advisory"
                 }]
             }]);
@@ -3470,12 +3470,12 @@ mod vulnerability_batch {
 
     #[test]
     fn one_post_preserves_versions_duplicates_and_failures() {
-        let mut first = result(0, "affected");
+        let mut first = result(0, "affected", Some("4.0.6"));
         first["assessment"]["upgrade_paths"] = json!(["4.0.7"]);
-        let body = json!({"results":[first,result(1,"unknown"),result(2,"non_affecting"),
+        let body = json!({"results":[first,result(1, "unknown", Some("1.2")),result(2, "non_affecting", Some("4.0.7")),
             {"index":3,"assessment":first["assessment"]},
             {"index":4,"error":{"status":502,"code":"UPSTREAM_ERROR","detail":"Lookup failed","retryable":true}},
-            result(5,"non_affecting"),result(6,"unsupported")]});
+            result(5, "non_affecting", Some("6.29.2")),result(6, "unsupported", Some("1.0.0"))]});
         for json in [true, false] {
             let (url, server) = api_fixture_server("200 OK", body.to_string());
             let mut cmd = command(&url);
@@ -3518,8 +3518,16 @@ mod vulnerability_batch {
                     "Check upstream"
                 );
                 assert_eq!(
-                    rows[1]["assessment"]["findings"][0]["advisoryPublications"][0]["url"],
-                    "https://example.org/advisory"
+                    rows[1]["assessment"]["findings"][0]["advisoryPublications"][0],
+                    json!({"originalId":"example","sourcePublisher":"github","url":"https://example.org/advisory"})
+                );
+                assert_eq!(
+                    rows[1]["assessment"]["findings"][0]["osvId"],
+                    "GHSA-example"
+                );
+                assert_eq!(
+                    rows[1]["assessment"]["coverageGaps"][0]["advisoryId"],
+                    "GHSA-example"
                 );
                 assert_eq!(rows[4]["code"], "UPSTREAM_ERROR");
                 assert_eq!(rows[4]["error"], "Lookup failed");
@@ -3582,7 +3590,7 @@ mod vulnerability_batch {
 
     #[test]
     fn exact_lookup_rejects_selectors_per_position_without_losing_valid_siblings() {
-        let rows = json!([result(0, "affected"), {"index":1, "error":{
+        let rows = json!([result(0, "affected", Some("4.0.6")), {"index":1, "error":{
             "code":"VALIDATION_ERROR", "detail":"Invalid exact published version.", "status":400
         }}]);
         let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
@@ -3625,7 +3633,9 @@ mod vulnerability_batch {
 
     #[test]
     fn thirty_submitted_scoped_targets_preserve_distinct_sources() {
-        let mut rows: Vec<_> = (0..30).map(|index| result(index, "affected")).collect();
+        let mut rows: Vec<_> = (0..30)
+            .map(|index| result(index, "affected", Some("1.2.3")))
+            .collect();
         rows[0]["assessment"]["findings"][0]["advisory_publications"] = json!([]);
         rows[1]["assessment"]["findings"][0]["advisory_publications"][0]["url"] =
             json!("https://example.org/source");
@@ -3652,12 +3662,18 @@ mod vulnerability_batch {
 
     #[test]
     fn rejects_missing_misaligned_or_inconsistent_results() {
-        let first = result(0, "non_affecting");
-        let mut both = result(1, "affected");
+        let first = result(0, "non_affecting", Some("4.0.6"));
+        let mut both = result(1, "affected", Some("1.2"));
         both["error"] = json!({"code":"UPSTREAM_ERROR","detail":"Failure"});
-        let mut missing_finding = result(1, "unknown");
+        let mut missing_finding = result(1, "unknown", Some("1.2"));
         missing_finding["assessment"]["findings"] = json!([]);
+        let mut missing_version = result(1, "non_affecting", None);
+        missing_version["assessment"]
+            .as_object_mut()
+            .unwrap()
+            .remove("version");
         for results in [
+            json!([first, missing_version]),
             json!([first]),
             json!([first, first]),
             json!([first, both]),
@@ -3683,10 +3699,10 @@ mod vulnerability_batch {
 
     #[test]
     fn incomplete_zero_counts_never_claim_no_known_vulnerabilities() {
-        let mut partial = result(0, "non_affecting");
+        let mut partial = result(0, "non_affecting", Some("v1.0.0"));
         partial["assessment"]["assessment_complete"] = json!(false);
         partial["assessment"]["assessment_reasons"] = json!(["source_unavailable"]);
-        let body = json!({"results":[partial,result(1,"not_assessed")]});
+        let body = json!({"results":[partial,result(1, "not_assessed", Some("1.2"))]});
         let (url, server) = api_fixture_server("200 OK", body.to_string());
         let output = command(&url)
             .args(["packagist:vendor/lib@v1.0.0", "pypi:demo@1.2"])
@@ -3699,5 +3715,58 @@ mod vulnerability_batch {
         assert!(text.contains("0/2 complete, 2 incomplete"), "{text}");
         assert!(text.contains("Some advisory data is unavailable"));
         assert!(!text.contains("No known"));
+    }
+
+    #[test]
+    fn distinguishes_requested_and_inspected_versions_and_marks_unconfirmed() {
+        let specs = [
+            "pypi:demo@1.2",
+            "vcpkg:openssl@1.1.1n",
+            "npm:demo@1.0.0",
+            "npm:other@1.0.0",
+        ];
+        let body = json!({"results":[
+            result(0, "non_affecting", Some("1.2.0")),
+            result(1, "non_affecting", Some("1.1.1n#2")),
+            result(2, "not_assessed", None),
+            result(3, "non_affecting", Some("1.0.0"))
+        ]});
+        for json in [true, false] {
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let mut cmd = command(&url);
+            cmd.args(specs);
+            if json {
+                cmd.arg("--json");
+            }
+            let output = cmd.output().unwrap();
+            let request = server.join().unwrap();
+            let submitted: Value =
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(submitted["targets"][1]["version"], "1.1.1n");
+            assert!(output.status.success());
+            if json {
+                let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+                for (i, spec) in specs.iter().enumerate() {
+                    let row = &report["results"][i];
+                    assert_eq!(row["target"], *spec);
+                    assert_eq!(
+                        row["assessment"].get("version"),
+                        Some(&body["results"][i]["assessment"]["version"])
+                    );
+                }
+                assert_eq!(
+                    report["results"][2]["assessment"]["assessmentComplete"],
+                    false
+                );
+            } else {
+                let text = String::from_utf8(output.stdout).unwrap();
+                assert!(text.contains("3/4 complete, 1 incomplete"), "{text}");
+                assert!(text.contains("pypi:demo@1.2\nInspected version: 1.2.0"));
+                assert!(text.contains("vcpkg:openssl@1.1.1n\nInspected version: 1.1.1n#2"));
+                assert!(text.contains("Inspected version unconfirmed"));
+                assert_eq!(text.matches("Inspected version:").count(), 2);
+                assert_eq!(text.matches("No known").count(), 3);
+            }
+        }
     }
 }

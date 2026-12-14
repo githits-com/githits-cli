@@ -178,6 +178,9 @@ npx githits@latest pkg changelog npm:express --from 4.18.2 --to 5.2.1
 npx githits@latest pkg upgrade-review npm:zod@4.3.6 --to 4.4.3
 ```
 
+Using the experimental Rust CLI? [Check up to 30 exact releases in one command](docs/implementation/cli-commands.md#check-multiple-releases-with-the-native-rust-cli).
+The published npm CLI takes one package per `pkg vulns` invocation.
+
 Browse and read package documentation:
 
 ```sh
