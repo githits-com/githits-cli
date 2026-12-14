@@ -797,6 +797,30 @@ The cutover release notes must tell users how to migrate custom CAs from
 The TypeScript CLI retains its Node TLS behavior through cutover.
 Also announce the [native proxy extensions](../implementation/config.md#native-proxy-settings), `ALL_PROXY` fallback and CIDR entries in `NO_PROXY`.
 
+### Standalone native previews
+
+Give agent testers downloadable Linux x64 and Apple Silicon binaries before
+npm cutover. This is a separate, explicitly approved per-run exception to
+the signing gate below. Keep the existing npm and registry workflows intact.
+Use the synchronized root version and the launcher's
+`src/cli/native-targets.mjs` for runners and triples. Install musl-tools on
+Ubuntu for C dependencies. Build locked releases, prove static linkage and
+verify the macOS ad-hoc signature, then smoke the extracted archives on
+their native runners. Exercise the read-only jobs as optional PR
+checks for changes to the preview workflow or shared target table.
+
+Require the repository owner's explicit approval of each publication.
+Only a manual dispatch on main with publication selected may create a
+GitHub prerelease at the dispatched SHA. Use a separate write job, two
+tarballs and SHA-256 checksums. Never mark it latest or remove older
+previews. Use tag `native-v<root>-pre.N` and SemVer build metadata
+`<root>+native.N` (N is the workflow run number) in CLI, doctor,
+MCP handshake and API attribution. Supply the version only when compiling
+a preview. Bypass npm notices and deprecation checks before cache access
+and leave installed skill maintenance to stable clients. Verify both
+preview and ordinary builds. Document verification, quarantine, shared
+credentials, agent setup and parity gaps in the release procedure.
+
 ### Unsigned npm rehearsal
 
 Prove that a clean npm install and `npx githits@latest` run the intended
@@ -965,7 +989,7 @@ platform gaps to the rehearsal PR.
 
 ### Distribution prerequisites outside the rehearsal
 
-Before actual distribution, macOS Developer ID signing and notarization need
+Before stable distribution, macOS Developer ID signing and notarization need
 the Apple Developer account. Windows needs approved Authenticode signing and
 timestamping. Linux can use npm integrity and provenance. Those steps and
 any publication require separate approval.

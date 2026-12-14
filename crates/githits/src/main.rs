@@ -39,8 +39,15 @@ use std::ffi::OsString;
 use std::io::{IsTerminal, Write, stdin, stdout};
 use std::process::ExitCode;
 
+// Standalone previews share one identity across CLI, stdio and API requests.
+const PREVIEW_VERSION: Option<&str> = option_env!("GITHITS_NATIVE_PREVIEW_VERSION");
+const CLIENT_VERSION: &str = match PREVIEW_VERSION {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Parser)]
-#[command(version, about = "GitHits CLI")]
+#[command(version = CLIENT_VERSION, about = "GitHits CLI")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

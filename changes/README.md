@@ -37,8 +37,8 @@ unrelated to that release untouched. Include all-`none` repository and
 release-operation entries in the next `githits` release except for native-only
 entries.
 
-Keep native-only fragments pending while the native GitHits client has no
-public distribution. Mark both npm packages `none` and label native-only PRs
+Keep native-only fragments pending until the native GitHits client ships
+through npm. Mark both npm packages `none` and label native-only PRs
 `skip-changelog` to exclude them from GitHub's generated npm release notes.
 For shared changes, describe the behavior the affected npm packages ship.
 

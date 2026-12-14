@@ -36,6 +36,10 @@ fn requires_https_for_non_loopback_overrides_before_loading_credentials() {
     }
 }
 
+fn expected_version() -> &'static str {
+    option_env!("GITHITS_NATIVE_PREVIEW_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
 fn without_npm_update_check() -> Command {
     let mut command = Command::new(CLI);
     command.env("npm_lifecycle_event", "npx");
@@ -345,10 +349,7 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
                 assert_eq!(header("x-githits-session-id"), Some(session));
                 assert_eq!(header("x-githits-agent"), Some(agent));
                 assert_eq!(header("x-githits-client-name"), Some("githits-cli/mcp"));
-                assert_eq!(
-                    header("x-githits-client-version"),
-                    Some(env!("CARGO_PKG_VERSION"))
-                );
+                assert_eq!(header("x-githits-client-version"), Some(expected_version()));
             }
         });
 
@@ -424,11 +425,14 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
                 "",
                 "",
             );
-            checked_reply(1);
+            assert_eq!(
+                checked_reply(1)["result"]["serverInfo"]["version"],
+                expected_version()
+            );
             send(None, "notifications/initialized", json!({}), "", "");
         }
         let installed = std::fs::read_to_string(&skill).unwrap();
-        if opt_out.is_empty() {
+        if opt_out.is_empty() && option_env!("GITHITS_NATIVE_PREVIEW_VERSION").is_none() {
             let bundled = &githits_tools::mcp_skill().markdown;
             let checksum = hex::encode(Sha256::digest(bundled));
             let marker = format!(
@@ -1462,7 +1466,7 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     );
     assert_eq!(
         request_header(&request, "x-githits-client-version"),
-        Some(env!("CARGO_PKG_VERSION"))
+        Some(expected_version())
     );
     assert_eq!(
         request_header(&request, "x-githits-session-id"),

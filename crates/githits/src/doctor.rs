@@ -268,7 +268,7 @@ impl Report {
         let recommendations = recommendations(&environment, &auth);
         Ok(Self {
             schema_version: 1,
-            version: env!("CARGO_PKG_VERSION"),
+            version: crate::CLIENT_VERSION,
             current_time: OffsetDateTime::now_utc()
                 .format(ISO_MILLIS)
                 .expect("UTC clock format"),

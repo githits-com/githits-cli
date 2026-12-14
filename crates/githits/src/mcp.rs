@@ -64,7 +64,7 @@ static SUPPORTED_REVISIONS: LazyLock<Vec<model::ProtocolVersion>> = LazyLock::ne
 const SKILL_MIME: &str = "text/markdown";
 
 fn server_info() -> Implementation {
-    Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+    Implementation::new(env!("CARGO_PKG_NAME"), crate::CLIENT_VERSION)
 }
 
 fn server_metadata() -> model::MetaObject {
@@ -1082,7 +1082,9 @@ fn invalid_tool_input(name: &str, message: &str) -> CallToolResult {
 
 pub async fn serve_stdio() -> Result<(), Failure> {
     attribution::validate_session_override()?;
-    crate::mcp_skill::update_installed();
+    if crate::PREVIEW_VERSION.is_none() {
+        crate::mcp_skill::update_installed();
+    }
     let server = McpServer::new(|input: PkgInfoInput| async move {
         let options = TextOptions {
             unresolved_advisory_action: Some(|target| {
@@ -1518,7 +1520,7 @@ mod tests {
                 1 => {
                     assert!(result["capabilities"]["tools"].is_object());
                     assert_eq!(result["serverInfo"]["name"], "githits");
-                    assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
+                    assert_eq!(result["serverInfo"]["version"], crate::CLIENT_VERSION);
                 }
                 2 => {
                     let tools = result["tools"].as_array().unwrap();
