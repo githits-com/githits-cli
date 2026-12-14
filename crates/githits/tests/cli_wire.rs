@@ -178,7 +178,7 @@ fn grep_cli_rejects_wait_outside_the_advertised_range() {
 }
 
 #[test]
-fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
+fn grep_cli_accepts_hyphen_values_and_checks_arguments_before_auth() {
     for (flag, value, message) in [
         (
             "-A",
@@ -220,7 +220,8 @@ fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(error["code"], "AUTH_REQUIRED");
+    assert_eq!(error["code"], "INVALID_ARGUMENT");
+    assert!(error["error"].as_str().unwrap().contains("--wait"));
 }
 
 #[test]
@@ -2177,7 +2178,10 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                     );
                     assert_eq!(error["code"], "TIMEOUT");
                     assert_eq!(error["retryable"], true);
-                    assert_eq!(message, "GitHits OAuth request timed out.");
+                    assert_eq!(
+                        message,
+                        "The GitHits sign-in service did not respond in time."
+                    );
                 }
                 "forced-rejection" | "forced-gateway" | "forced-network" => {
                     let mut expected_routes = vec![
@@ -2198,9 +2202,9 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                         assert_eq!(
                             message,
                             if stage == "forced-network" {
-                                "Could not reach the GitHits OAuth endpoint."
+                                "Could not reach the GitHits sign-in service."
                             } else {
-                                "GitHits OAuth request timed out."
+                                "The GitHits sign-in service did not respond in time."
                             }
                         );
                     }
@@ -2862,35 +2866,35 @@ fn expired_credential_distinguishes_transient_oauth_failures_from_rejection() {
             "NETWORK",
             true,
             false,
-            "Could not reach the GitHits OAuth endpoint.",
+            "Could not reach the GitHits sign-in service.",
         ),
         (
             Some(("503 Service Unavailable", r#"{"error":"invalid_grant"}"#)),
             "BACKEND_ERROR",
             true,
             false,
-            "Token refresh failed with HTTP 503.",
+            "Could not refresh your GitHits sign-in: the sign-in service returned HTTP 503.",
         ),
         (
             Some(("504 Gateway Timeout", "")),
             "TIMEOUT",
             true,
             false,
-            "GitHits OAuth request timed out.",
+            "The GitHits sign-in service did not respond in time.",
         ),
         (
             Some(("429 Too Many Requests", "")),
             "RATE_LIMITED",
             true,
             false,
-            "GitHits OAuth request rate limited.",
+            "Too many GitHits sign-in requests.",
         ),
         (
             Some(("200 OK", "invalid fixture response")),
             "PROTOCOL_ERROR",
             false,
             false,
-            "Token response missing required fields.",
+            "The GitHits sign-in service returned an incomplete response.",
         ),
         (
             Some(("400 Bad Request", r#"{"error":"invalid_grant"}"#)),
@@ -2931,6 +2935,10 @@ fn expired_credential_distinguishes_transient_oauth_failures_from_rejection() {
                 assert!(stderr.starts_with(message), "{code}: {stderr}");
                 assert_eq!(stderr.contains("Try again."), retryable, "{code}");
                 assert_eq!(stderr.contains("githits login"), cleared, "{code}");
+                assert_eq!(
+                    stderr.contains("\n\nIf this keeps happening, contact support@githits.com."),
+                    code == "PROTOCOL_ERROR"
+                );
             } else {
                 let error: Value = serde_json::from_slice(&result.stderr).unwrap();
                 assert_eq!(error["code"], code);
@@ -4007,7 +4015,7 @@ fn oauth_throttle_reaches_tools_before_and_after_a_bearer_rejection() {
                 assert_eq!(result["code"], "RATE_LIMITED");
                 assert_eq!(result["retryable"], true);
                 assert_eq!(result["details"]["retryAfterSeconds"], 19);
-                assert_eq!(result["error"], "GitHits OAuth request rate limited.");
+                assert_eq!(result["error"], "Too many GitHits sign-in requests.");
             }
         }
     }

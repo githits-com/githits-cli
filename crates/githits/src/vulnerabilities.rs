@@ -60,27 +60,13 @@ impl VulnerabilityArgs {
             verbose: self.verbose.then_some(true),
             format,
         };
-        let query = match input.prepare() {
-            Ok(query) => query,
-            Err(error) => {
-                return package_report::print_cli_result(
-                    &self.spec,
-                    format,
-                    options.width,
-                    Err(error),
-                );
-            }
-        };
-        if let Some(auto_login) = auto_login
-            && let Err(exit) = auto_login.run().await
-        {
-            return exit;
-        }
         package_report::run_cli(
             &self.spec,
             format,
             options.width,
-            async |environment, credential| {
+            auto_login,
+            input.prepare(),
+            async |query, environment, credential| {
                 let report = query.run(&client(environment, credential)?).await?;
                 Ok(render(&report, format, options))
             },

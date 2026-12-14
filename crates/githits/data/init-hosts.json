@@ -1,0 +1,216 @@
+{
+  "claudeUserConfig": ".claude.json",
+  "lookupTimeoutMs": 2000,
+  "globalTimeoutMs": 3000,
+  "globalBins": [
+    {
+      "command": "npm",
+      "args": ["prefix", "-g"],
+      "output": "prefix"
+    },
+    {
+      "command": "pnpm",
+      "args": ["bin", "-g"],
+      "output": "binDir"
+    },
+    {
+      "command": "bun",
+      "args": ["pm", "bin", "-g"],
+      "output": "binDir"
+    }
+  ],
+  "windowsPi": ["pi.cmd", "pi.exe", "pi"],
+  "hosts": {
+    "claude-code": {
+      "name": "Claude Code",
+      "binary": "claude",
+      "user": "claude",
+      "userServerName": "githits",
+      "project": ".mcp.json",
+      "local": "stdio",
+      "remote": "http",
+      "method": "cli"
+    },
+    "cursor": {
+      "name": "Cursor",
+      "paths": ["home/.cursor"],
+      "user": "home/.cursor/mcp.json",
+      "project": ".cursor/mcp.json",
+      "local": "url",
+      "remote": "url"
+    },
+    "windsurf": {
+      "name": "Windsurf",
+      "paths": ["home/.codeium/windsurf"],
+      "user": "home/.codeium/windsurf/mcp_config.json",
+      "unsupported": "project-level MCP config not verified for Windsurf",
+      "local": "stdio",
+      "remote": "serverUrl"
+    },
+    "vscode": {
+      "name": "VS Code / Copilot",
+      "paths": ["app/Code"],
+      "user": "app/Code/User/mcp.json",
+      "project": ".vscode/mcp.json",
+      "key": "servers",
+      "local": "typed",
+      "remote": "http"
+    },
+    "cline": {
+      "name": "Cline",
+      "paths": ["home/.cline"],
+      "user": "home/.cline/data/settings/cline_mcp_settings.json",
+      "unsupported": "Project-level MCP config not verified",
+      "local": "stdio",
+      "remote": "streamableHttp"
+    },
+    "claude-desktop": {
+      "name": "Claude Desktop",
+      "paths": ["app/Claude"],
+      "user": "app/Claude/claude_desktop_config.json",
+      "unsupported": "Claude Desktop uses user-level desktop config",
+      "local": "stdio",
+      "remote": "stdio",
+      "windowsPaths": ["local/Claude", "local/Programs/Claude"],
+      "directoryUrl": "https://claude.ai/directory/githits"
+    },
+    "codex-cli": {
+      "name": "Codex CLI",
+      "binary": "codex",
+      "user": "codex/config.toml",
+      "project": ".codex/config.toml",
+      "key": "mcp_servers",
+      "local": "stdio",
+      "remote": "url",
+      "probe": "version",
+      "format": "toml",
+      "method": "cli",
+      "remoteMethod": "config-file",
+      "serverName": "githits"
+    },
+    "pi": {
+      "name": "Pi",
+      "binary": "pi",
+      "user": "pi/mcp.json",
+      "project": ".mcp.json",
+      "local": "pi",
+      "remote": "piHttp",
+      "probe": "global",
+      "method": "composite",
+      "projectLocal": "stdio",
+      "projectRemote": "http"
+    },
+    "gemini-cli": {
+      "name": "Gemini CLI",
+      "binary": "gemini",
+      "user": "gemini/.gemini/settings.json",
+      "userServerName": "githits",
+      "project": ".gemini/settings.json",
+      "local": "stdio",
+      "remote": "httpUrl",
+      "method": "cli"
+    },
+    "google-antigravity": {
+      "name": "Google Antigravity",
+      "paths": ["home/.gemini/antigravity"],
+      "user": "home/.gemini/config/mcp_config.json",
+      "project": ".agents/mcp_config.json",
+      "local": "stdio",
+      "remote": "serverUrl"
+    },
+    "opencode": {
+      "name": "OpenCode",
+      "binary": "opencode",
+      "paths": [
+        "data/ai.opencode.desktop",
+        "data/ai.opencode.desktop.beta",
+        "data/ai.opencode.desktop.dev",
+        "opencode"
+      ],
+      "user": "opencode/opencode.json",
+      "project": "opencode.json",
+      "key": "mcp",
+      "local": "array",
+      "remote": "remote"
+    },
+    "hermes-agent": {
+      "name": "Hermes Agent",
+      "binary": "hermes-agent",
+      "paths": ["hermes"],
+      "user": "hermes/config.yaml",
+      "unsupported": "Hermes Agent project-level MCP config not verified",
+      "key": "mcp_servers",
+      "local": "stdio",
+      "remote": "oauth",
+      "format": "yaml"
+    },
+    "zed": {
+      "name": "Zed",
+      "binary": "zed",
+      "paths": ["home/.config/zed", "home/.zed"],
+      "user": "home/.config/zed/settings.json",
+      "project": ".zed/settings.json",
+      "key": "context_servers",
+      "local": "zed",
+      "remote": "url"
+    },
+    "junie": {
+      "name": "Junie",
+      "binary": "junie",
+      "paths": ["home/.junie"],
+      "user": "home/.junie/mcp/mcp.json",
+      "project": ".junie/mcp/mcp.json",
+      "local": "stdio",
+      "remote": "url"
+    },
+    "qwen-code": {
+      "name": "Qwen Code",
+      "binary": "qwen",
+      "paths": ["home/.qwen"],
+      "user": "home/.qwen/settings.json",
+      "project": ".qwen/settings.json",
+      "local": "stdio",
+      "remote": "httpUrl"
+    },
+    "kiro": {
+      "name": "Kiro",
+      "binary": "kiro",
+      "paths": ["home/.kiro"],
+      "user": "home/.kiro/settings/mcp.json",
+      "project": ".kiro/settings/mcp.json",
+      "local": "stdio",
+      "remote": "url"
+    },
+    "kilo-code": {
+      "name": "Kilo Code",
+      "binary": "kilo",
+      "paths": ["home/.config/kilo", "data/kilo"],
+      "user": "home/.config/kilo/kilo.jsonc",
+      "project": ".kilo/kilo.jsonc",
+      "key": "mcp",
+      "local": "array",
+      "remote": "remote"
+    },
+    "factory-droid": {
+      "name": "Factory Droid",
+      "binary": "droid",
+      "paths": ["home/.factory"],
+      "user": "home/.factory/mcp.json",
+      "project": ".factory/mcp.json",
+      "local": "stdio",
+      "remote": "http"
+    },
+    "amazon-q-cli": {
+      "name": "Amazon Q CLI",
+      "binary": "q",
+      "user": "home/.aws/amazonq/mcp.json",
+      "unsupported": "Amazon Q CLI project-level MCP config not verified",
+      "local": "stdio",
+      "remote": "http",
+      "alternative": "qchat",
+      "method": "cli",
+      "remoteMethod": "config-file",
+      "serverName": "githits"
+    }
+  }
+}

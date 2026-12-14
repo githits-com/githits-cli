@@ -1,5 +1,6 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
 import { AuthRequiredError } from "@githits/mcp/internal";
+import { TokenRefreshError } from "../services/auth-service.js";
 import {
   createMockAuthService,
   createMockAuthStorage,
@@ -8,6 +9,47 @@ import {
   defaultTokenResponse,
 } from "../services/test-helpers.js";
 import { authStatusAction, authTokenAction } from "./auth-status.js";
+
+it.each(["status", "token"])(
+  "auth %s records a terminal rejection for doctor",
+  async (command) => {
+    const authDiagnostics = {
+      recordClear: mock(async () => {}),
+      load: mock(async () => null),
+    };
+    const expired = createValidTokenData({
+      expiresAt: new Date(0).toISOString(),
+    });
+    const deps = {
+      authStorage: createMockAuthStorage({
+        loadTokens: mock(async () => expired),
+        loadClient: mock(async () => defaultClientRegistration),
+      }),
+      authService: createMockAuthService({
+        refreshAccessToken: mock(async () => {
+          throw new TokenRefreshError(400, '{"error":"invalid_client"}');
+        }),
+      }),
+      envApiToken: undefined,
+      mcpUrl: "https://mcp.githits.com",
+      authDiagnostics,
+    };
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      if (command === "status") await authStatusAction(deps);
+      else
+        await expect(
+          authTokenAction(deps, { write: mock(() => {}) }),
+        ).rejects.toBeInstanceOf(AuthRequiredError);
+      expect(authDiagnostics.recordClear).toHaveBeenCalledWith(
+        deps.mcpUrl,
+        "terminal_invalid_client",
+      );
+    } finally {
+      log.mockRestore();
+    }
+  },
+);
 
 describe("authStatusAction", () => {
   const mcpUrl = "https://mcp.githits.com";
@@ -20,6 +62,10 @@ describe("authStatusAction", () => {
     } = {},
   ) {
     return {
+      authDiagnostics: {
+        recordClear: mock(async () => {}),
+        load: mock(async () => null),
+      },
       authStorage: overrides.authStorage ?? createMockAuthStorage(),
       authService: overrides.authService ?? createMockAuthService(),
       mcpUrl,
@@ -212,6 +258,10 @@ describe("authTokenAction", () => {
     } = {},
   ) {
     return {
+      authDiagnostics: {
+        recordClear: mock(async () => {}),
+        load: mock(async () => null),
+      },
       authStorage: overrides.authStorage ?? createMockAuthStorage(),
       authService: overrides.authService ?? createMockAuthService(),
       mcpUrl,

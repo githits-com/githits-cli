@@ -23,6 +23,7 @@ import {
   MAX_READ_RETRY_WAIT_MS,
   type MappedError,
   parseCodeNavigationTargetSpec,
+  parseRepositoryTargetSpec,
   withIndexingRetryAction,
 } from "@githits/mcp/internal";
 import { mapCodeNavigationErrorForCli } from "../../shared/cli-error-diagnostics.js";
@@ -63,24 +64,23 @@ export function resolveCliCodeNavTarget(
   spec: string | undefined,
   options: SharedCodeNavCliOptions,
 ): CodeNavigationTarget {
-  const hasSpec = Boolean(spec);
   const hasRepoUrl = Boolean(options.repoUrl);
   const hasGitRef = Boolean(options.gitRef);
 
-  if (hasSpec && (hasRepoUrl || hasGitRef)) {
+  if (spec && (hasRepoUrl || hasGitRef)) {
     throw new InvalidPackageSpecError(
       "Provide either a package spec (e.g. `npm:express`) or `--repo-url` with optional `--git-ref`, not both.",
     );
   }
-  if (!hasSpec && !hasRepoUrl) {
+  if (spec) return parseCodeNavigationTargetSpec(spec);
+  if (!options.repoUrl) {
     throw new InvalidPackageSpecError(
       "A package spec (e.g. `npm:express`) or `--repo-url` is required.",
     );
   }
-  if (hasSpec) {
-    return parseCodeNavigationTargetSpec(spec as string);
-  }
 
+  // Check only the repository operand. The separate ref may contain #.
+  parseRepositoryTargetSpec(options.repoUrl);
   return {
     repoUrl: options.repoUrl,
     gitRef: options.gitRef,

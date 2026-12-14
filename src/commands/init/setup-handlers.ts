@@ -1,16 +1,16 @@
 import {
+  getNodeValue,
   type ParseError,
-  parse as parseJsonc,
+  parseTree,
   printParseErrorCode,
 } from "jsonc-parser";
-import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import { parse as parseToml } from "smol-toml";
 import {
   type Document,
   isMap,
   isScalar,
   parseDocument,
   parse as parseYaml,
-  stringify as stringifyYaml,
   type YAMLMap,
 } from "yaml";
 import { version } from "../../../package.json";
@@ -39,6 +39,7 @@ import {
   readSkillSourceFiles,
 } from "./guidance-assets.js";
 import { traceProbeEnd, traceProbeStart } from "./init-trace.js";
+import { editJsonServer } from "./json-server-edit.js";
 import {
   describeConfigAsUnchanged,
   formatCliCommand,
@@ -46,6 +47,7 @@ import {
   type UninstallChange,
 } from "./setup-format.js";
 import { editTomlServer } from "./toml-server-edit.js";
+import { editYamlServer } from "./yaml-server-edit.js";
 
 /** Shared fields for a read-only command setup check. */
 interface CommandSetupCheckFields {
@@ -211,13 +213,13 @@ function parseConfigObject(content: string): ParsedConfigResult {
     };
   } catch (jsonError) {
     const parseErrors: ParseError[] = [];
-    const parsed = parseJsonc(normalizedContent, parseErrors, {
+    const tree = parseTree(normalizedContent, parseErrors, {
       allowTrailingComma: true,
       disallowComments: false,
       allowEmptyContent: false,
     });
 
-    if (parseErrors.length > 0) {
+    if (!tree || parseErrors.length > 0) {
       const firstParseError = parseErrors[0];
       const strictErrorMessage =
         jsonError instanceof Error ? jsonError.message : String(jsonError);
@@ -230,6 +232,8 @@ function parseConfigObject(content: string): ParsedConfigResult {
       };
     }
 
+    // A literal __proto__ is a setting, not a prototype assignment.
+    const parsed: unknown = getNodeValue(tree);
     if (!isPlainObject(parsed)) {
       return {
         format: "invalid",
@@ -298,7 +302,7 @@ function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
 
   let doc: Document.Parsed;
   try {
-    doc = parseDocument(source);
+    doc = parseDocument(source, { keepSourceTokens: true });
   } catch (err) {
     return {
       status: "error",
@@ -368,52 +372,7 @@ function yamlNodeToJsValue(value: unknown): unknown {
   return value;
 }
 
-function createEmptyYamlMapNode(): YAMLMap<unknown, unknown> {
-  const map = parseDocument("{}\n").contents;
-  if (!map || !isMap(map)) {
-    throw new Error("Failed to initialize YAML object node");
-  }
-  return map;
-}
-
-function ensureYamlServersMapForSetup(
-  root: YAMLMap<unknown, unknown>,
-  serversKey: string,
-): ParsedYamlServersMapResult {
-  const existingServers = root.get(serversKey, true);
-  if (
-    existingServers === undefined ||
-    existingServers === null ||
-    (isScalar(existingServers) && existingServers.value === null)
-  ) {
-    root.set(serversKey, createEmptyYamlMapNode());
-    const initializedServers = root.get(serversKey, true);
-    if (!initializedServers || !isMap(initializedServers)) {
-      return {
-        status: "error",
-        error: toYamlConfigShapeError(serversKey),
-      };
-    }
-    return {
-      status: "ok",
-      serversMap: initializedServers,
-    };
-  }
-
-  if (!isMap(existingServers)) {
-    return {
-      status: "error",
-      error: toYamlConfigShapeError(serversKey),
-    };
-  }
-
-  return {
-    status: "ok",
-    serversMap: existingServers,
-  };
-}
-
-function getYamlServersMapForUninstall(
+function getYamlServersMap(
   root: YAMLMap<unknown, unknown>,
   serversKey: string,
 ): ParsedYamlServersMapResult {
@@ -437,11 +396,6 @@ function getYamlServersMapForUninstall(
   };
 }
 
-function renderYamlDocument(doc: Document.Parsed): string {
-  const rendered = doc.toString();
-  return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
-}
-
 function mergeYamlServerConfig(
   existingContent: string,
   serversKey: string,
@@ -453,35 +407,34 @@ function mergeYamlServerConfig(
     return { status: "parse_error", error: parsed.error };
   }
 
-  const serversResult = ensureYamlServersMapForSetup(parsed.root, serversKey);
-  if (serversResult.status !== "ok") {
-    return {
-      status: "parse_error",
-      error:
-        serversResult.status === "error"
-          ? serversResult.error
-          : toYamlConfigShapeError(serversKey),
-    };
-  }
-
-  const { serversMap } = serversResult;
-  const matchingKeys = getYamlMatchingServerKeys(serversMap, serverName);
-  if (matchingKeys.length === 1 && matchingKeys[0] === serverName) {
+  const serversResult = getYamlServersMap(parsed.root, serversKey);
+  if (serversResult.status === "error")
+    return { status: "parse_error", error: serversResult.error };
+  const serversMap =
+    serversResult.status === "ok" ? serversResult.serversMap : undefined;
+  const matchingKeys = serversMap
+    ? getYamlMatchingServerKeys(serversMap, serverName)
+    : [];
+  if (
+    serversMap &&
+    matchingKeys.length === 1 &&
+    matchingKeys[0] === serverName
+  ) {
     const existingValue = yamlNodeToJsValue(serversMap.get(serverName, true));
     if (isEquivalentConfiguredValue(existingValue, serverConfig)) {
       return { status: "already_configured" };
     }
   }
 
-  for (const key of matchingKeys) {
-    serversMap.delete(key);
-  }
-  const hadExisting = matchingKeys.length > 0;
-  serversMap.set(serverName, serverConfig);
-
   return {
-    status: hadExisting ? "updated" : "added",
-    content: renderYamlDocument(parsed.doc),
+    status: matchingKeys.length ? "updated" : "added",
+    content: editYamlServer(
+      existingContent,
+      parsed.doc,
+      serversKey,
+      serverName,
+      serverConfig,
+    ),
   };
 }
 
@@ -495,7 +448,7 @@ function removeYamlServerConfig(
     return { status: "parse_error", error: parsed.error };
   }
 
-  const serversResult = getYamlServersMapForUninstall(parsed.root, serversKey);
+  const serversResult = getYamlServersMap(parsed.root, serversKey);
   if (serversResult.status === "not_configured") {
     return { status: "not_configured" };
   }
@@ -514,13 +467,15 @@ function removeYamlServerConfig(
     return { status: "not_configured" };
   }
 
-  for (const key of matchingKeys) {
-    serversResult.serversMap.delete(key);
-  }
-
   return {
     status: "removed",
-    content: renderYamlDocument(parsed.doc),
+    content: editYamlServer(
+      existingContent,
+      parsed.doc,
+      serversKey,
+      serverName,
+      undefined,
+    ),
   };
 }
 
@@ -540,21 +495,6 @@ export function parseConfigObjectForFormat(
     return { error: parsed.error };
   }
   return { value: parsed.value };
-}
-
-function renderConfigObjectForFormat(
-  config: Record<string, unknown>,
-  format: ConfigFileFormat = "json",
-): string {
-  if (format === "yaml") {
-    const rendered = stringifyYaml(config);
-    return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
-  }
-  if (format === "toml") {
-    const rendered = stringifyToml(config);
-    return rendered.endsWith("\n") ? rendered : `${rendered}\n`;
-  }
-  return `${JSON.stringify(config, null, 2)}\n`;
 }
 
 function getConfigObjectFormatName(format: ConfigFileFormat = "json"): string {
@@ -800,6 +740,30 @@ export interface UninstallResult {
   changes?: UninstallChange[];
 }
 
+function editJsonConfig(
+  source: string,
+  serversKey: string,
+  serverName: string,
+  replacement: Record<string, unknown> | undefined,
+  expected: Record<string, unknown>,
+): string {
+  const content = editJsonServer(
+    source,
+    serversKey,
+    serverName,
+    replacement,
+    expected,
+  );
+  // Read back with the same strict JSON and JSONC semantics as preflight.
+  const actual = parseConfigObject(content);
+  if (actual.format === "invalid" || !deepEqual(actual.value, expected)) {
+    throw new Error(
+      "Cannot edit the GitHits JSON entry while preserving other settings. File left unchanged.",
+    );
+  }
+  return content;
+}
+
 /**
  * Merge a new MCP server entry into existing JSON config content.
  * Pure function — no IO, no side effects.
@@ -874,16 +838,13 @@ export function mergeServerConfig(
 
   return {
     status: hadExisting ? "updated" : "added",
-    content:
-      format === "toml"
-        ? editTomlServer(
-            existingContent,
-            serversKey,
-            serverName,
-            serverConfig,
-            config,
-          )
-        : renderConfigObjectForFormat(config, format),
+    content: (format === "toml" ? editTomlServer : editJsonConfig)(
+      existingContent,
+      serversKey,
+      serverName,
+      serverConfig,
+      config,
+    ),
   };
 }
 
@@ -937,16 +898,13 @@ export function removeServerConfig(
 
   return {
     status: "removed",
-    content:
-      format === "toml"
-        ? editTomlServer(
-            existingContent,
-            serversKey,
-            serverName,
-            undefined,
-            config,
-          )
-        : renderConfigObjectForFormat(config, format),
+    content: (format === "toml" ? editTomlServer : editJsonConfig)(
+      existingContent,
+      serversKey,
+      serverName,
+      undefined,
+      config,
+    ),
   };
 }
 

@@ -41,7 +41,14 @@ Deprecated compatibility commands may continue to use the legacy
 `fetchCodeContext`, `getDocPage`, and `listRepoFiles` roots, but those roots are
 not fallback paths for compact reads or lists.
 
+The TypeScript local stdio MCP server checks session and storage configuration at startup. Discovery, tool listing and `quick_start` remain available with malformed proxy, environment selector or service URL settings. The first network operation checks the proxy and OAuth namespace, then resolves the REST or package/source endpoint it needs. Direct CLI requests validate network configuration before automatic sign-in. When native proxy support is enabled, Node itself can reject malformed proxy settings before starting the CLI.
+
 Network URL validation is deferred until a network-capable path resolves or uses the endpoint. Local-only recovery paths such as help, version output, `doctor`, uninstall, auth metadata cleanup, and `logout` remain available when an endpoint override or `GITHITS_ENV` is malformed. `doctor` reports an invalid selector; auth composition rejects it before discovery, registration, exchange, or refresh requests. Storage-only local inspection and cleanup do not validate the selector or URLs. If the selector is invalid and no `GITHITS_MCP_URL` override is set, those recovery paths use the production MCP storage namespace; this fallback cannot route a network request. A bad network setting must not prevent diagnostics or credential removal.
+
+The native CLI checks the selector and `GITHITS_PUBLIC_API_URL` before
+resolving a session for public API commands. Both hosts check an explicit
+`GITHITS_SESSION_ID` before sign-in or refresh for requests with session
+attribution. Settings uses Accounts and does not send a session identifier.
 
 Settings appends its route to the same normalized Accounts base that doctor
 reports. A path prefix is allowed. URL parsing removes surrounding spaces.
@@ -162,7 +169,7 @@ Package/source access uses the OSS service URL selected by `GITHITS_ENV` unless 
 | Variable | Purpose | Example |
 |---|---|---|
 | `GITHITS_ENV` | Select service defaults (`prod` or `dev`; unset/blank selects `prod`) | `dev` |
-| `GITHITS_MCP_URL` | Override MCP server URL | `http://localhost:7071/mcp` |
+| `GITHITS_MCP_URL` | Override MCP server URL | `http://localhost:7071` |
 | `GITHITS_API_URL` | Override REST API URL | `http://localhost:8000` |
 | `GITHITS_CODE_NAV_URL` | Override package/source service URL | `http://localhost:4000` |
 | `GITHITS_ACCOUNTS_URL` | Override account settings origin | `https://accounts.example.test` |
@@ -206,6 +213,13 @@ precedence over broader editor, shell and SSH markers. Windows Terminal provides
 process, or generates a UUID if that parent is unavailable. Set
 `GITHITS_SESSION_ID` to group across shell processes in a Windows console that
 does not provide a session marker.
+
+The staged native npm launcher passes its own PID and its caller's PID to
+the child as decimal `launcher,caller` in the private `GITHITS_LAUNCHER_PIDS`
+environment variable. At the parent fallback only, the native CLI uses the
+caller if its direct parent matches the launcher and both PIDs are valid.
+This keeps a new launcher per invocation from splitting sessions. Descendants
+that inherit the value still use their own parent.
 
 A valid explicit identifier is sent unchanged as `x-githits-session-id`, without
 hashing, so factories can query analytics by their own session labels.
@@ -404,7 +418,7 @@ remains a compatibility alias for `githits uninstall`.
 
 - Parsing flow first attempts strict JSON, then falls back to JSONC parsing.
 - If parsing still fails, setup reports a parse error and leaves the file unchanged.
-- Successful setup and uninstall writes are still emitted as canonical JSON with 2-space indentation and a trailing newline.
+- Setup and uninstall [edit existing JSON and JSONC in place](init-guidance-and-expanded-agent-support.md#json-and-jsonc-configuration-edits). New files use two-space JSON with a trailing newline.
 - Uninstall removes only GitHits/case-variant server entries and leaves other MCP servers, config files, and directories in place.
 
 ## Key Reference Files

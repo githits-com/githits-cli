@@ -60,30 +60,13 @@ export async function pkgDepsAction(
       );
     }
 
-    const parsed = parsePackageSpec(spec);
-
-    const userDepth = resolveDepth(options);
-    const includeIssues = options.issues;
-    const includeTransitiveOutput = userDepth !== undefined;
-    // Always fetch the transitive DAG on the wire — even in plain
-    // mode we need it to resolve the concrete version for each
-    // direct dep (`name@version` in display), and for `--verbose`
-    // to annotate per-entry importer provenance. When the user
-    // didn't request transitive output or issue analysis, cap at depth 1
-    // so the payload stays lean.
-    const wireIncludeTransitive = true;
-    const wireMaxDepth =
-      includeTransitiveOutput || includeIssues === true ? userDepth : 1;
-
-    const { params, canonicalLifecycles } = buildPackageDependenciesParams({
-      registry: parsed.registry,
-      packageName: parsed.name,
-      version: parsed.version,
-      lifecycle: options.lifecycle,
-      includeTransitive: wireIncludeTransitive,
-      maxDepth: wireMaxDepth,
+    const {
+      params,
+      canonicalLifecycles,
+      includeTransitiveOutput,
+      userDepth,
       includeIssues,
-    });
+    } = preparePkgDeps(spec, options);
     const showGroups = canonicalLifecycles.some((entry) => entry !== "runtime");
     const needsGroupsForTextHint = options.json !== true;
 
@@ -201,4 +184,54 @@ export function registerPkgDepsCommand(pkgCommand: Command): Command {
         mcpUrl: deps.mcpUrl,
       });
     });
+}
+
+function preparePkgDeps(
+  spec: string,
+  options: PkgDepsCommandOptions,
+): ReturnType<typeof buildPackageDependenciesParams> & {
+  userDepth: number | undefined;
+  includeIssues: boolean | undefined;
+  includeTransitiveOutput: boolean;
+} {
+  const parsed = parsePackageSpec(spec);
+
+  const userDepth = resolveDepth(options);
+  const includeIssues = options.issues;
+  const includeTransitiveOutput = userDepth !== undefined;
+  // Always fetch the transitive DAG on the wire — even in plain
+  // mode we need it to resolve the concrete version for each
+  // direct dep (`name@version` in display), and for `--verbose`
+  // to annotate per-entry importer provenance. When the user
+  // didn't request transitive output or issue analysis, cap at depth 1
+  // so the payload stays lean.
+  const wireIncludeTransitive = true;
+  const wireMaxDepth =
+    includeTransitiveOutput || includeIssues === true ? userDepth : 1;
+
+  const built = buildPackageDependenciesParams({
+    registry: parsed.registry,
+    packageName: parsed.name,
+    version: parsed.version,
+    lifecycle: options.lifecycle,
+    includeTransitive: wireIncludeTransitive,
+    maxDepth: wireMaxDepth,
+    includeIssues,
+  });
+  return {
+    ...built,
+    includeTransitiveOutput,
+    userDepth,
+    includeIssues,
+  };
+}
+
+export function validatePkgDepsBeforeAction(command: Command): void {
+  const [spec] = command.processedArgs as [string];
+  const options = command.opts<PkgDepsCommandOptions>();
+  try {
+    preparePkgDeps(spec, options);
+  } catch (error) {
+    handlePkgDepsCommandError(error, options.json ?? false);
+  }
 }

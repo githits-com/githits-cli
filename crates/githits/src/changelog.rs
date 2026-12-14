@@ -40,7 +40,7 @@ pub(crate) struct ChangelogArgs {
 }
 
 impl ChangelogArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<crate::AutoLogin>) -> ExitCode {
         let options = ChangelogTextOptions {
             syntax: ChangelogSyntax::Cli,
             width: crate::terminal::stdout_width(80),
@@ -51,32 +51,35 @@ impl ChangelogArgs {
         } else {
             Format::Text
         };
+        let spec = self.spec.clone();
         package_report::run_cli(
-            &self.spec,
+            &spec,
             format,
             options.width,
-            async |environment, credential| {
-                let limit = self.limit.as_deref().map(parse_limit).transpose()?;
-                let input = ChangelogInput {
-                    target: self.spec.clone(),
-                    from_version: self.from,
-                    to_version: self.to,
-                    limit,
-                    omit_bodies: Some(self.no_body),
-                    verbatim: Some(self.verbatim),
-                    verbose: Some(self.verbose),
-                    body_lines: None,
-                    changes: self.changes,
-                    format,
-                };
-                let report = input
-                    .prepare()?
-                    .run(&client(environment, credential)?)
-                    .await?;
+            auto_login,
+            self.prepare(format),
+            async |query, environment, credential| {
+                let report = query.run(&client(environment, credential)?).await?;
                 Ok(render(&report, format, options))
             },
         )
         .await
+    }
+    fn prepare(self, format: Format) -> Result<githits_tools::ChangelogQuery, Failure> {
+        let limit = self.limit.as_deref().map(parse_limit).transpose()?;
+        let input = ChangelogInput {
+            target: self.spec,
+            from_version: self.from,
+            to_version: self.to,
+            limit,
+            omit_bodies: Some(self.no_body),
+            verbatim: Some(self.verbatim),
+            verbose: Some(self.verbose),
+            body_lines: None,
+            changes: self.changes,
+            format,
+        };
+        input.prepare()
     }
 }
 

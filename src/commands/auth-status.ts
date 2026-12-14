@@ -1,6 +1,7 @@
 import { AuthRequiredError } from "@githits/mcp/internal";
 import type { Command } from "commander";
 import { createAuthStatusDependencies } from "../container.js";
+import type { AuthDiagnosticsStore } from "../services/auth-diagnostics-storage.js";
 import type { AuthService } from "../services/auth-service.js";
 import type { LockingAuthStorage } from "../services/locked-auth-storage.js";
 import { refreshExpiredToken } from "../services/token-manager.js";
@@ -9,6 +10,7 @@ import { authNamespaceForDisplay } from "../shared/auth-namespace.js";
 export interface AuthStatusDependencies {
   authStorage: LockingAuthStorage;
   authService: AuthService;
+  authDiagnostics: AuthDiagnosticsStore;
   mcpUrl: string;
   envApiToken: string | undefined;
 }
@@ -73,6 +75,7 @@ export async function authStatusAction(
       authService,
       authStorage,
       mcpUrl,
+      deps.authDiagnostics,
     );
     // Report from the refresh result without reading the store again, so a
     // stalled read cannot fail the status of a sign-in that was just saved. A
@@ -130,6 +133,7 @@ export async function authTokenAction(
       authService,
       authStorage,
       mcpUrl,
+      deps.authDiagnostics,
     );
     if (!refreshed) {
       throw new AuthRequiredError(

@@ -22,8 +22,8 @@ import type {
   MappedErrorCode,
   MappedErrorDetails,
 } from "./mapped-error.js";
+import { mapRequestConfigError } from "./request-config-error-map.js";
 import { AuthRequiredError } from "./require-auth.js";
-import { mapSessionIdError } from "./session-id-error-map.js";
 import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
 import { mapVersionRefRecovery } from "./version-ref-recovery.js";
 
@@ -31,8 +31,8 @@ import { mapVersionRefRecovery } from "./version-ref-recovery.js";
 export function mapGrepError(error: unknown): MappedError {
   const credentialError = mapCredentialError(error);
   if (credentialError) return credentialError;
-  const sessionError = mapSessionIdError(error);
-  if (sessionError) return sessionError;
+  const configError = mapRequestConfigError(error);
+  if (configError) return configError;
   const terms = mapTermsAcceptanceError(error);
   if (terms) return terms;
   if (error instanceof ClientUpdateRequiredError)

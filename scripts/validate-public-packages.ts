@@ -595,6 +595,36 @@ async function verifyRootConsumer(
   if (!version.trim()) {
     throw new Error("packed root CLI did not print a version");
   }
+  await writeFile(
+    join(appDirectory, "consumer.mts"),
+    'import { version } from "githits";\nconst installed: string = version;\n',
+  );
+  await runCommand(
+    "node",
+    [
+      join(root, "node_modules/typescript/bin/tsc"),
+      "--noEmit",
+      "--strict",
+      "--module",
+      "NodeNext",
+      "consumer.mts",
+    ],
+    appDirectory,
+    "type-check the packed root version export with NodeNext",
+  );
+  const imported = await runCommand(
+    "node",
+    [
+      "--input-type=module",
+      "-e",
+      'import { version } from "githits"; console.log(version)',
+    ],
+    appDirectory,
+    "import the packed root version",
+  );
+  if (imported.trim() !== version.trim()) {
+    throw new Error("packed root version export does not match the CLI");
+  }
 }
 
 async function verifyMcpToolsArtifacts(appDirectory: string): Promise<void> {

@@ -124,21 +124,20 @@ impl SearchArgs {
 }
 
 impl SearchStatusArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<crate::AutoLogin>) -> ExitCode {
         let format = output_format(self.json);
         let options = cli_options();
-        let result = async {
-            let api = search_client().await?;
-            let input = SearchStatusInput {
+        let query = wait_value(self.wait.as_deref()).and_then(|wait_timeout_ms| {
+            SearchStatusInput {
                 search_ref: self.search_ref,
-                wait_timeout_ms: wait_value(self.wait.as_deref())?,
-            };
-            input
-                .prepare(SearchSyntax::Cli)?
-                .run(&api, SearchSyntax::Cli)
-                .await
+                wait_timeout_ms,
+            }
+            .prepare(SearchSyntax::Cli)
+        });
+        if let Err(exit) = crate::AutoLogin::after_validation(auto_login, &query).await {
+            return exit;
         }
-        .await;
+        let result = async { query?.run(&search_client().await?, SearchSyntax::Cli).await }.await;
         print_result(result, format, options, true)
     }
 }

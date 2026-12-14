@@ -187,7 +187,8 @@ export async function runAuthLifecycleSmoke(
     deepStrictEqual(outage, {
       exitCode: failed.exitCode,
       stdout: failed.stdout,
-      stderr: "Token refresh failed with HTTP 503.\n\nTry again.\n",
+      stderr:
+        "Could not refresh your GitHits sign-in: the sign-in service returned HTTP 503.\n\nTry again.\n",
     });
     for (const locale of ["en_US.UTF-8", "en_GB.UTF-8", "fi_FI.UTF-8"]) {
       await seed(true);

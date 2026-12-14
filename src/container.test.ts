@@ -241,6 +241,7 @@ describe("container auth dependencies", () => {
                   deps.authService,
                   storage,
                   deps.mcpUrl,
+                  deps.authDiagnostics,
                 ),
               ).toBeUndefined();
               expect(storage.loadClient).toHaveBeenCalled();

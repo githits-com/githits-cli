@@ -12,7 +12,7 @@ import {
 } from "@githits/core-internal/browser";
 import type { MappedError } from "./mapped-error.js";
 import { mapProviderReauthenticationError } from "./provider-reauthentication-error-map.js";
-import { mapSessionIdError } from "./session-id-error-map.js";
+import { mapRequestConfigError } from "./request-config-error-map.js";
 import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
 
 /**
@@ -51,8 +51,8 @@ export function mapGitHitsServiceError(
 ): MappedError {
   const providerError = mapProviderReauthenticationError(error);
   if (providerError) return providerError;
-  const sessionError = mapSessionIdError(error);
-  if (sessionError) return sessionError;
+  const configError = mapRequestConfigError(error);
+  if (configError) return configError;
   const termsError = mapTermsAcceptanceError(error);
   if (termsError) return termsError;
   const credentialError = mapCredentialError(error);
