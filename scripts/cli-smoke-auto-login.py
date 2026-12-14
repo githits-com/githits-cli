@@ -172,7 +172,7 @@ def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out, stderr_w
 
 
 def run(server, entry, args, *, mode="success", tty=(True, True),
-        confirmation=None, seed=None, accounts_url=None, stderr_width=None):
+        confirmation=None, seed=None, accounts_url=None, stderr_width=None, overrides=None):
     server.mode, server.requests = mode, []
     with tempfile.TemporaryDirectory(prefix="githits-auto-login-") as root:
         home = Path(root)
@@ -192,6 +192,7 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
                 "MCP", "API", "CODE_NAV", "PUBLIC_API", "ACCOUNTS",
             )},
         }
+        env.update(overrides or {})
         if accounts_url is not None:
             env["GITHITS_ACCOUNTS_URL"] = accounts_url
         auth = home / "githits" / "auth"
@@ -423,6 +424,16 @@ def main():
                 ("Rust", [str(native)], RESEARCH_STREAM),
             ]:
                 if name == "TypeScript":
+                    for key, value in [
+                        ("GITHITS_ENV", "staging"), ("GITHITS_MCP_URL", "bad"),
+                        ("GITHITS_API_URL", "bad"), ("GITHITS_CODE_NAV_URL", "bad"),
+                        ("HTTPS_PROXY", "proxy.corp:8080"),
+                    ]:
+                        code, stdout, stderr, calls = run(
+                            server, entry, ["example", "fixture", "--json"], overrides={key: value},
+                        )
+                        assert code == 1 and not stdout and not calls, key
+                        assert key in json.loads(stderr)["error"], key
                     # Commander accepts "--" as a required option value.
                     code, stdout, stderr, calls = run(
                         server, entry, ["research", "why", "--thread", "--", "--json"],

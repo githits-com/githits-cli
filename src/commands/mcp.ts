@@ -25,7 +25,7 @@ import {
 } from "@modelcontextprotocol/server/stdio";
 import { type Command, Option } from "commander";
 import { version } from "../../package.json";
-import { createContainer } from "../container.js";
+import { createLocalMcpClients } from "../container.js";
 import { loadExperimentalSettings } from "../services/experimental-config.js";
 import { FileSystemServiceImpl } from "../services/filesystem-service.js";
 import { keychainWaitNotice } from "../services/keyring-service.js";
@@ -57,7 +57,7 @@ export interface StartMcpServerOptions {
   termsRemediation?: ToolTermsRemediation;
   traceTool?: McpToolExecutionHook;
   /** Best-effort progress for long tools; closed when the transport closes. */
-  progress?: RelayReceiver;
+  progress?: Pick<RelayReceiver, "begin" | "close">;
 }
 
 export interface CreateMcpCommandStartupOptions {
@@ -111,7 +111,7 @@ function mcpAgentInfo(
 
 export interface McpCommandStartup {
   services: LocalMcpToolServices;
-  progress?: RelayReceiver;
+  progress?: Pick<RelayReceiver, "begin" | "close">;
   experimentalPolicy: LocalExperimentalMcpPolicy;
   traceTool: McpToolExecutionHook;
 }
@@ -135,12 +135,70 @@ export async function createMcpCommandStartup(
         }),
       );
   const requestAgent = new AsyncLocalStorage<AgentInfo | undefined>();
-  const services = await createContainer({
-    resolveStoredToken: false,
-    openProviderRecovery: true,
-    clientName: "githits-cli/mcp",
-    agentProvider: () => requestAgent.getStore(),
-  });
+  const { api, source } = await createLocalMcpClients(() =>
+    requestAgent.getStore(),
+  );
+  // Factories inspect services before tool input validation. Defer endpoint
+  // selection to method calls so local errors and guidance need no network.
+  const services: LocalMcpToolServices = {
+    githitsService: {
+      search: async (...args) => api().githitsService.search(...args),
+    },
+    agenticAskService: {
+      get appUrl() {
+        return api().agenticAskService.appUrl;
+      },
+      ask: async (...args) => api().agenticAskService.ask(...args),
+    },
+    codeNavigationService: {
+      search: async (...args) => source().codeNavigationService.search(...args),
+      searchStatus: async (...args) =>
+        source().codeNavigationService.searchStatus(...args),
+      listFiles: async (...args) =>
+        source().codeNavigationService.listFiles(...args),
+      readFile: async (...args) =>
+        source().codeNavigationService.readFile(...args),
+      grepRepo: async (...args) =>
+        source().codeNavigationService.grepRepo(...args),
+      codeDiff: async (...args) =>
+        source().codeNavigationService.codeDiff(...args),
+    },
+    packageIntelligenceService: {
+      packageSummary: async (...args) =>
+        source().packageIntelligenceService.packageSummary(...args),
+      packageSummaryBatch: async (...args) =>
+        source().packageIntelligenceService.packageSummaryBatch(...args),
+      packageVulnerabilities: async (...args) =>
+        source().packageIntelligenceService.packageVulnerabilities(...args),
+      packageDependencies: async (...args) =>
+        source().packageIntelligenceService.packageDependencies(...args),
+      packageUpgradeDependencyProbe: async (...args) =>
+        source().packageIntelligenceService.packageUpgradeDependencyProbe(
+          ...args,
+        ),
+      packageUpgradeReview: async (...args) =>
+        source().packageIntelligenceService.packageUpgradeReview(...args),
+      packageChangelog: async (...args) =>
+        source().packageIntelligenceService.packageChangelog(...args),
+      listPackageDocs: async (...args) =>
+        source().packageIntelligenceService.listPackageDocs(...args),
+      readPackageDoc: async (...args) =>
+        source().packageIntelligenceService.readPackageDoc(...args),
+    },
+    listService: {
+      list: async (...args) => source().listService.list(...args),
+    },
+    grepService: {
+      grep: async (...args) => source().grepService.grep(...args),
+    },
+    readService: {
+      read: async (...args) => source().readService.read(...args),
+    },
+    resolveTargetService: {
+      resolveTarget: async (...args) =>
+        source().resolveTargetService.resolveTarget(...args),
+    },
+  };
   const warn = (message: string): void => {
     try {
       (dependencies.warn ?? console.error)(message);
@@ -162,11 +220,23 @@ export async function createMcpCommandStartup(
   }
   // Caller relay: authorized by the user's own token, which is resolved lazily
   // on the first tool call that asks for progress, never at startup.
-  const progress = new RelayReceiver({
-    apiUrl: services.apiUrl,
-    clientHeaders: services.clientHeaders,
-    auth: { kind: "caller", getToken: () => services.tokenProvider.getToken() },
-  });
+  let relay: RelayReceiver | undefined;
+  const progress: Pick<RelayReceiver, "begin" | "close"> = {
+    async begin(notify) {
+      if (!relay) {
+        const { apiUrl, clientHeaders, tokenProvider } = api();
+        relay = new RelayReceiver({
+          apiUrl,
+          clientHeaders,
+          auth: { kind: "caller", getToken: () => tokenProvider.getToken() },
+        });
+      }
+      return relay.begin(notify);
+    },
+    close() {
+      relay?.close();
+    },
+  };
   return {
     services,
     progress,
