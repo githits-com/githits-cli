@@ -103,7 +103,7 @@ impl Environment {
 }
 
 pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Failure> {
-    if let Some(token) = env_value("GITHITS_API_TOKEN") {
+    if let Some(token) = env_api_token()? {
         let bearer = BearerToken::new(&token)
             .map_err(|_| oauth_failure("The supplied authentication credential is invalid."))?;
         return Ok(Credential {
@@ -246,11 +246,14 @@ pub(crate) fn is_development() -> Result<bool, Failure> {
     }
 }
 
-fn env_value(key: &str) -> Option<String> {
-    env::var(key)
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+fn env_api_token() -> Result<Option<String>, Failure> {
+    match env::var("GITHITS_API_TOKEN") {
+        Ok(value) => Ok((!value.is_empty()).then_some(value)),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(env::VarError::NotUnicode(_)) => {
+            Err(configuration("GITHITS_API_TOKEN must be valid UTF-8."))
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -342,9 +345,14 @@ impl StorageMode {
     }
 }
 
+fn env_storage_mode() -> Option<String> {
+    env::var("GITHITS_AUTH_STORAGE")
+        .ok()
+        .filter(|mode| !mode.trim().is_empty())
+}
+
 fn storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
-    let mode = env::var("GITHITS_AUTH_STORAGE").ok();
-    match mode.filter(|mode| !mode.trim().is_empty()) {
+    match env_storage_mode() {
         Some(mode) => {
             let mode = StorageMode::parse(&mode, || "Invalid GITHITS_AUTH_STORAGE".into())?;
             Ok((mode, default_config_path()?))

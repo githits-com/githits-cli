@@ -6,8 +6,9 @@ use clap::Subcommand;
 use icu_datetime::{DateTimeFormatter, fieldsets::YMD, input::Date, options::YearStyle};
 use icu_locale::Locale;
 use std::borrow::Cow;
+#[cfg(unix)]
 use std::env;
-use std::io::{Write, stdout};
+use std::io::{Write, stderr, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -50,7 +51,8 @@ fn print_result(result: Result<String, Failure>) -> ExitCode {
         Ok(text) if stdout().lock().write_all(text.as_bytes()).is_ok() => ExitCode::SUCCESS,
         Ok(_) => ExitCode::FAILURE,
         Err(error) => {
-            eprintln!(
+            let _ = writeln!(
+                stderr().lock(),
                 "{}",
                 crate::error_text(&error, crate::terminal::stderr_width(80))
             );
@@ -65,11 +67,11 @@ async fn load(store: Arc<LocalAuth>) -> Result<Option<StoredToken>, Failure> {
 
 // Both auth commands treat failed exchanges as unavailable credentials,
 // but must surface failures reading the store.
-async fn refresh_expired(
+async fn refresh_unusable(
     store: Arc<LocalAuth>,
     command: AuthCommand,
 ) -> Result<Option<session::Refreshed>, Failure> {
-    match session::refresh(store, RefreshWhen::Expired).await {
+    match session::refresh(store, RefreshWhen::Unusable).await {
         Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
             Err(error)
         }
@@ -82,20 +84,19 @@ async fn refresh_expired(
 }
 
 async fn token() -> Result<String, Failure> {
-    if let Ok(value) = env::var("GITHITS_API_TOKEN")
-        && !value.is_empty()
-    {
+    if let Some(value) = super::env_api_token()? {
         return Ok(format!("{value}\n"));
     }
     let store = session::blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await?;
     let required = || super::oauth_failure("Authentication required to print token.");
-    let mut tokens = load(store.clone()).await?.ok_or_else(required)?;
-    if tokens.is_expired(OffsetDateTime::now_utc()) {
-        tokens = refresh_expired(store, AuthCommand::Token)
-            .await?
-            .ok_or_else(required)?
-            .tokens;
+    let tokens = load(store.clone()).await?.ok_or_else(required)?;
+    if matches!(session::usable_bearer(&tokens), Ok(Some(_))) {
+        return Ok(format!("{}\n", tokens.access_token));
     }
+    let tokens = refresh_unusable(store, AuthCommand::Token)
+        .await?
+        .ok_or_else(required)?
+        .tokens;
     session::usable_bearer(&tokens)
         .map_err(|_| required())?
         .ok_or_else(required)?;
@@ -103,7 +104,7 @@ async fn token() -> Result<String, Failure> {
 }
 
 async fn status() -> Result<String, Failure> {
-    if env::var_os("GITHITS_API_TOKEN").is_some_and(|value| !value.is_empty()) {
+    if super::env_api_token()?.is_some() {
         return Ok(
             "Authenticated via environment variable.\n\n  Source: GITHITS_API_TOKEN\n".into(),
         );
@@ -125,7 +126,7 @@ pub(super) async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure>
     if let Some(expired_at) = tokens.expiry().filter(|expiry| *expiry < now) {
         // Status describes the persisted sign-in, even when this invocation
         // could use a refreshed token that failed to save.
-        if let Some(refreshed) = refresh_expired(store.clone(), AuthCommand::Status).await?
+        if let Some(refreshed) = refresh_unusable(store.clone(), AuthCommand::Status).await?
             && refreshed.saved
         {
             return Ok(current_status(
@@ -251,7 +252,8 @@ pub(crate) async fn logout() -> ExitCode {
                     "The system keychain still holds your {}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.",
                     outcome.keychain_needs_attention.join(" and ")
                 );
-                eprintln!(
+                let _ = writeln!(
+                    stderr().lock(),
                     "{}",
                     githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80))
                 );

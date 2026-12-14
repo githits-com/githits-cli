@@ -2110,21 +2110,97 @@ fn auth_token_reports_a_closed_output_pipe_without_panicking() {
     assert!(output.stderr.is_empty());
 }
 
+#[cfg(unix)]
 #[test]
-fn auth_token_rejects_empty_bearers_and_unparseable_expiries_without_a_client() {
+fn non_unicode_environment_token_never_selects_stored_oauth() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let home = tempfile::tempdir().unwrap();
     let scope = "http://127.0.0.1:1";
+    save_auth_fixture(&home.path().join("githits/auth"), scope, None);
+    for args in [
+        vec!["auth", "token"],
+        vec!["auth", "status"],
+        vec!["research", "why", "--json"],
+    ] {
+        let output = file_auth_cli(home.path(), scope)
+            .env("GITHITS_PUBLIC_API_URL", scope)
+            .env("GITHITS_API_TOKEN", OsString::from_vec(vec![0xff]))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("GITHITS_API_TOKEN must be valid UTF-8."),
+            "{args:?}"
+        );
+        if args.contains(&"--json") {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&stderr).unwrap()["code"],
+                "INVALID_ARGUMENT"
+            );
+        }
+    }
+}
+
+#[test]
+fn auth_token_reports_failure_even_with_closed_stderr() {
+    let home = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = file_auth_cli(home.path(), "http://127.0.0.1:1")
+        .args(["auth", "token"])
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn auth_token_refreshes_an_unusable_bearer_with_a_saved_client() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|url| {
+        vec![
+            oauth_metadata(url),
+            (
+                "200 OK",
+                r#"{"access_token":"fake-renewed-access","expires_in":9000}"#.into(),
+            ),
+        ]
+    });
+    let dir = home.path().join("githits/auth");
+    save_auth_fixture(&dir, &scope, None);
+    let path = dir.join("auth.json");
+    let mut store: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    store["tokens"][&scope]["accessToken"] = "".into();
+    std::fs::write(path, store.to_string()).unwrap();
+    let output = file_auth_cli(home.path(), &scope)
+        .args(["auth", "token"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"fake-renewed-access\n");
+    assert!(server.join().unwrap()[1].starts_with("POST /token "));
+}
+
+#[test]
+fn auth_token_and_login_agree_on_unusable_records_without_a_client() {
     for (access, expiry) in [("", None), ("fake-access", Some("invalid"))] {
+        let (scope, server) = oauth_test_server(|_| vec![("503 Service Unavailable", "{}".into())]);
         let home = tempfile::tempdir().unwrap();
         let dir = home.path().join("githits/auth");
         std::fs::create_dir_all(&dir).unwrap();
-        let record = serde_json::json!({"version": 1, "tokens": {scope: {
+        let record = serde_json::json!({"version": 1, "tokens": {scope.as_str(): {
             "accessToken": access,
             "refreshToken": "fake-refresh",
             "expiresAt": expiry,
             "createdAt": "2025-01-01T00:00:00Z",
         }}});
         std::fs::write(dir.join("auth.json"), record.to_string()).unwrap();
-        let output = file_auth_cli(home.path(), scope)
+        let output = file_auth_cli(home.path(), &scope)
             .args(["auth", "token"])
             .output()
             .unwrap();
@@ -2135,6 +2211,13 @@ fn auth_token_rejects_empty_bearers_and_unparseable_expiries_without_a_client() 
                 .stderr
                 .starts_with(b"Authentication required to print token.")
         );
+        let login = file_auth_cli(home.path(), &scope)
+            .arg("login")
+            .output()
+            .unwrap();
+        assert_eq!(login.status.code(), Some(1));
+        assert!(login.stdout.starts_with(b"Starting sign-in..."));
+        assert!(server.join().unwrap()[0].starts_with("GET /.well-known/"));
     }
 }
 

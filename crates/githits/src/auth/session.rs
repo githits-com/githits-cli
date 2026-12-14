@@ -10,20 +10,18 @@ use time::OffsetDateTime;
 
 pub(super) enum RefreshWhen {
     Proactive,
-    Expired,
+    Unusable,
     Rejected(BearerToken),
 }
 
 impl RefreshWhen {
     fn needed(&self, tokens: &StoredToken, now: OffsetDateTime) -> bool {
-        if tokens.is_expired(now) {
-            return true;
-        }
         match self {
             Self::Proactive => proactive_due(tokens, now),
-            Self::Expired => false,
+            Self::Unusable => !matches!(usable_bearer_at(tokens, now), Ok(Some(_))),
             Self::Rejected(rejected) => {
-                BearerToken::new(&tokens.access_token).is_ok_and(|token| token == *rejected)
+                tokens.is_expired(now)
+                    || BearerToken::new(&tokens.access_token).is_ok_and(|token| token == *rejected)
             }
         }
     }
@@ -178,7 +176,14 @@ pub(super) fn unsaved_message(error: &Failure) -> String {
 
 // A keychain save may wait for user input past the new token's expiry.
 pub(super) fn usable_bearer(tokens: &StoredToken) -> Result<Option<BearerToken>, Failure> {
-    if tokens.is_expired(OffsetDateTime::now_utc()) {
+    usable_bearer_at(tokens, OffsetDateTime::now_utc())
+}
+
+fn usable_bearer_at(
+    tokens: &StoredToken,
+    now: OffsetDateTime,
+) -> Result<Option<BearerToken>, Failure> {
+    if tokens.is_expired(now) {
         return Ok(None);
     }
     BearerToken::new(&tokens.access_token)
@@ -239,6 +244,19 @@ mod tests {
             refresh: Some("fake-renewed-refresh".into()),
             lifetime: time::Duration::hours(1),
         })
+    }
+
+    #[test]
+    fn refresh_is_due_at_the_exact_instant_the_bearer_stops_being_usable() {
+        let (_home, store) = session_fixture();
+        let mut tokens = store.load_tokens().unwrap().unwrap();
+        let expiry = OffsetDateTime::UNIX_EPOCH;
+        tokens.expires_at = format_timestamp(expiry);
+        let before = expiry - time::Duration::NANOSECOND;
+        assert!(usable_bearer_at(&tokens, before).unwrap().is_some());
+        assert!(!RefreshWhen::Unusable.needed(&tokens, before));
+        assert!(usable_bearer_at(&tokens, expiry).unwrap().is_none());
+        assert!(RefreshWhen::Unusable.needed(&tokens, expiry));
     }
 
     #[test]

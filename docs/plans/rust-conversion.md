@@ -738,7 +738,9 @@ JSON behavior. The remaining increments are grouped by contract.
 6. **Both hosts, Research terminal output.** Fit progress to one stderr row
    including the mark and Unicode display widths. Wrap native error prose
    at stderr width. Test a long daily-limit error, narrow and ordinary
-   terminals, redirected output and unchanged JSON.
+   terminals, redirected output and unchanged JSON. Include auth recovery
+   with piped stdout and 24-column stderr. The shared renderer currently
+   leaves recovery prose unwrapped. Keep login commands copyable.
 
 For each increment reproduce failures first with isolated inputs, inspect
 narrow plain output and machine envelopes, then run affected unit tests,
@@ -771,6 +773,14 @@ controlling terminal and preserve the explicit override. The TypeScript host
 shares that attribution with local progress relay requests. TypeScript and
 Rust use the same precedence and hash inputs. Windows uses terminal markers
 and parent-shell fallback. See the [request session contract](../implementation/config.md#request-session-identifiers).
+
+### Native proxy selection
+
+Native clients rely on reqwest defaults, so an HTTPS refresh can bypass a
+required proxy when only `HTTP_PROXY` is set. Match the [CLI proxy contract](../implementation/cli-commands.md#proxy-support)
+across OAuth, public API and update checks. Verify HTTPS fallback to the HTTP
+proxy, lowercase precedence, bypass rules and redacted failures with isolated
+proxy fixtures. Keep local commands independent of proxy configuration.
 
 ### Native TLS trust
 

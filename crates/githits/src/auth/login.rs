@@ -1,6 +1,6 @@
 use super::callback::{Callback, TIMEOUT_MESSAGE};
 use super::oauth::{self, bounded_line, protocol_error};
-use super::session::blocking;
+use super::session::{blocking, usable_bearer};
 use super::{LocalAuth, StoredToken, auth_scope, format_timestamp, is_development};
 use crate::Failure;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -103,13 +103,10 @@ impl LoginArgs {
         if let Some(tokens) = &existing {
             if self.force {
                 write("Signing in again...\n");
-            } else if tokens
-                .expiry()
-                .is_some_and(|expiry| expiry < OffsetDateTime::now_utc())
-            {
-                write("Starting sign-in...\n");
-            } else {
+            } else if matches!(usable_bearer(tokens), Ok(Some(_))) {
                 return Ok(LoginOutcome::AlreadySignedIn);
+            } else {
+                write("Starting sign-in...\n");
             }
         }
         let probe_store = store.clone();

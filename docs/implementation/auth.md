@@ -283,11 +283,15 @@ Logout leaves a non-secret diagnostic and performs no server revocation.
 
 Native `githits auth token` writes only the access token and a newline to
 stdout. It uses a nonempty `GITHITS_API_TOKEN` without reading OAuth storage.
-Otherwise it refreshes a stored token if its expiry has passed or cannot be
-parsed. It applies the same bearer and expiry checks as authenticated requests
-after the save attempt. Even if saving fails, it prints the usable refreshed
-token and sends the notice to stderr. Without
-a usable token it exits with status 1 and never starts interactive sign-in.
+An override that is not valid UTF-8 fails with `INVALID_ARGUMENT` for token
+output, status and authenticated requests. It never selects a stored identity.
+
+Without an override, the command attempts refresh if the stored bearer is
+invalid or its expiry has passed or cannot be parsed. It checks usability
+again after saving. Even if saving fails, it prints a usable refreshed token
+and sends the notice to stderr. Without a usable token it exits with status 1
+and never starts interactive sign-in. Plain `githits login` uses the same
+usability check before reporting that the user is already signed in.
 
 Authenticated native tool calls also refresh at 90 percent of the stored
 token lifetime. The host reloads and updates credentials under the shared
