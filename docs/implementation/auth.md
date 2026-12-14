@@ -291,7 +291,9 @@ TypeScript CLI is 0.6.4, and every writer from 0.4.14 on shares
 `~/.githits/auth.lock`, so a logout or sign-in started during a refresh runs
 after the save and wins. On Windows a chunked write proceeds when the read of
 the previous sentinel times out and leaves the superseded chunks behind; a
-delete stops on the same timeout. If an expired session cannot refresh because
+delete stops on the same timeout. A later logout does not remove those
+chunks, and they hold a still-valid refresh token when the server did not
+rotate it. If an expired session cannot refresh because
 OAuth transport is unavailable, the call reports a retryable network, timeout,
 or backend error without clearing the stored credentials. Both clients surface
 keychain read deadlines before the exchange and after a failed exchange.

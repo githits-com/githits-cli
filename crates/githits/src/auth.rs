@@ -184,6 +184,13 @@ impl Credential {
                             message: error.message,
                         });
                     }
+                    // Storage failures, including a failed save of rotated
+                    // tokens, must not be reported as the original rejection.
+                    Err(error) if error.code == "UNKNOWN" => {
+                        return Err(ApiError::CredentialStorage {
+                            message: error.message,
+                        });
+                    }
                     Ok(None) | Err(_) => return Ok(None),
                 };
                 *bearer

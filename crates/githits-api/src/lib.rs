@@ -125,6 +125,9 @@ pub enum ApiError {
     AuthenticationRefreshTimeout { message: String },
     #[error("{message}")]
     KeychainReadTimeout { message: String },
+    /// Local credential storage failed while refreshing after a rejection.
+    #[error("{message}")]
+    CredentialStorage { message: String },
     #[error("The public API request failed.")]
     UpstreamFailure { retryable: bool },
     #[error("The public API request failed.")]

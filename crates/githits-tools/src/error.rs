@@ -252,6 +252,7 @@ impl ToolError {
                 Self::new("TIMEOUT", message, true)
             }
             ApiError::KeychainReadTimeout { .. } => Self::new("KEYCHAIN_TIMEOUT", message, true),
+            ApiError::CredentialStorage { .. } => Self::new("UNKNOWN", message, false),
             ApiError::Connect | ApiError::Network => Self::new("NETWORK", message, true),
             ApiError::UpstreamFailure { retryable } => {
                 Self::new("BACKEND_ERROR", message, retryable)
@@ -342,6 +343,7 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
             ToolError::new("TIMEOUT", message, true)
         }
         ApiError::KeychainReadTimeout { .. } => ToolError::new("KEYCHAIN_TIMEOUT", message, true),
+        ApiError::CredentialStorage { .. } => ToolError::new("UNKNOWN", message, false),
         ApiError::Connect | ApiError::Network => ToolError::new("NETWORK", message, true),
         ApiError::MalformedResponse => ToolError::new("PROTOCOL_ERROR", malformed, false),
         ApiError::InvalidRequest { code, detail } => ToolError {
