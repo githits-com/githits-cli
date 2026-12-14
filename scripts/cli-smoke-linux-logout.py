@@ -23,15 +23,20 @@ PROPERTIES = "org.freedesktop.DBus.Properties"
 PROMPT_PATH = ROOT + "/prompt/fixture"
 SCOPE = "http://127.0.0.1:51345"
 OTHER = SCOPE + "/other"
-WARNING = textwrap.fill(
+NODE_WARNING = textwrap.fill(
     "The system keychain still holds your OAuth tokens. Unlock it and rerun "
     "your logout command with GITHITS_AUTH_STORAGE=keychain. "
     "Approve any prompt to finish keychain cleanup.", 80
 ) + "\n"
+WARNING = textwrap.fill(
+    "Your system keychain still contains part of your GitHits sign-in. "
+    "Unlock the keychain and rerun your logout command with `GITHITS_AUTH_STORAGE=keychain`. "
+    "Approve any prompts.", 80, break_on_hyphens=False
+) + "\n"
 DUPLICATES = ("duplicate", "duplicate-locked", "duplicate-unlocked")
 DUPLICATE_WARNING = textwrap.fill(
-    "The system keychain holds duplicate entries for your OAuth tokens. "
-    f"In your keychain manager, remove all matching GitHits entries for {SCOPE}.", 80
+    "Your system keychain has duplicate entries for your GitHits sign-in. "
+    f"In your keychain manager, remove all entries under `githits` for `v1:tokens:{SCOPE}`.", 80, break_on_hyphens=False
 ) + "\n"
 INVALID_DOCUMENT = '{"version":2,"tokens":{}}'
 REQUIRES_INTERACTION = (
@@ -219,14 +224,15 @@ def verify(command, scenario, transport, bus_address="standard"):
             expected.append("Delete tokens")
         expected.extend(["Search client", "Delete client"])
         assert trace == expected, (scenario, trace, result.stderr)
+        warning = NODE_WARNING if command[0] == "node" else WARNING
         if scenario == "invalid-file":
             assert result.returncode == 1, result.stderr
             assert result.stdout == "", result.stdout
-            assert WARNING in result.stderr and "auth.json" in result.stderr, result.stderr
+            assert warning in result.stderr and "auth.json" in result.stderr, result.stderr
         else:
             assert result.returncode == 0, (scenario, result.returncode, result.stderr)
             assert result.stdout == "Logged out.\n", (scenario, result.stdout)
-            expected_warning = WARNING if scenario in REQUIRES_INTERACTION else ""
+            expected_warning = warning if scenario in REQUIRES_INTERACTION else ""
             if scenario in DUPLICATES and command[0] != "node":
                 expected_warning = DUPLICATE_WARNING
             assert result.stderr == expected_warning, (scenario, result.stderr)
