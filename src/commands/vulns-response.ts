@@ -128,7 +128,7 @@ export interface VulnsReport {
       summary?: string;
       withdrawnAt?: string;
     }
-  > | null;
+  >;
   advisory?: VulnsSourceDetail &
     Partial<OsvSourceMetadata> & {
       id: string;
@@ -172,15 +172,14 @@ function buildReport(result: VulnsResult, verbose: boolean): VulnsReport {
     status: result.status,
   };
   const lookup = result.lookup;
-  if (lookup?.githubProjectRecords !== undefined)
-    report.githubProjectRecords =
-      lookup.githubProjectRecords?.map(
-        ({ summary, withdrawnAt, ...record }) => ({
-          ...record,
-          ...(summary && !isPlaceholderSummary(summary) ? { summary } : {}),
-          ...(withdrawnAt ? { withdrawnAt } : {}),
-        }),
-      ) ?? null;
+  if (lookup?.githubProjectRecords?.length)
+    report.githubProjectRecords = lookup.githubProjectRecords.map(
+      ({ summary, withdrawnAt, ...record }) => ({
+        ...record,
+        ...(summary && !isPlaceholderSummary(summary) ? { summary } : {}),
+        ...(withdrawnAt ? { withdrawnAt } : {}),
+      }),
+    );
   const advisory = lookup?.advisory;
   if (advisory) {
     report.advisory = {

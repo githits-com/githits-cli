@@ -488,3 +488,17 @@ it("retains an exact project GHSA independently of an OSV miss", async () => {
     buildVulnsResponse(results).results[0]?.githubProjectRecords?.[0],
   ).not.toHaveProperty("summary");
 });
+
+it("omits empty project lists in mixed lookup JSON", async () => {
+  const ids = ["CVE-example", "GHSA-5gxj-9r28-x6r4"];
+  const results = await readAdvisoryReports(
+    ids,
+    false,
+    createMockAdvisoryService({
+      lookup: async () =>
+        ids.map((id) => ({ ...item(id), githubProjectRecords: [] })),
+    }),
+  );
+  for (const report of buildVulnsResponse(results).results)
+    expect(report).not.toHaveProperty("githubProjectRecords");
+});

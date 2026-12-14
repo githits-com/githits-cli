@@ -134,7 +134,7 @@ export class AdvisoryServiceImpl implements AdvisoryService {
     signal?: AbortSignal,
   ): Promise<AdvisoryLookup[]> {
     const includeProject =
-      after === undefined && ids.some((id) => /^GHSA-/i.test(id));
+      after === undefined && ids.some((id) => id.startsWith("GHSA-"));
     let response: PkgseerGraphqlResponse;
     try {
       response = await postAdvisoryQuery({

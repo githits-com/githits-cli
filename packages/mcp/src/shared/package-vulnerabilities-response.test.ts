@@ -2876,6 +2876,13 @@ it("distinguishes a bound from an explicit fix and keeps independent findings", 
   expect(text).toContain("<1.22.0");
   expect(text).toContain(">=1.16.0");
   expect(text.match(/none reported/g)).toHaveLength(2);
+  expect(text.match(/none reported \(upper bound only\)/g)).toHaveLength(1);
+  const first = report.security.vulnerabilities![0]!;
+  first.matchedAffectedVersionRanges = [">=1.0.0 <=1.22.0"];
+  expect(formatPackageVulnerabilitiesTerminal(report)).not.toContain(
+    "upper bound only",
+  );
+  first.matchedAffectedVersionRanges = [">=1.0.0 <1.22.0"];
   expect(text).not.toContain("Range bounds do not verify a fix or target");
   expect(text).not.toContain("fixed in");
   report.security.vulnerabilities![0]!.fixedInVersions = ["1.22.0"];

@@ -642,12 +642,14 @@ describe("project originals", () => {
       },
       success(),
       success([id]),
+      success([id.toLowerCase()]),
     ]);
     const [result] = await service.lookup([id], false);
     expect(result?.advisory).toBeTruthy();
     expect(result?.unknownDetails.at(-1)?.section).toBe("GITHUB_PROJECT");
     await service.lookup(["CVE-example"], false);
     await service.lookup([id], false, "cursor");
+    await service.lookup([id.toLowerCase()], false);
     for (const request of requests.slice(1))
       expect(request.query).not.toContain("githubProjectRecords");
   });

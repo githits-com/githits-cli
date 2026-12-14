@@ -225,7 +225,9 @@ IDs are trimmed, case-preserving, 1–512 UTF-8 bytes, with no embedded whitespa
 control or format characters. Exact IDs win over aliases. Invalid IDs produce
 per-input errors while valid inputs continue. NOT_FOUND offers a casing hint
 only for well-shaped CVE/GHSA IDs; the CLI never changes input or silently retries.
-The initial GHSA request selects `githubProjectRecords` alongside OSV.
+An initial batch with an exact `GHSA-` prefix selects `githubProjectRecords`
+alongside OSV. Only nonempty project lists appear in CLI JSON. Read
+failures remain in diagnostics.
 Each retained original carries its ID, link, summary, withdrawal time and affected
 package declarations. Only nonempty `patchedVersions` declares a patch.
 An OSV miss still appears as `ADVISORY / NOT_FOUND`. A retained project original
