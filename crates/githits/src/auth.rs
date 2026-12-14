@@ -15,9 +15,7 @@ use crate::{Failure, auth_failure, configuration, service_url};
 pub(crate) use auto_login::{AutoLogin, LoginService};
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, ApiError, BearerToken, Url};
-#[cfg(test)]
-pub(crate) use keychain::read::WAIT_MESSAGE;
-pub(crate) use keychain::read::{KEYCHAIN_WAIT_NOTICE, WaitNotice};
+pub(crate) use keychain::read::{CredentialNotice, KEYCHAIN_WAIT_NOTICE, WAIT_MESSAGE, WaitNotice};
 pub(crate) use login::{LoginArgs, PORT_REQUIREMENT};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -64,6 +62,7 @@ pub(crate) async fn slow_keychain_write_fixture() -> Failure {
 #[cfg(test)]
 pub(crate) async fn unsaved_refresh_fixture() -> Failure {
     session::blocking::<()>(|| {
+        keychain::read::notify_slow_write_fixture();
         let cause = Failure::new("UNKNOWN", "fixture storage error", false);
         keychain::read::report(&session::unsaved_message(&cause));
         Err(Failure::new("UNKNOWN", "fixture request finished", false))
@@ -141,7 +140,7 @@ impl Credential {
         matches!(self.refresh, RefreshSource::Environment)
     }
 
-    pub(crate) async fn force_refresh(&self) -> Result<Option<BearerToken>, Failure> {
+    pub(crate) async fn force_refresh(&self) -> Result<Option<(BearerToken, bool)>, Failure> {
         let store = match &self.refresh {
             RefreshSource::Environment => return Ok(None),
             RefreshSource::Throttled(error) => return Err(error.clone()),
@@ -153,7 +152,9 @@ impl Credential {
         )
         .await?;
         match fresh {
-            Some(fresh) => session::usable_bearer(&fresh.tokens),
+            Some(fresh) => {
+                Ok(session::usable_bearer(&fresh.tokens)?.map(|bearer| (bearer, fresh.saved)))
+            }
             None => Ok(None),
         }
     }
@@ -198,7 +199,7 @@ impl Credential {
             let bearer = bearer.clone();
             async move {
                 let fresh = match credential.force_refresh().await {
-                    Ok(Some(fresh)) => fresh,
+                    Ok(Some((fresh, _))) => fresh,
                     Err(error) if error.code == keychain::READ_TIMEOUT_CODE => {
                         return Err(ApiError::KeychainReadTimeout {
                             message: error.message,

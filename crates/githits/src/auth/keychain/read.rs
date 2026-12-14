@@ -7,11 +7,16 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
+pub(crate) enum CredentialNotice<'a> {
+    Waiting,
+    Warning(&'a str),
+}
+
 #[derive(Clone)]
-pub(crate) struct WaitNotice(Arc<dyn Fn(&str) + Send + Sync>);
+pub(crate) struct WaitNotice(Arc<dyn Fn(CredentialNotice<'_>) + Send + Sync>);
 
 impl WaitNotice {
-    pub(crate) fn new(notify: impl Fn(&str) + Send + Sync + 'static) -> Self {
+    pub(crate) fn new(notify: impl Fn(CredentialNotice<'_>) + Send + Sync + 'static) -> Self {
         Self(Arc::new(notify))
     }
 }
@@ -22,7 +27,7 @@ pub(in crate::auth) fn report(message: &str) {
     use std::io::Write;
     let _ = writeln!(io::stderr(), "{message}");
     if let Ok(Some(notice)) = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone) {
-        (notice.0)(message);
+        (notice.0)(CredentialNotice::Warning(message));
     }
 }
 
@@ -108,7 +113,7 @@ fn notify_while_waiting<T>(
                     == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
                 {
                     match notice {
-                        Some(notice) => (notice.0)(WAIT_MESSAGE),
+                        Some(notice) => (notice.0)(CredentialNotice::Waiting),
                         None => cli_notice(),
                     }
                 }
@@ -194,7 +199,7 @@ impl Flight {
             Err(_) => {
                 if self.notice_at < self.deadline {
                     if let Some(notice) = notice {
-                        (notice.0)(WAIT_MESSAGE);
+                        (notice.0)(CredentialNotice::Waiting);
                     } else if !self.cli_notice_sent.swap(true, Ordering::Relaxed) {
                         cli_notice();
                     }

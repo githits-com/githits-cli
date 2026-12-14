@@ -1716,6 +1716,7 @@ describe("TokenManager", () => {
           // A second failed save in the same process is not reported again.
           await keychainWaitNotice.run(mcpNotice, () => manager.forceRefresh());
           expect(authStorage.saveTokens).toHaveBeenCalledTimes(2);
+          expect(mcpNotice).toHaveBeenCalledWith(expect.any(String), "warning");
           for (const report of [stderr, mcpNotice]) {
             expect(report).toHaveBeenCalledTimes(1);
             expect(report.mock.calls[0]?.[0]).toMatch(

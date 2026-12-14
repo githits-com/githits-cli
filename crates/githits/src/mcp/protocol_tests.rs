@@ -247,28 +247,47 @@ async fn keychain_wait_notice_reaches_stdio_clients_during_a_slow_write() {
 
 #[tokio::test]
 async fn an_unsaved_refresh_is_reported_to_stdio_clients() {
-    let mut peer = Peer::start_with_package_handler(|_: PkgInfoInput| async {
-        Err(crate::auth::unsaved_refresh_fixture().await)
-    });
-    peer.initialize(LEGACY[4]).await;
-    peer.id += 1;
-    peer.transmit(json!({
-        "jsonrpc": "2.0", "id": peer.id, "method": "tools/call", "params": {
-            "name": "pkg_info", "arguments": {"target": "pypi:apsw", "format": "json"},
+    for version in [MODERN, LEGACY[4]] {
+        for level in ["warning", "error"] {
+            let mut peer = Peer::start_with_package_handler(|_: PkgInfoInput| async {
+                Err(crate::auth::unsaved_refresh_fixture().await)
+            });
+            let mut meta = json!({"progressToken": 0});
+            if version == MODERN {
+                peer.call("server/discover", json!({})).await;
+                meta["io.modelcontextprotocol/protocolVersion"] = json!(version);
+                meta["io.modelcontextprotocol/clientCapabilities"] = json!({});
+                meta["io.modelcontextprotocol/logLevel"] = json!(level);
+            } else {
+                peer.initialize(version).await;
+                peer.call("logging/setLevel", json!({"level":level})).await;
+            }
+            peer.id += 1;
+            peer.transmit(json!({
+                "jsonrpc": "2.0", "id": peer.id, "method": "tools/call", "params": {
+                    "_meta": meta, "name": "pkg_info", "arguments": {"target": "pypi:apsw", "format": "json"},
+                }
+            }))
+            .await;
+            let progress = peer.receive().await;
+            assert_eq!(progress["method"], "notifications/progress");
+            assert_eq!(progress["params"]["message"], crate::auth::WAIT_MESSAGE);
+            if level == "warning" {
+                let notice = peer.receive().await;
+                assert_eq!(notice["method"], "notifications/message");
+                assert_eq!(notice["params"]["logger"], "githits.keychain");
+                assert_eq!(notice["params"]["level"], "warning");
+                assert_eq!(
+                    notice["params"]["data"],
+                    "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nfixture storage error"
+                );
+            }
+            let response = peer.receive().await;
+            let text = response["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("fixture request finished"), "{text}");
+            peer.finish().await;
         }
-    }))
-    .await;
-    let notice = peer.receive().await;
-    assert_eq!(notice["method"], "notifications/message");
-    assert_eq!(notice["params"]["logger"], "githits.keychain");
-    assert_eq!(
-        notice["params"]["data"],
-        "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nfixture storage error"
-    );
-    let response = peer.receive().await;
-    let text = response["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("fixture request finished"), "{text}");
-    peer.finish().await;
+    }
 }
 
 #[tokio::test]

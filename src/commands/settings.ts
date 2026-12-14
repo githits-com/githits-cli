@@ -1,4 +1,4 @@
-import { TERMS_URL, type TokenProvider } from "@githits/core-internal";
+import { TERMS_URL } from "@githits/core-internal";
 import { requireAuth } from "@githits/mcp/internal";
 import { type Command, InvalidArgumentError } from "commander";
 import { createContainer } from "../container.js";
@@ -24,6 +24,8 @@ import {
   type SettingValue,
 } from "./settings-schema.js";
 
+const SAVE_FAILURE_WARNING =
+  "Terms acceptance was saved, but the refreshed sign-in could not be saved. Run `githits login` again.";
 const REFRESH_FAILURE_WARNING =
   "Terms acceptance was saved, but authentication refresh failed. Run `githits login --force` before retrying other commands.";
 
@@ -37,10 +39,9 @@ export interface SettingsTermsAcceptOptions extends SettingsOptions {
 
 export interface SettingsCommandDependencies {
   settingsService: SettingsService;
-  tokenProvider: TokenProvider;
+  refreshSession?: () => Promise<{ saved: boolean } | undefined>;
   hasValidToken: boolean;
   mcpUrl: string;
-  staticApiToken: boolean;
 }
 
 export interface SettingsTermsConfirmation {
@@ -148,13 +149,12 @@ export async function settingsTermsAcceptAction(
   const settings = await deps.settingsService.acceptTerms();
   let tokenRefreshed: boolean | null = null;
   let warning: string | undefined;
-  if (!deps.staticApiToken) {
-    try {
-      tokenRefreshed = (await deps.tokenProvider.forceRefresh()) !== undefined;
-    } catch {
-      tokenRefreshed = false;
-    }
-    if (!tokenRefreshed) warning = REFRESH_FAILURE_WARNING;
+  if (deps.refreshSession) {
+    const refreshed = await deps.refreshSession().catch(() => undefined);
+    tokenRefreshed = refreshed?.saved ?? false;
+    if (!refreshed) warning = REFRESH_FAILURE_WARNING;
+    // The token manager already reports a failed save on stderr.
+    else if (!refreshed.saved && options.json) warning = SAVE_FAILURE_WARNING;
   }
 
   if (options.json) {
@@ -401,9 +401,8 @@ async function createSettingsDependencies(
       container.tokenProvider,
       createCliFetch(),
     ),
-    tokenProvider: container.tokenProvider,
+    refreshSession: container.refreshSession,
     hasValidToken: container.hasValidToken,
     mcpUrl: container.mcpUrl,
-    staticApiToken: container.envApiToken !== undefined,
   };
 }

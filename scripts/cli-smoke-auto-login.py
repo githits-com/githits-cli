@@ -75,6 +75,10 @@ class Fixture(BaseHTTPRequestHandler):
                 self.reply({"client_id": "fixture-client", "client_secret": "fixture-secret"})
         elif path == "/token":
             form = parse_qs(body.decode())
+            if self.server.mode == "refresh-save" and form["grant_type"] == ["refresh_token"]:
+                # Replace only the test session after the exchange starts.
+                self.server.token_path.unlink()
+                self.server.token_path.mkdir()
             if self.server.mode == "save":
                 # OAuth and the persistence probe completed. Block only the final token write.
                 self.server.token_path.mkdir()
@@ -447,6 +451,16 @@ def check(server, entry, research_path):
         code, stdout, stderr, calls = run(server, entry, [*TERMS, "--json"], seed=seed)
         assert code == 0 and json.loads(stdout) == {"terms_required": True}
         assert stderr == "" and calls == [("GET", SETTINGS)], seed
+
+    code, stdout, stderr, calls = run(
+        server, entry, [*TERMS_ACCEPT, "--yes", "--json"], mode="refresh-save",
+    )
+    result = json.loads(JSON_LINE.findall(stdout)[-1])
+    assert code == 0 and result["accepted"] is True
+    assert result["token_refreshed"] is False
+    assert "githits login" in result["warning"]
+    assert stderr.count("Could not save your refreshed GitHits sign-in") == 1
+    assert calls[-3:] == [("POST", ACCEPT), ("GET", DISCOVER), ("POST", "/token")]
 
     code, stdout, stderr, calls = run(
         server, entry, [*TERMS_ACCEPT, "--json"], confirmation=b"y\n",

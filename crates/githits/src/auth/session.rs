@@ -294,13 +294,18 @@ mod tests {
         let before = transaction.tokens().unwrap().unwrap();
         faults.refuse_writes();
         let (reported, reports) = std::sync::mpsc::channel();
-        let notice = super::super::WaitNotice::new(move |message| {
+        let notice = super::super::WaitNotice::new(move |notice| {
+            let super::super::CredentialNotice::Warning(message) = notice else {
+                panic!("unexpected keychain wait");
+            };
             reported.send(message.to_owned()).unwrap();
         });
 
         let fresh = KEYCHAIN_WAIT_NOTICE
             .sync_scope(Some(notice), || {
-                settle(transaction, before.clone(), renewed())
+                let result = settle(transaction, before.clone(), renewed());
+                report_unsaved(&Failure::new("UNKNOWN", "second failure", false));
+                result
             })
             .unwrap()
             .unwrap();
@@ -308,6 +313,7 @@ mod tests {
         assert!(!fresh.saved);
         assert_eq!(fresh.tokens.access_token, "fake-renewed-access");
         let report = reports.try_recv().unwrap();
+        assert!(reports.try_recv().is_err());
         assert!(
             report.starts_with(
                 "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nSystem keychain is unavailable."

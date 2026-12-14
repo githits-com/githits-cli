@@ -4,7 +4,7 @@ import { AsyncEntry } from "@napi-rs/keyring";
 
 export { KeychainReadTimeoutError };
 
-type WaitNotice = (message: string) => void;
+type WaitNotice = (message: string, level?: "info" | "warning") => void;
 
 export const keychainWaitNotice = new AsyncLocalStorage<WaitNotice>();
 
@@ -48,7 +48,7 @@ function waitMessage(): string {
  */
 export function reportCredentialNotice(message: string): void {
   console.error(message);
-  keychainWaitNotice.getStore()?.(message);
+  keychainWaitNotice.getStore()?.(message, "warning");
 }
 
 /**

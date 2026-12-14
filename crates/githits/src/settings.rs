@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 const PATH: &str = "/functions/v1/settings/me";
 const TERMS_URL: &str = "https://githits.com/legal/terms-of-service/";
+const SAVE_WARNING: &str = "Terms acceptance was saved, but the refreshed sign-in could not be saved. Run `githits login` again.";
 const REFRESH_WARNING: &str = "Terms acceptance was saved, but authentication refresh failed. Run `githits login --force` before retrying other commands.";
 const KEYS: &str = "default-language-id, license-mode, blocked-license-ids, marketing-emails";
 const CLEARABLE_KEYS: &str = "default-language-id, blocked-license-ids";
@@ -264,10 +265,15 @@ impl SettingsArgs {
                 command: Some(TermsCommand::Accept { .. }),
             }) => {
                 let settings = accounts.accept_terms().await?;
-                let refreshed = if credential.is_environment_override() {
-                    None
+                let (refreshed, warning) = if credential.is_environment_override() {
+                    (None, None)
                 } else {
-                    Some(matches!(credential.force_refresh().await, Ok(Some(_))))
+                    match credential.force_refresh().await {
+                        Ok(Some((_, true))) => (Some(true), None),
+                        // The session already reports a failed save on stderr.
+                        Ok(Some((_, false))) => (Some(false), self.json.then_some(SAVE_WARNING)),
+                        _ => (Some(false), Some(REFRESH_WARNING)),
+                    }
                 };
                 if self.json {
                     let mut output = json!({
@@ -275,8 +281,8 @@ impl SettingsArgs {
                         "token_refreshed": refreshed,
                         "settings": settings,
                     });
-                    if refreshed == Some(false) {
-                        output["warning"] = json!(REFRESH_WARNING);
+                    if let Some(warning) = warning {
+                        output["warning"] = json!(warning);
                     }
                     println!("{output}");
                 } else {
@@ -285,8 +291,8 @@ impl SettingsArgs {
                     } else {
                         println!("Terms of Service accepted.");
                     }
-                    if refreshed == Some(false) {
-                        eprintln!("{REFRESH_WARNING}");
+                    if let Some(warning) = warning {
+                        eprintln!("{warning}");
                     }
                 }
             }

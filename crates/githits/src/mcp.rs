@@ -16,7 +16,7 @@ use rmcp::service::{Peer, RequestContext, RoleServer};
 use rmcp::{ServerHandler, ServiceExt};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::{
     borrow::Cow,
     future::Future,
@@ -28,24 +28,16 @@ mod protocol_tests;
 
 struct McpServer<F> {
     package_handler: F,
-    suppress_info_logs: Arc<AtomicBool>,
+    log_threshold: Arc<AtomicU8>,
 }
 
 impl<F> McpServer<F> {
     fn new(package_handler: F) -> Self {
         Self {
             package_handler,
-            suppress_info_logs: Arc::default(),
+            log_threshold: Arc::default(),
         }
     }
-}
-
-#[allow(deprecated)] // All keychain log notifications are informational.
-fn suppress_info_at(level: model::LoggingLevel) -> bool {
-    !matches!(
-        level,
-        model::LoggingLevel::Debug | model::LoggingLevel::Info
-    )
 }
 
 static SUPPORTED_REVISIONS: LazyLock<Vec<model::ProtocolVersion>> = LazyLock::new(|| {
@@ -103,7 +95,7 @@ where
     F: Fn(PkgInfoInput) -> Output + Send + Sync + 'static,
     Output: Future<Output = Result<PackageOutput, Failure>> + Send + 'static,
 {
-    #[allow(deprecated)] // Clients without a progress token receive a protocol log.
+    #[allow(deprecated)] // Credential warnings use protocol logs.
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
@@ -127,8 +119,8 @@ where
         if context.peer.peer_info().is_none() {
             return Err(ErrorData::method_not_found::<model::SetLevelRequestMethod>());
         }
-        self.suppress_info_logs
-            .store(suppress_info_at(request.level), Ordering::Relaxed);
+        self.log_threshold
+            .store(request.level as u8, Ordering::Relaxed);
         Ok(())
     }
 
@@ -302,7 +294,7 @@ where
             Some(keychain_wait_notice(
                 &context,
                 progress.clone(),
-                self.suppress_info_logs.clone(),
+                self.log_threshold.clone(),
             )),
             attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request, progress.as_ref())),
         );
@@ -370,40 +362,52 @@ impl RequestProgress {
     }
 }
 
-#[allow(deprecated)] // MCP logging is the fallback when the call has no progress token.
+#[allow(deprecated)] // MCP logs carry warnings and waits without a progress token.
 fn keychain_wait_notice(
     context: &RequestContext<RoleServer>,
     progress: Option<RequestProgress>,
-    suppress_info_logs: Arc<AtomicBool>,
+    log_threshold: Arc<AtomicU8>,
 ) -> crate::auth::WaitNotice {
     let peer = context.peer.clone();
     let cancelled = context.ct.clone();
-    let notified = AtomicBool::new(false);
+    let wait_reported = AtomicBool::new(false);
     let request_level = context.meta.log_level();
     // A notice can fire from a plain thread that watches a keychain write.
     let runtime = tokio::runtime::Handle::current();
-    crate::auth::WaitNotice::new(move |message| {
-        if cancelled.is_cancelled() || notified.swap(true, Ordering::Relaxed) {
+    crate::auth::WaitNotice::new(move |notice| {
+        if cancelled.is_cancelled() {
             return;
         }
-        let suppress_log = request_level.map_or_else(
-            || suppress_info_logs.load(Ordering::Relaxed),
-            suppress_info_at,
+        let (message, level, progress) = match notice {
+            crate::auth::CredentialNotice::Waiting => {
+                if wait_reported.swap(true, Ordering::Relaxed) {
+                    return;
+                }
+                (
+                    crate::auth::WAIT_MESSAGE,
+                    model::LoggingLevel::Info,
+                    progress.clone(),
+                )
+            }
+            crate::auth::CredentialNotice::Warning(message) => {
+                (message, model::LoggingLevel::Warning, None)
+            }
+        };
+        // rmcp declares the syslog levels in increasing severity.
+        let threshold = request_level.map_or_else(
+            || log_threshold.load(Ordering::Relaxed),
+            |level| level as u8,
         );
         let peer = peer.clone();
-        let progress = progress.clone();
         let message = message.to_owned();
         runtime.spawn(async move {
             if let Some(progress) = progress {
                 progress.send(None, message).await;
-            } else if !suppress_log {
+            } else if level as u8 >= threshold {
                 let _ = peer
                     .notify_logging_message(
-                        model::LoggingMessageNotificationParam::new(
-                            model::LoggingLevel::Info,
-                            json!(message),
-                        )
-                        .with_logger("githits.keychain"),
+                        model::LoggingMessageNotificationParam::new(level, json!(message))
+                            .with_logger("githits.keychain"),
                     )
                     .await;
             }

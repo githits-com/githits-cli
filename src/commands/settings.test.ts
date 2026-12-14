@@ -4,10 +4,7 @@ import type {
   Settings,
   SettingsService,
 } from "../services/settings-service.js";
-import {
-  createMockPromptService,
-  createMockTokenProvider,
-} from "../services/test-helpers.js";
+import { createMockPromptService } from "../services/test-helpers.js";
 import {
   registerSettingsCommand,
   type SettingsCommandDependencies,
@@ -51,11 +48,10 @@ function createDeps(
 ): TestDependencies {
   return {
     settingsService: createSettingsService(),
-    tokenProvider: createMockTokenProvider(),
+    refreshSession: mock(() => Promise.resolve({ saved: true })),
     promptService: createMockPromptService(),
     hasValidToken: true,
     mcpUrl: "https://mcp.githits.com",
-    staticApiToken: false,
     stdinIsTTY: true,
     stdoutIsTTY: true,
     ...overrides,
@@ -290,7 +286,7 @@ describe("settings commands", () => {
     const saveTerms = mock(() =>
       Promise.resolve({ ...SETTINGS, terms_required: false }),
     );
-    const forceRefresh = mock(() => Promise.resolve("refreshed-jwt"));
+    const forceRefresh = mock(() => Promise.resolve({ saved: true }));
     const confirm = mock(() => Promise.resolve(true));
     const output = spyOn(console, "log").mockImplementation(() => {});
 
@@ -298,7 +294,7 @@ describe("settings commands", () => {
       { json: true },
       createDeps({
         settingsService: createSettingsService({ acceptTerms: saveTerms }),
-        tokenProvider: createMockTokenProvider({ forceRefresh }),
+        refreshSession: forceRefresh,
         promptService: createMockPromptService({ confirm }),
       }),
     );
@@ -328,18 +324,13 @@ describe("settings commands", () => {
   });
 
   it("never refreshes a static ghi-* API token", async () => {
-    const forceRefresh = mock(() => Promise.resolve(undefined));
     const output = spyOn(console, "log").mockImplementation(() => {});
 
     await runTermsAcceptance(
       { yes: true, json: true },
-      createDeps({
-        staticApiToken: true,
-        tokenProvider: createMockTokenProvider({ forceRefresh }),
-      }),
+      createDeps({ refreshSession: undefined }),
     );
 
-    expect(forceRefresh).not.toHaveBeenCalled();
     expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject({
       accepted: true,
       token_refreshed: null,
@@ -353,9 +344,7 @@ describe("settings commands", () => {
     await runTermsAcceptance(
       { yes: true, json: true },
       createDeps({
-        tokenProvider: createMockTokenProvider({
-          forceRefresh: mock(() => Promise.reject(new Error("offline"))),
-        }),
+        refreshSession: mock(() => Promise.reject(new Error("offline"))),
       }),
     );
 
