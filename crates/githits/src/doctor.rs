@@ -338,10 +338,6 @@ impl Report {
             ("MCP URL", &self.services.mcp_url),
             ("API URL", &self.services.api_url),
             ("Accounts URL", &self.services.accounts_url),
-            (
-                "Code navigation URL (TypeScript)",
-                &self.services.code_navigation_url,
-            ),
         ] {
             let entry = format!("{name}: {}", probe.text());
             lines.push(if probe.source == "env" && probe.error.is_some() {

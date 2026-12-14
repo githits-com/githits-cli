@@ -57,5 +57,5 @@ fn invalid_transport(name: &str) -> String {
 }
 
 pub(crate) fn invalid_url(name: &str) -> String {
-    format!("Invalid {name}: expected an HTTPS URL or an HTTP loopback URL.")
+    format!("Invalid {name}: enter a full https:// URL.")
 }

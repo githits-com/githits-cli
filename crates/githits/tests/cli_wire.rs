@@ -2251,6 +2251,21 @@ fn save_auth_fixture(dir: &std::path::Path, scope: &str, expires: Option<&str>) 
 }
 
 #[test]
+fn login_reports_invalid_mcp_configuration_without_auth_recovery() {
+    let home = tempfile::tempdir().unwrap();
+    let result = file_auth_cli(home.path(), "bad-url")
+        .args(["login", "--no-browser"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(result.stderr).unwrap().trim(),
+        "Invalid GITHITS_MCP_URL: enter a full https:// URL. Correct GITHITS_MCP_URL, or unset it to use the default GitHits service."
+    );
+}
+
+#[test]
 fn login_explains_invalid_service_urls_without_echoing_them() {
     for (url, reason) in [
         (
@@ -2266,11 +2281,12 @@ fn login_explains_invalid_service_urls_without_echoing_them() {
             .args(["login", "--no-browser"])
             .output()
             .unwrap();
+        assert!(result.stdout.is_empty(), "unexpected login recovery");
         assert_eq!(result.status.code(), Some(1));
         assert_eq!(
             String::from_utf8(result.stderr).unwrap(),
             format!(
-                "Could not start sign-in: The sign-in service returned {reason}. Contact GitHits support.\n\n"
+                "Could not start sign-in: The sign-in service returned {reason}. Contact support@githits.com.\n\n"
             )
         );
         assert_eq!(server.join().unwrap().len(), 1);

@@ -317,6 +317,7 @@ fn storage_failure(error: Failure) -> Failure {
 
 fn start_failure(error: Failure) -> Failure {
     match error.code {
+        "INVALID_ARGUMENT" => error,
         "TIMEOUT" => protocol_error(
             "GitHits timed out while starting sign-in. Check your connection and proxy settings, then try again.",
         ),
@@ -350,7 +351,9 @@ pub(super) fn needs_login_recovery(error: &Failure) -> bool {
 }
 
 fn recovery(message: &str) {
-    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE) {
+    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE)
+        || message.ends_with(oauth::SERVICE_URL_ADVICE)
+    {
         return;
     }
     println!("Recovery steps:");
@@ -369,7 +372,9 @@ fn recovery(message: &str) {
 }
 
 pub(super) fn auto_login_recovery(message: &str) {
-    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE) {
+    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE)
+        || message.ends_with(oauth::SERVICE_URL_ADVICE)
+    {
         return;
     }
     if message == TIMEOUT_MESSAGE {

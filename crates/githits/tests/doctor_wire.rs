@@ -209,6 +209,7 @@ fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
             format!("https://user:{SENTINEL}@host.example.test/api?token={SENTINEL}#{SENTINEL}"),
         );
     let text = output(&mut cli);
+    assert!(!text.contains("Code navigation URL"));
     assert!(text.contains("Runtime: rust"));
     assert!(text.contains("API URL: Invalid GITHITS_PUBLIC_API_URL:"));
     assert!(text.contains("Accounts URL: Invalid GITHITS_ACCOUNTS_URL:"));

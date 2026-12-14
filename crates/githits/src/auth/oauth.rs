@@ -348,8 +348,11 @@ fn decode_tokens(
 }
 
 fn discovery_url(mcp_url: &str) -> Result<Url, Failure> {
-    let mut url = crate::service_url::parse(mcp_url, "GITHITS_MCP_URL")
-        .map_err(|error| configuration(&error))?;
+    let mut url = crate::service_url::parse(mcp_url, "GITHITS_MCP_URL").map_err(|error| {
+        configuration(&format!(
+            "{error} Correct GITHITS_MCP_URL, or unset it to use the default GitHits service."
+        ))
+    })?;
     url.set_path(&format!(
         "{}/.well-known/oauth-authorization-server",
         url.path().trim_end_matches('/')
@@ -397,22 +400,23 @@ pub(super) fn bounded_line(value: &str) -> String {
     String::from_utf16_lossy(&units)
 }
 
+pub(super) const SERVICE_URL_ADVICE: &str = "Contact support@githits.com.";
+
 fn oauth_url(value: &str) -> Result<Url, Failure> {
-    let url = Url::parse(value).map_err(|_| {
-        protocol_error("The sign-in service returned an invalid URL. Contact GitHits support.")
-    })?;
+    let invalid = |reason: &str| {
+        protocol_error(format!(
+            "The sign-in service returned {reason}. {SERVICE_URL_ADVICE}"
+        ))
+    };
+    let url = Url::parse(value).map_err(|_| invalid("an invalid URL"))?;
     let https = url.scheme() == "https";
     let loopback = url.scheme() == "http"
         && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if !(https || loopback) {
-        return Err(protocol_error(
-            "The sign-in service returned an insecure URL. Contact GitHits support.",
-        ));
+        return Err(invalid("an insecure URL"));
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err(protocol_error(
-            "The sign-in service returned a URL with a user name or password. Contact GitHits support.",
-        ));
+        return Err(invalid("a URL with a user name or password"));
     }
     Ok(url)
 }
@@ -509,7 +513,7 @@ mod tests {
         let error = discovery_url("https://fixture@mcp.example.test").unwrap_err();
         assert_eq!(
             error.message,
-            "Invalid GITHITS_MCP_URL: remove the user name and password."
+            "Invalid GITHITS_MCP_URL: remove the user name and password. Correct GITHITS_MCP_URL, or unset it to use the default GitHits service."
         );
     }
 
