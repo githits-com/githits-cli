@@ -45,6 +45,10 @@ Use `--no-browser` only if browser launch failed or the environment is headless.
 
 ## Keychain Or Storage Failure
 
+If a refreshed sign-in could not be saved, the current request can still
+succeed. Report the warning and check local auth before the next request.
+Follow the main skill's sign-in approval steps before starting a new login.
+
 If the CLI reports it cannot persist OAuth credentials, ask the user to unlock their system keychain and retry login.
 
 For automation or CI, the user can provide `GITHITS_API_TOKEN` in the environment outside chat. Do not ask them to paste the token into chat.

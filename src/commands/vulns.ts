@@ -96,7 +96,9 @@ function classify(result: VulnsResult): VulnsResult {
       retryable: false,
     };
   result.status = failed
-    ? lookup.advisory || connection?.entries.length
+    ? lookup.advisory ||
+      lookup.githubProjectRecords?.length ||
+      connection?.entries.length
       ? "partial"
       : "error"
     : "success";

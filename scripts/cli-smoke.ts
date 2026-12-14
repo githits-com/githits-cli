@@ -1223,6 +1223,7 @@ const PUBLIC_API_PKG_INFO_GAPS = new Set([
   "vulnerabilities.assessmentComplete",
   "vulnerabilities.assessmentReasons",
   "vulnerabilities.coverageGaps",
+  "vulnerabilities.corpusChecks",
 ]);
 
 const REFRESHING_PKG_INFO_FIELDS = [
@@ -1358,6 +1359,28 @@ function normalizePkgInfoComparisonText(text: string): string {
     .join("\n");
 }
 
+// Native REST has no per-corpus observations. Match only the GraphQL
+// formatter's scoped rows, keeping verdicts, actions and other evidence.
+function withoutCorpusRows(
+  actual: string,
+  expected: string,
+  known: string[],
+): string {
+  const row =
+    /^(?:OSV registry|CVE compatible import|GitHub project poll|OSV repository): [^\n]+(?:\n {2}(?:full |success |\d{4}-)[^\n]*)?(?:\n|$)/gm;
+  // Wrapped evidence continues at two spaces. Require corpus vocabulary
+  // throughout each continuation so an indented action still compares.
+  const compact =
+    /^(?:Records|Empty|Partial|Unavailable|Not checked): (?:OSV registry|CVE|GitHub project|OSV repo|vcpkg ports)\b[^\n]*(?:\n {2}(?:(?:OSV|registry|repo|CVE|GitHub|project|vcpkg|ports|Records|Empty|Partial|Unavailable|Not|checked|untracked|refresh|failed|partial|running|history|unavailable|no|poll|yet)\b|[ (),:|])+(?=$))*(?:\n|$)/gm;
+  if (!actual.match(compact) && expected.match(compact)) {
+    known.push("advisory corpus checks");
+    return expected.replace(compact, "").replace(/\n{3,}/g, "\n\n");
+  }
+  if (actual.match(row) || !expected.match(row)) return expected;
+  known.push("advisory corpus checks");
+  return expected.replace(row, "").replace(/\n{3,}/g, "\n\n");
+}
+
 export function comparePkgInfoText(
   actual: string,
   expected: string,
@@ -1384,7 +1407,9 @@ export function comparePkgInfoText(
     }
     return index === left.length;
   }
-  const baseline = normalizePkgInfoComparisonText(expected);
+  const baseline = normalizePkgInfoComparisonText(
+    withoutCorpusRows(actual, expected, diff.known),
+  );
   const native = normalizePkgInfoComparisonText(actual);
   if (
     !compareParts(
@@ -1582,13 +1607,17 @@ async function runPkgInfoCliSubset(options: CliSmokeOptions): Promise<void> {
   }
   assertJsonOutput(probe, "pkg info auth probe");
   await assertPkgInfoCli(env, options.target.kind === "native");
-  assertJsonErrorCode(
-    await runCliWithEnv(
-      ["pkg", "info", "npm:express@99999.0.0", "--json"],
-      env,
-    ),
-    "pkg info version not found",
-    "VERSION_NOT_FOUND",
+  const target = "npm:express@99999.0.0";
+  const missing = await runCliWithEnv(["pkg", "info", target, "--json"], env);
+  assert(missing.exitCode === 1, "pkg info missing version should fail");
+  const payload = parseJson(missing.stdout, "pkg info missing version");
+  assertRecord(payload, "pkg info missing version");
+  assert(
+    Array.isArray(payload.results) &&
+      payload.results.length === 1 &&
+      payload.results[0]?.target === target &&
+      payload.results[0]?.code === "VERSION_NOT_FOUND",
+    "expected a per-target VERSION_NOT_FOUND result",
   );
   await assertJsonParity(env, PKG_INFO_PARITY_FIXTURES);
   console.log("CLI pkg_info live smoke passed");
@@ -3782,20 +3811,35 @@ export function compareVulnerabilityJson(
   // REST only has a record locator. Verify that locator, even when GraphQL
   // has an original publication URL instead.
   const reference = structuredClone(expected);
-  const nativeRows = asComparisonRecord(actual)?.advisories;
-  const rows = asComparisonRecord(reference)?.advisories;
-  if (Array.isArray(nativeRows) && Array.isArray(rows)) {
-    for (const [index, row] of rows.entries()) {
-      if (
-        row.sourcePublisher &&
-        !nativeRows[index]?.sourcePublisher &&
-        typeof row.id === "string"
-      )
-        row.advisoryUrl = advisoryRecordUrl(row.id);
+  const summary = asComparisonRecord(asComparisonRecord(reference)?.summary);
+  if (
+    summary?.total === 0 &&
+    summary.corpusChecks &&
+    !asComparisonRecord(asComparisonRecord(actual)?.summary)?.corpusChecks
+  ) {
+    summary.sourceCoverage = "unknown";
+    summary.feedFreshness = "unknown";
+  }
+  for (const section of [undefined, "related"]) {
+    const owner = (report: unknown): Record<string, unknown> | undefined =>
+      section
+        ? asComparisonRecord(asComparisonRecord(report)?.[section])
+        : asComparisonRecord(report);
+    const nativeRows = owner(actual)?.advisories;
+    const rows = owner(reference)?.advisories;
+    if (Array.isArray(nativeRows) && Array.isArray(rows)) {
+      for (const [index, row] of rows.entries()) {
+        if (
+          row.sourcePublisher &&
+          !nativeRows[index]?.sourcePublisher &&
+          typeof row.id === "string"
+        )
+          row.advisoryUrl = advisoryRecordUrl(row.id);
+      }
     }
   }
   return compareJsonFields(actual, reference, (path) =>
-    /^(?:summary\.(?:assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|related|transitive|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
+    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|related|transitive|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
       path,
     ),
   );
@@ -3806,6 +3850,16 @@ export function compareVulnerabilityText(
   expected: string,
 ): PackageComparison {
   const known: string[] = [];
+  expected = withoutCorpusRows(actual, expected, known);
+  if (
+    known.length &&
+    /^No known direct vulnerabilities found(?:\.| \(.*\)\.)$/m.test(expected)
+  ) {
+    expected = expected.replace(
+      /^No known direct vulnerabilities found.*$/m,
+      "$&\nSource coverage and feed freshness unavailable.",
+    );
+  }
   // REST lacks the whole sample. Its optional publishers and prose may wrap
   // without indentation. Keep the edit date and coverage caveat independent.
   const sampleHeading = /^(?:Excluded example:|Non-affecting examples:)/m;
@@ -5968,6 +6022,22 @@ async function assertPkgInfoCli(
 ): Promise<void> {
   const runCli = (args: string[]): Promise<CommandResult> =>
     runCliWithEnv(args, env);
+  if (!publicApi) {
+    // Only the live GraphQL endpoint enforces the full batch complexity budget.
+    const targets = Array.from({ length: 30 }, (_, i) => [
+      "--package",
+      i % 2 ? "npm:express" : "npm:express@4.21.2",
+    ]).flat();
+    const batch = assertJsonOutput(
+      await runCli(["pkg", "info", ...targets, "--verbose", "--json"]),
+      "pkg info maximum batch",
+    );
+    assertRecord(batch, "pkg info maximum batch");
+    assert(
+      Array.isArray(batch.results) && batch.results.length === 30,
+      "expected all 30 package positions",
+    );
+  }
   const pkgInfoText = assertTerminalOutput(
     await runCli(["pkg", "info", "npm:express"]),
     "pkg info terminal",

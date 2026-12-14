@@ -188,7 +188,8 @@ the resolved version and opaque cursor for each selected advisory list. The nati
 When the REST summary supplies `coverage_gaps`, compact text groups unresolved
 advisory IDs by shared guidance and shows report-wide notices separately.
 Compact JSON counts gaps by check and reason under `summary.coverageGapCounts`
-and includes available advisory IDs. Verbose text shows the messages and
+and includes available advisory IDs. `summary.coverageNextSteps` retains distinct
+actions and retry times. Verbose text shows the messages and
 recovery steps. Verbose JSON preserves the check, reason, message, next step,
 and any advisory ID and retry time under `summary.coverageGaps`.
 Both offer a typed retry when the API supplies published version alternatives.
@@ -197,7 +198,7 @@ advisory source details and transitive assessments are unavailable through the
 native adapters.
 The native projection shares the direct scope, fix evidence, candidate status
 and unknown feed coverage semantics. The REST projection lacks the GraphQL
-publication sample and latest advisory edit. Native text and JSON omit those
+corpus checks, publication sample and latest advisory edit. Native text and JSON omit those
 fields and retain the advisory IDs supplied by REST.
 
 Use the `pkg_changelog` definition and deserialize tool arguments as
@@ -534,8 +535,10 @@ exchange reports a retryable `TIMEOUT` before an example request can be
 accepted. On the Rust forced-refresh path after a bearer rejection, a refresh
 network failure also reports a retryable `TIMEOUT`. OAuth throttling reports
 `RATE_LIMITED` with any Retry-After delay. A local credential storage failure
-during that refresh, including a failed save of rotated tokens, reports
-`UNKNOWN` with the storage message. A failed credential exchange that
+before the exchange during that refresh reports `UNKNOWN` with the storage
+message. A failed save of rotated tokens does not fail the request: it
+continues with the new token and the host reports once that the sign-in could
+not be saved. A failed credential exchange that
 does not yield a transport, keychain, storage or rate-limit error keeps the
 original authentication or terms rejection. A
 failed refresh never triggers a second example POST. The Rust hosts also direct

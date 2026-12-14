@@ -50,7 +50,10 @@ export async function renderPackageSummaryBatch(
       `Package info batches accept 1 to ${PACKAGE_SUMMARY_MAX_TARGETS} targets.`,
     );
   const json = options.format === "json";
-  const includeVerboseFields = json || options.verbose === true;
+  const fields = {
+    includeVerboseFields: json || options.verbose === true,
+    ...(json && !options.verbose ? { compactJson: true } : {}),
+  };
   let items: PackageSummaryBatchItem[];
   if (service.packageSummaryBatch) {
     items = await service.packageSummaryBatch(
@@ -58,7 +61,7 @@ export async function renderPackageSummaryBatch(
         targets: targets.map((target) =>
           parsePackageSummaryTarget(target.trim()),
         ),
-        includeVerboseFields,
+        ...fields,
       },
       ...serviceRequestArgs(signal),
     );
@@ -67,7 +70,7 @@ export async function renderPackageSummaryBatch(
     const params = parsePackageSummaryTarget(input.trim());
     try {
       const info = await service.packageSummary(
-        { ...params, includeVerboseFields },
+        { ...params, ...fields },
         ...serviceRequestArgs(signal),
       );
       items = [{ info }];

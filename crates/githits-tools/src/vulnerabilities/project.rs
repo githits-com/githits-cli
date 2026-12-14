@@ -44,14 +44,31 @@ impl VulnerabilityOutcome {
             if self.query.include_bundled_details {
                 summary["coverageGaps"] = json!(counts.coverage_gaps);
             } else {
+                let mut steps = Vec::new();
                 let mut gap_counts = BTreeMap::new();
                 for gap in &counts.coverage_gaps {
+                    let step = (&gap.next_step, &gap.retry_at);
+                    if !steps.contains(&step) {
+                        steps.push(step);
+                    }
                     let (count, ids) = gap_counts
                         .entry((&gap.check, &gap.reason))
                         .or_insert((0_u64, BTreeSet::new()));
                     *count += 1;
                     ids.extend(gap.advisory_id.iter());
                 }
+                summary["coverageNextSteps"] = Value::Array(
+                    steps
+                        .into_iter()
+                        .map(|(next, retry)| {
+                            let mut step = json!({"nextStep":next});
+                            if let Some(at) = retry {
+                                step["retryAt"] = json!(at);
+                            }
+                            step
+                        })
+                        .collect(),
+                );
                 summary["coverageGapCounts"] = Value::Array(
                     gap_counts
                         .into_iter()
@@ -126,9 +143,11 @@ impl VulnerabilityOutcome {
                     "artifactDigest":group.artifact_digest,
                     "matchBasis":group.match_basis.as_ref().map(|basis| basis.to_ascii_uppercase()),
                     "uncertaintyFlags":group.uncertainty_flags.as_ref().map(|flags| flags.iter().map(|flag| flag.to_ascii_uppercase()).collect::<Vec<_>>()),
-                    "upstreamCommit":group.upstream_commit,
                     "advisoryCount":group.advisory_count,
                 }));
+                if self.query.include_bundled_details || group.upstream_commit.is_some() {
+                    projected["upstreamCommit"] = json!(group.upstream_commit);
+                }
                 if self.query.include_bundled_details {
                     projected["memberPaths"] = json!(group.member_paths);
                     let scores: HashMap<_, _> = bundled_scores(group).collect();

@@ -209,7 +209,6 @@ export function createMockAuthStorage(
   return {
     loadTokens: mock(() => Promise.resolve(null)),
     saveTokens: mock(() => Promise.resolve()),
-    saveTokensIfUnchanged: mock(() => Promise.resolve(true)),
     clearTokens: mock(() => Promise.resolve()),
     clearTokensIfUnchanged: mock(() => Promise.resolve(true)),
     clearActiveTokensIfUnchanged: mock(() => Promise.resolve(true)),

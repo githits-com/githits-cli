@@ -38,6 +38,12 @@ limits appear as `securityError` in JSON. Preserve that uncertainty and use
 `pkg vulns` when you need advisory-level evidence. For unresolved findings,
 follow the suggested exact-release `pkg vulns --scope unknown` call.
 
+When available, `pkg info` and `pkg vulns` show which advisory sources were
+checked for the release. A source can have records and no applicable findings.
+Keep partial, unavailable and unchecked sources unresolved. Use `--verbose`
+for per-source refresh times. Compact JSON keys `corpusChecks` by source.
+Verbose JSON returns an array of observations.
+
 Default output includes lifecycle warnings for the selected release and applicable
 package-wide findings. Use `--verbose` for the full publisher explanation and
 source evidence. Treat publisher advice as evidence to verify before migrating.
@@ -56,7 +62,7 @@ Swift package targets use `swift:github.com/<owner>/<repo>` or `swift:gitlab.com
 
 ## Advisory ID Lookup (CLI-only)
 
-`githits vulns <ids...>` looks up CVE/OSV IDs and reports affected packages,
+`githits vulns <ids...>` looks up CVE, OSV and GHSA IDs and reports affected packages,
 source-attributed ranges/fixes, and acquisition or pagination limits. IDs are
 case-sensitive; preserve returned IDs and aliases rather than silently changing
 case. Multiple IDs retain input order and independent outcomes.
@@ -67,6 +73,11 @@ Markdown, schema version, related/upstream IDs and credits, also with `--json`.
 Partial results remain usable but exit nonzero; preserve diagnostics and coverage
 limits. Source fix lists are not verified releases or safe-upgrade advice.
 
+For an exact `GHSA-` ID, inspect `githubProjectRecords` even if OSV returns
+`NOT_FOUND`. Preserve the partial status and cite the project original.
+Only nonempty `patchedVersions` in a project declaration reports a patch.
+An exclusive upper bound alone does not establish a fix.
+
 Use a returned package target with an installed version in `githits pkg vulns`
 for applicability. Go results can identify an import path or toolchain: establish
 the module or Go release first. Unknown registries and unverified Swift providers
@@ -75,7 +86,7 @@ successful lookup establishes safety. This command has no MCP equivalent.
 
 ## Vulnerabilities
 
-`githits pkg vulns <registry:name[@version]>` lists known OSV/CVE advisories. Omit the version for latest.
+`githits pkg vulns <registry:name[@version]>` lists known advisories. Omit the version for latest.
 
 Flags: `--severity low|medium|high|critical`, `--scope affected|non_affecting|unknown|all`, `--include-withdrawn`, `--transitive`, `--details`, `--verbose`, `--json`.
 

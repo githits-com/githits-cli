@@ -1957,3 +1957,80 @@ it("accounts for inline publisher links without masking range changes", () => {
       .unexpected,
   ).toEqual(["terminal text"]);
 });
+
+it("checks native unknown coverage and counts when GraphQL supplies scoped checks", () => {
+  const verdict = "No known direct vulnerabilities found.";
+  const caveat = "Source coverage and feed freshness unavailable.";
+  const checks = "Empty: OSV registry, GitHub project (untracked)";
+  const wrapped =
+    "Records: OSV registry, CVE, OSV repo | Empty: GitHub project\n  (untracked)";
+  expect(
+    comparePkgInfoText("Overview", `Overview\n\n${wrapped}`).unexpected,
+  ).toEqual([]);
+  expect(
+    compareVulnerabilityText(`${verdict}\n${caveat}`, `${verdict}\n${wrapped}`)
+      .unexpected,
+  ).toEqual([]);
+  expect(
+    comparePkgInfoText("Overview", `Overview\n\n${wrapped}\n  Check a release`)
+      .unexpected,
+  ).not.toEqual([]);
+  expect(
+    compareVulnerabilityText(
+      `${verdict}\n${caveat}`,
+      `${verdict}\nOSV registry: no records, success 2026-12-01 10:15Z`,
+    ).unexpected,
+  ).toEqual([]);
+  expect(
+    compareVulnerabilityText(`${verdict}\n${caveat}`, `${verdict}\n${checks}`)
+      .unexpected,
+  ).toEqual([]);
+  expect(
+    compareVulnerabilityText(verdict, `${verdict}\n${checks}`).unexpected,
+  ).toEqual(["terminal text"]);
+  expect(
+    comparePkgInfoText("Overview", `Overview\n\n${checks}`).unexpected,
+  ).toEqual([]);
+  const reference = {
+    summary: { total: 0, corpusChecks: { OSV_PACKAGES: { state: "EMPTY" } } },
+  };
+  const native = {
+    summary: { total: 0, sourceCoverage: "unknown", feedFreshness: "unknown" },
+  };
+  expect(compareVulnerabilityJson(native, reference).unexpected).toEqual([]);
+  expect(
+    compareVulnerabilityJson(
+      { summary: { ...native.summary, total: 1 } },
+      reference,
+    ).unexpected,
+  ).toEqual(["summary.total"]);
+});
+
+it("checks related REST locators independently of GraphQL publisher links", () => {
+  const id = "CVE-2022-24999";
+  const related = (url: string, publisher?: string) => ({
+    related: {
+      advisories: [
+        {
+          id,
+          advisoryUrl: url,
+          ...(publisher ? { sourcePublisher: publisher } : {}),
+        },
+      ],
+    },
+  });
+  const reference = related(
+    "https://nvd.nist.gov/vuln/detail/CVE-2022-24999",
+    "OSV",
+  );
+  expect(
+    compareVulnerabilityJson(
+      related("https://www.cve.org/CVERecord?id=CVE-2022-24999"),
+      reference,
+    ).unexpected,
+  ).toEqual([]);
+  expect(
+    compareVulnerabilityJson(related("https://example.org/wrong"), reference)
+      .unexpected,
+  ).toEqual(["related.advisories.0.advisoryUrl"]);
+});

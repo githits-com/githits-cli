@@ -37,6 +37,13 @@ import {
 } from "../shared/pkgseer-registry.js";
 import type { ClientHeaderBuilder } from "../shared/request-headers.js";
 import {
+  COMPACT_CORPUS_FIELDS,
+  CORPUS_FIELDS,
+  type CorpusCheck,
+  corpusChecksSchema,
+  postAdvisoryQuery,
+} from "./advisory-evidence.js";
+import {
   ADVISORY_PUBLICATIONS_FIELDS,
   type AdvisoryPublication,
   advisoryPublicationsSchema,
@@ -80,6 +87,7 @@ import {
   type VersionRefRecovery,
 } from "./version-ref-recovery.js";
 import {
+  VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
@@ -102,6 +110,7 @@ export interface PackageSummaryTarget {
 export interface PackageSummaryParams extends PackageSummaryTarget {
   /** Include verbose/json-only fields such as recent advisories and changes. */
   includeVerboseFields?: boolean;
+  compactJson?: boolean;
 }
 
 export const PACKAGE_SUMMARY_MAX_TARGETS = 30;
@@ -109,6 +118,7 @@ export const PACKAGE_SUMMARY_MAX_TARGETS = 30;
 export interface PackageSummaryBatchParams {
   targets: readonly PackageSummaryTarget[];
   includeVerboseFields?: boolean;
+  compactJson?: boolean;
 }
 
 export interface PackageSummaryBatchFieldError extends PkgseerErrorDetails {
@@ -224,6 +234,7 @@ export interface PackageSecurityOverview {
   assessmentStatus?: string;
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
+  corpusChecks?: CorpusCheck[];
   coverageGaps?: VulnerabilityCoverageGap[];
   unknownVulnerabilityCount?: number;
   recentVulnerabilities?: VulnerabilityOverview[];
@@ -370,7 +381,9 @@ export interface VulnerabilitySecurityDetails {
   }[];
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
+  corpusChecks?: CorpusCheck[];
   coverageGaps?: VulnerabilityCoverageGap[];
+  coverageNextSteps?: Pick<VulnerabilityCoverageGap, "nextStep" | "retryAt">[];
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
@@ -1361,6 +1374,7 @@ const packageInfoSecuritySchema = z.object({
   assessmentStatus: z.string(),
   assessmentComplete: z.boolean(),
   assessmentReasons: z.array(z.string()),
+  corpusChecks: corpusChecksSchema,
   coverageGaps: z.array(vulnerabilityCoverageGapSchema).optional(),
   affectedVulnerabilityCount: z.number().int().nonnegative(),
   unknownVulnerabilityCount: z.number().int().nonnegative(),
@@ -1437,7 +1451,18 @@ const packageInfoOverviewGraphQLResponseSchema = z.object({
   errors: z.array(graphQLErrorSchema).optional(),
 });
 
-function packageInfoOverviewQuery(explicitSelection: boolean): string {
+function overviewCorpusFields(
+  params: PackageSummaryParams | PackageSummaryBatchParams,
+): string {
+  return params.compactJson || params.includeVerboseFields === false
+    ? COMPACT_CORPUS_FIELDS
+    : CORPUS_FIELDS;
+}
+
+function packageInfoOverviewQuery(
+  explicitSelection: boolean,
+  corpusFields: string,
+): string {
   return `
 query PackageInfoOverview(
   $registry: Registry!
@@ -1494,7 +1519,7 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      ${VULNERABILITY_COVERAGE_GAPS_FIELDS}
+      ${corpusFields} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1507,11 +1532,20 @@ query PackageInfoOverview(
 }`;
 }
 
+// The batch preserves input positions. Reuse the two request echoes to stay
+// within the 30-target budget while retaining server-resolved names and versions.
+const packageInfoBatchItemSchema = packageInfoOverviewSchema.extend({
+  package: packageInfoIdentitySchema.omit({ registry: true }),
+  selectedVersion: packageInfoOverviewSchema.shape.selectedVersion.omit({
+    requestedVersion: true,
+  }),
+});
+
 const packageInfoBatchGraphQLResponseSchema = z.object({
   data: z
     .object({
       packageInfoBatch: z
-        .array(z.object({ info: packageInfoOverviewSchema.nullable() }))
+        .array(z.object({ info: packageInfoBatchItemSchema.nullable() }))
         .nullable()
         .optional(),
     })
@@ -1521,13 +1555,12 @@ const packageInfoBatchGraphQLResponseSchema = z.object({
 });
 
 // Keep the qualified backend projection within the 30-target complexity limit.
-const PACKAGE_INFO_BATCH_QUERY = `
+const packageInfoBatchQuery = (params: PackageSummaryBatchParams): string => `
 query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!) {
   packageInfoBatch(targets: $targets) {
     info {
       package {
         name
-        registry
         description
         homepage
         repositoryUrl
@@ -1548,7 +1581,6 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         }
       }
       selectedVersion {
-        requestedVersion
         resolvedVersion
         isLatest
         publishedAt
@@ -1593,7 +1625,8 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentStatus
         assessmentComplete
         assessmentReasons
-        ${VULNERABILITY_COVERAGE_GAPS_FIELDS}
+        ${overviewCorpusFields(params)}
+        ${params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_GUIDANCE : VULNERABILITY_COVERAGE_GAPS_FIELDS}
         affectedVulnerabilityCount
         unknownVulnerabilityCount
       }
@@ -3498,7 +3531,10 @@ export class PackageIntelligenceServiceImpl
   ): Promise<PackageSummary> {
     return this.requestPackageOverview(
       "pkg-intel.summary.request",
-      packageInfoOverviewQuery(params.version !== undefined),
+      packageInfoOverviewQuery(
+        params.version !== undefined,
+        overviewCorpusFields(params),
+      ),
       {
         registry: params.registry,
         name: params.packageName,
@@ -3522,7 +3558,7 @@ export class PackageIntelligenceServiceImpl
       );
     return this.requestPackageOverview(
       "pkg-intel.summary-batch.request",
-      PACKAGE_INFO_BATCH_QUERY,
+      packageInfoBatchQuery(params),
       {
         targets: params.targets.map(({ registry, packageName, version }) => ({
           registry,
@@ -3552,7 +3588,7 @@ export class PackageIntelligenceServiceImpl
         executeWithToken: async (token) => {
           let response: PkgseerGraphqlResponse;
           try {
-            response = await postPkgseerGraphql({
+            response = await postAdvisoryQuery({
               endpointUrl: this.endpointUrl,
               token,
               query,
@@ -3629,20 +3665,30 @@ export class PackageIntelligenceServiceImpl
     }
     if (globalErrors.length) throw this.createGraphQLError(globalErrors);
 
-    return data.map(({ info }, index) => {
+    return data.map(({ info: item }, index) => {
       const errors = itemErrors[index] ?? [];
       for (const error of errors) {
         const mapped = this.createGraphQLError([error]);
         // Bad selectors are reported at the rejected position; admission is global.
         if (isOverviewAdmissionError(mapped)) throw mapped;
       }
-      if (!info || errors.some(({ path }) => path?.length === 3)) {
+      if (!item || errors.some(({ path }) => path?.length === 3)) {
         return {
           error: errors.length
             ? this.createGraphQLError(errors)
             : malformedPackageOverviewBatch(),
         };
       }
+      const target = targets[index];
+      if (!target) throw malformedPackageOverviewBatch();
+      const info = {
+        ...item,
+        package: { ...item.package, registry: target.registry },
+        selectedVersion: {
+          ...item.selectedVersion,
+          requestedVersion: target.version ?? null,
+        },
+      };
       const overviewErrors: PackageIntelligenceGraphQLResponseError[] = [];
       const fieldErrors: PackageSummaryBatchFieldError[] = [];
       for (const error of errors) {
@@ -3657,7 +3703,7 @@ export class PackageIntelligenceServiceImpl
         info: this.normalizePackageSummary(
           info,
           overviewErrors,
-          targets[index]?.version !== undefined,
+          target.version !== undefined,
         ),
         ...(fieldErrors.length ? { fieldErrors } : {}),
       };
@@ -3776,6 +3822,7 @@ export class PackageIntelligenceServiceImpl
                     assessmentStatus: assessment.assessmentStatus,
                     assessmentComplete: assessment.assessmentComplete,
                     assessmentReasons: assessment.assessmentReasons,
+                    corpusChecks: assessment.corpusChecks,
                     coverageGaps: assessment.coverageGaps,
                     unknownVulnerabilityCount:
                       assessment.unknownVulnerabilityCount,
@@ -3864,7 +3911,7 @@ export class PackageIntelligenceServiceImpl
       request: async ({ query, variables }) => {
         let response: PkgseerGraphqlResponse;
         try {
-          response = await postPkgseerGraphql({
+          response = await postAdvisoryQuery({
             endpointUrl: this.endpointUrl,
             token,
             query,

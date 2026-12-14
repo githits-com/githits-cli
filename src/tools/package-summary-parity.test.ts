@@ -140,6 +140,7 @@ describe("package_summary parity", () => {
             registry: "PUB",
             packageName,
             includeVerboseFields: true,
+            compactJson: true,
           },
         ],
         [
@@ -147,6 +148,7 @@ describe("package_summary parity", () => {
             registry: "PUB",
             packageName,
             includeVerboseFields: true,
+            compactJson: true,
           },
         ],
       ]);
@@ -278,6 +280,7 @@ describe("package_summary parity", () => {
           registry: "NPM",
           packageName: "express",
           includeVerboseFields: true,
+          compactJson: true,
         },
       ],
       [
@@ -285,6 +288,7 @@ describe("package_summary parity", () => {
           registry: "NPM",
           packageName: "express",
           includeVerboseFields: true,
+          compactJson: true,
         },
       ],
     ]);
@@ -456,14 +460,17 @@ describe("package_summary parity", () => {
       expect(cli).not.toHaveProperty("vulnerabilities.recent");
       expect(cli).not.toHaveProperty("recentChanges");
       expect(packageSummary.mock.calls).toEqual(
-        [false, false, true, true, true, true].map((includeVerboseFields) => [
-          {
-            registry: "NPM",
-            packageName: name,
-            version: requestedVersion,
-            includeVerboseFields,
-          },
-        ]),
+        [false, false, true, true, true, true].map(
+          (includeVerboseFields, index) => [
+            {
+              registry: "NPM",
+              packageName: name,
+              version: requestedVersion,
+              includeVerboseFields,
+              ...(index >= 4 ? { compactJson: true } : {}),
+            },
+          ],
+        ),
       );
     },
   );
@@ -646,6 +653,7 @@ describe("cargo CLI/MCP parity", () => {
           registry: "CRATES",
           packageName: "serde",
           includeVerboseFields: true,
+          compactJson: true,
         },
       ]);
     for (const output of outputs) expect(output).toEqual(outputs[0]);

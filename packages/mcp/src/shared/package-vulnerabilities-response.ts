@@ -43,6 +43,16 @@ import type {
 } from "@githits/core-internal";
 import { toPkgseerRegistryLowercase } from "@githits/core-internal";
 import {
+  type CorpusEvidence,
+  corpusEvidence,
+  formatCorpusChecks,
+} from "./advisory-corpus.js";
+import {
+  COMPACT_ADVISORY_ID_LIMIT,
+  formatAdvisoryIds,
+  formatCompactCoverageGaps,
+} from "./advisory-coverage.js";
+import {
   AdvisoryPublicationLinks,
   primaryPublication,
 } from "./advisory-publication-links.js";
@@ -172,11 +182,13 @@ export interface LeanVulnerabilitySummary {
   latestAdvisoryModifiedAt?: string;
   nonAffectingExamples?: ExcludedAdvisory[];
   samplePublishers?: string[];
+  corpusChecks?: CorpusEvidence;
   sourceCoverage?: "unknown";
   feedFreshness?: "unknown";
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
   coverageGaps?: VulnerabilityCoverageGap[];
+  coverageNextSteps?: Pick<VulnerabilityCoverageGap, "nextStep" | "retryAt">[];
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
   /** Affected advisories for the inspected version. Kept for compatibility. */
   total: number;
@@ -518,10 +530,14 @@ function buildSummary(
     summary.unknownVulnerabilityCount = security.unknownVulnerabilityCount;
     summary.assessmentStatus = security.assessmentStatus;
     summary.assessmentComplete = security.assessmentComplete;
+    if (security.corpusChecks?.length)
+      summary.corpusChecks = corpusEvidence(security.corpusChecks, compact);
     if (!compact || security.assessmentReasons?.length)
       summary.assessmentReasons = security.assessmentReasons;
     if (security.coverageGaps?.length)
       summary.coverageGaps = security.coverageGaps;
+    if (security.coverageNextSteps?.length)
+      summary.coverageNextSteps = security.coverageNextSteps;
     if (security.coverageGapCounts?.length)
       summary.coverageGapCounts = security.coverageGapCounts;
   }
@@ -531,8 +547,10 @@ function buildSummary(
   }
 
   if (total === 0) {
-    summary.sourceCoverage = "unknown";
-    summary.feedFreshness = "unknown";
+    if (!security?.corpusChecks?.length) {
+      summary.sourceCoverage = "unknown";
+      summary.feedFreshness = "unknown";
+    }
     if (security?.latestAdvisoryModifiedAt)
       summary.latestAdvisoryModifiedAt = security.latestAdvisoryModifiedAt;
     const sample = security?.nonAffectingExamples;
@@ -1271,7 +1289,7 @@ export function formatPackageVulnerabilitiesTerminal(
     ...(gaps.length && verbose
       ? [
           "Advisory coverage gaps",
-          ...gaps.map(({ message }) => sanitizeProse(message)),
+          ...new Set(gaps.map(({ message }) => sanitizeProse(message))),
           ...new Set(
             gaps.map(({ nextStep, retryAt }) =>
               sanitizeProse(
@@ -1284,6 +1302,12 @@ export function formatPackageVulnerabilitiesTerminal(
   ]
     .flatMap((line) => wrapTerminalProse(line, width))
     .join("\n");
+  const corpus = formatCorpusChecks(
+    report.security?.corpusChecks,
+    width,
+    verbose,
+    gaps,
+  );
   const headerLine = formatHeader(payload, useColors);
   const requestedLine = payload.requestedVersion
     ? dim(
@@ -1329,6 +1353,7 @@ export function formatPackageVulnerabilitiesTerminal(
     lines.push(
       ...wrapTerminalProse(formatNoAffectedVulnerabilitiesLine(payload), width),
     );
+    lines.push(...corpus);
     if (excluded?.length) lines.push("Non-affecting examples:", ...excluded);
     if (!verbose && sample?.length) {
       const example = compactExample(sample, payload.version);
@@ -1363,6 +1388,7 @@ export function formatPackageVulnerabilitiesTerminal(
         ),
       );
     if (
+      !corpus.length &&
       !payload.filter &&
       payload.version &&
       payload.summary.assessmentStatus !== "UNSUPPORTED"
@@ -1405,6 +1431,7 @@ export function formatPackageVulnerabilitiesTerminal(
   headerBlock.push(
     ...formatAssessmentLines(payload, surface, options.terminalWidth),
   );
+  headerBlock.push(...corpus);
   blocks.push(headerBlock.join("\n"));
 
   if (directBlock) blocks.push(directBlock);
@@ -1570,8 +1597,6 @@ function formatBundledGroups(
   return sources ? `${text}\n\n${sources}` : text;
 }
 
-const COMPACT_ADVISORY_ID_LIMIT = 3;
-
 const BUNDLED_MATCH_WORDING = new Map([
   ["LINKED_CODE", "linked into the binary"],
   ["VERIFIED_NESTED_PACKAGE", "nested package verified"],
@@ -1586,154 +1611,6 @@ const BUNDLED_FLAG_WORDING = new Map([
     "requires an optional feature that may be disabled",
   ],
 ]);
-
-function formatAdvisoryIds(ids: readonly string[]): string {
-  const list = ids
-    .slice(0, COMPACT_ADVISORY_ID_LIMIT)
-    .map(sanitizeIdentity)
-    .join(", ");
-  const hidden = ids.length - COMPACT_ADVISORY_ID_LIMIT;
-  return hidden > 0 ? `${list} +${hidden} more` : list;
-}
-
-type GapWording = { condition: string } & (
-  | { check: string }
-  | { nextStep: string }
-);
-
-const COMPACT_GAP_WORDING = new Map<string, GapWording>([
-  [
-    "diverged_git_fix_boundary",
-    {
-      condition: "fix status uncertain",
-      check: "affected releases or patch history",
-    },
-  ],
-  [
-    "invalid_range",
-    {
-      condition: "affected versions unclear",
-      check: "the publisher's release ranges",
-    },
-  ],
-  [
-    "exact_publisher_unproved",
-    {
-      condition: "repository identity unverified",
-      nextStep: "Retry when it is available.",
-    },
-  ],
-  [
-    "source_unavailable",
-    {
-      condition: "release source unavailable",
-      check: "the package and maintainer advisories",
-    },
-  ],
-  [
-    "related_component_unproved",
-    {
-      condition: "component inclusion unverified",
-      check: "the shipped files and patches",
-    },
-  ],
-]);
-
-function formatCompactCoverageGaps(
-  gaps: readonly VulnerabilityCoverageGap[],
-): string[] {
-  const byAdvisory = new Map<string, VulnerabilityCoverageGap[]>();
-  const reportWide = new Set<string>();
-  let advisoryChecks = 0;
-  for (const gap of gaps) {
-    if (!gap.advisoryId) {
-      reportWide.add(formatGapGuidance([gap]));
-      continue;
-    }
-    advisoryChecks += 1;
-    const checks = byAdvisory.get(gap.advisoryId) ?? [];
-    checks.push(gap);
-    byAdvisory.set(gap.advisoryId, checks);
-  }
-  const lines =
-    advisoryChecks > 0
-      ? [
-          `${advisoryChecks} unresolved advisory ${advisoryChecks === 1 ? "check" : "checks"}`,
-        ]
-      : [];
-  const byGuidance = new Map<string, string[]>();
-  const advisories = [...byAdvisory].sort(([left], [right]) =>
-    left < right ? -1 : left > right ? 1 : 0,
-  );
-  for (const [id, gaps] of advisories) {
-    const guidance = formatGapGuidance(gaps);
-    const ids = byGuidance.get(guidance) ?? [];
-    ids.push(id);
-    byGuidance.set(guidance, ids);
-  }
-  for (const [guidance, ids] of byGuidance) {
-    const list = formatAdvisoryIds(ids);
-    const label =
-      ids.length > COMPACT_ADVISORY_ID_LIMIT ? `${ids.length} (${list})` : list;
-    lines.push(`  ${label}: ${guidance}`);
-  }
-  return lines.concat([...reportWide].sort());
-}
-
-function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {
-  const conditions = new Set<string>();
-  const checks = new Set<string>();
-  const steps = new Set<string>();
-  const details = new Set<string>();
-  const ordered = [...gaps].sort((a, b) =>
-    a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0,
-  );
-  for (const gap of ordered) {
-    const known = COMPACT_GAP_WORDING.get(gap.reason);
-    const retryMs = gap.retryAt ? Date.parse(gap.retryAt) : Number.NaN;
-    const retry = Number.isFinite(retryMs)
-      ? new Date(retryMs).toISOString().slice(0, 16).replace("T", " ")
-      : undefined;
-    if (known && !retry) {
-      conditions.add(known.condition);
-      if ("check" in known) checks.add(known.check);
-      else steps.add(known.nextStep);
-      continue;
-    }
-    // The compact heading already shows the ID prefixed by the backend.
-    const prefix = gap.advisoryId ? `${gap.advisoryId} — ` : undefined;
-    const message =
-      prefix && gap.message.startsWith(prefix)
-        ? gap.message.slice(prefix.length)
-        : gap.message;
-    const guidance = known
-      ? `${coverageConditionSentence(known.condition)} ${"check" in known ? `Check ${known.check}.` : known.nextStep}`
-      : sanitizeProse(`${message} ${gap.nextStep}`);
-    details.add(
-      retry
-        ? `${guidance.replace(/\.$/, "")} (retry after ${retry} UTC).`
-        : guidance,
-    );
-  }
-  return [
-    ...(conditions.size
-      ? [coverageConditionSentence(joinGapPhrases(conditions))]
-      : []),
-    ...(checks.size ? [`Check ${joinGapPhrases(checks)}.`] : []),
-    ...steps,
-    ...details,
-  ].join(" ");
-}
-
-function coverageConditionSentence(condition: string): string {
-  return `${condition.charAt(0).toUpperCase()}${condition.slice(1)}.`;
-}
-
-function joinGapPhrases(phrases: ReadonlySet<string>): string {
-  const items = [...phrases];
-  if (items.length < 2) return items.join("");
-  return `${items.slice(0, -1).join(", ")}${items.length > 2 ? "," : ""} and ${items.at(-1)}`;
-}
 
 /** Package presentation owns group order; raw source JSON remains in backend order. */
 function sourceReportDisplay(
@@ -2337,7 +2214,12 @@ function formatAdvisoryLines(
       `${advisory.fixedIn.map(sanitizeIdentity).join(", ")} (source-reported)`,
     );
   } else if (advisory.fixEvidence === "not_reported") {
-    pushRow("fix", "none reported");
+    pushRow(
+      "fix",
+      matched?.some((range) => /<\s*\d/.test(range))
+        ? "none reported (upper bound only)"
+        : "none reported",
+    );
   }
   const sourceFix = advisory.verifiedSourceFix;
   if (sourceFix) {
