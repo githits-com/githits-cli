@@ -97,6 +97,13 @@ class Fixture(BaseHTTPRequestHandler):
             if self.server.mode == "daily":
                 self.reply({"code": "RATE_LIMITED", "detail": "Research daily request limit exceeded",
                             "rate_limit_scope": "daily"}, 429)
+            elif self.server.mode == "terms":
+                self.reply({"code": "TERMS_ACCEPTANCE_REQUIRED", "detail": "Accept terms."}, 403)
+            elif self.server.mode == "reauth":
+                self.reply({"code": "REAUTH_REQUIRED", "detail": "Provider expired."}, 401)
+            elif self.server.mode == "hint":
+                self.reply({"code": "VALIDATION_ERROR", "detail": "Invalid target.",
+                            "hint": "Try this command:\ngithits pkg info npm:express"}, 400)
             elif path == RESEARCH_STREAM:
                 frame = f"event: result\ndata: {json.dumps(RESEARCH_ANSWER)}\n\n"
                 self.reply_bytes(frame.encode(), 200, "text/event-stream")
@@ -359,10 +366,29 @@ def check_research_terminal(server, entry, research_path):
                                    stderr_width=24, seed="env")
     assert code == 0 and calls.count(("POST", research_path)) == 1
     frames = terminal.split("\x1b[2K")[1:-1]
-    assert frames and all(len(frame) <= 24 for frame in frames), frames
+    assert frames and all(len(frame) <= 24 and frame.endswith("...") for frame in frames), frames
     assert RESEARCH_ANSWER["display_markdown"] in terminal
 
     if research_path == RESEARCH_STREAM:
+        code, stdout, stderr, calls = run(
+            server, entry, ["research", "github:org/repo#release  candidate", "why"],
+            tty=(False, False), stderr_width=24,
+        )
+        assert code == 1 and not stdout and not calls
+        assert '"github:org/repo@release  candidate"' in stderr
+        code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, tty=(False, False),
+                                          stderr_width=24, seed="env", mode="terms")
+        assert code == 1 and not stdout and calls == [("POST", research_path)]
+        assert "githits settings terms accept" in [line.strip() for line in stderr.splitlines()]
+        code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, tty=(False, False),
+                                          stderr_width=24, seed="env", mode="reauth")
+        assert code == 1 and not stdout and calls == [("POST", research_path)]
+        assert "Sign in again in the GitHits app" in " ".join(stderr.split())
+        assert all(len(line) <= 24 for line in stderr.splitlines())
+        code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, tty=(False, False),
+                                          stderr_width=24, seed="env", mode="hint")
+        assert code == 1 and not stdout and calls == [("POST", research_path)]
+        assert "githits pkg info npm:express" in [line.strip() for line in stderr.splitlines()]
         code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, tty=(False, False),
                                           stderr_width=24, seed="env", mode="daily")
         assert code == 1 and not stdout and calls == [("POST", research_path)]

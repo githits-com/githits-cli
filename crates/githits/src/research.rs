@@ -130,8 +130,8 @@ impl ResearchArgs {
                 }
             }
             Err(mut failure) => {
-                crate::auth::add_terms_action(&mut failure.error);
                 let output = if json {
+                    crate::auth::add_terms_action(&mut failure.error);
                     failure.json()
                 } else {
                     let diagnostic = cli_diagnostic(&failure.error);
@@ -202,7 +202,10 @@ async fn execute_mcp(
 
 fn cli_diagnostic(error: &Failure) -> String {
     let width = crate::terminal::stderr_width(80);
-    let auth = matches!(error.code, "AUTH_REQUIRED" | "REAUTH_REQUIRED");
+    let auth = matches!(
+        error.code,
+        "AUTH_REQUIRED" | "REAUTH_REQUIRED" | "TERMS_ACCEPTANCE_REQUIRED"
+    );
     let mut text = if auth {
         crate::error_text(error, width)
     } else {

@@ -467,10 +467,48 @@ pub(crate) fn wrap(text: &str, width: usize, break_long_words: bool) -> String {
 
 /// Wrap space-separated words without normalizing Unicode whitespace inside operands.
 pub(crate) fn wrap_words(text: &str, width: usize, break_long_words: bool) -> String {
-    let clean = sanitize(text);
+    wrap_tokens(
+        sanitize(text).split_ascii_whitespace(),
+        width,
+        break_long_words,
+    )
+}
+
+/// Wrap diagnostic prose while keeping JSON-quoted operands and standalone commands intact.
+pub fn wrap_terminal_prose(text: &str, width: usize) -> String {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#""(?:[^"\\]|\\.)*"[^ ]*|[^ ]+"#).expect("quoted diagnostic operands")
+    });
+    text.split('\n')
+        .map(|line| {
+            let clean = sanitize(&line.replace('\t', " "));
+            let (indent, content) = clean.split_at(clean.len() - clean.trim_start().len());
+            if content.starts_with("githits ") || content.starts_with("npx githits@") {
+                return if clean.len() > width {
+                    content.to_owned()
+                } else {
+                    clean
+                };
+            }
+            let words = WORD.find_iter(content).map(|token| token.as_str());
+            wrap_tokens(words, width.saturating_sub(indent.len()), false)
+                .lines()
+                .map(|line| format!("{indent}{line}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn wrap_tokens<'a>(
+    words: impl Iterator<Item = &'a str>,
+    width: usize,
+    break_long_words: bool,
+) -> String {
     let mut current = String::new();
     let mut lines = Vec::new();
-    for word in clean.split_ascii_whitespace() {
+    for word in words {
         if break_long_words && word.width() > width {
             if !current.is_empty() {
                 lines.push(std::mem::take(&mut current));

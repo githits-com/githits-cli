@@ -3,6 +3,7 @@ import {
   colorizeTerminal,
   focusForStage,
   narrowingFrame,
+  sanitizeTerminalText,
   type TerminalColor,
   terminalWidth,
 } from "@githits/mcp/internal";
@@ -35,16 +36,17 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function spinnerLabel(label: string, available: number): string {
   if (available < 2) return "";
-  const text = label.replace(/[\r\n\t]/g, " ");
+  const text = sanitizeTerminalText(label.replace(/[\r\n\t]/g, " "));
   if (terminalWidth(text) < available) return ` ${text}`;
-  let remaining = available - 2; // Separator and ellipsis.
+  const dots = "...".slice(0, available - 1);
+  let remaining = available - 1 - dots.length;
   let prefix = "";
   for (const { segment } of graphemes.segment(text)) {
     remaining -= terminalWidth(segment);
     if (remaining < 0) break;
     prefix += segment;
   }
-  return ` ${prefix}…`;
+  return ` ${prefix}${dots}`;
 }
 
 /**

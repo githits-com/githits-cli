@@ -143,19 +143,17 @@ impl ToolError {
             recovery.filter(|&action| !lines.iter().any(|line| line.contains(action)))
         {
             text.push_str("\n\n");
-            text.push_str(
-                &recovery
-                    .lines()
-                    .map(|line| {
-                        if host_recovery {
-                            wrap_recovery(line, width)
-                        } else {
-                            format::sanitize(line)
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
+            if host_recovery {
+                text.push_str(&format::wrap_terminal_prose(recovery, width));
+            } else {
+                text.push_str(
+                    &recovery
+                        .lines()
+                        .map(format::sanitize)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
+            }
         } else if recovery.is_none()
             && self.retryable
             && retry_seconds.is_none()
@@ -437,18 +435,6 @@ pub(crate) fn repository_details(
         details["action"] = json!(action);
     }
     details
-}
-
-fn wrap_recovery(line: &str, width: usize) -> String {
-    let (indent, text) = line.split_at(line.len() - line.trim_start().len());
-    if text.starts_with("githits ") || text.starts_with("npx githits@") {
-        return format::sanitize(if line.len() > width { text } else { line });
-    }
-    format::wrap(text, width.saturating_sub(indent.len()), false)
-        .lines()
-        .map(|line| format!("{indent}{line}"))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[cfg(test)]

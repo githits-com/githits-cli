@@ -293,8 +293,8 @@ mod tests {
         let mut animator = Animator::new(None);
         animator.message = "界e\u{301}🔎more".into();
         assert_eq!(
-            animator.terminal_frame(Color::Plain, 11),
-            "⠐⠴⣄⠂⡒⠁ 界e\u{301}…"
+            animator.terminal_frame(Color::Plain, 13),
+            "⠐⠴⣄⠂⡒⠁ 界e\u{301}..."
         );
         assert_eq!(animator.terminal_frame(Color::Plain, 3), "⠐⠴⣄");
         assert_eq!(
