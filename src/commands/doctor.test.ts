@@ -689,7 +689,7 @@ describe("doctor", () => {
     // events:null fails the file-shape guard, so the file is reported, not crashed.
     expect(report.auth.files[0]?.lastClear.status).not.toBe("present");
     expect(
-      report.recommendations.some((line) => line.includes("last clear")),
+      report.recommendations.some((line) => line.includes("githits login")),
     ).toBe(false);
   });
 
@@ -738,7 +738,7 @@ describe("doctor", () => {
     // Breadcrumb still shown, but no stale "run login" recommendation.
     expect(report.auth.files[0]?.lastClear.status).toBe("present");
     expect(
-      report.recommendations.some((line) => line.includes("last clear")),
+      report.recommendations.some((line) => line.includes("githits login")),
     ).toBe(false);
   });
 
@@ -837,7 +837,7 @@ describe("doctor", () => {
 
     expect(report.auth.files[0]?.lastClear.status).toBe("invalid");
     expect(
-      report.recommendations.some((line) => line.includes("last clear")),
+      report.recommendations.some((line) => line.includes("githits login")),
     ).toBe(false);
   });
 
