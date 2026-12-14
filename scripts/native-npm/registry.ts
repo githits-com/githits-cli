@@ -25,12 +25,16 @@ export async function startRegistry(dir: string): Promise<Registry> {
   for (const file of await readdir(dir)) {
     if (!file.endsWith(".tgz")) continue;
     const path = join(dir, file);
-    const entry = execFileSync("tar", ["-tf", path], { encoding: "utf8" })
+    const entry = execFileSync("tar", ["-tf", file], {
+      cwd: dir,
+      encoding: "utf8",
+    })
       .split(/\r?\n/)
       .find((key) => /^[^/]+\/package\.json$/.test(key));
     assert(entry, file);
     const manifest = JSON.parse(
-      execFileSync("tar", ["-xOf", path, entry], {
+      execFileSync("tar", ["-xOf", file, entry], {
+        cwd: dir,
         encoding: "utf8",
       }),
     );

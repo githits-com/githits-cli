@@ -33,7 +33,7 @@ it("rejects archives with a different commit, version, target or executable befo
         "tar",
         [
           "-czf",
-          join(builds, `${target.triple}.tar.gz`),
+          `${field}/${target.triple}.tar.gz`,
           "manifest.json",
           target.executable,
         ],

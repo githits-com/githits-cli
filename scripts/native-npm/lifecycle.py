@@ -19,9 +19,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const entry = fs.realpathSync(process.argv[1]);
 if (path.basename(entry) === "cli.js") {
-  const record = (child) => {
+  const record = (child, childArgs) => {
     fs.writeFileSync("entry.tmp", JSON.stringify({
-      entry, pid:process.pid, child, args:process.argv.slice(2), cwd:process.cwd()
+      entry, pid:process.pid, child, childArgs, args:process.argv.slice(2), cwd:process.cwd()
     }));
     fs.renameSync("entry.tmp","entry.json");
   };
@@ -31,7 +31,7 @@ if (path.basename(entry) === "cli.js") {
   cp.spawn = (...args) => {
     const child = spawn(...args);
     // Let the launcher register signal handlers before reporting its PID.
-    queueMicrotask(() => record(child.pid));
+    queueMicrotask(() => record(child.pid, args[1]));
     return child;
   };
   require("node:module").syncBuiltinESMExports();
@@ -50,6 +50,8 @@ def observed(args):
     record = json.loads(trace.read_text())
     trace.unlink()
     assert ("child" in record) == (runtime == "native"), record
+    if runtime == "native":
+        assert record["childArgs"] == args, record
     assert Path(record["entry"]).is_relative_to(home / ("cache" if kind == "npx" else "prefix"))
     assert record["args"] == args and Path(record["cwd"]) == home, record
     return record

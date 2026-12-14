@@ -40,12 +40,7 @@ export async function packageBinary(
   await writeFile(join(dir, "manifest.json"), JSON.stringify(manifest));
   execFileSync(
     "tar",
-    [
-      "-czf",
-      resolve(dir, `${target.triple}.tar.gz`),
-      "manifest.json",
-      target.executable,
-    ],
+    ["-czf", `${target.triple}.tar.gz`, "manifest.json", target.executable],
     { cwd: dir },
   );
 }
@@ -66,15 +61,15 @@ export async function collect(
   for (const target of targets) {
     const dir = join(inputs, target.triple);
     await mkdir(dir, { recursive: true });
-    const file = join(archives, `${target.triple}.tar.gz`);
+    const file = `${target.triple}.tar.gz`;
     assert.deepEqual(
-      execFileSync("tar", ["-tf", file], { encoding: "utf8" })
+      execFileSync("tar", ["-tf", file], { cwd: archives, encoding: "utf8" })
         .trim()
         .split("\n")
         .sort(),
       [target.executable, "manifest.json"].sort(),
     );
-    execFileSync("tar", ["-xzf", file, "-C", dir]);
+    execFileSync("tar", ["-xzf", file, "-C", dir], { cwd: archives });
     const manifest = await Bun.file(join(dir, "manifest.json")).json();
     assert.deepEqual(manifest, {
       target: target.triple,
