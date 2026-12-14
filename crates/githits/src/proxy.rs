@@ -3,16 +3,42 @@ use crate::{Failure, configuration};
 use hyper_util::client::proxy::matcher::Matcher;
 use reqwest::{Client, ClientBuilder, Proxy, Url};
 
+fn read(key: &str) -> Option<String> {
+    std::env::var_os(key).map(|value| value.to_string_lossy().into_owned())
+}
+
+// Validate both explicit settings before a network command touches the session.
+pub(crate) fn scheme_proxies() -> Result<(Option<Url>, Option<Url>), Failure> {
+    let http = proxy_url(select("http_proxy", "HTTP_PROXY", read))?;
+    let https = proxy_url(select("https_proxy", "HTTPS_PROXY", read))?;
+    Ok((http, https))
+}
+
+fn fallback() -> Option<Url> {
+    match proxy_url(select("all_proxy", "ALL_PROXY", read)) {
+        Ok(url) => url,
+        Err(error) => {
+            if crate::debug_http() {
+                static WARNING: std::sync::Once = std::sync::Once::new();
+                WARNING.call_once(|| {
+                    use std::io::Write;
+                    let event = serde_json::json!({
+                        "area": "http-request",
+                        "event": "proxy-ignored",
+                        "reason": error.message,
+                    });
+                    let _ = writeln!(std::io::stderr().lock(), "{event}");
+                });
+            }
+            None
+        }
+    }
+}
+
 pub(crate) fn client_builder() -> Result<ClientBuilder, Failure> {
     let builder = Client::builder().no_proxy();
-    let read = |key: &str| std::env::var_os(key).map(|value| value.to_string_lossy().into_owned());
-    let http = proxy_url(
-        select("http_proxy", "HTTP_PROXY", read).or_else(|| select("all_proxy", "ALL_PROXY", read)),
-    )?;
-    let https = proxy_url(select("https_proxy", "HTTPS_PROXY", read))?.or_else(|| http.clone());
-    if http.is_none() && https.is_none() {
-        return Ok(builder);
-    }
+    let (http, https) = scheme_proxies()?;
+    let https = https.or_else(|| http.clone());
     let bypass = select("no_proxy", "NO_PROXY", read)
         .map(|(_, value)| value.to_ascii_lowercase())
         .unwrap_or_default();
@@ -23,21 +49,24 @@ pub(crate) fn client_builder() -> Result<ClientBuilder, Failure> {
         .filter(|entry| entry.contains('/'))
         .collect::<Vec<_>>()
         .join(",");
-    let matcher = Matcher::builder()
-        .http(http.as_ref().map(Url::as_str).unwrap_or_default())
-        .https(https.as_ref().map(Url::as_str).unwrap_or_default())
-        .no(networks)
-        .build();
     Ok(builder.proxy(Proxy::custom(move |target| {
         if bypasses(target, &bypass) {
             return None;
         }
-        matcher.intercept(&target.as_str().parse().ok()?)?;
-        match target.scheme() {
+        let proxy = match target.scheme() {
             "http" => http.clone(),
             "https" => https.clone(),
-            _ => None,
+            _ => return None,
         }
+        .or_else(fallback)?;
+        if !networks.is_empty() {
+            Matcher::builder()
+                .all(proxy.as_str())
+                .no(networks.as_str())
+                .build()
+                .intercept(&target.as_str().parse().ok()?)?;
+        }
+        Some(proxy)
     })))
 }
 
@@ -96,6 +125,9 @@ fn bypasses(target: &Url, entries: &str) -> bool {
                 _ => entry,
             };
             let host = host.trim_matches(['[', ']']);
+            if let Ok(address) = host.parse::<std::net::Ipv6Addr>() {
+                return hostname.parse() == Ok(address);
+            }
             let suffix = host
                 .strip_prefix("*.")
                 .or_else(|| host.strip_prefix('.'))
@@ -142,6 +174,9 @@ mod tests {
             ("http://example.test:9000", "other example.test:9000", true),
             ("https://[::1]", "[::1]:443", true),
             ("https://[::1]", "::1", true),
+            ("https://[::1]", "0:0:0:0:0:0:0:1", true),
+            ("https://[::1]:8443", "[0:0:0:0:0:0:0:1]:8443", true),
+            ("https://[::1]:8443", "[0:0:0:0:0:0:0:1]:443", false),
             ("https://[::1]", "[::1]:80", false),
             ("https://example.test", "other,*", true),
         ] {

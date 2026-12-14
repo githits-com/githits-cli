@@ -1859,8 +1859,8 @@ fn proxy_configuration_is_lazy_and_redacted() {
 #[test]
 fn proxy_validation_precedes_login_storage_writes() {
     let home = tempfile::tempdir().unwrap();
-    // A persistence probe would fail on this directory instead of reporting the proxy.
-    std::fs::create_dir_all(home.path().join("githits/auth/client.json")).unwrap();
+    let store = home.path().join("githits/auth");
+    save_auth_fixture(&store, "http://127.0.0.1:1", None);
     let result = proxy_cli(home.path(), "ftp://hidden:private@localhost/secret")
         .args(["login", "--no-browser", "--force"])
         .output()
@@ -1872,7 +1872,7 @@ fn proxy_validation_precedes_login_storage_writes() {
             .contains("http_proxy must be an http:// or https:// proxy url.")
     );
     assert!(result.stdout.is_empty());
-    assert!(!home.path().join("githits/auth/auth.json").exists());
+    assert!(!store.join("metadata.json").exists());
 }
 
 #[test]
@@ -1941,6 +1941,79 @@ fn proxy_tunnels_https_api_with_http_fallback_and_redacts_failures() {
             .contains("proxy-authorization: basic ")
     );
     assert!(!request.contains("fake-token"));
+}
+
+#[test]
+fn proxy_errors_precede_sign_in_and_expired_status() {
+    let home = tempfile::tempdir().unwrap();
+    let settings = proxy_cli(home.path(), "wrong")
+        .args(["settings", "show", "--json"])
+        .output()
+        .unwrap();
+    let error: Value = serde_json::from_slice(&settings.stderr).unwrap();
+    assert_eq!(error["code"], "INVALID_ARGUMENT");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .to_ascii_lowercase()
+            .contains("http_proxy")
+    );
+    save_auth_fixture(
+        &home.path().join("githits/auth"),
+        "http://127.0.0.1:1",
+        Some("2025-01-01T01:00:00Z"),
+    );
+    let status = proxy_cli(home.path(), "")
+        .env("HTTPS_PROXY", "wrong")
+        .args(["auth", "status"])
+        .output()
+        .unwrap();
+    assert_eq!(status.status.code(), Some(1));
+    assert!(status.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&status.stderr)
+            .to_ascii_lowercase()
+            .contains("https_proxy")
+    );
+}
+
+#[test]
+fn proxy_invalid_all_is_ignored_only_when_needed() {
+    let home = tempfile::tempdir().unwrap();
+    let cli = || {
+        let mut cli = proxy_cli(home.path(), "");
+        cli.env("ALL_PROXY", "socks5://hidden:private@localhost/private")
+            .env("GITHITS_API_TOKEN", "fake-token")
+            .env("GITHITS_DEBUG", "http-request");
+        cli
+    };
+    let (proxy, server) = oauth_test_server(|_| vec![("502 Bad Gateway", "{}".into())]);
+    let https = cli()
+        .env("HTTPS_PROXY", proxy)
+        .env("GITHITS_PUBLIC_API_URL", "https://127.0.0.1:1")
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&https.stderr)
+            .to_ascii_lowercase()
+            .contains("all_proxy")
+    );
+    assert!(server.join().unwrap()[0].starts_with("CONNECT 127.0.0.1:1 "));
+    let (origin, server) = oauth_test_server(|_| vec![("200 OK", EXPRESS.into())]);
+    let direct = cli()
+        .env("GITHITS_PUBLIC_API_URL", origin)
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert!(direct.status.success());
+    assert!(server.join().unwrap()[0].starts_with("GET /"));
+    let debug = String::from_utf8(direct.stderr)
+        .unwrap()
+        .to_ascii_lowercase();
+    assert_eq!(debug.matches("all_proxy").count(), 1);
+    assert!(!debug.contains("hidden") && !debug.contains("private"));
 }
 
 #[test]
@@ -2484,7 +2557,7 @@ fn auth_token_surfaces_invalid_environment_only_when_refresh_needs_it() {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     assert_eq!(output.stderr, b"Invalid GITHITS_ENV: use prod or dev.\n");
-    assert!(run("status").stdout.starts_with(b"Token expired."));
+    assert_eq!(run("status").stderr, output.stderr);
 }
 
 #[test]

@@ -69,7 +69,12 @@ fn parse_port(raw: &str) -> Result<u16, &'static str> {
 
 impl LoginArgs {
     pub(crate) async fn run(self) -> ExitCode {
-        let store = match blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await {
+        let store = match blocking(|| {
+            crate::proxy::scheme_proxies()?;
+            LocalAuth::configured(auth_scope()).map(Arc::new)
+        })
+        .await
+        {
             Ok(store) => store,
             Err(error) => {
                 super::write_stderr(format_args!("{}\n", error.message));

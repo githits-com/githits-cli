@@ -53,6 +53,7 @@ impl AutoLogin {
 }
 
 async fn prepare() -> Result<Option<Arc<LocalAuth>>, Failure> {
+    crate::proxy::scheme_proxies()?;
     let store = blocking(|| {
         let scope = auth_scope();
         if LocalAuth::has_recent_session(&scope) {

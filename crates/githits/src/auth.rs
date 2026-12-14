@@ -103,6 +103,7 @@ impl Environment {
 }
 
 pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Failure> {
+    crate::proxy::scheme_proxies()?;
     if let Some(token) = env_api_token()? {
         let bearer = BearerToken::new(token.trim_matches([' ', '\t', '\r', '\n']))
             .map_err(|_| oauth_failure("The supplied authentication credential is invalid."))?;

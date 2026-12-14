@@ -588,13 +588,17 @@ async fn execute(
     })
 }
 
-fn client(environment: Environment, credential: Credential) -> Result<ApiClient, Failure> {
-    let debug = env::var("GITHITS_DEBUG").is_ok_and(|value| {
+fn debug_http() -> bool {
+    env::var("GITHITS_DEBUG").is_ok_and(|value| {
         value
             .split(',')
             .map(str::trim)
             .any(|scope| matches!(scope, "http-request" | "*"))
-    });
+    })
+}
+
+fn client(environment: Environment, credential: Credential) -> Result<ApiClient, Failure> {
+    let debug = debug_http();
     let api = credential.provide(environment.api_url, move |request| {
         if debug {
             print_diagnostics(request)

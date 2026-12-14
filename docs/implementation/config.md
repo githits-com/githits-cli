@@ -70,13 +70,19 @@ Use brackets for IPv6 with a port. A standalone `*` entry bypasses every proxy.
 
 The native client adds two extensions to the TypeScript fallback. It uses
 `ALL_PROXY` (or `all_proxy`) only after the scheme-specific choices and the
-HTTPS fallback to `HTTP_PROXY`. It also accepts CIDR networks in `NO_PROXY`
+HTTPS fallback to `HTTP_PROXY`. If that fallback reaches an invalid or
+unsupported `ALL_PROXY`, the request goes direct. `GITHITS_DEBUG=http-request`
+reports why it was ignored once per process, without printing its value.
+The native client also accepts CIDR networks in `NO_PROXY`
 for IP literal destinations, such as `127.0.0.0/8` or `::1/128`.
 
-Selected proxy URLs must use HTTP or HTTPS. Validation happens when
-opening a network client, so local token export and MCP discovery work with
-invalid settings. Configuration errors identify the variable. Transport
-errors omit proxy URLs and credentials. Update checks remain best effort.
+Proxy URLs must use HTTP or HTTPS. Login and authenticated network commands
+validate both `HTTP_PROXY` and `HTTPS_PROXY` before reading the session.
+Local token export and MCP discovery work with invalid settings. When
+`auth status` needs to refresh, it surfaces configuration errors and still
+reports an expired session for transient exchange failures. Configuration
+errors identify the variable. Transport errors omit proxy URLs and credentials.
+Update checks remain best effort.
 
 ## Native TLS trust
 
