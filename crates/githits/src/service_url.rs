@@ -20,8 +20,9 @@ pub(crate) fn api_url(value: &OsStr) -> Result<Url, String> {
 fn service_base(value: &OsStr, name: &str) -> Result<Url, String> {
     let url = parse(value.to_str().ok_or_else(|| invalid_url(name))?, name)?;
     // Transport was checked above. Both bases must also be safe to append routes to.
-    ApiClient::validate_base_url(&url)
-        .map_err(|_| format!("Invalid {name}: remove userinfo, query and fragment."))?;
+    ApiClient::validate_base_url(&url).map_err(|_| {
+        format!("Invalid {name}: remove the user name, password, query and fragment.")
+    })?;
     Ok(url)
 }
 
@@ -38,6 +39,11 @@ pub(crate) fn parse(value: &str, name: &str) -> Result<Url, String> {
     let url = Url::parse(value).map_err(|_| invalid_url(name))?;
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if url.scheme() == "https" || url.scheme() == "http" && loopback {
+        if name == "GITHITS_MCP_URL" && (!url.username().is_empty() || url.password().is_some()) {
+            return Err(format!(
+                "Invalid {name}: remove the user name and password."
+            ));
+        }
         Ok(url)
     } else {
         Err(invalid_transport(name))

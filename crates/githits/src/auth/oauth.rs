@@ -354,8 +354,8 @@ fn decode_tokens(
 }
 
 fn discovery_url(mcp_url: &str) -> Result<Url, Failure> {
-    let mut url = oauth_url(mcp_url, "Invalid GITHITS_MCP_URL")
-        .map_err(|error| configuration(&error.message))?;
+    let mut url = crate::service_url::parse(mcp_url, "GITHITS_MCP_URL")
+        .map_err(|error| configuration(&error))?;
     url.set_path(&format!(
         "{}/.well-known/oauth-authorization-server",
         url.path().trim_end_matches('/')
@@ -409,13 +409,10 @@ fn oauth_url(value: &str, message: &str) -> Result<Url, Failure> {
     let https = url.scheme() == "https";
     let loopback = url.scheme() == "http"
         && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if !(https || loopback) {
+    if !(https || loopback) || !url.username().is_empty() || url.password().is_some() {
         return Err(protocol_error(format!(
             "{message}: use HTTPS or a loopback HTTP URL."
         )));
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err(protocol_error(format!("{message}: remove userinfo.")));
     }
     Ok(url)
 }
@@ -510,7 +507,10 @@ mod tests {
     #[test]
     fn discovery_reports_userinfo_without_echoing_it() {
         let error = discovery_url("https://fixture@mcp.example.test").unwrap_err();
-        assert_eq!(error.message, "Invalid GITHITS_MCP_URL: remove userinfo.");
+        assert_eq!(
+            error.message,
+            "Invalid GITHITS_MCP_URL: remove the user name and password."
+        );
     }
 
     #[test]

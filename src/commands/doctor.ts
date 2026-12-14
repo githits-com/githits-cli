@@ -748,15 +748,21 @@ function formatDoctorReport(report: DoctorReport): string {
     "",
   );
   lines.push("Services:");
-  lines.push(`  MCP URL: ${formatServiceProbe(report.services.mcpUrl)}`);
-  lines.push(`  API URL: ${formatServiceProbe(report.services.apiUrl)}`);
-  lines.push(
-    `  Accounts URL: ${formatServiceProbe(report.services.accountsUrl)}`,
-  );
-  lines.push(
-    `  Code navigation URL: ${formatServiceProbe(report.services.codeNavigationUrl)}`,
-    "",
-  );
+  const width = process.stdout.columns || 80;
+  for (const [label, probe] of [
+    ["MCP URL", report.services.mcpUrl],
+    ["API URL", report.services.apiUrl],
+    ["Accounts URL", report.services.accountsUrl],
+    ["Code navigation URL", report.services.codeNavigationUrl],
+  ] as const) {
+    const entry = `${label}: ${formatServiceProbe(probe)}`;
+    lines.push(
+      probe.source === "env" && probe.error
+        ? formatDoctorProse(entry, width)
+        : `  ${entry}`,
+    );
+  }
+  lines.push("");
   lines.push("Config:");
   lines.push(`  App config dir: ${report.config.appConfigDir}`);
   lines.push(`  Config file: ${formatProbe(report.config.configFile)}`);
@@ -782,16 +788,14 @@ function formatDoctorReport(report: DoctorReport): string {
   if (report.recommendations.length > 0) {
     lines.push("", "Recommendations:");
     for (const recommendation of report.recommendations) {
-      lines.push(
-        formatRecommendation(recommendation, process.stdout.columns || 80),
-      );
+      lines.push(formatDoctorProse(recommendation, width));
     }
   }
   return lines.join("\n");
 }
 
 // Doctor authors ASCII prose and timestamps. Keep each backticked command together.
-function formatRecommendation(text: string, width: number): string {
+function formatDoctorProse(text: string, width: number): string {
   const lines: string[] = [];
   let line = "  ";
   for (let word of text.match(/`[^`]+`\S*|\S+/g) ?? []) {
@@ -826,16 +830,15 @@ function lastClearRecommendation(event: {
   reason: string;
   at: string;
 }): string {
-  const when = `(last clear: ${event.reason} at ${event.at})`;
   switch (event.reason) {
     case "terminal_invalid_refresh_token":
-      return `Auth was cleared after the server rejected the refresh credentials ${when}. Run \`githits login\`.`;
+      return "Your GitHits sign-in is no longer valid. Run `githits login` to sign in again.";
     case "terminal_invalid_client":
-      return `Auth was cleared after the OAuth client registration was rejected ${when}. Run \`githits login\` to re-register.`;
+      return "GitHits no longer recognizes this CLI. Run `githits login` to sign in again.";
     case "logout":
-      return `Credentials were removed by \`githits logout\` ${when}. Run \`githits login\` to sign back in.`;
+      return "You signed out with `githits logout`. Run `githits login` to sign back in.";
     default:
-      return `Auth was last cleared ${when}. Run \`githits login\` if commands report authentication is required.`;
+      return "Your GitHits sign-in was cleared. Run `githits login` to sign in again.";
   }
 }
 

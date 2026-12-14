@@ -222,7 +222,7 @@ describe("doctor", () => {
       source: "env",
       error: {
         message:
-          "Invalid GITHITS_ACCOUNTS_URL: remove userinfo, query and fragment.",
+          "Invalid GITHITS_ACCOUNTS_URL: remove the user name, password, query and fragment.",
       },
     });
   });
@@ -666,7 +666,7 @@ describe("doctor", () => {
     expect(
       report.recommendations.some(
         (line) =>
-          line.includes("terminal_invalid_refresh_token") &&
+          line.includes("Your GitHits sign-in is no longer valid.") &&
           line.includes("githits login"),
       ),
     ).toBe(true);
@@ -807,7 +807,7 @@ describe("doctor", () => {
       expect(
         report.recommendations.some(
           (line) =>
-            line.includes("terminal_invalid_refresh_token") &&
+            line.includes("Your GitHits sign-in is no longer valid.") &&
             line.includes("githits login"),
         ),
       ).toBe(true);

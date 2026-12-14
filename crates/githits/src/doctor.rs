@@ -333,6 +333,7 @@ impl Report {
             lines.push(format!("  {name}: {}", probe.text()));
         }
         lines.extend([String::new(), "Services:".into()]);
+        let width = crate::terminal::stdout_width(80);
         for (name, probe) in [
             ("MCP URL", &self.services.mcp_url),
             ("API URL", &self.services.api_url),
@@ -342,7 +343,12 @@ impl Report {
                 &self.services.code_navigation_url,
             ),
         ] {
-            lines.push(format!("  {name}: {}", probe.text()));
+            let entry = format!("{name}: {}", probe.text());
+            lines.push(if probe.source == "env" && probe.error.is_some() {
+                format_doctor_prose(&entry, width)
+            } else {
+                format!("  {entry}")
+            });
         }
         lines.extend([
             String::new(),
@@ -392,11 +398,10 @@ impl Report {
         }
         if !self.recommendations.is_empty() {
             lines.extend([String::new(), "Recommendations:".into()]);
-            let width = crate::terminal::stdout_width(80);
             lines.extend(
                 self.recommendations
                     .iter()
-                    .map(|entry| format_recommendation(entry, width)),
+                    .map(|entry| format_doctor_prose(entry, width)),
             );
         }
         lines.join("\n")
@@ -618,9 +623,6 @@ impl ServiceProbe {
 fn redact_url(value: &str, name: &str) -> Result<String, String> {
     let mut url = service_url::parse(value, name)?;
     let has_userinfo = !url.username().is_empty() || url.password().is_some();
-    if name == "GITHITS_MCP_URL" && has_userinfo {
-        return Err(format!("Invalid {name}: remove userinfo."));
-    }
     if has_userinfo || url.query().is_some() || url.fragment().is_some() {
         // A parsed HTTP(S) URL supports userinfo removal. Never display the original on failure.
         url.set_password(None)
@@ -785,7 +787,7 @@ fn record_probes<T>(
 }
 
 // Doctor authors ASCII prose and timestamps. Keep each backticked command together.
-fn format_recommendation(text: &str, width: usize) -> String {
+fn format_doctor_prose(text: &str, width: usize) -> String {
     let mut lines = Vec::new();
     let mut line = String::from("  ");
     let mut in_command = false;
@@ -845,16 +847,19 @@ fn recommendations(environment: &Environment, auth: &Auth) -> Vec<String> {
                 .session_seen
                 .is_none_or(|session| session <= event.at.parsed)
         {
-            let reason = serde_json::to_value(event.reason).expect("serializable clear reason");
-            let when = format!(
-                "(last clear: {} at {})",
-                reason.as_str().expect("typed clear reason"),
-                event.at.text
-            );
             recommendations.push(match event.reason {
-                auth::ClearReason::TerminalInvalidRefreshToken => format!("Auth was cleared after the server rejected the refresh credentials {when}. Run `githits login`."),
-                auth::ClearReason::TerminalInvalidClient => format!("Auth was cleared after the OAuth client registration was rejected {when}. Run `githits login` to re-register."),
-                auth::ClearReason::Logout => format!("Credentials were removed by `githits logout` {when}. Run `githits login` to sign back in."),
+                auth::ClearReason::TerminalInvalidRefreshToken => {
+                    "Your GitHits sign-in is no longer valid. Run `githits login` to sign in again."
+                        .into()
+                }
+                auth::ClearReason::TerminalInvalidClient => {
+                    "GitHits no longer recognizes this CLI. Run `githits login` to sign in again."
+                        .into()
+                }
+                auth::ClearReason::Logout => {
+                    "You signed out with `githits logout`. Run `githits login` to sign back in."
+                        .into()
+                }
             });
         }
         if auth.storage_mode.as_str() == Some("file") {

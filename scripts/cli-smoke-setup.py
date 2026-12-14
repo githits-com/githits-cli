@@ -178,6 +178,12 @@ def doctor(cli):
         def write(name, key, record):
             (directory / name).write_text(json.dumps({"version": 1, key: {url: record}}))
 
+        invalid = {**env, "GITHITS_ACCOUNTS_URL": "https://accounts.example.test?query"}
+        text = subprocess.check_output([*cli, "doctor"], env=invalid, text=True)
+        accounts = text.split("  Accounts URL: ", 1)[1].split("  Code navigation URL", 1)[0]
+        assert len(("  Accounts URL: " + accounts).splitlines()[0]) <= 80
+        assert "remove the user name, password, query and fragment." in " ".join(accounts.split())
+
         def recommendations():
             report = json.loads(subprocess.check_output([*cli, "doctor", "--json"], env=env))
             assert report["auth"]["files"][0]["token"]["status"] == "present"
@@ -198,7 +204,7 @@ def doctor(cli):
             assert all(len(line) <= width for line in lines), lines
             assert any("`githits doctor --json`" in line for line in lines)
             assert all(line.startswith("    ") or line.startswith("  XDG_CONFIG_HOME") or
-                       line.startswith("  Auth was") or line.lstrip().startswith("`") for line in lines), lines
+                       line.startswith("  Your GitHits") or line.lstrip().startswith("`") for line in lines), lines
             if width >= 48:
                 assert sum(not line.startswith("    ") for line in lines) == len(advice)
                 assert " ".join(line.strip() for line in lines) == " ".join(advice)
@@ -206,7 +212,7 @@ def doctor(cli):
                 assert "".join("".join(lines).split()) == "".join("".join(advice).split())
             assert all("\n" not in item for item in advice)
 
-        assert any("terminal_invalid_refresh_token" in line and "githits login" in line for line in advice)
+        assert any("Your GitHits sign-in is no longer valid." in line and "githits login" in line for line in advice)
         env["GITHITS_AUTH_STORAGE"] = "file"
         assert not any("githits login" in line for line in recommendations())
         env["GITHITS_AUTH_STORAGE"] = "keychain"

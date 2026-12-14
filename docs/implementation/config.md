@@ -193,7 +193,7 @@ storage modes for each MCP URL. Loading a file session after a keychain
 clear can therefore suppress the advice even though the keychain is empty.
 Doctor still shows the last clear without querying the keychain.
 
-Text recommendations wrap at stdout width
+Text recommendations and invalid service override messages wrap at stdout width
 with indented continuations and intact commands. JSON keeps one string per
 recommendation. For a bare native executable name, doctor reports the
 running executable as the resolved entrypoint.

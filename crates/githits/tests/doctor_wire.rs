@@ -236,11 +236,11 @@ fn doctor_preserves_a_read_only_report_and_redacts_all_auth_and_url_inputs() {
     assert_eq!(report["environment"]["httpsProxy"]["value"], "set");
     assert_eq!(
         report["services"]["accountsUrl"],
-        json!({"source":"env","error":{"message":"Invalid GITHITS_ACCOUNTS_URL: remove userinfo, query and fragment."}})
+        json!({"source":"env","error":{"message":"Invalid GITHITS_ACCOUNTS_URL: remove the user name, password, query and fragment."}})
     );
     assert_eq!(
         report["services"]["apiUrl"],
-        json!({"source":"env","error":{"message":"Invalid GITHITS_PUBLIC_API_URL: remove userinfo, query and fragment."}})
+        json!({"source":"env","error":{"message":"Invalid GITHITS_PUBLIC_API_URL: remove the user name, password, query and fragment."}})
     );
     assert_eq!(report["config"]["authStorageMode"]["value"], "file");
     assert_eq!(
@@ -324,14 +324,14 @@ fn doctor_separates_config_presence_and_mode_and_uses_clear_chronology() {
         json!({"version":1,"events":{namespace: {"reason":"logout","at":TIME}}}),
     );
     let cleared = output(&mut command(home.path()));
-    assert!(cleared.contains("Credentials were removed by `githits logout`"));
+    assert!(cleared.contains("You signed out with `githits logout`"));
     assert!(!cleared.contains("Legacy auth dir:"));
     write_json(
         &active.join("metadata.json"),
         json!({"version":1,"sessions":{namespace:{"createdAt":TIME,"expiresAt":null,"updatedAt":NEWER}}}),
     );
     let active_session = output(&mut command(home.path()));
-    assert!(!active_session.contains("Credentials were removed by `githits logout`"));
+    assert!(!active_session.contains("You signed out with `githits logout`"));
     assert!(
         active_session.contains("File auth token is missing but client/session metadata remains.")
     );
@@ -352,7 +352,7 @@ fn doctor_rejects_mcp_userinfo_and_preserves_a_valid_native_api_override() {
     .unwrap();
     assert_eq!(
         report["services"]["mcpUrl"],
-        json!({"source":"env","error":{"message":"Invalid GITHITS_MCP_URL: remove userinfo."}})
+        json!({"source":"env","error":{"message":"Invalid GITHITS_MCP_URL: remove the user name and password."}})
     );
     assert_eq!(
         report["services"]["apiUrl"],
@@ -388,7 +388,7 @@ fn doctor_reports_the_native_api_validation_error_without_the_rejected_value() {
         if url.to_str().is_some() {
             assert_eq!(
                 api["error"]["message"],
-                "Invalid GITHITS_PUBLIC_API_URL: remove userinfo, query and fragment."
+                "Invalid GITHITS_PUBLIC_API_URL: remove the user name, password, query and fragment."
             );
         }
         let rejected = Command::new(env!("CARGO_BIN_EXE_githits"))
