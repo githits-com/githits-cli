@@ -86,7 +86,7 @@ impl Catalog {
     }
 }
 
-fn file(id: &str, route: &Route<'_>) -> Check {
+pub(super) fn file(id: &str, route: &Route<'_>) -> Check {
     match std::fs::read(&route.path) {
         Ok(bytes) => config::classify(id, route, &String::from_utf8_lossy(&bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Check::NotConfigured,
@@ -196,15 +196,16 @@ async fn pi_adapter(command: &Path) -> Check {
     pi_status(&output, cfg!(windows))
 }
 
-fn pi_status(output: &Output, windows: bool) -> Check {
+pub(super) fn windows_command_missing(output: &Output) -> bool {
     static NOT_FOUND: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^\s*'[^']+'\s+is not recognized as an internal or external command,")
             .unwrap()
     });
-    if windows
-        && !output.status.success()
-        && NOT_FOUND.is_match(&String::from_utf8_lossy(&output.stderr))
-    {
+    !output.status.success() && NOT_FOUND.is_match(&String::from_utf8_lossy(&output.stderr))
+}
+
+fn pi_status(output: &Output, windows: bool) -> Check {
+    if windows && windows_command_missing(output) {
         return Check::ProbeFailed;
     }
     static ADAPTER: LazyLock<Regex> =
@@ -239,6 +240,8 @@ mod tests {
         };
         assert_eq!(pi_status(&output, true), ProbeFailed);
         assert_eq!(pi_status(&output, false), NotConfigured);
+        output.stderr = b"'qchat'  is not recognized as an internal or external command,".to_vec();
+        assert!(super::windows_command_missing(&output));
         output.stderr = b"npm:pi-mcp-adapter@1.2.3".to_vec();
         assert_eq!(pi_status(&output, true), Configured);
     }

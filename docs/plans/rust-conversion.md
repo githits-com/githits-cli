@@ -520,6 +520,39 @@ out of the transport-neutral tool library.
    cleanup, scoped replacement, Pi adapter, Q and Codex native command
    behavior. Verify state after mutations, including shared Claude/Pi
    project files, failed steps and reruns. Hosted Codex edits TOML directly.
+
+   Start the user-level command executor independently of the file editors.
+   The host's init module resolves a selected CLI route from the catalog,
+   scan and requested operation. Use that single ordered list for previews,
+   execution and per-command outcomes. Preserve the resolved Q executable,
+   Claude's just-in-time user entry check, and legacy cleanup order for
+   Claude and Gemini in both profiles. Match local Codex and local Q. Stop
+   on setup failure and retain earlier changes. After a successful removal,
+   keep subsequent cleanup failures as warnings. Rescan to verify completed
+   setups and removals. Keep selection, recovery copy and public command
+   wiring with the staged and terminal callers.
+
+   Keep runtime argv construction in a separate init executor module,
+   using catalog identities, the existing launch invocation and hosted URL.
+   Scope dead-code allowances to unwired code as detection lands. Refuse
+   failed scans and disabled installs before launching anything. Allow
+   explicit removal of disabled entries. Reuse the Claude classifier for
+   presence so the pending JSONC and disabled-entry changes apply there too.
+   Run mutations without a probe timeout. Match the TypeScript Windows
+   shim escaping and missing-command handling, including Q's JSON argument.
+
+   Prove the executor against the TypeScript factories and CLI handlers
+   using isolated stub commands. Compare exact arguments, call order,
+   changes, warnings, failures and post-check state for fresh installs,
+   replacement, reruns, missing legacy entries, partial failures and removal.
+   Exercise absent, present and invalid Claude preconditions, disabled
+   settings, already-present and already-absent output, removal order and
+   verification after successful or unchanged setup and actual removal.
+   Use the existing compare_init_hosts CI step including Windows shims.
+   Confirm that file routes cannot execute commands. This assumes only the
+   four current CLI adapters and user scope, checked against the shared
+   catalog. Pi's adapter and shared project file follow the file editors,
+   as do hosted Q and Codex and the project file routes.
 6. **Guidance lifecycle.** Install and verify the requested skill files and
    managed blocks, union shared targets by path, and clean historical
    Cline/Junie files only after successful verification. Reuse native marker

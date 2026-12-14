@@ -526,7 +526,28 @@ A disabled entry or failed probe on that second check takes precedence
 over the original mismatch. The shared host comparison exercises both
 scopes and all three modes against the TypeScript factories.
 
+The native init executor owns ordered user-level CLI mutations. It builds
+the preview and change list from the same steps. Claude Code and Gemini
+CLI remove legacy integrations before setup in either profile. Claude
+checks the user entry again immediately before removal. Local Codex and
+Amazon Q use their CLI commands, including the detected Q alias. Hosted
+Codex and Q, project files and Pi composites do not use this executor.
+
+A failed check blocks changes. Disabled entries allow explicit removal
+only. A setup failure preserves earlier changes and stops the sequence.
+During uninstall, failures after a successful removal become warnings.
+A fresh scan verifies successful and unchanged setup and actual removal.
+The executor returns the observed state on a verification failure so the
+caller can explain the result without losing completed steps.
+
 ## Local checks
+
+With Bun and workspace dependencies installed, run
+`cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
+to compare discovery and command execution against TypeScript. The
+command comparisons launch both implementations with separate temporary
+homes and stub-only agent paths. They check argument order, Windows shell
+quoting, file contents, verification, warnings and repeated operations.
 
 After `bun run build` and the release build, run
 `python3 scripts/cli-smoke-setup.py target/release/githits` from the repository
