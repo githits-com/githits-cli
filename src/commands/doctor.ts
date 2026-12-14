@@ -794,13 +794,22 @@ function formatDoctorReport(report: DoctorReport): string {
 function formatRecommendation(text: string, width: number): string {
   const lines: string[] = [];
   let line = "  ";
-  for (const word of text.match(/`[^`]+`\S*|\S+/g) ?? []) {
+  for (let word of text.match(/`[^`]+`\S*|\S+/g) ?? []) {
     if (!line.endsWith(" ")) {
       if (line.length + 1 + word.length > width) {
         lines.push(line);
         line = "    ";
       } else {
         line += " ";
+      }
+    }
+    if (line.length + word.length > width) {
+      line = line.slice(0, Math.max(0, width - word.length));
+      if (!word.startsWith("`")) {
+        while (word.length > width) {
+          lines.push(word.slice(0, width));
+          word = word.slice(width);
+        }
       }
     }
     line += word;

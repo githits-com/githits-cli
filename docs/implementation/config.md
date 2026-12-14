@@ -188,7 +188,12 @@ Package/source access uses the OSS service URL selected by `GITHITS_ENV` unless 
 Doctor reports file tokens even in keychain mode, where they may be left
 over from an earlier storage choice. In keychain mode only session metadata
 newer than the last clear suppresses its recovery advice. In file mode a
-present token also suppresses it. Text recommendations wrap at stdout width
+present token also suppresses it. The session timestamp is shared by both
+storage modes for each MCP URL. Loading a file session after a keychain
+clear can therefore suppress the advice even though the keychain is empty.
+Doctor still shows the last clear without querying the keychain.
+
+Text recommendations wrap at stdout width
 with indented continuations and intact commands. JSON keeps one string per
 recommendation. For a bare native executable name, doctor reports the
 running executable as the resolved entrypoint.

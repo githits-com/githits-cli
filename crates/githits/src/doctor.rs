@@ -795,13 +795,23 @@ fn format_recommendation(text: &str, width: usize) -> String {
         }
         ch == ' ' && !in_command
     });
-    for word in words {
+    for mut word in words {
         if !line.ends_with(' ') {
             if line.len() + 1 + word.len() > width {
                 lines.push(line);
                 line = "    ".into();
             } else {
                 line.push(' ');
+            }
+        }
+        if line.len() + word.len() > width {
+            line.truncate(width.saturating_sub(word.len()));
+            if !word.starts_with('`') {
+                while word.len() > width.max(1) {
+                    let (part, rest) = word.split_at(width.max(1));
+                    lines.push(part.to_owned());
+                    word = rest;
+                }
             }
         }
         line.push_str(word);

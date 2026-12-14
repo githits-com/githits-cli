@@ -185,9 +185,9 @@ def doctor(cli):
 
         write("auth.json", "tokens", {"accessToken": "fixture", "refreshToken": "fixture",
                                      "createdAt": when, "expiresAt": None})
-        write("diagnostics.json", "events", {"at": when, "reason": "terminal_invalid_client"})
+        write("diagnostics.json", "events", {"at": when, "reason": "terminal_invalid_refresh_token"})
         advice = recommendations()
-        for width in (48, 120):
+        for width in (24, 32, 48, 120):
             with ExitStack() as stack:
                 master, slave = terminal(stack)
                 termios.tcsetwinsize(slave, (24, width))
@@ -197,10 +197,14 @@ def doctor(cli):
                     assert child.wait() == 0
             assert all(len(line) <= width for line in lines), lines
             assert any("`githits doctor --json`" in line for line in lines)
-            assert sum(not line.startswith("    ") for line in lines) == len(advice)
-            assert " ".join(line.strip() for line in lines) == " ".join(advice)
+            if width >= 48:
+                assert sum(not line.startswith("    ") for line in lines) == len(advice)
+                assert " ".join(line.strip() for line in lines) == " ".join(advice)
+            else:
+                assert "".join("".join(lines).split()) == "".join("".join(advice).split())
+            assert all("\n" not in item for item in advice)
 
-        assert any("terminal_invalid_client" in line and "githits login" in line for line in advice)
+        assert any("terminal_invalid_refresh_token" in line and "githits login" in line for line in advice)
         env["GITHITS_AUTH_STORAGE"] = "file"
         assert not any("githits login" in line for line in recommendations())
         env["GITHITS_AUTH_STORAGE"] = "keychain"
