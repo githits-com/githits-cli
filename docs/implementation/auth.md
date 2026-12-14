@@ -286,7 +286,14 @@ token lifetime. The host reloads and updates credentials under the shared
 auth lock during an exchange. After a successful exchange it saves the new
 tokens without reading the store again, because the exchange consumed the
 previous refresh token and a failed or timed-out read must not discard its
-replacement. A failed save is returned to the caller. Native keychain writes
+replacement. When the save fails, the request still completes with the new
+access token, and the host reports once per process that the sign-in could not
+be saved and `githits login` is needed again. The report goes to stderr and,
+during an MCP request, to the client through the keychain notice channel,
+which carries one notice per request. The save is not retried, because a
+delayed write could overwrite a newer sign-in. The stored record then still
+holds the spent refresh token, and presenting it after the issuer's reuse
+interval revokes the session, so the next refresh ends signed out. Native keychain writes
 and deletes have no deadline. One that is still waiting after half a second
 shows the same waiting notice as a slow read, on stderr or as an MCP progress
 or log notification. The oldest supported TypeScript CLI is 0.6.4, and every

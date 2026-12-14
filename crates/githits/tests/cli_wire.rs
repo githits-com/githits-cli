@@ -2157,7 +2157,7 @@ fn auth_status_refreshes_expired_tokens_and_preserves_a_second_namespace() {
 
 #[cfg(unix)]
 #[test]
-fn a_failed_save_after_a_successful_refresh_is_reported() {
+fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reported() {
     use std::{fs, os::unix::fs::PermissionsExt};
 
     let token = (
@@ -2184,6 +2184,13 @@ fn a_failed_save_after_a_successful_refresh_is_reported() {
             }
             replies.push(oauth_metadata(url));
             replies.push((token.0, token.1.to_owned()));
+            if rejected_first {
+                // The retried request, answered with a non-auth denial.
+                replies.push((
+                    "403 Forbidden",
+                    r#"{"code":"TERMS_ACCEPTANCE_REQUIRED","detail":"Accept terms."}"#.to_owned(),
+                ));
+            }
             replies
         });
         let dir = home.path().join("githits/auth");
@@ -2203,22 +2210,26 @@ fn a_failed_save_after_a_successful_refresh_is_reported() {
             .unwrap();
         fs::set_permissions(&dir, writable).unwrap();
 
-        assert!(!output.status.success());
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains("Could not access file auth"), "{stderr}");
-        assert!(
-            !String::from_utf8(output.stdout)
-                .unwrap()
-                .contains("Token expired")
+        assert_eq!(
+            stderr
+                .matches("Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nCould not access file auth")
+                .count(),
+            1,
+            "{stderr}"
         );
-        assert!(
-            server
-                .join()
-                .unwrap()
-                .last()
-                .unwrap()
-                .starts_with("POST /token ")
-        );
+        let requests = server.join().unwrap();
+        if rejected_first {
+            // The command went on with the unsaved token.
+            assert!(stderr.contains("TERMS_ACCEPTANCE_REQUIRED"), "{stderr}");
+            assert_eq!(
+                request_header(requests.last().unwrap(), "authorization"),
+                Some("Bearer fake-fresh-access")
+            );
+        } else {
+            assert!(output.status.success(), "{stderr}");
+            assert!(requests.last().unwrap().starts_with("POST /token "));
+        }
     }
 }
 

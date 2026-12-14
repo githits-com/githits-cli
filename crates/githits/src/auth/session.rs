@@ -117,7 +117,12 @@ fn settle(
             // are the only usable credential. Save them without reading the
             // store again: every supported writer waits for the lock held
             // here, and a failed or timed-out read must not discard them.
-            transaction.save_tokens(&tokens)?;
+            if let Err(error) = transaction.save_tokens(&tokens) {
+                report_unsaved(&error);
+            }
+            // Also after a failed save: the access token is valid, so this
+            // request completes. The save is not retried later, because a
+            // delayed write could overwrite a newer sign-in.
             return Ok(Some(tokens));
         }
         Err(error) => error,
@@ -134,6 +139,18 @@ fn settle(
             Ok(None)
         }
         oauth::RefreshError::Failed(error) => Err(error),
+    }
+}
+
+/// The stored record still holds the refresh token the exchange consumed, so
+/// the stored sign-in is lost. Says so once per process.
+fn report_unsaved(error: &Failure) {
+    static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        super::keychain::read::report(&format!(
+            "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\n{}",
+            error.message
+        ));
     }
 }
 
@@ -210,17 +227,31 @@ mod tests {
     }
 
     #[test]
-    fn successful_exchange_reports_a_failed_save() {
+    fn successful_exchange_returns_the_new_tokens_and_reports_a_failed_save() {
         let (_home, store, faults) = session_fixture_with_keychain_faults();
         let transaction = store.clone().acquire().unwrap();
         let before = transaction.tokens().unwrap().unwrap();
         faults.refuse_writes();
+        let (reported, reports) = std::sync::mpsc::channel();
+        let notice = super::super::WaitNotice::new(move |message| {
+            reported.send(message.to_owned()).unwrap();
+        });
 
-        let error = settle(transaction, before.clone(), renewed())
-            .err()
-            .expect("the failed save is reported");
+        let tokens = KEYCHAIN_WAIT_NOTICE
+            .sync_scope(Some(notice), || {
+                settle(transaction, before.clone(), renewed())
+            })
+            .unwrap()
+            .unwrap();
 
-        assert!(error.message.starts_with("System keychain is unavailable."));
+        assert_eq!(tokens.access_token, "fake-renewed-access");
+        let report = reports.try_recv().unwrap();
+        assert!(
+            report.starts_with(
+                "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nSystem keychain is unavailable."
+            ),
+            "{report}"
+        );
         assert!(store.load_tokens().unwrap() == Some(before));
     }
 

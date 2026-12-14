@@ -8,11 +8,21 @@ use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
 #[derive(Clone)]
-pub(crate) struct WaitNotice(Arc<dyn Fn() + Send + Sync>);
+pub(crate) struct WaitNotice(Arc<dyn Fn(&str) + Send + Sync>);
 
 impl WaitNotice {
-    pub(crate) fn new(notify: impl Fn() + Send + Sync + 'static) -> Self {
+    pub(crate) fn new(notify: impl Fn(&str) + Send + Sync + 'static) -> Self {
         Self(Arc::new(notify))
+    }
+}
+
+/// Tells the user something they must know about their stored sign-in: on
+/// stderr, and to the MCP client when a request is running.
+pub(in crate::auth) fn report(message: &str) {
+    use std::io::Write;
+    let _ = writeln!(io::stderr(), "{message}");
+    if let Ok(Some(notice)) = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone) {
+        (notice.0)(message);
     }
 }
 
@@ -98,7 +108,7 @@ fn notify_while_waiting<T>(
                     == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
                 {
                     match notice {
-                        Some(notice) => (notice.0)(),
+                        Some(notice) => (notice.0)(WAIT_MESSAGE),
                         None => cli_notice(),
                     }
                 }
@@ -184,7 +194,7 @@ impl Flight {
             Err(_) => {
                 if self.notice_at < self.deadline {
                     if let Some(notice) = notice {
-                        (notice.0)();
+                        (notice.0)(WAIT_MESSAGE);
                     } else if !self.cli_notice_sent.swap(true, Ordering::Relaxed) {
                         cli_notice();
                     }
@@ -234,7 +244,7 @@ mod tests {
     #[test]
     fn a_slow_mutation_shows_the_notice_once_and_a_fast_one_stays_silent() {
         let (notified, notices) = mpsc::channel();
-        let notice = WaitNotice::new(move || notified.send(()).unwrap());
+        let notice = WaitNotice::new(move |_| notified.send(()).unwrap());
         let (release, stalled) = mpsc::channel::<()>();
         let slow = std::thread::spawn({
             let notice = notice.clone();
@@ -254,7 +264,7 @@ mod tests {
     #[tokio::test]
     async fn fast_reads_are_silent() {
         tokio::task::spawn_blocking(|| {
-            let notice = WaitNotice::new(|| panic!("fast read displayed a notice"));
+            let notice = WaitNotice::new(|_| panic!("fast read displayed a notice"));
             let value = ReadGate::default()
                 .read("first", Duration::from_secs(1), LIMIT, Some(notice), |_| {
                     Ok(Some("fixture".into()))
@@ -410,6 +420,6 @@ mod tests {
 
     fn notice_for(sender: oneshot::Sender<()>) -> WaitNotice {
         let sender = Mutex::new(Some(sender));
-        WaitNotice::new(move || sender.lock().unwrap().take().unwrap().send(()).unwrap())
+        WaitNotice::new(move |_| sender.lock().unwrap().take().unwrap().send(()).unwrap())
     }
 }

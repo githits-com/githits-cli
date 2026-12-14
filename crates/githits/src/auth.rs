@@ -15,7 +15,9 @@ use crate::{Failure, auth_failure, configuration, service_url};
 pub(crate) use auto_login::AutoLogin;
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, ApiError, BearerToken, Url};
-pub(crate) use keychain::read::{KEYCHAIN_WAIT_NOTICE, WAIT_MESSAGE, WaitNotice};
+#[cfg(test)]
+pub(crate) use keychain::read::WAIT_MESSAGE;
+pub(crate) use keychain::read::{KEYCHAIN_WAIT_NOTICE, WaitNotice};
 pub(crate) use login::{LoginArgs, PORT_REQUIREMENT};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

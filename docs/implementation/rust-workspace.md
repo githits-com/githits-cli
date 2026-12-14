@@ -534,8 +534,10 @@ exchange reports a retryable `TIMEOUT` before an example request can be
 accepted. On the Rust forced-refresh path after a bearer rejection, a refresh
 network failure also reports a retryable `TIMEOUT`. OAuth throttling reports
 `RATE_LIMITED` with any Retry-After delay. A local credential storage failure
-during that refresh, including a failed save of rotated tokens, reports
-`UNKNOWN` with the storage message. A failed credential exchange that
+before the exchange during that refresh reports `UNKNOWN` with the storage
+message. A failed save of rotated tokens does not fail the request: it
+continues with the new token and the host reports once that the sign-in could
+not be saved. A failed credential exchange that
 does not yield a transport, keychain, storage or rate-limit error keeps the
 original authentication or terms rejection. A
 failed refresh never triggers a second example POST. The Rust hosts also direct
