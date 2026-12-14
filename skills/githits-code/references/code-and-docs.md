@@ -236,6 +236,10 @@ Ask a focused question about missing information. Sources are included. Use dire
 
 Reuse `--thread` and state scope changes. Cite returned sources; open them for missing details, contradictions, or required source inspection. Respect retry delays and daily resets. After failure, use a direct lookup for a specific gap.
 
+For Example and Research, omit optional language or target values when
+unknown. If submission may have succeeded, check saved results before
+resubmitting to avoid spending credits twice.
+
 ## Invocation and authentication
 
 Run `githits`. If unavailable, explain that `npx -y githits@latest` downloads and executes the CLI, and use it only when authorized. Check the CLI version only for a compatibility problem. Never expose credentials. Login needs sign-in authorization; `--no-browser` requires a user able to complete the URL flow. Do not start OAuth in CI or evaluations; report missing credentials.

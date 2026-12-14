@@ -1695,7 +1695,7 @@ function smokeResponse(
         return textResult(
           "Targets:\n  1. npm:lodash [high; package]\n     code: indexed package snapshot" +
             (args.verbose === true
-              ? "\n     91% name similarity\nName similarity is coarse lexical support; candidate order follows broader backend policy."
+              ? "\n     91% name similarity\nName similarity is coarse lexical support; candidate order follows broader\nbackend policy."
               : ""),
         );
       }
@@ -1964,7 +1964,7 @@ function smokeJsonResponse(
         });
       }
       return jsonResult({
-        related: { totalCount: 0, advisories: [] },
+        related: args.verbose ? { totalCount: 0, advisories: [] } : undefined,
         summary: {
           unknownVulnerabilityCount: 0,
           assessmentStatus: "AFFECTED",

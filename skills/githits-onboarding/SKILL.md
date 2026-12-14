@@ -59,7 +59,19 @@ Options:
 - `My user account (Recommended)` — configures detected tools globally/user-level on this machine. Best for onboarding because GitHits will be available wherever the user works with those agents.
 - `This project only` — writes project-local MCP files into the current repo. Good for repo-specific or team setup. These files may be committed.
 
-2. Detect supported coding tools and GitHits MCP configuration state for the selected scope:
+2. Choose the connection before detecting tools in that scope.
+
+Interactive `init` recommends hosted MCP with guidance. For staged setup,
+offer `--remote` for hosted MCP or `--local` for local stdio where supported
+(Cursor stays hosted). An explicit profile can migrate existing connections.
+Obtain approval for any migration. Without a selector, staged setup and
+`--yes` preserve canonical connections and use local-first for new ones.
+For direct CLI use without adding MCP, interactive init can install the code
+and package skills with their references and keep existing MCP settings.
+The staged MCP commands below do not install that direct CLI profile.
+
+Add the chosen selector to detection, installation and verification. Use
+`--no-guidance` throughout for plain MCP. The examples below omit selectors.
 
 Project-level detection:
 
@@ -75,7 +87,13 @@ npx -y githits@latest init --detect-agents --json
 
 Run detection inline, not in a background terminal. Wait for JSON before continuing.
 
-Use the JSON fields to summarize detected tools. `agents[].status` describes MCP state and can be `needs_setup`, `already_configured`, `unsupported_project_config`, or `not_detected`. `agents[].guidanceStatus` describes supporting guidance. `installableIds` remains MCP-only; use `actionableIds` for tools needing either MCP setup or requested guidance repair.
+Check each selected agent's `setupProfile` and `transport`. Handle
+`manual_action_required` separately. For selected Claude Desktop, direct
+the user to https://claude.ai/directory/githits to connect, sign in and verify
+tools in a new conversation. Exclude `manualActionIds` from installation.
+For Desktop alone, stop here without CLI login or configuration writes.
+
+Use the JSON fields to summarize detected tools. For automatic setup, `agents[].status` describes MCP state and can be `needs_setup`, `already_configured`, `unsupported_project_config`, or `not_detected`. `agents[].guidanceStatus` describes supporting guidance. `installableIds` remains MCP-only; use `actionableIds` for tools needing either MCP setup or requested guidance repair.
 
 If `actionableIds` is absent because the installed CLI predates guidance-aware detection, use `installableIds` for MCP setup and do not infer guidance-only repair from missing fields.
 
@@ -118,7 +136,7 @@ Allow the user to skip configuration or stop onboarding. Honor already selected
 tools and scope without expanding them to all detected tools.
 
 Ask before writing configuration unless the user already approved the exact
-tools and scope. Name the selected tools, scope, and supporting guidance in the
+tools and scope. Name the selected tools, scope, connection changes, and supporting guidance in the
 review; do not use a request for one integration to recommend configuring all
 detected tools.
 
@@ -136,7 +154,7 @@ If no effective actionable IDs remain and at least one supported tool is already
 
 5. Install GitHits MCP and supporting guidance for approved tools using the selected scope.
 
-Guidance is installed by default. It adds the `githits-mcp` skill and a short instruction pointer for tools with verified guidance paths. Add `--no-guidance` only when the user explicitly asks for plain MCP without supporting instructions.
+Guidance is installed by default where supported. Explicit remote setup adds the `githits-mcp` skill and a short instruction pointer. Local-first setup can install additional skills. Add `--no-guidance` only when the user explicitly asks for plain MCP without supporting instructions.
 
 Local CLI MCP startup automatically refreshes eligible older `githits-mcp`
 installations. It preserves modified, unrecognized, and newer managed content.
@@ -157,7 +175,7 @@ User-level install:
 npx -y githits@latest init --install-agents <comma-separated-approved-ids> --json
 ```
 
-Treat `success` and `already_configured` outcomes as usable. Report any `failed` outcome with the tool name and message. For project-level setup, remind the user that project-local MCP files may be committed.
+Treat `success` and `already_configured` outcomes as usable. Report each `failed` outcome and retain sign-in steps for working connections. Ask before repairing disabled or malformed entries. Keep configuration contents private. For project-level setup, remind the user that project-local MCP files may be committed.
 
 Cursor is configured with the remote MCP at `https://mcp.githits.com`, not a local stdio command. An existing Cursor entry that runs `npx ... githits ... mcp start` is legacy and should become `needs_setup`; installing it migrates the entry to the remote URL.
 
@@ -168,7 +186,12 @@ sign-in or local setup flow. Ask before launching browser OAuth unless the user
 already authorized that action, and skip login when `auth status` shows an
 active session. Allow the user to defer sign-in.
 
-This CLI authentication step applies to local GitHits CLI/stdio integrations. Cursor remote MCP authentication is managed separately by Cursor. If Cursor is the only approved tool, skip local CLI login and continue to the Cursor verification below. For a mixed install, use this CLI login step for the non-Cursor tools, but do not treat it as evidence that Cursor is authenticated.
+Use CLI login only for direct CLI or local stdio. For hosted connections
+(`managed_by_host` or `managed_by_cursor`), use the selected host's OAuth
+flow. Review per-host `remoteAuth` steps in mixed setups. Confirm each
+sign-in command with the user before launching it. Interactive init offers
+guided sign-in for supported hosts. Keep unresolved steps for the user.
+For hosted-only setup, skip CLI login and proceed to host verification.
 
 Check auth state:
 
@@ -176,7 +199,7 @@ Check auth state:
 npx -y githits@latest auth status
 ```
 
-Treat `Authenticated.` and `Authenticated via environment variable.` as already signed in and skip launching login. Treat `Not authenticated.` and `Token expired.` as requiring login.
+Treat `Authenticated.`, `Authenticated (token refreshed).` and `Authenticated via environment variable.` as already signed in and skip launching login. Treat `Not authenticated.` and `Token expired.` as requiring login.
 
 Explain: `I can start GitHits sign-in now. It may open a browser tab where you approve or create your GitHits account. I will not ask you to paste secrets into chat.`
 
@@ -210,29 +233,29 @@ or OAuth codes back into chat.
 
 7. Verify setup after login and installation.
 
-Follow the CLI-emitted verification instruction for the selected setup scope, preserving `--project` and `--no-guidance` when applicable. Confirm selected tools are `already_configured` for that scope. For local CLI/stdio integrations, confirm local authentication is active using the auth-status command above. Skip local CLI authentication checks for Cursor-only setup; use the Cursor verification below. For mixed setups, verify each authentication path separately.
+Follow the CLI-emitted verification instruction for the selected setup scope, preserving `--project` and `--no-guidance` when applicable. Confirm selected tools are `already_configured` for that scope. For local CLI/stdio integrations, confirm local authentication is active using the auth-status command above. For each hosted connection, verify sign-in and GitHits tool discovery in the host. A configured URL alone does not establish readiness. For mixed setups, verify each authentication path separately.
 
 If MCP configuration or supporting guidance changed, tell the user to open a new coding-agent session in the project or user environment so the tool reloads its MCP configuration and any supporting instructions. The terminal and machine do not need to be restarted.
 
 For Cursor, `already_configured` verifies only that the remote URL is present. It does not verify Cursor-managed OAuth or tool discovery. Do not report Cursor as ready based on `githits auth status` or init detection alone.
 
-If `cursor-agent` is available, verify Cursor directly:
+If the Cursor `agent` CLI is available, verify Cursor directly:
 
 ```bash
-cursor-agent mcp list
-cursor-agent mcp list-tools GitHits
+agent mcp list
+agent mcp list-tools GitHits
 ```
 
-If Cursor reports that authentication is required, run `cursor-agent mcp login GitHits`, let the user complete browser OAuth, then rerun both verification commands. Do not ask the user to paste OAuth data into chat.
+If Cursor reports that authentication is required, ask before running `agent mcp login GitHits`. Let the user complete browser OAuth, then rerun both verification commands. Do not ask the user to paste OAuth data into chat.
 
-Whether or not `cursor-agent` is available, tell the user to open a new Cursor Agent chat after installation. In the Cursor MCP tools UI, confirm that GitHits is enabled, complete its OAuth prompt if shown, and confirm that GitHits tools are listed. If the CLI checks cannot run, require the user's confirmation from that new chat before reporting Cursor ready.
+Whether or not the Cursor `agent` CLI is available, tell the user to open a new Cursor Agent chat after installation. Under Customize > MCPs, confirm that GitHits is enabled, complete its OAuth prompt if shown, and confirm that GitHits tools are listed. If the CLI checks cannot run, require the user's confirmation from that new chat before reporting Cursor ready.
 
 ## Completion Response
 
 Report:
 
 - Which tools were configured or already configured.
-- Whether local GitHits CLI auth and Cursor-managed OAuth are active, require browser approval, or could not be verified, keeping those states separate.
+- Whether local GitHits CLI auth and each host’s OAuth connection are active, require browser approval, or could not be verified, keeping those states separate.
 - Whether the user needs to restart/open a new agent session.
 - Any failed tool setup with the exact tool name and error message.
 

@@ -81,20 +81,23 @@ Flags: `--severity low|medium|high|critical`, `--scope affected|non_affecting|un
 
 Direct-only is the default. `--transitive` adds vulnerability evidence for versions in the resolved dependency graph, at additional graph-analysis cost; it does not inspect a local application lockfile. `--severity` and `--scope` apply to root and dependency rows. `--include-withdrawn` affects direct rows only; transitive withdrawn advisories remain excluded. Use `--scope all` for affected, historical and unknown advisories, `--scope non_affecting` for historical rows, or `--scope unknown` for advisories that could not be evaluated, with readable reasons. Reports show unknown counts; treat an unknown assessment as unresolved, not as affected or safe, and verify it before concluding.
 
-CLI text shows every selected direct and transitive advisory row. `--verbose` adds aliases, dates, malicious-advisory markers, and complete range/fix evidence; `--json` retains structured advisory-wide affected ranges and fixed versions. Compact MCP text remains capped; use `verbose:true` for all selected rows.
+CLI text shows every selected direct and transitive advisory row. `--verbose` adds aliases, dates, malicious-advisory markers, and complete range/fix evidence; use `--verbose --json` for both matched and advisory-wide ranges. Compact MCP text remains capped; use `verbose:true` for all selected rows.
 
 When available, text links displayed findings to original advisory
-publications and lists each URL once. JSON retains the source associations
+publications and lists each URL once. Verbose JSON retains the source associations
 under `advisoryPublications` on each row.
 
 Repository findings attributed to the package join its advisory list and counts.
-Use `--verbose` or `--json` for per-finding provenance. Related matches have
+Add `--verbose` to text or JSON for per-finding provenance. Related matches have
 unproved package applicability and sit outside the package counts and scope filter.
 
-In npm reports, look for `Potentially applicable advisories for bundled components`
+Across supported registries, look for `Potentially applicable advisories for bundled components`
 for shipped component evidence. Use the regular package advisory count for findings
-that affect the package itself. Use `--verbose` or `--json` for per-advisory
-executable evidence and verified fixes when available.
+that affect the package itself. Compact JSON groups bundled IDs by score.
+Use `--verbose` with text or JSON for detailed matches and coverage gaps.
+Keep unresolved checks separate from findings. Cite non-affecting examples
+when available. Advisory edit dates do not establish feed freshness.
+Distinguish source-reported fixes from range bounds and upgrade candidates.
 
 Use `githits pkg vulns npm:minimatch@10.2.1 --details` for full current OSV
 Markdown and source metadata for selected direct advisories and Related
@@ -113,7 +116,7 @@ verified safe upgrade.
 Supported registries include npm, PyPI, Hex, Crates, NuGet, Maven, vcpkg, Packagist, RubyGems, Go, Swift, and Pub. vcpkg advisory coverage is partial. Quote exact port revisions when invoking the CLI, for example `githits pkg vulns 'vcpkg:openssl@3.6.1#2'`. Zig is unsupported.
 
 For vcpkg Related advisories, a verified source fix names the exact port release
-whose source contains the upstream fix. Use `--verbose` or `--json` for the
+whose source contains the upstream fix. Add `--verbose` to text or JSON for the
 source and fix commits. Package applicability remains unproved.
 
 Use a direct vulnerability report for vcpkg ports. Transitive vulnerability analysis is unavailable for vcpkg.

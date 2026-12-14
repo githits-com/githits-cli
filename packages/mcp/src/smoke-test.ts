@@ -1425,14 +1425,24 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
   );
-  assertRecord(vulnsJson.related, "related vulnerabilities");
+  const verboseVulns = assertJsonResult(
+    await callTool(caller, "pkg_vulns", {
+      target: "npm:express",
+      verbose: true,
+      format: "json",
+    }),
+    "pkg_vulns verbose json",
+  );
+  assertRecord(verboseVulns, "verbose vulnerabilities");
+  assertRecord(verboseVulns.related, "related vulnerabilities");
   assert(
-    Array.isArray(vulnsJson.related.advisories),
+    Array.isArray(verboseVulns.related.advisories),
     "missing Related advisory rows",
   );
   assert(
-    "summary" in vulnsJson || "advisories" in vulnsJson,
-    "pkg_vulns json missing vulnerability data",
+    (vulnsJson.related !== undefined) ===
+      (verboseVulns.related.totalCount !== 0),
+    "compact JSON should omit only empty Related results",
   );
 
   const filteredVulnsJson = assertJsonResult(
@@ -2332,9 +2342,11 @@ async function runResolveSmoke(caller: McpSmokeCaller): Promise<void> {
   );
   assert(
     /\d+% name similarity/.test(verbose) &&
-      verbose.includes(
-        "Name similarity is coarse lexical support; candidate order follows broader backend policy.",
-      ),
+      verbose
+        .replace(/\s+/g, " ")
+        .includes(
+          "Name similarity is coarse lexical support; candidate order follows broader backend policy.",
+        ),
     "fuzzy resolve verbose text should qualify lexical evidence",
   );
 

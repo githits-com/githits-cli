@@ -5767,7 +5767,11 @@ async function assertLiveOrAuthRequired(
     env,
   );
   if (packageResult.exitCode === 0) {
-    const payload = parseJson(packageResult.stdout, "package auth probe");
+    const payload = assertSinglePackageOverview(
+      parseJson(packageResult.stdout, "package auth probe"),
+      "npm:express",
+      "package auth probe",
+    );
     assertRecord(payload, "package auth probe");
     assert(payload.name === "express", "package auth probe: expected express");
     return true;
@@ -5892,9 +5896,11 @@ async function runResolveLiveSmoke(env: Record<string, string>): Promise<void> {
   );
   assert(
     /\d+% name similarity/.test(fuzzyResolveVerbose) &&
-      fuzzyResolveVerbose.includes(
-        "Name similarity is coarse lexical support; candidate order follows broader backend policy.",
-      ),
+      fuzzyResolveVerbose
+        .replace(/\s+/g, " ")
+        .includes(
+          "Name similarity is coarse lexical support; candidate order follows broader backend policy.",
+        ),
     "fuzzy resolve verbose text should qualify lexical evidence",
   );
 
@@ -6323,14 +6329,20 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
   );
-  assertRecord(vulnsJson.related, "related vulnerabilities");
+  const verboseVulns = assertJsonOutput(
+    await runCli(["pkg", "vulns", "npm:express", "--verbose", "--json"]),
+    "pkg vulns verbose json",
+  );
+  assertRecord(verboseVulns, "verbose vulnerabilities");
+  assertRecord(verboseVulns.related, "related vulnerabilities");
   assert(
-    Array.isArray(vulnsJson.related.advisories),
+    Array.isArray(verboseVulns.related.advisories),
     "missing Related advisory rows",
   );
   assert(
-    "summary" in vulnsJson || "advisories" in vulnsJson,
-    "pkg vulns json missing vulnerability data",
+    (vulnsJson.related !== undefined) ===
+      (verboseVulns.related.totalCount !== 0),
+    "compact JSON should omit only empty Related results",
   );
 
   const filteredVulnsJson = assertJsonOutput(

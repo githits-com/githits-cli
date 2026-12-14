@@ -289,7 +289,14 @@ describe("agent skills packaging", () => {
       "stop onboarding without installing or starting authentication",
       "https://mcp.githits.com",
       "Cursor-managed OAuth",
-      "cursor-agent mcp list-tools GitHits",
+      "agent mcp list-tools GitHits",
+      "Customize > MCPs",
+      "`--remote` for hosted MCP",
+      "`--local` for local stdio",
+      "manual_action_required",
+      "https://claude.ai/directory/githits",
+      "managed_by_host",
+      "remoteAuth",
       "new Cursor Agent chat",
     ]);
     const reviewIndex = content.indexOf("show the install review before");
