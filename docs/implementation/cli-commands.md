@@ -823,13 +823,17 @@ field selection, partial-envelope handling and continuation.
 
 #### Check multiple releases with the native Rust CLI
 
-The experimental [Rust CLI](rust-workspace.md) accepts 2 to 30 exact
-`registry:name@version` arguments. This form requires the native binary.
-The published npm CLI and MCP tool take one package at a time.
+The experimental [Rust CLI](rust-workspace.md#cli-and-authentication)
+accepts 2 to 30 exact `registry:name@version` arguments. The published npm
+CLI and MCP tool take one package at a time. Batch checks require a GitHits
+API that supports `POST /v1/packages/vulnerabilities/batch`.
+
+Build and run the native CLI from the repository root.
 
 ```sh
-githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
-githits pkg vulns 'vcpkg:openssl@1.1.1n#2' npm:undici@6.29.2 --json
+cargo build --locked --workspace --release
+target/release/githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
+target/release/githits pkg vulns 'vcpkg:openssl@1.1.1n#2' npm:undici@6.29.2 --json
 ```
 
 Each position costs one lookup, including duplicates. Results follow input
