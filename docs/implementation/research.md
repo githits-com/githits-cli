@@ -84,8 +84,6 @@ deadline should explicitly set `timeoutMs: 210_000` to leave time for
 authentication and delivery of the recovery message. MCP clients with a
 short default request timeout need a longer per-tool timeout for research.
 
-A timeout while opening optional MCP progress happens before submission. Research proceeds once without the progress relay.
-
 A proven connection failure permits retry. After a response interruption,
 client deadline, unreadable success response or ambiguous gateway failure,
 the run may have completed.

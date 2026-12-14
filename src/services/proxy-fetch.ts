@@ -187,9 +187,6 @@ function validateProxySelection(
   let parsed: URL;
   try {
     parsed = new URL(selection.value);
-    // The proxy dispatcher decodes userinfo before it can send a request.
-    decodeURIComponent(parsed.username);
-    decodeURIComponent(parsed.password);
   } catch {
     throw new ServiceUrlConfigError(
       `${selection.name} must be an http:// or https:// proxy URL.`,
@@ -201,6 +198,15 @@ function validateProxySelection(
   ) {
     throw new ServiceUrlConfigError(
       `${selection.name} must be an http:// or https:// proxy URL.`,
+    );
+  }
+  // The proxy dispatcher decodes userinfo before it can send a request.
+  try {
+    decodeURIComponent(parsed.username);
+    decodeURIComponent(parsed.password);
+  } catch {
+    throw new ServiceUrlConfigError(
+      `${selection.name} credentials must be percent-encoded.`,
     );
   }
 }

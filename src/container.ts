@@ -34,7 +34,10 @@ import {
   type ServiceDiagnostics,
   type TokenProvider,
 } from "@githits/core-internal";
-import { wrapTerminalProse } from "@githits/mcp/internal";
+import {
+  type LocalMcpToolServices,
+  wrapTerminalProse,
+} from "@githits/mcp/internal";
 import { version } from "../package.json";
 import {
   getAuthConfigPath,
@@ -490,7 +493,7 @@ function networkClients(
 /** Validate local storage at startup. Bind network clients only on first use. */
 export async function createLocalMcpClients(
   agentProvider: () => AgentInfo | undefined,
-): Promise<NetworkClients & { agenticAskService: AgenticAskService }> {
+): Promise<{ services: LocalMcpToolServices; api(): ApiClients }> {
   const local = await createLocalDependencies();
   let network: NetworkClients | undefined;
   let api: ApiClients | undefined;
@@ -502,8 +505,13 @@ export async function createLocalMcpClients(
       agentProvider,
     }));
   const getApi = (): ApiClients => (api ??= clients().api());
-  return {
-    api: getApi,
+  const getSource = (): SourceClients => (source ??= clients().source());
+  // Factories inspect services before tool input validation. Defer endpoint
+  // selection to method calls so local errors and guidance need no network.
+  const services: LocalMcpToolServices = {
+    githitsService: {
+      search: async (...args) => getApi().githitsService.search(...args),
+    },
     agenticAskService: {
       // Error formatting can only use an app URL from a successfully bound
       // client. Never retry failed configuration while reporting that failure.
@@ -512,8 +520,57 @@ export async function createLocalMcpClients(
       },
       ask: async (...args) => getApi().agenticAskService.ask(...args),
     },
-    source: () => (source ??= clients().source()),
+    codeNavigationService: {
+      search: async (...args) =>
+        getSource().codeNavigationService.search(...args),
+      searchStatus: async (...args) =>
+        getSource().codeNavigationService.searchStatus(...args),
+      listFiles: async (...args) =>
+        getSource().codeNavigationService.listFiles(...args),
+      readFile: async (...args) =>
+        getSource().codeNavigationService.readFile(...args),
+      grepRepo: async (...args) =>
+        getSource().codeNavigationService.grepRepo(...args),
+      codeDiff: async (...args) =>
+        getSource().codeNavigationService.codeDiff(...args),
+    },
+    packageIntelligenceService: {
+      packageSummary: async (...args) =>
+        getSource().packageIntelligenceService.packageSummary(...args),
+      packageSummaryBatch: async (...args) =>
+        getSource().packageIntelligenceService.packageSummaryBatch(...args),
+      packageVulnerabilities: async (...args) =>
+        getSource().packageIntelligenceService.packageVulnerabilities(...args),
+      packageDependencies: async (...args) =>
+        getSource().packageIntelligenceService.packageDependencies(...args),
+      packageUpgradeDependencyProbe: async (...args) =>
+        getSource().packageIntelligenceService.packageUpgradeDependencyProbe(
+          ...args,
+        ),
+      packageUpgradeReview: async (...args) =>
+        getSource().packageIntelligenceService.packageUpgradeReview(...args),
+      packageChangelog: async (...args) =>
+        getSource().packageIntelligenceService.packageChangelog(...args),
+      listPackageDocs: async (...args) =>
+        getSource().packageIntelligenceService.listPackageDocs(...args),
+      readPackageDoc: async (...args) =>
+        getSource().packageIntelligenceService.readPackageDoc(...args),
+    },
+    listService: {
+      list: async (...args) => getSource().listService.list(...args),
+    },
+    grepService: {
+      grep: async (...args) => getSource().grepService.grep(...args),
+    },
+    readService: {
+      read: async (...args) => getSource().readService.read(...args),
+    },
+    resolveTargetService: {
+      resolveTarget: async (...args) =>
+        getSource().resolveTargetService.resolveTarget(...args),
+    },
   };
+  return { services, api: getApi };
 }
 
 /** Direct CLI requests validate the network before token resolution or login. */

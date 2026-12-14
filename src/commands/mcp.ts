@@ -135,65 +135,9 @@ export async function createMcpCommandStartup(
         }),
       );
   const requestAgent = new AsyncLocalStorage<AgentInfo | undefined>();
-  const { api, source, agenticAskService } = await createLocalMcpClients(() =>
+  const { api, services } = await createLocalMcpClients(() =>
     requestAgent.getStore(),
   );
-  // Factories inspect services before tool input validation. Defer endpoint
-  // selection to method calls so local errors and guidance need no network.
-  const services: LocalMcpToolServices = {
-    githitsService: {
-      search: async (...args) => api().githitsService.search(...args),
-    },
-    agenticAskService,
-    codeNavigationService: {
-      search: async (...args) => source().codeNavigationService.search(...args),
-      searchStatus: async (...args) =>
-        source().codeNavigationService.searchStatus(...args),
-      listFiles: async (...args) =>
-        source().codeNavigationService.listFiles(...args),
-      readFile: async (...args) =>
-        source().codeNavigationService.readFile(...args),
-      grepRepo: async (...args) =>
-        source().codeNavigationService.grepRepo(...args),
-      codeDiff: async (...args) =>
-        source().codeNavigationService.codeDiff(...args),
-    },
-    packageIntelligenceService: {
-      packageSummary: async (...args) =>
-        source().packageIntelligenceService.packageSummary(...args),
-      packageSummaryBatch: async (...args) =>
-        source().packageIntelligenceService.packageSummaryBatch(...args),
-      packageVulnerabilities: async (...args) =>
-        source().packageIntelligenceService.packageVulnerabilities(...args),
-      packageDependencies: async (...args) =>
-        source().packageIntelligenceService.packageDependencies(...args),
-      packageUpgradeDependencyProbe: async (...args) =>
-        source().packageIntelligenceService.packageUpgradeDependencyProbe(
-          ...args,
-        ),
-      packageUpgradeReview: async (...args) =>
-        source().packageIntelligenceService.packageUpgradeReview(...args),
-      packageChangelog: async (...args) =>
-        source().packageIntelligenceService.packageChangelog(...args),
-      listPackageDocs: async (...args) =>
-        source().packageIntelligenceService.listPackageDocs(...args),
-      readPackageDoc: async (...args) =>
-        source().packageIntelligenceService.readPackageDoc(...args),
-    },
-    listService: {
-      list: async (...args) => source().listService.list(...args),
-    },
-    grepService: {
-      grep: async (...args) => source().grepService.grep(...args),
-    },
-    readService: {
-      read: async (...args) => source().readService.read(...args),
-    },
-    resolveTargetService: {
-      resolveTarget: async (...args) =>
-        source().resolveTargetService.resolveTarget(...args),
-    },
-  };
   const warn = (message: string): void => {
     try {
       (dependencies.warn ?? console.error)(message);

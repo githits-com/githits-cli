@@ -1,8 +1,5 @@
 import type { AgenticAskService } from "@githits/core-internal";
-import {
-  FetchTimeoutError,
-  normalizeAgenticAskThreadId,
-} from "@githits/core-internal/browser";
+import { normalizeAgenticAskThreadId } from "@githits/core-internal/browser";
 import { z } from "zod";
 import { mapAgenticAskError } from "../shared/agentic-ask-error-map.js";
 import { extractAgenticAskDisplay } from "../shared/agentic-ask-response.js";
@@ -97,17 +94,11 @@ export function createResearchTool(
       try {
         // Shown until the first live update, which the first call of a process
         // can miss while the progress connection is still opening.
-        try {
-          progress = await context?.progress?.begin(
-            openingResearchMessage(
-              "target" in subject ? subject.target : undefined,
-            ),
-          );
-        } catch (error) {
-          context?.signal?.throwIfAborted();
-          // A progress timeout precedes submission. Continue without a relay.
-          if (!(error instanceof FetchTimeoutError)) throw error;
-        }
+        progress = await context?.progress?.begin(
+          openingResearchMessage(
+            "target" in subject ? subject.target : undefined,
+          ),
+        );
         const requestOptions =
           context?.signal || progress
             ? {
