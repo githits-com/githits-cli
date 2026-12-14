@@ -462,6 +462,32 @@ describe("initAction", () => {
     ).toBe(true);
   });
 
+  for (const yes of [false, true]) {
+    it(`keeps project-only instructions without a terminal (yes=${yes})`, async () => {
+      await initAction(
+        { yes, project: true, remote: true, guidance: false },
+        {
+          fileSystemService: createFsWithDetection([]),
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          isInteractive: false,
+        },
+      );
+      const lines = yes ? getErrorOutput() : getLogOutput();
+      expect(lines.join(" ")).not.toMatch(
+        /user-level install|this user account|any repo or package/,
+      );
+      const commands = lines.filter((line) =>
+        line.includes("npx -y githits@latest init"),
+      );
+      expect(commands).toHaveLength(yes ? 2 : 3);
+      for (const line of commands)
+        expect(line).toMatch(
+          /init --project --(?:detect-agents|install-agents <ids>) --remote --no-guidance/,
+        );
+    });
+  }
+
   it("rejects non-interactive --yes before scan, writes, or auth", async () => {
     const fs = createFsWithDetection(["/home/test/.cursor"]);
     const execService = createMockExecService();
@@ -3140,28 +3166,16 @@ describe("initAction", () => {
       ).toContain(`name: ${skill.name}`);
     }
 
-    const logCalls = getLogOutput();
-    expect(
-      logCalls.some(
-        (msg) =>
-          msg.includes("VS Code / Copilot guidance") &&
-          msg.includes("~/.copilot/instructions/githits.instructions.md"),
-      ),
-    ).toBe(true);
-    expect(
-      logCalls.some(
-        (msg) =>
-          msg.includes("Windsurf guidance") &&
-          msg.includes("~/.codeium/windsurf/memories/global_rules.md"),
-      ),
-    ).toBe(true);
-    expect(
-      logCalls.some(
-        (msg) =>
-          msg.includes("Kiro guidance") &&
-          msg.includes("~/.kiro/steering/AGENTS.md"),
-      ),
-    ).toBe(true);
+    const report = getLogOutput().join("\n");
+    expect(report).toMatch(
+      /VS Code \/ Copilot guidance\s+created\s+~\/\.copilot\/instructions\/githits\.instructions\.md/,
+    );
+    expect(report).toMatch(
+      /Windsurf guidance\s+created\s+~\/\.codeium\/windsurf\/memories\/global_rules\.md/,
+    );
+    expect(report).toMatch(
+      /Kiro guidance\s+created\s+~\/\.kiro\/steering\/AGENTS\.md/,
+    );
   });
 
   it("project guided install writes shared root AGENTS.md for project-aware tools", async () => {
@@ -3479,10 +3493,10 @@ describe("initAction", () => {
       logCalls.some((msg) =>
         msg.includes("Your agent can only read your local codebase"),
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       logCalls.some((msg) =>
-        msg.includes("navigate the open-source code your app depends on"),
+        msg.includes("explore the open-source dependencies your app uses"),
       ),
     ).toBe(true);
     expect(logCalls.some((msg) => msg.includes("With GitHits"))).toBe(true);
@@ -3536,9 +3550,9 @@ describe("initAction", () => {
 
       await initAction({ guidance: false }, { ...deps, isInteractive: false });
       const introLines = getLogOutput();
-      expect(introLines).toContain("  Your agent can only read your local");
-      expect(introLines).toContain("  codebase.");
-      expect(introLines).not.toContain("  codebas e.");
+      expect(introLines).toContain("  GitHits helps your agent explore the");
+      expect(introLines).toContain("  open-source dependencies your app");
+      expect(introLines).toContain("  uses.");
 
       logSpy.mockClear();
       await initAction(
@@ -3686,7 +3700,7 @@ describe("initAction", () => {
     const confirm = mock((message: string) => {
       if (message.includes("Continue with GitHits setup")) {
         const output = getLogOutput().join("\n");
-        expect(output).toContain(
+        expect(output.replace(/\s+/g, " ")).toContain(
           "MCP transport: local stdio MCP command `npx -y githits@latest mcp start` for Cline; remote MCP at https://mcp.githits.com for Cursor",
         );
         return Promise.resolve(false);
@@ -5033,12 +5047,9 @@ describe("initAction", () => {
       "--scope",
       "user",
     ]);
-    const claudeRows = getLogOutput().filter(
-      (msg) => msg.includes("Claude Code") && msg.includes("claude mcp"),
-    );
-    expect(claudeRows).toHaveLength(1);
-    const claudeRow = claudeRows[0]!;
-    expect(claudeRow).toContain(
+    const report = getLogOutput().join("\n");
+    expect(report.match(/Claude Code\s+ran\s+claude mcp/g)).toHaveLength(1);
+    expect(report).toContain(
       "claude mcp add --transport stdio --scope user githits",
     );
     expect(
@@ -5170,14 +5181,9 @@ describe("initAction", () => {
     expect(
       logCalls.some((msg) => msg.includes("checked via ~/.claude.json")),
     ).toBe(false);
-    expect(
-      logCalls.some(
-        (msg) =>
-          msg.includes("Claude Code") &&
-          msg.includes("ran") &&
-          msg.includes("claude mcp add --transport stdio"),
-      ),
-    ).toBe(true);
+    expect(logCalls.join("\n")).toMatch(
+      /Claude Code\s+ran\s+claude mcp add --transport stdio/,
+    );
   });
 
   it("uses one checkbox prompt for multiple unconfigured agents", async () => {
@@ -5470,7 +5476,7 @@ describe("initAction", () => {
     expect(logCalls.some((msg) => msg.includes("GitHits is connected"))).toBe(
       false,
     );
-    expect(logCalls.some((msg) => msg.includes("- Claude Code:"))).toBe(true);
+    expect(logCalls.join("\n")).toMatch(/Claude Code\s+failed/);
   });
 
   it("accepts Gemini already-exists output when the stdio MCP verifies", async () => {
@@ -5631,7 +5637,7 @@ describe("initAction", () => {
     expect(logCalls.some((msg) => msg.includes("failed to configure"))).toBe(
       true,
     );
-    expect(logCalls.some((msg) => msg.includes("- Gemini CLI:"))).toBe(true);
+    expect(logCalls.join("\n")).toMatch(/Gemini CLI\s+failed/);
   });
 
   it("does not attempt Gemini setup when only .gemini directory exists", async () => {
@@ -6092,9 +6098,8 @@ describe("initAction", () => {
       );
 
       const logCalls = getLogOutput();
-      expect(
-        logCalls.find((msg) => msg.includes("Login failed: Sign-in completed")),
-      ).toContain("\n    keychain write failed\n");
+      expect(logCalls.join("\n")).toContain("Login failed: Sign-in completed");
+      expect(logCalls).toContain("    keychain write failed");
       expect(
         logCalls.some((msg) =>
           msg.includes("Continuing without authentication"),

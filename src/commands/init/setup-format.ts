@@ -25,9 +25,21 @@ export const MIN_INIT_PROSE_WIDTH = 40;
  * indent, while ordinary lines retain their initial indentation. The helper
  * is pure; the init command supplies `process.stdout.columns` at its boundary.
  */
-export function wrapInitProse(text: string, columns?: number): string[] {
+export function wrapInitProse(
+  text: string,
+  columns?: number,
+  keepTogether: readonly string[] = [],
+): string[] {
   const width = normalizeInitProseWidth(columns);
-  return text.split(/\r?\n/).flatMap((line) => wrapInitProseLine(line, width));
+  // Protect spaces inside host names and inline commands only while wrapping.
+  const protect = (value: string): string => value.replaceAll(" ", "\u00a0");
+  let prose = text.replace(/`[^`\n]+`/g, protect);
+  for (const name of keepTogether)
+    prose = prose.replaceAll(name, protect(name));
+  return prose
+    .split(/\r?\n/)
+    .flatMap((line) => wrapInitProseLine(line, width))
+    .map((line) => line.replaceAll("\u00a0", " "));
 }
 
 function normalizeInitProseWidth(columns: number | undefined): number {
@@ -52,7 +64,7 @@ function wrapInitProseLine(line: string, width: number): string[] {
   let prefix = firstPrefix;
   let current = "";
 
-  for (const word of content.trim().split(/\s+/)) {
+  for (const word of content.trim().split(/[ \t]+/)) {
     if (current.length === 0) {
       current = word;
       continue;
@@ -154,6 +166,7 @@ export interface RenderChangeRowsOptions {
   labelWidth: number;
   /** Width of the verb column, precomputed across the batch for alignment. */
   verbWidth: number;
+  columns?: number;
 }
 
 /**
@@ -170,16 +183,28 @@ export function renderChangeRows(
   options: RenderChangeRowsOptions,
 ): string[] {
   const { useColors, labelWidth, verbWidth } = options;
-  return rows.map((row) => {
+  return rows.flatMap((row) => {
+    const detailOffset = 10 + labelWidth + verbWidth;
+    const stacked =
+      options.columns !== undefined &&
+      detailOffset + row.detail.length > options.columns;
     if (row.label === "" && row.verb === "") {
-      const detailOffset = 10 + labelWidth + verbWidth;
-      return `${" ".repeat(detailOffset)}${row.detail}`.trimEnd();
+      return `${" ".repeat(stacked ? 6 : detailOffset)}${row.detail}`.trimEnd();
     }
     const { glyph, color } = TONE_GLYPH[row.tone];
     const coloredGlyph = colorize(glyph, color, useColors);
     const label = row.label.padEnd(labelWidth);
     const verb = colorize(row.verb.padEnd(verbWidth), "dim", useColors);
-    return `    ${coloredGlyph} ${label}  ${verb}  ${row.detail}`.trimEnd();
+    const heading = `    ${coloredGlyph} ${label}  ${verb}`;
+    if (stacked) {
+      return [
+        heading.trimEnd(),
+        ...(row.tone === "error"
+          ? wrapInitProse(`      ${row.detail}`, options.columns)
+          : [`      ${row.detail}`]),
+      ];
+    }
+    return `${heading}  ${row.detail}`.trimEnd();
   });
 }
 

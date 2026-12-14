@@ -196,6 +196,72 @@ function fixture(ids: string[], seed: Record<string, string> = {}) {
   };
 }
 
+describe("disabled project setup", () => {
+  const path = "/repo/.codex/config.toml";
+  const seed =
+    '[mcp_servers.githits]\nenabled = false\nurl = "https://mcp.githits.com"\n';
+  const options = { project: true, remote: true, guidance: false };
+  const ids = ["claude-code", "codex-cli", "zed"];
+
+  it("leaves disabled hosts unchecked and explains recovery", async () => {
+    const f = fixture(ids, { [path]: seed });
+    const output = await f.run(options);
+    expect(output.slice(0, output.indexOf("Review and confirm"))).toContain(
+      "Codex CLI  disabled",
+    );
+    expect(output).toContain("./.codex/config.toml");
+    expect(output).toContain("2 tools configured.");
+    expect(output).not.toContain("failed to configure");
+    expect(f.files[path]).toBe(seed);
+    expect(process.exitCode).toBe(0);
+  });
+
+  for (const width of [48, 55, 80]) {
+    it(`reports a selected disabled host once at ${width} columns`, async () => {
+      const old = Object.getOwnPropertyDescriptor(process.stdout, "columns");
+      Object.defineProperty(process.stdout, "columns", {
+        configurable: true,
+        value: width,
+      });
+      try {
+        const f = fixture(ids, { [path]: seed });
+        f.deps.promptService.checkbox = mock(
+          async () => ids,
+        ) as typeof f.deps.promptService.checkbox;
+        const output = await f.run(options);
+        const review = output
+          .split("Review and confirm")[1]!
+          .split("Install and verify")[0]!;
+        expect(review).toContain("Codex CLI");
+        expect(review).toContain("disabled");
+        expect(review).toContain(MCP_URL);
+        expect(output.match(/\.codex\/config\.toml/g)).toHaveLength(1);
+        expect(output.match(/Re-enable/g)).toHaveLength(1);
+        expect(output).toContain("1 tool failed to configure.");
+        expect(output).not.toMatch(/Codex CLI\s+failed\s+Codex CLI/);
+        const signin = output.split("Complete sign-in in each tool:")[1]!;
+        expect(signin).toContain("Claude Code");
+        expect(signin).toContain("Zed");
+        expect(signin).not.toContain("Codex");
+        expect(output).toContain("Google Antigravity");
+        expect(
+          output
+            .split("\n")
+            .filter(
+              (line: string) =>
+                line.length > width && !line.includes("TROUBLESHOOTING.md"),
+            ),
+        ).toEqual([]);
+        expect(f.files[path]).toBe(seed);
+        expect(process.exitCode).toBe(1);
+      } finally {
+        if (old) Object.defineProperty(process.stdout, "columns", old);
+        else Reflect.deleteProperty(process.stdout, "columns");
+      }
+    });
+  }
+});
+
 describe("remote init profile", () => {
   it("discloses replacement of a local entry and its custom settings before migration", async () => {
     const path = "/home/remote-test/.codeium/windsurf/mcp_config.json";
@@ -257,7 +323,7 @@ describe("remote init profile", () => {
     expect(output).toContain("Setup completed with errors");
     expect(output).toContain("codex mcp login githits");
     expect(output).toContain(CLINE);
-    expect(output).toContain("Check file permissions, syntax");
+    expect(output).toMatch(/Check file\s+permissions, syntax/);
     expect(f.files[CLINE]).toBe("{ malformed");
     expect(process.exitCode).toBe(1);
     expect(f.createLoginDeps).not.toHaveBeenCalled();
@@ -1511,8 +1577,8 @@ describe("authentication block context", () => {
       expect(nextSteps).toContain("agent mcp login GitHits");
       expect(nextSteps).toContain("npx githits@latest login");
       const lines = nextSteps.split("\n").filter((line: string) => line.trim());
-      expect(lines.at(-1)).toBe(
-        "  Troubleshooting: https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md",
+      expect(lines.slice(-2).join(" ").replace(/\s+/g, " ").trim()).toBe(
+        "Troubleshooting: https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md",
       );
       expect(nextSteps.split("TROUBLESHOOTING.md")).toHaveLength(2);
       expect(

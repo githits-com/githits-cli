@@ -125,6 +125,19 @@ describe("wrapInitProse", () => {
     ]);
   });
 
+  it("keeps host names and inline commands copyable", () => {
+    const lines = wrapInitProse(
+      "    Remote MCP at https://mcp.githits.com for Codex CLI. Sign in later with `npx githits@latest login`.",
+      48,
+      ["Codex CLI"],
+    );
+    expect(lines).toEqual([
+      "    Remote MCP at https://mcp.githits.com for",
+      "    Codex CLI. Sign in later with",
+      "    `npx githits@latest login`.",
+    ]);
+  });
+
   it("uses the fallback width when columns are absent", () => {
     const text = `  ${"word ".repeat(20)}`.trimEnd();
     const lines = wrapInitProse(text);
