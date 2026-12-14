@@ -222,7 +222,7 @@ export class AuthServiceImpl implements AuthService {
 
     if (!response.ok) {
       throw new OAuthResponseError(
-        `Could not reach the GitHits sign-in service: it returned HTTP ${response.status}.`,
+        `The GitHits sign-in service returned HTTP ${response.status}.`,
         response.status,
       );
     }

@@ -179,7 +179,7 @@ export async function runAuthLifecycleSmoke(
     for (const [response, expected, discovery] of [
       [
         () => new Response(null, { status: 503 }),
-        "Could not reach the GitHits sign-in service: it returned HTTP 503.\n\nTry again.\n",
+        "The GitHits sign-in service returned HTTP 503.\n\nTry again.\n",
         true,
       ],
       [
