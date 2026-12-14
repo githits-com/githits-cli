@@ -234,7 +234,7 @@ Resolve unclear names; use canonical targets directly. Narrow with known `--regi
 
 Ask a focused question about missing information. Sources are included. Use direct reads/package commands when sufficient. Supply a package/repository target or omit it for identification; docs sites are unsupported.
 
-Reuse `--thread` and state scope changes. Cite returned sources; open them for missing details, contradictions, or required source inspection. Respect retry delays and daily resets. After failure, use a direct lookup for a specific gap.
+Reuse `--thread` and state scope changes. Cite returned sources; open them for missing details, contradictions, or required source inspection. Respect retry delays and daily resets. If Research is interrupted, check Agent sessions for a saved answer before resubmitting. Keep the thread ID for follow-ups. After failure, use a direct lookup for a specific gap.
 
 For Example and Research, omit optional language or target values when
 unknown. If submission may have succeeded, check saved results before

@@ -23,6 +23,11 @@ are historical records and change only to correct blatant factual errors.
 
 ### Fixed
 
+- **Bundled advisory checks** - Compact CLI and MCP reports group matching unresolved Git checks by cause, recovery step and retry minute. Compact text rounds retries up to the next minute when needed. Verbose text and JSON keep exact times.
+- **Upgrade review guidance** - When a vulnerability report has one candidate fix version, `pkg vulns` and `pkg_vulns` now fill it into the suggested upgrade review.
+- **Paid MCP requests** - Reject blank Example queries, languages, Research questions and targets before starting a paid request. Omit optional fields to request inference.
+- **Interrupted Research** - CLI and MCP errors now direct you to Agent sessions to check for a saved answer before resubmitting and retain the known thread ID on interrupted follow-ups.
+- **Setup recovery** - Interactive init leaves disabled MCP entries unchecked, shows where to fix them, and wraps setup instructions for narrow terminals. Noninteractive project setup keeps staged commands scoped to the project.
 - **Auth status after a refresh** - `githits auth status` reports a just-refreshed sign-in without reading the credential store again, so a keychain that stalls after the refresh no longer makes the command fail.
 - **Rotated sign-in credentials** - After the server accepts a token refresh, the CLI saves the new credentials even when the keychain stalls or cannot be read, so a slow keychain no longer signs you out. If the new credentials cannot be saved, the current command still completes and the CLI says once that you need to sign in again. A keychain write or delete that waits on a system prompt now shows the waiting notice. When sharing stored credentials across CLI installations, use GitHits 0.6.4 or later on each.
 - **CLI sign-in guidance** - The environment line in local sign-in guidance identifies the development preset and reserves the custom label for MCP URL overrides. The TypeScript CLI also redacts sensitive URL components in sign-in guidance and `githits auth status`.
@@ -64,6 +69,10 @@ are historical records and change only to correct blatant factual errors.
 
 ### Fixed
 
+- **Bundled advisory checks** - Compact CLI and MCP reports group matching unresolved Git checks by cause, recovery step and retry minute. Compact text rounds retries up to the next minute when needed. Verbose text and JSON keep exact times.
+- **Upgrade review guidance** - When a vulnerability report has one candidate fix version, `pkg vulns` and `pkg_vulns` now fill it into the suggested upgrade review.
+- **Paid MCP requests** - Reject blank Example queries, languages, Research questions and targets before starting a paid request. Omit optional fields to request inference.
+- **Interrupted Research** - CLI and MCP errors now direct you to Agent sessions to check for a saved answer before resubmitting and retain the known thread ID on interrupted follow-ups.
 - **Search and list** - Highlight whole Unicode characters in search titles, identify code candidates and keep inspection paths paired with their line ranges. MCP text offers the same bounded read as JSON and shows how to read the rest of the selection. Pending lists use a single supplied indexing estimate for timing and wait guidance when no aggregate entries are available.
 - **OAuth retry delays** - Code navigation and package tools preserve rate limits and retry delays when refreshing credentials. Hosted MCP needs a package update and deployment.
 - **Keychain read deadline** - MCP preserves the `KEYCHAIN_TIMEOUT` code and delivers waiting notices from local credential providers as progress or protocol logs.

@@ -638,7 +638,7 @@ describe("researchAction", () => {
 
     expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toEqual({
       error:
-        "Research timed out. The run may have completed. Do not resubmit automatically. Check existing results first.",
+        "Research timed out. The run may have completed. Do not resubmit automatically. Open Agent sessions in the GitHits app and select the Research call for your question.",
       code: "TIMEOUT",
       retryable: false,
       details: { timeoutMs: 210_000 },

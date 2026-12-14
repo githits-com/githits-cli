@@ -43,6 +43,12 @@ do not combine `target` and `thread_id`. It defaults to MCP-native `read`
 source calls; `source_format: "url"` returns original upstream URLs. JSON
 returns the same display envelope.
 
+Research questions and explicit targets, like Example queries and explicit
+languages, must contain something besides Unicode whitespace or a BOM.
+The MCP schemas reject blanks before request services resolve. Direct tool
+handlers validate the same inputs before starting progress or calling an
+injected service. Nonblank strings pass through unchanged.
+
 When Research cannot confidently select a target, both surfaces return a
 clarification with candidates in `display_markdown`, omitting run and thread
 IDs. Retry with the candidate matching the project named or implied by the
@@ -79,9 +85,18 @@ authentication and delivery of the recovery message. MCP clients with a
 short default request timeout need a longer per-tool timeout for research.
 
 A proven connection failure permits retry. After a response interruption,
-client deadline or ambiguous gateway failure, the run may have completed.
-Check existing results before resubmitting. An injected Research service throwing a bare `FetchTimeoutError` gets the same uncertain outcome. The clients retain known run
-identifiers. A typed TIMEOUT permits retry only with explicit `retryable: true`
+client deadline, unreadable success response or ambiguous gateway failure,
+the run may have completed.
+Open Agent sessions in the [GitHits app](https://app.githits.com/) and select
+the Research call for the question to check for a captured answer. A follow-up
+submits another request. It does not retrieve the previous answer. The clients
+retain returned run and thread IDs and use the submitted thread ID when an
+uncertain follow-up has no returned thread ID. An injected service throwing
+a bare `FetchTimeoutError` gets the same uncertain outcome. The service can
+supply `appUrl` for the recovery link. Without it, injected services get
+the same navigation instructions without a URL.
+
+A typed TIMEOUT permits retry only with explicit `retryable: true`
 confirming rollback. A missing flag or an untyped 504 is uncertain. A confirmed 503
 admission refusal remains retryable. The direct `/ask` route also returns 503
 after execution starts. For a 503 on that route, only the admission refusal
@@ -160,9 +175,13 @@ transport failure during close.
 Each native HTTP attempt allows 250 seconds. A local deadline reports
 `details.timeoutMs`. A server TIMEOUT in an HTTP problem or stream event
 allows retry only with explicit `retryable: true` confirming rollback.
-Missing rollback evidence, a lost or malformed success response and untyped server failures
-except 503 warn that work may have completed. A connection failure before
-submission remains retryable. Cancelling the MCP request drops the HTTP
+Missing rollback evidence, a lost or malformed success response and untyped
+server failures warn that work may have completed. The public API can return
+503 `UPSTREAM_UNAVAILABLE` both before and after execution starts. Native
+clients treat it as uncertain unless the problem explicitly allows retry.
+An absent run ID or a `Retry-After` delay does not establish that retry is
+safe. A quota admission failure (`QUOTA_UNAVAILABLE`) or a connection failure
+before submission remains retryable. Cancelling the MCP request drops the HTTP
 response body. The remote run may still complete.
 
 When the public API explicitly reports that the stream route or method is

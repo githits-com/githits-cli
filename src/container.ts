@@ -476,6 +476,7 @@ export async function createContainer(
         grepService,
         resolveTargetService,
         agenticAskService: {
+          appUrl: agenticAskService.appUrl,
           ask: (...args) =>
             agenticAskService.ask(...args).catch(recoverProvider),
         },
@@ -587,6 +588,7 @@ export async function createContainer(
       grepService,
       resolveTargetService,
       agenticAskService: {
+        appUrl: agenticAskService.appUrl,
         ask: (...args) => agenticAskService.ask(...args).catch(recoverProvider),
       },
       githitsService: {

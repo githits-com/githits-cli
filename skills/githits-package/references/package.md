@@ -109,6 +109,9 @@ Use `--verbose` with text or JSON for detailed matches and coverage gaps.
 Keep unresolved checks separate from findings. Cite non-affecting examples
 when available. Advisory edit dates do not establish feed freshness.
 Distinguish source-reported fixes from range bounds and upgrade candidates.
+A prefilled upgrade review target is a candidate. Verify it before recommending it.
+Compact reports group unresolved Git checks and round retry times up to the
+minute. Use verbose text or JSON for exact retry times.
 
 Use `githits pkg vulns npm:minimatch@10.2.1 --details` for full current OSV
 Markdown and source metadata for selected direct advisories and Related

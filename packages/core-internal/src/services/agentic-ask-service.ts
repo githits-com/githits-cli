@@ -3,7 +3,7 @@ import { parseHttpErrorDetail } from "../shared/http-error-detail.js";
 import { throwIfProviderReauthenticationRequired } from "../shared/provider-reauthentication.js";
 import type { ClientHeaderBuilder } from "../shared/request-headers.js";
 import { throwIfTermsAcceptanceRequired } from "../shared/terms-acceptance.js";
-import { validateServiceUrl } from "./config.js";
+import { getAppUrlForApiUrl, validateServiceUrl } from "./config.js";
 import { executeWithTokenRefresh } from "./execute-with-token-refresh.js";
 import {
   isTokenRefreshableError,
@@ -70,6 +70,8 @@ export interface AgenticAskResponse {
 }
 
 export interface AgenticAskService {
+  /** App that owns this account's Agent sessions, when known to the host. */
+  readonly appUrl?: string;
   ask(
     request: AgenticAskRequest,
     options?: AgenticAskRequestOptions,
@@ -115,8 +117,7 @@ export class AgenticAskHttpError extends Error {
   }
 }
 
-const UNCERTAIN =
-  "The run may have completed. Do not resubmit automatically. Check existing results first.";
+const UNCERTAIN = "The run may have completed. Do not resubmit automatically.";
 export class AgenticAskInterruptedError extends Error {
   constructor(
     readonly toolCallId?: string,
@@ -148,7 +149,11 @@ export class AgenticAskConnectionError extends Error {
 }
 
 export class MalformedAgenticAskResponseError extends Error {
-  constructor(options?: { cause?: unknown }) {
+  constructor(
+    options?: { cause?: unknown },
+    readonly toolCallId?: string,
+    readonly threadId?: string,
+  ) {
     super("GitHits returned an invalid Research response.", {
       cause: options?.cause,
     });
@@ -157,13 +162,18 @@ export class MalformedAgenticAskResponseError extends Error {
 }
 
 export class AgenticAskResponseTooLargeError extends Error {
-  constructor(readonly maxBytes: number = AGENTIC_ASK_MAX_RESPONSE_BYTES) {
+  constructor(
+    readonly maxBytes: number = AGENTIC_ASK_MAX_RESPONSE_BYTES,
+    readonly toolCallId?: string,
+    readonly threadId?: string,
+  ) {
     super("GitHits returned a Research response that was too large.");
     this.name = "AgenticAskResponseTooLargeError";
   }
 }
 
 export interface AgenticAskServiceRuntimeOptions {
+  appUrl?: string;
   clientHeaders?: ClientHeaderBuilder;
   userAgent?: string;
   timeoutMs?: number;
@@ -177,6 +187,10 @@ export class AgenticAskServiceImpl implements AgenticAskService {
     private readonly fetchFn: typeof fetch = globalThis.fetch,
     private readonly runtime: AgenticAskServiceRuntimeOptions = {},
   ) {}
+
+  get appUrl(): string {
+    return this.runtime.appUrl ?? getAppUrlForApiUrl(this.apiUrl);
+  }
 
   async ask(
     request: AgenticAskRequest,
@@ -335,8 +349,13 @@ export class AgenticAskServiceImpl implements AgenticAskService {
     try {
       body = await readBoundedResponseBody(response);
     } catch (cause) {
-      if (signal.aborted || cause instanceof AgenticAskResponseTooLargeError) {
-        throw cause;
+      if (signal.aborted) throw cause;
+      if (cause instanceof AgenticAskResponseTooLargeError) {
+        throw new AgenticAskResponseTooLargeError(
+          cause.maxBytes,
+          toolCallId,
+          threadId,
+        );
       }
       throw new AgenticAskInterruptedError(toolCallId, threadId);
     }
@@ -345,7 +364,11 @@ export class AgenticAskServiceImpl implements AgenticAskService {
       // fields and source shapes, without coupling clients to a schema version.
       return JSON.parse(body) as AgenticAskResponse;
     } catch (cause) {
-      throw new MalformedAgenticAskResponseError({ cause });
+      throw new MalformedAgenticAskResponseError(
+        { cause },
+        toolCallId,
+        threadId,
+      );
     }
   }
 }

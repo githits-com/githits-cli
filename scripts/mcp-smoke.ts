@@ -261,7 +261,13 @@ async function prepareSkillUpdateProbe(root: string): Promise<void> {
   }
 }
 
-async function assertSkillUpdateProbe(root: string): Promise<void> {
+async function assertSkillUpdateProbe(
+  root: string,
+  target: CliLaunchTarget,
+  client: Client,
+): Promise<void> {
+  const expectedVersion =
+    target.kind === "native" ? client.getServerVersion()?.version : version;
   const installed = inspectSkillContent(
     await readFile(
       join(root, ".agents", "skills", "githits-mcp", "SKILL.md"),
@@ -275,7 +281,7 @@ async function assertSkillUpdateProbe(root: string): Promise<void> {
   assert(
     installed.kind === "managed" &&
       installed.content === bundled &&
-      installed.version === version,
+      installed.version === expectedVersion,
     "MCP startup must upgrade unchanged legacy guidance to its exact bundled payload",
   );
   assert(
@@ -295,7 +301,7 @@ async function assertUnauthenticatedBehavior(
     writeSmokeConfig(isolated.env, STABLE_MCP_SMOKE_CONFIG);
     await prepareSkillUpdateProbe(isolated.root);
     await withMcpClient(target, isolated.env, [], async (client) => {
-      await assertSkillUpdateProbe(isolated.root);
+      await assertSkillUpdateProbe(isolated.root, target, client);
       await assertStableMcpSession(client, "stable unauthenticated");
       await assertStableAuthProbe(client, "unauthenticated");
     });
@@ -312,7 +318,7 @@ async function runRegistrationSmoke(target: CliLaunchTarget): Promise<void> {
     writeSmokeConfig(isolated.env, STABLE_MCP_SMOKE_CONFIG);
     await prepareSkillUpdateProbe(isolated.root);
     await withMcpClient(target, isolated.env, [], async (client) => {
-      await assertSkillUpdateProbe(isolated.root);
+      await assertSkillUpdateProbe(isolated.root, target, client);
       await assertStableMcpSession(client, "stable registration");
       await assertStableAuthProbe(client, "registration");
       const cappedGrepResult = (await client.callTool({
@@ -375,6 +381,21 @@ async function runRegistrationSmoke(target: CliLaunchTarget): Promise<void> {
         ).code === "AUTH_REQUIRED",
         "stable resolve_target must reach auth without experimental opt-in",
       );
+      for (const [name, args, field] of [
+        ["get_example", { query: "\uFEFF" }, "query"],
+        ["get_example", { query: "ok", language: "\u0085" }, "language"],
+        ["research", { question: " " }, "question"],
+        ["research", { question: "ok", target: "\u3000" }, "target"],
+      ] as const) {
+        const result = (await client.callTool({
+          name,
+          arguments: args,
+        })) as McpSmokeToolResult;
+        assert(
+          result.isError && resultText(result, name).includes(field),
+          `${name} must reject blank ${field} before authentication`,
+        );
+      }
       for (const subject of [{ target: "npm:express" }, {}]) {
         const researchResult = (await trackSmokeStep(
           `mcp research ${JSON.stringify(subject)} registration`,
@@ -586,7 +607,10 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   }
   if (options.mode === "registration") {
     await runRegistrationSmoke(options.target);
-    await runLegacyOptInRegistrationSmoke(options.target);
+    // Only the TypeScript server accepts the legacy eval flag.
+    if (options.target.kind !== "native") {
+      await runLegacyOptInRegistrationSmoke(options.target);
+    }
     return;
   }
 

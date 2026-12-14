@@ -3839,7 +3839,7 @@ export function compareVulnerabilityJson(
     }
   }
   return compareJsonFields(actual, reference, (path) =>
-    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|related|transitive|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
+    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
       path,
     ),
   );
@@ -3900,22 +3900,16 @@ export function compareVulnerabilityText(
     known.push("advisory publications");
     expected = expected
       .replace(/\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/, "")
-      .replace(/^([^\n]+?\S) \[\d+(?:,\d+)*\](?= {2}\[)/gm, "$1")
+      .replace(
+        /^([^\n]+?\S) \[\d+(?:,\d+)*\](?= {2}(?:\[|\d{4}-\d{2}-\d{2}))/gm,
+        "$1",
+      )
       .replace(/^( {4}\S+) \[\d+(?:,\d+)*\](?= \S|$)/gm, "$1");
   }
   if (!actual.includes("      File:") && expected.includes("      File:")) {
     known.push("individual bundled file matches and verified fixes");
     expected = expected.replace(
       /\n {6}(?:File:|Verified fix for this advisory)[^\n]*(?:\n {6}[^\n]*)*/g,
-      "",
-    );
-  }
-  const relatedHeading =
-    "Related vulnerabilities (package applicability unproved)\n";
-  if (!actual.includes(relatedHeading) && expected.includes(relatedHeading)) {
-    known.push("related advisory rows");
-    expected = expected.replace(
-      /\n\nRelated vulnerabilities \(package applicability unproved\)(?:\n(?:\n(?= {2}))? {2}[^\n]+)+/,
       "",
     );
   }
@@ -5616,6 +5610,23 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
       HERMES_HOME: join(isolated.root, ".hermes"),
       PI_CODING_AGENT_DIR: join(isolated.root, ".pi", "agent"),
     };
+    const projectHelp = await runCliWithEnv(
+      ["init", "--project", "--remote", "--no-guidance"],
+      initEnv,
+    );
+    const projectCommands = projectHelp.stdout
+      .split("\n")
+      .filter((line) => line.includes("npx -y githits@latest init"));
+    assert(
+      projectHelp.exitCode === 0 &&
+        projectCommands.length === 3 &&
+        projectCommands.every(
+          (line) =>
+            line.includes("init --project ") &&
+            line.includes("--remote --no-guidance"),
+        ),
+      "non-interactive init should retain project scope through detection, installation and verification",
+    );
     const remoteDetection = await runCliWithEnv(
       ["init", "--remote", "--no-guidance", "--detect-agents", "--json"],
       initEnv,

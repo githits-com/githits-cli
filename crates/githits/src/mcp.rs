@@ -485,7 +485,7 @@ where
                 return Ok(call_package_report(
                     &request.name,
                     Value::Object(request.arguments.unwrap_or_default()),
-                    crate::vulnerabilities::execute,
+                    async |input| crate::vulnerabilities::execute(input, progress).await,
                     |input| input.format,
                 )
                 .await

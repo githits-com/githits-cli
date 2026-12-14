@@ -1,6 +1,4 @@
-use crate::{
-    AutoLogin, Environment, Failure, Surface, client, configuration, error_text, terminal,
-};
+use crate::{AutoLogin, Environment, Failure, Surface, client, error_text, terminal};
 use clap::Args;
 use githits_tools::{ExampleInput, ExampleLicenseMode, ExampleOutcome, Format};
 use std::{
@@ -49,14 +47,8 @@ impl ExampleArgs {
                 "--explain is not available through the public API. Omit --explain to generate an example.",
                 false,
             ))
-        } else if crate::is_blank_argument(&input.query) {
-            Err(configuration("Provide a non-empty example query."))
-        } else if input
-            .language
-            .as_deref()
-            .is_some_and(crate::is_blank_argument)
-        {
-            Err(configuration("Provide a non-empty --lang or omit it."))
+        } else if let Err(error) = input.validate("--lang") {
+            Err(error)
         } else {
             if let Some(auto_login) = auto_login
                 && let Err(exit) = auto_login.run().await
@@ -108,6 +100,7 @@ async fn generate(input: ExampleInput, surface: Surface) -> Result<ExampleOutcom
 }
 
 pub(crate) async fn execute(input: ExampleInput) -> Result<String, Failure> {
+    input.validate("language")?;
     let format = input.format;
     let outcome = generate(input, Surface::Mcp).await?;
     Ok(match format {

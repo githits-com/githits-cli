@@ -125,6 +125,26 @@ describe("wrapInitProse", () => {
     ]);
   });
 
+  it("does not substitute whitespace in a copyable path", () => {
+    const path = "`./My\u00a0Profiles/Codex Files/config.toml`";
+    expect(wrapInitProse(`Check the disabled entry in ${path}`, 48)).toContain(
+      path,
+    );
+  });
+
+  it("keeps host names and inline commands copyable", () => {
+    const lines = wrapInitProse(
+      "    Remote MCP at https://mcp.githits.com for Codex CLI. Sign in later with `npx githits@latest login`.",
+      48,
+      ["Codex CLI"],
+    );
+    expect(lines).toEqual([
+      "    Remote MCP at https://mcp.githits.com for",
+      "    Codex CLI. Sign in later with",
+      "    `npx githits@latest login`.",
+    ]);
+  });
+
   it("uses the fallback width when columns are absent", () => {
     const text = `  ${"word ".repeat(20)}`.trimEnd();
     const lines = wrapInitProse(text);
@@ -267,6 +287,27 @@ describe("renderChangeRows", () => {
       lines[0]!.indexOf("claude plugin install x"),
     );
   });
+
+  for (const commands of [
+    ["short", "a long command that needs its own line"],
+    ["a long command that needs its own line", "short"],
+  ]) {
+    it(`keeps command indentation when the first command is ${commands[0]}`, () => {
+      const lines = renderChangeRows(
+        [
+          {
+            tone: "ok",
+            label: "Claude Code",
+            verb: "ran",
+            detail: commands[0]!,
+          },
+          { tone: "ok", label: "", verb: "", detail: commands[1]! },
+        ],
+        { useColors: false, labelWidth: 11, verbWidth: 9, columns: 48 },
+      );
+      expect(lines.slice(1)).toEqual(commands.map((cmd) => `      ${cmd}`));
+    });
+  }
 
   it("produces equal visible column widths regardless of color", () => {
     const opts = { labelWidth: 11, verbWidth: CHANGE_VERB_WIDTH };
