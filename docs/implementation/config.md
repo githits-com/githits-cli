@@ -56,6 +56,36 @@ OAuth endpoint discovery appends `/.well-known/oauth-authorization-server` to
 that URL's path and omits its query and fragment. Credential lookup uses the
 configured namespace with the usual trailing-slash handling.
 
+## Native proxy settings
+
+The native CLI and local MCP use the [CLI proxy contract](cli-commands.md#proxy-support)
+for the public API, account settings, OAuth and npm update checks. Set
+`HTTP_PROXY` for HTTP and `HTTPS_PROXY` for HTTPS. HTTPS falls back to
+`HTTP_PROXY`. A lowercase variable takes precedence over its uppercase
+equivalent, including when empty.
+
+`NO_PROXY` accepts comma- or whitespace-separated hosts, optionally with a
+port. A domain, `.domain` and `*.domain` match that domain and its subdomains.
+Use brackets for IPv6 with a port. A standalone `*` entry bypasses every proxy.
+
+The native client adds two extensions to the TypeScript fallback. It uses
+`ALL_PROXY` (or `all_proxy`) only after the scheme-specific choices and the
+HTTPS fallback to `HTTP_PROXY`. If that fallback reaches an invalid or
+unsupported `ALL_PROXY`, the request goes direct. `GITHITS_DEBUG=http-request`
+reports why it was ignored once per process, without printing its value.
+The native client also accepts CIDR networks in `NO_PROXY`
+for IP literal destinations, such as `127.0.0.0/8` or `::1/128`.
+
+Proxy URLs must use HTTP or HTTPS. Login and authenticated network commands
+validate both `HTTP_PROXY` and `HTTPS_PROXY` before reading the session.
+MCP discovery works with invalid proxy settings. So does `auth token` when
+it reads `GITHITS_API_TOKEN` or a usable stored token. If an expired token
+needs refresh, `auth token` reports invalid proxy settings as `INVALID_ARGUMENT`.
+When `auth status` needs to refresh, it surfaces configuration errors and still
+reports an expired session for transient exchange failures. Configuration
+errors identify the variable. Transport errors omit proxy URLs and credentials.
+Update checks remain best effort.
+
 ## Native TLS trust
 
 The native Rust CLI uses the platform trust store for HTTPS, including local

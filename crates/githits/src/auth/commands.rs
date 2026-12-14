@@ -52,14 +52,19 @@ enum RefreshErrors {
 }
 
 // A missing refresh token or client requires sign-in. Status also treats
-// failed exchanges as expired, but both commands surface storage errors.
+// failed exchanges as expired, but both commands surface storage and configuration errors.
 async fn refresh_unusable(
     store: Arc<LocalAuth>,
     refresh_errors: RefreshErrors,
 ) -> Result<Option<session::Refreshed>, Failure> {
     match session::refresh(store, RefreshWhen::Unusable).await {
         Err(error) if error.code == "AUTH_REQUIRED" => Ok(None),
-        Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
+        Err(error)
+            if matches!(
+                error.code,
+                super::keychain::READ_TIMEOUT_CODE | "UNKNOWN" | "INVALID_ARGUMENT"
+            ) =>
+        {
             Err(error)
         }
         Err(_) if matches!(refresh_errors, RefreshErrors::Ignore) => Ok(None),

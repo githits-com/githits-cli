@@ -778,14 +778,6 @@ shares that attribution with local progress relay requests. TypeScript and
 Rust use the same precedence and hash inputs. Windows uses terminal markers
 and parent-shell fallback. See the [request session contract](../implementation/config.md#request-session-identifiers).
 
-### Native proxy selection
-
-Native clients rely on reqwest defaults, so an HTTPS refresh can bypass a
-required proxy when only `HTTP_PROXY` is set. Match the [CLI proxy contract](../implementation/cli-commands.md#proxy-support)
-across OAuth, public API and update checks. Verify HTTPS fallback to the HTTP
-proxy, lowercase precedence, bypass rules and redacted failures with isolated
-proxy fixtures. Keep local commands independent of proxy configuration.
-
 ### Native TLS trust
 
 The native CLI uses OS roots and retains certificate and hostname verification.
@@ -803,6 +795,7 @@ either local MCP or the isolated skills CLI shim. See
 The cutover release notes must tell users how to migrate custom CAs from
 `NODE_EXTRA_CA_CERTS` to the [native TLS configuration](../implementation/config.md#native-tls-trust).
 The TypeScript CLI retains its Node TLS behavior through cutover.
+Also announce the [native proxy extensions](../implementation/config.md#native-proxy-settings), `ALL_PROXY` fallback and CIDR entries in `NO_PROXY`.
 
 Rehearse npm packaging when the native host and tool parity gates are ready
 for the switch. Keep root `package.json` as the authored CLI version, and

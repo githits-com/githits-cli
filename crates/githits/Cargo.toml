@@ -15,7 +15,7 @@ githits-tools.workspace = true
 hex = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+hyper-util = { version = "0.1", features = ["client-proxy", "tokio"] }
 icu_datetime = "2.4"
 icu_locale = "2.4"
 jiff = "1"

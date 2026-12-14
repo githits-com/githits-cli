@@ -69,7 +69,12 @@ fn parse_port(raw: &str) -> Result<u16, &'static str> {
 
 impl LoginArgs {
     pub(crate) async fn run(self) -> ExitCode {
-        let store = match blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await {
+        let store = match blocking(|| {
+            crate::proxy::scheme_proxies()?;
+            LocalAuth::configured(auth_scope()).map(Arc::new)
+        })
+        .await
+        {
             Ok(store) => store,
             Err(error) => {
                 super::write_stderr(format_args!("{}\n", error.message));
@@ -83,7 +88,7 @@ impl LoginArgs {
             }
             Err(error) => {
                 super::write_stderr(format_args!("{}\n", error.message));
-                if error.code != super::keychain::READ_TIMEOUT_CODE {
+                if needs_login_recovery(&error) {
                     recovery(&error.message);
                 }
                 ExitCode::FAILURE
@@ -109,13 +114,13 @@ impl LoginArgs {
                 write("Starting sign-in...\n");
             }
         }
+        is_development().map_err(start_failure)?;
+        let http = oauth::transport()?;
         let probe_store = store.clone();
         blocking(move || probe_store.acquire()?.probe_persistence())
             .await
             .map_err(storage_failure)?;
 
-        is_development().map_err(start_failure)?;
-        let http = oauth::transport().map_err(start_failure)?;
         let endpoints = oauth::discover(&http, &store.scope)
             .await
             .map_err(|error| start_failure(error.login_failure()))?;
@@ -323,6 +328,13 @@ fn start_failure(error: Failure) -> Failure {
             bounded_line(&error.message)
         )),
     }
+}
+
+pub(super) fn needs_login_recovery(error: &Failure) -> bool {
+    !matches!(
+        error.code,
+        super::keychain::READ_TIMEOUT_CODE | "INVALID_ARGUMENT"
+    )
 }
 
 fn recovery(message: &str) {

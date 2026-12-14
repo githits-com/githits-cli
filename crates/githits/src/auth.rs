@@ -103,6 +103,7 @@ impl Environment {
 }
 
 pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Failure> {
+    crate::proxy::scheme_proxies()?;
     if let Some(token) = env_api_token()? {
         let bearer = BearerToken::new(token.trim_matches([' ', '\t', '\r', '\n']))
             .map_err(|_| oauth_failure("The supplied authentication credential is invalid."))?;
@@ -164,13 +165,19 @@ impl Credential {
         let refresh_enabled = !self.is_environment_override();
         let Self { bearer, refresh } = self;
         let configuration_error = |_| configuration("Invalid GITHITS_PUBLIC_API_URL.");
+        let builder = crate::proxy::client_builder()?;
         if !refresh_enabled {
-            return ApiClient::new(api_url, move || Ok(bearer.clone()), diagnostics)
-                .map_err(configuration_error);
+            return ApiClient::with_http_builder(
+                api_url,
+                move || Ok(bearer.clone()),
+                diagnostics,
+                builder,
+            )
+            .map_err(configuration_error);
         }
         let bearer = Arc::new(std::sync::Mutex::new(bearer));
         let current = bearer.clone();
-        let api = ApiClient::new(
+        let api = ApiClient::with_http_builder(
             api_url,
             move || {
                 Ok(current
@@ -179,6 +186,7 @@ impl Credential {
                     .clone())
             },
             diagnostics,
+            builder,
         )
         .map_err(configuration_error)?;
         Ok(api.with_authentication_refresh(move |rejected| {

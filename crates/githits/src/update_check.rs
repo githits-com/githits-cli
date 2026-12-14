@@ -363,7 +363,13 @@ pub(crate) async fn run(args: &[OsString], action: impl Future<Output = ExitCode
             &registry,
             CURRENT_VERSION,
             installed_checked,
-            || Client::builder().timeout(REQUEST_TIMEOUT).build().ok(),
+            || {
+                crate::proxy::client_builder()
+                    .ok()?
+                    .timeout(REQUEST_TIMEOUT)
+                    .build()
+                    .ok()
+            },
             OffsetDateTime::now_utc,
         )
         .await
