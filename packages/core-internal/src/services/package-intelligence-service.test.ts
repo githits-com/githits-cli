@@ -4468,12 +4468,12 @@ describe("packageSummaryBatch", () => {
   }
 
   it.each([
-    [false, false],
-    [true, false],
-    [true, true],
+    [false, false, 91],
+    [true, false, 92],
+    [true, true, 90],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
-    async (includeVerboseFields, compactJson) => {
+    async (includeVerboseFields, compactJson, fieldBudget) => {
       const targets = [unpinned, exact, prefix, exact];
       const wire = mock((_url: unknown, _init?: RequestInit) =>
         Promise.resolve(
@@ -4521,6 +4521,17 @@ describe("packageSummaryBatch", () => {
           : "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
       );
       expect(query).not.toMatch(/\b(?:registry|requestedVersion)\b/);
+      // Static field counts are a growth alarm, not the server's weighted cost.
+      // Count this operation's selections, excluding arguments, directives,
+      // fragment type conditions and aliases.
+      const fields = query
+        .slice(query.indexOf("{"))
+        .replace(/@include|\([^)]*\)|\.\.\. on \w+|\w+:/g, "")
+        .match(/\w+/g);
+      expect(
+        fields?.length,
+        "Recheck the 30-target budget with GITHITS_ENV=dev bun run smoke:cli -- --case pkg_info before raising this ceiling",
+      ).toBeLessThanOrEqual(fieldBudget);
       expect(results[2]).toMatchObject({
         info: {
           requestedVersion: "2.32",
