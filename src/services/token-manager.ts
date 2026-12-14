@@ -328,9 +328,9 @@ export class TokenManager implements TokenProvider {
         await withTelemetrySpan("token-manager.save-tokens", () =>
           this.authStorage.saveTokens(this.mcpUrl, newTokenData),
         ).catch((error) => this.reportFailedSave(error));
-        // Also after a failed save: the access token is valid, so this
-        // process keeps working. The save is not retried later, because a
-        // delayed write could overwrite a newer sign-in.
+        // Also after a failed save: the access token is valid, so it serves
+        // this process until its next refresh. The save is not retried later,
+        // because a delayed write could overwrite a newer sign-in.
         this.cachedToken = newTokenData;
         return refreshResult(response.accessToken, true);
       }),
