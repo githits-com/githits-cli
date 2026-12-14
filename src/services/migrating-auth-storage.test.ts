@@ -219,6 +219,35 @@ describe("MigratingAuthStorage", () => {
     expect(metadata.saveFromTokens).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "https://mcp.example.test:443",
+    "https://mcp.example.test?tenant=fixture",
+  ])(
+    "does not direct manual cleanup to another account for %s",
+    async (url) => {
+      const onWarning = mock((_warning: string): void => {});
+      const storage = new MigratingAuthStorage(
+        createMockAuthStorage(),
+        createMockAuthStorage(),
+        createMockAuthStorage(),
+        "file",
+        undefined,
+        onWarning,
+        undefined,
+        [],
+        async (): Promise<InactiveKeychainCleanup> => ({
+          prompts: [],
+          duplicates: ["OAuth tokens"],
+        }),
+      );
+      await storage.clearAuthSession(url, { confirmPlaintextRemoval: true });
+      const warning = onWarning.mock.lastCall?.[0];
+      expect(warning).toContain("GITHITS_MCP_URL");
+      expect(warning).not.toContain("mcp.example.test");
+      expect(warning).not.toContain("tenant=fixture");
+    },
+  );
+
   it("uses inactive keychain cleanup only for confirmed file-mode logout", async () => {
     const primary = createMockAuthStorage();
     const file = createMockAuthStorage();

@@ -7,6 +7,7 @@ import type {
   ClientRegistration,
   TokenData,
 } from "./auth-storage.js";
+import { normalizeBaseUrl } from "./auth-storage.js";
 import type { InactiveKeychainCleanup } from "./keychain-auth-storage.js";
 import {
   KeychainReadTimeoutError,
@@ -244,8 +245,15 @@ export class MigratingAuthStorage implements AuthStorage {
     });
     const pending = await clearInactiveKeychain?.(baseUrl);
     if (pending?.duplicates.length) {
+      // URL display can hide a query or drop a default port. Never point
+      // manual cleanup at a different stored account.
+      const namespace = normalizeBaseUrl(baseUrl);
+      const target =
+        authNamespaceForDisplay(baseUrl) === namespace
+          ? namespace
+          : "the exact GITHITS_MCP_URL value without trailing slashes";
       this.onWarning(
-        `The system keychain holds duplicate entries for your ${pending.duplicates.join(" and ")}. In your keychain manager, remove all matching GitHits entries for ${authNamespaceForDisplay(baseUrl) ?? "the selected server"}.`,
+        `The system keychain holds duplicate entries for your ${pending.duplicates.join(" and ")}. In your keychain manager, remove all matching GitHits entries for ${target}.`,
       );
     }
     if (pending?.prompts.length) {
