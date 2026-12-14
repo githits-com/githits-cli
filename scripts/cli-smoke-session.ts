@@ -1,3 +1,4 @@
+// Run `bun run build` first so dist/cli.js reflects the current sources.
 // --posix runs the controlling-terminal cases. The default cases need
 // Windows or a detached shell without an inherited POSIX terminal.
 import { deepStrictEqual, ok } from "node:assert";
@@ -11,7 +12,6 @@ import {
   type CliLaunchTarget,
   forwardedCliEntryArgs,
   parseCliLaunchTarget,
-  SOURCE_CLI_LAUNCH_TARGET,
 } from "./smoke-launch-target.ts";
 
 const { target: native, remainingArgs } = parseCliLaunchTarget(
@@ -22,6 +22,14 @@ ok(
   native.kind === "native" && (remainingArgs.length === 0 || posix),
   "Expected --cli-bin <native release binary> [--posix]",
 );
+
+// Both CI jobs build the CLI for setup smoke first. Exercise the shipped
+// Node entry point without loading the source module graph in every child.
+const { target: built } = parseCliLaunchTarget([
+  "--cli-entry",
+  fileURLToPath(new URL("../dist/cli.js", import.meta.url)),
+]);
+const targets = [built, native];
 
 const isolated = createIsolatedSmokeEnvironment("githits-session-smoke-", {
   PATH: process.env.PATH,
@@ -55,10 +63,7 @@ const env = {
 };
 
 const cliArgs = ["pkg", "info", "npm:express", "--json"];
-// A cold Windows runner may spend several seconds starting the source CLI.
 const CLI_PROBE_TIMEOUT_MS = 15_000;
-const targets = [SOURCE_CLI_LAUNCH_TARGET, native];
-
 const hash = (value: string): string =>
   createHash("sha256").update(value).digest("hex").slice(0, 16);
 
