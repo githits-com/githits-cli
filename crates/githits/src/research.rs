@@ -312,13 +312,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn interrupted_rate_limit_keeps_timing_and_ids_without_guessing_the_quota_scope() {
+    fn interrupted_rejections_keep_known_facts_without_guessing_the_body() {
         let request = ResearchRequest {
             target: None,
             thread_id: Some("existing".into()),
             question: "Why?".into(),
             source_format: ResearchSourceFormat::Cli,
         };
+        for status in [400, 401, 403] {
+            let state = ResearchState::Received {
+                status,
+                retry_after_seconds: None,
+                tool_call_id: None,
+                thread_id: None,
+            };
+            let ResearchInterruption::Pending(error) =
+                interrupted_research(state, &request, "https://app.githits.com/")
+            else {
+                panic!("expected rejection");
+            };
+            assert_eq!(
+                error.error.code,
+                if status == 400 {
+                    "INVALID_ARGUMENT"
+                } else {
+                    "ACCESS_DENIED"
+                }
+            );
+            assert!(!error.error.message.contains("Agent sessions"));
+            assert!(!error.error.message.contains("permissions"));
+        }
         for known in [false, true] {
             let state = ResearchState::Received {
                 status: 429,
