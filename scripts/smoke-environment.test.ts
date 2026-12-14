@@ -25,6 +25,7 @@ describe("createIsolatedSmokeEnvironment", () => {
       githits_token: "legacy-secret",
       githits_api_url: "https://real-api.example.com",
       githits_public_api_url: "https://other.example.com",
+      githits_accounts_url: "https://accounts.example.com",
       GITHITS_ENV: "dev",
       githits_env: "invalid",
       githits_auth_storage: "keychain",
@@ -43,6 +44,10 @@ describe("createIsolatedSmokeEnvironment", () => {
       expect(isolated.env.githits_token).toBeUndefined();
       expect(isolated.env.githits_api_url).toBeUndefined();
       expect(isolated.env.githits_public_api_url).toBeUndefined();
+      expect(isolated.env.githits_accounts_url).toBeUndefined();
+      expect(isolated.env.GITHITS_ACCOUNTS_URL).toBe(
+        "https://accounts-smoke-unauth.githits.invalid",
+      );
       expect(isolated.env.GITHITS_PUBLIC_API_URL).toBe(
         "https://api-smoke-unauth.githits.invalid",
       );

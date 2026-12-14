@@ -23,6 +23,7 @@ const MANAGED_ENV_KEYS = new Set([
   "GITHITS_MCP_URL",
   "GITHITS_API_URL",
   "GITHITS_PUBLIC_API_URL",
+  "GITHITS_ACCOUNTS_URL",
   "GITHITS_CODE_NAV_URL",
   "GITHITS_ENV",
 ]);
@@ -119,6 +120,7 @@ export function createIsolatedSmokeEnvironment(
   env.GITHITS_DISABLE_UPDATE_CHECK = "1";
   env.GITHITS_MCP_URL = "https://mcp-smoke-unauth.githits.invalid";
   Object.assign(env, smokeApiUrls("https://api-smoke-unauth.githits.invalid"));
+  env.GITHITS_ACCOUNTS_URL = "https://accounts-smoke-unauth.githits.invalid";
   env.GITHITS_CODE_NAV_URL = "https://code-smoke-unauth.githits.invalid";
 
   return {
