@@ -32,6 +32,16 @@ pub(super) trait Keyring: Send + Sync {
     fn read(&self, account: &str) -> keyring_core::Result<Option<String>>;
     fn write(&self, account: &str, password: &str) -> keyring_core::Result<()>;
     fn delete(&self, account: &str) -> keyring_core::Result<()>;
+    #[cfg(target_os = "linux")]
+    fn delete_without_prompt(&self, account: &str) -> keyring_core::Result<InactiveDelete> {
+        self.delete(account).map(|()| InactiveDelete::Done)
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) enum InactiveDelete {
+    Done,
+    NeedsPrompt,
 }
 
 pub(super) struct SystemKeyring;
@@ -77,6 +87,15 @@ impl Account {
         };
         format!("v1:{kind}:{namespace}")
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn clear_inactive(
+    storage: &dyn Keyring,
+    namespace: &str,
+    kind: Account,
+) -> keyring_core::Result<InactiveDelete> {
+    storage.delete_without_prompt(&kind.name(namespace))
 }
 
 pub(super) fn load_tokens(

@@ -24,6 +24,11 @@ pub(super) struct LocalAuth {
     keyring: Box<dyn Keyring>,
 }
 
+pub(super) struct LogoutOutcome {
+    pub(super) keychain_needs_attention: Vec<&'static str>,
+    pub(super) result: Result<(), Failure>,
+}
+
 fn canonical_auth_dir() -> Option<PathBuf> {
     crate::app_config::config_dir().map(|dir| dir.join("auth"))
 }
@@ -338,10 +343,52 @@ impl LockedAuth {
         }
     }
 
-    pub(super) fn logout(&self) -> Result<(), Failure> {
+    pub(super) fn logout(&self) -> LogoutOutcome {
+        let mut keychain_needs_attention = Vec::new();
+        let result = self.clear_logout_credentials(&mut keychain_needs_attention);
+        if result.is_ok() {
+            self.store.record_clear(ClearReason::Logout);
+        }
+        LogoutOutcome {
+            keychain_needs_attention,
+            result,
+        }
+    }
+
+    fn clear_logout_credentials(
+        &self,
+        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+        keychain_needs_attention: &mut Vec<&'static str>,
+    ) -> Result<(), Failure> {
         let store = &self.store;
+        #[cfg(target_os = "linux")]
+        if store.mode == StorageMode::File {
+            let files = self.clear_logout_files();
+            for (kind, label) in [
+                (Account::Tokens, "OAuth tokens"),
+                (Account::Client, "client registration"),
+            ] {
+                if matches!(
+                    keychain::clear_inactive(store.keyring.as_ref(), &store.namespace, kind),
+                    Ok(keychain::InactiveDelete::NeedsPrompt)
+                ) {
+                    keychain_needs_attention.push(label);
+                }
+            }
+            return files.map_err(file_error);
+        }
+
         let tokens = self.clear_keychain_best_effort(Account::Tokens);
         let client = self.clear_keychain_best_effort(Account::Client);
+        let files = self.clear_logout_files();
+        match store.mode {
+            StorageMode::File => files.map_err(file_error),
+            StorageMode::Keychain => tokens.and(client),
+        }
+    }
+
+    fn clear_logout_files(&self) -> io::Result<()> {
+        let store = &self.store;
         let mut files = Ok(());
         for directory in store.file_dirs() {
             let tokens = TOKENS.clear_confirmed(directory, &store.namespace);
@@ -349,12 +396,7 @@ impl LockedAuth {
             files = files.and(tokens).and(client);
         }
         let metadata = SESSIONS.clear_confirmed(&store.canonical, &store.namespace);
-        match store.mode {
-            StorageMode::File => files.and(metadata).map_err(file_error)?,
-            StorageMode::Keychain => tokens.and(client)?,
-        }
-        store.record_clear(ClearReason::Logout);
-        Ok(())
+        files.and(metadata)
     }
 }
 
@@ -431,7 +473,7 @@ pub(super) mod tests {
         let (_home, store) = stalled_keychain_fixture();
         crate::auth::session::blocking(move || {
             let store = Arc::new(store);
-            let error = store.clone().acquire()?.logout().unwrap_err();
+            let error = store.clone().acquire()?.logout().result.unwrap_err();
             assert_eq!(error.code, keychain::READ_TIMEOUT_CODE);
             assert!(matches!(
                 DIAGNOSTICS.read(&store.canonical),
@@ -505,7 +547,7 @@ pub(super) mod tests {
         store.keyring = Box::new(RecordingTimeout(attempts.clone()));
         crate::auth::session::blocking(move || {
             let store = Arc::new(store);
-            store.clone().acquire()?.logout()?;
+            store.clone().acquire()?.logout().result?;
             assert_eq!(
                 *attempts.lock().unwrap(),
                 [format!("v1:tokens:{SCOPE}"), format!("v1:client:{SCOPE}")]
@@ -527,6 +569,45 @@ pub(super) mod tests {
         .unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn file_mode_logout_reports_only_credentials_known_to_need_a_prompt() {
+        struct InactiveKeyring;
+
+        impl Keyring for InactiveKeyring {
+            fn read(&self, _account: &str) -> keyring_core::Result<Option<String>> {
+                panic!("logout must not read credentials")
+            }
+
+            fn write(&self, _account: &str, _password: &str) -> keyring_core::Result<()> {
+                panic!("logout must not write credentials")
+            }
+
+            fn delete(&self, _account: &str) -> keyring_core::Result<()> {
+                panic!("file-mode logout must not prompt")
+            }
+
+            fn delete_without_prompt(
+                &self,
+                account: &str,
+            ) -> keyring_core::Result<keychain::InactiveDelete> {
+                if account == format!("v1:tokens:{SCOPE}") {
+                    return Ok(keychain::InactiveDelete::NeedsPrompt);
+                }
+                assert_eq!(account, format!("v1:client:{SCOPE}"));
+                Err(keyring_core::Error::NoStorageAccess(
+                    "fixture access denied".into(),
+                ))
+            }
+        }
+
+        let (_home, mut store, _) = set_up();
+        store.keyring = Box::new(InactiveKeyring);
+        let outcome = Arc::new(store).acquire().unwrap().logout();
+        outcome.result.unwrap();
+        assert_eq!(outcome.keychain_needs_attention, ["OAuth tokens"]);
+    }
+
     #[test]
     fn file_mode_logout_reports_unknown_credential_document_format() {
         let (_home, store) = session_fixture();
@@ -534,7 +615,13 @@ pub(super) mod tests {
         let fixture = r#"{"version":2,"tokens":{}}"#;
         std::fs::write(&auth_file, fixture).unwrap();
 
-        let error = store.clone().acquire().unwrap().logout().unwrap_err();
+        let error = store
+            .clone()
+            .acquire()
+            .unwrap()
+            .logout()
+            .result
+            .unwrap_err();
         assert_eq!(error.code, "UNKNOWN");
         assert_eq!(std::fs::read_to_string(auth_file).unwrap(), fixture);
         assert!(!CLIENTS.read(&store.canonical).unwrap().contains_key(SCOPE));
@@ -549,7 +636,7 @@ pub(super) mod tests {
         // A directory in place of the metadata file makes its removal fail.
         fs::remove_file(&metadata).unwrap();
         fs::create_dir(&metadata).unwrap();
-        let result = store.clone().acquire().unwrap().logout();
+        let result = store.clone().acquire().unwrap().logout().result;
         assert_eq!(result.unwrap_err().code, "UNKNOWN");
         assert!(!TOKENS.read(&store.canonical).unwrap().contains_key(SCOPE));
         assert!(!CLIENTS.read(&store.canonical).unwrap().contains_key(SCOPE));
@@ -569,7 +656,7 @@ pub(super) mod tests {
             return;
         }
 
-        let result = store.clone().acquire().unwrap().logout();
+        let result = store.clone().acquire().unwrap().logout().result;
         fs::set_permissions(&auth_file, permissions).unwrap();
         assert_eq!(result.unwrap_err().code, "UNKNOWN");
         assert!(TOKENS.read(&store.canonical).unwrap().contains_key(SCOPE));
@@ -591,7 +678,7 @@ pub(super) mod tests {
                 return Ok(());
             }
             let store = Arc::new(store);
-            let result = store.clone().acquire()?.logout();
+            let result = store.clone().acquire()?.logout().result;
             fs::set_permissions(&store.canonical, permissions).unwrap();
 
             assert!(
@@ -761,7 +848,7 @@ pub(super) mod tests {
             .probe_persistence()
             .unwrap();
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), fixture);
-        let error = store.acquire().unwrap().logout().unwrap_err();
+        let error = store.acquire().unwrap().logout().result.unwrap_err();
         assert!(error.message.contains(&legacy.display().to_string()));
         assert!(error.message.contains("then retry"));
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), fixture);
@@ -1005,7 +1092,7 @@ pub(super) mod tests {
     fn logout_clears_all_backends_only_for_the_selected_namespace() {
         let (_home, store, keyring) = set_up();
         let store = Arc::new(store);
-        store.clone().acquire().unwrap().logout().unwrap();
+        store.clone().acquire().unwrap().logout().result.unwrap();
         for directory in store.file_dirs() {
             for (file, field) in [("auth.json", "tokens"), ("client.json", "clients")] {
                 let value = read(directory.join(file));

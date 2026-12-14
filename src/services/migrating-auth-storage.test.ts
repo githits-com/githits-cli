@@ -218,6 +218,43 @@ describe("MigratingAuthStorage", () => {
     expect(metadata.saveFromTokens).not.toHaveBeenCalled();
   });
 
+  it("uses inactive keychain cleanup only for confirmed file-mode logout", async () => {
+    const primary = createMockAuthStorage();
+    const file = createMockAuthStorage();
+    const legacy = createMockAuthStorage();
+    const onWarning = mock((_warning: string): void => {});
+    const options = { confirmPlaintextRemoval: true } as const;
+    const clearInactiveKeychain = mock(async (): Promise<string[]> => {
+      expect(file.clearAuthSession).toHaveBeenLastCalledWith(BASE_URL, options);
+      expect(legacy.clearAuthSession).toHaveBeenLastCalledWith(
+        BASE_URL,
+        options,
+      );
+      return ["OAuth tokens"];
+    });
+    const storage = new MigratingAuthStorage(
+      primary,
+      file,
+      legacy,
+      "file",
+      undefined,
+      onWarning,
+      undefined,
+      [],
+      clearInactiveKeychain,
+    );
+
+    await storage.clearAuthSession(`${BASE_URL}/__githits_storage_probe__`);
+    expect(primary.clearAuthSession).toHaveBeenCalledTimes(1);
+    expect(clearInactiveKeychain).not.toHaveBeenCalled();
+
+    await storage.clearAuthSession(BASE_URL, options);
+    expect(primary.clearAuthSession).toHaveBeenCalledTimes(1);
+    expect(clearInactiveKeychain).toHaveBeenCalledWith(BASE_URL);
+    expect(onWarning).toHaveBeenCalledTimes(1);
+    expect(onWarning.mock.lastCall?.[0]).toContain("OAuth tokens");
+  });
+
   it("keychain mode ignores legacy plaintext tokens instead of migrating across storage modes", async () => {
     const token = createValidTokenData();
     const primary = createMockAuthStorage();

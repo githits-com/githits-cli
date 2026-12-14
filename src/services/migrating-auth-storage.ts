@@ -46,6 +46,9 @@ export class MigratingAuthStorage implements AuthStorage {
     private readonly onWarning: (message: string) => void = () => {},
     private readonly metadata?: AuthSessionMetadataStore,
     private readonly additionalLegacyStores: AuthStorage[] = [],
+    private readonly clearInactiveKeychain?: (
+      baseUrl: string,
+    ) => Promise<string[]>,
   ) {}
 
   async loadTokens(
@@ -230,9 +233,15 @@ export class MigratingAuthStorage implements AuthStorage {
     baseUrl: string,
     options?: ClearAuthSessionOptions,
   ): Promise<void> {
-    const primaryError = await this.clearPrimaryBestEffort(() =>
-      this.primary.clearAuthSession(baseUrl),
-    );
+    const clearInactiveKeychain =
+      this.mode === "file" && options?.confirmPlaintextRemoval
+        ? this.clearInactiveKeychain
+        : undefined;
+    const primaryError = clearInactiveKeychain
+      ? undefined
+      : await this.clearPrimaryBestEffort(() =>
+          this.primary.clearAuthSession(baseUrl),
+        );
     const fileError = await this.clearPlaintextStores((store) =>
       options
         ? store.clearAuthSession(baseUrl, options)
@@ -242,6 +251,12 @@ export class MigratingAuthStorage implements AuthStorage {
       if (options) await this.metadata?.clear(baseUrl, options);
       else await this.metadata?.clear(baseUrl);
     });
+    const keychainNeedsAttention = await clearInactiveKeychain?.(baseUrl);
+    if (keychainNeedsAttention?.length) {
+      this.onWarning(
+        `The system keychain still holds your ${keychainNeedsAttention.join(" and ")}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.`,
+      );
+    }
     const localError = fileError ?? metadataError;
     if (this.mode === "file" && localError) throw localError;
     if (primaryError && !(primaryError instanceof KeychainUnavailableError)) {
