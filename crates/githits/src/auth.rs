@@ -15,9 +15,7 @@ use crate::{Failure, auth_failure, configuration, service_url};
 pub(crate) use auto_login::{AutoLogin, LoginService};
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, ApiError, BearerToken, Url};
-#[cfg(test)]
-pub(crate) use keychain::read::WAIT_MESSAGE;
-pub(crate) use keychain::read::{KEYCHAIN_WAIT_NOTICE, WaitNotice};
+pub(crate) use keychain::read::{CredentialNotice, KEYCHAIN_WAIT_NOTICE, WAIT_MESSAGE, WaitNotice};
 pub(crate) use login::{LoginArgs, PORT_REQUIREMENT};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -64,8 +62,8 @@ pub(crate) async fn slow_keychain_write_fixture() -> Failure {
 #[cfg(test)]
 pub(crate) async fn unsaved_refresh_fixture() -> Failure {
     session::blocking::<()>(|| {
-        let cause = Failure::new("UNKNOWN", "fixture storage error", false);
-        keychain::read::report(&session::unsaved_message(&cause));
+        keychain::read::notify_slow_write_fixture();
+        session::emit_unsaved_warning(StorageMode::Keychain);
         Err(Failure::new("UNKNOWN", "fixture request finished", false))
     })
     .await
@@ -125,6 +123,8 @@ enum RefreshSource {
     Environment,
     Local(Arc<LocalAuth>),
     Throttled(Failure),
+    // A proactive exchange spent the refresh token still on disk.
+    Unsaved(StorageMode),
 }
 
 pub(crate) struct Credential {
@@ -141,21 +141,28 @@ impl Credential {
         matches!(self.refresh, RefreshSource::Environment)
     }
 
-    pub(crate) async fn force_refresh(&self) -> Result<Option<BearerToken>, Failure> {
+    pub(crate) async fn refresh_after_terms(&self) -> Option<Result<(), StorageMode>> {
+        if let RefreshSource::Unsaved(mode) = self.refresh {
+            return Some(Err(mode));
+        }
+        self.force_refresh()
+            .await
+            .ok()
+            .flatten()
+            .and_then(|fresh| fresh.terms_refresh_status())
+    }
+
+    async fn force_refresh(&self) -> Result<Option<session::Refreshed>, Failure> {
         let store = match &self.refresh {
-            RefreshSource::Environment => return Ok(None),
+            RefreshSource::Environment | RefreshSource::Unsaved(_) => return Ok(None),
             RefreshSource::Throttled(error) => return Err(error.clone()),
             RefreshSource::Local(store) => store,
         };
-        let fresh = session::refresh(
+        session::refresh(
             store.clone(),
             session::RefreshWhen::Rejected(self.bearer().clone()),
         )
-        .await?;
-        match fresh {
-            Some(fresh) => session::usable_bearer(&fresh.tokens),
-            None => Ok(None),
-        }
+        .await
     }
 
     pub(crate) fn provide(
@@ -198,7 +205,10 @@ impl Credential {
             let bearer = bearer.clone();
             async move {
                 let fresh = match credential.force_refresh().await {
-                    Ok(Some(fresh)) => fresh,
+                    Ok(Some(fresh)) => match session::usable_bearer(&fresh.tokens) {
+                        Ok(Some(bearer)) => bearer,
+                        _ => return Ok(None),
+                    },
                     Err(error) if error.code == keychain::READ_TIMEOUT_CODE => {
                         return Err(ApiError::KeychainReadTimeout {
                             message: error.message,
@@ -352,6 +362,13 @@ pub(crate) enum StorageMode {
 }
 
 impl StorageMode {
+    pub(crate) fn save_failure(self) -> &'static str {
+        match self {
+            Self::Keychain => "the system keychain is unavailable",
+            Self::File => "the sign-in file could not be written",
+        }
+    }
+
     fn parse(value: &str, source: impl FnOnce() -> String) -> Result<Self, Failure> {
         match value.trim().to_ascii_lowercase().as_str() {
             "keychain" | "" => Ok(Self::Keychain),
@@ -496,6 +513,18 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_unsaved_proactive_refresh_cannot_refresh_the_stored_session_again() {
+        let credential = Credential {
+            bearer: BearerToken::new("fixture-bearer").unwrap(),
+            refresh: RefreshSource::Unsaved(StorageMode::File),
+        };
+        assert_eq!(
+            credential.refresh_after_terms().await,
+            Some(Err(StorageMode::File))
+        );
+    }
 
     #[tokio::test]
     async fn forced_refresh_deadline_is_retryable_without_resubmitting_the_example() {

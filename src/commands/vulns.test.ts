@@ -310,6 +310,23 @@ describe("vulns output boundary", () => {
   afterEach(() => {
     process.exitCode = originalExitCode ?? 0;
   });
+  it("uses the service authenticated during deferred sign-in", async () => {
+    const advisoryService = createMockAdvisoryService();
+    const command = registerVulnsCommand(new Command(), async () => ({
+      advisoryService,
+    }));
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await command.parseAsync(["CVE-example", "--json"], { from: "user" });
+      expect(advisoryService.lookup).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(log.mock.calls[0]![0]).results[0].status).toBe(
+        "success",
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("JSON projects actionable evidence and stderr remains clean", async () => {
     const log = spyOn(console, "log").mockImplementation(() => {});
     const stderr = spyOn(console, "error").mockImplementation(() => {});

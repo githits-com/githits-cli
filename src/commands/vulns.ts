@@ -251,7 +251,9 @@ export async function vulnsAction(
 
 export function registerVulnsCommand(
   program: Command,
-  autoLogin?: (command: Command) => Promise<void>,
+  autoLogin?: (
+    command: Command,
+  ) => Promise<{ advisoryService: AdvisoryService } | undefined>,
 ): Command {
   return program
     .command("vulns")
@@ -292,8 +294,8 @@ IDs are case-sensitive; input order and duplicates are preserved.`)
       await vulnsAction(ids, options, {
         advisoryService: async () => {
           getEnvSessionId();
-          await autoLogin?.(command);
-          return (await createContainer()).advisoryService;
+          const authenticated = await autoLogin?.(command);
+          return (authenticated ?? (await createContainer())).advisoryService;
         },
       });
     });
