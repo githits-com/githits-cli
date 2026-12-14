@@ -452,7 +452,7 @@ fn accounts_url() -> Result<String, Failure> {
 
 impl<'a> Accounts<'a> {
     fn new(base: String, bearer: &'a BearerToken) -> Result<Self, Failure> {
-        let client = Client::builder()
+        let client = crate::proxy::client_builder()?
             .timeout(Duration::from_secs(120))
             .redirect(reqwest::redirect::Policy::none())
             .build()

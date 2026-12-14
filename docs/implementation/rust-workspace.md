@@ -38,6 +38,12 @@ canonical `githits-mcp` skill, and read its Markdown at
 directory expose the same file. These methods are served directly from the
 embedded contract and require no credentials.
 
+The binary's `proxy` module reads [native proxy settings](config.md#native-proxy-settings)
+and builds the HTTP transport for OAuth, account settings, update checks and
+the public API. `ApiClient::with_http_builder` accepts the host's transport
+while the API library retains redirect, retry and deadline policy. Embedders
+can continue using `ApiClient::new` without the CLI's environment policy.
+
 Native HTTPS clients use the platform verifier selected by `reqwest`'s
 `rustls` feature. The verifier owns root loading and certificate and hostname
 checks for the public API, account settings, OAuth, and npm update clients.

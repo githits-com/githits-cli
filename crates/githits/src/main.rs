@@ -11,6 +11,7 @@ mod list;
 mod mcp;
 mod mcp_skill;
 mod package_report;
+mod proxy;
 mod read;
 mod research;
 mod resolve;

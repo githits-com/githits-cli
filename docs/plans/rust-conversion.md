@@ -778,14 +778,6 @@ shares that attribution with local progress relay requests. TypeScript and
 Rust use the same precedence and hash inputs. Windows uses terminal markers
 and parent-shell fallback. See the [request session contract](../implementation/config.md#request-session-identifiers).
 
-### Native proxy selection
-
-Native clients rely on reqwest defaults, so an HTTPS refresh can bypass a
-required proxy when only `HTTP_PROXY` is set. Match the [CLI proxy contract](../implementation/cli-commands.md#proxy-support)
-across OAuth, public API and update checks. Verify HTTPS fallback to the HTTP
-proxy, lowercase precedence, bypass rules and redacted failures with isolated
-proxy fixtures. Keep local commands independent of proxy configuration.
-
 ### Native TLS trust
 
 The native CLI uses OS roots and retains certificate and hostname verification.

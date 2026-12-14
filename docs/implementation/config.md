@@ -56,6 +56,23 @@ OAuth endpoint discovery appends `/.well-known/oauth-authorization-server` to
 that URL's path and omits its query and fragment. Credential lookup uses the
 configured namespace with the usual trailing-slash handling.
 
+## Native proxy settings
+
+The native CLI and local MCP use the [CLI proxy contract](cli-commands.md#proxy-support)
+for the public API, account settings, OAuth and npm update checks. Set
+`HTTP_PROXY` for HTTP and `HTTPS_PROXY` for HTTPS. HTTPS falls back to
+`HTTP_PROXY`. A lowercase variable takes precedence over its uppercase
+equivalent, including when empty.
+
+`NO_PROXY` accepts comma- or whitespace-separated hosts, optionally with a
+port. A domain, `.domain` and `*.domain` match that domain and its subdomains.
+Use brackets for IPv6 with a port. A standalone `*` entry bypasses every proxy.
+
+Both selected proxy URLs must use HTTP or HTTPS. Validation happens when
+opening a network client, so local token export and MCP discovery work with
+invalid settings. Configuration errors identify the variable. Transport
+errors omit proxy URLs and credentials. Update checks remain best effort.
+
 ## Native TLS trust
 
 The native Rust CLI uses the platform trust store for HTTPS, including local

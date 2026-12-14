@@ -256,8 +256,23 @@ impl ApiClient {
         credentials: impl Fn() -> Result<BearerToken, ApiError> + Send + Sync + 'static,
         diagnostics: impl Fn(RequestDiagnostics<'_>) + Send + Sync + 'static,
     ) -> Result<Self, ApiError> {
+        Self::with_http_builder(
+            base_url,
+            credentials,
+            diagnostics,
+            reqwest::Client::builder(),
+        )
+    }
+
+    /// Accept host transport settings while retaining API redirect, retry and timeout policy.
+    pub fn with_http_builder(
+        base_url: Url,
+        credentials: impl Fn() -> Result<BearerToken, ApiError> + Send + Sync + 'static,
+        diagnostics: impl Fn(RequestDiagnostics<'_>) + Send + Sync + 'static,
+        builder: reqwest::ClientBuilder,
+    ) -> Result<Self, ApiError> {
         Self::validate_base_url(&base_url)?;
-        let http = reqwest::Client::builder()
+        let http = builder
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(CONNECT_TIMEOUT)
