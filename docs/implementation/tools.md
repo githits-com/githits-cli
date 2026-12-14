@@ -331,7 +331,10 @@ without repository evidence still show `Source not shown.`. A present matched
 snippet always wins regardless of indexed-field provenance.
 When the returned symbol definition shares the displayed file and contains the
 candidate window, its kind and qualified name appear at the end of that header.
-This identifies the enclosing declaration without asserting a query match.
+Otherwise code candidates retain the title. Preferred inspection coordinates
+use the path from the same window. The independent MCP read footer uses the
+same bounded action as JSON. Title highlights count graphemes in the original
+title before adding qualified names or wrapping.
 Ranking and pagination remain backend-owned; the client does not deduplicate hits
 sharing a file.
 

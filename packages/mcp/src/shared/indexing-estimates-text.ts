@@ -34,6 +34,8 @@ export function formatIndexingDuration(
         ? `estimated total: ${estimate.lowerSeconds}-${estimate.upperSeconds}s`
         : `Estimated indexing time: ${estimate.lowerSeconds}-${estimate.upperSeconds}s total`,
     );
+  else if (style === "compact" && estimate.upperSeconds !== undefined)
+    parts.push(`estimated total up to ${estimate.upperSeconds}s`);
   if (estimate.elapsedSeconds !== undefined)
     parts.push(
       style === "compact"

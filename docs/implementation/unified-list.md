@@ -33,11 +33,14 @@ Selected actions must be present (explicit null is valid); unselected actions
 remain omitted. DIRECTORY entries stay browse-only/null, and SOURCE text retains
 its generic path template without a concrete read descriptor.
 `includeDetailedFields` conditionally selects entry titles, browse
-actions, file metadata, detailed source resolution, available refs and versions,
-and singular indexing estimates. Normal text opts into service-only
-`includeTargetProvenance`, which also selects the backend-authored empty-package
-`hint`; silent text opts out of both and omitted service callers retain
-the old compact selection. Detailed mode always selects provenance. The minimal
+actions, file metadata, detailed source resolution, available refs and versions.
+Normal text opts into service-only `includeTargetProvenance`, which also selects
+the backend-authored empty-package `hint` and singular `indexingEstimate`.
+Text requests lower, upper and elapsed seconds. Only detailed requests fetch
+sample count and source. The compact client returns null for those two members
+of its existing nullable estimate type.
+Silent text and compact service calls without this option omit those fields.
+Detailed mode always selects provenance. The minimal
 block contains requested kind/ref and repository/package identity, so unresolved
 requests retain their full target. It also contains resolved-requested and served repo/ref/full SHA/
 nullable `committedAt`, freshness and reason. Recovery arrays and opaque nested
@@ -144,7 +147,10 @@ and detailed resolution data) remains distinct from an empty result in JSON.
 SITE `inventoryState`, `crawlStatus`, `coverageState`, `coverageReason`, and
 `preparation` are also preserved there. Completed empty inventories say no files/pages and retain known source provenance. Pending empty source/
 site inventories say “No files/pages available yet”, followed by compact
-preparation rows. Available paths/pages and their cursor remain visible during
+preparation rows. When a pending list has no aggregate entries, the singular
+estimate supplies total and elapsed timing and the retry wait. An upper bound
+alone still supports a wait recommendation. Timing alone never establishes
+pending work. Available paths/pages and their cursor remain visible during
 refresh. One native wait recommendation appears after the continuation footer;
 leave-out-cursor advice appears only when the request supplied `after`. CLI
 `--silent` continues emitting paths only. Zero-wait GraphQL errors retain the

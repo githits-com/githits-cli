@@ -85,6 +85,26 @@ pub(super) fn action(hit: &SearchHit, syntax: SearchSyntax) -> Option<String> {
     Some(parts.join(" "))
 }
 
+/// Keep the unseen portions of the producer selection available in text.
+pub(super) fn read_footer(hit: &SearchHit, syntax: SearchSyntax) -> Option<Vec<String>> {
+    let read = hit.read.as_ref()?;
+    let mut lines = vec![action(hit, syntax)?];
+    if syntax == SearchSyntax::Mcp {
+        let (start, end) = bounded_range(hit, read);
+        if let (Some(first), Some(from)) = (read.start_line, start)
+            && first < from
+        {
+            lines.push(format!("Earlier: start_line={first} end_line={}", from - 1));
+        }
+        if let (Some(last), Some(to)) = (read.end_line, end)
+            && to < last
+        {
+            lines.push(format!("Continue: start_line={} end_line={last}", to + 1));
+        }
+    }
+    Some(lines)
+}
+
 pub(super) fn repository(hit: &SearchHit, evidence: &SearchRepositoryEvidence) -> Value {
     let loc = &hit.locator;
     let context = evidence.semantic_context.as_ref().map(|context| json!({
@@ -132,6 +152,9 @@ fn bounded_range(hit: &SearchHit, read: &SearchRead) -> (Option<u32>, Option<u32
     if read.path.is_none() || end.saturating_sub(start) < MAX_SPAN {
         return bounds;
     }
+    if read.path != hit.locator.file_path && read.path != hit.locator.repository_file_path {
+        return (Some(start), Some(start + (MAX_SPAN - 1)));
+    }
     let range = match &hit.repository_evidence {
         Some(evidence) if evidence.semantic_context.is_some() => {
             evidence.matched_source.as_ref().map(|source| &source.range)
@@ -162,11 +185,17 @@ mod tests {
         let mut hit:SearchHit=serde_json::from_value(json!({
             "id":"a","target_label":"npm:demo","result_type":"repository_code",
             "read":{"target":"npm:demo","path":"-file:12","start_line":1,"end_line":900},
-            "locator":{"evidence_range":{"start_line":697,"end_line":700,"match_line":698,"match_spans_truncated":false}}
+            "locator":{"repository_file_path":"-file:12","evidence_range":{"start_line":697,"end_line":700,"match_line":698,"match_spans_truncated":false}}
         })).unwrap();
         assert_eq!(
             action(&hit, SearchSyntax::Mcp).unwrap(),
             r#"read target="npm:demo" path="-file:12" start_line=549 end_line=848"#
+        );
+        hit.locator.repository_file_path = Some("different.ts".into());
+        assert!(
+            action(&hit, SearchSyntax::Mcp)
+                .unwrap()
+                .ends_with("start_line=1 end_line=300")
         );
         hit.read.as_mut().unwrap().start_line = None;
         assert_eq!(

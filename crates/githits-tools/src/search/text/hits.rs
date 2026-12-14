@@ -299,7 +299,12 @@ fn repository_header(hit: &SearchHit, query: &str, use_color: bool) -> String {
             .as_deref()
             .filter(|fields| !fields.is_empty())
         {
-            tag.push_str(&match_basis(fields, query, hit.title.as_deref(), path));
+            tag.push_str(&match_basis(
+                fields,
+                query,
+                hit.title.as_deref(),
+                path.filter(|value| Some(*value) == locator.file_path.as_deref()),
+            ));
         }
         if hit.result_type == "repository_code"
             && let Some(context) = &locator.symbol_context

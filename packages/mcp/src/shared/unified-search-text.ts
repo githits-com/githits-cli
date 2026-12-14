@@ -16,6 +16,7 @@
  */
 
 import { colors, dim, highlight, highlightRanges } from "./colors.js";
+import { searchReadAction } from "./follow-up-command-text.js";
 import { renderPreparationSection } from "./indexing-estimates-text.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
@@ -33,7 +34,7 @@ import {
   renderSourceSection,
 } from "./source-provenance-text.js";
 import { buildSourceCorrespondenceNotes } from "./target-resolution.js";
-import { wrapTerminalProse } from "./terminal-text.js";
+import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import {
   projectUnifiedSearchPresentation,
   targetDisplayFamilyKey,
@@ -896,8 +897,30 @@ function appendPresentationAction(
   const priorHead = presentation.targetGroups
     .flatMap((group) => group.trustLimits)
     .find((limit) => limit.kind === "repository_snapshot" && limit.priorHead);
-  if (hit?.readTarget) {
-    read.push(operand(renderReadTarget(hit.readTarget, options.actionSyntax)));
+  const selected = hit?.readTarget;
+  const window = hit && searchReadAction(hit, options.actionSyntax);
+  if (selected && window) {
+    read.push(operand(renderReadTarget(window, options.actionSyntax)));
+    if (
+      selected.startLine !== undefined &&
+      window.startLine !== undefined &&
+      selected.startLine < window.startLine
+    )
+      read.push(
+        operand(
+          `Earlier: start_line=${selected.startLine} end_line=${window.startLine - 1}`,
+        ),
+      );
+    if (
+      selected.endLine !== undefined &&
+      window.endLine !== undefined &&
+      window.endLine < selected.endLine
+    )
+      read.push(
+        operand(
+          `Continue: start_line=${window.endLine + 1} end_line=${selected.endLine}`,
+        ),
+      );
   } else if (useResults) followUp.push(...prose("Use the results above."));
   if (useResults && priorHead?.kind === "repository_snapshot") {
     (read.length ? read : followUp).push(
@@ -1138,10 +1161,9 @@ function graphemeHighlightRanges(
     sourceGraphemeSegmenter.segment(text),
     (segment) => segment.index,
   );
-  offsets.push(text.length);
-  return ranges.map(
-    ([from, to]) => [offsets[from], offsets[to]] as readonly [number, number],
-  );
+  const offset = (index: number): number =>
+    offsets[Math.max(0, index)] ?? text.length;
+  return ranges.map(([from, to]) => [offset(from), offset(to)] as const);
 }
 
 function wrapHighlightedText(
@@ -1246,6 +1268,10 @@ function formatHitHeader(
   queryFragments: string[],
 ): FormattedHitHeader {
   const loc = hit.locator;
+  const titleHighlights =
+    hit.title && hit.highlights?.title
+      ? graphemeHighlightRanges(hit.title, hit.highlights.title)
+      : undefined;
   if (hit.type === "documentation_page") {
     const docsReadTarget =
       hit.readTarget?.target || "documentation target unavailable";
@@ -1272,12 +1298,12 @@ function formatHitHeader(
           : []),
       ],
       title: hit.title || "title unavailable",
-      titleHighlights: hit.highlights?.title,
+      titleHighlights,
     };
   }
   const evidence = formatRepositoryEvidence(hit);
   const location = evidence.filePath
-    ? `${evidence.filePath}${formatLineRange(evidence.startLine, evidence.endLine)}`
+    ? `${sanitizeTerminalText(evidence.filePath)}${formatLineRange(evidence.startLine, evidence.endLine)}`
     : "location unavailable";
   const sourceStatus = candidateHeaderStatus(
     hit,
@@ -1292,6 +1318,7 @@ function formatHitHeader(
     hit,
     evidence.startLine,
     evidence.endLine,
+    candidateSymbol,
   );
   return {
     prefix: `${target}${location ? ` ${location}` : ""} ${type}${symbolSuffix}`,
@@ -1314,17 +1341,21 @@ function formatHitHeader(
     ],
     title: title.text,
     titleHighlights: offsetHighlightRanges(
-      hit.highlights?.title,
+      hit.type === "repository_code" &&
+        hit.repositoryEvidence &&
+        title.text !== hit.title
+        ? undefined
+        : titleHighlights,
       title.highlightOffset,
     ),
   };
 }
 
 /** Field provenance never overrides independently proven source. */
-function isPathOnlyHit(hit: UnifiedSearchHitPresentation): boolean {
+function isPathOnlyDocHit(hit: UnifiedSearchHitPresentation): boolean {
   const evidence = hit.repositoryEvidence;
   return (
-    (hit.type === "repository_code" || hit.type === "repository_doc") &&
+    hit.type === "repository_doc" &&
     !evidence?.matchedSource &&
     evidence?.bm25MatchFields?.length === 1 &&
     evidence.bm25MatchFields[0] === "FILE_PATH"
@@ -1370,8 +1401,12 @@ function candidateHeaderStatus(
   const visibleValues: string[] = [];
   if (fields?.includes("SYMBOL_NAME") && hit.title)
     visibleValues.push(hit.title.toLowerCase());
-  if (fields?.includes("FILE_PATH") && displayedPath)
-    visibleValues.push(displayedPath.toLowerCase());
+  if (
+    fields?.includes("FILE_PATH") &&
+    hit.locator.filePath &&
+    hit.locator.filePath === displayedPath
+  )
+    visibleValues.push(hit.locator.filePath.toLowerCase());
   const visible = queryFragments.filter((fragment) =>
     visibleValues.some((value) => value.includes(fragment)),
   );
@@ -1400,7 +1435,7 @@ function formatRepositoryEvidence(
       : undefined;
   // Without producer-proven source, locator bounds can be fallback read windows.
   return {
-    filePath: loc.filePath,
+    filePath: candidateRead?.filePath ?? loc.filePath,
     startLine:
       source?.startLine ??
       candidateRead?.startLine ??
@@ -1440,7 +1475,7 @@ function candidateSymbolLabel(
     definition.endLine < location.endLine
   )
     return undefined;
-  return `${symbol.kind} ${symbol.qualifiedPath}`;
+  return sanitizeTerminalText(`${symbol.kind} ${symbol.qualifiedPath}`);
 }
 
 interface RepositoryHitTitle {
@@ -1452,23 +1487,23 @@ function formatRepositoryHitTitle(
   hit: UnifiedSearchHitPresentation,
   evidenceStartLine: number | undefined,
   evidenceEndLine: number | undefined,
+  candidateSymbol: string | undefined,
 ): RepositoryHitTitle {
-  if (isPathOnlyHit(hit)) return { highlightOffset: 0 };
-  if (
-    hit.repositoryEvidence !== undefined &&
-    (hit.type === "repository_code" || hit.type === "repository_doc")
-  ) {
-    const scopes = hit.repositoryEvidence?.semanticContext?.scopes ?? [];
-    const duplicateTitle = scopes.some(
-      (scope) => hit.title === scope.name || hit.title === scope.qualifiedPath,
-    );
+  const evidence = hit.repositoryEvidence;
+  if (hit.type === "repository_code" && evidence !== undefined) {
     return {
       text:
-        hit.type === "repository_code" || duplicateTitle
-          ? undefined
-          : hit.title || undefined,
+        evidence && !evidence.matchedSource && !candidateSymbol
+          ? sanitizeTerminalText(hit.title ?? "") || undefined
+          : undefined,
       highlightOffset: 0,
     };
+  }
+  if (hit.type === "repository_doc" && evidence) {
+    const duplicateTitle = evidence.semanticContext?.scopes.some(
+      (scope) => hit.title === scope.name || hit.title === scope.qualifiedPath,
+    );
+    if (isPathOnlyDocHit(hit) || duplicateTitle) return { highlightOffset: 0 };
   }
   if (hit.type !== "repository_code" && hit.type !== "repository_symbol") {
     return {

@@ -279,7 +279,7 @@ describe("semantic search text", () => {
 });
 
 describe("v31 search presentation", () => {
-  it("keeps path-only candidates to a file header", () => {
+  it("identifies path-only code candidates without promoting doc titles", () => {
     const hit = semanticHit();
     hit.repositoryEvidence!.bm25MatchFields = ["FILE_PATH"];
     hit.repositoryEvidence!.matchedSource = null;
@@ -287,10 +287,10 @@ describe("v31 search presentation", () => {
     expect(text).toContain(
       "src/client.ts:120-165 [repo code, candidate; indexed: path]",
     );
-    expect(text).not.toContain("send");
+    expect(text).toContain(" -\n  send");
     expect(text).not.toContain("return response");
     expect(text).not.toContain("Source not shown.");
-    expect(text.split("\n\nRead:")[0]!.split("\n")).toHaveLength(3);
+    expect(text.split("\n\nRead:")[0]!.split("\n")).toHaveLength(4);
     hit.type = "repository_doc";
     hit.title = "Arbitrary heading";
     expect(render(hit)).toContain(
@@ -353,10 +353,10 @@ describe("v31 search presentation", () => {
     ];
     const text = render(hit);
     expect(text).toContain("[repo code, candidate; visible terms: response]");
-    expect(text).not.toContain("responseHandler");
+    expect(text).toContain("responseHandler");
     expect(text).not.toContain("Indexed query terms");
     hit.repositoryEvidence!.bm25MatchFields = ["SOURCE_IDENTIFIER"];
-    expect(render(hit)).not.toContain("responseHandler");
+    expect(render(hit)).toContain("responseHandler");
     expect(render(hit)).toContain(
       "[repo code, candidate; indexed: identifiers]",
     );
@@ -382,6 +382,58 @@ describe("v31 search presentation", () => {
       "src/client.ts:120-165 [repo code, candidate; indexed: path]",
     );
     expect(text).not.toContain("visible terms");
+  });
+
+  it("strips terminal controls in candidate titles and inspection paths without shifting highlights", () => {
+    const hit = semanticHit();
+    hit.title = "\u001b[31msend\u001b[0m";
+    hit.highlights = { title: [[0, 4]] };
+    hit.repositoryEvidence!.matchedSource = null;
+    hit.repositoryEvidence!.semanticContext!.preferredRead.filePath =
+      "src/\u001b[2Jclient.ts";
+    for (const width of [40, 200]) {
+      const result = {
+        query: { raw: "send" },
+        completed: true as const,
+        partialResults: false,
+        hasMore: false,
+        results: [hit],
+      };
+      const text = renderUnifiedSearchSuccess(result, { width });
+      expect(text).toContain("src/client.ts:120-165");
+      expect(text).toContain("send");
+      expect(text).not.toContain("\u001b");
+      expect(
+        renderUnifiedSearchSuccess(result, { width, useColors: true }),
+      ).not.toContain(`${colors.yellow}send`);
+    }
+  });
+
+  it("uses the indexed path alone for candidate terms", () => {
+    const hit = semanticHit();
+    hit.locator.filePath = "src/transport.ts";
+    hit.repositoryEvidence!.matchedSource = null;
+    hit.repositoryEvidence!.bm25MatchFields = ["FILE_PATH"];
+    expect(render(hit, false, "client")).toContain(
+      "src/client.ts:120-165 [repo code, candidate; indexed: path]",
+    );
+    expect(render(hit, false, "transport")).toContain("indexed: path");
+    hit.locator.filePath = "src/client.ts";
+    expect(render(hit, false, "client")).toContain("visible terms: client");
+  });
+
+  it("pairs the preferred path with its own window only for unproven hits", () => {
+    const hit = semanticHit();
+    hit.locator.filePath = "old.ts";
+    expect(render(hit)).toContain("old.ts:142-145");
+    hit.repositoryEvidence!.matchedSource = null;
+    expect(render(hit)).toContain(
+      "src/client.ts:120-165 [repo code, candidate]",
+    );
+    hit.type = "repository_doc";
+    expect(render(hit)).toContain(
+      "src/client.ts:120-165 [repo doc, candidate]",
+    );
   });
 
   it("keeps the candidate file header without proven source", () => {

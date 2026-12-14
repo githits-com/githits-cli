@@ -265,13 +265,6 @@ these fields. Recheck the following gaps when the public API changes.
 - Recheck missing-version alternatives across discovery operations. A search
   may still serve hosted documentation when code resolution fails.
 
-Align TypeScript title highlighting with the producer's grapheme offsets in
-a TypeScript change. Keep previews and matched lines grapheme-based. Compare
-long MCP text actions with the bounded JSON follow-up, preserve candidate
-identity when there is no enclosing definition and use the preferred path
-with its inspection window. Check singular inventory timing when aggregate
-evidence is absent.
-
 ## Phase 1: Spike part 1, workspace, library boundary and `pkg info`
 
 The workspace and Rust CI are live. The embeddable `pkg_info` tool uses the

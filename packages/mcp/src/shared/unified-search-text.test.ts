@@ -1478,6 +1478,108 @@ describe("renderUnifiedSearchSuccess", () => {
     );
   });
 
+  it("clips highlights to the title before adding annotations", () => {
+    const result = completed([
+      docsHit({ title: "send", highlights: { title: [[0, 5]] } }),
+    ]);
+    for (const width of [40, 200])
+      expect(
+        renderUnifiedSearchSuccess(result, { width, useColors: true }),
+      ).toContain("\u001b[1m\u001b[33msend\u001b[0m");
+  });
+
+  it("starts a different file at its definition and preserves the remaining selection", () => {
+    const hit = codeHit({
+      readTarget: {
+        target: "npm:pkg",
+        path: "b.ts",
+        startLine: 100,
+        endLine: 1000,
+      },
+      locator: {
+        filePath: "a.ts",
+        evidenceRange: {
+          startLine: 900,
+          endLine: 900,
+          matchSpansTruncated: false,
+        },
+      },
+    });
+    const text = renderUnifiedSearchSuccess(completed([hit]));
+    expect(text).toContain('path="b.ts" start_line=100 end_line=399');
+    expect(text).toContain("Continue: start_line=400 end_line=1000");
+    expect(text).not.toContain("Earlier:");
+  });
+
+  it("uses grapheme title offsets before wrapping or adding a qualified name", () => {
+    const title = "é👩‍💻send";
+    const result = completed([
+      docsHit({ title, highlights: { title: [[2, 6]] } }),
+      codeHit({
+        type: "repository_symbol",
+        title,
+        highlights: { title: [[2, 6]] },
+        locator: {
+          filePath: "src/a.ts",
+          symbolContext: {
+            name: title,
+            qualifiedPath: `Client.${title}`,
+            kind: "method",
+            relation: "associated_with_indexed_chunk",
+          },
+        },
+      }),
+    ]);
+    for (const width of [40, 200]) {
+      const text = renderUnifiedSearchSuccess(result, {
+        useColors: true,
+        width,
+      });
+      const highlighted = "é👩‍💻\u001b[1m\u001b[33msend\u001b[0m";
+      expect(text.split(highlighted)).toHaveLength(3);
+      expect(text).toContain(`Client.${highlighted}`);
+      expect(Bun.stripANSI(text)).toBe(
+        renderUnifiedSearchSuccess(result, { width }),
+      );
+    }
+  });
+
+  it("bounds the MCP read footer around evidence but preserves the full CLI action", () => {
+    const result = completed([
+      codeHit({
+        readTarget: {
+          target: "npm:pkg",
+          path: "a.ts",
+          startLine: 1,
+          endLine: 900,
+        },
+        locator: {
+          filePath: "a.ts",
+          evidenceRange: {
+            startLine: 500,
+            endLine: 500,
+            matchSpansTruncated: false,
+          },
+        },
+      }),
+    ]);
+    expect(renderUnifiedSearchSuccess(result)).toContain(
+      'read target="npm:pkg" path="a.ts" start_line=351 end_line=650',
+    );
+    expect(renderUnifiedSearchSuccess(result)).toContain(
+      "Earlier: start_line=1 end_line=350",
+    );
+    expect(renderUnifiedSearchSuccess(result)).toContain(
+      "Continue: start_line=651 end_line=900",
+    );
+    expect(
+      renderUnifiedSearchSuccess(result, { actionSyntax: "cli" }),
+    ).not.toContain("Continue:");
+    expect(
+      renderUnifiedSearchSuccess(result, { actionSyntax: "cli" }),
+    ).toContain("githits read 'npm:pkg' 'a.ts' --lines 1-900");
+  });
+
   it("keeps semantic ANSI styling and title match highlights in headers", () => {
     const text = renderUnifiedSearchSuccess(
       completed([

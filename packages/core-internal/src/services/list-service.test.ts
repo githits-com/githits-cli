@@ -222,6 +222,23 @@ describe("ListServiceImpl", () => {
       expect(result.hint).toBe(mode.selected ? hint : undefined);
     },
   );
+  it("decodes compact timing without fetching detailed provenance", async () => {
+    const estimate = { lowerSeconds: 20, upperSeconds: 50, elapsedSeconds: 3 };
+    const fetchFn = mock(async () =>
+      jsonResponse(successBody({ hint: null, indexingEstimate: estimate })),
+    );
+    const service = new ListServiceImpl(
+      ENDPOINT,
+      createMockTokenProvider(),
+      asFetchFn(fetchFn),
+    );
+    const result = await service.list({
+      target: "npm:express",
+      includeDetailedFields: false,
+      includeTargetProvenance: true,
+    });
+    expect(result.indexingEstimate).toMatchObject(estimate);
+  });
   it("rejects a missing selected hint rather than pretending the backend supports it", async () => {
     const service = new ListServiceImpl(
       ENDPOINT,
@@ -1503,13 +1520,16 @@ function expectedListSelection(): SelectionTree {
     indexingStatus: null,
     indexingRef: null,
     availableVersions: detailed({ version: null, ref: null }),
-    indexingEstimate: detailed({
-      lowerSeconds: null,
-      upperSeconds: null,
-      elapsedSeconds: null,
-      sampleCount: null,
-      source: null,
-    }),
+    indexingEstimate: {
+      __directive: includeTargetProvenance,
+      __selection: {
+        lowerSeconds: null,
+        upperSeconds: null,
+        elapsedSeconds: null,
+        sampleCount: detailed(),
+        source: detailed(),
+      },
+    },
     inventoryState: null,
     crawlStatus: null,
     coverageState: null,

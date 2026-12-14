@@ -108,6 +108,7 @@ describe("backend-selected search actions", () => {
       startLine: 50,
       endLine: 1000,
     });
+    value.locator.filePath = "selected.ts";
     value.locator.evidenceRange = {
       startLine: 600,
       endLine: 610,
@@ -134,6 +135,7 @@ describe("backend-selected search actions", () => {
       startLine: 50,
       endLine: 1000,
     });
+    value.locator.repositoryFilePath = "root/right.ts";
     value.repositoryEvidence = {
       semanticContext: {
         scopes: [],
@@ -167,6 +169,11 @@ describe("backend-selected search actions", () => {
     expect(buildSearchHitFollowUpCommand(value)).toEndWith(
       "start_line=456 end_line=755",
     );
+    value.locator.repositoryFilePath = "root/other.ts";
+    expect(buildSearchHitFollowUpCommand(value)).toEndWith(
+      "start_line=50 end_line=349",
+    );
+    value.locator.repositoryFilePath = "root/right.ts";
     value.repositoryEvidence.matchedSource = null;
     expect(buildSearchHitFollowUpCommand(value)).toEndWith(
       "start_line=50 end_line=349",
