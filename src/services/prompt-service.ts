@@ -127,7 +127,7 @@ export function formatPromptAnswer(text: string): string {
 
 async function promptWithCancellation<T>(
   start: (signal: AbortSignal) => Promise<T>,
-  onCancel?: () => T,
+  onEof?: () => T,
 ): Promise<T> {
   // In raw terminal mode Ctrl-D closes readline without ending stdin.
   const controller = new AbortController();
@@ -142,12 +142,14 @@ async function promptWithCancellation<T>(
   try {
     return await answer;
   } catch (error) {
-    if (!controller.signal.aborted) {
-      if (!(error instanceof ExitPromptError)) throw error;
-      // Preserve the interrupt through the command's normal cancellation cleanup.
+    // A later Ctrl-D can abort the controller in the same input batch.
+    // Preserve the first rejection through the command's cancellation cleanup.
+    if (error instanceof ExitPromptError) {
       process.exitCode = 130;
+      throw error;
     }
-    if (onCancel) return onCancel();
+    if (!controller.signal.aborted) throw error;
+    if (onEof) return onEof();
     throw new ExitPromptError();
   } finally {
     process.stdin.off("keypress", onKey);

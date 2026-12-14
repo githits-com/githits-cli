@@ -128,19 +128,25 @@ def discovery(control):
     return hello, catalog
 
 
-def cancel_prompt(cli, args, prompts, expected, status=0):
+def cancel_prompt(cli, args, prompts, expected, status=0, telemetry=False):
     import select
 
     with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
         home = Path(root)
         agent = home / (".codeium/windsurf" if "--local" in args else ".cursor")
         agent.mkdir(parents=True)
+        config = home / ".mcp.json"
+        original = '{"mcpServers":{"GitHits":{"command":"npx","args":["-y","githits@latest","mcp","start"]}}}'
+        if "--project" in args:
+            config.write_text(original)
         env = {
             "HOME": root, "PATH": root, "XDG_CONFIG_HOME": root,
             "GITHITS_AUTH_STORAGE": "file", "npm_lifecycle_event": "npx",
             "GITHITS_ACCOUNTS_URL": "http://127.0.0.1:1",
             "GITHITS_MCP_URL": "http://127.0.0.1:1", "NO_COLOR": "1", "TERM": "xterm",
         }
+        if telemetry:
+            env["GITHITS_TELEMETRY"] = "1"
         master, slave = terminal(stack)
         with subprocess.Popen([*cli, *args], cwd=root, env=env, stdin=slave,
                               stdout=slave, stderr=subprocess.PIPE) as child:
@@ -156,8 +162,14 @@ def cancel_prompt(cli, args, prompts, expected, status=0):
                     if answer is not None:
                         master.write(answer)
                 assert child.wait(timeout=10) == status, args
-                assert not child.stderr.read(), args
+                stderr = child.stderr.read()
+                if telemetry:
+                    assert stderr.startswith(b"[githits telemetry]\nexit: 130\n")
+                else:
+                    assert not stderr, args
                 assert not list(agent.iterdir()), args
+                if "--project" in args:
+                    assert config.read_text() == original
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -269,6 +281,12 @@ def main():
                           b"Uninstall cancelled. No changes made.", status)
         cancel_prompt(typescript, setup, [*steps[:-1], (steps[-1][0], b"n\r")],
                       b"Setup cancelled. No changes made.")
+        cancel_prompt(typescript, ["uninstall", "--project"],
+                      [(b"Remove GitHits MCP config", b"\x03")],
+                      b"Uninstall cancelled. No changes made.", interrupted)
+        # Readline can deliver both keys before the first rejection is observed.
+        cancel_prompt(typescript, terms, [(b"Accept the GitHits Terms", b"\x03\x04")],
+                      b"Terms were not accepted.", interrupted, telemetry=True)
         # Ctrl-A and Ctrl-D edit a nonempty answer. The "no" answer
         # must still be visible before we submit it with Enter.
         cancel_prompt(typescript, terms, [

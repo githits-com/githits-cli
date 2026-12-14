@@ -1,4 +1,5 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
+import { ExitPromptError } from "@inquirer/core";
 import { Command } from "commander";
 import type {
   Settings,
@@ -211,6 +212,25 @@ describe("settings commands", () => {
       message: expect.stringContaining("Confirmation required."),
     });
     expect(load).not.toHaveBeenCalled();
+  });
+
+  it("does not report an interrupted confirmation as a JSON answer", async () => {
+    const deps = createDeps({
+      promptService: createMockPromptService({
+        confirm: async () => {
+          throw new ExitPromptError();
+        },
+      }),
+    });
+    const load = mock(async () => deps);
+    const output = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await settingsTermsAcceptAction({ json: true }, load, deps);
+      expect(load).not.toHaveBeenCalled();
+      expect(output).not.toHaveBeenCalled();
+    } finally {
+      output.mockRestore();
+    }
   });
 
   it("keeps declined interactive acceptance local", async () => {
