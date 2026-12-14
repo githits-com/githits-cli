@@ -157,19 +157,21 @@ export class PromptServiceImpl implements PromptService {
     const controller = new AbortController();
     const decline = (): void => controller.abort();
     const onKey = (_text: string, key: Key): void => {
-      if (key.ctrl && key.name === "d") decline();
+      if (key.ctrl && key.name === "d" && process.stdin.isPaused()) decline();
     };
+    const answer = confirm(
+      {
+        message: wrapPromptText(message, (process.stdout.columns || 80) - 8),
+        default: defaultValue,
+        theme: { style: { answer: formatPromptAnswer } },
+      },
+      { signal: controller.signal },
+    );
+    // Observe the key after readline, which pauses input only on empty-line EOF.
     process.stdin.on("keypress", onKey);
     process.stdin.once("end", decline);
     try {
-      return await confirm(
-        {
-          message: wrapPromptText(message, (process.stdout.columns || 80) - 8),
-          default: defaultValue,
-          theme: { style: { answer: formatPromptAnswer } },
-        },
-        { signal: controller.signal },
-      );
+      return await answer;
     } catch (error) {
       if (controller.signal.aborted) return false;
       throw error;

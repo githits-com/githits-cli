@@ -57,19 +57,8 @@ export function handleCliError(
     deps.exit(0);
   }
 
-  if (error instanceof KeychainReadTimeoutError) {
-    const output = deps.json
-      ? JSON.stringify({
-          error: error.message,
-          code: "KEYCHAIN_TIMEOUT",
-          retryable: true,
-        })
-      : error.message;
-    deps.stderr.write(`${output}\n`);
-    deps.exit(1);
-  }
-
   if (
+    error instanceof KeychainReadTimeoutError ||
     error instanceof SettingsError ||
     error instanceof ApiRateLimitError ||
     error instanceof OAuthNetworkError ||
@@ -82,11 +71,13 @@ export function handleCliError(
         : mapGitHitsServiceError("run command", error, "cli");
     const output = deps.json
       ? JSON.stringify(buildCliMappedErrorPayload(mapped))
-      : formatMappedErrorText(mapped, { width: deps.stderr.columns });
+      : formatMappedErrorText(mapped, {
+          width: deps.stderr.columns || undefined,
+        });
     deps.stderr.write(`${output}\n`);
     if (
       !deps.json &&
-      mapped.code === "TIMEOUT" &&
+      (mapped.code === "TIMEOUT" || mapped.code === "KEYCHAIN_TIMEOUT") &&
       error instanceof Error &&
       isDebugAreaEnabled("cli") &&
       error.stack

@@ -511,7 +511,7 @@ describe("TokenManager", () => {
         expiresAt: new Date(Date.now() + 2 * 60_000).toISOString(),
       });
       const timeout = new KeychainReadTimeoutError();
-      const { manager } = createTokenManager({
+      const { manager, authDiagnostics } = createTokenManager({
         authService: createMockAuthService({
           refreshAccessToken: mock(async () => {
             throw new TokenRefreshError(400, '{"error":"invalid_client"}');
@@ -527,6 +527,10 @@ describe("TokenManager", () => {
         }),
       });
       await expect(manager.getToken()).rejects.toBe(timeout);
+      expect(authDiagnostics.recordClear).toHaveBeenCalledWith(
+        MCP_URL,
+        "terminal_invalid_client",
+      );
     });
 
     it("returns the current token when non-throwing proactive refresh fails", async () => {

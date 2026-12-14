@@ -143,7 +143,7 @@ describe("handleCliError", () => {
     const text = captureCliError(error);
     const json = captureCliError(error, true);
     expect(text.exitCodes).toEqual([1]);
-    expect(text.output).toContain(
+    expect(text.output.trim().replace(/\s+/g, " ")).toContain(
       "Approve any keychain access prompt or unlock the keychain, then retry.",
     );
     expect(json.exitCodes).toEqual([1]);
@@ -152,6 +152,29 @@ describe("handleCliError", () => {
       code: "KEYCHAIN_TIMEOUT",
       retryable: true,
     });
+  });
+
+  it("uses the default width on unsized terminals", () => {
+    const error = new FetchTimeoutError(1234);
+    expect(captureCliError(error, false, 0).output).toBe(
+      captureCliError(error).output,
+    );
+  });
+
+  it("wraps keychain timeouts and prints debug stacks only as text", () => {
+    const error = new KeychainReadTimeoutError();
+    process.env.GITHITS_DEBUG = "cli";
+    const text = captureCliError(error, false, 24).output;
+    expect(text).toContain(error.stack!);
+    expect(
+      text
+        .split(error.stack!)[0]!
+        .split("\n")
+        .every((line) => line.length <= 24),
+    ).toBe(true);
+    expect(JSON.parse(captureCliError(error, true, 24).output).code).toBe(
+      "KEYCHAIN_TIMEOUT",
+    );
   });
 
   it("wraps mapped startup timeouts on stderr and keeps CLI debug stacks out of JSON", () => {

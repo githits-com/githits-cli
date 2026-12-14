@@ -171,6 +171,12 @@ def main():
     if os.name != "nt":
         decline_with_ctrl_d(typescript, ["settings", "terms", "accept"],
                             [(b"Accept the GitHits Terms", b"\x04")], b"Terms were not accepted.")
+        # Ctrl-A and Ctrl-D edit a nonempty answer. The "no" answer
+        # must still be visible before we submit it with Enter.
+        decline_with_ctrl_d(typescript, ["settings", "terms", "accept"], [
+            (b"Accept the GitHits Terms", b"xno\x01\x04"),
+            (b"N) no", b"\r"),
+        ], b"Terms were not accepted.")
         decline_with_ctrl_d(typescript, ["init", "--remote", "--no-guidance", "--skip-login"], [
             (b"User-level config", b"\r"),
             (b"Select which tools", b"\r"),
