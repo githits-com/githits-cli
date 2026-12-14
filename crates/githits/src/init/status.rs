@@ -182,8 +182,6 @@ fn codex_status(output: &Output) -> Check {
 }
 
 async fn pi_adapter(command: &Path) -> Check {
-    static ADAPTER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)(?:^|\s|:)(?:npm:)?pi-mcp-adapter(?:[\s@:]|$)").unwrap());
     // Global discovery may return an absolute path containing shell metacharacters.
     // Only the catalog's bare name uses Windows shell lookup.
     let mut cmd = if command.is_absolute() || command.components().count() > 1 {
@@ -195,6 +193,22 @@ async fn pi_adapter(command: &Path) -> Check {
     let Some(output) = super::output(cmd, 5_000).await else {
         return Check::ProbeFailed;
     };
+    pi_status(&output, cfg!(windows))
+}
+
+fn pi_status(output: &Output, windows: bool) -> Check {
+    static NOT_FOUND: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\s*'[^']+'\s+is not recognized as an internal or external command,")
+            .unwrap()
+    });
+    if windows
+        && !output.status.success()
+        && NOT_FOUND.is_match(&String::from_utf8_lossy(&output.stderr))
+    {
+        return Check::ProbeFailed;
+    }
+    static ADAPTER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)(?:^|\s|:)(?:npm:)?pi-mcp-adapter(?:[\s@:]|$)").unwrap());
     if [&output.stdout, &output.stderr]
         .iter()
         .any(|bytes| ADAPTER.is_match(&String::from_utf8_lossy(bytes)))
@@ -210,12 +224,25 @@ mod tests {
     use super::*;
     use Check::*;
 
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+    #[test]
+    fn windows_shell_lookup_failure_is_not_an_absent_pi_adapter() {
+        let mut output = Output {
+            status:std::process::ExitStatus::from_raw(1),
+            stdout:vec![],
+            stderr:b"'pi' is not recognized as an internal or external command,\r\noperable program or batch file.".to_vec(),
+        };
+        assert_eq!(pi_status(&output, true), ProbeFailed);
+        assert_eq!(pi_status(&output, false), NotConfigured);
+        output.stderr = b"npm:pi-mcp-adapter@1.2.3".to_vec();
+        assert_eq!(pi_status(&output, true), Configured);
+    }
+
     #[test]
     fn codex_uses_the_named_server_and_distinguishes_absence_from_failure() {
-        #[cfg(unix)]
-        use std::os::unix::process::ExitStatusExt;
-        #[cfg(windows)]
-        use std::os::windows::process::ExitStatusExt;
         for (success, stdout, stderr, expected) in [
             (
                 true,
