@@ -160,7 +160,8 @@ are preserved. Missing or blank files start with two-space JSON and a final LF.
   the closing brace is on its own line, insert just above it with the last
   sibling's indentation. An empty map adds one level to the closing brace.
   Use the file's line ending and indentation unit, defaulting to LF and two
-  spaces. Inline maps stay inline.
+  spaces. Inline maps stay inline. Match the preceding separator's gap
+  when present, otherwise follow the last member's colon spacing.
 - Insert a missing separator at the preceding value's end, before any
   trailing comment. When the old last member has a trailing comma, keep
   that comma as the separator and give the added member a trailing comma.

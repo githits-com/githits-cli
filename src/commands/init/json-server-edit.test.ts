@@ -15,6 +15,16 @@ describe("localized JSON and JSONC server edits", () => {
       '{"nested":{"n":1.00},"mcpServers":{"x":{},"GitHits":{"url":"fixture"}}}',
     ],
     [
+      "spaced inline",
+      '{"mcpServers": {"x": 1}}',
+      '{"mcpServers": {"x": 1, "GitHits": {"url": "fixture"}}}',
+    ],
+    [
+      "custom separator",
+      '{"mcpServers":{"x":1,  "y":2,}}',
+      '{"mcpServers":{"x":1,  "y":2,  "GitHits":{"url":"fixture"},}}',
+    ],
+    [
       "empty map",
       '{"mcpServers":{}}\n',
       '{"mcpServers":{"GitHits":{"url":"fixture"}}}\n',
@@ -70,7 +80,7 @@ describe("localized JSON and JSONC server edits", () => {
       status: "updated",
       content: source
         .replace("gItHiTs", "GitHits")
-        .replace('{"command":"old"}', '{"url":"fixture"}'),
+        .replace('{"command":"old"}', '{"url": "fixture"}'),
     });
   });
   it("keeps the neighbor comment when deleting the first key", () => {
@@ -144,4 +154,16 @@ describe("localized JSON and JSONC server edits", () => {
       expect(remove(added)).toEqual({ status: "removed", content: source });
     });
   }
+  it("keeps punctuation inside strings when matching inline spacing", () => {
+    const source = '{"mcpServers": {"GitHits": {}}}';
+    const result = mergeServerConfig(source, "mcpServers", "GitHits", {
+      args: ["a,b", "a:b"],
+      url: "https://fixture",
+    });
+    expect(result).toEqual({
+      status: "updated",
+      content:
+        '{"mcpServers": {"GitHits": {"args": ["a,b", "a:b"], "url": "https://fixture"}}}',
+    });
+  });
 });

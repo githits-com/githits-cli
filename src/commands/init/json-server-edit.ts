@@ -59,6 +59,14 @@ function valueText(
   );
 }
 
+function inlineValue(value: unknown, spaced: boolean): string {
+  if (!spaced) return JSON.stringify(value);
+  // Only formatter newlines are literal. String contents stay escaped.
+  return JSON.stringify(value, null, 1)
+    .replace(/,\n +/g, ", ")
+    .replace(/\n */g, "");
+}
+
 function append(
   source: string,
   parent: Node,
@@ -88,7 +96,11 @@ function append(
       content: `${padding}${name}: ${body}${trailing ? "," : ""}${newline}`,
     });
   } else {
-    const colon = last && source[last.colonOffset + 1] === " " ? ": " : ":";
+    const spaced = !!last && source[last.colonOffset + 1] === " ";
+    const gap = last
+      ? (source.slice(parent.offset, last.offset).match(/,([ \t]*)$/)?.[1] ??
+        (spaced ? " " : ""))
+      : "";
     const offset =
       parent.offset +
       1 +
@@ -96,7 +108,7 @@ function append(
     edits.push({
       offset,
       length: 0,
-      content: `${name}${colon}${JSON.stringify(value)}${trailing ? "," : ""}`,
+      content: `${gap}${name}:${spaced ? " " : ""}${inlineValue(value, spaced)}${trailing ? "," : ""}`,
     });
   }
   return edits;
@@ -128,13 +140,20 @@ function remove(
     ];
   }
   const [key, value] = property.children;
-  const edits = source.slice(end(key), value.offset).includes("/")
+  const gap = source.slice(start, property.offset).match(/,([ \t]+)$/)?.[1];
+  const edits: Edit[] = source.slice(end(key), value.offset).includes("/")
     ? [
         { offset: key.offset, length: key.length, content: "" },
         { offset: property.colonOffset, length: 1, content: "" },
         { offset: value.offset, length: value.length, content: "" },
       ]
     : [{ offset: property.offset, length: property.length, content: "" }];
+  if (gap)
+    edits.push({
+      offset: property.offset - gap.length,
+      length: gap.length,
+      content: "",
+    });
   if (separator !== undefined)
     edits.push({ offset: separator, length: 1, content: "" });
   return edits;
@@ -194,7 +213,7 @@ function patch(
         length: value.length,
         content: multiline
           ? valueText(replacement, padding, unit, newline)
-          : JSON.stringify(replacement),
+          : inlineValue(replacement, source[first.colonOffset + 1] === " "),
       },
     );
   }
