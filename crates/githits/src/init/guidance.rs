@@ -25,7 +25,7 @@ static SKILLS: LazyLock<mcp_skill::SkillData> = LazyLock::new(mcp_skill::data);
 macro_rules! skill_files {
     ($($path:literal),*) => {&[$(($path, include_bytes!(concat!("../../../../skills/", $path)).as_slice())),*]};
 }
-const LOCAL_FILES: &[(&str, &[u8])] = skill_files!(
+pub(super) const LOCAL_FILES: &[(&str, &[u8])] = skill_files!(
     "githits-code/SKILL.md",
     "githits-code/references/code-and-docs.md",
     "githits-onboarding/SKILL.md",

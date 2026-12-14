@@ -5,6 +5,10 @@ import {
   getInitAgentDefinitions,
   scanAgents,
 } from "../src/commands/init/agent-definitions.js";
+import {
+  GITHITS_SKILL_CATALOG,
+  getSkillFilePaths,
+} from "../src/commands/init/guidance-assets.js";
 import { ExecServiceImpl } from "../src/services/exec-service.js";
 import { FileSystemServiceImpl } from "../src/services/filesystem-service.js";
 
@@ -119,4 +123,7 @@ for (const agent of getInitAgentDefinitions("local")) {
     scans: scans.get(agent.id),
   });
 }
-console.log(JSON.stringify(results));
+const skills = GITHITS_SKILL_CATALOG.flatMap(({ name }) =>
+  getSkillFilePaths(name).map((path) => `${name}/${path}`),
+).sort();
+console.log(JSON.stringify({ hosts: results, skills }));

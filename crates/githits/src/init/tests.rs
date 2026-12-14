@@ -204,7 +204,19 @@ async fn isolated_factory_comparison() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let expected: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    #[derive(Deserialize)]
+    struct Setup {
+        hosts: Vec<Value>,
+        skills: Vec<String>,
+    }
+    let Setup {
+        hosts: expected,
+        skills,
+    } = serde_json::from_slice(&output.stdout).unwrap();
+    let mut embedded = vec!["githits-mcp/SKILL.md"];
+    embedded.extend(guidance::LOCAL_FILES.iter().map(|(path, _)| *path));
+    embedded.sort_unstable();
+    assert_eq!(embedded, skills, "packaged guidance files");
     assert_eq!(catalog.hosts.len(), expected.len());
     for ((id, host), mut oracle) in catalog.hosts.iter().zip(expected) {
         let available = catalog.availability(id, &paths).await;
