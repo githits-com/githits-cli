@@ -1,0 +1,151 @@
+import { expect, it } from "bun:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { targets } from "../src/cli/native-targets.mjs";
+import { stageLauncher } from "./stage-native-npm.ts";
+
+it("launches the matching optional package locally with unchanged streams, argv, caller and exit", async () => {
+  const root = await mkdtemp(join(tmpdir(), "native cli "));
+  try {
+    const manifest = await stageLauncher(root);
+    const target = targets.find(
+      (t) => t.os === process.platform && t.cpu === process.arch,
+    );
+    if (!target) throw new Error("Missing test platform");
+    expect(manifest.optionalDependencies).toEqual(
+      Object.fromEntries(targets.map((t) => [t.name, manifest.version])),
+    );
+    expect(manifest).not.toHaveProperty("dependencies");
+    const entry = join(root, manifest.bin.githits);
+    const cwd = tmpdir();
+    const node = execFileSync("node", ["-p", "process.execPath"], {
+      encoding: "utf8",
+    }).trim();
+    const launch = (...args: string[]) =>
+      spawnSync(node, args, {
+        input: "from stdin",
+        encoding: "utf8",
+        cwd,
+        env: {
+          ...process.env,
+          GITHITS_LAUNCHER_PIDS: "old",
+          npm_lifecycle_event: "npx",
+        },
+      });
+    const unsupported = launch(
+      "--input-type=module",
+      "-e",
+      `Object.defineProperty(process,'arch',{value:'other'}); await import(${JSON.stringify(Bun.pathToFileURL(entry).href)})`,
+    );
+    expect(unsupported.status).toBe(1);
+    expect(unsupported.stderr).toContain(`${process.platform}-other`);
+    expect(unsupported.stdout).toBe("");
+    const missing = launch(entry);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain(target.name);
+    expect(missing.stderr).toContain("--include=optional");
+    const dir = join(root, "node_modules", target.name);
+    await mkdir(join(dir, "bin"), { recursive: true });
+    const install = (version: string) =>
+      writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name: target.name, version }),
+      );
+    await install("0.0.0");
+    const mismatch = launch(entry);
+    expect(mismatch.status).toBe(1);
+    expect(mismatch.stderr).toContain(manifest.version);
+    expect(mismatch.stderr).toContain("0.0.0");
+    await install(manifest.version);
+    await copyFile(node, join(dir, target.executable));
+    const args = ["space here", "雪", "$(echo no)", "*", ""];
+    const child = launch(
+      entry,
+      "-e",
+      `console.error("stderr");console.log(JSON.stringify([require("fs").readFileSync(0,"utf8"),process.argv.slice(1),process.env.npm_lifecycle_event,process.env.GITHITS_LAUNCHER_PIDS,process.ppid,process.cwd()]));process.exitCode=23`,
+      "--",
+      ...args,
+    );
+    expect(child.stderr.trim()).toBe("stderr");
+    expect(child.status).toBe(23);
+    const [input, argv, event, pids, parent, dirName] = JSON.parse(
+      child.stdout,
+    );
+    expect([input, argv, event, pids, dirName]).toEqual([
+      "from stdin",
+      args,
+      "npx",
+      `${parent},${process.pid}`,
+      execFileSync(node, ["-p", "process.cwd()"], {
+        cwd,
+        encoding: "utf8",
+      }).trim(),
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20000);
+
+it.skipIf(process.platform === "win32")(
+  "packs only the launcher and restricted platform payloads outside the workspace",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "native-pack-"));
+    try {
+      const input = join(root, "input");
+      const out = join(root, "out");
+      await mkdir(input);
+      const { stageNativePackages } = await import("./stage-native-npm.ts");
+      await expect(stageNativePackages(input, out)).rejects.toThrow();
+      for (const target of targets) {
+        const dir = join(input, target.triple);
+        await mkdir(join(dir, "bin"), { recursive: true });
+        await writeFile(join(dir, target.executable), target.triple);
+      }
+      await stageNativePackages(input, out);
+      const { readdir } = await import("node:fs/promises");
+      const files = await readdir(out);
+      expect(files.length).toBe(targets.length + 1);
+      for (const file of files) {
+        const archive = join(out, file);
+        const data = JSON.parse(
+          execFileSync("tar", ["-xOf", archive, "package/package.json"], {
+            encoding: "utf8",
+          }),
+        );
+        if (data.name === "githits") {
+          expect(data.bin).toEqual({ githits: "dist/cli.js" });
+          expect(data.scripts).toBeUndefined();
+          expect(Object.keys(data.optionalDependencies).sort()).toEqual(
+            targets.map((t) => t.name).sort(),
+          );
+          continue;
+        }
+        const target = targets.find((t) => t.name === data.name);
+        if (!target) throw new Error("unexpected package");
+        expect([data.os, data.cpu]).toEqual([[target.os], [target.cpu]]);
+        expect(
+          execFileSync("tar", ["-tf", archive], { encoding: "utf8" })
+            .trim()
+            .split("\n")
+            .sort(),
+        ).toEqual([
+          "package/LICENSE",
+          `package/${target.executable}`,
+          "package/package.json",
+        ]);
+        expect(
+          execFileSync(
+            "tar",
+            ["-xOf", archive, `package/${target.executable}`],
+            { encoding: "utf8" },
+          ),
+        ).toBe(target.triple);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30000,
+);

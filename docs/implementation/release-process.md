@@ -234,3 +234,20 @@ The availability deadline is an operational bound, not a promise that npm will
 finish scanning within 20 minutes. Unit tests simulate pending uploads and error
 states with injected HTTP, process, and clock dependencies; workflow contract
 tests verify both downstream release paths depend on publication completion.
+
+## Unsigned native package staging
+
+The published bunup build still ships the TypeScript CLI. For a local
+rehearsal on a POSIX collection host, run
+`bun scripts/stage-native-npm.ts <collected> <tarballs>` with a verified
+executable at `<collected>/<triple>/bin/githits[.exe]` per target and an
+empty output directory. The script stages outside the workspace and packs
+offline with lifecycle scripts disabled. It compares extracted file lists,
+bytes and executable permissions with the staged inputs. It never publishes.
+
+The root CLI owns `src/cli/native-targets.mjs`, the shared mapping for build
+runners, platform packages and runtime selection. The staged bin comes from
+`src/cli/native-launcher.mjs`. It selects the local optional package for the
+running Node OS and CPU and requires an exact version match. The child
+inherits arguments, streams and environment, including the private
+[session handoff](config.md#request-session-identifiers).
