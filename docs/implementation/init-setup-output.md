@@ -208,6 +208,13 @@ Already-configured rows remain disabled when another tool needs setup or a
 manual handoff. Use `githits init --detect-agents` to see hosted sign-in steps for
 those existing connections.
 
+The TypeScript prompt adapter distinguishes Ctrl-C from end of input for
+Terms, setup, uninstall and sign-in choices. Ctrl-D and ordinary declines
+keep status 0. Ctrl-C allows cancellation cleanup to finish before the CLI
+terminates by SIGINT on POSIX or exits with status 130 on Windows. An
+interrupted confirmation authorizes no writes. Optional hosted sign-in
+happens after installation and leaves completed configuration intact.
+
 Interactive prompt rendering belongs to the prompt adapter. It wraps questions,
 choice labels/descriptions, disabled reasons and confirmations at word boundaries,
 reserving the selector prefix or confirmation suffix columns. Continued labels

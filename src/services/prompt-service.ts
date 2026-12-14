@@ -125,9 +125,9 @@ export function formatPromptAnswer(text: string): string {
   return `\n  ${wrapPromptText(text, (process.stdout.columns || 80) - 2).replaceAll("\n", "\n  ")}`;
 }
 
-async function promptWithEof<T>(
+async function promptWithCancellation<T>(
   start: (signal: AbortSignal) => Promise<T>,
-  onEof?: () => T,
+  onCancel?: () => T,
 ): Promise<T> {
   // In raw terminal mode Ctrl-D closes readline without ending stdin.
   const controller = new AbortController();
@@ -142,8 +142,12 @@ async function promptWithEof<T>(
   try {
     return await answer;
   } catch (error) {
-    if (!controller.signal.aborted) throw error;
-    if (onEof) return onEof();
+    if (!controller.signal.aborted) {
+      if (!(error instanceof ExitPromptError)) throw error;
+      // Preserve the interrupt through the command's normal cancellation cleanup.
+      process.exitCode = 130;
+    }
+    if (onCancel) return onCancel();
     throw new ExitPromptError();
   } finally {
     process.stdin.off("keypress", onKey);
@@ -160,7 +164,7 @@ export class PromptServiceImpl implements PromptService {
     choices: SelectChoice<T>[],
     defaultValue?: T,
   ): Promise<T> {
-    return promptWithEof((signal) =>
+    return promptWithCancellation((signal) =>
       select(
         {
           message: wrapPromptText(message, (process.stdout.columns || 80) - 2),
@@ -177,7 +181,7 @@ export class PromptServiceImpl implements PromptService {
     message: string,
     choices: CheckboxChoice<T>[],
   ): Promise<T[]> {
-    return promptWithEof((signal) =>
+    return promptWithCancellation((signal) =>
       checkbox(
         {
           message: wrapPromptText(message, (process.stdout.columns || 80) - 2),
@@ -190,7 +194,7 @@ export class PromptServiceImpl implements PromptService {
   }
 
   async confirm(message: string, defaultValue?: boolean): Promise<boolean> {
-    return promptWithEof(
+    return promptWithCancellation(
       (signal) =>
         confirm(
           {
@@ -211,7 +215,7 @@ export class PromptServiceImpl implements PromptService {
     message: string,
     defaultValue?: ConfirmChoice,
   ): Promise<ConfirmChoice> {
-    return promptWithEof((signal) =>
+    return promptWithCancellation((signal) =>
       select(
         {
           message,

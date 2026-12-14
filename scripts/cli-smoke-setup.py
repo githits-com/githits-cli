@@ -4,6 +4,7 @@ from copy import deepcopy
 import errno
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -127,15 +128,16 @@ def discovery(control):
     return hello, catalog
 
 
-def decline_with_ctrl_d(cli, args, prompts, expected):
+def cancel_prompt(cli, args, prompts, expected, status=0):
     import select
 
     with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
         home = Path(root)
-        (home / ".cursor").mkdir()
+        agent = home / (".codeium/windsurf" if "--local" in args else ".cursor")
+        agent.mkdir(parents=True)
         env = {
             "HOME": root, "PATH": root, "XDG_CONFIG_HOME": root,
-            "GITHITS_AUTH_STORAGE": "file", "GITHITS_DISABLE_UPDATE_CHECK": "1",
+            "GITHITS_AUTH_STORAGE": "file", "npm_lifecycle_event": "npx",
             "GITHITS_ACCOUNTS_URL": "http://127.0.0.1:1",
             "GITHITS_MCP_URL": "http://127.0.0.1:1", "NO_COLOR": "1", "TERM": "xterm",
         }
@@ -153,9 +155,9 @@ def decline_with_ctrl_d(cli, args, prompts, expected):
                         output += chunk
                     if answer is not None:
                         master.write(answer)
-                assert child.wait(timeout=10) == 0, args
+                assert child.wait(timeout=10) == status, args
                 assert not child.stderr.read(), args
-                assert not (home / ".cursor" / "mcp.json").exists()
+                assert not list(agent.iterdir()), args
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -248,19 +250,31 @@ def main():
     native = [str(Path(sys.argv[1]).resolve(strict=True))]
     cases = [(False, False)]
     if os.name != "nt":
-        decline_with_ctrl_d(typescript, ["settings", "terms", "accept"],
-                            [(b"Accept the GitHits Terms", b"\x04")], b"Terms were not accepted.")
+        terms = ["settings", "terms", "accept"]
+        setup = ["init", "--remote", "--no-guidance", "--skip-login"]
+        interrupted = -signal.SIGINT
+        for key, status in [(b"\x04", 0), (b"\x03", interrupted)]:
+            cancel_prompt(typescript, terms, [(b"Accept the GitHits Terms", key)],
+                          b"Terms were not accepted.", status)
+            steps = []
+            for prompt in [b"User-level config", b"Select which tools", b"Continue with GitHits setup?"]:
+                cancel_prompt(typescript, setup, [*steps, (prompt, key)],
+                              b"Setup cancelled. No changes made.", status)
+                steps.append((prompt, b"\r"))
+            cancel_prompt(typescript, ["init", "--local", "--no-guidance"],
+                          [*steps, (b"Continue with browser sign-in", key)],
+                          b"Setup cancelled.", status)
+            cancel_prompt(typescript, ["uninstall"],
+                          [(b"What should GitHits be removed from?", key)],
+                          b"Uninstall cancelled. No changes made.", status)
+        cancel_prompt(typescript, setup, [*steps[:-1], (steps[-1][0], b"n\r")],
+                      b"Setup cancelled. No changes made.")
         # Ctrl-A and Ctrl-D edit a nonempty answer. The "no" answer
         # must still be visible before we submit it with Enter.
-        decline_with_ctrl_d(typescript, ["settings", "terms", "accept"], [
+        cancel_prompt(typescript, terms, [
             (b"Accept the GitHits Terms", b"xno\x01\x04"),
             (b"N) no", b"\r"),
         ], b"Terms were not accepted.")
-        steps = []
-        for prompt in [b"User-level config", b"Select which tools", b"Continue with GitHits setup?"]:
-            decline_with_ctrl_d(typescript, ["init", "--remote", "--no-guidance", "--skip-login"],
-                                [*steps, (prompt, b"\x04")], b"Setup cancelled. No changes made.")
-            steps.append((prompt, b"\r"))
         cases.extend([(True, False), (False, True), (True, True)])
         for color in (False, True):
             expected = run(typescript, ["mcp"], True, True, color)
