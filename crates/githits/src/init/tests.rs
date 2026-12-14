@@ -307,6 +307,10 @@ fn seed_scan(catalog: &Catalog, paths: &Paths<'_>, variant: &str, root: &Path) {
             let document = json!({(route.key):{(route.server_name):entry}});
             let content = match route.format {
                 ConfigFormat::Toml => toml::to_string(&document).unwrap(),
+                ConfigFormat::Yaml if variant == "overrides" =>
+                    "base: &base {url: https://mcp.githits.com, auth: oauth}\nmcp_servers:\n  GitHits:\n    <<: *base\n".to_string(),
+                ConfigFormat::Yaml if variant == "fallback" =>
+                    "mcp_servers:\n  GitHits:\n    enabled: no\n".to_string(),
                 ConfigFormat::Yaml => {
                     "mcp_servers:\n  GitHits:\n    url: https://mcp.githits.com\n    auth: oauth\n"
                         .to_string()
@@ -315,7 +319,11 @@ fn seed_scan(catalog: &Catalog, paths: &Paths<'_>, variant: &str, root: &Path) {
                 ConfigFormat::Json if id == "kilo-code" => format!("// header\n{document}"),
                 ConfigFormat::Json => document.to_string(),
             };
-            fs::write(route.path, content).unwrap();
+            let mut bytes = content.into_bytes();
+            if variant == "default" && id == "cursor" {
+                bytes.splice(1..1, b"\"other\":\"\xff\",".iter().copied());
+            }
+            fs::write(route.path, bytes).unwrap();
         }
     }
 }

@@ -125,6 +125,21 @@ fn hosted_entries_reject_competing_settings_and_duplicate_names() {
 #[test]
 fn parses_non_json_formats_and_preserves_distinct_failure_states() {
     for (id, text, status) in [
+        (
+            "hermes-agent",
+            "mcp_servers: {GitHits: {enabled: no}}",
+            ProbeFailed,
+        ),
+        (
+            "hermes-agent",
+            "mcp_servers: {GitHits: {disabled: yes}}",
+            ProbeFailed,
+        ),
+        (
+            "hermes-agent",
+            "base: &base {url: https://mcp.githits.com, auth: oauth}\nmcp_servers: {GitHits: {<<: *base}}",
+            NonCanonical,
+        ),
         ("hermes-agent", "# comment\n", NotConfigured),
         ("hermes-agent", "null", NotConfigured),
         ("hermes-agent", "mcp_servers: [", ProbeFailed),

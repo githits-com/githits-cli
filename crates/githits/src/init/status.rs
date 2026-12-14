@@ -87,8 +87,8 @@ impl Catalog {
 }
 
 fn file(id: &str, route: &Route<'_>) -> Check {
-    match std::fs::read_to_string(&route.path) {
-        Ok(text) => config::classify(id, route, &text),
+    match std::fs::read(&route.path) {
+        Ok(bytes) => config::classify(id, route, &String::from_utf8_lossy(&bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Check::NotConfigured,
         Err(_) => Check::ProbeFailed,
     }
@@ -165,7 +165,7 @@ fn codex_status(output: &Output) -> Check {
             Check::ProbeFailed
         };
     }
-    let Ok(value) = serde_json::from_slice::<Value>(&output.stdout) else {
+    let Ok(value) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&output.stdout)) else {
         return Check::ProbeFailed;
     };
     if value["name"] != "githits" || value.get("enabled").is_some_and(|v| !v.is_boolean()) {
@@ -228,17 +228,30 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
     #[cfg(windows)]
     use std::os::windows::process::ExitStatusExt;
+
     #[test]
     fn windows_shell_lookup_failure_is_not_an_absent_pi_adapter() {
+        let stderr = b"'pi' is not recognized as an internal or external command,\r\noperable program or batch file.";
         let mut output = Output {
-            status:std::process::ExitStatus::from_raw(1),
-            stdout:vec![],
-            stderr:b"'pi' is not recognized as an internal or external command,\r\noperable program or batch file.".to_vec(),
+            status: std::process::ExitStatus::from_raw(1),
+            stdout: vec![],
+            stderr: stderr.to_vec(),
         };
         assert_eq!(pi_status(&output, true), ProbeFailed);
         assert_eq!(pi_status(&output, false), NotConfigured);
         output.stderr = b"npm:pi-mcp-adapter@1.2.3".to_vec();
         assert_eq!(pi_status(&output, true), Configured);
+    }
+
+    #[test]
+    fn codex_ignores_invalid_utf8_outside_checked_fields() {
+        let output = Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: b"{\"name\":\"githits\",\"extra\":\"\xff\",\"transport\":{\"type\":\"stdio\"}}"
+                .to_vec(),
+            stderr: vec![],
+        };
+        assert_eq!(codex_status(&output), Configured);
     }
 
     #[test]

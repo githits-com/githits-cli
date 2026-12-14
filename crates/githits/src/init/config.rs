@@ -59,7 +59,15 @@ fn parse(format: ConfigFormat, text: &str) -> Option<Value> {
         ConfigFormat::Toml => toml::from_str::<toml::Table>(text)
             .ok()
             .and_then(|table| serde_json::to_value(table).ok()),
-        ConfigFormat::Yaml => match serde_saphyr::from_str::<Value>(text).ok()? {
+        ConfigFormat::Yaml => match serde_saphyr::from_str_with_options::<Value>(
+            text,
+            serde_saphyr::options! {
+                strict_booleans: true,
+                merge_keys: serde_saphyr::MergeKeyPolicy::AsOrdinary,
+            },
+        )
+        .ok()?
+        {
             Value::Null => Some(json!({})),
             value => Some(value),
         },
