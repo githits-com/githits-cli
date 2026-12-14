@@ -93,9 +93,9 @@ function wrapKeyringError(error: unknown): never {
 }
 
 /**
- * Read off the JS thread so an OS prompt or stalled credential service cannot
- * indefinitely block credential acquisition. Writes still complete under the
- * auth storage lock before the caller can continue.
+ * Read and write off the JS thread so an OS prompt or stalled credential
+ * service cannot block the process. Reads have a deadline. Writes complete
+ * under the auth storage lock before the caller can continue.
  */
 export class KeyringServiceImpl implements KeyringService {
   constructor(
@@ -171,7 +171,10 @@ export class KeyringServiceImpl implements KeyringService {
     password: string,
   ): Promise<void> {
     try {
-      new Entry(service, account).setPassword(password);
+      // Off the JS thread: a write can wait on an OS prompt, and a stdio MCP
+      // server must keep answering meanwhile. It has no deadline because the
+      // value can be a rotated credential that exists nowhere else.
+      await new AsyncEntry(service, account).setPassword(password);
     } catch (error) {
       wrapKeyringError(error);
     }

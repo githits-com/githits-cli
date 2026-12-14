@@ -25,15 +25,15 @@ mock.module("@napi-rs/keyring", () => ({
     async getPassword(): Promise<string | null> {
       return mockGetPassword(this.service, this.account);
     }
+    async setPassword(password: string): Promise<void> {
+      mockSetPassword(password);
+    }
   },
   Entry: class MockEntry {
     constructor(
       public service: string,
       public username: string,
     ) {}
-    setPassword(password: string) {
-      mockSetPassword(password);
-    }
     deleteCredential() {
       return mockDeleteCredential();
     }
