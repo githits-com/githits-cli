@@ -64,7 +64,7 @@ export function resolveCliCodeNavTarget(
   spec: string | undefined,
   options: SharedCodeNavCliOptions,
 ): CodeNavigationTarget {
-  const hasRepoUrl = options.repoUrl !== undefined;
+  const hasRepoUrl = Boolean(options.repoUrl);
   const hasGitRef = Boolean(options.gitRef);
 
   if (spec && (hasRepoUrl || hasGitRef)) {
@@ -73,7 +73,7 @@ export function resolveCliCodeNavTarget(
     );
   }
   if (spec) return parseCodeNavigationTargetSpec(spec);
-  if (options.repoUrl === undefined) {
+  if (!options.repoUrl) {
     throw new InvalidPackageSpecError(
       "A package spec (e.g. `npm:express`) or `--repo-url` is required.",
     );

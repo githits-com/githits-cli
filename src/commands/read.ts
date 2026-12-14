@@ -252,7 +252,7 @@ function prepareRead(
       "In --repo-url mode, pass at most one <path> positional.",
     );
   }
-  if (options.repoUrl !== undefined) parseRepositoryTargetSpec(options.repoUrl);
+  if (options.repoUrl) parseRepositoryTargetSpec(options.repoUrl);
   const target = options.repoUrl
     ? `${options.repoUrl}${options.gitRef ? `@${options.gitRef}` : ""}`
     : (firstArg ?? "");

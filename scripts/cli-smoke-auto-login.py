@@ -288,6 +288,14 @@ def check_preparation(server, entry, native):
         assert json.loads(stderr)["code"] == "INVALID_ARGUMENT" and "GITHITS_SESSION_ID" in stderr
 
     if not native:
+        # Legacy TypeScript positional parsing treats an empty override as omitted.
+        for command in [["read"], ["code", "read"]]:
+            code, stdout, stderr, calls = run(
+                server, entry, [*command, "npm:express", "index.js", "--repo-url", "", "--json"],
+                mode="cancel",
+            )
+            assert code == 1 and not stdout and calls == [("GET", DISCOVER), ("POST", "/register")]
+            assert json.loads(stderr.splitlines()[-1])["code"] == "AUTH_REQUIRED"
         for seed in (None, "expired"):
             code, stdout, stderr, calls = run(
                 server, entry, ["vulns", "bad id", "--json"], seed=seed,
