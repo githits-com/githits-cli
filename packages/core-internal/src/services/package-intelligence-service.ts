@@ -88,6 +88,7 @@ import {
 } from "./version-ref-recovery.js";
 import {
   VULNERABILITY_COVERAGE_GAP_GUIDANCE,
+  VULNERABILITY_COVERAGE_GAPS_FIELDS,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
   vulnerabilityCoverageGapSchema,
@@ -1531,11 +1532,20 @@ query PackageInfoOverview(
 }`;
 }
 
+// The batch preserves input positions. Reuse the two request echoes to stay
+// within the 30-target budget while retaining server-resolved names and versions.
+const packageInfoBatchItemSchema = packageInfoOverviewSchema.extend({
+  package: packageInfoIdentitySchema.omit({ registry: true }),
+  selectedVersion: packageInfoOverviewSchema.shape.selectedVersion.omit({
+    requestedVersion: true,
+  }),
+});
+
 const packageInfoBatchGraphQLResponseSchema = z.object({
   data: z
     .object({
       packageInfoBatch: z
-        .array(z.object({ info: packageInfoOverviewSchema.nullable() }))
+        .array(z.object({ info: packageInfoBatchItemSchema.nullable() }))
         .nullable()
         .optional(),
     })
@@ -1545,13 +1555,12 @@ const packageInfoBatchGraphQLResponseSchema = z.object({
 });
 
 // Keep the qualified backend projection within the 30-target complexity limit.
-const packageInfoBatchQuery = (corpusFields: string): string => `
+const packageInfoBatchQuery = (params: PackageSummaryBatchParams): string => `
 query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!) {
   packageInfoBatch(targets: $targets) {
     info {
       package {
         name
-        registry
         description
         homepage
         repositoryUrl
@@ -1572,7 +1581,6 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         }
       }
       selectedVersion {
-        requestedVersion
         resolvedVersion
         isLatest
         publishedAt
@@ -1617,7 +1625,8 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentStatus
         assessmentComplete
         assessmentReasons
-        ${corpusFields} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
+        ${overviewCorpusFields(params)}
+        ${params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_GUIDANCE : VULNERABILITY_COVERAGE_GAPS_FIELDS}
         affectedVulnerabilityCount
         unknownVulnerabilityCount
       }
@@ -3549,7 +3558,7 @@ export class PackageIntelligenceServiceImpl
       );
     return this.requestPackageOverview(
       "pkg-intel.summary-batch.request",
-      packageInfoBatchQuery(overviewCorpusFields(params)),
+      packageInfoBatchQuery(params),
       {
         targets: params.targets.map(({ registry, packageName, version }) => ({
           registry,
@@ -3656,20 +3665,30 @@ export class PackageIntelligenceServiceImpl
     }
     if (globalErrors.length) throw this.createGraphQLError(globalErrors);
 
-    return data.map(({ info }, index) => {
+    return data.map(({ info: item }, index) => {
       const errors = itemErrors[index] ?? [];
       for (const error of errors) {
         const mapped = this.createGraphQLError([error]);
         // Bad selectors are reported at the rejected position; admission is global.
         if (isOverviewAdmissionError(mapped)) throw mapped;
       }
-      if (!info || errors.some(({ path }) => path?.length === 3)) {
+      if (!item || errors.some(({ path }) => path?.length === 3)) {
         return {
           error: errors.length
             ? this.createGraphQLError(errors)
             : malformedPackageOverviewBatch(),
         };
       }
+      const target = targets[index];
+      if (!target) throw malformedPackageOverviewBatch();
+      const info = {
+        ...item,
+        package: { ...item.package, registry: target.registry },
+        selectedVersion: {
+          ...item.selectedVersion,
+          requestedVersion: target.version ?? null,
+        },
+      };
       const overviewErrors: PackageIntelligenceGraphQLResponseError[] = [];
       const fieldErrors: PackageSummaryBatchFieldError[] = [];
       for (const error of errors) {
@@ -3684,7 +3703,7 @@ export class PackageIntelligenceServiceImpl
         info: this.normalizePackageSummary(
           info,
           overviewErrors,
-          targets[index]?.version !== undefined,
+          target.version !== undefined,
         ),
         ...(fieldErrors.length ? { fieldErrors } : {}),
       };

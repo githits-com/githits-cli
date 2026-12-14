@@ -4460,15 +4460,10 @@ describe("packageSummaryBatch", () => {
   } as const;
   const unpinned = { registry: "NPM", packageName: "express" } as const;
 
-  function info(
-    name: string,
-    registry: string,
-    requestedVersion: string | null,
-    resolvedVersion: string,
-  ): object {
+  function info(name: string, resolvedVersion: string): object {
     return {
-      package: { name, registry },
-      selectedVersion: { requestedVersion, resolvedVersion, isLatest: false },
+      package: { name },
+      selectedVersion: { resolvedVersion, isLatest: false },
     };
   }
 
@@ -4485,10 +4480,10 @@ describe("packageSummaryBatch", () => {
           jsonResponse({
             data: {
               packageInfoBatch: [
-                { info: info("express", "NPM", null, "5.2.1") },
-                { info: info("express", "NPM", "4.21.2", "4.21.2") },
-                { info: info("requests", "PYPI", "2.32", "2.32.5") },
-                { info: info("express", "NPM", "4.21.2", "4.21.2") },
+                { info: info("express", "5.2.1") },
+                { info: info("express", "4.21.2") },
+                { info: info("requests", "2.32.5") },
+                { info: info("express", "4.21.2") },
               ],
             },
           }),
@@ -4525,9 +4520,18 @@ describe("packageSummaryBatch", () => {
           ? "corpusChecks { corpus state acquisitionStatus }"
           : "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
       );
+      expect(query).not.toMatch(/\b(?:registry|requestedVersion)\b/);
+      expect(results[2]).toMatchObject({
+        info: {
+          requestedVersion: "2.32",
+          package: { registry: "pypi", name: "requests", version: "2.32.5" },
+        },
+      });
       expect(query).toMatch(/\blatestVersion\s*\n/);
       expect(query).toContain(
-        "coverageGaps { check reason message nextStep retryAt advisoryId }",
+        includeVerboseFields
+          ? "coverageGaps { check reason message nextStep retryAt }"
+          : "coverageGaps { check reason message nextStep retryAt advisoryId }",
       );
       expect(query).toContain(
         "releaseValue @include(if: $includeVerboseFields)",

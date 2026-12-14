@@ -1607,13 +1607,17 @@ async function runPkgInfoCliSubset(options: CliSmokeOptions): Promise<void> {
   }
   assertJsonOutput(probe, "pkg info auth probe");
   await assertPkgInfoCli(env, options.target.kind === "native");
-  assertJsonErrorCode(
-    await runCliWithEnv(
-      ["pkg", "info", "npm:express@99999.0.0", "--json"],
-      env,
-    ),
-    "pkg info version not found",
-    "VERSION_NOT_FOUND",
+  const target = "npm:express@99999.0.0";
+  const missing = await runCliWithEnv(["pkg", "info", target, "--json"], env);
+  assert(missing.exitCode === 1, "pkg info missing version should fail");
+  const payload = parseJson(missing.stdout, "pkg info missing version");
+  assertRecord(payload, "pkg info missing version");
+  assert(
+    Array.isArray(payload.results) &&
+      payload.results.length === 1 &&
+      payload.results[0]?.target === target &&
+      payload.results[0]?.code === "VERSION_NOT_FOUND",
+    "expected a per-target VERSION_NOT_FOUND result",
   );
   await assertJsonParity(env, PKG_INFO_PARITY_FIXTURES);
   console.log("CLI pkg_info live smoke passed");
@@ -6013,6 +6017,22 @@ async function assertPkgInfoCli(
 ): Promise<void> {
   const runCli = (args: string[]): Promise<CommandResult> =>
     runCliWithEnv(args, env);
+  if (!publicApi) {
+    // Only the live GraphQL endpoint enforces the full batch complexity budget.
+    const targets = Array.from({ length: 30 }, (_, i) => [
+      "--package",
+      i % 2 ? "npm:express" : "npm:express@4.21.2",
+    ]).flat();
+    const batch = assertJsonOutput(
+      await runCli(["pkg", "info", ...targets, "--verbose", "--json"]),
+      "pkg info maximum batch",
+    );
+    assertRecord(batch, "pkg info maximum batch");
+    assert(
+      Array.isArray(batch.results) && batch.results.length === 30,
+      "expected all 30 package positions",
+    );
+  }
   const pkgInfoText = assertTerminalOutput(
     await runCli(["pkg", "info", "npm:express"]),
     "pkg info terminal",
