@@ -88,6 +88,13 @@ export function writeSmokeConfig(
   return configPath;
 }
 
+/** A synthetic API token must stay on the fixture in either CLI host. */
+export function smokeApiUrls(
+  url: string,
+): Record<"GITHITS_API_URL" | "GITHITS_PUBLIC_API_URL", string> {
+  return { GITHITS_API_URL: url, GITHITS_PUBLIC_API_URL: url };
+}
+
 /**
  * Creates a credential-free smoke environment with isolated config and skill
  * roots, leaving skill updates enabled.
@@ -111,7 +118,7 @@ export function createIsolatedSmokeEnvironment(
   env.GITHITS_AUTH_STORAGE = "file";
   env.GITHITS_DISABLE_UPDATE_CHECK = "1";
   env.GITHITS_MCP_URL = "https://mcp-smoke-unauth.githits.invalid";
-  env.GITHITS_API_URL = "https://api-smoke-unauth.githits.invalid";
+  Object.assign(env, smokeApiUrls("https://api-smoke-unauth.githits.invalid"));
   env.GITHITS_CODE_NAV_URL = "https://code-smoke-unauth.githits.invalid";
 
   return {
