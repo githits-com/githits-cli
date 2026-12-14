@@ -248,6 +248,10 @@ githits example "react hooks patterns" -l typescript --explain
 githits example "react hooks patterns" -l typescript --json
 ```
 
+The query and any explicit `--lang` must contain non-whitespace text. Both
+CLIs treat Unicode whitespace and byte order marks alone as blank in Example
+and Research arguments.
+
 Default output is markdown with source provenance. `--lang` is optional; omit it to infer the language. If GitHits cannot match `--lang`, the error lists languages to retry with. With `--explain`, an AI-generated explanation is included alongside the code example. With `--json`, output is `{ "result": "<markdown>", "solution_id": "<uuid>" }` (`solution_id` is included when the markdown ends with the saved-example footer). The MCP `get_example` tool always sends `include_explanation: false` since LLMs don't need the extra context.
 
 The command requests CLI source syntax from the backend in both text and JSON
@@ -410,7 +414,8 @@ githits research "How does Express routing work?" --source-format url --json
 ```
 
 Registered by default as `research`. One positional
-argument is the question; two are target and question. Quote multi-word questions.
+argument is the question; two are target and question. Neither may be blank.
+Quote multi-word questions.
 With neither a target nor `--thread`, GitHits uses the question to identify a
 public package or repository.
 

@@ -1,4 +1,6 @@
-use crate::{Environment, Failure, Surface, client, error_text, terminal};
+use crate::{
+    AutoLogin, Environment, Failure, Surface, client, configuration, error_text, terminal,
+};
 use clap::Args;
 use githits_tools::{ExampleInput, ExampleLicenseMode, ExampleOutcome, Format};
 use std::{
@@ -29,7 +31,7 @@ pub(crate) struct ExampleArgs {
 }
 
 impl ExampleArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<AutoLogin>) -> ExitCode {
         let format = if self.json {
             Format::Json
         } else {
@@ -47,7 +49,20 @@ impl ExampleArgs {
                 "--explain is not available through the public API. Omit --explain to generate an example.",
                 false,
             ))
+        } else if crate::is_blank_argument(&input.query) {
+            Err(configuration("Provide a non-empty example query."))
+        } else if input
+            .language
+            .as_deref()
+            .is_some_and(crate::is_blank_argument)
+        {
+            Err(configuration("Provide a non-empty --lang or omit it."))
         } else {
+            if let Some(auto_login) = auto_login
+                && let Err(exit) = auto_login.run().await
+            {
+                return exit;
+            }
             generate(input, Surface::Cli).await
         };
         match result {
@@ -66,7 +81,7 @@ impl ExampleArgs {
                 crate::auth::add_terms_action(&mut error);
                 let output = match format {
                     Format::Json => error.json(),
-                    Format::Text => error_text(&error, terminal::stdout_width(80)),
+                    Format::Text => error_text(&error, terminal::stderr_width(80)),
                 };
                 eprintln!("{output}");
                 ExitCode::FAILURE

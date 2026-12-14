@@ -794,6 +794,15 @@ describe("Research positional parsing", () => {
     },
   );
 
+  it.each(["", " ", "\u0085", "\ufeff"])(
+    "rejects a blank explicit target: %j",
+    (target) => {
+      expect(() =>
+        resolveResearchCommandPositionals(target, "How?", undefined),
+      ).toThrow("non-empty target");
+    },
+  );
+
   it("keeps the initial target and question form", () => {
     expect(
       resolveResearchCommandPositionals("npm:example", "How?", undefined),
@@ -826,7 +835,7 @@ describe("Research positional parsing", () => {
 describe("Research registration", () => {
   it.each(
     ["research"].flatMap((command) =>
-      ["", " ", "\t\n"].flatMap((question) => [
+      ["", " ", "\t\n", "\u0085", "\ufeff"].flatMap((question) => [
         { args: [command, question] },
         { args: [command, "npm:example", question] },
         { args: [command, "--thread", THREAD_ID, question] },

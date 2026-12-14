@@ -17,6 +17,7 @@ import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
 import { AuthStoragePolicyError } from "../services/mode-aware-file-auth-storage.js";
 import { SettingsError } from "../services/settings-service.js";
+import { BlankArgumentError } from "./arguments.js";
 import { handleCliError, runCliMain } from "./errors.js";
 
 const configHomeEnvKey =
@@ -42,6 +43,23 @@ describe("handleCliError", () => {
   afterEach(() => {
     if (originalDebug === undefined) delete process.env.GITHITS_DEBUG;
     else process.env.GITHITS_DEBUG = originalDebug;
+  });
+
+  it("wraps blank argument guidance but preserves copyable refs", () => {
+    const blank = new BlankArgumentError(
+      "Provide a non-empty target or omit it.",
+    );
+    expect(captureCliError(blank, false, 24).output.trim()).toBe(
+      "Provide a non-empty\ntarget or omit it.",
+    );
+    const message = "Try github:org/repo@release\u00a0candidate instead.";
+    expect(
+      captureCliError(
+        new InvalidArgumentError(message),
+        false,
+        24,
+      ).output.trim(),
+    ).toBe(message);
   });
 
   it("exits without writing a stack trace for AuthRequiredError", () => {
@@ -744,6 +762,7 @@ async function runIsolatedCli(
 function captureCliError(
   error: unknown,
   json = false,
+  columns?: number,
 ): {
   output: string;
   exitCodes: number[];
@@ -758,6 +777,7 @@ function captureCliError(
   expect(() =>
     handleCliError(error, {
       stderr: {
+        columns,
         write: (chunk: string | Uint8Array) => {
           stderrWrites.push(String(chunk));
           return true;

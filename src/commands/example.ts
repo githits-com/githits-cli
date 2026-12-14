@@ -9,6 +9,7 @@ import {
   requireAuth,
 } from "@githits/mcp/internal";
 import { type Command, Option } from "commander";
+import { BlankArgumentError, isBlankArgument } from "../cli/arguments.js";
 import {
   beginSpinnerProgress,
   createCommandProgress,
@@ -110,7 +111,20 @@ Examples:
   githits example "react hooks patterns" -l typescript --explain
   githits example "react hooks patterns" -l typescript --json`;
 
-export function registerExampleCommand(program: Command) {
+/** Validate parsed values before login, without echoing whitespace into diagnostics. */
+export function validateExampleCommandBeforeAction(command: Command): void {
+  if (command.name() !== "example") return;
+  const [query] = command.processedArgs as [string];
+  const { lang } = command.opts<ExampleOptions>();
+  if (isBlankArgument(query)) {
+    throw new BlankArgumentError("Provide a non-empty example query.");
+  }
+  if (lang !== undefined && isBlankArgument(lang)) {
+    throw new BlankArgumentError("Provide a non-empty --lang or omit it.");
+  }
+}
+
+export function registerExampleCommand(program: Command): void {
   program
     .command("example")
     .summary("Find real-world implementations from open-source code")

@@ -303,9 +303,11 @@ rotated credential under the lock, so another request can use it.
 The native CLI offers automatic sign-in for eligible commands, including
 `grep` and `code diff`. It offers browser sign-in only when both stdin and
 stdout are terminals. Piped commands and MCP retain their ordinary
-authentication errors. Search, resolve, Research and code diff validate their
-requests before offering sign-in. Settings validates keys and values and
-obtains any required Terms of Service confirmation before offering sign-in.
+authentication errors. Native search, resolve and code diff validate their
+requests before offering sign-in. Both CLIs validate `pkg vulns` and Research
+arguments before sign-in. They also reject a blank example query or a blank
+`--lang` value before sign-in. Settings validates keys and values and obtains
+any required Terms of Service confirmation before offering sign-in.
 Both hosts validate the Accounts base after these local checks and before
 automatic sign-in or credential refresh. Declining Terms stays local even
 with an invalid base.

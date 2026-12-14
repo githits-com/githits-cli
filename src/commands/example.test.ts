@@ -5,8 +5,38 @@ import {
   GitHitsRequestTimeoutError,
 } from "@githits/core-internal/browser";
 import { AuthRequiredError } from "@githits/mcp/internal";
+import { Command } from "commander";
 import { createMockGitHitsService } from "../services/test-helpers.js";
-import { type ExampleDependencies, exampleAction } from "./example.js";
+import {
+  type ExampleDependencies,
+  exampleAction,
+  registerExampleCommand,
+  validateExampleCommandBeforeAction,
+} from "./example.js";
+
+describe("Example registration", () => {
+  it.each([
+    { args: [""], field: "query" },
+    { args: ["\ufeff"], field: "query" },
+    { args: ["why", "--lang", "\u0085"], field: "--lang" },
+    { args: ["why", "-l", " "], field: "--lang" },
+  ])(
+    "rejects blank arguments before the action: %j",
+    async ({ args, field }) => {
+      const program = new Command().exitOverride();
+      program.hook("preAction", (_, command) =>
+        validateExampleCommandBeforeAction(command),
+      );
+      registerExampleCommand(program);
+      const action = mock(() => undefined);
+      program.commands[0]!.action(action);
+      await expect(
+        program.parseAsync(["example", ...args], { from: "user" }),
+      ).rejects.toThrow(field);
+      expect(action).not.toHaveBeenCalled();
+    },
+  );
+});
 
 describe("exampleAction", () => {
   const mcpUrl = "https://mcp.githits.com";

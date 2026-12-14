@@ -13,6 +13,7 @@ import {
   buildAuthRequiredErrorPayload,
   formatMappedErrorText,
   mapGitHitsServiceError,
+  wrapTerminalProse,
 } from "@githits/mcp/internal";
 import { CommanderError, InvalidArgumentError } from "commander";
 import {
@@ -28,8 +29,10 @@ import { SettingsError } from "../services/settings-service.js";
 import { authNamespaceForDisplay } from "../shared/auth-namespace.js";
 import { isDebugAreaEnabled } from "../shared/debug-log.js";
 
+import { BlankArgumentError } from "./arguments.js";
+
 export interface CliErrorHandlerDeps {
-  stderr: Pick<NodeJS.WriteStream, "write">;
+  stderr: Pick<NodeJS.WriteStream, "write"> & { columns?: number };
   exit: (code: number) => never;
   json?: boolean;
 }
@@ -118,7 +121,11 @@ export function handleCliError(
   }
 
   if (isUserFacingError(error)) {
-    deps.stderr.write(`${error.message}\n\n`);
+    const message =
+      error instanceof BlankArgumentError
+        ? wrapTerminalProse(error.message, deps.stderr.columns).join("\n")
+        : error.message;
+    deps.stderr.write(`${message}\n\n`);
     deps.exit(1);
   }
 

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -107,21 +108,25 @@ class Fixture(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PATCH = serve
 
 
-def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out):
+def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out, stderr_width):
     master, slave = pty.openpty()
     child = None
     try:
+        if stderr_width:
+            assert not tty_out
+            termios.tcsetwinsize(slave, (24, stderr_width))
         child = subprocess.Popen(
             [*entry, *args], cwd=home, env=env,
             stdin=slave if tty_in else subprocess.DEVNULL,
-            stdout=slave if tty_out else subprocess.PIPE, stderr=subprocess.PIPE,
+            stdout=slave if tty_out else subprocess.PIPE,
+            stderr=slave if stderr_width else subprocess.PIPE,
         )
         with selectors.DefaultSelector() as selector:
             if tty_out:
                 selector.register(master, selectors.EVENT_READ, "stdout")
             else:
                 selector.register(child.stdout, selectors.EVENT_READ, "stdout")
-            selector.register(child.stderr, selectors.EVENT_READ, "stderr")
+            selector.register(master if stderr_width else child.stderr, selectors.EVENT_READ, "stderr")
             os.close(slave)
             slave = None
             captured = {"stdout": b"", "stderr": b""}
@@ -167,7 +172,7 @@ def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out):
 
 
 def run(server, entry, args, *, mode="success", tty=(True, True),
-        confirmation=None, seed=None, accounts_url=None):
+        confirmation=None, seed=None, accounts_url=None, stderr_width=None):
     server.mode, server.requests = mode, []
     with tempfile.TemporaryDirectory(prefix="githits-auto-login-") as root:
         home = Path(root)
@@ -211,7 +216,7 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
                         "expiresAt": (now + timedelta(hours=1)).isoformat(),
                     }},
                 }))
-        code, output = launch(entry, args, home, env, mode, confirmation, *tty)
+        code, output = launch(entry, args, home, env, mode, confirmation, *tty, stderr_width)
         assert not BROWSER_URL.search(output["stdout"].encode()), "OAuth URL on stdout"
         if seed in ("recent", "future"):
             assert not (auth / "metadata.json").exists(), "Missing credentials left a session hint"
@@ -282,6 +287,48 @@ def check(server, entry, research_path):
     )
     assert code == 0 and json.loads(JSON_LINE.findall(stdout)[-1]) == {"accepted": False}
     assert stderr == "" and not calls
+
+    for args, field in [
+        (["example", ""], "query"),
+        (["example", "   "], "query"),
+        (["example", "\n"], "query"),
+        (["example", "\ufeff"], "query"),
+        (["example", "fixture query", "--lang", "\u0085"], "--lang"),
+        (["example", "fixture query", "--lang", ""], "--lang"),
+        (["example", "fixture query", "-l", "  "], "--lang"),
+        (["research", "", "fixture question"], "target"),
+        (["research", "  ", "fixture question"], "target"),
+        (["research", "\ufeff", "fixture question"], "target"),
+        (["research", "\u0085"], "question"),
+        (["research", "\ufeff"], "question"),
+        (["research", "--thread", "11111111-1111-4111-8111-111111111111", "", "why"], "--thread"),
+        (["research", "  "], "question"),
+    ]:
+        for terminal in (True, False):
+            code, stdout, stderr, calls = run(
+                server, entry, [*args, "--json"], tty=(terminal, terminal), mode="cancel",
+            )
+            assert code == 1 and stdout == "" and not calls, (args, calls)
+            error = json.loads(stderr)
+            assert error["code"] == "INVALID_ARGUMENT" and field in error["error"], args
+            assert "\n" not in error["error"] and error["retryable"] is False, args
+
+    code, stdout, stderr, calls = run(
+        server, entry, ["research", "github:org/repo#release\u00a0candidate", "why"],
+    )
+    assert code == 1 and stdout == "" and not calls
+    assert "github:org/repo@release\u00a0candidate" in stderr
+
+    for args, field in [
+        (["example", "--lang", "", "--", "--json"], "--lang"),
+        (["research", "", "why"], "target"),
+    ]:
+        code, stdout, stderr, calls = run(
+            server, entry, args, tty=(False, False), stderr_width=24,
+        )
+        assert code == 1 and stdout == "" and not calls
+        assert field in stderr and not stderr.startswith("{"), args
+        assert all(len(line) <= 24 for line in stderr.splitlines()), args
 
     code, stdout, stderr, calls = run(server, entry, ["example", "fixture query", "--json"])
     assert code == 1 and stdout == ""
@@ -375,6 +422,13 @@ def main():
                 ("TypeScript", [bun, str(typescript)], "/ask"),
                 ("Rust", [str(native)], RESEARCH_STREAM),
             ]:
+                if name == "TypeScript":
+                    # Commander accepts "--" as a required option value.
+                    code, stdout, stderr, calls = run(
+                        server, entry, ["research", "why", "--thread", "--", "--json"],
+                    )
+                    assert code == 1 and stdout == "" and not calls
+                    assert json.loads(stderr)["code"] == "INVALID_ARGUMENT"
                 check_accounts_config(server, entry)
                 check(server, entry, research_path)
                 print(f"{name} automatic sign-in parity cases passed")

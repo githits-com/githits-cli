@@ -54,6 +54,15 @@ impl ResearchArgs {
                 ));
             }
         };
+        if crate::is_blank_argument(&question) {
+            return Err(crate::configuration("Provide a non-empty question."));
+        }
+        // Shared preparation diagnoses a target combined with --thread first.
+        if self.thread.is_none() && target.as_deref().is_some_and(crate::is_blank_argument) {
+            return Err(crate::configuration(
+                "Provide a non-empty target or omit it.",
+            ));
+        }
         Ok(ResearchInput {
             target,
             question,
@@ -73,7 +82,17 @@ impl ResearchArgs {
 
     pub(crate) async fn run(self, auto_login: Option<AutoLogin>) -> ExitCode {
         let json = self.json;
-        let prepared = self.input().and_then(|input| {
+        let input = self.input();
+        if let Err(error) = &input
+            && !json
+        {
+            eprintln!(
+                "{}",
+                crate::error_text(error, crate::terminal::stderr_width(80))
+            );
+            return ExitCode::FAILURE;
+        }
+        let prepared = input.and_then(|input| {
             let format = input.format;
             input
                 .prepare(ResearchSourceFormat::Cli)
@@ -207,5 +226,18 @@ fn retry_advice(seconds: u64) -> String {
         0 => "Try again now.".into(),
         1 => "Try again in 1 second.".into(),
         _ => format!("Try again in {seconds} seconds."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_target_hint_is_shown_once() {
+        let hint = "Choose a safe published version of this package and specify its exact version in the target.";
+        let mut failure = crate::configuration(&format!("Could not resolve target. {hint}"));
+        failure.details = Some(serde_json::json!({"hint":hint}));
+        assert_eq!(cli_diagnostic(&failure).matches("Choose a safe").count(), 1);
     }
 }
