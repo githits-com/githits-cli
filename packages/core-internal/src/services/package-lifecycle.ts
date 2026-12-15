@@ -100,7 +100,7 @@ export interface PackageLifecycle {
 }
 
 /** Validate structure without rejecting future backend categorical values. */
-export const packageLifecycleSchema = z.object({
+const lifecycleSchema = z.object({
   upstreamSupport: upstreamSupportSchema.nullish(),
   findings: z.array(
     z.object({
@@ -121,7 +121,10 @@ export const packageLifecycleSchema = z.object({
     }),
   ),
   contentSafety: z.object({ filtered: z.boolean() }),
-}) satisfies z.ZodType<PackageLifecycle>;
+});
+
+export const packageLifecycleSchema: z.ZodType<PackageLifecycle> =
+  lifecycleSchema;
 
 /** Compact vulnerability reports omit native provenance until verbose mode. */
 export interface ReportLifecycle extends Omit<PackageLifecycle, "findings"> {
@@ -133,11 +136,12 @@ export interface ReportLifecycle extends Omit<PackageLifecycle, "findings"> {
   >;
 }
 
-export const reportLifecycleSchema = packageLifecycleSchema.extend({
-  findings: z.array(
-    packageLifecycleSchema.shape.findings.element.partial({
-      source: true,
-      reasonCodes: true,
-    }),
-  ),
-}) satisfies z.ZodType<ReportLifecycle>;
+export const reportLifecycleSchema: z.ZodType<ReportLifecycle> =
+  lifecycleSchema.extend({
+    findings: z.array(
+      lifecycleSchema.shape.findings.element.partial({
+        source: true,
+        reasonCodes: true,
+      }),
+    ),
+  });
