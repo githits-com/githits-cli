@@ -25,7 +25,7 @@ Load this guide through \`githits-mcp\` or \`quick_start\` once; do not load bot
 | File names or directory structure | \`list\` |
 | Investigating behavior across code/docs | \`research\` |
 | Examples from other projects | \`get_example\` |
-| Package metadata, registry source, maintenance or security support | \`pkg_info\` |
+| Package metadata, registry source, or maintenance | \`pkg_info\` |
 | Vulnerabilities | \`pkg_vulns\` |
 | Dependencies | \`pkg_deps\` |
 | Release notes | \`pkg_changelog\` |
@@ -65,7 +65,7 @@ For \`research\`: Ask for missing information; sources are included. Use and cit
 
 A Research rate limit applies across questions/targets: wait the returned delay; do not retry daily limits before reset. Otherwise retrieve only a specific remaining gap. Correct invalid arguments before retrying; never repeat an unchanged invalid call.
 
-For direct vulnerability checks on several exact releases, pass up to 30 pins in one \`pkg_vulns\` call with \`targets\`. Each position costs one lookup. Use \`target\` for prefixes, filters, details or transitive checks. Report registry notices and upstream security support separately from advisory matches. Zero matches do not establish ongoing support.
+If the \`pkg_vulns\` schema includes \`targets\`, check up to 30 exact releases together for direct findings. Otherwise use one \`target\` per call. Each position costs one lookup. Use \`target\` for prefixes, filters, details or transitive checks.
 
 Use package facts directly. Preserve unknown assessments and coverage limits. Start upgrades with \`pkg_upgrade_review\`; add source/changelog detail only for gaps. Reviews do not authorize modifications. For authorized upgrades, preserve original source/lockfiles; compare the same affected behavior before and after, including untested and omitted/null-input paths. Use isolated fixtures without credentials or production data. Passing tests alone does not prove compatibility.`;
 

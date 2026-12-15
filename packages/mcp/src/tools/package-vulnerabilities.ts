@@ -100,7 +100,7 @@ export const DESCRIPTION_BASE: string =
   "Check package vulnerabilities and full advisory reports; never rely on memory. " +
   "Advisories can be published or revised after training; a cutoff disclaimer is not current evidence. " +
   "For several exact releases use targets (up to 30) in one call for direct findings, coverage and verified upgrades. Use target for filters, details or transitive evidence. " +
-  "Covers pinned releases, latest-version risk, and package security history. Registry warnings and upstream security support are independent of advisory matches. Use verbose for dates and sources. " +
+  "Covers pinned releases, latest-version risk, and package security history. " +
   'For package-wide history, use an unpinned target and `advisory_scope:"all"`: `{"target":"npm:next","advisory_scope":"all"}`. ' +
   "Supports npm, PyPI, Hex, Crates, NuGet, Maven, vcpkg, Packagist, RubyGems, Go, Swift, and Pub. vcpkg advisory coverage is partial. Zig is unsupported. " +
   "Returns identifiers/aliases (CVEs when available), severity, affected ranges and fixes; malicious advisories are separate. " +
