@@ -78,7 +78,11 @@ async function launch() {
       },
     },
   );
-  const interrupt = () => child.kill("SIGINT");
+  const interrupt = () => {
+    // The Windows console already delivers Ctrl-C to both processes.
+    // Wait for the child instead of terminating it with exit code 1.
+    if (process.platform !== "win32") child.kill("SIGINT");
+  };
   const terminate = () => child.kill("SIGTERM");
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
