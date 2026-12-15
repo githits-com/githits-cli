@@ -756,7 +756,7 @@ export function getMatchingServerKeys(
 
 /** Result of executing a setup operation */
 export interface SetupResult {
-  repairFailure?: { restore?: string };
+  repairFailure?: { removed: boolean; restore?: string };
   retrySetup?: true | "if_missing";
   failedCheck?: FailedCheck;
   unconfirmed?: boolean;
@@ -1678,6 +1678,11 @@ async function getCliPreconditionStatus(
   return dispatchSetupCheck(cmd.precondition, fileSystem, execService);
 }
 
+function commandFailure(cmd: CliCommand, result: ExecResult): string {
+  const detail = result.stderr.trim() || result.stdout.trim();
+  return `\`${formatCliCommand(cmd)}\` failed (exit code ${result.exitCode})${detail ? `: ${detail}` : ""}`;
+}
+
 async function executeCliCommand(
   cmd: CliCommand,
   fileSystem: FileSystemService,
@@ -1723,11 +1728,7 @@ async function executeCliCommand(
     if (result.exitCode === 0) {
       return { status: "success", message: "Configured successfully" };
     }
-    const detail = result.stderr.trim() || result.stdout.trim();
-    return {
-      status: "failed",
-      message: `Command exited with code ${result.exitCode}${detail ? `: ${detail}` : ""}`,
-    };
+    return { status: "failed", message: commandFailure(cmd, result) };
   } catch (err) {
     // ENOENT means the CLI binary is not installed/on PATH
     if (err instanceof Error && "code" in err && err.code === "ENOENT") {
@@ -1788,11 +1789,7 @@ async function executeCliUninstallCommand(
       return { status: "removed", message: "Removed successfully" };
     }
 
-    const detail = result.stderr.trim() || result.stdout.trim();
-    return {
-      status: "failed",
-      message: `Command exited with code ${result.exitCode}${detail ? `: ${detail}` : ""}`,
-    };
+    return { status: "failed", message: commandFailure(cmd, result) };
   } catch (err) {
     if (err instanceof Error && "code" in err && err.code === "ENOENT") {
       return {
@@ -1814,6 +1811,8 @@ export interface HostedAlias {
 
 type CommandEntry =
   | HostedAlias
+  | { syntax: string }
+  | { issue: string }
   | "missing"
   | "canonical"
   | "other"
@@ -1823,15 +1822,14 @@ type CommandEntry =
 export function commandEntry(
   content: string,
   gemini: boolean,
-  selection?: { preserve: boolean; onConflict: (keys: string[]) => void },
+  onConflict?: (keys: string[]) => void,
 ): CommandEntry {
   const parsed = parseConfigObject(content);
-  if ((!gemini && !content.trim()) || parsed.format === "invalid")
-    return "unreadable";
+  if (parsed.format === "invalid") return { syntax: parsed.error };
+  if (!gemini && !content.trim()) return "unreadable";
   const servers = parsed.value.mcpServers;
   const keys = jsonServerNames(content, "mcpServers", "githits");
-  if (selection && conflictingNames(keys, selection.preserve))
-    selection.onConflict(keys.sort());
+  if (keys.length > 1) onConflict?.(keys.sort());
   if (servers === undefined && !keys.length) return "missing";
   if (!isPlainObject(servers)) return "other";
   if (!keys.length)
@@ -1858,11 +1856,13 @@ async function currentEntry(
       repair.gemini,
     );
   } catch (error) {
-    let failed = false;
-    const state = await fileReadStatus(error, repair.path, fs, () => {
-      failed = true;
+    let issue: string | undefined;
+    const state = await fileReadStatus(error, repair.path, fs, (problem) => {
+      if (problem.kind !== "command" && problem.kind !== "file")
+        issue = fileProblemMessage(problem, fs, "check");
     });
-    return !failed && state === "not_configured" ? "missing" : "unreadable";
+    if (issue) return { issue };
+    return state === "not_configured" ? "missing" : "unreadable";
   }
 }
 
@@ -1879,17 +1879,24 @@ function repairFailure(
   const failure: SetupResult = {
     status: "failed",
     changes,
-    repairFailure: {},
+    repairFailure: { removed: cmd.args[1] === "add" },
+    unconfirmed: result?.status === "success" && cmd.args[1] === "add",
     message: detail,
   };
   if (current === "missing") {
-    failure.message += `The hosted \`${key}\` entry was removed, but setup did not finish. To restore it:`;
+    failure.message += result
+      ? `The hosted \`${key}\` entry was removed, but setup did not finish. To restore it:`
+      : `The hosted \`${key}\` entry is no longer listed, and setup did not finish. To restore it:`;
     failure.repairFailure = {
+      removed: true,
       restore: `${cmd.command} mcp add --transport http --scope user ${key} ${DEFAULT_MCP_URL}`,
     };
   } else if (current === "unreadable") {
     failure.message += `Could not read \`${formatConfigPath(repair.path, fs)}\`. Make sure the file is readable, then run setup again:`;
-    failure.unconfirmed = result?.status === "success" && cmd.args[1] === "add";
+  } else if (typeof current === "object" && "syntax" in current) {
+    failure.message += `\`${formatConfigPath(repair.path, fs)}\` ${current.syntax}. Fix the file, then run setup again:`;
+  } else if (typeof current === "object" && "issue" in current) {
+    failure.message += `${current.issue}, then run setup again:`;
   } else if (!result) {
     failure.message += `The \`${key}\` entry changed while setup was running, so it was left as it is. Run setup again:`;
   } else if (cmd.args[1] === "remove" && deepEqual(current, repair.alias)) {

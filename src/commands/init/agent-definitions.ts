@@ -1298,20 +1298,17 @@ async function scanSingleAgent(
   ) {
     const check = config.check;
     const gemini = agent.id === "gemini-cli";
-    const preserve = agent.preserveTransport;
     initial = {
       ...config,
       check: {
         ...check,
         evaluateContent(content, onInvalid) {
-          const entry = commandEntry(content, gemini, {
-            preserve,
-            onConflict: (keys) =>
-              onProblem({ kind: "duplicates", path: check.path, keys }),
-          });
+          const entry = commandEntry(content, gemini, (keys) =>
+            onProblem({ kind: "duplicates", path: check.path, keys }),
+          );
           if (scannedAgent.resolvedFileError?.kind === "duplicates")
             return "probe_failed";
-          if (typeof entry === "object")
+          if (typeof entry === "object" && "key" in entry)
             repair = {
               path: check.path,
               name: agent.name,

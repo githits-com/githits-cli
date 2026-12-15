@@ -19,6 +19,7 @@ pub(super) enum Outcome {
     Absent,
     Failed(String),
     RepairFailed {
+        removed: bool,
         unconfirmed: bool,
         message: String,
         restore: Option<String>,
@@ -547,9 +548,20 @@ impl Plan<'_> {
             restore = Some(format!(
                 "{binary} mcp add --transport http --scope user {key} {DEFAULT_MCP_URL}"
             ));
-            format!(
-                "The hosted `{key}` entry was removed, but setup did not finish. To restore it:"
-            )
+            if executed.is_none() {
+                format!(
+                    "The hosted `{key}` entry is no longer listed, and setup did not finish. To restore it:"
+                )
+            } else {
+                format!(
+                    "The hosted `{key}` entry was removed, but setup did not finish. To restore it:"
+                )
+            }
+        } else if let CommandEntry::Syntax(reason) = &current {
+            let path = self.paths.display(&self.route.path);
+            format!("`{path}` {reason}. Fix the file, then run setup again:")
+        } else if let CommandEntry::Issue(issue) = &current {
+            format!("{issue}, then run setup again:")
         } else if current == CommandEntry::Unreadable {
             let path = self.paths.display(&self.route.path);
             format!(
@@ -568,12 +580,12 @@ impl Plan<'_> {
         } else {
             "Could not confirm a single `githits` entry. Check the MCP settings, then run setup again:".into()
         };
-        let unconfirmed =
-            current == CommandEntry::Unreadable && !removing && matches!(executed, Some(Ok(true)));
+        let unconfirmed = !removing && matches!(executed, Some(Ok(true)));
         if let Some(Err(detail)) = executed {
             message = format!("{detail}\n{message}");
         }
         Outcome::RepairFailed {
+            removed: !removing || current == CommandEntry::Missing,
             message,
             restore,
             unconfirmed,
@@ -581,16 +593,18 @@ impl Plan<'_> {
     }
 
     fn current_entry(&self) -> CommandEntry {
-        match std::fs::read_to_string(&self.route.path) {
-            Ok(text) => config::command_entry(&text, self.id == "gemini-cli"),
-            Err(e)
-                if e.kind() == io::ErrorKind::NotFound
-                    && file::destination(&self.route.path).is_ok() =>
-            {
-                CommandEntry::Missing
-            }
-            Err(_) => CommandEntry::Unreadable,
-        }
+        let path = &self.route.path;
+        let error = match std::fs::read_to_string(path) {
+            Ok(text) => return config::command_entry(&text, self.id == "gemini-cli"),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => file::Error::InvalidUtf8,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match file::destination(path) {
+                Ok(_) => return CommandEntry::Missing,
+                Err(error) => error,
+            },
+            Err(_) => return CommandEntry::Unreadable,
+        };
+        super::report::file_issue(path, &error, self.paths, None)
+            .map_or(CommandEntry::Unreadable, CommandEntry::Issue)
     }
 
     async fn run(&self, binary: &str, step: &Invocation) -> Result<bool, String> {
@@ -650,7 +664,8 @@ impl Plan<'_> {
             stderr.trim()
         };
         let mut message = format!(
-            "Command exited with code {}",
+            "`{}` failed (exit code {})",
+            step.display(binary),
             output.status.code().unwrap_or(1)
         );
         if !detail.is_empty() {

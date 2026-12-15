@@ -2468,8 +2468,9 @@ describe("executeCliSetup", () => {
       execService,
     );
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("code 1");
-    expect(result.message).toContain("Unknown command");
+    expect(result.message).toBe(
+      "`codex mcp add githits` failed (exit code 1): Unknown command",
+    );
   });
 
   it("returns failed with CLI not found on ENOENT", async () => {
@@ -2742,6 +2743,9 @@ describe("executeCliUninstall", () => {
         uninstall,
         fileSystem,
         execService,
+      );
+      expect(result.message).toBe(
+        `\`codex mcp remove githits\` failed (exit code 1): ${stderr.trim()}`,
       );
       expect(result.status).toBe("failed");
     }

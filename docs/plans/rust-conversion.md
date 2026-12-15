@@ -1033,8 +1033,9 @@ out of the transport-neutral tool library.
      spelling. Accept exact `{type:"http",url}` and, for Gemini, the
      older `{httpUrl}`. Preserve hosted by default. Explicit local or
      remote replaces the old key with the requested transport. Apply
-     the file-route duplicate checks on the existing user probe. Leave
-     handling of disabled, malformed and custom entries unchanged.
+     the duplicate checks on the existing user probe. Block competing
+     names even on migration because exact-name commands cannot combine
+     them. Keep disabled, malformed and custom entry handling unchanged.
      Assume host commands address exact names. Verify this with stubs
      without relying on command exit alone.
      - Keep legacy cleanup, then recheck the original key and value.

@@ -124,14 +124,18 @@ pub(super) enum CommandEntry {
     Missing,
     Canonical,
     Unreadable,
+    Syntax(String),
+    Issue(String),
     Other,
 }
 
 /// Command-backed setup must recheck the original spelling and value after legacy cleanup.
 pub(super) fn command_entry(text: &str, gemini: bool) -> CommandEntry {
     use CommandEntry::*;
-    let Some(Value::Object(root)) = parse(ConfigFormat::Json, text) else {
-        return Unreadable;
+    let root = match parse_checked(ConfigFormat::Json, text) {
+        Ok(Value::Object(root)) => root,
+        Ok(_) => return Syntax(invalid_root(ConfigFormat::Json)),
+        Err(reason) => return Syntax(reason),
     };
     if !gemini && text.trim_start_matches('\u{feff}').trim().is_empty() {
         return Unreadable;

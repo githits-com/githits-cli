@@ -789,6 +789,16 @@ else:
         sys.exit("cannot add" if scenario == "alias-add-failure" else "MCP server already exists")
     servers[args[6]] = ({"type":"http","url":args[7]} if args[3] == "http" else
                         {"command":"npx","args":["-y","githits@latest","mcp","start"]})
+    if scenario == "alias-post-invalid":
+        path.write_text('!"private-sentinel"')
+        sys.exit(0)
+    if scenario == "alias-post-encoding":
+        path.write_bytes(b"\xff")
+        sys.exit(0)
+    if scenario == "alias-post-link":
+        path.unlink()
+        path.symlink_to(os.path.relpath(home / "missing", path.parent))
+        sys.exit(0)
     if scenario == "alias-post-unreadable":
         path.unlink()
         path.mkdir()
@@ -839,9 +849,12 @@ path.write_text(json.dumps({"mcpServers":servers}))
                 after = snapshot()
                 if scenario.startswith("alias-"):
                     calls = (home / "calls").read_text().splitlines() if (home / "calls").exists() else []
-                    servers = json.loads(config.read_text())["mcpServers"] if config.is_file() and config.read_text().strip() else {}
+                    servers = ({} if scenario.startswith("alias-post-") or not config.is_file() or not config.read_text().strip()
+                               else json.loads(config.read_text())["mcpServers"])
                     if not run and scenario in ("alias-remove-failure", "alias-add-failure"):
-                        assert ("cannot remove" if scenario == "alias-remove-failure" else "cannot add") in proc.stdout.decode(), scenario
+                        assert ("cannot remove" if scenario == "alias-remove-failure" else "cannot add") in " ".join(proc.stdout.decode().split()), scenario
+                        failed = remove if scenario == "alias-remove-failure" else calls[-1]
+                        assert f"`{binary} {failed}`" in proc.stdout.decode() and b"exit code 1" in proc.stdout
                         if not structured:
                             assert b"\n      `GitHits` is still listed" in proc.stdout or b"\n      The hosted" in proc.stdout
                     assert not (home / "added-before-removal").exists(), (ids, scenario, calls)
@@ -851,10 +864,14 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         assert retry_line in [line.strip() for line in message.splitlines()], message
                     if scenario in ("alias-duplicate", "alias-conflict"):
                         assert proc.returncode == 1 and before == after and not calls and b"GitHits" in proc.stdout
-                    elif scenario == "alias-post-unreadable":
+                    elif scenario.startswith("alias-post-"):
                         assert proc.returncode == 1 and calls[-1].startswith("mcp add")
                         advice = json.loads(proc.stdout)["auth"]["reason"] if structured else proc.stdout.decode()
                         assert "Could not confirm setup in" in advice
+                        message = json.loads(proc.stdout)["outcomes"][0]["message"] if structured else proc.stdout.decode()
+                        detail = {"alias-post-invalid": "line 1, column 1", "alias-post-link": "~/missing",
+                                  "alias-post-encoding": "UTF-8", "alias-post-unreadable": "Could not read"}[scenario]
+                        assert detail in " ".join(message.split()) and "--remote --no-guidance" in message, message
                     elif scenario == "alias-unreadable":
                         assert proc.returncode == 1 and calls == cleanup and f"Could not read `~/custom home/{config.relative_to(root)}`" in message
                     elif scenario == "alias-changed":
@@ -863,10 +880,11 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         assert proc.returncode == 1 and calls == cleanup + [remove] and servers == {"GitHits": entry}
                     elif scenario == "alias-extra":
                         assert proc.returncode == 1 and len(servers) == 2
+                        assert b"Could not confirm setup in" in proc.stdout
                     elif not run and scenario in ("alias-add-failure", "alias-exists", "alias-vanished"):
                         assert proc.returncode == 1 and not servers
                         if scenario == "alias-vanished":
-                            assert calls == cleanup
+                            assert calls == cleanup and b"is no longer listed" in proc.stdout
                         else:
                             assert calls[:len(cleanup)+1] == cleanup + [remove]
                         message = json.loads(proc.stdout)["outcomes"][0]["message"] if structured else proc.stdout.decode()
@@ -1078,11 +1096,16 @@ path.write_text(json.dumps({"mcpServers":servers}))
                 "alias-repair", "alias-changed", "alias-stale", "alias-remove-failure", "alias-unreadable",
                 "alias-add-failure", "alias-exists", "alias-extra", "alias-post-unreadable",
                 "alias-vanished", "alias-duplicate", "alias-conflict"))
-            cases.extend([(agent, "--remote --no-guidance", "alias-duplicate"),
+            cases.extend([(agent, "--remote --no-guidance", "alias-conflict"),
+                          (agent, "--local --no-guidance", "alias-conflict"),
+                          (agent, "--remote --no-guidance", "alias-duplicate"),
                           (agent, "--remote --no-guidance", "alias-repair"),
                           (agent, "--local --no-guidance", "alias-repair"),
                           (agent, "--local --no-guidance", "alias-add-failure")])
-        cases.extend([("gemini-cli", "--no-guidance", "alias-legacy"),
+        cases.extend([("claude-code", "--no-guidance", "alias-post-invalid"),
+                      ("gemini-cli", "--no-guidance", "alias-post-link"),
+                      ("gemini-cli", "--no-guidance", "alias-post-encoding"),
+                      ("gemini-cli", "--no-guidance", "alias-legacy"),
                       ("gemini-cli", "--no-guidance", "alias-blank")])
     # Node replaces invalid bytes before setup can inspect the environment.
     if os.name != "nt":

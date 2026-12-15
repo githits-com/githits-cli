@@ -294,6 +294,12 @@ async fn probe(
         };
     }
 
+    // Exact-name commands cannot collapse competing names, even on migration.
+    let mode = if route.method == Method::Cli && matches!(id, "claude-code" | "gemini-cli") {
+        Selection::Preserve
+    } else {
+        mode
+    };
     inspect_file(id, route, route.directory_url.is_none().then_some(mode))
 }
 

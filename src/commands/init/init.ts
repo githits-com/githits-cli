@@ -4666,20 +4666,21 @@ async function installSelectedAgents(
       unconfirmed: result.unconfirmed,
     };
     if (result.repairFailure) {
-      const { restore } = result.repairFailure;
+      const { removed, restore } = result.repairFailure;
       const retry = formatInstallCommand(
         [agent.id],
         scope,
-        restore
+        removed
           ? {
               ...commandOptions,
               setupProfile: agent.setupProfile,
             }
           : commandOptions,
       );
-      if (stagedOutput === "json")
-        outcome.message += `\n${restore ? restore + "\nOr run setup again:\n" : ""}${retry} --json`;
-      else
+      if (stagedOutput === "json") {
+        if (restore) outcome.message += `\n${restore}\nOr run setup again:`;
+        outcome.message += `\n${retry} --json`;
+      } else
         outcome.retryCommand = restore
           ? `${restore}\n\n      Or run setup again:\n\n        ${retry}`
           : retry;

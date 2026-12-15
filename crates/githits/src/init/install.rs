@@ -523,12 +523,13 @@ async fn install_agent<'a>(
         Outcome::Unchanged => None,
         Outcome::Failed(message) => Some(message),
         Outcome::RepairFailed {
+            removed,
             message,
             restore,
             unconfirmed,
         } => {
             agent.unconfirmed = unconfirmed;
-            let retry = if restore.is_some() {
+            let retry = if removed {
                 Options {
                     profile: Some(scan.profile),
                     ..options
