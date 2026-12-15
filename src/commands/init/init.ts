@@ -3980,9 +3980,19 @@ async function runUserMcpUninstall(
       const recovery = outcome.invalidUtf8
         ? `, then run \`githits uninstall${options.yes ? " --yes" : ""}${options.keepGuidance ? " --keep-guidance" : ""}\` again.`
         : "";
-      console.log(
-        `    - ${outcome.name}: ${outcome.message ?? "Unknown error"}${recovery}`,
-      );
+      const detail = outcome.message ?? "Unknown error";
+      const message =
+        outcome.invalidUtf8 &&
+        (removed > 0 ||
+          guidanceOutcome?.changes?.some(
+            (change) => change.change === "removed",
+          ))
+          ? detail.replace(
+              "Nothing was changed.",
+              "This file was left unchanged.",
+            )
+          : detail;
+      console.log(`    - ${outcome.name}: ${message}${recovery}`);
       for (const warn of outcome.warnings ?? []) {
         console.log(`      Warning: ${warn}`);
       }

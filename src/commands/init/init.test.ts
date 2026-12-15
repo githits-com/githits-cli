@@ -8143,6 +8143,36 @@ describe("initUninstallAction", () => {
     }
   });
 
+  it("scopes the encoding refusal when another agent was removed", async () => {
+    const fs = createFsWithDetection(
+      ["/home/test/.cursor", "/home/test/.kiro"],
+      {
+        "/home/test/.kiro/settings/mcp.json":
+          '{"mcpServers":{"GitHits":{"command":"old"}}}',
+      },
+    );
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, mode?: "strict") => {
+      if (path === "/home/test/.cursor/mcp.json") {
+        if (mode) throw new InvalidUtf8Error(path);
+        return '{"keep":"�","mcpServers":{"GitHits":{}}}';
+      }
+      return read(path);
+    });
+    await initUninstallAction(
+      { yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    const output = getLogOutput().join("\n");
+    expect(output).toContain("1 agent removed.");
+    expect(output).toContain("This file was left unchanged.");
+    expect(output).not.toContain("Nothing was changed.");
+  });
+
   it("keeps uninstall flags and skips unrelated invalid files", async () => {
     const fs = createFsWithDetection([
       "/home/test/.cursor",
