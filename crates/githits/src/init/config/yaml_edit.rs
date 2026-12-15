@@ -89,18 +89,29 @@ fn document(s: &str) -> Option<Node> {
                     ScalarStyle::Literal { .. } | ScalarStyle::Folded { .. }
                 ) {
                     // A |+ or >+ scalar absorbs blank lines after a removed sibling.
-                    // Its header precedes the parser's content span.
-                    let header = s[..line(s, node.span.start)].trim_end();
+                    // The parser starts at the content, or at the header itself
+                    // when the body contains only line breaks at EOF.
+                    let header = if value.trim().is_empty()
+                        && s[node.span.start..].starts_with(['|', '>'])
+                    {
+                        &s[..after_line(s, node.span.start)]
+                    } else {
+                        &s[..line(s, node.span.start)]
+                    }
+                    .trim_end();
                     node.keeps_newlines = header
                         .lines()
                         .next_back()
-                        .and_then(|row| row.split('#').next())
-                        .and_then(|row| row.split_whitespace().next_back())
+                        .and_then(|row| {
+                            row.split_whitespace()
+                                .take_while(|word| !word.starts_with('#'))
+                                .last()
+                        })
                         .is_some_and(|indicator| {
                             indicator.starts_with(['|', '>']) && indicator.contains('+')
                         });
                     let text = &s[..finish];
-                    node.span.end = if value.is_empty() || value.ends_with("\n\n") {
+                    node.span.end = if value.is_empty() || node.keeps_newlines {
                         text.trim_end_matches([' ', '\t']).len()
                     } else {
                         text.trim_end_matches([' ', '\t', '\r', '\n']).len()
