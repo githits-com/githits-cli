@@ -116,13 +116,13 @@ impl ResearchArgs {
                 // Prefer a completed answer over an interrupt in the same poll.
                 match authenticated_client().await {
                     Err(error) => Err(error.into()),
-                    Ok((client, app_url)) => {
+                    Ok(client) => {
                         let mut state = ResearchState::Idle;
                         let display = tokio::select! {
                             biased;
-                            result = execute_cli(&client, app_url, &request, format, &mut state) => result,
+                            result = execute_cli(&client, &request, format, &mut state) => result,
                             Ok(()) = tokio::signal::ctrl_c() => {
-                                match interrupted_research(state, &request, app_url) {
+                                match interrupted_research(state, &request) {
                                     ResearchInterruption::Silent => return ExitCode::from(130),
                                     ResearchInterruption::Complete(result) => result,
                                     ResearchInterruption::Pending(error) => {
@@ -199,14 +199,13 @@ async fn write_output(
 
 async fn execute_cli(
     client: &ApiClient,
-    app_url: &str,
     request: &ResearchRequest,
     format: Format,
     state: &mut ResearchState,
 ) -> Result<ResearchDisplay, ResearchFailure> {
     if format == Format::Text && stdout().is_terminal() && stderr().is_terminal() {
         let (on_progress, updates) = progress::updates();
-        let result = run_research_with_state(client, request, on_progress, true, app_url, state);
+        let result = run_research_with_state(client, request, on_progress, true, state);
         tokio::pin!(result);
         tokio::select! {
             biased;
@@ -214,15 +213,14 @@ async fn execute_cli(
             result = &mut result => result,
         }
     } else {
-        run_research_with_state(client, request, |_| {}, true, app_url, state).await
+        run_research_with_state(client, request, |_| {}, true, state).await
     }
 }
 
-async fn authenticated_client() -> Result<(ApiClient, &'static str), Failure> {
+async fn authenticated_client() -> Result<ApiClient, Failure> {
     let environment = Environment::from_env()?;
     let credential = environment.credential().await?;
-    let app_url = environment.app_url;
-    Ok((client(environment, credential)?, app_url))
+    client(environment, credential)
 }
 
 pub(super) async fn execute(
@@ -241,13 +239,13 @@ async fn execute_mcp(
 ) -> Result<ResearchDisplay, ResearchFailure> {
     let client = authenticated_client();
     let Some(progress) = progress else {
-        let (client, app_url) = client.await?;
-        return run_research(&client, request, |_| {}, false, app_url).await;
+        let client = client.await?;
+        return run_research(&client, request, |_| {}, false).await;
     };
     let (on_progress, updates) = progress::updates();
     let display = async {
-        let (client, app_url) = client.await?;
-        run_research(&client, request, on_progress, false, app_url).await
+        let client = client.await?;
+        run_research(&client, request, on_progress, false).await
     };
     tokio::pin!(display);
     tokio::select! {
@@ -330,9 +328,7 @@ mod tests {
                 tool_call_id: None,
                 thread_id: None,
             };
-            let ResearchInterruption::Pending(error) =
-                interrupted_research(state, &request, "https://app.githits.com/")
-            else {
+            let ResearchInterruption::Pending(error) = interrupted_research(state, &request) else {
                 panic!("expected rejection");
             };
             assert_eq!(
@@ -356,9 +352,7 @@ mod tests {
                 tool_call_id: known.then(|| "run".to_owned()),
                 thread_id: None,
             };
-            let ResearchInterruption::Pending(error) =
-                interrupted_research(state, &request, "https://app.githits.com/")
-            else {
+            let ResearchInterruption::Pending(error) = interrupted_research(state, &request) else {
                 panic!("expected rate limit")
             };
             let body: Value = serde_json::from_str(&error.json()).unwrap();
@@ -368,7 +362,8 @@ mod tests {
             assert_eq!(body.get("tool_call_id").is_some(), known);
             assert_eq!(body["details"]["retryAfterSeconds"], 37);
             assert!(error.error.message.contains("Wait at least 37 seconds"));
-            assert_eq!(error.error.message.contains("Agent sessions"), known);
+            assert!(!error.error.message.contains("Agent sessions"));
+            assert_eq!(error.error.message.contains("support@githits.com"), known);
             assert!(!error.error.message.contains("more credits"));
         }
     }
