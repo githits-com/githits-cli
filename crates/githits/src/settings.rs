@@ -155,6 +155,14 @@ impl SettingsArgs {
             Err(error) => {
                 if self.json {
                     eprintln!("{}", error.json());
+                } else if error.code == "INVALID_ARGUMENT" {
+                    eprintln!(
+                        "{}",
+                        githits_tools::wrap_terminal_prose(
+                            &error.message,
+                            crate::terminal::stderr_width(80)
+                        )
+                    );
                 } else if error.code != "UNKNOWN" {
                     eprintln!(
                         "{}",
