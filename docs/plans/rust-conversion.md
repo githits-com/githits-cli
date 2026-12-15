@@ -544,10 +544,6 @@ out of the transport-neutral tool library.
      Use parser event spans for quoted and dotted paths, tables, descendants and
      inline members. Match statement deletion, retained comments, empty
      parent and appended table behavior in `toml-server-edit.ts`.
-     In the paired TypeScript TOML correction, keep comments between
-     a retained server's comma and a removed final inline entry. Exercise
-     removal and duplicate cleanup with CRLF and a trailing comma, then
-     compare both editors on those files.
    - **Hermes YAML.** Declare the locked `granit-parser` version directly.
      Use mapping, scalar and comment event spans for block and flow edits.
      Match explicit keys, implicit nulls, footer comments and empty sections
