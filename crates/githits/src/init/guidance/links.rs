@@ -24,7 +24,18 @@ pub(super) fn instruction_targets(scope: Scope, base: &Path) -> HashSet<PathBuf>
 
 pub(super) fn present(path: &Path) -> bool {
     let dir = path.parent().unwrap();
-    path.symlink_metadata().is_ok() || (linked(dir) && dir.try_exists().is_ok_and(|exists| !exists))
+    // A failed probe needs setup so cleanup can report the inaccessible path.
+    match path.symlink_metadata() {
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            linked(dir) && !dir.exists()
+        }
+        _ => true,
+    }
 }
 
 // Resolve the parent only. A selected skill link is unlinked at its own

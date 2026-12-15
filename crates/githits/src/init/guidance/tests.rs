@@ -656,3 +656,36 @@ fn empty_instruction_target_survives_selected_or_unselected_alias() {
         assert!(block::current(&fs::read_to_string(&target).unwrap()));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn unreadable_historical_skill_requires_setup() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    success(Plan::new(&[("junie", Remote)], User, base, false).install());
+    let old = base.join(".junie/skills/githits-mcp");
+    let backing = base.join("dotfiles");
+    for folder in [&old, &backing] {
+        fs::create_dir_all(folder).unwrap();
+        if folder == &backing {
+            link_dir(folder, &old);
+        }
+        let path = old.join("SKILL.md");
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        let detected = status("junie", User, Remote, base);
+        let result = Plan::uninstall(&["junie"], &["codex-cli"], User, base);
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+        if denied {
+            assert_eq!(detected, "needs_setup");
+            assert!(!result.failures.is_empty());
+            assert!(old.exists());
+        }
+        if folder == &old {
+            fs::remove_dir(&old).unwrap();
+        }
+    }
+}
