@@ -125,7 +125,8 @@ async function run(): Promise<unknown> {
         .status;
     } else if (
       action === "install" ||
-      (removal?.method === "cli" && outcome === "removed")
+      (removal?.method === "cli" &&
+        (outcome === "removed" || id === "codex-cli"))
     ) {
       verification = (await scan()).resolvedSetupCheckStatus;
     }

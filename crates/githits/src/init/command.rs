@@ -1,3 +1,4 @@
+use super::config::file::Error as FileError;
 use super::status::{Check, State};
 use super::{Catalog, Paths, Profile, Scope, guidance, report};
 use crate::auth;
@@ -132,21 +133,21 @@ pub(super) struct Entry<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verification_instructions: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<&'a str>,
+    pub reason: Option<String>,
 }
 
 impl Entry<'_> {
     pub fn actionable(&self) -> bool {
-        self.status == "needs_setup" || self.guidance_status == "needs_setup"
+        self.status == "needs_setup"
+            || (self.status == "already_configured" && self.guidance_status == "needs_setup")
+    }
+
+    pub fn needs_recovery(&self) -> bool {
+        matches!(self.status, "disabled" | "probe_failed")
     }
 }
 
 async fn detect<'a>(catalog: &'a Catalog, paths: &Paths<'_>, options: Options) -> Vec<Entry<'a>> {
-    let base = if options.scope == Scope::Project {
-        paths.cwd
-    } else {
-        paths.home
-    };
     let started = std::time::Instant::now();
     let scope = options.scope.label();
     trace!("scan:start scope={scope} total={}", catalog.hosts.len());
@@ -156,7 +157,7 @@ async fn detect<'a>(catalog: &'a Catalog, paths: &Paths<'_>, options: Options) -
         let scan = catalog
             .scan_host(id, paths, options.scope, options.profile)
             .await;
-        let result = entry(id, host, scan, options, base);
+        let result = entry(id, host, scan, options, paths);
         trace!(
             "agent:end agent={id} status={} elapsedMs={}",
             result.status,
@@ -174,13 +175,21 @@ fn entry<'a>(
     host: &'a super::Host,
     scan: super::status::Scan,
     options: Options,
-    base: &std::path::Path,
+    paths: &Paths<'_>,
 ) -> Entry<'a> {
+    let base = if options.scope == Scope::Project {
+        paths.cwd
+    } else {
+        paths.home
+    };
     let status = match scan.state {
         State::NotDetected => "not_detected",
         State::Unsupported => "unsupported_project_config",
         State::Manual { .. } => "manual_action_required",
+        State::Checked(_) if scan.file_error.is_some() => "probe_failed",
         State::Checked(Check::Configured) => "already_configured",
+        State::Checked(Check::Disabled) => "disabled",
+        State::Checked(Check::ProbeFailed) => "probe_failed",
         State::Checked(_) => "needs_setup",
     };
     let guidance_status = match scan.state {
@@ -215,13 +224,50 @@ fn entry<'a>(
         transport: manual_action
             .is_none()
             .then_some(if http { "http" } else { "stdio" }),
-        verification_instructions: (manual_action.is_none() && http)
-            .then(|| report::verification(id, &host.name)),
+        verification_instructions: (manual_action.is_none()
+            && http
+            && !matches!(status, "disabled" | "probe_failed"))
+        .then(|| report::verification(id, &host.name)),
         manual_action,
-        reason: host
-            .unsupported
-            .as_deref()
-            .filter(|_| scan.state == State::Unsupported),
+        reason: match scan.state {
+            State::Unsupported => host.unsupported.clone(),
+            State::Checked(_) if matches!(status, "disabled" | "probe_failed") => {
+                let path = scan.config_path.as_deref().expect("checked route");
+                let name = paths.display(path);
+                let recovery = match scan.file_error {
+                    Some(FileError::InvalidUtf8) => {
+                        format!("`{name}` is not valid UTF-8 text. Save it as UTF-8.")
+                    }
+                    Some(FileError::Dangling { link, target }) => {
+                        let folder = link != path;
+                        let link = paths.display(&link);
+                        let target = paths.display(&target);
+                        let context = if folder {
+                            format!("Cannot check `{name}`. ")
+                        } else {
+                            String::new()
+                        };
+                        let restore = if folder {
+                            format!("the `{target}` folder")
+                        } else {
+                            format!("`{target}`")
+                        };
+                        format!(
+                            "{context}The link `{link}` points to `{target}`, which is missing. Restore {restore} or remove the link."
+                        )
+                    }
+                    _ if status == "disabled" => {
+                        format!("Re-enable or remove the disabled `githits` entry in `{name}`.")
+                    }
+                    _ => format!(
+                        "Could not read the {} settings. Check permissions, syntax and the GitHits entry in `{name}`.",
+                        host.name
+                    ),
+                };
+                Some(format!("{recovery} Rerun detection after resolving it."))
+            }
+            _ => None,
+        },
     }
 }
 
@@ -242,7 +288,7 @@ impl InitArgs {
                 &format!(
                     "Unknown init action: {action}. Use \"githits uninstall\" to remove GitHits MCP config."
                 ),
-                false,
+                self.json,
                 false,
             );
         }

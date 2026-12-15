@@ -1,9 +1,11 @@
 import { describe, expect, it, mock } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { createMockFileSystemService } from "../../services/test-helpers.js";
-import type {
-  CliSetup,
-  CompositeSetup,
-  ConfigFileSetup,
+import {
+  agentDefinitions,
+  type CliSetup,
+  type CompositeSetup,
+  type ConfigFileSetup,
 } from "./agent-definitions.js";
 import {
   CHANGE_VERB_WIDTH,
@@ -107,6 +109,24 @@ describe("formatPiRemovalRecovery", () => {
 });
 
 describe("formatCliCommand", () => {
+  it.skipIf(process.platform === "win32")(
+    "pastes the displayed Q command through /bin/sh with each launch argument intact",
+    () => {
+      const agent = agentDefinitions.find((item) => item.id === "amazon-q-cli");
+      const setup = agent?.getSetupConfig(createMockFileSystemService());
+      if (setup?.method !== "cli" || !setup.commands[0])
+        throw new Error("Missing Q command");
+      const cmd = setup.commands[0];
+      const line = formatCliCommand(cmd);
+      const result = execFileSync(
+        "/bin/sh",
+        ["-c", `q() { printf '%s\\0' "$@"; }; ${line}`],
+        { env: { PATH: "" }, encoding: "utf8" },
+      );
+      expect(result.split("\0")).toEqual([...cmd.args, ""]);
+    },
+  );
+
   it("joins command and args", () => {
     expect(
       formatCliCommand({ command: "claude", args: ["plugin", "install", "x"] }),

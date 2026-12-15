@@ -83,6 +83,9 @@ export interface FileSystemService {
   /** Check the path itself for a symbolic link; return false when missing. */
   isSymbolicLink(path: string): Promise<boolean>;
 
+  /** Immediate destination, retaining any intermediate symbolic links. */
+  linkTarget(path: string): Promise<string | undefined>;
+
   /** Check if the followed path is a regular file; return false when missing. */
   isFile(path: string): Promise<boolean>;
 
@@ -254,9 +257,19 @@ export class FileSystemServiceImpl implements FileSystemService {
     try {
       return (await lstat(path)).isSymbolicLink();
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return false;
       throw error;
     }
+  }
+
+  async linkTarget(path: string): Promise<string | undefined> {
+    if (!(await this.isSymbolicLink(path))) return;
+    const target = await readlink(path);
+    // A symlink before ".." must be traversed before the parent step.
+    return isAbsolute(target)
+      ? target
+      : `${await realpathPath(dirname(path))}${sep}${target}`;
   }
 
   async isFile(path: string): Promise<boolean> {

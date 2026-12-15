@@ -1768,10 +1768,11 @@ describe("initAction", () => {
 
   it("scopes broken config recovery when guidance is written", async () => {
     const fs = createFsWithDetection(["/home/test/.cursor"]);
-    fs.danglingLink = mock(async (link: string) => ({
-      link,
-      target: "/missing",
-    }));
+    fs.danglingLink = mock(async (link: string) =>
+      link === "/home/test/.cursor/mcp.json"
+        ? { link, target: "/missing" }
+        : undefined,
+    );
     await initAction(
       { installAgents: "cursor", json: true, remote: true },
       {
@@ -2619,7 +2620,7 @@ describe("initAction", () => {
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
-    expect(payload.outcomes[0].message).toContain("disabled githits entry");
+    expect(payload.outcomes[0].message).toContain("disabled `githits` entry");
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(
         ([cmd, args]) =>
@@ -2665,7 +2666,9 @@ describe("initAction", () => {
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
-    expect(payload.outcomes[0].message).toContain("Configuration probe failed");
+    expect(payload.outcomes[0].message).toContain(
+      "Could not read the Codex CLI settings.",
+    );
     expect(JSON.stringify(payload)).not.toContain(probeError);
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(
@@ -6726,6 +6729,70 @@ describe("initUninstallAction", () => {
     expect(process.exitCode).toBe(0);
   });
 
+  it("unlinks a dangling skill directory even when no other project work remains", async () => {
+    const link = "/repo/.kiro/skills/githits-mcp";
+    const fs = createFsWithDetection(["/repo"]);
+    fs.getCwd = () => "/repo";
+    fs.isSymbolicLink = mock(async (path) => path === link);
+    fs.danglingLink = mock(async (path) =>
+      path === link ? { link, target: "/missing" } : undefined,
+    );
+    await initUninstallAction(
+      { project: true, yes: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    expect(fs.deleteFile).toHaveBeenCalledWith(link);
+    expect(normalizeHumanOutput()).toContain(
+      "removed ./.kiro/skills/githits-mcp",
+    );
+    expect(normalizeHumanOutput()).not.toContain(
+      "./.kiro/skills/githits-mcp/SKILL.md",
+    );
+  });
+
+  it.each([false, true])(
+    "reports a broken skill link after MCP setup (project=%s)",
+    async (project) => {
+      const files: Record<string, string> = {};
+      const fs = createFsWithDetection(["/repo", "/home/test/.cursor"], files);
+      fs.getCwd = () => "/repo";
+      const base = project ? "/repo" : "/home/test";
+      const link = base + "/.agents/skills/githits-mcp/SKILL.md";
+      fs.danglingLink = mock(async (path) =>
+        path === link ? { link, target: base + "/missing" } : undefined,
+      );
+      await initAction(
+        {
+          project,
+          installAgents: "cursor",
+          skipLogin: true,
+          json: true,
+          remote: true,
+        },
+        {
+          fileSystemService: fs,
+          execService: createMockExecService(),
+          promptService: createMockPromptService(),
+        },
+      );
+      const result = JSON.parse(getLogOutput()[0] ?? "{}");
+      expect(result.guidance.status).toBe("failed");
+      expect(result.guidance.message).toContain(
+        "This file was left unchanged.",
+      );
+      expect(result.guidance.message).toContain(
+        `\nnpx -y githits@latest init${project ? " --project" : ""} --install-agents cursor --remote --json`,
+      );
+      expect(result.outcomes[0].changes[0].change).toBe("created");
+      expect(files[base + "/.cursor/mcp.json"]).toBeDefined();
+      expect(process.exitCode).toBe(1);
+    },
+  );
+
   it("removes project guidance when no MCP config exists", async () => {
     const configFiles = createProjectGuidanceOnlyFiles();
     const fs = createFsWithDetection(["/repo"], configFiles);
@@ -9555,68 +9622,83 @@ describe("initUninstallAction", () => {
     ).toBe(true);
   });
 
-  it("prints not configured headline when configured agent becomes absent before removal", async () => {
-    const lookupCmd = lookupCommandFor();
-    const fs = createFsWithDetection([]);
-    const execService = createMockExecService({
-      exec: mock((cmd: string, args: string[]) => {
-        const key = `${cmd} ${args.join(" ")}`;
-        if (key === `${lookupCmd} codex`) {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: "/usr/bin/codex\n",
-            stderr: "",
-          });
-        }
-        if (key === "codex mcp get githits --json") {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: CODEX_CONFIGURED_OUTPUT,
-            stderr: "",
-          });
-        }
-        if (key === "codex mcp remove githits") {
-          return Promise.resolve({
-            exitCode: 1,
-            stdout: "",
-            stderr: "MCP server githits not found\n",
-          });
-        }
-        return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
-      }),
-    });
+  it.each([true, false])(
+    "verifies Codex absence when removal finds no entry (still configured: %s)",
+    async (stillConfigured) => {
+      let removed = false;
+      const lookupCmd = lookupCommandFor();
+      const fs = createFsWithDetection([]);
+      const execService = createMockExecService({
+        exec: mock((cmd: string, args: string[]) => {
+          const key = `${cmd} ${args.join(" ")}`;
+          if (key === `${lookupCmd} codex`) {
+            return Promise.resolve({
+              exitCode: 0,
+              stdout: "/usr/bin/codex\n",
+              stderr: "",
+            });
+          }
+          if (key === "codex mcp get githits --json") {
+            if (removed && !stillConfigured)
+              return Promise.resolve({
+                exitCode: 1,
+                stdout: "",
+                stderr: CODEX_MISSING_OUTPUT,
+              });
+            return Promise.resolve({
+              exitCode: 0,
+              stdout: CODEX_CONFIGURED_OUTPUT,
+              stderr: "",
+            });
+          }
+          if (key === "codex mcp remove githits") {
+            removed = true;
+            return Promise.resolve({
+              exitCode: 0,
+              stdout: "No MCP server named 'githits' found.\n",
+              stderr: "",
+            });
+          }
+          return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
+        }),
+      });
 
-    await initUninstallAction(
-      { yes: true },
-      {
-        fileSystemService: fs,
-        promptService: createMockPromptService(),
-        execService,
-      },
-    );
+      await initUninstallAction(
+        { yes: true },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService,
+        },
+      );
 
-    const logCalls = getLogOutput();
-    expect(
-      logCalls.some(
-        (msg) =>
-          msg.includes("Codex CLI") &&
-          msg.includes("unchanged") &&
-          msg.includes("checked via codex mcp get githits --json"),
-      ),
-    ).toBe(true);
-    expect(
-      logCalls.some((msg) =>
-        msg.includes(
-          "No GitHits MCP configurations were active. Nothing to uninstall.",
+      const logCalls = getLogOutput();
+      if (stillConfigured) {
+        expect(logCalls.join("\n")).toContain(
+          "still configured after uninstall",
+        );
+        expect(logCalls.join("\n")).not.toContain("Codex CLI — not configured");
+        return;
+      }
+      expect(logCalls.join("\n")).not.toContain("codex mcp get");
+      expect(logCalls.join("\n")).not.toContain("codex mcp remove");
+      expect(
+        logCalls.some((msg) => msg.includes("Codex CLI — not configured")),
+      ).toBe(true);
+      expect(
+        logCalls.some((msg) =>
+          msg.includes(
+            "No GitHits MCP configurations were active. Nothing to uninstall.",
+          ),
         ),
-      ),
-    ).toBe(true);
-    expect(
-      logCalls.some((msg) =>
-        msg.includes("Done! GitHits MCP configuration was removed"),
-      ),
-    ).toBe(false);
-  });
+      ).toBe(true);
+      expect(
+        logCalls.some((msg) =>
+          msg.includes("Done! GitHits MCP configuration was removed"),
+        ),
+      ).toBe(false);
+    },
+  );
 
   it("continues to next agent when one uninstall fails", async () => {
     const lookupCmd = lookupCommandFor();
@@ -10275,6 +10357,15 @@ describe("registerInitCommand", () => {
         msg.includes("Remove GitHits from this project's MCP config"),
       ),
     ).toBe(true);
+  });
+
+  it("returns an argument error as JSON for an unknown action", async () => {
+    await parseRegisteredInit(["init", "foo", "--detect-agents", "--json"]);
+    expect(process.exitCode).toBe(1);
+    expect(JSON.parse(getErrorOutput().join(""))).toMatchObject({
+      code: "INVALID_ARGUMENT",
+      error: expect.stringContaining("Unknown init action: foo"),
+    });
   });
 
   it("rejects unknown init action with generic guidance", async () => {
