@@ -177,12 +177,11 @@ the response through EOF. Trailing bytes are discarded and counted in the
 transport failure during close.
 
 Ctrl-C during initial sign-in or refresh after rejection exits silently.
-After dispatch the native CLI exits 130 with Agent sessions guidance on
-stderr. JSON reports `CANCELLED` with `retryable: false` for a pending answer
+After dispatch, Ctrl-C exits the native CLI with status 130 and warns on
+stderr that the request may still use credits. JSON reports `CANCELLED` with `retryable: false` for a pending answer
 and preserves known rejection codes. Until successful response headers or run IDs arrive, receipt is
 uncertain. Text and JSON retain known run and thread IDs, falling back to
-the submitted thread ID. The recovery link applies to projects that save
-sessions. A 429 reports the rate limit and any Retry-After delay without
+the submitted thread ID. Include these IDs when contacting support@githits.com. A 429 reports the rate limit and any Retry-After delay without
 assuming a short-term quota before the body arrives. If the stream is
 draining a complete result or error, Ctrl-C returns that event with its
 normal exit status.
@@ -192,8 +191,8 @@ Each native HTTP attempt allows 250 seconds. A local deadline reports
 allows retry only with explicit `retryable: true` confirming rollback.
 Missing rollback evidence, a lost or malformed success response and untyped
 server failures warn that work may have completed. Running it again may use
-more credits. Finding the answer in Agent sessions depends on the project
-saving sessions.
+more credits. The CLI and MCP show the available IDs for support. A run ID
+cannot be used to retrieve the answer.
 
 The public API can return 503 `UPSTREAM_UNAVAILABLE` both before and after
 execution starts. Native clients treat it as uncertain unless the problem

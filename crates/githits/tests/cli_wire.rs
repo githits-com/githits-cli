@@ -3576,7 +3576,7 @@ mod research {
                         body["error"]
                             .as_str()
                             .unwrap()
-                            .contains("GitHits received your Research request.")
+                            .contains("Research stopped. GitHits received your request, so it may still use credits.")
                     );
                 }
                 _ => assert_eq!(result.status.code(), Some(130)),
@@ -3659,15 +3659,14 @@ mod research {
                 body["error"].as_str().unwrap().to_owned()
             } else {
                 let text = String::from_utf8(result.stderr).unwrap();
-                assert!(text.contains(&format!("Thread ID: {THREAD}")));
+                assert!(text.contains(&format!("include:\n\n  Thread ID: {THREAD}")));
                 text.split_whitespace().collect::<Vec<_>>().join(" ")
             };
             assert!(message.contains(
-                "GitHits may have received your Research request. Running it again may use more credits."
+                "Research stopped. GitHits may have received your request, so it may still use credits. Running it again may use more credits."
             ));
-            assert!(message.contains(
-                "If your project saves sessions, open Agent sessions at https://app.githits.com/"
-            ));
+            assert!(!message.contains("Agent sessions"));
+            assert!(message.contains("If you contact support@githits.com about this run, include"));
             assert!(
                 matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock)
             );
@@ -3777,14 +3776,14 @@ mod research {
                     error["error"]
                         .as_str()
                         .unwrap()
-                        .contains("Agent sessions at https://app.githits.com/")
+                        .contains("may still use credits")
                 );
                 assert_eq!(error["retryable"], false);
                 assert!(
                     error["error"]
                         .as_str()
                         .unwrap()
-                        .contains("The run may have completed.")
+                        .contains("The run may have completed, so it may still use credits.")
                 );
             }
             if matches!(
@@ -4008,7 +4007,10 @@ mod research {
                 assert_eq!(error["tool_call_id"], RUN);
                 assert!(error["details"].get("timeoutMs").is_none());
                 assert_eq!(
-                    error["error"].as_str().unwrap().contains("Agent sessions"),
+                    error["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("support@githits.com"),
                     retry != Some(true)
                 );
                 assert_eq!(
@@ -4110,7 +4112,8 @@ mod research {
                     message.contains("Running it again may use more credits."),
                     !safe
                 );
-                assert_eq!(message.contains("Agent sessions"), !safe);
+                assert!(!message.contains("Agent sessions"));
+                assert_eq!(message.contains("support@githits.com"), !safe);
                 assert_eq!(error["thread_id"].as_str(), (!safe).then_some(THREAD));
             }
         }
@@ -4155,9 +4158,8 @@ mod research {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        assert!(message.contains(
-            "If your project saves sessions, open Agent sessions at https://app.githits.com/"
-        ));
+        assert!(message.contains("Running it again may use more credits."));
+        assert!(!message.contains("support@githits.com"));
         assert!(!message.contains("Try again"));
     }
 
@@ -4201,7 +4203,7 @@ mod research {
             assert!(error["details"].get("timeoutMs").is_none());
             let message = error["error"].as_str().unwrap();
             assert!(message.contains("may have completed"));
-            assert!(message.contains("Agent sessions"));
+            assert!(!message.contains("Agent sessions"));
         }
     }
 
@@ -4414,7 +4416,7 @@ mod research {
     }
 
     #[test]
-    fn mcp_interrupted_follow_up_keeps_the_thread_and_dev_destination() {
+    fn mcp_interrupted_follow_up_keeps_the_thread_for_support() {
         let (url, listener) = listen();
         let server = std::thread::spawn(move || {
             let (mut client, _) = listener.accept().unwrap();
@@ -4436,9 +4438,12 @@ mod research {
             serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(error["thread_id"], THREAD);
         assert_eq!(error["retryable"], false);
-        assert!(error["error"].as_str().unwrap().contains(
-            "If your project saves sessions, open Agent sessions at https://dev.githits.com/"
-        ));
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .ends_with("If you contact support@githits.com about this run, include thread_id.")
+        );
     }
 
     #[test]

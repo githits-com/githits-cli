@@ -96,17 +96,8 @@ pub async fn run_research(
     request: &ResearchRequest,
     on_progress: impl FnMut(ResearchProgress) + Send,
     cli: bool,
-    app_url: &str,
 ) -> Result<ResearchDisplay, ResearchFailure> {
-    run_research_with_state(
-        client,
-        request,
-        on_progress,
-        cli,
-        app_url,
-        &mut ResearchState::Idle,
-    )
-    .await
+    run_research_with_state(client, request, on_progress, cli, &mut ResearchState::Idle).await
 }
 
 /// Report progress and preserve the outcome if the host stops waiting.
@@ -115,7 +106,6 @@ pub async fn run_research_with_state(
     request: &ResearchRequest,
     on_progress: impl FnMut(ResearchProgress) + Send,
     cli: bool,
-    app_url: &str,
     state: &mut ResearchState,
 ) -> Result<ResearchDisplay, ResearchFailure> {
     // Embedders may construct ResearchRequest without going through prepare.
@@ -128,44 +118,34 @@ pub async fn run_research_with_state(
     client
         .research_with_state(request, on_progress, state)
         .await
-        .map_err(|error| map_failure(error, request, cli, app_url))
+        .map_err(|error| map_failure(error, request, cli))
 }
 
-fn session_guidance(app_url: &str) -> String {
-    format!(
-        "If your project saves sessions, open Agent sessions at {app_url} and select the Research call for your question."
-    )
-}
+const SUPPORT: &str = " If you contact support@githits.com about this run, include";
 
-fn map_failure(
-    error: ResearchError,
-    request: &ResearchRequest,
-    cli: bool,
-    app_url: &str,
-) -> ResearchFailure {
-    let recover =
-        |mut error: ToolError, tool_call_id, thread_id: Option<String>, can_have_run: bool| {
-            let uncertain = can_have_run
-                && !error.retryable
-                && matches!(
-                    error.code,
-                    "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
-                );
-            let mut thread_id = thread_id;
-            if uncertain {
-                error.message.push_str(" The run may have completed.");
-                error.message.push_str(&format!(
-                    " Running it again may use more credits. {}",
-                    session_guidance(app_url)
-                ));
-                thread_id = thread_id.or_else(|| request.thread_id.clone());
-            }
-            ResearchFailure {
-                error: Box::new(error),
-                tool_call_id,
-                thread_id,
-            }
-        };
+fn map_failure(error: ResearchError, request: &ResearchRequest, cli: bool) -> ResearchFailure {
+    let recover = |mut error: ToolError,
+                   tool_call_id: Option<String>,
+                   thread_id: Option<String>,
+                   can_have_run: bool| {
+        let uncertain = can_have_run
+            && !error.retryable
+            && matches!(
+                error.code,
+                "TIMEOUT" | "NETWORK" | "BACKEND_ERROR" | "PROTOCOL_ERROR"
+            );
+        let mut thread_id = thread_id;
+        if uncertain {
+            error.message.push_str(" The run may have completed, so it may still use credits. Running it again may use more credits.");
+            thread_id = thread_id.or_else(|| request.thread_id.clone());
+        }
+        ResearchFailure {
+            support: uncertain,
+            error: Box::new(error),
+            tool_call_id,
+            thread_id,
+        }
+    };
     let problem = match error {
         ResearchError::Http(problem) | ResearchError::Stream(problem) => problem,
         ResearchError::Incomplete {
@@ -255,6 +235,8 @@ pub fn sanitize_research_text(value: &str) -> String {
 /// Shared machine-readable Research failure with optional public run locators.
 #[derive(Debug, Serialize)]
 pub struct ResearchFailure {
+    #[serde(skip)]
+    support: bool,
     #[serde(flatten)]
     pub error: Box<ToolError>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -266,6 +248,7 @@ pub struct ResearchFailure {
 impl From<ToolError> for ResearchFailure {
     fn from(error: ToolError) -> Self {
         Self {
+            support: false,
             error: Box::new(error),
             tool_call_id: None,
             thread_id: None,
@@ -284,13 +267,12 @@ pub enum ResearchInterruption {
 pub fn interrupted_research(
     state: ResearchState,
     request: &ResearchRequest,
-    app_url: &str,
 ) -> ResearchInterruption {
     let (status, delay, tool_call_id, thread_id) = match state {
         ResearchState::Idle => return ResearchInterruption::Silent,
         ResearchState::Complete(result) => {
             return ResearchInterruption::Complete(
-                result.map_err(|error| map_failure(error, request, true, app_url)),
+                result.map_err(|error| map_failure(error, request, true)),
             );
         }
         ResearchState::Dispatched => (None, None, None, None),
@@ -302,17 +284,7 @@ pub fn interrupted_research(
         } => (Some(status), retry_after_seconds, tool_call_id, thread_id),
     };
     let known = tool_call_id.is_some() || thread_id.is_some();
-    let receipt = if known || matches!(status, Some(200..=299)) {
-        "GitHits received your Research request."
-    } else {
-        "GitHits may have received your Research request."
-    };
-    let recovery = || {
-        format!(
-            "{receipt} Running it again may use more credits. {}",
-            session_guidance(app_url)
-        )
-    };
+    let thread_id = thread_id.or_else(|| request.thread_id.clone());
     let error = match status {
         Some(400 | 401 | 403) if !known => {
             let mut error = if status == Some(400) {
@@ -348,7 +320,7 @@ pub fn interrupted_research(
             };
             let message = if known {
                 format!(
-                    "GitHits received your Research request but hit the Research rate limit. {advice} If your project saves sessions, open Agent sessions at {app_url} to check whether it finished."
+                    "GitHits received your Research request but hit the Research rate limit. {advice}"
                 )
             } else {
                 format!("Research rate limit reached. {advice}")
@@ -357,32 +329,66 @@ pub fn interrupted_research(
             error.details = Some(details);
             error
         }
-        _ => ToolError::new("CANCELLED", recovery(), false),
+        _ => {
+            let receipt = if known || matches!(status, Some(200..=299)) {
+                "received"
+            } else {
+                "may have received"
+            };
+            ToolError::new(
+                "CANCELLED",
+                format!(
+                    "Research stopped. GitHits {receipt} your request, so it may still use credits. Running it again may use more credits."
+                ),
+                false,
+            )
+        }
     };
     ResearchInterruption::Pending(ResearchFailure {
+        support: error.code == "CANCELLED" || (status == Some(429) && known),
         error: Box::new(error),
         tool_call_id,
-        thread_id: thread_id.or_else(|| request.thread_id.clone()),
+        thread_id,
     })
 }
 
 impl ResearchFailure {
-    pub fn json(&self) -> String {
-        serde_json::to_string(self).expect("serializable Research failure")
+    pub fn json(mut self) -> String {
+        if self.support {
+            let fields = match (&self.tool_call_id, &self.thread_id) {
+                (Some(_), Some(_)) => " tool_call_id and thread_id.",
+                (Some(_), None) => " tool_call_id.",
+                (None, Some(_)) => " thread_id.",
+                (None, None) => "",
+            };
+            if !fields.is_empty() {
+                self.error.message.push_str(SUPPORT);
+                self.error.message.push_str(fields);
+            }
+        }
+        serde_json::to_string(&self).expect("serializable Research failure")
     }
 
-    /// Append the locator labels used on the selected host.
-    pub fn text(&self, mut diagnostic: String, cli: bool) -> String {
+    /// Format the support prompt at the host's width before appending the IDs.
+    pub fn text(mut self, cli: bool, render: impl FnOnce(&ToolError) -> String) -> String {
         if self.tool_call_id.is_none() && self.thread_id.is_none() {
-            return diagnostic;
+            return render(&self.error);
         }
+        if self.support {
+            self.error.message.push_str(SUPPORT);
+            self.error.message.push(':');
+        }
+        let mut diagnostic = render(&self.error);
+        if self.support || !cli {
+            diagnostic.push('\n');
+        }
+        let indent = if self.support { "  " } else { "" };
         let (first, second) = if cli {
             (
                 ("Research run ID", &self.tool_call_id),
                 ("Thread ID", &self.thread_id),
             )
         } else {
-            diagnostic.push('\n');
             (
                 ("Thread", &self.thread_id),
                 ("Tool call", &self.tool_call_id),
@@ -390,7 +396,7 @@ impl ResearchFailure {
         };
         for (label, id) in [first, second] {
             if let Some(id) = id {
-                diagnostic.push_str(&format!("\n{label}: {id}"));
+                diagnostic.push_str(&format!("\n{indent}{label}: {id}"));
             }
         }
         diagnostic

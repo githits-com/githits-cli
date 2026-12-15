@@ -501,7 +501,7 @@ async fn blank_research_never_resolves_embedding_credentials() {
             thread_id,
             source_format: ResearchSourceFormat::Mcp,
         };
-        let failure = run_research(&client, &request, |_| {}, false, "https://app.githits.com/")
+        let failure = run_research(&client, &request, |_| {}, false)
             .await
             .err()
             .unwrap();
