@@ -1,6 +1,7 @@
 """Compare the built TypeScript CLI and native setup in isolated agent homes."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import errno
 import json
 import os
@@ -726,12 +727,15 @@ echo '{"name":"githits","transport":{"type":"streamable_http"}}'
                 directory.mkdir(parents=True)
                 when = "2025-01-01T00:00:00.000Z"
                 expires = None if scenario == "refresh-fresh" else "2025-01-02T00:00:00.000Z"
+                if scenario == "refresh-proactive":
+                    when = (now - timedelta(minutes=58)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+                    expires = (now + timedelta(minutes=2)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
                 token = dict(accessToken="fixture", refreshToken="fixture", createdAt=when, expiresAt=expires)
                 client = dict(clientId="fixture", clientSecret="fixture", registeredAt=when,
                               redirectUri="http://127.0.0.1:1/callback")
                 for name, key, record in [("auth", "tokens", token), ("client", "clients", client)]:
                     (directory / (name + ".json")).write_text(json.dumps({"version": 1, key: {url: record}}))
-                if structured and scenario != "refresh-fresh":
+                if structured and scenario not in ("refresh-fresh", "refresh-proactive"):
                     status = subprocess.run([*cli, "auth", "status"], env=env, cwd=cwd,
                                             stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
                     assert status.returncode == 1 and not status.stdout
@@ -889,6 +893,11 @@ path.write_text(json.dumps({"mcpServers":servers}))
                     metadata = json.loads(after[path])
                     assert metadata["sessions"][url].pop("updatedAt")
                     after[path] = metadata
+                    if scenario == "refresh-proactive":
+                        # Check the suggested command while the original bearer is still valid.
+                        status = subprocess.run([*cli, "auth", "status"], env=env, cwd=cwd,
+                                                stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                        assert status.returncode == 0 and b"Authenticated." in status.stdout
                 if scenario.startswith("alias-"):
                     calls = (home / "calls").read_text().splitlines() if (home / "calls").exists() else []
                     servers = ({} if scenario.startswith("alias-post-") or not config.is_file() or not config.read_text().strip()
@@ -1107,6 +1116,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
                       ("cline", "--no-guidance", "refresh-invalid-url"),
                       ("cline,cursor", "--no-guidance", "refresh-proxy"),
                       ("cline", "--no-guidance", "refresh-fresh"),
+                      ("cline", "--no-guidance", "refresh-proactive"),
                       ("claude-code,pi", "--project --no-guidance", "adapter"),
                       ("pi,claude-code", "--project --no-guidance", "adapter"),
                       ("pi", "--no-guidance", "adapter"),
@@ -1170,6 +1180,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
 
     for ids, flags, scenario in cases:
         for structured in (False, True):
+            now = datetime.now(timezone.utc)
             expected, actual = [run_install(cli, ids, flags, scenario, structured) for cli in commands]
             for i, (left, right) in enumerate(zip(expected, actual)):
                 label = (ids, flags, scenario, structured, i)
@@ -1192,7 +1203,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
                     if structured:
                         auth = json.loads(left[1])["auth"]
                         assert auth["status"] == "not_checked" and "command" not in auth
-                if scenario in ("environment", "malformed", "auth-file", "refresh-url", "refresh-invalid-url", "refresh-proxy") and ids != "cursor":
+                if scenario in ("environment", "malformed", "auth-file", "refresh-url", "refresh-invalid-url", "refresh-proxy", "refresh-proactive") and ids != "cursor":
                     command = "npx -y githits@latest auth status"
                     assert left[0] == 0 and "githits@latest login" not in left[1]
                     if structured:
