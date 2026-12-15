@@ -332,7 +332,13 @@ export async function readStagedSignIn(): Promise<StagedSignIn> {
       return "invalid_override";
     }
   }
-  return new TokenManager(deps).savedSignInStatus();
+  const status = await new TokenManager(deps).savedSignInStatus();
+  if (status === "required") {
+    await new AuthSessionMetadataStorage(deps.fileSystemService).clear(
+      deps.mcpUrl,
+    );
+  }
+  return status;
 }
 
 /**

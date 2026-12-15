@@ -199,7 +199,21 @@ fn usable_bearer_at(
 }
 
 pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Credential>, Failure> {
-    use super::{Credential, RefreshSource};
+    let Some((tokens, refresh)) = resolve_session(store).await? else {
+        return Ok(None);
+    };
+    Ok(Some(super::Credential {
+        bearer: usable_bearer(&tokens)?.ok_or_else(expired_credential)?,
+        refresh,
+    }))
+}
+
+/// Keep the outcome of saving a refresh available to status checks before
+/// requests require a bearer that is still usable.
+pub(super) async fn resolve_session(
+    store: Arc<LocalAuth>,
+) -> Result<Option<(StoredToken, super::RefreshSource)>, Failure> {
+    use super::RefreshSource;
     let reader = store.clone();
     let Some(loaded) = blocking(move || reader.load_tokens()).await? else {
         return Ok(None);
@@ -229,10 +243,7 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Crede
     } else {
         (loaded, RefreshSource::Local(store))
     };
-    Ok(Some(Credential {
-        bearer: usable_bearer(&tokens)?.ok_or_else(expired_credential)?,
-        refresh: source,
-    }))
+    Ok(Some((tokens, source)))
 }
 
 pub(super) async fn blocking<T: Send + 'static>(
