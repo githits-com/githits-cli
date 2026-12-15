@@ -1,8 +1,8 @@
 //! Render the public projection. Never parse ranges or infer a safe release.
 use githits_tools::sanitize;
-use icu_collator::{Collator, CollatorPreferences, preferences::CollationNumericOrdering};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
+use std::cmp::Ordering;
 use unicode_width::UnicodeWidthStr;
 
 fn rows(value: &Value) -> &[Value] {
@@ -14,6 +14,30 @@ fn s(value: &Value) -> &str {
 fn strings(value: &Value) -> Vec<&str> {
     rows(value).iter().map(s).collect()
 }
+// Compare lowercased labels, including arbitrary tags and range expressions.
+// Digit runs can exceed any fixed integer type. Compare significant lengths first.
+fn natural_order(mut a: &[u8], mut b: &[u8]) -> Ordering {
+    fn number<'a>(input: &mut &'a [u8]) -> &'a [u8] {
+        let len = input.iter().take_while(|c| c.is_ascii_digit()).count();
+        let (digits, rest) = input.split_at(len);
+        *input = rest;
+        &digits[digits.iter().take_while(|&&d| d == b'0').count()..]
+    }
+    while let ([x, xs @ ..], [y, ys @ ..]) = (a, b) {
+        let order = if x.is_ascii_digit() && y.is_ascii_digit() {
+            let (left, right) = (number(&mut a), number(&mut b));
+            left.len().cmp(&right.len()).then_with(|| left.cmp(right))
+        } else {
+            (a, b) = (xs, ys);
+            x.cmp(y)
+        };
+        if !order.is_eq() {
+            return order;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
 fn equivalent(source: &Value) -> bool {
     matches!(s(&source["relationship"]), "alias" | "advisory")
 }
@@ -103,15 +127,14 @@ impl Text {
     }
 
     fn ordered<'a>(&self, values: &'a Value) -> Vec<&'a str> {
-        let mut labels = strings(values);
-        if self.verbose && labels.len() > 1 {
-            let mut prefs = CollatorPreferences::from(icu_locale::locale!("en"));
-            prefs.numeric_ordering = Some(CollationNumericOrdering::True);
-            let order = Collator::try_new(prefs, Default::default())
-                .expect("compiled English collation data");
-            labels.sort_by(|a, b| order.compare(a, b));
+        let labels = strings(values);
+        if !self.verbose || labels.len() < 2 {
+            return labels;
         }
-        labels
+        let mut keyed: Vec<_> = labels.into_iter().map(|s| (s.to_lowercase(), s)).collect();
+        // Keep source order for labels differing only in case or leading zeroes.
+        keyed.sort_by(|(a, _), (b, _)| natural_order(a.as_bytes(), b.as_bytes()));
+        keyed.into_iter().map(|(_, label)| label).collect()
     }
 
     fn items(&mut self, prefix: &str, values: &Value, separator: &str) {
@@ -719,6 +742,32 @@ impl Text {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn verbose_advisory_orders_numbers_and_keeps_equal_labels_in_source_order() {
+        let labels = serde_json::json!([
+            "v10",
+            "V2",
+            "v02",
+            "v2",
+            "1.0-rc",
+            "1.0+build",
+            "É10",
+            "é2",
+            "v100000000000000000000",
+            "V99999999999999999999"
+        ]);
+        let report = serde_json::json!({
+            "inputId":"CVE-valid", "status":"success",
+            "advisory":{"id":"CVE-valid","originalAffected":[{"versions":labels}]}
+        });
+        let text = super::render(std::slice::from_ref(&report), true, 200);
+        assert!(text.contains("Affected versions/tags: 1.0+build, 1.0-rc, V2, v02, v2, v10, V99999999999999999999, v100000000000000000000, é2, É10"), "{text}");
+        assert_eq!(
+            report["advisory"]["originalAffected"][0]["versions"],
+            labels
+        );
+    }
+
     #[test]
     fn narrow_text_keeps_ranges_and_source_locators_whole() {
         let page = serde_json::from_str::<githits_tools::advisory::AdvisoryReport>(include_str!(

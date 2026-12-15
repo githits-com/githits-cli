@@ -26,8 +26,23 @@ to the CLI vocabulary and leave unknown values intact. Convert package
 diagnostic pointers to zero-based indexes across accumulated pages.
 On lookup problems, keep the checked counts and coverage when supplied.
 Keep the five-group page size aligned with TypeScript so a failure
-retains the same number of earlier groups. Verbose text uses numeric
-English collation for presentation only. JSON retains the source order.
+retains the same number of earlier groups.
+
+### Comparing the two hosts
+
+Verbose native text sorts affected spans, raw ranges, source fixes and
+version or tag labels by their lowercase spelling. ASCII digit runs compare
+numerically regardless of length. Ties such as `V2` and `v02` retain source
+order. TypeScript uses English numeric collation, so case and punctuation
+can sort differently. For example, native shows `1.0+build` before `1.0-rc`
+and TypeScript reverses them. These labels include arbitrary tags and range
+expressions, so this display order does not imply semantic version precedence.
+
+For paired comparisons, check each affected verbose list against its host's
+expected order before normalizing that list to a common order. Preserve
+spelling, duplicates, source attribution and all other text, including
+literal Markdown. Compare compact output byte for byte and JSON by value
+with array order intact. Check exit status and stderr separately.
 
 ## Text
 
