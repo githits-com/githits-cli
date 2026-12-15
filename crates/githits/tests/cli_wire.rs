@@ -4860,6 +4860,47 @@ mod vulnerability_batch {
     }
 
     #[test]
+    fn mcp_batches_preserve_errors_and_only_mark_all_failed_as_errors() {
+        for all_failed in [true, false] {
+            let mut rows =
+                vec![json!({"index":0,"error":{"code":"PACKAGE_NOT_FOUND","detail":"Missing."}})];
+            rows.push(json!({"index":1,"error":{"code":"VERSION_NOT_FOUND","detail":"Missing release.","package":"npm:demo","requested_version":"1","available_package_versions":["2"]}}));
+            let mut targets = vec!["npm:missing@1", "npm:demo@1"];
+            if !all_failed {
+                rows.push(result(2, "affected", Some("4.0.6")));
+                targets.push(SPECS[0]);
+            }
+            let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
+            let mut cmd = without_npm_update_check();
+            cmd.env("GITHITS_ENV", "prod")
+                .env("GITHITS_PUBLIC_API_URL", url)
+                .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+            let reply = call_mcp_tool(
+                &mut cmd,
+                "pkg_vulns",
+                json!({"targets":targets,"format":"json","verbose":true,"details":false,"include_transitive":false}),
+            );
+            assert!(
+                server
+                    .join()
+                    .unwrap()
+                    .contains("/v1/packages/vulnerabilities/batch")
+            );
+            assert_eq!(reply["isError"] == true, all_failed);
+            let report: Value =
+                serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(report["results"][0]["code"], "NOT_FOUND");
+            assert_eq!(
+                report["results"][1]["details"]["action"],
+                r#"Retry pkg_vulns with target="npm:demo@2", verbose=true, format="json"."#
+            );
+            if !all_failed {
+                assert_eq!(report["results"][2]["assessment"]["version"], "4.0.6");
+            }
+        }
+    }
+
+    #[test]
     fn exact_lookup_rejects_selectors_per_position_without_losing_valid_siblings() {
         let rows = json!([result(0, "affected", Some("4.0.6")), {"index":1, "error":{
             "code":"VALIDATION_ERROR", "detail":"Invalid exact published version.", "status":400
@@ -5034,7 +5075,7 @@ mod vulnerability_batch {
     fn incomplete_zero_counts_never_claim_no_known_vulnerabilities() {
         let mut partial = result(0, "non_affecting", Some("v1.0.0"));
         partial["assessment"]["assessment_complete"] = json!(false);
-        partial["assessment"]["assessment_reasons"] = json!(["source_unavailable"]);
+        partial["assessment"]["assessment_reasons"] = json!(["SOURCE_UNAVAILABLE"]);
         let body = json!({"results":[partial,result(1, "not_assessed", Some("1.2"))]});
         let (url, server) = api_fixture_server("200 OK", body.to_string());
         let output = command(&url)
@@ -5048,6 +5089,27 @@ mod vulnerability_batch {
         assert!(text.contains("0/2 complete, 2 incomplete"), "{text}");
         assert!(text.contains("Some advisory data is unavailable"));
         assert!(!text.contains("No known"));
+
+        let (url, server) = api_fixture_server("200 OK", body.to_string());
+        let mut cmd = without_npm_update_check();
+        cmd.env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+        let reply = call_mcp_tool(
+            &mut cmd,
+            "pkg_vulns",
+            json!({
+                "targets":["packagist:vendor/lib@v1.0.0","pypi:demo@1.2"],"format":"json"
+            }),
+        );
+        server.join().unwrap();
+        assert_ne!(reply["isError"], true);
+        let report: Value =
+            serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            report["results"][0]["assessment"]["assessmentReasons"],
+            json!(["source_unavailable"])
+        );
     }
 
     #[test]

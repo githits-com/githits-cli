@@ -1,0 +1,225 @@
+import {
+  MalformedPackageIntelligenceResponseError,
+  type PackageIntelligenceService,
+  toPkgseerRegistry,
+  VULNERABILITY_BATCH_LIMIT,
+  type VulnerabilityBatchAssessment,
+  type VulnerabilityBatchParams,
+} from "@githits/core-internal";
+import { formatCompactCoverageGaps } from "./advisory-coverage.js";
+import type { MappedError } from "./mapped-error.js";
+import { formatMappedErrorText } from "./mapped-error-text.js";
+import { mapPackageIntelligenceError } from "./package-intelligence-error-map.js";
+import { InvalidPackageSpecError, parsePackageSpec } from "./package-spec.js";
+import { serviceRequestArgs } from "./service-request-args.js";
+import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
+import { withVersionRefRecovery } from "./version-ref-recovery.js";
+import { formatVulnerabilityAssessmentReason } from "./vulnerability-assessment.js";
+
+interface Batch {
+  labels: readonly string[];
+  params: VulnerabilityBatchParams;
+}
+
+interface Options {
+  severity?: string;
+  scope?: string;
+  includeWithdrawn?: boolean;
+  details?: boolean;
+  transitive?: boolean;
+  verbose?: boolean;
+  json?: boolean;
+}
+
+/** Preserve every submitted position. The backend owns exact registry matching. */
+export function prepareVulnerabilityBatch(
+  labels: readonly string[],
+  options: Options,
+): Batch {
+  if (!labels.length || labels.length > VULNERABILITY_BATCH_LIMIT)
+    throw new InvalidPackageSpecError(
+      `Vulnerability batches accept 1 to ${VULNERABILITY_BATCH_LIMIT} targets.`,
+    );
+  if (
+    options.severity !== undefined ||
+    options.scope !== undefined ||
+    options.includeWithdrawn ||
+    options.details ||
+    options.transitive
+  )
+    throw new InvalidPackageSpecError(
+      "Only verbose and JSON output apply to vulnerability batches. Use one target for filters, details or dependency checks.",
+    );
+  const targets = labels.map((label) => {
+    const spec = label.trim();
+    const missing = (): InvalidPackageSpecError =>
+      new InvalidPackageSpecError(
+        `Expected registry:name@version with an exact version for '${label}'.`,
+      );
+    if (spec.endsWith("@")) throw missing();
+    const { registry, name, version } = parsePackageSpec(spec);
+    if (!version?.trim() || !name.trim()) throw missing();
+    return {
+      registry: toPkgseerRegistry(registry),
+      name: name.trim(),
+      version: version.trim(),
+    };
+  });
+  return {
+    labels,
+    params: {
+      targets,
+      format: options.json ? "json" : "text",
+      verbose: !!options.verbose,
+    },
+  };
+}
+
+function complete(a: VulnerabilityBatchAssessment): boolean {
+  return (
+    (a.assessmentStatus === "affected" ||
+      a.assessmentStatus === "non_affecting") &&
+    a.version !== null &&
+    a.assessmentComplete &&
+    !a.coverageGaps.length &&
+    !a.unknownVulnerabilityCount &&
+    a.findings.every((f) => f.assessmentComplete)
+  );
+}
+
+function assessmentLines(
+  a: VulnerabilityBatchAssessment,
+  requested: string | undefined,
+  verbose: boolean,
+): string[] {
+  const lines: string[] = [];
+  if (a.version === null) lines.push("Inspected version unconfirmed.");
+  else if (a.version !== requested)
+    lines.push(`Inspected version: ${a.version}`);
+  const affected = `${a.affectedVulnerabilityCount} affected`;
+  if (a.assessmentStatus === "unsupported")
+    lines.push("Direct vulnerability assessment unsupported.");
+  else if (a.assessmentStatus === "not_assessed")
+    lines.push("Direct vulnerability assessment unavailable.");
+  else if (!complete(a))
+    lines.push(
+      `Assessment incomplete | ${affected}, ${a.unknownVulnerabilityCount} unknown`,
+    );
+  else if (a.assessmentStatus === "non_affecting" && !a.findings.length)
+    lines.push("No known direct vulnerabilities found.");
+  else lines.push(affected);
+  if (verbose || !a.coverageGaps.length)
+    for (const reason of a.assessmentReasons)
+      lines.push(formatVulnerabilityAssessmentReason(reason.toUpperCase()));
+  if (verbose) {
+    for (const gap of a.coverageGaps) {
+      lines.push(`${gap.reason}: ${gap.message} ${gap.nextStep}`);
+      if (gap.retryAt) lines.push(`Scheduled retry: ${gap.retryAt}`);
+    }
+  } else lines.push(...formatCompactCoverageGaps(a.coverageGaps));
+  for (const f of a.findings) {
+    const facts = [f.osvId, f.assessmentStatus];
+    if (f.severityScore !== null)
+      facts.push(`${f.severityType ?? "score"} ${f.severityScore}`);
+    if (f.isMalicious) facts.push("malicious");
+    lines.push(facts.join(" | "));
+    if (verbose && f.aliases?.length)
+      lines.push(`Aliases: ${f.aliases.join(", ")}`);
+    lines.push(f.sourceUrl);
+    const seen = new Set([f.sourceUrl]);
+    for (const pub of f.advisoryPublications)
+      if (!seen.has(pub.url)) {
+        seen.add(pub.url);
+        lines.push(`${pub.sourcePublisher} ${pub.url}`);
+      }
+  }
+  if (a.upgradePaths.length)
+    lines.push(`Verified upgrades: ${a.upgradePaths.join(", ")}`);
+  return lines;
+}
+
+interface RenderOptions {
+  surface: "cli" | "mcp";
+  width?: number;
+  mapError?: (error: unknown) => MappedError;
+  signal?: AbortSignal;
+}
+
+export async function renderVulnerabilityBatch(
+  service: PackageIntelligenceService,
+  { labels, params }: Batch,
+  options: RenderOptions,
+): Promise<{ output: string; failed: number }> {
+  if (!service.packageVulnerabilitiesBatch)
+    throw new InvalidPackageSpecError(
+      "Vulnerability batches are unavailable in this host. Use a single target.",
+    );
+  const items = await service.packageVulnerabilitiesBatch(
+    params,
+    ...serviceRequestArgs(options.signal),
+  );
+  const total = labels.length;
+  if (items.length !== total)
+    throw new MalformedPackageIntelligenceResponseError(
+      "Expected one vulnerability result per target.",
+    );
+  const { format, verbose } = params;
+  const json = format === "json";
+  let failed = 0;
+  let checked = 0;
+  const results = items.map((item, i) => {
+    const target = labels[i] as string;
+    const heading = `[${i + 1}] ${sanitizeTerminalText(target)}`;
+    if ("error" in item) {
+      failed++;
+      const argv = ["pkg", "vulns", target];
+      if (verbose) argv.push("--verbose");
+      if (json) argv.push("--json");
+      const error = withVersionRefRecovery(
+        (options.mapError ?? mapPackageIntelligenceError)(item.error),
+        options.surface === "cli"
+          ? { syntax: "cli", argv }
+          : {
+              syntax: "mcp",
+              tool: "pkg_vulns",
+              args: { targets: [target], verbose, format },
+            },
+      );
+      if (json)
+        return {
+          target,
+          error: error.message,
+          code: error.code,
+          retryable: error.retryable ?? false,
+          details: error.details ?? {},
+        };
+      return [
+        heading,
+        formatMappedErrorText(error, { width: options.width }),
+      ].join("\n");
+    }
+    const { assessment } = item;
+    if (json) return { target, assessment };
+    if (complete(assessment)) checked++;
+    return [
+      heading,
+      ...assessmentLines(
+        assessment,
+        params.targets[i]?.version,
+        verbose,
+      ).flatMap((line) =>
+        wrapTerminalProse(sanitizeTerminalText(line), options.width),
+      ),
+    ].join("\n");
+  });
+  const summary =
+    failed === total
+      ? `Direct vulnerability checks incomplete: all ${total} lookups failed.`
+      : `Direct vulnerability checks: ${checked}/${total} complete, ${total - checked - failed} incomplete, ${failed} failed`;
+  const output = json
+    ? JSON.stringify({ results })
+    : [wrapTerminalProse(summary, options.width).join("\n"), ...results].join(
+        "\n\n",
+      );
+  return { output, failed };
+}

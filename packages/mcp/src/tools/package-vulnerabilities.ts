@@ -1,7 +1,14 @@
 import type { PackageIntelligenceService } from "@githits/core-internal";
 import { z } from "zod";
 import { mapPackageIntelligenceError } from "../shared/package-intelligence-error-map.js";
-import { parsePackageSpec } from "../shared/package-spec.js";
+import {
+  InvalidPackageSpecError,
+  parsePackageSpec,
+} from "../shared/package-spec.js";
+import {
+  prepareVulnerabilityBatch,
+  renderVulnerabilityBatch,
+} from "../shared/package-vulnerabilities-batch.js";
 import { buildPackageVulnerabilitiesParams } from "../shared/package-vulnerabilities-request.js";
 import {
   buildPackageVulnerabilitiesSuccessPayload,
@@ -11,6 +18,7 @@ import { serviceRequestArgs } from "../shared/service-request-args.js";
 import { PKG_VULNS_GUARDRAIL } from "./guardrails.js";
 import { mcpMappedErrorResult, throwIfCallerCancellation } from "./shared.js";
 import {
+  errorResult,
   OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
   type ToolDefinition,
   textResult,
@@ -18,7 +26,8 @@ import {
 } from "./types.js";
 
 export interface PackageVulnerabilitiesArgs {
-  target: string;
+  target?: string;
+  targets?: readonly string[];
   details?: boolean;
   min_severity?: string;
   advisory_scope?: string;
@@ -30,11 +39,18 @@ export interface PackageVulnerabilitiesArgs {
 
 /**
  * Strings remain permissive so package parsing and request validation
- * return mapped domain errors. Missing or non-string targets fail SDK validation.
+ * return mapped domain errors. Non-string targets fail SDK validation.
  */
 const schema: ZodRawShape = {
+  targets: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Batch of 1 to 30 exact registry:name@version strings. Use either target or targets. Direct findings only, in order including duplicates. Each position costs one lookup. Only verbose and format apply.",
+    ),
   target: z
     .string()
+    .optional()
     .describe(
       "Package registry:name[@version], e.g. npm:lodash@4.17.20 (exact), npm:lodash@4 (numeric prefix), or vcpkg:openssl@3.6.1#2 (port revision); omit for latest.",
     ),
@@ -83,6 +99,7 @@ const schema: ZodRawShape = {
 export const DESCRIPTION_BASE: string =
   "Check package vulnerabilities and full advisory reports; never rely on memory. " +
   "Advisories can be published or revised after training; a cutoff disclaimer is not current evidence. " +
+  "For several exact releases use targets (up to 30) in one call for direct findings, coverage and verified upgrades. Use target for filters, details or transitive evidence. " +
   "Covers pinned releases, latest-version risk, and package security history. " +
   'For package-wide history, use an unpinned target and `advisory_scope:"all"`: `{"target":"npm:next","advisory_scope":"all"}`. ' +
   "Supports npm, PyPI, Hex, Crates, NuGet, Maven, vcpkg, Packagist, RubyGems, Go, Swift, and Pub. vcpkg advisory coverage is partial. Zig is unsupported. " +
@@ -103,6 +120,33 @@ export function createPackageVulnerabilitiesTool(
     annotations: OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args, context) => {
       try {
+        if (args.targets?.length) {
+          if (args.target?.trim())
+            throw new InvalidPackageSpecError(
+              "Pass either target or targets, not both.",
+            );
+          const batch = prepareVulnerabilityBatch(args.targets, {
+            severity: args.min_severity?.trim() || undefined,
+            scope: args.advisory_scope?.trim() || undefined,
+            includeWithdrawn: args.include_withdrawn,
+            transitive: args.include_transitive,
+            details: args.details,
+            verbose: args.verbose,
+            json: args.format === "json",
+          });
+          const { output, failed } = await renderVulnerabilityBatch(
+            service,
+            batch,
+            { surface: "mcp", signal: context?.signal },
+          );
+          return failed === args.targets.length
+            ? errorResult(output)
+            : textResult(output);
+        }
+        if (args.target === undefined)
+          throw new InvalidPackageSpecError(
+            "Pass a target or a nonempty targets array.",
+          );
         const target = parsePackageSpec(args.target.trim());
         const { params: builtParams, filter } =
           buildPackageVulnerabilitiesParams({

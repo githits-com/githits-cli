@@ -5,6 +5,8 @@ import {
   formatPackageVulnerabilitiesTerminal,
   InvalidPackageSpecError,
   parsePackageSpec,
+  prepareVulnerabilityBatch,
+  renderVulnerabilityBatch,
   requireAuth,
   shouldUseColors,
 } from "@githits/mcp/internal";
@@ -41,7 +43,7 @@ export interface PkgVulnsCommandDependencies {
  * source of truth.
  */
 export async function pkgVulnsAction(
-  spec: string,
+  input: string | readonly string[],
   options: PkgVulnsCommandOptions,
   deps: PkgVulnsCommandDependencies,
 ): Promise<void> {
@@ -59,10 +61,22 @@ export async function pkgVulnsAction(
       );
     }
 
-    const { params: builtParams, filter } = preparePkgVulnsRequest(
-      spec,
-      options,
-    );
+    const request = preparePkgVulnsRequest(input, options);
+    if ("labels" in request) {
+      const { output, failed } = await renderVulnerabilityBatch(
+        deps.packageIntelligenceService,
+        request,
+        {
+          surface: "cli",
+          width: process.stdout.columns,
+          mapError: mapPackageIntelligenceErrorForCli,
+        },
+      );
+      process.stdout.write(`${output}\n`);
+      if (failed) process.exitCode = 1;
+      return;
+    }
+    const { params: builtParams, filter } = request;
     const compactJson =
       options.json === true && !options.verbose && !options.details;
     const params = {
@@ -117,10 +131,16 @@ export async function pkgVulnsAction(
 }
 
 function preparePkgVulnsRequest(
-  spec: string,
+  input: string | readonly string[],
   options: PkgVulnsCommandOptions,
-): ReturnType<typeof buildPackageVulnerabilitiesParams> {
-  const parsed = parsePackageSpec(spec);
+):
+  | ReturnType<typeof buildPackageVulnerabilitiesParams>
+  | ReturnType<typeof prepareVulnerabilityBatch> {
+  if (typeof input !== "string" && input.length !== 1)
+    return prepareVulnerabilityBatch(input, options);
+  const parsed = parsePackageSpec(
+    typeof input === "string" ? input : (input[0] as string),
+  );
   return buildPackageVulnerabilitiesParams({
     includeSourceDetails: options.details,
     registry: parsed.registry,
@@ -136,7 +156,7 @@ function preparePkgVulnsRequest(
 /** Reject invalid request arguments before the CLI can start signing in. */
 export function validatePkgVulnsBeforeAction(command: Command): void {
   if (command.name() !== "vulns" || command.parent?.name() !== "pkg") return;
-  const [spec] = command.processedArgs as [string];
+  const [spec] = command.processedArgs as [string[]];
   const options = command.opts<PkgVulnsCommandOptions>();
   try {
     preparePkgVulnsRequest(spec, options);
@@ -158,7 +178,12 @@ function handlePkgVulnsCommandError(error: unknown, json: boolean): never {
 }
 
 const PKG_VULNS_DESCRIPTION = `Show known vulnerabilities for a package, with severity, affected ranges and fix evidence.
-CLI text shows every selected direct and transitive advisory row. --verbose expands
+Pass 2 to 30 exact versions for direct checks in one request. Only --verbose
+and --json apply to batches. Each position costs one lookup, including duplicates.
+Failed lookups set exit status 1 and keep other results in order.
+Example: githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7
+
+For one package, CLI text shows every selected direct and transitive advisory row. --verbose expands
 assessment fields without changing the advisory row count. --json returns compact
 structured assessments. Add --verbose in either mode for bundled evidence and
 full coverage gaps with recovery steps and retry times when available.
@@ -194,7 +219,10 @@ export function registerPkgVulnsCommand(pkgCommand: Command): Command {
     .command("vulns")
     .summary("List known vulnerabilities for a package")
     .description(PKG_VULNS_DESCRIPTION)
-    .argument("<spec>", "Package spec, e.g. npm:express or npm:express@4.18.0")
+    .argument(
+      "<spec...>",
+      "Package spec, e.g. npm:express or npm:express@4.18.0",
+    )
     .option(
       "-s, --severity <level>",
       "Only show advisories at or above this severity (low, medium, high, critical). Omit to see all.",
@@ -223,7 +251,7 @@ export function registerPkgVulnsCommand(pkgCommand: Command): Command {
       "--json",
       "Emit structured assessment data; combine with --details for source reports",
     )
-    .action(async (spec: string, options: PkgVulnsCommandOptions) => {
+    .action(async (spec: string[], options: PkgVulnsCommandOptions) => {
       const deps = await createContainer();
       await pkgVulnsAction(spec, options, {
         packageIntelligenceService: deps.packageIntelligenceService,

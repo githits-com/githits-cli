@@ -223,6 +223,23 @@ mod tests {
     }
 
     #[test]
+    fn vulnerability_schema_matches_native_input() {
+        assert_input_contract(
+            "pkg_vulns",
+            json!({
+                "type":"object","properties":{
+                    "target":{"type":"string"},
+                    "targets":{"type":"array","items":{"type":"string"}},
+                    "min_severity":{"type":"string"},"advisory_scope":{"type":"string"},
+                    "include_withdrawn":{"type":"boolean"},"include_transitive":{"type":"boolean"},
+                    "details":{"type":"boolean"},"verbose":{"type":"boolean"},
+                    "format":{"type":"string","enum":["text","json"],"default":"text"}
+                }
+            }),
+        );
+    }
+
+    #[test]
     fn package_upgrade_review_schema_matches_native_input() {
         let pair = json!({
             "registry": {"type": "string"},

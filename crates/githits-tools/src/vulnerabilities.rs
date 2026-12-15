@@ -20,6 +20,7 @@ use VulnerabilitySeverity::{Critical, High, Low, Medium};
 
 #[derive(Debug, Deserialize)]
 pub struct VulnerabilityInput {
+    #[serde(default)]
     pub target: String,
     pub min_severity: Option<String>,
     pub advisory_scope: Option<String>,
