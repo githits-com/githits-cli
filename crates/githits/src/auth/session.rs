@@ -120,16 +120,11 @@ fn settle(
 ) -> Result<Option<Refreshed>, Failure> {
     let error = match response {
         Ok(response) => {
-            BearerToken::new(&response.access).map_err(|_| {
-                oauth::protocol_error("The OAuth response contained an invalid credential.")
-            })?;
             let now = OffsetDateTime::now_utc();
             let expiry = now
                 .checked_add(response.lifetime)
                 .and_then(format_timestamp)
-                .ok_or_else(|| {
-                    oauth::protocol_error("The OAuth response contained an invalid expiration.")
-                })?;
+                .ok_or_else(oauth::incomplete_response)?;
             let tokens = StoredToken {
                 access_token: response.access,
                 refresh_token: response.refresh.or(before.refresh_token),

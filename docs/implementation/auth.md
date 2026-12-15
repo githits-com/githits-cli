@@ -52,6 +52,21 @@ OAuth discovery, registration, exchange, and refresh validate endpoint schemes i
 
 `loginFlow()` converts discovery, registration, and credential-persistence failures into its existing failed-result shape. Network, timeout, protocol, and local storage failures have distinct user-facing messages, so standalone login, init login, and interactive auto-login share the same recovery behavior.
 
+When a successful discovery, registration, token exchange or refresh response
+is invalid JSON or fails schema validation, both CLIs report an incomplete
+sign-in response and give the support address. Discovery and registration
+during login explain that sign-in could not start. Code exchange explains
+that sign-in could not finish. Automatic sign-in keeps
+`AUTH_REQUIRED` in JSON. Refresh reports `PROTOCOL_ERROR` in CLI and MCP, including after
+a rejected access token. Status checks still suppress failed refreshes and
+report the stored session. Automatic sign-in and refresh errors carry the
+support instruction in `details.action` and do not recommend automatic retry.
+Discovery distinguishes invalid URLs, insecure URLs and URLs containing
+credentials without printing the returned value. Interactive setup defaults
+to continuing without sign-in after these service failures.
+An invalid environment selector is a configuration error. A local login check
+that needs no network still skips selector validation.
+
 The local callback pages are authored in
 `crates/githits/src/auth/callback-pages/`. The TypeScript bundle and native
 binary embed these files at build time. Both hosts escape dynamic callback
@@ -315,6 +330,8 @@ be saved and `githits login --force` is needed once storage is writable.
 The report goes to stderr and, during an MCP request, to the client as a warning-level `githits.auth` log subject to the
 client’s log threshold. On MCP 2026-07-28, requests without a log level
 receive neither save warnings nor keychain waiting logs. A progress token enables waiting progress only. A waiting notice can still appear once per request.
+The native stdio host sends eligible notices while the tool runs and finishes
+sending them in order before returning the tool response.
 The save is not retried, because a delayed write could overwrite a newer sign-in. The stored record then still
 holds the spent refresh token, and presenting it after the issuer's reuse
 interval revokes the session, so a later refresh fails and the user must run

@@ -8,6 +8,7 @@ import {
   isTokenRefreshTimeout,
   KeychainReadTimeoutError,
   OAuthNetworkError,
+  OAuthResponseError,
   OAuthTimeoutError,
 } from "@githits/core-internal/browser";
 import type { MappedError } from "./mapped-error.js";
@@ -20,6 +21,13 @@ import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
  * by CLI and MCP callers.
  */
 export function mapCredentialError(error: unknown): MappedError | undefined {
+  if (error instanceof OAuthResponseError && error.code === "PROTOCOL_ERROR")
+    return {
+      code: error.code,
+      message: error.message,
+      retryable: false,
+      details: error.details,
+    };
   if (error instanceof KeychainReadTimeoutError) {
     return {
       code: "KEYCHAIN_TIMEOUT",
@@ -66,6 +74,16 @@ export function mapGitHitsServiceError(
     };
   }
 
+  if (error instanceof OAuthTimeoutError || isTokenRefreshTimeout(error)) {
+    return {
+      code: "TIMEOUT",
+      message: "The GitHits sign-in service did not respond in time.",
+      retryable: true,
+      ...(error instanceof OAuthTimeoutError && {
+        details: { timeoutMs: error.timeoutMs },
+      }),
+    };
+  }
   if (error instanceof OAuthNetworkError)
     return { code: "NETWORK", message: error.message, retryable: true };
   if (
@@ -77,9 +95,7 @@ export function mapGitHitsServiceError(
     error instanceof ExampleRequestError ||
     error instanceof ExampleResponseTimeoutError ||
     error instanceof GitHitsRequestTimeoutError ||
-    (operation === "get example" &&
-      error instanceof FetchTimeoutError &&
-      !(error instanceof OAuthTimeoutError))
+    (operation === "get example" && error instanceof FetchTimeoutError)
   ) {
     const location =
       "appUrl" in error && error.appUrl
@@ -108,14 +124,6 @@ export function mapGitHitsServiceError(
       message: operationFailureMessage(operation, error.message),
       retryable: true,
       details: { timeoutMs: error.timeoutMs },
-    };
-  }
-
-  if (isTokenRefreshTimeout(error)) {
-    return {
-      code: "TIMEOUT",
-      message: "GitHits OAuth request timed out.",
-      retryable: true,
     };
   }
 

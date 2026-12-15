@@ -36,15 +36,15 @@ fn catalog_matches_the_skill_hosts_and_scopes() {
 #[tokio::test]
 async fn failed_and_timed_out_probes_are_unavailable() {
     assert!(
-        run("nonexistent-githits-test-command", &[], 2000)
+        run("test", "nonexistent-githits-test-command", &[], 2000)
             .await
             .is_none()
     );
     #[cfg(unix)]
-    assert!(run("/bin/sleep", &["5"], 10).await.is_none());
+    assert!(run("test", "/bin/sleep", &["5"], 10).await.is_none());
 }
 
-fn stub(bin: &Path, name: &str, body: &str) {
+pub(super) fn stub(bin: &Path, name: &str, body: &str) {
     #[cfg(windows)]
     fs::write(
         bin.join(format!("{name}.cmd")),
@@ -204,10 +204,22 @@ async fn isolated_factory_comparison() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let expected: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    #[derive(Deserialize)]
+    struct Setup {
+        hosts: Vec<Value>,
+        skills: Vec<String>,
+    }
+    let Setup {
+        hosts: expected,
+        skills,
+    } = serde_json::from_slice(&output.stdout).unwrap();
+    let mut embedded = vec!["githits-mcp/SKILL.md"];
+    embedded.extend(guidance::LOCAL_FILES.iter().map(|(path, _)| *path));
+    embedded.sort_unstable();
+    assert_eq!(embedded, skills, "packaged guidance files");
     assert_eq!(catalog.hosts.len(), expected.len());
     for ((id, host), oracle) in catalog.hosts.iter().zip(expected) {
-        let available = catalog.availability(host, &paths).await;
+        let available = catalog.availability(id, &paths).await;
         let mut routes = vec![];
         for profile in [Profile::Local, Profile::Remote] {
             for scope in [Scope::User, Scope::Project] {

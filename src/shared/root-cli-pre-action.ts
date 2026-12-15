@@ -4,6 +4,7 @@ import {
   type LoginFlowResult,
   type LoginOptions,
   printAutoLoginRecoveryHint,
+  printLoginFailure,
 } from "../commands/login.js";
 import type { AuthSessionMetadata } from "../services/auth-session-metadata-storage.js";
 import { getCommandPath, maybeAutoLoginBeforeCommand } from "./auto-login.js";
@@ -95,6 +96,7 @@ export function createRootCliPreAction(
       console.error(
         JSON.stringify({
           error: failureMessage,
+          ...(authResult.action && { details: { action: authResult.action } }),
           code: authResult.code ?? "AUTH_REQUIRED",
           retryable: authResult.code === "KEYCHAIN_TIMEOUT",
         }),
@@ -103,8 +105,11 @@ export function createRootCliPreAction(
       return;
     }
 
-    console.error(`${failureMessage}\n`);
-    printAutoLoginRecoveryHint(failureMessage);
+    printLoginFailure(
+      failureMessage,
+      authResult.action,
+      printAutoLoginRecoveryHint,
+    );
     (deps.exit ?? process.exit)(1);
   };
 }

@@ -5,6 +5,7 @@ import {
   ApiRateLimitError,
   KeychainReadTimeoutError,
   MalformedAgenticAskResponseError,
+  OAuthResponseError,
   OAuthTimeoutError,
 } from "@githits/core-internal";
 import { mapAgenticAskError } from "./agentic-ask-error-map.js";
@@ -93,15 +94,11 @@ it.each([
 ] as const)(
   "maps protocol failures with Research wording",
   (error, message) => {
-    const failure = mapAgenticAskError(
-      error,
-      "submitted",
-      "https://dev.githits.com/",
-    );
+    const failure = mapAgenticAskError(error, "submitted");
     expect(failure.threadId).toBe("submitted");
     expect(failure.mapped).toEqual({
       code: "PROTOCOL_ERROR",
-      message: `${message} The run may have completed. Running it again may use more credits. If your project saves sessions, open Agent sessions at https://dev.githits.com/ and select the Research call for your question.`,
+      message: `${message} The run may have completed, so it may still use credits. Running it again may use more credits. If you contact support@githits.com about this run, include:`,
       retryable: false,
     });
   },
@@ -112,6 +109,19 @@ it("uses Research wording for an unexpected failure", () => {
     code: "UNKNOWN",
     message: "Research failed unexpectedly.",
     retryable: false,
+  });
+});
+
+it("preserves the sign-in action after a rejected Research credential", () => {
+  const message =
+    "The GitHits sign-in service returned an incomplete response.";
+  expect(mapAgenticAskError(new OAuthResponseError(message)).mapped).toEqual({
+    code: "PROTOCOL_ERROR",
+    message,
+    retryable: false,
+    details: {
+      action: "If this keeps happening, contact support@githits.com.",
+    },
   });
 });
 
@@ -147,17 +157,11 @@ it.each([
       undefined,
       retryable,
     );
-    const failure = mapAgenticAskError(
-      error,
-      "submitted",
-      "https://dev.githits.com/",
-    );
+    const failure = mapAgenticAskError(error, "submitted");
     expect(failure.mapped.retryable).toBe(retryable);
-    expect(
-      failure.mapped.message.includes(
-        "Agent sessions at https://dev.githits.com/",
-      ),
-    ).toBe(uncertain);
+    expect(failure.mapped.message.includes("support@githits.com")).toBe(
+      uncertain,
+    );
     expect(failure.threadId).toBe(uncertain ? "submitted" : undefined);
     expect(failure.toolCallId).toBe("run");
   },

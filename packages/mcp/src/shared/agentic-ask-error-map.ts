@@ -11,6 +11,7 @@ import {
   KeychainReadTimeoutError,
   MalformedAgenticAskResponseError,
   OAuthNetworkError,
+  OAuthResponseError,
   OAuthTimeoutError,
 } from "@githits/core-internal/browser";
 import { mapGitHitsServiceError } from "./githits-service-error-map.js";
@@ -28,19 +29,21 @@ export interface AgenticAskMappedError {
 export const RESEARCH_ACCESS_GUIDANCE =
   "Confirm that your project has Research access. To check whether you need to accept the GitHits terms, use a personal token or sign in to the same GitHits account and run:\n\n  githits settings terms";
 
-/** Session capture depends on project policy, which the client may not know. */
-export function researchSessionGuidance(appUrl?: string): string {
-  const location = appUrl ? `at ${appUrl}` : "in the GitHits app";
-  return `If your project saves sessions, open Agent sessions ${location} and select the Research call for your question.`;
+/** Introduce the IDs already rendered by each host, only when available. */
+export function researchSupport(
+  ids: { toolCallId?: string; threadId?: string },
+  submittedThread?: string,
+): string {
+  return ids.toolCallId || ids.threadId || submittedThread
+    ? " If you contact support@githits.com about this run, include:"
+    : "";
 }
 
 /** Map transport-neutral Ask failures for both CLI and MCP surfaces. */
 export function mapAgenticAskError(
   error: unknown,
   requestThreadId?: string,
-  appUrl?: string,
 ): AgenticAskMappedError {
-  const recovery = researchSessionGuidance(appUrl);
   const providerError = mapProviderReauthenticationError(error);
   if (providerError) return { mapped: providerError };
   const configError = mapRequestConfigError(error);
@@ -52,13 +55,14 @@ export function mapAgenticAskError(
     return {
       mapped: {
         code: "NETWORK",
-        message: `${error.message} ${recovery}`,
+        message: `${error.message}${researchSupport(error, requestThreadId)}`,
         retryable: false,
       },
       threadId: error.threadId ?? requestThreadId,
       toolCallId: error.toolCallId,
     };
   if (
+    (error instanceof OAuthResponseError && error.code === "PROTOCOL_ERROR") ||
     error instanceof OAuthTimeoutError ||
     error instanceof OAuthNetworkError ||
     error instanceof ApiRateLimitError ||
@@ -75,7 +79,9 @@ export function mapAgenticAskError(
     return {
       mapped: {
         code: mapHttpErrorCode(error),
-        message: uncertain ? `${message} ${recovery}` : message,
+        message: uncertain
+          ? `${message}${researchSupport(error, requestThreadId)}`
+          : message,
         retryable: error.retryable,
         details: {
           status: error.status,
@@ -119,7 +125,7 @@ export function mapAgenticAskError(
     return {
       mapped: {
         code: "TIMEOUT",
-        message: `${error.message} ${recovery}`,
+        message: `${error.message}${researchSupport(error, requestThreadId)}`,
         retryable: false,
         details: { timeoutMs: error.timeoutMs },
       },
@@ -139,7 +145,7 @@ export function mapAgenticAskError(
     return {
       mapped: {
         code: "PROTOCOL_ERROR",
-        message: `${error.message} The run may have completed. Running it again may use more credits. ${recovery}`,
+        message: `${error.message} The run may have completed, so it may still use credits. Running it again may use more credits.${researchSupport(error, requestThreadId)}`,
         retryable: false,
       },
       toolCallId: error.toolCallId,

@@ -652,7 +652,7 @@ describe("Backend-owned Research display", () => {
     expect(text).toContain(THREAD_ID);
     expect(text).toContain(TOOL_CALL_ID);
     expect(text?.replace(/\s+/g, " ")).toContain(
-      "If your project saves sessions, open Agent sessions",
+      "If you contact support@githits.com about this run, include:",
     );
   });
 

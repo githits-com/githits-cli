@@ -2,17 +2,28 @@ use crate::auth::AutoLogin;
 use crate::{Environment, Failure, client, package_report};
 use clap::Args;
 use githits_tools::{
-    Format, VulnerabilityInput, VulnerabilityOutcome, VulnerabilitySyntax, VulnerabilityTextOptions,
+    Format, VulnerabilityBatchQuery, VulnerabilityInput, VulnerabilityOutcome, VulnerabilitySyntax,
+    VulnerabilityTextOptions,
 };
 use std::process::ExitCode;
 
 #[derive(Args)]
 #[command(
-    after_help = "The version may be exact or a numeric prefix. Omit it for the default release. The report separates findings for the package from potentially applicable advisories in bundled components."
+    after_help = "One package accepts a default release or numeric prefix and includes bundled evidence.
+
+For 2 to 30 direct checks, supply exact versions. Each position counts,
+including duplicates. Only --verbose and --json apply to batches.
+Results follow input order. Text shows the inspected version when it differs
+from your request and flags unconfirmed releases. JSON keeps your input in
+target and the inspected release in assessment.version (null if unconfirmed).
+Failed lookups set exit status 1 and leave other results on stdout.
+
+Example: githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7"
 )]
 pub(crate) struct VulnerabilityArgs {
     /// Package registry:name[@version], e.g. npm:express@4.17.1.
-    spec: String,
+    #[arg(required = true, value_name = "SPEC")]
+    specs: Vec<String>,
     /// Filter by minimum severity (low, medium, high, or critical).
     #[arg(short, long)]
     severity: Option<String>,
@@ -29,7 +40,7 @@ pub(crate) struct VulnerabilityArgs {
     /// Request full source reports (unavailable in this native build).
     #[arg(long)]
     details: bool,
-    /// Expand bundled evidence and coverage gaps.
+    /// Expand bundled evidence and coverage gaps, or batch aliases.
     #[arg(short, long)]
     verbose: bool,
     /// Emit the JSON report.
@@ -50,28 +61,71 @@ impl VulnerabilityArgs {
         } else {
             Format::Text
         };
-        let input = VulnerabilityInput {
-            target: self.spec.clone(),
-            min_severity: self.severity,
-            advisory_scope: self.scope,
-            include_withdrawn: self.include_withdrawn.then_some(true),
-            include_transitive: self.transitive.then_some(true),
-            details: self.details.then_some(true),
-            verbose: self.verbose.then_some(true),
-            format,
+        let spec = &self.specs[0];
+        enum Query<'a> {
+            Single(githits_tools::VulnerabilityQuery),
+            Batch(VulnerabilityBatchQuery<'a>),
+        }
+        let query = if self.specs.len() == 1 {
+            VulnerabilityInput {
+                target: spec.clone(),
+                min_severity: self.severity,
+                advisory_scope: self.scope,
+                include_withdrawn: self.include_withdrawn.then_some(true),
+                include_transitive: self.transitive.then_some(true),
+                details: self.details.then_some(true),
+                verbose: self.verbose.then_some(true),
+                format,
+            }
+            .prepare()
+            .map(Query::Single)
+        } else if self.severity.is_some()
+            || self.scope.is_some()
+            || self.include_withdrawn
+            || self.transitive
+            || self.details
+        {
+            Err(crate::configuration(
+                "Only --verbose and --json are supported with multiple vulnerability targets.",
+            ))
+        } else {
+            VulnerabilityBatchQuery::prepare(&self.specs).map(Query::Batch)
         };
-        package_report::run_cli(
-            &self.spec,
+        let mut failed = false;
+        let exit = package_report::run_cli(
+            spec,
             format,
             options.width,
             auto_login,
-            input.prepare(),
+            query,
             async |query, environment, credential| {
-                let report = query.run(&client(environment, credential)?).await?;
-                Ok(render(&report, format, options))
+                let api = client(environment, credential)?;
+                match query {
+                    Query::Single(query) => Ok(render(&query.run(&api).await?, format, options)),
+                    Query::Batch(query) => {
+                        let report = query.run(&api).await?;
+                        failed = report.failed() > 0;
+                        // Retrying the whole batch would charge successful positions again.
+                        let retry = |target: &str| {
+                            let operand = crate::quote_cli_arg(target);
+                            let verbose = if options.verbose { " --verbose" } else { "" };
+                            let json = if format == Format::Json {
+                                " --json"
+                            } else {
+                                ""
+                            };
+                            format!("githits pkg vulns {operand}{verbose}{json}")
+                        };
+                        Ok(match format {
+                            Format::Json => report.json(retry).to_string(),
+                            Format::Text => report.text(options, retry),
+                        })
+                    }
+                }
             },
         )
-        .await
+        .await;
+        if failed { ExitCode::FAILURE } else { exit }
     }
 }
 

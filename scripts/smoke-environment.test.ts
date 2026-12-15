@@ -4,8 +4,18 @@ import { join } from "node:path";
 import {
   createIsolatedSmokeEnvironment,
   createScopedSmokeEnvironment,
+  smokeApiUrls,
   writeSmokeConfig,
 } from "./smoke-environment.ts";
+
+it("routes both CLI hosts to the same loopback or rejected API fixture", () => {
+  for (const url of ["http://127.0.0.1:1", "http://invalid.test"]) {
+    expect(smokeApiUrls(url)).toEqual({
+      GITHITS_API_URL: url,
+      GITHITS_PUBLIC_API_URL: url,
+    });
+  }
+});
 
 describe("createIsolatedSmokeEnvironment", () => {
   it("sets HOME, USERPROFILE, and config roots under the temporary root, removes both opt-out casings, and leaves input unchanged", () => {
@@ -14,6 +24,8 @@ describe("createIsolatedSmokeEnvironment", () => {
       GITHITS_API_TOKEN: "secret",
       githits_token: "legacy-secret",
       githits_api_url: "https://real-api.example.com",
+      githits_public_api_url: "https://other.example.com",
+      githits_accounts_url: "https://accounts.example.com",
       GITHITS_ENV: "dev",
       githits_env: "invalid",
       githits_auth_storage: "keychain",
@@ -31,6 +43,14 @@ describe("createIsolatedSmokeEnvironment", () => {
       expect(isolated.env.GITHITS_API_TOKEN).toBeUndefined();
       expect(isolated.env.githits_token).toBeUndefined();
       expect(isolated.env.githits_api_url).toBeUndefined();
+      expect(isolated.env.githits_public_api_url).toBeUndefined();
+      expect(isolated.env.githits_accounts_url).toBeUndefined();
+      expect(isolated.env.GITHITS_ACCOUNTS_URL).toBe(
+        "https://accounts-smoke-unauth.githits.invalid",
+      );
+      expect(isolated.env.GITHITS_PUBLIC_API_URL).toBe(
+        "https://api-smoke-unauth.githits.invalid",
+      );
       expect(isolated.env.GITHITS_ENV).toBeUndefined();
       expect(isolated.env.githits_env).toBeUndefined();
       expect(isolated.env.githits_auth_storage).toBeUndefined();

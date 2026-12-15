@@ -172,9 +172,11 @@ describe("installed MCP skill maintenance", () => {
   it("a final-reread edit remains untouched", async () => {
     let reads = 0;
     const state = setup(old, {
-      readFile: mock(async (path: string) =>
-        path === source ? bundled : ++reads === 1 ? old : `${old}edit`,
-      ),
+      readFile: mock(async (path: string) => {
+        if (path === source) return bundled;
+        if (path !== destination) throw missing();
+        return ++reads === 1 ? old : `${old}edit`;
+      }),
     });
     await state.update();
     expect(state.fs.atomicWriteFile).not.toHaveBeenCalled();
@@ -184,7 +186,8 @@ describe("installed MCP skill maintenance", () => {
   it("source failures and target failures remain non-fatal and sanitized", async () => {
     for (const override of [
       {
-        readFile: mock(async () => {
+        readFile: mock(async (path: string) => {
+          if (path !== source) throw missing();
           throw new Error("sensitive source detail");
         }),
       },
@@ -204,7 +207,8 @@ describe("installed MCP skill maintenance", () => {
   it("skips non-regular targets before reading them", async () => {
     const state = setup(old, { isFile: mock(async () => false) });
     await state.update();
-    expect(state.fs.readFile).toHaveBeenCalledTimes(1);
+    expect(state.fs.readFile).toHaveBeenCalledWith(source);
+    expect(state.fs.readFile).not.toHaveBeenCalledWith(destination);
     expect(state.fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(state.warnings).toEqual([]);
   });

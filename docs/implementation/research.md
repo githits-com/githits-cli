@@ -85,13 +85,13 @@ authentication and delivery of the recovery message. MCP clients with a
 short default request timeout need a longer per-tool timeout for research.
 
 After dispatch, Ctrl-C stops the TypeScript CLI with exit status 130 and
-prints Agent sessions guidance on stderr. JSON reports `CANCELLED` with
+warns on stderr that the request may still use credits. JSON reports `CANCELLED` with
 `retryable: false` for a pending answer and preserves known rejection codes.
 Receipt is uncertain until the
 client receives successful response headers or run IDs. Text and JSON keep
 known run and thread IDs, falling back to the submitted thread ID. Initial
 sign-in and refresh after a rejected sign-in remain silent on Ctrl-C.
-The recovery link applies only when the project saves sessions. HTTP 429
+Include the available IDs when contacting support@githits.com. HTTP 429
 reports the rate limit and any Retry-After delay. Until the body identifies
 the quota scope, the CLI does not mark the failure retryable.
 
@@ -101,16 +101,13 @@ or a sign-in for the same account. Project keys cannot check personal terms.
 
 A proven connection failure permits retry. After a response interruption,
 client deadline, unreadable success response or ambiguous gateway failure,
-the run may have completed. Running it again may use more credits.
-If your project saves sessions, open Agent sessions in the
-[GitHits app](https://app.githits.com/) and select the Research call for
-your question to check for a captured answer. A follow-up
+the run may have completed and may still use credits. Running it again may
+use more credits. Include any run and thread IDs when contacting
+support@githits.com. These IDs cannot retrieve the answer. A follow-up
 submits another request. It does not retrieve the previous answer. The clients
 retain returned run and thread IDs and use the submitted thread ID when an
 uncertain follow-up has no returned thread ID. An injected service throwing
-a bare `FetchTimeoutError` gets the same uncertain outcome. The service can
-supply `appUrl` for the recovery link. Without it, injected services get
-the same navigation instructions without a URL.
+a bare `FetchTimeoutError` gets the same uncertain outcome.
 
 A typed TIMEOUT permits retry only with explicit `retryable: true`
 confirming rollback. A missing flag or an untyped 504 is uncertain. A confirmed 503
@@ -207,9 +204,13 @@ Each native HTTP attempt allows 250 seconds. A local deadline reports
 `details.timeoutMs`. A server TIMEOUT in an HTTP problem or stream event
 allows retry only with explicit `retryable: true` confirming rollback.
 Missing rollback evidence, a lost or malformed success response and untyped
-server failures warn that work may have completed. The public API can return
-503 `UPSTREAM_UNAVAILABLE` both before and after execution starts. Native
-clients treat it as uncertain unless the problem explicitly allows retry.
+server failures warn that work may have completed. Running it again may use
+more credits. Finding the answer in Agent sessions depends on the project
+saving sessions.
+
+The public API can return 503 `UPSTREAM_UNAVAILABLE` both before and after
+execution starts. Native clients treat it as uncertain unless the problem
+explicitly allows retry.
 An absent run ID or a `Retry-After` delay does not establish that retry is
 safe. A quota admission failure (`QUOTA_UNAVAILABLE`) or a connection failure
 before submission remains retryable. Cancelling the MCP request drops the HTTP
@@ -219,7 +220,11 @@ When the public API explicitly reports that the stream route or method is
 unavailable, the client tries the blocking Research route with the same
 display request. That route must support the display representation. A missing
 thread, timeout, interruption or in-band failure never triggers fallback.
-An interrupted response reports that the run might have completed. The CLI and MCP
-surface typed target guidance, retry delays, quota scope and any run locators
-provided by the API. A daily quota indicates a reset at 00:00 UTC and is
-non-retryable.
+An interrupted response reports that the run might have completed.
+
+For access denials, check project access and use a personal credential for
+`githits settings terms`.
+
+The CLI and MCP surface typed target guidance, retry delays, quota scope
+and any run locators provided by the API. A daily quota indicates a reset
+at 00:00 UTC and is non-retryable.

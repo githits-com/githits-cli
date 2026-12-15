@@ -16,11 +16,11 @@ pub(crate) use auto_login::{AutoLogin, LoginService};
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, ApiError, BearerToken, Url};
 pub(crate) use keychain::read::{CredentialNotice, KEYCHAIN_WAIT_NOTICE, WAIT_MESSAGE, WaitNotice};
-pub(crate) use login::{LoginArgs, PORT_REQUIREMENT};
+pub(crate) use login::{LoginArgs, PORT_REQUIREMENT, parse_port};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use storage::LocalAuth;
 pub(crate) use storage::diagnostics;
@@ -58,12 +58,17 @@ pub(crate) async fn slow_keychain_write_fixture() -> Failure {
     .expect_err("the fixture reports its marker failure")
 }
 
+#[cfg(test)]
+pub(crate) fn warn_unsaved_refresh_fixture() {
+    session::emit_unsaved_warning(StorageMode::Keychain);
+}
+
 /// The report for a refresh whose save failed, sent as `settle` sends it.
 #[cfg(test)]
 pub(crate) async fn unsaved_refresh_fixture() -> Failure {
     session::blocking::<()>(|| {
         keychain::read::notify_slow_write_fixture();
-        session::emit_unsaved_warning(StorageMode::Keychain);
+        warn_unsaved_refresh_fixture();
         Err(Failure::new("UNKNOWN", "fixture request finished", false))
     })
     .await
@@ -229,6 +234,16 @@ impl Credential {
                             timeout_ms: error.details.and_then(|d| d["timeoutMs"].as_u64()),
                         });
                     }
+                    Err(ref error)
+                        if error.code == "PROTOCOL_ERROR"
+                            && let Some(action) =
+                                error.details.as_ref().and_then(|d| d["action"].as_str()) =>
+                    {
+                        return Err(ApiError::AuthenticationRefreshProtocol {
+                            message: error.message.clone(),
+                            action: action.to_owned(),
+                        });
+                    }
                     Err(error) if error.code == "NETWORK" => {
                         return Err(ApiError::AuthenticationRefreshNetwork {
                             message: error.message,
@@ -380,7 +395,7 @@ impl StorageMode {
             "keychain" | "" => Ok(Self::Keychain),
             "file" => Ok(Self::File),
             _ => Err(configuration(&format!(
-                "{}: Invalid auth storage mode \"{value}\". Use \"keychain\" or \"file\". File mode stores OAuth credentials unencrypted on disk.",
+                r#"{} must be "keychain" or "file". With "file", your GitHits sign-in is stored unencrypted on disk."#,
                 source(),
             ))),
         }
@@ -396,7 +411,7 @@ fn env_storage_mode() -> Option<String> {
 fn storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
     match env_storage_mode() {
         Some(mode) => {
-            let mode = StorageMode::parse(&mode, || "Invalid GITHITS_AUTH_STORAGE".into())?;
+            let mode = StorageMode::parse(&mode, || "`GITHITS_AUTH_STORAGE`".into())?;
             Ok((mode, default_config_path()?))
         }
         None => read_configured_storage_mode(),
@@ -415,27 +430,37 @@ fn format_timestamp(value: OffsetDateTime) -> Option<String> {
         .ok()
 }
 
+fn settings_path(path: &Path) -> PathBuf {
+    if let Some(home) = env::home_dir()
+        && let Ok(relative) = path.strip_prefix(home)
+    {
+        return Path::new("~").join(relative);
+    }
+    path.to_owned()
+}
+
 fn parse_auth_storage_mode(
     contents: &str,
-    path: &std::path::Path,
+    path: &Path,
 ) -> Result<Option<StorageMode>, AuthConfigError> {
     let config: toml::Table = toml::from_str(contents).map_err(|error| {
-        let mut detail = error.message().to_owned();
-        if let Some(span) = error.span() {
+        // Parser messages can include input. Keep only the structured position.
+        let location = error.span().map_or_else(String::new, |span| {
             let (mut line, mut column) = (1, 1);
             for (_, character) in contents.char_indices().take_while(|(i, _)| *i < span.start) {
                 if character == '\n' {
                     line += 1;
                     column = 1;
                 } else {
-                    column += 1;
+                    // Match the published CLI's UTF-16 column count.
+                    column += character.len_utf16();
                 }
             }
-            detail = format!("{detail} at line {line}, column {column}");
-        }
+            format!(" (line {line}, column {column})")
+        });
         AuthConfigError::Toml(configuration(&format!(
-            "Cannot parse GitHits config at {}: {detail}",
-            path.display(),
+            "Your GitHits settings file `{}` is not valid TOML{location}. Fix the file, then run the command again.",
+            settings_path(path).display(),
         )))
     })?;
     let Some(auth) = config.get("auth") else {
@@ -456,7 +481,7 @@ fn parse_auth_storage_mode(
         .filter(|mode| !mode.trim().is_empty())
         .map(|mode| {
             StorageMode::parse(mode, || {
-                format!("Invalid GitHits config at {}", path.display())
+                format!("`auth.storage` in `{}`", settings_path(path).display())
             })
             .map_err(AuthConfigError::Mode)
         })
@@ -470,7 +495,7 @@ enum AuthConfigError {
 }
 
 impl AuthConfigError {
-    fn into_failure(self, path: &std::path::Path) -> Failure {
+    fn into_failure(self, path: &Path) -> Failure {
         match self {
             Self::Toml(failure) | Self::Mode(failure) => failure,
             Self::Shape(shape) => configuration(&format!(
@@ -509,9 +534,15 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Ok((StorageMode::Keychain, path))
         }
-        Err(error) => Err(configuration(&format!(
-            "Cannot parse GitHits config at {}: {error}",
-            path.display(),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            Err(configuration(&format!(
+                "Your GitHits settings file `{}` is not valid UTF-8 text. Save it as UTF-8, then run the command again.",
+                settings_path(&path).display(),
+            )))
+        }
+        Err(_) => Err(configuration(&format!(
+            "Could not read your GitHits settings file `{}`. Check that the path points to a file you can read, then run the command again.",
+            settings_path(&path).display(),
         ))),
     }
 }

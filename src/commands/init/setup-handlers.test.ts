@@ -1142,7 +1142,7 @@ describe("mergeServerConfig", () => {
       serverConfig,
     );
     const error = expectParseError(result);
-    expect(error).toContain("Invalid JSON");
+    expect(error).toContain("is not valid JSON");
   });
 
   it("parses JSONC with comments and trailing commas", () => {
@@ -1388,7 +1388,7 @@ describe("mergeServerConfig", () => {
       "yaml",
     );
     const error = expectParseError(result);
-    expect(error).toContain("Invalid YAML");
+    expect(error).toContain("is not valid YAML");
   });
 
   it("returns parse_error when YAML root is not an object", () => {
@@ -1629,6 +1629,64 @@ describe("managed guidance blocks", () => {
     expect(removed.content).toBe("");
   });
 
+  it("leaves an invalid instruction file and a dangling instruction link intact", async () => {
+    const { mkdtemp, writeFile, readFile, symlink, readlink, rm, unlink } =
+      await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { FileSystemServiceImpl } = await import(
+      "../../services/filesystem-service.js"
+    );
+    const root = await mkdtemp(join(tmpdir(), "githits-instructions-"));
+    const fs = new FileSystemServiceImpl();
+    const targetPath = join(root, "AGENTS.md");
+    const setup: ManagedBlockSetup = {
+      method: "managed-block",
+      targetPath,
+      marker,
+      blockContent: body,
+    };
+    try {
+      const bytes = Buffer.concat([
+        Buffer.of(0xe9),
+        Buffer.from(`\n${marker}\nold\n${marker}\n`),
+      ]);
+      await writeFile(targetPath, bytes);
+      for (const run of [
+        executeManagedBlockSetup,
+        executeManagedBlockUninstall,
+      ]) {
+        const result = await run(setup, fs);
+        expect(result.status).toBe("failed");
+        expect(result.message).toContain("UTF-8");
+        expect(await readFile(targetPath)).toEqual(bytes);
+      }
+      const utf16 = Buffer.from(`\ufeff${marker}\nold\n${marker}\n`, "utf16le");
+      await writeFile(targetPath, utf16);
+      expect((await executeManagedBlockUninstall(setup, fs)).status).toBe(
+        "failed",
+      );
+      expect(await readFile(targetPath)).toEqual(utf16);
+      const unrelated = Buffer.of(0x61, 0xe9);
+      await writeFile(targetPath, unrelated);
+      expect((await executeManagedBlockUninstall(setup, fs)).status).toBe(
+        "not_configured",
+      );
+      expect((await executeManagedBlockSetup(setup, fs)).status).toBe("failed");
+      expect(await readFile(targetPath)).toEqual(unrelated);
+      await unlink(targetPath);
+      await symlink("missing.md", targetPath, "file");
+      const before = await readlink(targetPath);
+      expect((await executeManagedBlockSetup(setup, fs)).status).toBe("failed");
+      expect((await executeManagedBlockUninstall(setup, fs)).status).toBe(
+        "not_configured",
+      );
+      expect(await readlink(targetPath)).toBe(before);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it("installs and removes managed instruction files", async () => {
     let content = "";
     const setup: ManagedBlockSetup = {
@@ -1863,8 +1921,8 @@ describe("getConfigUninstallCheckStatus", () => {
     const result = await getConfigUninstallCheckStatus(configSetup, fs);
     expect(result.status).toBe("failed");
     if (result.status !== "failed") throw new Error("unreachable");
-    expect(result.message).toContain("Cannot parse");
-    expect(result.message).toContain("File left unchanged");
+    expect(result.message).toContain("is not valid JSON or JSONC");
+    expect(result.message).toContain("It was left unchanged");
   });
 
   it("returns failed for non-ENOENT read errors", async () => {
@@ -3010,7 +3068,7 @@ describe("executeConfigFileSetup", () => {
 
     const result = await executeConfigFileSetup(configSetup, fs);
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("Cannot parse");
+    expect(result.message).toContain("is not valid JSON or JSONC");
     expect(atomicWrite).not.toHaveBeenCalled();
   });
 
@@ -3225,7 +3283,7 @@ describe("executeConfigFileSetup", () => {
 
     const result = await executeConfigFileSetup(hermesSetup, fs);
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("Invalid YAML");
+    expect(result.message).toContain("is not valid YAML");
     expect(atomicWrite).not.toHaveBeenCalled();
   });
 });
@@ -3543,7 +3601,7 @@ describe("executeConfigFileUninstall", () => {
 
     const result = await executeConfigFileUninstall(configSetup, fs);
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("File left unchanged");
+    expect(result.message).toContain("It was left unchanged");
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
 
@@ -3618,7 +3676,7 @@ describe("executeConfigFileUninstall", () => {
 
     const result = await executeConfigFileUninstall(hermesSetup, fs);
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("Invalid YAML");
+    expect(result.message).toContain("is not valid YAML");
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
 
@@ -4147,4 +4205,118 @@ describe("config symlink preservation", () => {
     expect((await executeConfigFileSetup(setup, fs)).status).toBe("failed");
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
+});
+
+describe("configuration file recovery", () => {
+  for (const format of ["json", "toml", "yaml"] as const) {
+    it(`refuses invalid UTF-8 in ${format} on setup and removal`, async () => {
+      const { mkdtemp, readFile, writeFile, rm } = await import(
+        "node:fs/promises"
+      );
+      const { join } = await import("node:path");
+      const { tmpdir } = await import("node:os");
+      const { FileSystemServiceImpl } = await import(
+        "../../services/filesystem-service.js"
+      );
+      const root = await mkdtemp(join(tmpdir(), "githits-encoding-"));
+      try {
+        const path = join(root, "config");
+        const setup: ConfigFileSetup = {
+          method: "config-file",
+          format,
+          configPath: path,
+          serversKey: "mcp_servers",
+          serverName: "githits",
+          serverConfig: { url: "fixture" },
+        };
+        const source =
+          format === "toml"
+            ? '# VALUE\n[mcp_servers.githits]\nurl="old"\n'
+            : format === "yaml"
+              ? "# VALUE\nmcp_servers: {githits: {url: old}}\n"
+              : '// VALUE\n{"mcp_servers":{"githits":{"url":"old"}}}';
+        const bytes = Buffer.from(source);
+        bytes[source.indexOf("VALUE")] = 0xff;
+        await writeFile(path, bytes);
+        const fs = new FileSystemServiceImpl();
+        for (const run of [
+          executeConfigFileSetup,
+          executeConfigFileUninstall,
+        ]) {
+          const result = await run(setup, fs);
+          expect(result.status).toBe("failed");
+          expect(result.message).toContain("UTF-8");
+          expect(await readFile(path)).toEqual(bytes);
+        }
+        const unrelated = Buffer.from(source.replaceAll("githits", "another"));
+        unrelated[source.indexOf("VALUE")] = 0xff;
+        await writeFile(path, unrelated);
+        expect((await getConfigUninstallCheckStatus(setup, fs)).status).toBe(
+          "not_configured",
+        );
+        expect((await executeConfigFileUninstall(setup, fs)).status).toBe(
+          "not_configured",
+        );
+        expect((await executeConfigFileSetup(setup, fs)).status).toBe("failed");
+        expect(await readFile(path)).toEqual(unrelated);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
+  for (const kind of ["file", "parent", "ancestor"] as const) {
+    it(`protects a dangling ${kind} link`, async () => {
+      const { mkdtemp, symlink, readlink, rm, readdir } = await import(
+        "node:fs/promises"
+      );
+      const { join } = await import("node:path");
+      const { tmpdir } = await import("node:os");
+      const { FileSystemServiceImpl } = await import(
+        "../../services/filesystem-service.js"
+      );
+      const root = await mkdtemp(join(tmpdir(), "githits-dangling-"));
+      try {
+        const link = join(root, "link");
+        const path =
+          kind === "file"
+            ? link
+            : kind === "parent"
+              ? join(link, "config.json")
+              : join(link, "nested", "config.json");
+        const target = join(root, "missing");
+        if (kind === "file") {
+          await symlink(target, join(root, "middle"), "file");
+          await symlink(join(root, "middle"), link, "file");
+        } else await symlink(target, link, "dir");
+        const before = await readlink(link);
+        const fs = new FileSystemServiceImpl();
+        const setup: ConfigFileSetup = {
+          method: "config-file",
+          configPath: path,
+          serversKey: "mcpServers",
+          serverName: "GitHits",
+          serverConfig: { url: "fixture" },
+        };
+        const result = await executeConfigFileSetup(setup, fs);
+        expect(result.status).toBe("failed");
+        expect(result.message).toContain(
+          kind === "file" ? "link" : "config.json",
+        );
+        expect(result.message).toContain("missing`");
+        expect(result.message).toContain(
+          kind === "file" ? "Restore `" : "folder or remove the link",
+        );
+        expect(result.message).toContain("Nothing was changed");
+        expect((await executeConfigFileUninstall(setup, fs)).status).toBe(
+          "not_configured",
+        );
+        expect(await readlink(link)).toBe(before);
+        expect((await readdir(root)).sort()).toEqual(
+          kind === "file" ? ["link", "middle"] : ["link"],
+        );
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
 });

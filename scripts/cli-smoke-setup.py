@@ -4,6 +4,7 @@ from copy import deepcopy
 import errno
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -127,18 +128,25 @@ def discovery(control):
     return hello, catalog
 
 
-def decline_with_ctrl_d(cli, args, prompts, expected):
+def cancel_prompt(cli, args, prompts, expected, status=0, telemetry=False):
     import select
 
     with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
         home = Path(root)
-        (home / ".cursor").mkdir()
+        agent = home / (".codeium/windsurf" if "--local" in args else ".cursor")
+        agent.mkdir(parents=True)
+        config = home / ".mcp.json"
+        original = '{"mcpServers":{"GitHits":{"command":"npx","args":["-y","githits@latest","mcp","start"]}}}'
+        if "--project" in args:
+            config.write_text(original)
         env = {
             "HOME": root, "PATH": root, "XDG_CONFIG_HOME": root,
-            "GITHITS_AUTH_STORAGE": "file", "GITHITS_DISABLE_UPDATE_CHECK": "1",
+            "GITHITS_AUTH_STORAGE": "file", "npm_lifecycle_event": "npx",
             "GITHITS_ACCOUNTS_URL": "http://127.0.0.1:1",
             "GITHITS_MCP_URL": "http://127.0.0.1:1", "NO_COLOR": "1", "TERM": "xterm",
         }
+        if telemetry:
+            env["GITHITS_TELEMETRY"] = "1"
         master, slave = terminal(stack)
         with subprocess.Popen([*cli, *args], cwd=root, env=env, stdin=slave,
                               stdout=slave, stderr=subprocess.PIPE) as child:
@@ -153,9 +161,15 @@ def decline_with_ctrl_d(cli, args, prompts, expected):
                         output += chunk
                     if answer is not None:
                         master.write(answer)
-                assert child.wait(timeout=10) == 0, args
-                assert not child.stderr.read(), args
-                assert not (home / ".cursor" / "mcp.json").exists()
+                assert child.wait(timeout=10) == status, args
+                stderr = child.stderr.read()
+                if telemetry:
+                    assert stderr.startswith(b"[githits telemetry]\nexit: 130\n")
+                else:
+                    assert not stderr, args
+                assert not list(agent.iterdir()), args
+                if "--project" in args:
+                    assert config.read_text() == original
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -240,6 +254,158 @@ def doctor(cli):
         assert not any("githits login" in line for line in recommendations())
 
 
+def compare_init(commands):
+    """Compare exact bytes and exit codes, including rejection before discovery."""
+    from hashlib import sha256
+    import difflib
+    import shutil
+    with tempfile.TemporaryDirectory() as root:
+        base = Path(root).resolve()
+        home, project, binaries = (base / key for key in ("home", "project", "bin"))
+        for directory in (home, project, binaries):
+            directory.mkdir()
+        env = {
+            "HOME": str(home), "USERPROFILE": str(home), "PATH": str(binaries),
+            "APPDATA": str(home), "LOCALAPPDATA": str(home), "NO_COLOR": "1",
+            "XDG_CONFIG_HOME": str(home), "GITHITS_AUTH_STORAGE": "file",
+            "npm_lifecycle_event": "npx", "TERM": "xterm",
+            "TMP": root, "TEMP": root, "TMPDIR": root,
+        }
+        if os.name == "nt":
+            env["SystemRoot"] = os.environ["SystemRoot"]
+            env["PATHEXT"] = ".EXE;.CMD"
+            env["PATH"] += os.pathsep + str(Path(env["SystemRoot"]) / "System32")
+        else:
+            (binaries / "which").symlink_to("/usr/bin/which")
+
+        def stub(name):
+            path = binaries / (name + ".cmd" if os.name == "nt" else name)
+            path.write_bytes(b"@echo ok\r\n" if os.name == "nt" else b"#!/bin/sh\necho ok\n")
+            path.chmod(0o755)
+
+        def write(path, content):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content.encode())
+
+        def snapshot():
+            return {p.relative_to(base): p.read_bytes() if p.is_file() else None
+                    for p in base.rglob("*") if not p.is_symlink()}
+
+        count = 0
+
+        def compare(flags, tty=False, prefix=()):
+            nonlocal count
+            before = snapshot()
+            outcomes = []
+            for cli in commands:
+                with ExitStack() as stack:
+                    master, slave = terminal(stack) if tty else (None, None)
+                    with subprocess.Popen([*cli, *prefix, "init", *flags.split()], env=env, cwd=project,
+                                          stdin=subprocess.DEVNULL, stdout=slave or subprocess.PIPE,
+                                          stderr=subprocess.PIPE) as child:
+                        if slave:
+                            slave.close()
+                        out = drain(master) if master else None
+                        stdout, stderr = child.communicate(timeout=20)
+                        outcomes.append((child.returncode, out if master else stdout, stderr))
+                assert snapshot() == before, (cli, flags, "setup detection mutated files")
+            expected, actual = outcomes
+            if expected != actual:
+                diff = "".join("".join(difflib.unified_diff(a.decode().splitlines(True),
+                                                           b.decode().splitlines(True), n=1))
+                               for a, b in zip(expected[1:], actual[1:]))
+                raise AssertionError((flags, tty, expected[0], actual[0], diff[:1200]))
+            count += 1
+
+        def detect(flags=""):
+            compare("--detect-agents " + flags)
+            compare("--detect-agents --json " + flags)
+
+        for flags in ("", "--project --local --no-guidance", "--yes", "-y --remote --project",
+                      "--json", "--remote --local --json", "--yes --detect-agents",
+                      "--detect-agents --install-agents cursor --json", "--install-agents",
+                      "--detect-agents --port x --json", "--bad --json", "bad",
+                      "bad extra --json", "--detect-agents --remot", "--detect-agents --remote=1 --json",
+                      "--detect-agents --foo=bar", "--detect-agents --port --json",
+                      "--bad -- --json", "--bad --port", "--bad --json --port",
+                      "--detect-agents --bad --install-agents", "--verison", "-yxz",
+                      "--json --json --bad", "--bad --port x", "--bad --port=x",
+                      "--bad --install-agents --port x", "--bad -- --port x",
+                      "--bad --install-agents --port", "--bad --port --install-agents",
+                      "--bad --port 4 --port x", "--bad --port x --install-agents",
+                      "--detect-agents --json --no-browser --skip-login --port 3030"):
+            compare(flags)
+        detect()
+        detect("--project --remote")
+        if os.name != "nt":
+            compare("", tty=True)
+        app = home if os.name == "nt" else (home / "Library/Application Support"
+                                            if sys.platform == "darwin" else home / ".config")
+        desktop = app / "Claude/claude_desktop_config.json"
+        write(desktop, '{"mcpServers":{"GitHits":{"disabled":true}}}')
+        detect()
+        detect("--project")
+        cursor = home / ".cursor/mcp.json"
+        write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
+        detect("--no-guidance")
+        detect("--remote")
+        skills = home / ".agents/skills"
+        shutil.copytree("skills", skills)
+        skill = skills / "githits-mcp/SKILL.md"
+        source = skill.read_bytes()
+        newline = b"\r\n" if source.startswith(b"---\r\n") else b"\n"
+        delimiter = newline + b"---" + newline
+        header, body = source.split(delimiter, 1)
+        marker = f"<!-- githits-managed-skill v1 version=0.1.0 sha256={sha256(source).hexdigest()} -->"
+        skill.write_bytes(header + delimiter + marker.encode() + newline + body)
+        detect("--remote")
+        detect()
+        (skills / "githits-code/references/code-and-docs.md").unlink()
+        detect("--local")
+        detect("--no-guidance --guidance")
+        for name in ("claude", "pi", "qchat", "gemini"):
+            stub(name)
+        (home / ".junie").mkdir()
+        (home / ".cline").mkdir()
+        write(home / ".cline/skills/githits-mcp/SKILL.md", "old")
+        write(home / ".claude.json", '{"mcpServers":{"githits":{"type":"http","url":"https://mcp.githits.com"}}}')
+        (home / ".claude/skills").mkdir(parents=True)
+        shutil.copytree(skill.parent, home / ".claude/skills/githits-mcp")
+        data = json.loads(Path("crates/githits/data/init-guidance.json").read_text())
+        write(home / ".claude/CLAUDE.md", "\n".join(("user text", data["marker"], data["block"], data["marker"], "")))
+        detect()
+        instructions = home / ".claude/CLAUDE.md"
+        original = instructions.read_bytes()
+        instructions.write_bytes(b"\xef\xbb\xbf" + original)
+        detect("--remote")
+        instructions.write_bytes(original.replace(b"\n", b"\r\n"))
+        detect("--remote")
+        instructions.write_bytes(b"caf\xe9\n" + original)
+        detect("--remote")
+        detect("--project --remote")
+        detect("--project --local --no-guidance")
+        if os.name != "nt":
+            compare("--detect-agents", tty=True)
+            del env["NO_COLOR"]
+            compare("--detect-agents --no-color", tty=True)
+            compare("--detect-agents", tty=True, prefix=("--no-color",))
+            compare("--detect-agents", tty=True)
+            compare("", tty=True)
+        stub("codex")
+        write(home / ".claude.json", '{"private":"never-log-this"}')
+        for cli in commands:
+            result = subprocess.run([*cli, "init", "--detect-agents", "--json"], cwd=project,
+                                    env={**env, "GITHITS_INIT_TRACE": "1"}, capture_output=True,
+                                    check=True, timeout=20)
+            assert json.loads(result.stdout)["mode"] == "detect-agents"
+            for event in (b"scan:start scope=user", b"agent:start agent=codex-cli",
+                          b"probe:start agent=codex-cli phase=check", b"exitCode=0",
+                          b"agent:end agent=codex-cli", b"scan:end elapsedMs="):
+                assert event in result.stderr, event
+            assert b"never-log-this" not in result.stderr
+        print(f"PASS native init comparisons ({count} cases)")
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Run setup comparisons with Python assertions enabled")
@@ -248,19 +414,37 @@ def main():
     native = [str(Path(sys.argv[1]).resolve(strict=True))]
     cases = [(False, False)]
     if os.name != "nt":
-        decline_with_ctrl_d(typescript, ["settings", "terms", "accept"],
-                            [(b"Accept the GitHits Terms", b"\x04")], b"Terms were not accepted.")
+        terms = ["settings", "terms", "accept"]
+        setup = ["init", "--remote", "--no-guidance", "--skip-login"]
+        interrupted = -signal.SIGINT
+        for key, status in [(b"\x04", 0), (b"\x03", interrupted)]:
+            cancel_prompt(typescript, terms, [(b"Accept the GitHits Terms", key)],
+                          b"Terms were not accepted.", status)
+            steps = []
+            for prompt in [b"User-level config", b"Select which tools", b"Continue with GitHits setup?"]:
+                cancel_prompt(typescript, setup, [*steps, (prompt, key)],
+                              b"Setup cancelled. No changes made.", status)
+                steps.append((prompt, b"\r"))
+            cancel_prompt(typescript, ["init", "--local", "--no-guidance"],
+                          [*steps, (b"Continue with browser sign-in", key)],
+                          b"Setup cancelled. No changes made.", status)
+            cancel_prompt(typescript, ["uninstall"],
+                          [(b"What should GitHits be removed from?", key)],
+                          b"Uninstall cancelled. No changes made.", status)
+        cancel_prompt(typescript, setup, [*steps[:-1], (steps[-1][0], b"n\r")],
+                      b"Setup cancelled. No changes made.")
+        cancel_prompt(typescript, ["uninstall", "--project"],
+                      [(b"Remove GitHits MCP config", b"\x03")],
+                      b"Uninstall cancelled. No changes made.", interrupted)
+        # Readline can deliver both keys before the first rejection is observed.
+        cancel_prompt(typescript, terms, [(b"Accept the GitHits Terms", b"\x03\x04")],
+                      b"Terms were not accepted.", interrupted, telemetry=True)
         # Ctrl-A and Ctrl-D edit a nonempty answer. The "no" answer
         # must still be visible before we submit it with Enter.
-        decline_with_ctrl_d(typescript, ["settings", "terms", "accept"], [
+        cancel_prompt(typescript, terms, [
             (b"Accept the GitHits Terms", b"xno\x01\x04"),
             (b"N) no", b"\r"),
         ], b"Terms were not accepted.")
-        steps = []
-        for prompt in [b"User-level config", b"Select which tools", b"Continue with GitHits setup?"]:
-            decline_with_ctrl_d(typescript, ["init", "--remote", "--no-guidance", "--skip-login"],
-                                [*steps, (prompt, b"\x04")], b"Setup cancelled. No changes made.")
-            steps.append((prompt, b"\r"))
         cases.extend([(True, False), (False, True), (True, True)])
         for color in (False, True):
             expected = run(typescript, ["mcp"], True, True, color)
@@ -276,6 +460,7 @@ def main():
         for cli in commands:
             doctor(cli)
         print("PASS doctor recovery and terminal width")
+    compare_init(commands)
     controls = [run(cli, ["mcp", "start"], False, False) for cli in commands]
     assert discovery(controls[0]) == discovery(controls[1])
     print("PASS mcp start stdin_tty=False stdout_tty=False")

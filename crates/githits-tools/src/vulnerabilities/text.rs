@@ -961,7 +961,7 @@ fn unknown_hint(scope: VulnerabilityScope, syntax: VulnerabilitySyntax) -> &'sta
     }
 }
 
-fn assessment_reason(reason: &str) -> String {
+pub(super) fn assessment_reason(reason: &str) -> String {
     match reason.to_ascii_uppercase().as_str() {
         "SOURCE_NOT_ASSESSED" => {
             "Some advisory assessments are not available for this release".into()
@@ -1026,7 +1026,7 @@ fn list(items: &[String]) -> String {
         .join(", ")
 }
 
-fn compact_coverage_gaps(gaps: &[VulnerabilityCoverageGap]) -> Vec<String> {
+pub(super) fn compact_coverage_gaps(gaps: &[VulnerabilityCoverageGap]) -> Vec<String> {
     let mut by_advisory = BTreeMap::<&str, Vec<&VulnerabilityCoverageGap>>::new();
     let mut report_wide = BTreeSet::new();
     let mut advisory_checks = 0;

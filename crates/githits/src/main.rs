@@ -7,12 +7,12 @@ mod dependencies;
 mod doctor;
 mod example;
 mod grep;
-#[expect(dead_code, reason = "init status will consume the host catalog")]
 mod init;
 mod list;
 mod mcp;
 mod mcp_skill;
 mod package_report;
+mod parser_error;
 mod proxy;
 mod read;
 mod research;
@@ -26,7 +26,7 @@ mod upgrade_review;
 mod vulnerabilities;
 
 use auth::{AutoLogin, Credential, Environment};
-use clap::error::{ContextKind, ErrorKind};
+use clap::error::ErrorKind;
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use githits_tools::{
@@ -54,6 +54,8 @@ enum Command {
         command: auth::AuthCommand,
     },
     Login(auth::LoginArgs),
+    /// Connect GitHits to your coding agents.
+    Init(init::InitArgs),
     /// Remove stored credentials.
     #[command(long_about = "Remove stored credentials.
 
@@ -133,7 +135,13 @@ enum McpCommand {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let args: Vec<_> = env::args_os().collect();
+    let mut args: Vec<_> = env::args_os().collect();
+    // Init also accepts the TypeScript root spelling before the subcommand.
+    if args.get(1).is_some_and(|arg| arg == "--no-color")
+        && args.get(2).is_some_and(|arg| arg == "init")
+    {
+        args.swap(1, 2);
+    }
     update_check::run(&args[1..], run_cli(&args)).await
 }
 
@@ -145,6 +153,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
     match cli.command {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
+        Command::Init(args) => args.run().await,
         Command::Logout => auth::logout().await,
         Command::Code {
             command: CodeCommand::Diff(args),
@@ -301,7 +310,8 @@ fn cli_auto_login(mut args: &ArgMatches) -> Option<AutoLogin> {
 }
 
 fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
-    let error = match Cli::command().try_get_matches_from(argv) {
+    let mut command = Cli::command();
+    let error = match command.try_get_matches_from_mut(argv) {
         Ok(matches) => {
             let mut cli = Cli::from_arg_matches(&matches).expect("parsed command");
             if let Command::Grep(args) = &mut cli.command {
@@ -321,159 +331,7 @@ fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
             ExitCode::FAILURE
         });
     }
-    if argv.get(1).is_some_and(|arg| arg == "login")
-        && error
-            .get(ContextKind::InvalidArg)
-            .is_some_and(|arg| arg.to_string() == "--port <port>")
-    {
-        if error.kind() == ErrorKind::ValueValidation {
-            let value = error
-                .get(ContextKind::InvalidValue)
-                .map(ToString::to_string)
-                .unwrap_or_default();
-            eprintln!(
-                "error: option '--port <port>' argument '{value}' is invalid. {}",
-                auth::PORT_REQUIREMENT
-            );
-            return Err(ExitCode::FAILURE);
-        }
-        if error.kind() == ErrorKind::InvalidValue {
-            eprintln!("error: option '--port <port>' argument missing");
-            return Err(ExitCode::FAILURE);
-        }
-    }
-    let example = argv.get(1).is_some_and(|arg| arg == "example");
-    let grep = argv.get(1).is_some_and(|arg| arg == "grep");
-    let read = argv.get(1).is_some_and(|arg| arg == "read");
-    let list = argv.get(1).is_some_and(|arg| arg == "list");
-    let research = argv.get(1).is_some_and(|arg| arg == "research");
-    let search = argv.get(1).is_some_and(|arg| arg == "search");
-    let search_status = argv.get(1).is_some_and(|arg| arg == "search-status");
-    let settings = argv.get(1).is_some_and(|arg| arg == "settings");
-    let doctor = argv.get(1).is_some_and(|arg| arg == "doctor");
-    let package_info =
-        argv.get(1).is_some_and(|arg| arg == "pkg") && argv.get(2).is_some_and(|arg| arg == "info");
-    let json = argv
-        .iter()
-        .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "--json");
-    if settings
-        || ((example
-            || grep
-            || package_info
-            || read
-            || list
-            || research
-            || search
-            || search_status
-            || doctor)
-            && json)
-    {
-        let message = match error.kind() {
-            ErrorKind::MissingRequiredArgument => {
-                let name = if example {
-                    "query"
-                } else if package_info {
-                    "spec"
-                } else if list {
-                    "target"
-                } else if search_status {
-                    "search-ref"
-                } else if settings {
-                    if error
-                        .get(ContextKind::InvalidArg)
-                        .is_some_and(|args| args.to_string().contains("<key>"))
-                    {
-                        "key"
-                    } else {
-                        "values"
-                    }
-                } else if search {
-                    if error
-                        .get(ContextKind::InvalidArg)
-                        .is_some_and(|args| args.to_string().contains("<QUERY>"))
-                    {
-                        "query"
-                    } else {
-                        "in"
-                    }
-                } else if error
-                    .get(ContextKind::InvalidArg)
-                    .is_some_and(|args| args.to_string().contains("<PATTERN>"))
-                {
-                    "pattern"
-                } else {
-                    "targets"
-                };
-                if search && name == "in" {
-                    "Provide at least one --in target.".into()
-                } else {
-                    format!("error: missing required argument '{name}'")
-                }
-            }
-            ErrorKind::ValueValidation
-                if example
-                    && error
-                        .get(ContextKind::InvalidArg)
-                        .is_some_and(|arg| arg.to_string().starts_with("--license ")) =>
-            {
-                let value = error
-                    .get(ContextKind::InvalidValue)
-                    .map(ToString::to_string)
-                    .unwrap_or_default();
-                format!(
-                    "error: option '--license <mode>' argument '{value}' is invalid. Allowed choices are strict, yolo, custom."
-                )
-            }
-            ErrorKind::InvalidValue | ErrorKind::ValueValidation
-                if research
-                    && error
-                        .get(ContextKind::InvalidArg)
-                        .is_some_and(|arg| arg.to_string().starts_with("--source-format "))
-                    && error.get(ContextKind::InvalidValue).is_some() =>
-            {
-                let value = error
-                    .get(ContextKind::InvalidValue)
-                    .map(ToString::to_string)
-                    .unwrap_or_default();
-                format!(
-                    "error: option '--source-format <format>' argument '{value}' is invalid. Allowed choices are cli, url."
-                )
-            }
-            ErrorKind::InvalidSubcommand if settings => {
-                let mut operands = argv
-                    .iter()
-                    .skip(2)
-                    .filter(|arg| *arg != "--json" && *arg != "--");
-                let first = operands.next();
-                let (command, count) = if first.is_some_and(|arg| arg == "terms") {
-                    ("terms", operands.count())
-                } else {
-                    ("settings", 1 + operands.count())
-                };
-                format!(
-                    "error: too many arguments for '{command}'. Expected 0 arguments but got {count}."
-                )
-            }
-            ErrorKind::UnknownArgument => error.get(ContextKind::InvalidArg).map_or_else(
-                || "error: unknown option".into(),
-                |arg| format!("error: unknown option '{arg}'"),
-            ),
-            _ => error
-                .to_string()
-                .lines()
-                .next()
-                .unwrap_or("error: invalid arguments")
-                .to_owned(),
-        };
-        if json {
-            eprintln!("{}", configuration(&message).json());
-        } else {
-            eprintln!("{message}");
-        }
-    } else {
-        let _ = error.print();
-    }
+    parser_error::print(&command, argv, &error);
     Err(ExitCode::FAILURE)
 }
 
@@ -779,6 +637,10 @@ mod tests {
             (
                 "doctor",
                 "Diagnoses local configuration and credential storage.",
+            ),
+            (
+                "init",
+                "Setup handles sign-in after the user chooses tools.",
             ),
             ("mcp", "Setup instructions and stdio never start sign-in."),
             (

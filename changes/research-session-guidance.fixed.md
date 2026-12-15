@@ -3,4 +3,4 @@
 "@githits/mcp": patch
 ---
 
-- **Research** - The CLI and MCP now explain that checking Agent sessions for an interrupted answer requires a project that saves sessions. Running Research again may use more credits. Access denials explain how to check project access and personal terms.
+- **Research** - The CLI and MCP explain that a timed-out request may still use credits and identify any IDs to include when contacting support. Access denials explain how to check project access and personal terms.

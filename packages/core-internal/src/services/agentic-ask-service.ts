@@ -118,7 +118,7 @@ export class AgenticAskHttpError extends Error {
 }
 
 const UNCERTAIN =
-  "The run may have completed. Running it again may use more credits.";
+  "The run may have completed, so it may still use credits. Running it again may use more credits.";
 export class AgenticAskInterruptedError extends Error {
   constructor(
     readonly toolCallId?: string,

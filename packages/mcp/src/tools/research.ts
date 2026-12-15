@@ -134,7 +134,6 @@ export function createResearchTool(
         const failure = mapAgenticAskError(
           error,
           "threadId" in subject ? subject.threadId : undefined,
-          service.appUrl,
         );
         if (isTextFormat(args.format)) {
           const result = mcpMappedErrorResult(

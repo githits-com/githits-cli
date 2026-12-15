@@ -12,6 +12,7 @@ import {
   describeConfigAsUnchanged,
   formatCliCommand,
   formatConfigPath,
+  formatPiRemovalRecovery,
   renderChangeRows,
   wrapInitProse,
 } from "./setup-format.js";
@@ -82,6 +83,25 @@ describe("formatConfigPath", () => {
     const fs = fsWith("", "");
     expect(formatConfigPath("/home/user/.cursor/mcp.json", fs)).toBe(
       "/home/user/.cursor/mcp.json",
+    );
+  });
+});
+
+describe("formatPiRemovalRecovery", () => {
+  it("quotes the resolved executable in both commands", () => {
+    const recovery = formatPiRemovalRecovery("/global & tools/pi", "linux");
+    expect(recovery).toContain("'/global & tools/pi' list");
+    expect(recovery).toEndWith(
+      "\n\n  '/global & tools/pi' remove npm:pi-mcp-adapter",
+    );
+  });
+  it("invokes a Windows path with PowerShell quoting", () => {
+    const recovery = formatPiRemovalRecovery(
+      "C:\\User's tools\\pi.cmd",
+      "win32",
+    );
+    expect(recovery).toEndWith(
+      "\n\n  & 'C:\\User''s tools\\pi.cmd' remove npm:pi-mcp-adapter",
     );
   });
 });

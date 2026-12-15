@@ -1,3 +1,5 @@
+mod batch;
+pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod project;
 mod text;
 

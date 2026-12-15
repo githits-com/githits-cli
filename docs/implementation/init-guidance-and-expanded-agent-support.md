@@ -158,10 +158,38 @@ a linked instruction target when only the GitHits block remains; it retains the
 user-managed link. Ordinary empty instruction files are removed. Setup executors
 own this policy; credential storage keeps its own write semantics.
 
+Setup requires valid UTF-8 in agent configuration files and managed instruction
+files such as AGENTS.md. Uninstall may decode invalid bytes with replacement
+characters solely to confirm there is no GitHits entry or instruction block.
+Only strictly decoded text can be edited. Setup
+reports a dangling file or ancestor link and its missing target before creating
+directories. Removal treats a missing target as unconfigured. Both operations
+leave invalid text and dangling links untouched. File recovery messages give
+the repair step and a retry command. Atomic writes retain existing Unix
+permission bits even under a restrictive umask. New configs use mode 0600.
+
 Pi keeps its adapter installation and user `lifecycle: eager` / `directTools:
 true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
 the same project GitHits entry; review/detection disclose that changing it
 affects both hosts. Other scopes and unrelated server entries are preserved.
+
+Pi user checks ignore the project section of `pi list` and diagnostics
+about project settings. Project setup can use an adapter in either scope.
+A positive package listing establishes presence. A failed list or a
+settings warning for a relevant scope cannot establish absence. User
+uninstall checks both the file and adapter after the removal steps,
+including when Pi reports the package is already absent. Missing Pi and
+project removal use file-only cleanup.
+
+## Configuration diagnostics
+
+The TypeScript file handlers report syntax errors with the path, format
+and available one-based line and column. JSON and JSONC share the final
+JSONC parser location. Omit the position when the parser supplies none.
+Parser messages and YAML warnings can quote unrelated settings, so keep
+them out of command output during detection, editing and verification.
+The earlier setup preflight still reports a generic failed check. Direct
+agent command failures retain their own diagnostics.
 
 ## JSON and JSONC configuration edits
 
@@ -282,6 +310,12 @@ Setup and uninstall use the YAML parser's source ranges to edit GitHits in
 and the file's line endings. New entries go at the end of the mapping before
 footer comments. Block mappings use the first nested block's indentation
 (default two spaces). Flow mappings keep their trailing comma convention.
+When replacing a quoted key in compact JSON-style YAML, separate its new
+plain key and flow value with a colon and space. A block entry ends after its
+last field and any comments indented deeper than the server key. Those
+comments go with the entry during replacement or removal. Comments aligned
+with server keys stay in place. Preserve trailing newlines in neighboring
+literal and folded strings (`|+` and `>+`) when deleting a server.
 Removing the last server leaves an explicit empty mapping. Block mappings
 become `{}` and flow mappings keep the spacing inside their braces.
 The editor parses the result and compares it with the requested change before

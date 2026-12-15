@@ -1,9 +1,4 @@
-import {
-  getNodeValue,
-  type ParseError,
-  parseTree,
-  printParseErrorCode,
-} from "jsonc-parser";
+import { getNodeValue, type ParseError, parseTree } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 import {
   type Document,
@@ -12,10 +7,18 @@ import {
   parseDocument,
   parse as parseYaml,
   type YAMLMap,
+  YAMLParseError,
 } from "yaml";
 import { version } from "../../../package.json";
+import {
+  invalidConfig,
+  invalidToml,
+} from "../../services/config-diagnostics.js";
 import type { ExecResult, ExecService } from "../../services/exec-service.js";
-import type { FileSystemService } from "../../services/filesystem-service.js";
+import {
+  type FileSystemService,
+  InvalidUtf8Error,
+} from "../../services/filesystem-service.js";
 import {
   isManagedSkillCurrent,
   renderManagedSkillContent,
@@ -43,6 +46,7 @@ import { editJsonServer } from "./json-server-edit.js";
 import {
   describeConfigAsUnchanged,
   formatCliCommand,
+  formatConfigPath,
   type SetupChange,
   type UninstallChange,
 } from "./setup-format.js";
@@ -129,7 +133,7 @@ export type ManagedBlockRemoveResult =
 export type ConfigUninstallCheckResult =
   | { status: "configured" }
   | { status: "not_configured" }
-  | { status: "failed"; message: string };
+  | { status: "failed"; message: string; invalidUtf8?: boolean };
 
 export type ConfigFormat = "json" | "jsonc" | "invalid";
 
@@ -188,6 +192,15 @@ function ensureTrailingNewline(content: string): string {
     : `${content}\n`;
 }
 
+function configParseFailure(
+  path: string,
+  detail: string,
+  fs: FileSystemService,
+  command: "setup" | "uninstall",
+): string {
+  return `\`${formatConfigPath(path, fs)}\` ${detail}. It was left unchanged. Fix the file, then run ${command} again.`;
+}
+
 function parseConfigObject(content: string): ParsedConfigResult {
   const normalizedContent = normalizeConfigContent(content);
 
@@ -204,14 +217,14 @@ function parseConfigObject(content: string): ParsedConfigResult {
     if (!isPlainObject(parsed)) {
       return {
         format: "invalid",
-        error: "Config file root is not a JSON object",
+        error: "is not a JSON object",
       };
     }
     return {
       format: "json",
       value: parsed,
     };
-  } catch (jsonError) {
+  } catch {
     const parseErrors: ParseError[] = [];
     const tree = parseTree(normalizedContent, parseErrors, {
       allowTrailingComma: true,
@@ -220,15 +233,19 @@ function parseConfigObject(content: string): ParsedConfigResult {
     });
 
     if (!tree || parseErrors.length > 0) {
-      const firstParseError = parseErrors[0];
-      const strictErrorMessage =
-        jsonError instanceof Error ? jsonError.message : String(jsonError);
-      const jsoncDetail = firstParseError
-        ? `${printParseErrorCode(firstParseError.error)} at offset ${firstParseError.offset}`
-        : "Unknown parse error";
+      const offset = parseErrors[0]?.offset;
+      const lines =
+        offset === undefined
+          ? undefined
+          : normalizedContent.slice(0, offset).split(/\r\n|\r|\n/);
+      const lastLine = lines?.at(-1);
       return {
         format: "invalid",
-        error: `Invalid JSON: ${strictErrorMessage}. JSONC parse error: ${jsoncDetail}`,
+        error: invalidConfig(
+          "JSON or JSONC",
+          lines?.length,
+          lastLine === undefined ? undefined : lastLine.length + 1,
+        ),
       };
     }
 
@@ -237,7 +254,7 @@ function parseConfigObject(content: string): ParsedConfigResult {
     if (!isPlainObject(parsed)) {
       return {
         format: "invalid",
-        error: "Config file root is not a JSON object",
+        error: "is not a JSON object",
       };
     }
 
@@ -255,17 +272,17 @@ function parseYamlConfigObject(content: string): ParsedConfigObjectResult {
   }
 
   try {
-    const parsed = parseYaml(normalizedContent);
+    const parsed = parseYaml(normalizedContent, { logLevel: "error" });
     if (parsed === null || parsed === undefined) {
       return { value: {} };
     }
     if (!isPlainObject(parsed)) {
-      return { error: "Config file root is not a YAML object" };
+      return { error: "is not a YAML object" };
     }
     return { value: parsed as Record<string, unknown> };
   } catch (err) {
     return {
-      error: `Invalid YAML: ${err instanceof Error ? err.message : String(err)}`,
+      error: formatYamlError(err),
     };
   }
 }
@@ -279,21 +296,20 @@ function parseTomlConfigObject(content: string): ParsedConfigObjectResult {
   try {
     const parsed = parseToml(normalizedContent);
     if (!isPlainObject(parsed)) {
-      return { error: "Config file root is not a TOML object" };
+      return { error: "is not a TOML object" };
     }
     return { value: parsed as Record<string, unknown> };
   } catch (err) {
     return {
-      error: `Invalid TOML: ${err instanceof Error ? err.message : String(err)}`,
+      error: invalidToml(err),
     };
   }
 }
 
 function formatYamlError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
+  const position =
+    error instanceof YAMLParseError ? error.linePos?.[0] : undefined;
+  return invalidConfig("YAML", position?.line, position?.col);
 }
 
 function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
@@ -302,11 +318,11 @@ function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
 
   let doc: Document.Parsed;
   try {
-    doc = parseDocument(source, { keepSourceTokens: true });
+    doc = parseDocument(source, { keepSourceTokens: true, logLevel: "error" });
   } catch (err) {
     return {
       status: "error",
-      error: `Invalid YAML: ${formatYamlError(err)}`,
+      error: formatYamlError(err),
     };
   }
 
@@ -314,7 +330,7 @@ function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
     const firstError = doc.errors[0];
     return {
       status: "error",
-      error: `Invalid YAML: ${formatYamlError(firstError)}`,
+      error: formatYamlError(firstError),
     };
   }
 
@@ -322,7 +338,7 @@ function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
   if (!contents || !isMap(contents)) {
     return {
       status: "error",
-      error: "Config file root is not a YAML object",
+      error: "is not a YAML object",
     };
   }
 
@@ -334,7 +350,7 @@ function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
 }
 
 function toYamlConfigShapeError(serversKey: string): string {
-  return `"${serversKey}" is not a YAML object`;
+  return `has a "${serversKey}" entry that is not a YAML object`;
 }
 
 function toYamlKeyString(key: unknown): string | null {
@@ -718,6 +734,7 @@ export function getMatchingServerKeys(
 
 /** Result of executing a setup operation */
 export interface SetupResult {
+  retrySetup?: boolean;
   status: "success" | "already_configured" | "failed";
   /** Human-readable message describing the outcome */
   message: string;
@@ -731,6 +748,7 @@ export interface SetupResult {
 
 /** Result of executing an uninstall operation */
 export interface UninstallResult {
+  invalidUtf8?: boolean;
   status: "removed" | "not_configured" | "failed";
   /** Human-readable message describing the outcome */
   message: string;
@@ -813,7 +831,7 @@ export function mergeServerConfig(
   ) {
     return {
       status: "parse_error",
-      error: `"${serversKey}" is not a ${getConfigObjectFormatName(format)} object`,
+      error: `has a "${serversKey}" entry that is not a ${getConfigObjectFormatName(format)} object`,
     };
   }
 
@@ -882,7 +900,7 @@ export function removeServerConfig(
   ) {
     return {
       status: "parse_error",
-      error: `"${serversKey}" is not a ${getConfigObjectFormatName(format)} object`,
+      error: `has a "${serversKey}" entry that is not a ${getConfigObjectFormatName(format)} object`,
     };
   }
 
@@ -1026,7 +1044,7 @@ export async function isAlreadyConfigured(
   fs: FileSystemService,
 ): Promise<boolean> {
   try {
-    const content = await fs.readFile(config.configPath);
+    const content = await fs.readFile(config.configPath, "strict");
     const parsedConfig = parseConfigObjectForFormat(content, config.format);
     if ("error" in parsedConfig) {
       return false;
@@ -1061,17 +1079,13 @@ export async function isAlreadyConfigured(
 export async function getConfigSetupCheckStatus(
   config: ConfigFileSetup,
   fs: FileSystemService,
+  onFileError?: (message: string) => void,
 ): Promise<SetupCheckStatus> {
   let content: string;
   try {
-    content = await fs.readFile(config.configPath);
+    content = await fs.readFile(config.configPath, "strict");
   } catch (error) {
-    return error &&
-      typeof error === "object" &&
-      "code" in error &&
-      error.code === "ENOENT"
-      ? "not_configured"
-      : "probe_failed";
+    return fileReadStatus(error, config.configPath, fs, onFileError);
   }
   return classifyConfigSetupContent(config, content);
 }
@@ -1136,6 +1150,35 @@ export async function isConfiguredForUninstall(
   );
 }
 
+// A lossy read may establish absence, never supply content to an editor.
+export async function absentForRemoval(
+  fs: FileSystemService,
+  check: ConfigFileSetup | ManagedBlockSetup | FileSetupCheck,
+): Promise<boolean> {
+  try {
+    const path =
+      "kind" in check
+        ? check.path
+        : check.method === "managed-block"
+          ? check.targetPath
+          : check.configPath;
+    const text = await fs.readFile(path);
+    if ("kind" in check)
+      return check.evaluateContent(text) === "not_configured";
+    if (check.method === "managed-block") {
+      // UTF-16 adds NULs between ASCII marker bytes and its BOM decodes
+      // as replacement characters. Strip these only for the absence check.
+      const probe = text.replaceAll("\0", "").replace(/^\uFFFD+/, "");
+      return !getManagedBlockRegex(check.marker).test(
+        normalizeConfigContent(probe),
+      );
+    }
+    return inspectRemovalContent(check, text, fs).status === "not_configured";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Inspect config file uninstallability without writing.
  * Preserves read/parse failures so callers can surface them to users.
@@ -1143,47 +1186,70 @@ export async function isConfiguredForUninstall(
 export async function getConfigUninstallCheckStatus(
   config: ConfigFileSetup,
   fs: FileSystemService,
+  retryCommand?: string,
 ): Promise<ConfigUninstallCheckResult> {
   try {
-    const content = await fs.readFile(config.configPath);
-    const parsedConfig = parseConfigObjectForFormat(content, config.format);
-    if ("error" in parsedConfig) {
-      return {
-        status: "failed",
-        message: `Cannot parse ${config.configPath}: ${parsedConfig.error}. File left unchanged.`,
-      };
-    }
-
-    const servers = parsedConfig.value[config.serversKey];
-    if (servers === undefined || servers === null) {
-      return { status: "not_configured" };
-    }
-    if (
-      typeof servers !== "object" ||
-      servers === null ||
-      Array.isArray(servers)
-    ) {
-      return {
-        status: "failed",
-        message: `Cannot parse ${config.configPath}: "${config.serversKey}" is not a ${getConfigObjectFormatName(config.format)} object. File left unchanged.`,
-      };
-    }
-
-    const hasEntry =
-      getMatchingServerKeys(
-        servers as Record<string, unknown>,
-        config.serverName,
-      ).length > 0;
-    return { status: hasEntry ? "configured" : "not_configured" };
+    const content = await fs.readFile(config.configPath, "strict");
+    return inspectRemovalContent(config, content, fs);
   } catch (err) {
+    if (err instanceof InvalidUtf8Error && (await absentForRemoval(fs, config)))
+      return { status: "not_configured" };
     if (err instanceof Error && "code" in err && err.code === "ENOENT") {
       return { status: "not_configured" };
     }
     return {
       status: "failed",
-      message: `Cannot read ${config.configPath}: ${err instanceof Error ? err.message : String(err)}`,
+      invalidUtf8: err instanceof InvalidUtf8Error,
+      message:
+        err instanceof InvalidUtf8Error
+          ? removalEncodingMessage(err.path, fs, retryCommand)
+          : `Cannot read ${config.configPath}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
+}
+
+function inspectRemovalContent(
+  config: ConfigFileSetup,
+  content: string,
+  fs: FileSystemService,
+): ConfigUninstallCheckResult {
+  const parsedConfig = parseConfigObjectForFormat(content, config.format);
+  if ("error" in parsedConfig) {
+    return {
+      status: "failed",
+      message: configParseFailure(
+        config.configPath,
+        parsedConfig.error,
+        fs,
+        "uninstall",
+      ),
+    };
+  }
+
+  const servers = parsedConfig.value[config.serversKey];
+  if (servers === undefined || servers === null) {
+    return { status: "not_configured" };
+  }
+  if (
+    typeof servers !== "object" ||
+    servers === null ||
+    Array.isArray(servers)
+  ) {
+    return {
+      status: "failed",
+      message: configParseFailure(
+        config.configPath,
+        `has a "${config.serversKey}" entry that is not a ${getConfigObjectFormatName(config.format)} object`,
+        fs,
+        "uninstall",
+      ),
+    };
+  }
+
+  const hasEntry =
+    getMatchingServerKeys(servers as Record<string, unknown>, config.serverName)
+      .length > 0;
+  return { status: hasEntry ? "configured" : "not_configured" };
 }
 
 /**
@@ -1210,9 +1276,10 @@ export async function getSetupCheckStatus(
   fs: FileSystemService,
   execService: ExecService,
   trace?: { agentId: string; phase: string },
+  onFileError?: (message: string) => void,
 ): Promise<SetupCheckStatus> {
   if (config.method === "config-file") {
-    return getConfigSetupCheckStatus(config, fs);
+    return getConfigSetupCheckStatus(config, fs, onFileError);
   }
 
   if (config.method === "skill") {
@@ -1231,12 +1298,20 @@ export async function getSetupCheckStatus(
     if (!config.check) {
       return "not_configured";
     }
-    return dispatchSetupCheck(config.check, fs, execService, trace);
+    return dispatchSetupCheck(
+      config.check,
+      fs,
+      execService,
+      trace,
+      onFileError,
+    );
   }
 
   const statuses: SetupCheckStatus[] = [];
   for (const step of config.steps) {
-    statuses.push(await getSetupCheckStatus(step, fs, execService, trace));
+    statuses.push(
+      await getSetupCheckStatus(step, fs, execService, trace, onFileError),
+    );
   }
   if (statuses.some((status) => status === "probe_failed")) {
     return "probe_failed";
@@ -1283,7 +1358,7 @@ async function isManagedBlockAlreadyConfigured(
   fs: FileSystemService,
 ): Promise<boolean> {
   try {
-    const content = await fs.readFile(setup.targetPath);
+    const content = await fs.readFile(setup.targetPath, "strict");
     return (
       mergeManagedBlock(
         content,
@@ -1404,6 +1479,7 @@ export async function dispatchSetupCheck(
   fileSystem: FileSystemService,
   execService: ExecService,
   trace?: { agentId: string; phase: string },
+  onFileError?: (message: string) => void,
 ): Promise<SetupCheckStatus> {
   if (check.kind === "command") {
     return getCliCheckStatus(check, execService, fileSystem, trace);
@@ -1420,9 +1496,14 @@ export async function dispatchSetupCheck(
 
   let content: string;
   try {
-    content = await fileSystem.readFile(check.path);
+    content = await fileSystem.readFile(check.path, "strict");
   } catch (error) {
-    const status = getFileCheckReadStatus(error);
+    const status = await fileReadStatus(
+      error,
+      check.path,
+      fileSystem,
+      onFileError,
+    );
     if (trace) {
       traceProbeEnd({
         agentId: trace.agentId,
@@ -1462,13 +1543,29 @@ export async function dispatchSetupCheck(
   }
 }
 
-function getFileCheckReadStatus(error: unknown): SetupCheckStatus {
+// A missing target is absent for removal, but setup must stop before auth or CLI cleanup.
+async function fileReadStatus(
+  error: unknown,
+  path: string,
+  fs: FileSystemService,
+  onFileError?: (message: string) => void,
+): Promise<SetupCheckStatus> {
+  if (error instanceof InvalidUtf8Error)
+    onFileError?.(encodingMessage(error.path, fs));
   if (
     typeof error === "object" &&
     error !== null &&
     "code" in error &&
     error.code === "ENOENT"
   ) {
+    if (onFileError) {
+      try {
+        const problem = await linkProblem(path, fs);
+        if (problem) onFileError(problem);
+      } catch {
+        return "probe_failed";
+      }
+    }
     return "not_configured";
   }
   return "probe_failed";
@@ -1484,6 +1581,7 @@ const ALREADY_EXISTS_PATTERNS = [
 
 /** Patterns in CLI output that indicate GitHits was already absent */
 const ALREADY_ABSENT_PATTERNS = [
+  /no matching package found for npm:pi-mcp-adapter\b/i,
   /(?:plugin|extension|server|mcp server)\s+["']?githits["']?\s+(?:was\s+)?not\s+found/i,
   /["']?githits["']?\s+(?:plugin|extension|server)?\s*(?:does\s+not\s+exist|is\s+not\s+installed|not\s+installed)/i,
   /(?:package\s+)?["']?pi-mcp-adapter["']?\s+(?:(?:is\s+)?not\s+installed|not\s+found)/i,
@@ -1825,6 +1923,42 @@ async function executeUninstallStep(
   return executeManagedBlockUninstall(step, fs);
 }
 
+function encodingMessage(
+  path: string,
+  fs: FileSystemService,
+  unchanged = "Nothing was changed.",
+): string {
+  return `\`${formatConfigPath(path, fs)}\` is not valid UTF-8 text. ${unchanged} Save it as UTF-8`;
+}
+
+function removalEncodingMessage(
+  path: string,
+  fs: FileSystemService,
+  projectRetry?: string,
+): string {
+  // Project summaries already prefix each failure with its path.
+  if (projectRetry)
+    return `This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8, then run \`${projectRetry}\` again.`;
+  return encodingMessage(path, fs);
+}
+
+export async function linkProblem(
+  path: string,
+  fs: FileSystemService,
+  unchanged = "Nothing was changed.",
+): Promise<string | undefined> {
+  const missing = await fs.danglingLink(path);
+  if (!missing) return;
+  const config = formatConfigPath(path, fs);
+  const target = formatConfigPath(missing.target, fs);
+  const link = formatConfigPath(missing.link, fs);
+  const context =
+    path === missing.link ? "" : `Cannot configure \`${config}\`. `;
+  const restore =
+    path === missing.link ? `\`${target}\`` : `the \`${target}\` folder`;
+  return `${context}The link \`${link}\` points to \`${target}\`, which is missing. ${unchanged} Restore ${restore} or remove the link`;
+}
+
 /** Preserve linked agent config/instruction documents; credential writes are separate. */
 async function writeAgentFile(
   path: string,
@@ -1854,16 +1988,18 @@ export async function executeConfigFileSetup(
   fs: FileSystemService,
 ): Promise<SetupResult> {
   try {
-    // Ensure parent directory exists
-    const parentDir = fs.getDirname(setup.configPath);
-    await fs.ensureDir(parentDir);
-
     // Read existing content or start fresh
     let existingContent = "";
     let fileExisted = true;
     try {
-      existingContent = await fs.readFile(setup.configPath);
+      existingContent = await fs.readFile(setup.configPath, "strict");
     } catch (err) {
+      if (err instanceof InvalidUtf8Error)
+        return {
+          status: "failed",
+          message: encodingMessage(err.path, fs),
+          retrySetup: true,
+        };
       // ENOENT is expected for new files
       if (
         !(err instanceof Error) ||
@@ -1875,6 +2011,10 @@ export async function executeConfigFileSetup(
           message: `Cannot read ${setup.configPath}: ${err instanceof Error ? err.message : String(err)}`,
         };
       }
+      const problem = await linkProblem(setup.configPath, fs);
+      if (problem)
+        return { status: "failed", retrySetup: true, message: problem };
+      await fs.ensureDir(fs.getDirname(setup.configPath));
       fileExisted = false;
     }
 
@@ -1900,7 +2040,12 @@ export async function executeConfigFileSetup(
     if (result.status === "parse_error") {
       return {
         status: "failed",
-        message: `Cannot parse ${setup.configPath}: ${result.error}. File left unchanged.`,
+        message: configParseFailure(
+          setup.configPath,
+          result.error,
+          fs,
+          "setup",
+        ),
       };
     }
 
@@ -2013,13 +2158,21 @@ export async function executeManagedBlockSetup(
   fs: FileSystemService,
 ): Promise<SetupResult> {
   try {
-    await fs.ensureDir(fs.getDirname(setup.targetPath));
-
     let existingContent = "";
     let fileExisted = true;
     try {
-      existingContent = await fs.readFile(setup.targetPath);
+      existingContent = await fs.readFile(setup.targetPath, "strict");
     } catch (err) {
+      if (err instanceof InvalidUtf8Error)
+        return {
+          status: "failed",
+          retrySetup: true,
+          message: encodingMessage(
+            err.path,
+            fs,
+            "This file was left unchanged.",
+          ),
+        };
       if (
         !(err instanceof Error) ||
         !("code" in err) ||
@@ -2030,6 +2183,14 @@ export async function executeManagedBlockSetup(
           message: `Cannot read ${setup.targetPath}: ${err instanceof Error ? err.message : String(err)}`,
         };
       }
+      const problem = await linkProblem(
+        setup.targetPath,
+        fs,
+        "This file was left unchanged.",
+      );
+      if (problem)
+        return { status: "failed", retrySetup: true, message: problem };
+      await fs.ensureDir(fs.getDirname(setup.targetPath));
       fileExisted = false;
     }
 
@@ -2134,13 +2295,17 @@ export async function executeCompositeSetup(
 export async function executeConfigFileUninstall(
   setup: ConfigFileSetup,
   fs: FileSystemService,
+  retryCommand?: string,
 ): Promise<UninstallResult> {
   try {
     let existingContent = "";
     try {
-      existingContent = await fs.readFile(setup.configPath);
+      existingContent = await fs.readFile(setup.configPath, "strict");
     } catch (err) {
-      if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+      if (
+        (err instanceof Error && "code" in err && err.code === "ENOENT") ||
+        (err instanceof InvalidUtf8Error && (await absentForRemoval(fs, setup)))
+      ) {
         return {
           status: "not_configured",
           message: `GitHits not configured in ${setup.configPath}`,
@@ -2153,6 +2318,12 @@ export async function executeConfigFileUninstall(
           ],
         };
       }
+      if (err instanceof InvalidUtf8Error)
+        return {
+          status: "failed",
+          invalidUtf8: true,
+          message: removalEncodingMessage(err.path, fs, retryCommand),
+        };
       return {
         status: "failed",
         message: `Cannot read ${setup.configPath}: ${err instanceof Error ? err.message : String(err)}`,
@@ -2179,7 +2350,12 @@ export async function executeConfigFileUninstall(
     if (result.status === "parse_error") {
       return {
         status: "failed",
-        message: `Cannot parse ${setup.configPath}: ${result.error}. File left unchanged.`,
+        message: configParseFailure(
+          setup.configPath,
+          result.error,
+          fs,
+          "uninstall",
+        ),
       };
     }
 
@@ -2259,9 +2435,12 @@ export async function executeManagedBlockUninstall(
   try {
     let existingContent = "";
     try {
-      existingContent = await fs.readFile(setup.targetPath);
+      existingContent = await fs.readFile(setup.targetPath, "strict");
     } catch (err) {
-      if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+      if (
+        (err instanceof Error && "code" in err && err.code === "ENOENT") ||
+        (err instanceof InvalidUtf8Error && (await absentForRemoval(fs, setup)))
+      ) {
         return {
           status: "not_configured",
           message: `GitHits guidance not configured in ${setup.targetPath}`,
@@ -2274,6 +2453,14 @@ export async function executeManagedBlockUninstall(
           ],
         };
       }
+      if (err instanceof InvalidUtf8Error)
+        return {
+          status: "failed",
+          invalidUtf8: true,
+          message:
+            encodingMessage(err.path, fs, "This file was left unchanged.") +
+            ".",
+        };
       return {
         status: "failed",
         message: `Cannot read ${setup.targetPath}: ${err instanceof Error ? err.message : String(err)}`,
