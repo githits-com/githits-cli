@@ -61,6 +61,11 @@ impl<'a> AdvisoryRequest<'a> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum AdvisoryError {
+    #[error("Advisory service returned HTTP {status}.")]
+    Http {
+        status: u16,
+        retry_after_seconds: Option<u64>,
+    },
     #[error(transparent)]
     Transport(#[from] ApiError),
     #[error(transparent)]
@@ -121,8 +126,17 @@ impl AdvisoryApi for ApiClient {
         }
         let response = self.send(call, "GET", url.path()).await?;
         if !response.status.is_success() {
-            let problem =
-                response.public_problem(|problem: &mut AdvisoryProblem| &mut problem.common)?;
+            let status = response.status.as_u16();
+            let retry_after_seconds = response.retry_after_seconds;
+            let problem = response
+                .public_problem(|problem: &mut AdvisoryProblem| &mut problem.common)
+                .map_err(|error| match status {
+                    401 | 403 => AdvisoryError::Transport(error),
+                    _ => AdvisoryError::Http {
+                        status,
+                        retry_after_seconds,
+                    },
+                })?;
             return Err(Box::new(problem).into());
         }
         let report: AdvisoryReport =

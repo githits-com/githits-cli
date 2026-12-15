@@ -452,7 +452,7 @@ fn relative_date(value: Option<&str>, now: OffsetDateTime) -> Option<String> {
     Some("just now".into())
 }
 
-pub(crate) fn sanitize(text: &str) -> String {
+pub fn sanitize(text: &str) -> String {
     static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])|[\x00-\x1f\x7f-\x9f]")
             .expect("valid terminal control pattern")

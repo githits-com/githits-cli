@@ -700,6 +700,7 @@ dependencies = [
  "tokio",
  "toml",
  "toml_parser",
+ "unicode-width",
  "uuid",
  "webpki-root-certs",
  "windows-native-keyring-store",

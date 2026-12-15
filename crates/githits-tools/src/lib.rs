@@ -19,6 +19,13 @@ mod search;
 mod upgrade_review;
 mod vulnerabilities;
 
+pub use format::sanitize;
+pub use githits_api::advisory;
+pub use pkg_info::parse_registry;
+pub use vulnerabilities::{
+    encode_uri_component, supports_registry as supports_vulnerabilities, visible_summary,
+};
+
 pub use catalog::{
     McpSkill, ToolAnnotations, ToolDefinition, definitions, grep_definition,
     mcp_session_prerequisite, mcp_skill, quick_start_guide, search_definition, tool_definition,

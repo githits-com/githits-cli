@@ -38,6 +38,7 @@ time = { workspace = true, features = ["formatting", "macros"] }
 tokio = { workspace = true, features = ["net", "process", "signal", "sync", "time"] }
 toml = "1"
 toml_parser = "1.1.7"
+unicode-width = "0.2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]

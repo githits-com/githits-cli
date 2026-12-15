@@ -338,8 +338,8 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
     result
 }
 
-fn advisory_record_url(id: &str) -> String {
-    // Match TypeScript's encodeURIComponent for a single advisory ID.
+/// Match TypeScript's encodeURIComponent for a single path or query component.
+pub fn encode_uri_component(id: &str) -> String {
     let mut encoded = String::new();
     for byte in id.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
@@ -348,6 +348,11 @@ fn advisory_record_url(id: &str) -> String {
             write!(encoded, "%{byte:02X}").expect("writing to a String cannot fail");
         }
     }
+    encoded
+}
+
+fn advisory_record_url(id: &str) -> String {
+    let encoded = encode_uri_component(id);
     if id.starts_with("CVE-") {
         format!("https://www.cve.org/CVERecord?id={encoded}")
     } else if id.starts_with("GHSA-") {
@@ -370,7 +375,11 @@ fn some_items(items: &[String]) -> Option<&[String]> {
 }
 
 pub(super) fn advisory_summary(row: &VulnerabilityAdvisory) -> Option<&str> {
-    row.summary.as_deref().filter(|text| {
+    visible_summary(row.summary.as_deref())
+}
+
+pub fn visible_summary(summary: Option<&str>) -> Option<&str> {
+    summary.filter(|text| {
         !text.is_empty() && !text.trim().eq_ignore_ascii_case("no summary available")
     })
 }

@@ -214,7 +214,7 @@ impl ToolError {
         Self::map_api_error(error, Some(target))
     }
 
-    pub(crate) fn from_batch_api(error: ApiError) -> Self {
+    pub fn from_batch_api(error: ApiError) -> Self {
         Self::map_api_error(error, None)
     }
 

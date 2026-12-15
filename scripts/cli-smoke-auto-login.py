@@ -374,28 +374,28 @@ def check_preparation(server, entry, native):
             )
             assert code == 1 and not stdout and calls == [("GET", DISCOVER), ("POST", "/register")]
             assert json.loads(stderr.splitlines()[-1])["code"] == "AUTH_REQUIRED"
-        for seed in (None, "expired"):
-            code, stdout, stderr, calls = run(
-                server, entry, ["vulns", "bad id", "--json"], seed=seed,
-                overrides={"GITHITS_SESSION_ID": "invalid value"},
-            )
-            assert code == 1 and stderr == "" and not calls
-            assert json.loads(stdout)["results"][0]["diagnostics"][0]["code"] == "VALIDATION_ERROR"
-            code, stdout, stderr, calls = run(
-                server, entry, ["vulns", "CVE-2026-26996", "bad id", "CVE-2026-26996", "--json"],
-                seed=seed, overrides={"GITHITS_SESSION_ID": "invalid value"},
-            )
-            assert code == 1 and stderr == "" and not calls
-            results = json.loads(stdout)["results"]
-            assert [r["diagnostics"][0]["code"] for r in results] == [
-                "INVALID_ARGUMENT", "VALIDATION_ERROR", "INVALID_ARGUMENT",
-            ]
-        code, stdout, stderr, calls = run(
-            server, entry, ["vulns", "bad id", "CVE-2026-26996", "--json"], mode="cancel",
-        )
-        assert code == 1 and not stdout and calls == [("GET", DISCOVER), ("POST", "/register")]
-        assert json.loads(stderr.splitlines()[-1])["code"] == "AUTH_REQUIRED"
 
+    for seed in (None, "expired"):
+        code, stdout, stderr, calls = run(
+            server, entry, ["vulns", "bad id", "--json"], seed=seed,
+            overrides={"GITHITS_SESSION_ID": "invalid value"},
+        )
+        assert code == 1 and stderr == "" and not calls
+        assert json.loads(stdout)["results"][0]["diagnostics"][0]["code"] == "VALIDATION_ERROR"
+        code, stdout, stderr, calls = run(
+            server, entry, ["vulns", "CVE-2026-26996", "bad id", "CVE-2026-26996", "--json"],
+            seed=seed, overrides={"GITHITS_SESSION_ID": "invalid value"},
+        )
+        assert code == 1 and stderr == "" and not calls
+        results = json.loads(stdout)["results"]
+        assert [r["diagnostics"][0]["code"] for r in results] == [
+            "INVALID_ARGUMENT", "VALIDATION_ERROR", "INVALID_ARGUMENT",
+        ]
+    code, stdout, stderr, calls = run(
+        server, entry, ["vulns", "bad id", "CVE-2026-26996", "--json"], mode="cancel",
+    )
+    assert code == 1 and not stdout and calls == [("GET", DISCOVER), ("POST", "/register")]
+    assert json.loads(stderr.splitlines()[-1])["code"] == "AUTH_REQUIRED"
     if native:
         for seed in (None, "expired"):
             code, stdout, stderr, calls = run(

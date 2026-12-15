@@ -1,6 +1,7 @@
 mod batch;
 pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod project;
+pub use project::{encode_uri_component, visible_summary};
 mod text;
 
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
@@ -62,7 +63,7 @@ pub struct VulnerabilityOutcome {
     upgrade_paths: Vec<String>,
 }
 
-pub(crate) fn supports_registry(registry: &str) -> bool {
+pub fn supports_registry(registry: &str) -> bool {
     !registry.eq_ignore_ascii_case("zig")
 }
 
