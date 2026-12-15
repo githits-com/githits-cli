@@ -69,7 +69,7 @@ echo "$RUNS"
               GITHUB_REF: ref,
               GITHUB_REPOSITORY: "test/fixture",
               HTTP_CODE: httpCode,
-              RUN_SHA: dispatch,
+              RUN_SHA: git("rev-parse", "HEAD"),
               RUNS: JSON.stringify({
                 workflow_runs: [
                   {
