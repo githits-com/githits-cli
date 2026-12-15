@@ -110,6 +110,7 @@ impl Environment {
 pub(crate) enum StagedStatus {
     Authenticated,
     Required,
+    Unsaved,
     Unknown,
     InvalidOverride(&'static str),
 }
@@ -142,20 +143,24 @@ pub(crate) async fn staged_status() -> Result<StagedStatus, Failure> {
         }
         let scope = auth_scope();
         let store = session::blocking(move || LocalAuth::configured(scope).map(Arc::new)).await?;
-        let session = session::resolve(store).await?;
-        Ok(if staged_session_active(session.as_ref()) {
-            StagedStatus::Authenticated
-        } else {
-            StagedStatus::Required
-        })
+        staged_session_status(session::resolve_session(store).await?)
     }
     staged_result(check().await)
 }
 
-fn staged_session_active(session: Option<&Credential>) -> bool {
+fn staged_session_status(
+    session: Option<(StoredToken, RefreshSource)>,
+) -> Result<StagedStatus, Failure> {
     // A replacement session held only by this invocation is unusable by
-    // the MCP process the agent will start after setup.
-    session.is_some_and(|session| !matches!(session.refresh, RefreshSource::Unsaved(_)))
+    // the next agent, even if its bearer expired while waiting for storage.
+    match session {
+        None => Ok(StagedStatus::Required),
+        Some((_, RefreshSource::Unsaved(_))) => Ok(StagedStatus::Unsaved),
+        Some((tokens, _)) => {
+            session::usable_bearer(&tokens)?.ok_or_else(expired_credential)?;
+            Ok(StagedStatus::Authenticated)
+        }
+    }
 }
 
 fn staged_result(result: Result<StagedStatus, Failure>) -> Result<StagedStatus, Failure> {
@@ -638,6 +643,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn unsaved_refresh_needs_forced_login_even_after_expiry() {
+        let (_home, store) = storage::tests::session_fixture();
+        let mut tokens = store.load_tokens().unwrap().unwrap();
+        for offset in [-1, 60] {
+            tokens.expires_at =
+                format_timestamp(OffsetDateTime::now_utc() + time::Duration::seconds(offset));
+            let source = RefreshSource::Unsaved(StorageMode::File);
+            let outcome = staged_session_status(Some((tokens.clone(), source)));
+            assert_eq!(staged_result(outcome).unwrap(), StagedStatus::Unsaved);
+        }
+    }
+
     #[tokio::test]
     async fn an_unsaved_proactive_refresh_cannot_refresh_the_stored_session_again() {
         let credential = Credential {
@@ -648,7 +666,6 @@ mod tests {
             credential.refresh_after_terms().await,
             Some(Err(StorageMode::File))
         );
-        assert!(!staged_session_active(Some(&credential)));
     }
 
     #[tokio::test]

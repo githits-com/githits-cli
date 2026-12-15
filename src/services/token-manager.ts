@@ -150,6 +150,13 @@ export class TokenManager implements TokenProvider {
     this.authDiagnostics = deps.authDiagnostics;
   }
 
+  /** A refresh kept only in this process cannot sign in a new agent session. */
+  async savedSignInStatus(): Promise<"authenticated" | "required" | "unsaved"> {
+    const token = await this.getToken();
+    if (this.saveFailure) return "unsaved";
+    return token === undefined ? "required" : "authenticated";
+  }
+
   async getToken(): Promise<string | undefined> {
     return withTelemetrySpan("token-manager.get-token", async () => {
       const activeForceRefresh = this.forceRefreshPromise;

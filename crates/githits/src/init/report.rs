@@ -33,7 +33,7 @@ pub(super) fn manual<'a>(url: &'a str, name: &str, legacy: bool) -> Manual<'a> {
     if legacy {
         instructions.push("Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through githits uninstall.".into());
     }
-    instructions.push("The connector needs action in Claude; do not retry CLI installation to activate it. Disconnect the connector in Claude's connector settings.".into());
+    instructions.push("The connector needs action in Claude; do not retry CLI installation to activate it. To remove GitHits later, disconnect it in Claude's connector settings.".into());
     Manual { url, instructions }
 }
 
@@ -228,6 +228,44 @@ pub(super) fn json(entries: &[Entry<'_>], options: Options) {
 
 const LOGIN: &str = "npx -y githits@latest login";
 const NO_BROWSER: &str = "npx -y githits@latest login --no-browser";
+fn names(agents: Vec<&str>) -> String {
+    match agents.as_slice() {
+        [name] => name.to_string(),
+        [a, b] => format!("{a} and {b}"),
+        [others @ .., last] => format!("{}, and {last}", others.join(", ")),
+        [] => String::new(),
+    }
+}
+
+fn partial_sign_in(result: &Install<'_>) -> String {
+    let failed: Vec<_> = result
+        .agents
+        .iter()
+        .filter(|a| a.status == Status::Failed)
+        .map(|a| a.name)
+        .collect();
+    if let [name] = failed.as_slice() {
+        format!("{name} was not set up. Fix the error above and retry, then sign in.")
+    } else {
+        format!(
+            "{} were not set up. Fix the errors above and retry, then sign in.",
+            names(failed)
+        )
+    }
+}
+
+fn login_commands(status: StagedStatus) -> (&'static str, &'static str) {
+    // An older session can still look valid to login after a refresh failed to save.
+    if status == StagedStatus::Unsaved {
+        (
+            "npx -y githits@latest login --force",
+            "npx -y githits@latest login --force --no-browser",
+        )
+    } else {
+        (LOGIN, NO_BROWSER)
+    }
+}
+
 const FIX: &str = "Fix installation errors before starting sign-in.";
 const NO_CHANGES: &str = "No MCP changes were needed; sign-in was not checked.";
 
@@ -272,6 +310,9 @@ fn invalid_override(reason: &str) -> String {
 pub(super) fn install_json(result: &Install<'_>) {
     let options = result.options;
     let requested = result.requested();
+    let partial =
+        (requested && result.auth == Auth::NotApplicable && result.remote().next().is_some())
+            .then(|| partial_sign_in(result));
     let auth = match result.auth {
         Auth::Cursor => {
             json!({"required":null,"status":"managed_by_cursor","loginCommand":CURSOR_LOGIN,"verificationCommands":["agent mcp list","agent mcp list-tools GitHits"]})
@@ -280,8 +321,9 @@ pub(super) fn install_json(result: &Install<'_>) {
         Auth::Local(StagedStatus::Authenticated) => {
             json!({"required":false,"status":"authenticated"})
         }
-        Auth::Local(StagedStatus::Required) => {
-            json!({"required":true,"status":"required","command":LOGIN,"noBrowserCommand":NO_BROWSER})
+        Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved)) => {
+            let (login, no_browser) = login_commands(status);
+            json!({"required":true,"status":"required","command":login,"noBrowserCommand":no_browser})
         }
         Auth::Local(StagedStatus::InvalidOverride(reason)) => {
             json!({"required":null,"status":"not_checked","reason":invalid_override(reason)})
@@ -290,7 +332,7 @@ pub(super) fn install_json(result: &Install<'_>) {
             json!({"required":null,"status":"not_checked","command":LOGIN,"noBrowserCommand":NO_BROWSER})
         }
         Auth::NotApplicable => {
-            json!({"required":false,"status":"not_applicable","reason":if requested{FIX}else{NO_CHANGES}})
+            json!({"required":false,"status":"not_applicable","reason":partial.as_deref().unwrap_or(if requested { FIX } else {NO_CHANGES})})
         }
     };
     let verify = format!(
@@ -305,8 +347,9 @@ pub(super) fn install_json(result: &Install<'_>) {
     if local && result.remote().any(|a| a.id == "cursor") {
         lines.extend(verification("cursor", "Cursor"));
     }
-    if result.auth == Auth::Local(StagedStatus::Required) {
-        lines.insert(format!("Ask the user before running {LOGIN}."));
+    if let Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved)) = result.auth {
+        let (login, _) = login_commands(status);
+        lines.insert(format!("Ask the user before running {login}."));
         lines.insert("Browser sign-in happens outside chat and terminal input.".into());
         lines.insert(
             "Do not ask the user to paste passwords, tokens, cookies, or GitHits sign-in codes into chat."
@@ -323,7 +366,9 @@ pub(super) fn install_json(result: &Install<'_>) {
     lines.insert(guidance_instruction(result));
     let blocked = requested && result.auth == Auth::NotApplicable;
     if blocked {
-        lines.insert("Fix installation errors before asking the user to sign in.".into());
+        lines.insert(partial.unwrap_or_else(|| {
+            "Fix installation errors before asking the user to sign in.".into()
+        }));
     }
     if local {
         lines.insert(verify.clone());
@@ -411,5 +456,22 @@ pub(super) fn check_issue(id: &str, host: &str, path: &str, scan: &super::status
         format!(
             "Could not read the {host} settings. Check permissions, syntax and the GitHits entry in `{path}`."
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_unsaved_sessions_need_forced_login() {
+        assert_eq!(login_commands(StagedStatus::Required), (LOGIN, NO_BROWSER));
+        assert_eq!(
+            login_commands(StagedStatus::Unsaved),
+            (
+                "npx -y githits@latest login --force",
+                "npx -y githits@latest login --force --no-browser"
+            )
+        );
     }
 }

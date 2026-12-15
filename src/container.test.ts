@@ -16,6 +16,7 @@ import {
   createContainer,
   createLogoutCommandDependencies,
   loadAutoLoginAuthSessionMetadata,
+  readStagedSignIn,
   recordAuthFingerprint,
 } from "./container.js";
 import { AuthConfigError } from "./services/auth-config.js";
@@ -162,6 +163,65 @@ describe("container auth dependencies", () => {
         );
       });
     });
+  });
+
+  it.each([
+    ["   ", "empty_override"],
+    ["\nfixture", "invalid_override"],
+    ["x\ny", "invalid_override"],
+    ["fixture\n", "authenticated"],
+    ["\u2603", "invalid_override"],
+  ] as const)(
+    "checks staged bearer header syntax (case %#)",
+    async (value, expected) => {
+      await withApiToken(value, async () => {
+        await withAuthStorageEnv("invalid", async () => {
+          expect(await readStagedSignIn()).toBe(expected);
+        });
+      });
+    },
+  );
+
+  it("clears a stale auto-login hint when staged setup finds no stored session", async () => {
+    const home = await mkdtemp(join(tmpdir(), "githits-staged-hint-"));
+    const dir = join(home, "githits", "auth");
+    try {
+      await mkdir(dir, { recursive: true });
+      const now = new Date().toISOString();
+      const hint = { createdAt: now, updatedAt: now, expiresAt: null };
+      await writeFile(
+        join(dir, "metadata.json"),
+        JSON.stringify({
+          version: 1,
+          sessions: {
+            "https://mcp.githits.com": hint,
+            "https://mcp-dev.githits.com": hint,
+          },
+        }),
+      );
+      await withEnvVars(
+        {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: home,
+          APPDATA: home,
+          GITHITS_ENV: "prod",
+          GITHITS_AUTH_STORAGE: "file",
+          GITHITS_MCP_URL: undefined,
+          GITHITS_API_TOKEN: undefined,
+        },
+        async () => {
+          expect(await loadAutoLoginAuthSessionMetadata()).toEqual(hint);
+          expect(await readStagedSignIn()).toBe("required");
+          expect(await loadAutoLoginAuthSessionMetadata()).toBeNull();
+          await withEnvVars({ GITHITS_ENV: "dev" }, async () => {
+            expect(await loadAutoLoginAuthSessionMetadata()).toEqual(hint);
+          });
+        },
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it("auth status env-token path bypasses invalid auth storage config", async () => {

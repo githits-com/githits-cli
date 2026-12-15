@@ -343,6 +343,10 @@ def compare_init(commands):
         app = home if os.name == "nt" else (home / "Library/Application Support"
                                             if sys.platform == "darwin" else home / ".config")
         cursor = home / ".cursor/mcp.json"
+        if os.name != "nt":
+            write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
+            unchanged = compare("--install-agents cursor --no-guidance", tty=True)
+            assert b"No MCP changes were needed" in unchanged
         write(cursor, '{"mcpServers":{"GitHits":{"disabled":true}}}')
         detect()
         detect("--no-guidance")
@@ -495,7 +499,12 @@ def compare_install(commands):
             if scenario == "manual":
                 for rel in ("Claude", "Library/Application Support/Claude", ".config/Claude"):
                     (home / rel).mkdir(parents=True)
-            if scenario == "blocked":
+            if scenario == "unchanged-cursor":
+                (home / ".cursor/mcp.json").write_text('{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
+                if "kiro" in ids:
+                    (home / ".kiro/settings").mkdir()
+                    (home / ".kiro/settings/mcp.json").write_text("{")
+            if scenario in ("blocked", "unchanged-cursor"):
                 (home / ".cline/data/settings/cline_mcp_settings.json").write_text("{")
             if scenario == "disabled":
                 (home / ".cline/data/settings/cline_mcp_settings.json").write_text(
@@ -643,6 +652,10 @@ fi
         (" kiro, cursor,kiro ", "--project --local", "guidance"),
         ("cursor,cline", "--no-guidance --skip-login", "blocked"),
         ("cursor,cline", "--no-guidance --remote", "blocked"),
+        ("cursor,cline", "--no-guidance", "unchanged-cursor"),
+        ("cursor,cline,kiro", "--no-guidance", "unchanged-cursor"),
+        ("cline", "--no-guidance", "blank"), ("cline", "--no-guidance", "line-break"),
+        ("cline", "--no-guidance", "proxy"),
         ("cline", "--no-guidance", "environment"), ("cline", "--no-guidance", "malformed"), ("cursor", "--no-guidance", "malformed"),
         ("kiro,cline,cursor", "--remote", ""), ("claude-desktop", "", "manual"), ("claude-desktop,cursor", "--remote", "manual"),
     ]
@@ -660,46 +673,10 @@ fi
                       ("cline,cursor,unknown", "--local --no-guidance", "folder"),
                       ("codex-cli", "--no-guidance --local", "probe"),
                       ("codex-cli", "--no-guidance --local", "codex")])
-    # The paired TS status fix will remove the first two old outcomes.
     # Node replaces invalid bytes before setup can inspect the environment.
-    for scenario, reason in [
-        ("blank", "is set but empty"),
-        ("line-break", "contains a line break"),
-        *([("invalid-utf8", "is not valid UTF-8")] if os.name != "nt" else []),
-    ]:
-        if scenario != "invalid-utf8":
-            old = run_install(commands[0], "cline", "--no-guidance", scenario, True)[0]
-            assert json.loads(old[1])["auth"]["status"] == "authenticated"
-        for structured in (False, True):
-            code, out, err, _ = run_install(commands[1], "cline", "--no-guidance", scenario, structured)[0]
-            assert code == 0 and not err
-            if structured:
-                auth = json.loads(out)["auth"]
-                assert auth["status"] == "not_checked" and "command" not in auth
-                out = auth["reason"]
-            words = " ".join(out.split())
-            assert "GITHITS_API_TOKEN " + reason in words and "unset it" in words
-    for cli, status in zip(commands, ("not_checked", "required")):
-        result = run_install(cli, "cline", "--no-guidance", "proxy", True)[0]
-        assert json.loads(result[1])["auth"]["status"] == status
-
-    # Until the paired TypeScript fix, a failed target still participates in
-    # sign-in selection. Pin both old states, then compare with Cursor alone.
-    cursor = json.loads(run_install(commands[0], "cursor", "--no-guidance", "", True)[0][1])
-    login_text = run_install(commands[0], "cline", "--skip-login", "", False)[0][1]
-    login_text = login_text[login_text.index("  Authentication is still required"):login_text.index("  After a successful")]
-    def corrected(text, flags, structured):
-        hosted = "--remote" in flags
-        if not structured:
-            if hosted:
-                return text
-            assert text.count(login_text) == 1
-            return text.replace(login_text, "")
-        value = json.loads(text)
-        assert value["auth"]["status"] == ("managed_by_host" if hosted else "required")
-        value["auth"] = cursor["auth"]
-        value["instructions"] = [*cursor["instructions"][:-1], value["instructions"][-1]]
-        return json.dumps(value, sort_keys=True, ensure_ascii=False)
+    if os.name != "nt":
+        raw = run_install(commands[1], "cline", "--no-guidance", "invalid-utf8", True)[0]
+        assert "not valid UTF-8" in json.loads(raw[1])["auth"]["reason"]
 
     for ids, flags, scenario in cases:
         for structured in (False, True):
@@ -714,12 +691,26 @@ fi
             for i, (left, right) in enumerate(zip(expected, actual)):
                 label = (ids, flags, scenario, structured, i)
                 assert left[0] == right[0], (label, left[0], right[0])
-                if scenario == "blocked" and ids == "cursor,cline":
-                    assert left[0] == 1
-                    left = (left[0], corrected(left[1], flags, structured), *left[2:])
-                    if "--remote" not in flags:
-                        # Only the old CLI opens the empty local auth store.
-                        assert left[3].pop(str(Path("home/.githits"))) is None
+                if scenario == "manual" and not structured:
+                    assert "Claude Desktop  configured" not in left[1] and "https://claude.ai/directory/githits" in left[1]
+                if scenario in ("blocked", "unchanged-cursor") and ids.startswith("cursor,cline"):
+                    assert left[0] == 1 and "agent mcp login GitHits" in left[1]
+                    if structured and scenario == "blocked":
+                        assert json.loads(left[1])["auth"]["status"] == "managed_by_cursor"
+                    if scenario == "unchanged-cursor":
+                        failure = "Cline and Kiro were not set up." if "kiro" in ids else "Cline was not set up."
+                        assert failure in left[1]
+                        if structured:
+                            result = json.loads(left[1])
+                            assert result["auth"]["reason"] in result["instructions"]
+                if scenario in ("blank", "line-break"):
+                    reason = "is set but empty" if scenario == "blank" else "contains a line break"
+                    assert reason in " ".join(left[1].split())
+                    if structured:
+                        auth = json.loads(left[1])["auth"]
+                        assert auth["status"] == "not_checked" and "command" not in auth
+                if scenario == "proxy" and structured:
+                    assert json.loads(left[1])["auth"]["status"] == "required"
                 for a, b in zip(left[1:3], right[1:3]):
                     if a != b:
                         raise AssertionError((label, "".join(difflib.unified_diff(

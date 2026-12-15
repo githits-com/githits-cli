@@ -833,23 +833,57 @@ out of the transport-neutral tool library.
      means required. Other errors
      mean not checked. Test with fakes, including offline expiry, missing
      client registration and timeout.
-   - Interim difference until the paired TypeScript fix immediately
-     afterward. If local setup fails and only hosted MCP succeeds, the
-     current CLI asks for local sign-in. Report host-managed auth for
-     those successes without querying CLI auth. Decide both hosted-only
-     and Cursor-only from usable MCP changes. Cursor alone gets
-     `managed_by_cursor` including login and verification commands.
-     Update the setup output contract in the paired fix. Preserve the partial
-     failure exit. Assert both versions with Cursor and failed Cline,
-     including the --remote case where TypeScript counts failed hosted
-     targets and reports managed_by_host instead of managed_by_cursor.
-     Render both text and JSON for the paired fix. In that PR omit the
-     manual Desktop success row, retain hosted actions for unchanged
-     tools on partial failure, distinguish unsaved refreshes in TypeScript
-     and wrap staged prose with the verification command on its own line.
-     Match the native override checks and defer proxy validation in TS.
-     Node replaces invalid UTF-8 before setup sees environment variables,
-     so the native-only encoding case stays in the comparison.
+   - **Paired staged sign-in and completion.** Build on the native
+     installation and its isolated comparisons. The published CLI must
+     choose sign-in from successful or already configured MCP outcomes.
+     When any MCP change was requested, count only usable requested
+     outcomes for the top-level sign-in status. Keep each usable hosted
+     agent's next steps visible even if it was already configured and
+     another agent failed. Keep exit 1 for partial failure. Retain the
+     manual Claude Desktop action, omit its checkmarked install row.
+     Apply both completion fixes to both hosts. Explicitly assert no
+     Desktop success row and the presence of the directory action.
+     When unchanged Cursor is usable and Cline fails, assert Cursor
+     steps in text and JSON and scope the failure advice to failed
+     targets so it does not contradict those steps.
+   - Keep local sign-in inspection in the CLI auth dependencies. Reuse
+     the lazy auth status dependencies and TokenManager refresh policy.
+     Inject a status-only read for staged setup. The container owns
+     client construction, TokenManager knows whether a refresh was saved
+     and setup owns the choice of sign-in instructions. Avoid constructing
+     the interactive login container for this local read. Leave general
+     network requests and browser login unchanged.
+     Check the environment selector locally, defer proxy and endpoint
+     checks until a refresh. Return `not_checked` with the specific reason
+     and no login command for blank or invalid header values. An absent
+     or zero-length override uses the stored session. Never echo values.
+     The CLI status reader checks the actual bearer header shape used
+     by TypeScript. Test spaces, a leading or embedded newline, a
+     trailing newline and unsupported characters. Node and Bun accept
+     trailing line breaks, but reject one following the bearer prefix.
+     Native trims surrounding ASCII whitespace before validation.
+     Use the default TokenManager throw policy. An offline expired
+     session or missing client registration means `not_checked`.
+     Preserve keychain timeout after printing setup results.
+   - Both hosts wrap completion prose at terminal width and place the
+     verification command on its own line. Keep machine-readable commands
+     lossless. Compare narrower terminals and redirected output, repeated
+     installs, local and hosted partial outcomes, mixed scopes, manual
+     actions, failed refresh persistence and malformed local settings.
+     Remove interim sign-in adjustments in the comparison. Node replaces
+     non-UTF-8 environment bytes before the CLI sees them, so retain the
+     native encoding case. Keep the independent Pi transport case for
+     the paired probe change. Update the setup output contract and add
+     a CLI patch fragment. The native comparison verifies the assumption
+     that a successful Cursor alongside a failed Cline should yield
+     `managed_by_cursor` in both profiles. Explicit
+     selectors and guidance choices survive retry and verification.
+     An unsaved refresh means sign-in is required for a new process.
+     In both hosts distinguish it from absence and include `--force`
+     on both suggested login commands. A still-valid prior session
+     otherwise makes plain login return early. Test with synthetic
+     refresh and storage results. Update the CLI commands, setup output
+     and Rust workspace guides. Render both hosts for copy review.
    - Choose Pi transport from the file independently of adapter presence.
      The current TypeScript probe can replace a working hosted Claude
      project entry while installing Pi's missing adapter. Compare against
