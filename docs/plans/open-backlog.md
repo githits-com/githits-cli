@@ -154,8 +154,18 @@ a complete response, that becomes a product decision before any limit is added.
 - Coverage separates unassessed statements (null classification) from oversized
   unclassified ones. Both stay visible, so a partly assessed review never reads
   as clean.
+- `items(detail: UpgradeEvidenceDetail! = FULL)` returns one JSON-array scalar
+  without a child selection, which keeps backend memory bounded. `TEXT` matches
+  today's text projection (positions, heading, source, URL, bounded text and
+  context, classification tier, kind and ambiguity). `FULL` adds commits,
+  `sourcePosition`, full statement and context text, confidences, model and
+  formulation. Clients always pass `detail` explicitly and validate every item
+  with the existing statement schema; unknown keys are ignored, and missing
+  required keys, wrong types or unknown enum values are protocol errors. The
+  backend documents the keys in the schema and covers them with a contract test.
 - Compact triage selects counts and coverage only, never `items`. Wire-selection
-  tests assert this for compact and detailed views.
+  tests assert this for compact and detailed views, including the `detail`
+  value for text and JSON views.
 - `riskCoverage` and `migrationGuides` remain sibling fields. Legacy statement
   fields are unchanged.
 
@@ -180,7 +190,10 @@ Acceptance:
 - One request per review batch in every host, compared with the 7-request
   Django baseline.
 - A rich 30-review response under `all` completes inside the existing timeout
-  chain, with backend memory verified by the backend plan.
+  chain, with backend memory verified by the backend plan. A development
+  prototype of the scalar served three overlapping 30-review Django `all`
+  requests at 1,881 to 1,904 MiB of 2,048 MiB; real application qualification
+  is still required.
 - Consumers decode it: the TypeScript CLI and local MCP, the public API relay,
   and the Rust CLI and MCP each complete a 30-review `all` request within the
   timeout chain, with peak memory measured. The hosted MCP server's result
