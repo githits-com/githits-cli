@@ -450,9 +450,7 @@ function formatCommand(command: string, useColors: boolean): string {
 const AGENT_SAFE_CLI = "npx -y githits@latest";
 const AGENT_LOGIN_COMMAND = `${AGENT_SAFE_CLI} login`;
 const INTERACTIVE_CLI = "npx githits@latest";
-const INTERACTIVE_AUTH_STATUS_COMMAND = `${INTERACTIVE_CLI} auth status`;
-const INTERACTIVE_LOGIN_COMMAND = `${INTERACTIVE_CLI} login`;
-const INTERACTIVE_LOGIN_FORCE_COMMAND = `${INTERACTIVE_LOGIN_COMMAND} --force`;
+const INTERACTIVE_LOGIN_FORCE_COMMAND = `${AGENT_LOGIN_COMMAND} --force`;
 const INTERACTIVE_LOGOUT_COMMAND = `${INTERACTIVE_CLI} logout`;
 const AGENTIC_INIT_YES_WARNING =
   "Do not run `githits init -y` or `githits init --yes` unless the user explicitly asks to configure every detected tool.";
@@ -543,14 +541,14 @@ function printAuthRequiredNextSteps(useColors: boolean): void {
   printInitProse("  GitHits MCP is configured, but sign-in is still needed.");
   console.log();
   printInitProse("  Sign in when you're ready:");
-  console.log(`    ${formatCommand(INTERACTIVE_LOGIN_COMMAND, useColors)}`);
+  console.log(`    ${formatCommand(AGENT_LOGIN_COMMAND, useColors)}`);
 }
 
 function printAuthNotCheckedNextSteps(useColors: boolean): void {
   printInitProse("  GitHits MCP is configured. Sign-in was not checked.");
   console.log();
   printInitProse("  If your agent asks you to sign in, run:");
-  console.log(`    ${formatCommand(INTERACTIVE_LOGIN_COMMAND, useColors)}`);
+  console.log(`    ${formatCommand(AGENT_LOGIN_COMMAND, useColors)}`);
 }
 
 function printProjectAuthRequiredNextSteps(useColors: boolean): void {
@@ -559,7 +557,7 @@ function printProjectAuthRequiredNextSteps(useColors: boolean): void {
   );
   console.log();
   printInitProse("  Sign in when you're ready:");
-  console.log(`    ${formatCommand(INTERACTIVE_LOGIN_COMMAND, useColors)}`);
+  console.log(`    ${formatCommand(AGENT_LOGIN_COMMAND, useColors)}`);
 }
 
 function printProjectAuthNotCheckedNextSteps(useColors: boolean): void {
@@ -568,7 +566,7 @@ function printProjectAuthNotCheckedNextSteps(useColors: boolean): void {
   );
   console.log();
   printInitProse("  If your agent asks you to sign in, run:");
-  console.log(`    ${formatCommand(INTERACTIVE_LOGIN_COMMAND, useColors)}`);
+  console.log(`    ${formatCommand(AGENT_LOGIN_COMMAND, useColors)}`);
 }
 
 function loginCommands(status: StagedInstallAuthStatus): {
@@ -872,7 +870,7 @@ const AUTH_RECOVERY_CHOICES: SelectChoice<InitAuthRecoveryChoice>[] = [
   {
     name: "Continue setup without signing in",
     value: "continue_without_auth",
-    description: `Sign in later with\n\`${INTERACTIVE_LOGIN_COMMAND}\`.`,
+    description: `Sign in later with\n\`${AGENT_LOGIN_COMMAND}\`.`,
   },
   { name: "Cancel setup", value: "cancel" },
 ];
@@ -886,7 +884,7 @@ const AUTH_START_CHOICES: SelectChoice<InitAuthStartChoice>[] = [
   {
     name: "Skip for now",
     value: "skip",
-    description: `Sign in later with\n\`${INTERACTIVE_LOGIN_COMMAND}\`.`,
+    description: `Sign in later with\n\`${AGENT_LOGIN_COMMAND}\`.`,
   },
   { name: "Cancel setup", value: "cancel" },
 ];
@@ -2887,7 +2885,7 @@ async function runInitAuthentication(
     printTask(
       "warning",
       "Sign-in unavailable",
-      `sign in later with \`${INTERACTIVE_LOGIN_COMMAND}\``,
+      `sign in later with \`${AGENT_LOGIN_COMMAND}\``,
       useColors,
     );
     return "unavailable";
@@ -2934,14 +2932,14 @@ async function runInitAuthentication(
           printTask(
             "warning",
             "Sign-in skipped",
-            `sign in later with \`${INTERACTIVE_LOGIN_COMMAND}\``,
+            `sign in later with \`${AGENT_LOGIN_COMMAND}\``,
             useColors,
           );
           return "skipped";
         }
         if (authChoice === "cancel") {
           console.log(
-            `\n  Setup cancelled. No changes made.\n  Run \`${INTERACTIVE_LOGIN_COMMAND}\` to authenticate.\n`,
+            `\n  Setup cancelled. No changes made.\n  Run \`${AGENT_LOGIN_COMMAND}\` to authenticate.\n`,
           );
           return "cancelled";
         }
@@ -3026,7 +3024,7 @@ async function runInitAuthentication(
     }
     if (choice === "cancel") {
       printInitProse(
-        `\n  Setup cancelled. No changes made to your tools.\n  Run \`${INTERACTIVE_LOGIN_COMMAND}\` to authenticate.\n`,
+        `\n  Setup cancelled. No changes made to your tools.\n  Run \`${AGENT_LOGIN_COMMAND}\` to authenticate.\n`,
       );
       return "cancelled";
     }
@@ -3185,9 +3183,7 @@ function printScopedNextSteps(
             ? "    Sign-in is required. Run:"
             : "    Sign-in was not checked. If needed, run:",
         );
-        console.log(
-          `      ${formatCommand(INTERACTIVE_LOGIN_COMMAND, useColors)}`,
-        );
+        console.log(`      ${formatCommand(AGENT_LOGIN_COMMAND, useColors)}`);
       }
       console.log();
     }
@@ -5448,7 +5444,7 @@ async function runCliSkillsSetup(
       `    ${formatCommand("npx skills add githits-com/githits-cli", useColors)}`,
     );
     console.log("  Choose githits-code and githits-package, then sign in:");
-    console.log(`    ${formatCommand(INTERACTIVE_LOGIN_COMMAND, useColors)}`);
+    console.log(`    ${formatCommand(AGENT_LOGIN_COMMAND, useColors)}`);
     return;
   }
   const ids = await prompts.checkbox(
@@ -5570,9 +5566,7 @@ async function runCliSkillsSetup(
       undefined,
       useColors,
     );
-    console.log(
-      `\n      ${formatCommand(INTERACTIVE_LOGIN_COMMAND, useColors)}`,
-    );
+    console.log(`\n      ${formatCommand(AGENT_LOGIN_COMMAND, useColors)}`);
   }
   if (reload) {
     console.log();
@@ -6160,9 +6154,7 @@ function printAuthRecoveryHint(useColors: boolean): void {
     "    You can still configure MCP, but GitHits tools will require auth.",
   );
   printInitProse("    Recovery steps:");
-  console.log(
-    `      ${formatCommand(INTERACTIVE_AUTH_STATUS_COMMAND, useColors)}`,
-  );
+  console.log(`      ${formatCommand(CHECK_SIGN_IN, useColors)}`);
   console.log(
     `      ${formatCommand(INTERACTIVE_LOGIN_FORCE_COMMAND, useColors)}`,
   );

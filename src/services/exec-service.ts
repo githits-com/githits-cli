@@ -77,6 +77,7 @@ export interface ExecResult {
 }
 
 export interface ExecOptions {
+  signal?: AbortSignal;
   /** Explicit child-only environment overrides; inherited values remain available. */
   env?: Record<string, string>;
   timeoutMs?: number;
@@ -209,6 +210,10 @@ export class ExecServiceImpl implements ExecService {
       const spawnCommand = normalizeSpawnCommand(command, args);
       const child = spawn(spawnCommand.command, spawnCommand.args, {
         stdio: ["ignore", "pipe", "pipe"],
+        ...(options.signal && {
+          signal: options.signal,
+          killSignal: "SIGKILL" as const,
+        }),
         env: { ...process.env, ...options?.env },
         ...(options.cwd !== undefined && { cwd: options.cwd }),
         ...(spawnCommand.shell !== undefined && { shell: spawnCommand.shell }),
@@ -246,12 +251,26 @@ export class ExecServiceImpl implements ExecService {
       child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
       child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 
+      // Spawn reports an abort before the process has released its cwd.
+      // Keep the timeout active and let close finish cancellation.
+      let abortError: Error | undefined;
       child.on("error", (error) => {
+        if (options.signal?.aborted && error.name === "AbortError") {
+          abortError = error;
+          // A launcher can leave a descendant holding the capture pipes.
+          child.stdout.destroy();
+          child.stderr.destroy();
+          return;
+        }
         settle(() => reject(error));
       });
 
       child.on("close", (code) => {
         settle(() => {
+          if (abortError) {
+            reject(abortError);
+            return;
+          }
           const exitCode = code ?? 1;
           const stderr = Buffer.concat(stderrChunks).toString("utf-8");
           if (isWindowsCommandNotFound(exitCode, stderr)) {

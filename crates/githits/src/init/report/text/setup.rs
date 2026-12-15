@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::io::Write;
 
 const LOGIN: &str = "npx -y githits@latest login";
-const FORCE: &str = "npx githits@latest login --force";
+const FORCE: &str = "npx -y githits@latest login --force";
 
 pub(in crate::init) struct Terminal<'a> {
     catalog: &'a Catalog,
@@ -401,7 +401,7 @@ impl<'a> Terminal<'a> {
                     p.prose("    Recovery steps:");
                     println!(
                         "      {}\n      {}",
-                        p.command("npx githits@latest auth status"),
+                        p.command(CHECK_SIGN_IN),
                         p.command(FORCE)
                     );
                     p.prose("    For CI or locked-down machines, set GITHITS_API_TOKEN.");
@@ -528,7 +528,7 @@ impl<'a> Terminal<'a> {
                 }
                 _ => {
                     p.prose("  Once credential storage works, sign in again:");
-                    println!("\n    {}", p.command("npx -y githits@latest login --force"));
+                    println!("\n    {}", p.command(FORCE));
                 }
             }
             if hosted {

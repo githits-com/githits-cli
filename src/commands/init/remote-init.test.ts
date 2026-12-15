@@ -1286,7 +1286,7 @@ describe("remote next-step disclosures", () => {
       "Open a new agent session and verify that GitHits tools are available.",
     );
     expect(output).toContain(
-      "If your agent asks you to sign in, run: npx githits@latest login",
+      "If your agent asks you to sign in, run: npx -y githits@latest login",
     );
     expectNoReadyClaim(output);
     expect(f.createLoginDeps).not.toHaveBeenCalled();
@@ -1774,7 +1774,7 @@ describe("authentication block context", () => {
       expect(nextSteps).toContain("GitHits CLI (local integrations)");
       expect(nextSteps).toContain("Sign-in was not checked");
       expect(nextSteps).toContain("agent mcp login GitHits");
-      expect(nextSteps).toContain("npx githits@latest login");
+      expect(nextSteps).toContain("npx -y githits@latest login");
       const lines = nextSteps.split("\n").filter((line: string) => line.trim());
       expect(lines.slice(-2).join(" ").replace(/\s+/g, " ").trim()).toBe(
         "Troubleshooting: https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md",
@@ -1842,6 +1842,23 @@ describe("interactive hosted authentication integration", () => {
     });
     return { statuses };
   }
+  it("keeps the configured host and its sign-in instructions after Windows Ctrl-C", async () => {
+    const f = fixture(["codex-cli"]);
+    enableCodexAuth(f);
+    f.deps.execService.execInteractive = mock(async () => ({
+      exitCode: 0xc000013a,
+      signal: null,
+    }));
+    const output = await f.run({ remote: true, guidance: false });
+    expect(output).toContain(
+      "Sign-in cancelled. Your GitHits configuration is saved.",
+    );
+    expect(output.slice(output.lastIndexOf("Next Steps"))).toContain(
+      "codex mcp login githits",
+    );
+    expect(output).not.toContain("Sign-in is complete");
+    expect(process.exitCode).toBe(0);
+  });
   it("finishes sign-in, then rerun reports already signed in without another command", async () => {
     const f = fixture(["codex-cli"]);
     const auth = enableCodexAuth(f);

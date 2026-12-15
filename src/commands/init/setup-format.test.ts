@@ -174,14 +174,14 @@ describe("wrapInitProse", () => {
 
   it("keeps host names and inline commands copyable", () => {
     const lines = wrapInitProse(
-      "    Remote MCP at https://mcp.githits.com for Codex CLI. Sign in later with `npx githits@latest login`.",
+      "    Remote MCP at https://mcp.githits.com for Codex CLI. Sign in later with `npx -y githits@latest login`.",
       48,
       ["Codex CLI"],
     );
     expect(lines).toEqual([
       "    Remote MCP at https://mcp.githits.com for",
       "    Codex CLI. Sign in later with",
-      "    `npx githits@latest login`.",
+      "    `npx -y githits@latest login`.",
     ]);
   });
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
+  type HostAuthStatus,
   parseClaudeAuthStatus,
   parseCodexAuthStatus,
   parseNamedAuthStatus,
@@ -227,4 +229,24 @@ describe("parseNamedAuthStatus", () => {
     expect(parsed).toBe("authenticated");
     expect(parsed).not.toContain(marker);
   });
+});
+
+it("matches native hosted sign-in classification", () => {
+  const cases: ["codex" | "named" | "claude", string, HostAuthStatus][] =
+    JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../crates/githits/src/init/host_auth/status-cases.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  const parsers = {
+    codex: parseCodexAuthStatus,
+    named: parseNamedAuthStatus,
+    claude: parseClaudeAuthStatus,
+  };
+  for (const [family, input, expected] of cases)
+    expect(parsers[family](input)).toBe(expected);
 });

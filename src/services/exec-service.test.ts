@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { existsSync, watch } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +20,57 @@ describe("ExecServiceImpl", () => {
     expect(result.stdout).toBe("fixture-child-value");
     expect(process.env.GITHITS_EXEC_TEST_VALUE === previous).toBe(true);
   });
+  it("aborts a captured command on request", async () => {
+    const controller = new AbortController();
+    const result = new ExecServiceImpl().exec("node", ["--version"], {
+      signal: controller.signal,
+    });
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "waits for an aborted probe that ignores SIGTERM to close",
+    async () => {
+      const cwd = await mkdtemp(join(tmpdir(), "githits-exec-abort-"));
+      const controller = new AbortController();
+      const watcher = watch(cwd);
+      let pid: number | undefined;
+      watcher.on("change", (_, file) => {
+        if (typeof file !== "string" || !file.startsWith("ready-")) return;
+        pid = Number(file.slice("ready-".length));
+        controller.abort();
+      });
+      try {
+        const probe = new ExecServiceImpl().exec(
+          "node",
+          [
+            "-e",
+            `
+        process.on("SIGTERM", () => {});
+        const write = require("node:fs").writeFileSync;
+        // A launcher may pass its pipes to a longer-lived native command.
+        require("node:child_process").spawn(process.execPath, [
+          "-e", "setTimeout(() => {}, 2000)"
+        ], { stdio: "inherit" });
+        write("ready-" + process.pid, "");
+        setTimeout(() => write("survived", ""), 2000);
+      `,
+          ],
+          { cwd, signal: controller.signal, timeoutMs: 1500 },
+        );
+        await expect(probe).rejects.toMatchObject({ name: "AbortError" });
+        const childPid = pid;
+        if (!childPid) throw new Error("Missing child PID");
+        expect(() => process.kill(childPid, 0)).toThrow();
+        expect(existsSync(join(cwd, "survived"))).toBe(false);
+      } finally {
+        watcher.close();
+        await rm(cwd, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("executes a command and returns stdout", async () => {
     const service = new ExecServiceImpl();
     const result = await service.exec("node", ["--version"]);
