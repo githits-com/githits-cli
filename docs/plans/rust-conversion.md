@@ -835,7 +835,9 @@ out of the transport-neutral tool library.
      `managed_by_cursor` including login and verification commands.
      Update the setup output contract in the paired fix. Preserve the partial
      failure exit. Assert both versions with Cursor and failed Cline,
-     and render text and JSON for the paired fix.
+     including the --remote case where TypeScript counts failed hosted
+     targets and reports managed_by_host instead of managed_by_cursor.
+     Render both text and JSON for the paired fix.
    - Expose the install and JSON flags in native help, document the
      staged command in the Rust workspace guide and add a native-only
      changes fragment with no npm impact.
