@@ -1053,6 +1053,39 @@ out of the transport-neutral tool library.
        responses, both Gemini forms, all profiles, custom homes, repeat
        setup and command order in both hosts. Render for audit, update
        the setup contract and include a CLI patch fragment.
+   - **Staged sign-in configuration recovery (both hosts).** A successful
+     local MCP install can reach a broken setting when checking saved
+     sign-in. Both status adapters discard configuration errors and the
+     report then suggests login, which would hit the same error.
+     Keep the install result, exit status, reload and verification steps.
+     Report `auth.required: null`, `status: not_checked` and the specific
+     setting and correction in `auth.reason`, instructions and text.
+     Omit both login commands and any suggestion to sign in for that
+     local check. Keep independent hosted instructions in mixed results.
+     - Reuse the sanitized diagnostics from the local auth path
+       (`INVALID_ARGUMENT` from native staged status, TypeScript
+       `ServiceUrlConfigError` and `AuthConfigError`). Audit their
+       producers for safe messages and actionable fixes. Never pass on
+       raw exceptions, setting values or server responses. Use the same
+       report path as an invalid token override. Preserve ordinary
+       unknown failures, keychain timeout, missing and unsaved sessions.
+     - Keep validation lazy. Only check the namespace and applicable
+       local settings before refresh. No network checks for empty
+       stores, fresh sessions or token overrides. Skip local status on
+       hosted-only installs. The TypeScript token manager owns fallback
+       to an unexpired bearer after proactive refresh. Keep ordinary
+       request behavior but propagate configuration failures for saved
+       sign-in status even then, as native already does. Preserve
+       concurrent replacement sessions. No extra reads or retries.
+     - Verify with isolated file stores, stub agents and synthetic
+       sessions. Compare invalid environment, storage, settings, proxy
+       and MCP URL in text and JSON, including expired and proactive
+       refresh, a mixed install and no disclosure of sentinel values.
+       Pin native Linux trust-store recovery where supported. Assume
+       only typed configuration failures have a safe diagnostic.
+       Exercise generic failure, no-refresh and override controls.
+       Render for audit, update the setup contract and add a CLI patch
+       fragment. No browser, real credentials or live services.
    - Expose the install and JSON flags in native help, document the
      staged command in the Rust workspace guide and add a native-only
      changes fragment with no npm impact.
