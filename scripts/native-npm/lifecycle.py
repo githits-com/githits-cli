@@ -47,7 +47,7 @@ def observed(args):
     while not trace.exists():
         assert time.monotonic() < deadline, "Missing launcher record"
         time.sleep(0.02)
-    record = json.loads(trace.read_text())
+    record = json.loads(trace.read_text(encoding="utf-8"))
     trace.unlink()
     assert ("child" in record) == (runtime == "native"), record
     if runtime == "native":

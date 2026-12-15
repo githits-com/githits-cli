@@ -13,6 +13,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { withMcpClient } from "../mcp-call.ts";
+import { withCleanup } from "../smoke-cleanup.ts";
 import { digest, type Target } from "./collect.ts";
 import { createInstall, type Install } from "./launch.ts";
 import { startRegistry } from "./registry.ts";
@@ -157,7 +158,14 @@ export async function verify(
       ]),
     );
   }
-  try {
+  await withCleanup(exercise, async () => {
+    registry.stop();
+    api.stop(true);
+    deny.close();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  async function exercise(): Promise<void> {
     for (const kind of ["global", "npx"] as const) {
       for (const [label, sequence] of [
         ["fresh", [candidate]],
@@ -412,10 +420,5 @@ export async function verify(
       }
     }
     assert.equal(external, 0, "unexpected outbound connection");
-  } finally {
-    registry.stop();
-    api.stop(true);
-    deny.close();
-    await rm(home, { recursive: true, force: true });
   }
 }
