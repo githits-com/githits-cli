@@ -59,7 +59,14 @@ fn missing_trusted_roots_explain_how_to_configure_tls() {
                 .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
                 .env("GITHITS_ACCOUNTS_URL", "http://127.0.0.1:1")
                 .envs(file.then_some(("SSL_CERT_FILE", home.path().join("missing.pem"))))
-                .envs(dir.then_some(("SSL_CERT_DIR", home.path())))
+                .env(
+                    "SSL_CERT_DIR",
+                    if dir {
+                        home.path()
+                    } else {
+                        std::path::Path::new(":")
+                    },
+                )
                 .args(args)
                 .args(json.then_some("--json"))
                 .output()
