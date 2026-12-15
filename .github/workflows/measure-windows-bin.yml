@@ -1,0 +1,30 @@
+name: Measure Windows native unit tests
+on:
+  push:
+    branches: [jlitola/measure-windows-bin-797]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Compile once as in the setup comparison
+        run: cargo test --locked --release -p githits --bin githits --no-run
+      - name: Measure current filter and full suite
+        run: |
+          function Measure-NativeTests([string] $Label, [string[]] $Selection) {
+            $timer = [System.Diagnostics.Stopwatch]::StartNew()
+            cargo test --locked --release -p githits --bin githits @Selection
+            $code = $LASTEXITCODE
+            $timer.Stop()
+            Write-Host "$Label exit $code elapsed $($timer.ElapsedMilliseconds) ms"
+            if ($code -ne 0) { $script:failed = $true }
+          }
+          $failed = $false
+          Measure-NativeTests 'Current selection' @('--', 'auth::lock::tests::windows_process_', 'mcp_skill::', 'init::guidance::')
+          Measure-NativeTests 'All bin unit tests' @()
+          if ($failed) { exit 1 }
