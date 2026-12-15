@@ -70,8 +70,7 @@ const api = Bun.serve({
     return new Response(null, { status: 401 });
   },
 });
-// Only the npm cache comes from the parent rehearsal. Observe
-// the parent at the JS entry itself so npm's own wrapper processes count.
+// Observe the parent at the JS entry so npm's own wrapper processes count.
 const caller = join(isolated.root, "caller");
 const observer = join(isolated.root, "observe.cjs");
 const env = {
