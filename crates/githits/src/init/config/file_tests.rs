@@ -92,7 +92,7 @@ fn hermes_migration_preserves_unicode_and_refuses_unsafe_edits() {
         for action in [Install, Remove] {
             assert!(matches!(
                 execute(&route, action),
-                Err(Error::InvalidConfig | Error::Preservation)
+                Err(Error::InvalidConfig(_) | Error::Preservation)
             ));
             assert_eq!(fs::read_to_string(path).unwrap(), source);
         }
@@ -227,7 +227,7 @@ fn codex_profile_migration_and_recovery() {
         fs::write(path, source).unwrap();
         assert!(matches!(
             execute(&route, Install),
-            Err(Error::InvalidConfig | Error::Disabled)
+            Err(Error::InvalidConfig(_) | Error::Disabled)
         ));
         assert_eq!(fs::read_to_string(path).unwrap(), source);
     }
@@ -280,7 +280,10 @@ fn malformed_or_disabled_files_stay_intact() {
     for source in ["{", "[]", "{\"mcpServers\":null}"] {
         fs::write(path, source).unwrap();
         for action in [Install, Remove] {
-            assert!(matches!(execute(&route, action), Err(Error::InvalidConfig)));
+            assert!(matches!(
+                execute(&route, action),
+                Err(Error::InvalidConfig(_))
+            ));
             assert_eq!(fs::read_to_string(path).unwrap(), source);
         }
     }
@@ -315,7 +318,7 @@ fn removal_checks_the_server_name_even_if_install_fields_are_invalid() {
         fs::write(&path, source).unwrap();
         assert!(matches!(
             execute(&route, Install),
-            Err(Error::InvalidConfig)
+            Err(Error::InvalidConfig(_))
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
         assert_eq!(execute(&route, Remove).unwrap(), Change::Updated);
@@ -621,3 +624,30 @@ for (const [id, profile, scope, rows] of JSON.parse(
   unlinkSync(path);
 }
 "#;
+
+#[test]
+fn post_write_check_preserves_the_change_and_safe_diagnostic() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = fixture(&dir.path().join("mcp.json"));
+    for bytes in [
+        b"{private-sentinel".as_slice(),
+        b"\xff",
+        b"{}",
+        br#"{"mcpServers":false}"#,
+    ] {
+        fs::write(&route.path, bytes).unwrap();
+        let Err(Error::Verification(Change::Updated, observed, detail)) =
+            file::verify(&route, Change::Updated, Check::Configured)
+        else {
+            panic!("expected failed verification")
+        };
+        match bytes {
+            b"{private-sentinel" => assert!(
+                matches!(detail, Some(file::Diagnostic::Syntax(reason)) if reason=="is not valid JSON or JSONC (line 1, column 2)")
+            ),
+            b"\xff" => assert!(matches!(detail, Some(file::Diagnostic::Encoding))),
+            b"{}" => assert_eq!(observed, Check::NotConfigured),
+            _ => assert_eq!(observed, Check::ProbeFailed),
+        }
+    }
+}

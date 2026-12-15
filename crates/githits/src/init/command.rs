@@ -250,7 +250,11 @@ fn entry<'a>(
                 {
                     format!("{issue}.")
                 } else {
-                    report::check_issue(id, &host.name, &name, &scan)
+                    if let Some(check) = &scan.failed_check {
+                        format!("{}.", report::check_failure(&host.name, paths, check, None))
+                    } else {
+                        report::disabled(&name)
+                    }
                 };
                 Some(format!("{recovery} Rerun detection after resolving it."))
             }

@@ -11,6 +11,7 @@ import {
 import { traceInit, traceProbeEnd, traceProbeStart } from "./init-trace.js";
 import {
   classifyConfigSetupContent,
+  type FailedCheck,
   type FileProblem,
   type FileSetupCheck,
   getSetupCheckStatus,
@@ -155,11 +156,15 @@ function getClaudeUserMcpCheck(fs: FileSystemService): FileSetupCheck {
   return {
     kind: "file",
     path: resolveClaudeUserConfigPath(fs),
-    evaluateContent: (contents) =>
-      parseClaudeUserMcpState(contents, {
-        command: GITHITS_MCP_COMMAND,
-        args: GITHITS_MCP_ARGS,
-      }).status,
+    evaluateContent: (contents, onInvalid) =>
+      parseClaudeUserMcpState(
+        contents,
+        {
+          command: GITHITS_MCP_COMMAND,
+          args: GITHITS_MCP_ARGS,
+        },
+        onInvalid,
+      ).status,
   };
 }
 
@@ -291,6 +296,7 @@ export interface AgentDefinition {
   resolvedSetupCheckStatus?: SetupCheckStatus;
   /** File-specific recovery guidance captured during the same probe. */
   resolvedFileError?: FileProblem;
+  failedCheck?: FailedCheck;
   /** Returns CLI uninstall config when the agent cannot be removed via config editing. */
   getUninstallConfig?: (
     fs: FileSystemService,
@@ -1234,8 +1240,10 @@ async function scanSingleAgent(
     resolvedSetupConfig: config,
     resolvedSetupContext: setupContext,
   };
-  const onFileError = (problem: FileProblem): void => {
-    scannedAgent.resolvedFileError = problem;
+  const onProblem = (problem: FileProblem | FailedCheck): void => {
+    if (problem.kind === "command" || problem.kind === "file")
+      scannedAgent.failedCheck ??= problem;
+    else scannedAgent.resolvedFileError = problem;
   };
   let checkStatus = await getSetupCheckStatus(
     config,
@@ -1245,7 +1253,7 @@ async function scanSingleAgent(
       agentId: agent.id,
       phase: "check",
     },
-    onFileError,
+    onProblem,
   );
   if (agent.preserveTransport && checkStatus === "non_canonical") {
     const remote = resolveInitAgent(
@@ -1259,7 +1267,7 @@ async function scanSingleAgent(
         fs,
         execService,
         undefined,
-        onFileError,
+        onProblem,
       );
       if (remoteStatus === "configured")
         Object.assign(scannedAgent, remote, {
@@ -1390,8 +1398,8 @@ function configFileCheck(
   return {
     kind: "file",
     path: config.configPath,
-    evaluateContent: (content) => {
-      const status = classifyConfigSetupContent(config, content);
+    evaluateContent: (content, onInvalid) => {
+      const status = classifyConfigSetupContent(config, content, onInvalid);
       return status === "non_canonical" && alternate
         ? classifyConfigSetupContent(
             { ...config, serverConfig: alternate },
@@ -1449,11 +1457,15 @@ function remoteSetup(
       ? {
           kind: "file",
           path: resolveClaudeUserConfigPath(fs),
-          evaluateContent: (content) =>
-            parseClaudeUserMcpState(content, {
-              type: "http",
-              url: DEFAULT_MCP_URL,
-            }).status,
+          evaluateContent: (content, onInvalid) =>
+            parseClaudeUserMcpState(
+              content,
+              {
+                type: "http",
+                url: DEFAULT_MCP_URL,
+              },
+              onInvalid,
+            ).status,
         }
       : configFileCheck(getGeminiConfig(fs, true), {
           type: "http",
@@ -1533,12 +1545,17 @@ export function getInitAgentDefinitions(
   return agentDefinitions.map((agent) => resolveInitAgent(agent, mode));
 }
 
-function getCodexHome(fs: FileSystemService): string {
+export function relativeCodexHome(fs: FileSystemService): string | undefined {
   const override = process.env.CODEX_HOME;
   const paths = process.platform === "win32" ? win32 : posix;
-  return override
-    ? paths.isAbsolute(override)
-      ? override
-      : paths.resolve(fs.getCwd(), override)
-    : fs.joinPath(fs.getHomeDir(), ".codex");
+  return override && !paths.isAbsolute(override)
+    ? paths.resolve(fs.getCwd(), override)
+    : undefined;
+}
+
+function getCodexHome(fs: FileSystemService): string {
+  return (
+    relativeCodexHome(fs) ??
+    (process.env.CODEX_HOME || fs.joinPath(fs.getHomeDir(), ".codex"))
+  );
 }

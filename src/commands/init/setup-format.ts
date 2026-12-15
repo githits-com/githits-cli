@@ -221,7 +221,7 @@ export function renderChangeRows(
         ...(row.tone === "error"
           ? wrapInitProse(`      ${row.detail}`, options.columns, [row.label])
           : [`      ${row.detail}`]),
-        ...(row.retryCommand ? ["", `  ${row.retryCommand}`] : []),
+        ...(row.retryCommand ? ["", `        ${row.retryCommand}`] : []),
       ];
     }
     return `${heading}  ${row.detail}`.trimEnd();
@@ -243,7 +243,7 @@ export function changeRowColumnWidths(rows: ChangeRow[]): {
 }
 
 /** Use the executable that ran the check, including global installs outside PATH. */
-function formatPiExecutable(
+export function formatPiExecutable(
   command: string,
   platform: NodeJS.Platform,
 ): string {

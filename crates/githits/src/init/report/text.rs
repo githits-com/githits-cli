@@ -447,13 +447,7 @@ pub(in crate::init) fn pi_unchecked(
     retry: &str,
 ) -> (&'static str, String) {
     let printer = Printer::new(catalog, true);
-    let command = if binary == "pi" {
-        binary.to_owned()
-    } else if cfg!(windows) {
-        format!("& '{}'", binary.replace('\'', "''"))
-    } else {
-        format!("'{}'", binary.replace('\'', "'\"'\"'"))
-    };
+    let command = pi_executable(binary);
     let (reason, recovery) = if let Some(path) = settings {
         (
             format!(

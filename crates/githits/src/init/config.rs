@@ -62,17 +62,34 @@ fn parse(format: ConfigFormat, text: &str) -> Option<Value> {
 }
 
 fn parse_document(format: ConfigFormat, text: &str) -> Option<Value> {
+    parse_checked(format, text).ok()
+}
+
+// Parser messages can include private settings. Preserve only format and location.
+fn parse_checked(format: ConfigFormat, text: &str) -> Result<Value, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.trim().is_empty() {
-        return Some(json!({}));
+        return Ok(json!({}));
     }
     match format {
-        ConfigFormat::Json => serde_json::from_str(text)
-            .ok()
-            .or_else(|| jsonc_parser::parse_to_serde_value(text, &JSON_OPTIONS).ok()),
-        ConfigFormat::Toml => toml::from_str::<toml::Table>(text)
-            .ok()
-            .and_then(|table| serde_json::to_value(table).ok()),
+        ConfigFormat::Json => serde_json::from_str(text).or_else(|_| {
+            jsonc_parser::parse_to_serde_value(text, &JSON_OPTIONS).map_err(|error| {
+                format!(
+                    "is not valid JSON or JSONC (line {}, column {})",
+                    error.line_display(),
+                    error.column_display()
+                )
+            })
+        }),
+        ConfigFormat::Toml => {
+            let table = toml::from_str::<toml::Table>(text).map_err(|error| {
+                format!(
+                    "is not valid TOML{}",
+                    crate::app_config::toml_location(text, &error)
+                )
+            })?;
+            serde_json::to_value(table).map_err(|_| "is not valid TOML".to_owned())
+        }
         ConfigFormat::Yaml => serde_saphyr::from_str_with_options::<Value>(
             text,
             serde_saphyr::options! {
@@ -80,7 +97,18 @@ fn parse_document(format: ConfigFormat, text: &str) -> Option<Value> {
                 merge_keys: serde_saphyr::MergeKeyPolicy::AsOrdinary,
             },
         )
-        .ok(),
+        .map_err(|error| {
+            error.location().map_or_else(
+                || "is not valid YAML".into(),
+                |at| {
+                    format!(
+                        "is not valid YAML (line {}, column {})",
+                        at.line(),
+                        at.column()
+                    )
+                },
+            )
+        }),
     }
 }
 
@@ -209,13 +237,7 @@ fn classify_servers(servers: &Value, route: &Route<'_>) -> Check {
 
 // Claude's user CLI probe checks a case-sensitive key and exact invocation.
 // Project files use the ordinary classifier shared with Pi.
-fn claude_user(text: &str, route: &Route<'_>) -> Check {
-    if text.trim_start_matches('\u{feff}').trim().is_empty() {
-        return Check::ProbeFailed;
-    }
-    let Some(Value::Object(root)) = parse(ConfigFormat::Json, text) else {
-        return Check::ProbeFailed;
-    };
+fn claude_user(root: &serde_json::Map<String, Value>, route: &Route<'_>) -> Check {
     let Some(servers) = root.get(route.key) else {
         return Check::NotConfigured;
     };
@@ -253,14 +275,36 @@ fn claude_user(text: &str, route: &Route<'_>) -> Check {
     }
 }
 
+#[cfg(test)]
 pub(super) fn classify(id: &str, route: &Route<'_>, text: &str) -> Check {
-    if id == "claude-code" && route.method == Method::Cli {
-        return claude_user(text, route);
+    inspect(
+        id == "claude-code" && route.method == Method::Cli,
+        route,
+        text,
+    )
+    .unwrap_or(Check::ProbeFailed)
+}
+
+pub(super) fn inspect(user_claude: bool, route: &Route<'_>, text: &str) -> Result<Check, String> {
+    if user_claude && text.trim_start_matches('\u{feff}').trim().is_empty() {
+        return Ok(Check::ProbeFailed);
     }
-    let Some(Value::Object(root)) = parse(route.format, text) else {
-        return Check::ProbeFailed;
-    };
-    classify_root(&root, route)
+    let value = parse_checked(route.format, text)?;
+    match value {
+        Value::Object(root) if user_claude => Ok(claude_user(&root, route)),
+        Value::Object(root) => Ok(classify_root(&root, route)),
+        Value::Null if route.format == ConfigFormat::Yaml => Ok(Check::NotConfigured),
+        _ => Err(invalid_root(route.format)),
+    }
+}
+
+fn invalid_root(format: ConfigFormat) -> String {
+    match format {
+        ConfigFormat::Json => "is not a JSON object",
+        ConfigFormat::Toml => "is not a TOML object",
+        ConfigFormat::Yaml => "is not a YAML object",
+    }
+    .into()
 }
 
 fn classify_root(root: &serde_json::Map<String, Value>, route: &Route<'_>) -> Check {

@@ -212,6 +212,8 @@ pub(super) struct Agent<'a> {
     #[serde(skip)]
     pub requested: bool,
     #[serde(skip)]
+    pub unconfirmed: bool,
+    #[serde(skip)]
     pub checked: Option<String>,
 }
 
@@ -312,14 +314,34 @@ fn verification(name: &str, state: State) -> String {
             "the githits entry is present but does not match the expected setup."
         }
         State::Checked(Check::NotConfigured) => "not configured after setup.",
-        State::Checked(Check::ProbeFailed) => {
-            return format!(
-                "{name} verification inconclusive: could not read settings after setup."
-            );
-        }
         _ => "agent not detected after setup.",
     };
     format!("{name} verification failed: {reason}")
+}
+
+fn check_failure(
+    agent: &mut Agent<'_>,
+    paths: &Paths<'_>,
+    check: &super::status::FailedCheck,
+    after: bool,
+    retry: String,
+    json: bool,
+) {
+    let mut detail =
+        report::check_failure(agent.name, paths, check, after.then_some(Action::Install));
+    if after && !matches!(check, super::status::FailedCheck::File { .. }) {
+        detail.push_str(". If it is missing, run setup again:");
+    } else {
+        detail.push_str(", then run setup again:");
+    }
+    if json {
+        detail.push_str(&format!("\n{retry} --json"));
+    } else {
+        agent.retry = Some(retry);
+    }
+    agent.status = Status::Failed;
+    agent.unconfirmed = after;
+    agent.message = Some(detail);
 }
 
 fn file_failure(
@@ -341,7 +363,9 @@ fn file_failure(
     let detail = match error {
         file::Error::Read(err) => format!("Cannot read {name}: {err}"),
         file::Error::Write(err) => format!("Failed to configure {name}: {err}"),
-        file::Error::Verification(_) => format!("Verification failed after writing {name}."),
+        file::Error::InvalidConfig(Some(detail)) => {
+            format!("`{name}` {detail}. It was left unchanged. Fix the file, then run setup again.")
+        }
         _ => format!("Cannot update {name}. File left unchanged."),
     };
     (detail, None)
@@ -362,6 +386,7 @@ async fn install_agent<'a>(
         name: &host.name,
         hosted: host.http(scan.profile),
         requested: false,
+        unconfirmed: false,
         status: Status::AlreadyConfigured,
         message: None,
         retry: None,
@@ -399,15 +424,16 @@ async fn install_agent<'a>(
         agent.retry = command;
         return agent;
     }
+    if let Some(check) = &scan.failed_check {
+        agent.changes = Some(vec![]);
+        check_failure(&mut agent, paths, check, false, retry, json);
+        return agent;
+    }
     let Some(plan) = catalog
         .plan(id, paths, options.scope, scan, Action::Install)
         .await
     else {
-        let disabled = scan.state == State::Checked(Check::Disabled);
-        let mut problem = report::check_issue(id, agent.name, &path, scan);
-        if !disabled {
-            problem.push_str(" The existing configuration was left unchanged.");
-        }
+        let problem = report::disabled(&path);
         let suffix = if json { " --json" } else { "" };
         agent.status = Status::Failed;
         agent.changes = Some(vec![]);
@@ -460,6 +486,10 @@ async fn install_agent<'a>(
         }
         Outcome::Unchanged => None,
         Outcome::Failed(message) => Some(message),
+        Outcome::CheckFailed { source, after } => {
+            check_failure(&mut agent, paths, &source, after, retry, json);
+            return agent;
+        }
         Outcome::VerificationFailed(state) => Some(verification(agent.name, state)),
         Outcome::FileFailed(error) => {
             if route.method == Method::ConfigFile
@@ -467,6 +497,16 @@ async fn install_agent<'a>(
             {
                 agent.changes = None;
             }
+            let unchanged = if agent
+                .changes
+                .iter()
+                .flatten()
+                .any(|change| matches!(change, Change::Command { change: "ran", .. }))
+            {
+                "The MCP configuration was left unchanged."
+            } else {
+                unchanged
+            };
             let (message, command) =
                 file_failure(&route.path, &error, paths, retry, unchanged, json);
             agent.retry = command;
@@ -659,6 +699,7 @@ mod tests {
             name: id,
             hosted,
             requested: status != Status::AlreadyConfigured,
+            unconfirmed: false,
             status,
             message: None,
             retry: None,
