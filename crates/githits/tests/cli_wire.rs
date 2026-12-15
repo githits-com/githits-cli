@@ -5075,7 +5075,7 @@ mod vulnerability_batch {
     fn incomplete_zero_counts_never_claim_no_known_vulnerabilities() {
         let mut partial = result(0, "non_affecting", Some("v1.0.0"));
         partial["assessment"]["assessment_complete"] = json!(false);
-        partial["assessment"]["assessment_reasons"] = json!(["source_unavailable"]);
+        partial["assessment"]["assessment_reasons"] = json!(["SOURCE_UNAVAILABLE"]);
         let body = json!({"results":[partial,result(1, "not_assessed", Some("1.2"))]});
         let (url, server) = api_fixture_server("200 OK", body.to_string());
         let output = command(&url)
@@ -5089,6 +5089,27 @@ mod vulnerability_batch {
         assert!(text.contains("0/2 complete, 2 incomplete"), "{text}");
         assert!(text.contains("Some advisory data is unavailable"));
         assert!(!text.contains("No known"));
+
+        let (url, server) = api_fixture_server("200 OK", body.to_string());
+        let mut cmd = without_npm_update_check();
+        cmd.env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+        let reply = call_mcp_tool(
+            &mut cmd,
+            "pkg_vulns",
+            json!({
+                "targets":["packagist:vendor/lib@v1.0.0","pypi:demo@1.2"],"format":"json"
+            }),
+        );
+        server.join().unwrap();
+        assert_ne!(reply["isError"], true);
+        let report: Value =
+            serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            report["results"][0]["assessment"]["assessmentReasons"],
+            json!(["source_unavailable"])
+        );
     }
 
     #[test]

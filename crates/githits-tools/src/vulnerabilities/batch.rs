@@ -56,14 +56,18 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         self,
         api: &impl VulnerabilityBatchApi,
     ) -> Result<VulnerabilityBatchOutcome<'a>, ToolError> {
-        let results = api
+        let mut results = api
             .package_vulnerabilities_batch(&self.targets)
             .await
             .map_err(ToolError::from_batch_api)?;
         if results.len() != self.specs.len() {
             return Err(malformed());
         }
-        for assessment in results.iter().flatten() {
+        for assessment in results.iter_mut().flatten() {
+            // The REST response retains uppercase GraphQL reason names.
+            for reason in &mut assessment.assessment_reasons {
+                reason.make_ascii_lowercase();
+            }
             let mut affected = 0;
             let mut unknown = 0;
             for finding in &assessment.findings {
