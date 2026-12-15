@@ -502,6 +502,20 @@ def compare_install(commands):
                     '{"mcpServers":{"GitHits":{"disabled":true,"command":"custom"}}}')
             if scenario == "guidance":
                 (selected / "AGENTS.md").write_bytes(b"Keep this\n")
+            if scenario in ("pi-warning", "pi-recheck"):
+                path = binaries / "pi"
+                path.write_text("""#!/bin/sh
+if [ "$1" != list ]; then echo unexpected > "$HOME/installed"; exit 1; fi
+if [ -f "$HOME/listed" ]; then
+    echo 'Warning (package command, global settings): read failed' >&2
+fi
+echo 'Project packages:'
+echo '  npm:other'
+echo checked > "$HOME/listed"
+""")
+                path.chmod(0o755)
+                if scenario == "pi-warning":
+                    (home / "listed").touch()
             if scenario == "adapter":
                 (cwd / ".mcp.json").write_text('{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}')
                 for name in ("pi", "claude"):
@@ -512,7 +526,7 @@ if [ "$1" = list ] && [ -f "$HOME/installed" ]; then printf 'User packages:\\n  
 exit 0
 """)
                     path.chmod(0o755)
-            if scenario in ("probe", "codex"):
+            if scenario in ("probe", "codex", "verify-codex"):
                 stub = binaries / "codex"
                 stub.write_text("""#!/bin/sh
 if [ "$1" = --version ]; then echo "codex fixture"; exit 0; fi
@@ -524,7 +538,9 @@ else
     echo "Error: No MCP server named 'githits' found." >&2
     exit 1
 fi
-""" if scenario == "codex" else '#!/bin/sh\n[ "$1" = --version ] && exit 0\nexit 1\n')
+""" if scenario != "probe" else '#!/bin/sh\n[ "$1" = --version ] && exit 0\nexit 1\n')
+                if scenario == "verify-codex":
+                    stub.write_text(stub.read_text().replace('if [ -f "$HOME/installed" ]; then', 'if [ -f "$HOME/installed" ]; then exit 2;'))
                 stub.chmod(0o755)
             if scenario == "environment":
                 env["GITHITS_ENV"] = "invalid"
@@ -532,6 +548,10 @@ fi
                 env["GITHITS_AUTH_STORAGE"] = "invalid"
             if scenario == "encoding":
                 (home / ".cursor/mcp.json").write_bytes(b'{"keep":"\xff"}')
+            if scenario == "guidance-link":
+                skill = selected / ".agents/skills/githits-mcp"
+                skill.mkdir(parents=True)
+                (skill / "SKILL.md").symlink_to("missing")
             if scenario == "folder":
                 (home / ".cursor").rmdir()
                 (home / ".cursor").symlink_to("dotfiles/cursor")
@@ -550,13 +570,17 @@ fi
             if scenario == "symlink":
                 (home / "shared.json").write_text('{"other":true}')
                 (home / ".cursor/mcp.json").symlink_to("../shared.json")
-            if scenario in ("verify", "command"):
+            if scenario in ("verify", "command", "multiline"):
                 for agent in ("gemini", "claude"):
                     path = binaries / agent
                     path.write_text('#!/bin/sh\necho "$@" >> "$HOME/' + agent + '.log"\n')
                     if scenario == "command":
                         with path.open("a") as stream:
                             stream.write('if [ "$2" = add ]; then echo "stub failed" >&2; exit 1; fi\n')
+                    if scenario == "multiline":
+                        with path.open("a") as stream:
+                            detail = "short" if agent == "claude" else "long error detail " * 7
+                            stream.write(f'if [ "$2" = add ]; then echo "first" >&2; echo "{detail}" >&2; exit 1; fi\n')
                     path.chmod(0o755)
             def snapshot():
                 return {str(p.relative_to(base)): os.readlink(p) if p.is_symlink() else
@@ -581,6 +605,10 @@ fi
                         return text.replace(json.dumps(str(base))[1:-1], "<root>")
                     return text.replace(str(base), "<root>")
                 after = snapshot()
+                if scenario in ("pi-warning", "pi-recheck"):
+                    assert proc.returncode == 1 and not (home / "installed").exists()
+                    assert not (home / ".pi/agent/mcp.json").exists()
+                    assert "pi list" in proc.stdout.decode()
                 if scenario == "adapter":
                     config = str(Path("project/.mcp.json"))
                     assert proc.returncode == 0 and (home / "installed").read_text().strip() == "install npm:pi-mcp-adapter"
@@ -594,9 +622,11 @@ fi
                 elif structured:
                     value = json.loads(proc.stdout)
                     assert value["mode"] == "install-agents" and value["outcomes"]
+                    if scenario == "guidance-link":
+                        assert proc.returncode == 1 and value["guidance"]["status"] == "failed"
                     if scenario == "codex":
                         assert value["outcomes"][0]["status"] == ("success" if run == 0 else "already_configured")
-                    if scenario in ("blocked", "disabled", "verify", "probe", "command"):
+                    if scenario in ("blocked", "disabled", "verify", "probe", "command", "multiline", "verify-codex"):
                         assert proc.returncode == 1 and any(o["status"] == "failed" for o in value["outcomes"])
                 results.append((proc.returncode, normalize(proc.stdout), normalize(proc.stderr), after))
             return results
@@ -620,8 +650,13 @@ fi
         cases.extend([("claude-code,pi", "--project --no-guidance", "adapter"),
                       ("gemini-cli,claude-code", "--no-guidance", "verify"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "command"),
+                      ("gemini-cli,claude-code", "--no-guidance --remote", "multiline"),
+                      ("codex-cli", "--no-guidance --local", "verify-codex"),
+                      ("pi", "--local --no-guidance", "pi-warning"),
+                      ("pi", "--local --no-guidance", "pi-recheck"),
                       ("cursor", "--no-guidance", "symlink"),
                       ("cursor", "--no-guidance", "dangling"),
+                      ("cursor", "--project --guidance", "guidance-link"),
                       ("cline,cursor,unknown", "--local --no-guidance", "folder"),
                       ("codex-cli", "--no-guidance --local", "probe"),
                       ("codex-cli", "--no-guidance --local", "codex")])

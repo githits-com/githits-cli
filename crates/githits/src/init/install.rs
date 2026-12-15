@@ -201,6 +201,8 @@ pub(super) struct Agent<'a> {
     pub status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(skip)]
+    pub retry: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<Change>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -223,6 +225,8 @@ impl Agent<'_> {
 pub(super) struct Guidance {
     pub status: Status,
     pub message: String,
+    #[serde(skip)]
+    pub retry: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<Change>>,
 }
@@ -310,7 +314,7 @@ fn verification(name: &str, state: State) -> String {
         State::Checked(Check::NotConfigured) => "not configured after setup.",
         State::Checked(Check::ProbeFailed) => {
             return format!(
-                "{name} verification inconclusive: the configuration probe failed after setup."
+                "{name} verification inconclusive: could not read settings after setup."
             );
         }
         _ => "agent not detected after setup.",
@@ -322,27 +326,25 @@ fn file_failure(
     path: &Path,
     error: &file::Error,
     paths: &Paths<'_>,
-    retry: &str,
+    retry: String,
     unchanged: &str,
     json: bool,
-) -> String {
-    let name = paths.display(path);
-    let Some(issue) = report::file_issue(path, error, paths, Some(unchanged)) else {
-        match error {
-            file::Error::Read(err) => return format!("Cannot read {name}: {err}"),
-            file::Error::Write(err) => return format!("Failed to configure {name}: {err}"),
-            file::Error::Verification(_) => {
-                return format!("Verification failed after writing {name}.");
-            }
-            _ => return format!("Cannot update {name}. File left unchanged."),
+) -> (String, Option<String>) {
+    if let Some(issue) = report::file_issue(path, error, paths, Some(unchanged)) {
+        let mut detail = format!("{issue}, then run setup again:");
+        if json {
+            detail.push_str(&format!("\n{retry} --json"));
         }
+        return (detail, Some(retry));
+    }
+    let name = paths.display(path);
+    let detail = match error {
+        file::Error::Read(err) => format!("Cannot read {name}: {err}"),
+        file::Error::Write(err) => format!("Failed to configure {name}: {err}"),
+        file::Error::Verification(_) => format!("Verification failed after writing {name}."),
+        _ => format!("Cannot update {name}. File left unchanged."),
     };
-    let suffix = if json {
-        format!("\n{retry} --json")
-    } else {
-        format!("\n\n  {retry}")
-    };
-    format!("{issue}, then run setup again:{suffix}")
+    (detail, None)
 }
 
 async fn install_agent<'a>(
@@ -362,6 +364,7 @@ async fn install_agent<'a>(
         requested: false,
         status: Status::AlreadyConfigured,
         message: None,
+        retry: None,
         changes: None,
         manual_action: None,
         checked: None,
@@ -391,14 +394,9 @@ async fn install_agent<'a>(
         if scan.state == State::Checked(Check::ProbeFailed) {
             agent.changes = Some(vec![]);
         }
-        agent.message = Some(file_failure(
-            &route.path,
-            error,
-            paths,
-            &retry,
-            unchanged,
-            json,
-        ));
+        let (message, command) = file_failure(&route.path, error, paths, retry, unchanged, json);
+        agent.message = Some(message);
+        agent.retry = command;
         return agent;
     }
     let Some(plan) = catalog
@@ -469,14 +467,10 @@ async fn install_agent<'a>(
             {
                 agent.changes = None;
             }
-            Some(file_failure(
-                &route.path,
-                &error,
-                paths,
-                &retry,
-                unchanged,
-                json,
-            ))
+            let (message, command) =
+                file_failure(&route.path, &error, paths, retry, unchanged, json);
+            agent.retry = command;
+            Some(message)
         }
         Outcome::Absent | Outcome::Removed | Outcome::PiUnchecked { .. } => unreachable!("install"),
     };
@@ -498,6 +492,7 @@ fn guidance(
         return Guidance {
             status: Status::Skipped,
             message: "no selected tools need guidance".into(),
+            retry: None,
             changes: None,
         };
     }
@@ -516,6 +511,7 @@ fn guidance(
         })
         .collect();
     let mut failures = result.failures.into_iter();
+    let mut retry = None;
     let (status, message) = match failures.next() {
         Some(mutation::Failure::Install(path, err)) => {
             let ids = agents
@@ -523,17 +519,16 @@ fn guidance(
                 .map(|(id, _)| *id)
                 .collect::<Vec<_>>()
                 .join(",");
-            (
-                Status::Failed,
-                file_failure(
-                    &path,
-                    &err,
-                    paths,
-                    &options.command(Some(&ids)),
-                    "This file was left unchanged.",
-                    json,
-                ),
-            )
+            let (detail, command) = file_failure(
+                &path,
+                &err,
+                paths,
+                options.command(Some(&ids)),
+                "This file was left unchanged.",
+                json,
+            );
+            retry = command;
+            (Status::Failed, detail)
         }
         Some(mutation::Failure::Verification) => (
             Status::Failed,
@@ -573,6 +568,7 @@ fn guidance(
         ),
     };
     Guidance {
+        retry,
         status,
         message,
         changes: Some(changes),
@@ -665,6 +661,7 @@ mod tests {
             requested: status != Status::AlreadyConfigured,
             status,
             message: None,
+            retry: None,
             changes: None,
             manual_action: None,
             checked: None,

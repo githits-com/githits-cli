@@ -5,6 +5,7 @@ struct Row<'a> {
     label: String,
     verb: &'a str,
     detail: String,
+    retry: Option<&'a str>,
 }
 
 impl Printer {
@@ -44,19 +45,19 @@ impl Printer {
             if if command(row) {
                 stack
             } else {
-                overflows(row) || row.detail.contains('\n')
+                overflows(row) || row.retry.is_some()
             } {
                 println!("{}", heading.trim_end());
                 if row.verb == "failed" {
-                    for (n, line) in row.detail.split('\n').enumerate() {
-                        if n == 0 {
-                            self.prose(&format!("      {line}"));
-                        } else {
-                            println!("{line}");
-                        }
+                    let detail = format!("      {}", row.detail);
+                    for line in detail.split('\n') {
+                        self.prose(line.trim_end_matches('\r'));
                     }
                 } else {
                     println!("      {}", row.detail);
+                }
+                if let Some(command) = row.retry {
+                    println!("\n  {command}");
                 }
             } else {
                 println!("{}", format!("{heading}  {}", row.detail).trim_end());
@@ -76,6 +77,7 @@ fn agent_rows<'a>(agent: &'a Agent<'_>, paths: &Paths<'_>) -> Vec<Row<'a>> {
             .any(|c| matches!(c, Change::Command { change: "ran", .. }))
     {
         rows.push(Row {
+            retry: None,
             label: agent.name.into(),
             verb: "unchanged",
             detail: detail.clone(),
@@ -85,6 +87,7 @@ fn agent_rows<'a>(agent: &'a Agent<'_>, paths: &Paths<'_>) -> Vec<Row<'a>> {
     for change in changes {
         match change {
             Change::File { path, change, .. } => rows.push(Row {
+                retry: None,
                 label: agent.name.into(),
                 verb: change,
                 detail: paths.display(path),
@@ -96,6 +99,7 @@ fn agent_rows<'a>(agent: &'a Agent<'_>, paths: &Paths<'_>) -> Vec<Row<'a>> {
             } => {
                 let (label, verb) = if ran { ("", "") } else { (agent.name, "ran") };
                 rows.push(Row {
+                    retry: None,
                     label: label.into(),
                     verb,
                     detail: command.clone(),
@@ -107,12 +111,14 @@ fn agent_rows<'a>(agent: &'a Agent<'_>, paths: &Paths<'_>) -> Vec<Row<'a>> {
     }
     if let Some(message) = &agent.message {
         rows.push(Row {
+            retry: agent.retry.as_deref(),
             label: agent.name.into(),
             verb: "failed",
             detail: message.clone(),
         });
     } else if rows.is_empty() {
         rows.push(Row {
+            retry: None,
             label: agent.name.into(),
             verb: "configured",
             detail: String::new(),
@@ -153,6 +159,7 @@ pub(in crate::init) fn sections(
             };
             let rows = if skill { &mut skills } else { &mut blocks };
             rows.push(Row {
+                retry: None,
                 label,
                 verb: change,
                 detail: paths.display(path),
@@ -165,6 +172,7 @@ pub(in crate::init) fn sections(
         p.section(
             "Guidance",
             &[Row {
+                retry: g.retry.as_deref(),
                 label: "GitHits guidance".into(),
                 verb: if g.status == Status::Skipped {
                     "skipped"

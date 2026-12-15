@@ -18,6 +18,13 @@ pub(super) enum Outcome {
     Removed,
     Absent,
     Failed(String),
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "native uninstall will report the failed package check"
+        )
+    )]
     PiUnchecked {
         binary: String,
         settings: Option<String>,

@@ -252,7 +252,7 @@ fn guidance_instruction(result: &Install<'_>) -> String {
             "No verified guidance target exists for the selected tools: {}. Rerunning the same command will not install supporting instructions.",
             g.message
         ),
-        Status::Failed if g.message.contains('\n') => {
+        Status::Failed if g.retry.is_some() => {
             format!("Supporting instruction installation failed: {}", g.message)
         }
         Status::Failed => format!(
