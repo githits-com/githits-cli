@@ -1,6 +1,6 @@
 //! Ordered MCP mutations. The file transaction owns all format-specific changes.
 
-use super::config::{INVOCATION, file};
+use super::config::{self, CommandEntry, HostedAlias, INVOCATION, file};
 use super::status::{self, Check, Scan, State};
 use super::{Action, Catalog, Method, Paths, Profile, Route, Scope};
 use crate::auth::DEFAULT_MCP_URL;
@@ -18,6 +18,12 @@ pub(super) enum Outcome {
     Removed,
     Absent,
     Failed(String),
+    RepairFailed {
+        removed: bool,
+        unconfirmed: bool,
+        message: String,
+        restore: Option<String>,
+    },
     CheckFailed {
         source: status::FailedCheck,
         after: bool,
@@ -92,6 +98,7 @@ impl Invocation {
 }
 
 pub(super) struct Plan<'a> {
+    alias: Option<&'a HostedAlias>,
     catalog: &'a Catalog,
     paths: &'a Paths<'a>,
     id: &'a str,
@@ -130,11 +137,16 @@ impl Catalog {
             return None;
         }
         let binary = scan.available.as_ref().and_then(|a| a.command.as_deref());
+        let alias = if removing {
+            None
+        } else {
+            scan.command_alias.as_ref()
+        };
         let steps = match route.method {
             Method::ConfigFile => vec![Step::File],
             Method::Cli => {
                 let name = binary?.to_str()?;
-                cli_commands(id, &route, action)?
+                cli_commands(id, &route, action, alias)?
                     .into_iter()
                     .map(|cmd| Step::Command(name, cmd))
                     .collect()
@@ -164,6 +176,7 @@ impl Catalog {
             }
         };
         Some(Plan {
+            alias,
             catalog: self,
             paths,
             id,
@@ -192,6 +205,7 @@ impl Catalog {
                     route.server_name.to_ascii_lowercase(),
                 ))
                 .then(|| Plan {
+                    alias: None,
                     catalog: self,
                     paths,
                     id,
@@ -206,7 +220,12 @@ impl Catalog {
     }
 }
 
-fn cli_commands(id: &str, route: &Route<'_>, action: Action) -> Option<Vec<Invocation>> {
+fn cli_commands(
+    id: &str,
+    route: &Route<'_>,
+    action: Action,
+    alias: Option<&HostedAlias>,
+) -> Option<Vec<Invocation>> {
     let name = route.server_name;
     let steps = match id {
         "claude-code" | "gemini-cli" => {
@@ -219,7 +238,13 @@ fn cli_commands(id: &str, route: &Route<'_>, action: Action) -> Option<Vec<Invoc
             } else {
                 vec![Invocation::cleanup(&["extensions", "uninstall", "githits"])]
             };
-            let remove = if claude {
+            let remove = if let Some(alias) = alias {
+                if claude {
+                    Invocation::new(&["mcp", "remove", &alias.key, "--scope", "user"])
+                } else {
+                    Invocation::new(&["mcp", "remove", "--scope", "user", &alias.key])
+                }
+            } else if claude {
                 Invocation {
                     kind: Kind::ClaudeRemoval,
                     ..Invocation::new(&["mcp", "remove", name, "--scope", "user"])
@@ -397,7 +422,44 @@ impl Plan<'_> {
                             }
                         }
                     }
-                    match self.run(binary, cmd).await {
+                    let repair = self.alias.filter(|_| cmd.args[0] == "mcp");
+                    let removing = cmd.args.get(1).is_some_and(|arg| arg == "remove");
+                    if let Some(alias) = repair
+                        && removing
+                    {
+                        let current = self.current_entry();
+                        if !matches!(&current, CommandEntry::Alias(original) if original == alias) {
+                            result.outcome =
+                                self.repair_failure(alias, binary, current, removing, None);
+                            return result;
+                        }
+                    }
+                    let executed = self.run(binary, cmd).await;
+                    if let Some(alias) = repair {
+                        let current = self.current_entry();
+                        let expected = if removing {
+                            CommandEntry::Missing
+                        } else {
+                            CommandEntry::Canonical
+                        };
+                        if executed.is_err() || current != expected {
+                            if matches!(executed, Ok(true)) {
+                                result.changes.push(Change::Command {
+                                    command: cmd.display(binary),
+                                    ran: true,
+                                });
+                            }
+                            result.outcome = self.repair_failure(
+                                alias,
+                                binary,
+                                current,
+                                removing,
+                                Some(executed),
+                            );
+                            return result;
+                        }
+                    }
+                    match executed {
                         Ok(ran) => {
                             result.changes.push(Change::Command {
                                 command: cmd.display(binary),
@@ -449,7 +511,13 @@ impl Plan<'_> {
             } else {
                 let scan = self
                     .catalog
-                    .scan_host(self.id, self.paths, self.scope, Some(self.profile))
+                    .scan_host(
+                        self.id,
+                        self.paths,
+                        self.scope,
+                        Some(self.profile),
+                        self.action,
+                    )
                     .await;
                 if let Some(source) = scan.failed_check {
                     result.outcome = Outcome::CheckFailed {
@@ -470,6 +538,94 @@ impl Plan<'_> {
             }
         }
         result
+    }
+
+    fn repair_failure(
+        &self,
+        alias: &HostedAlias,
+        binary: &str,
+        current: CommandEntry,
+        removing: bool,
+        executed: Option<Result<bool, String>>,
+    ) -> Outcome {
+        let key = &alias.key;
+        let mut restore = None;
+        let mut message = if current == CommandEntry::Missing {
+            restore = Some(format!(
+                "{binary} mcp add --transport http --scope user {key} {DEFAULT_MCP_URL}"
+            ));
+            if executed.is_none() {
+                format!(
+                    "The hosted `{key}` entry is no longer listed, and setup did not finish. To restore it:"
+                )
+            } else {
+                format!(
+                    "The hosted `{key}` entry was removed, but setup did not finish. To restore it:"
+                )
+            }
+        } else if let CommandEntry::Syntax(reason) = &current {
+            let path = self.paths.display(&self.route.path);
+            format!("`{path}` {reason}. Fix the file, then run setup again:")
+        } else if let CommandEntry::Issue(issue) = &current {
+            format!("{issue}, then run setup again:")
+        } else if current == CommandEntry::Unreadable {
+            let path = self.paths.display(&self.route.path);
+            format!(
+                "Could not read `{path}`. Make sure the file is readable, then run setup again:"
+            )
+        } else if let CommandEntry::Competing(keys) = &current {
+            let path = self.paths.display(&self.route.path);
+            let names = keys
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let action = if keys.len() == 2 {
+                "Remove the extra one"
+            } else {
+                "Keep only one GitHits entry"
+            };
+            format!(
+                "`{path}` now lists more than one GitHits entry ({names}). {action}, then run setup again:"
+            )
+        } else if executed.is_none() {
+            format!(
+                "The `{key}` entry changed while setup was running, so it was left as it is. Run setup again:"
+            )
+        } else if removing && matches!(&current, CommandEntry::Alias(original) if original == alias)
+        {
+            let name = &self.catalog.hosts[self.id].name;
+            format!(
+                "`{key}` is still listed after `{binary} mcp remove`. Remove it in {name} MCP settings, then run setup again:"
+            )
+        } else {
+            "Could not confirm a single `githits` entry. Check the MCP settings, then run setup again:".into()
+        };
+        let unconfirmed = !removing && matches!(executed, Some(Ok(true)));
+        if let Some(Err(detail)) = executed {
+            message = format!("{detail}\n{message}");
+        }
+        Outcome::RepairFailed {
+            removed: !removing || current == CommandEntry::Missing,
+            message,
+            restore,
+            unconfirmed,
+        }
+    }
+
+    fn current_entry(&self) -> CommandEntry {
+        let path = &self.route.path;
+        let error = match std::fs::read_to_string(path) {
+            Ok(text) => return config::command_entry(&text, self.id == "gemini-cli"),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => file::Error::InvalidUtf8,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match file::destination(path) {
+                Ok(_) => return CommandEntry::Missing,
+                Err(error) => error,
+            },
+            Err(_) => return CommandEntry::Unreadable,
+        };
+        super::report::file_issue(path, &error, self.paths, None)
+            .map_or(CommandEntry::Unreadable, CommandEntry::Issue)
     }
 
     async fn run(&self, binary: &str, step: &Invocation) -> Result<bool, String> {
@@ -529,7 +685,8 @@ impl Plan<'_> {
             stderr.trim()
         };
         let mut message = format!(
-            "Command exited with code {}",
+            "`{}` failed (exit code {})",
+            step.display(binary),
             output.status.code().unwrap_or(1)
         );
         if !detail.is_empty() {

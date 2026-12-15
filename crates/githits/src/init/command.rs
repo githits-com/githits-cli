@@ -162,7 +162,13 @@ async fn scan<'a>(
         let start = std::time::Instant::now();
         trace!("agent:start agent={id} scope={scope}");
         let scan = catalog
-            .scan_host(id, paths, options.scope, options.profile)
+            .scan_host(
+                id,
+                paths,
+                options.scope,
+                options.profile,
+                super::Action::Install,
+            )
             .await;
         let status = status(&scan);
         trace!(
@@ -205,7 +211,10 @@ fn entry<'a>(
     let status = status(&scan);
     let conflict = matches!(
         scan.file_error,
-        Some(super::config::file::Error::Duplicates(_))
+        Some(
+            super::config::file::Error::Duplicates(_)
+                | super::config::file::Error::NonExactAlias(_)
+        )
     );
     let guidance_status = match scan.state {
         State::Checked(_) if options.guidance => {

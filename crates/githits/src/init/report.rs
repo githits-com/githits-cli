@@ -290,7 +290,7 @@ fn reload(scope: Scope) -> &'static str {
 }
 
 pub(super) const CONFLICT_GUIDANCE: &str =
-    "Skipped until the duplicate GitHits entry above is fixed. Running setup again installs it.";
+    "Skipped until the GitHits entry above is fixed. Running setup again installs it.";
 
 fn guidance_instruction(result: &Install<'_>) -> String {
     let Some(g) = &result.guidance else {
@@ -424,6 +424,9 @@ pub(super) fn file_issue(
     };
     let detail = unchanged.map(|msg| format!("{msg} ")).unwrap_or_default();
     Some(match error {
+        file::Error::NonExactAlias(key) => format!(
+            "`{name}` already contains an entry named `{key}`. {detail}Rename `{key}` to `githits` or remove it"
+        ),
         file::Error::Duplicates(keys) => {
             if let [first, second] = keys.as_slice() {
                 let conflict = if first == second {

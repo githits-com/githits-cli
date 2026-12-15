@@ -591,10 +591,17 @@ exercises both scopes and all three modes against the TypeScript factories.
 The native init executor orders command and file changes. It builds
 the preview and change list from the same steps. Claude Code and Gemini
 CLI remove legacy integrations before setup in either profile. Claude
-checks the user entry again immediately before removal. Local Codex and
+checks the user entry again immediately before removal. For either host,
+the user file probe records a single exact hosted alias by name and
+shape. The executor checks it after legacy cleanup, removes it by name
+and confirms absence before adding the canonical entry. Only the host
+commands change these user files. Staged recovery pins the transport
+when the old entry is gone. Local Codex and
 Amazon Q use their CLI commands, including the detected Q alias. Hosted
 Codex and Q write user files. Project setup writes project files. User
-removal always uses the local catalog definitions. Project removal walks
+removal always uses the local catalog definitions. Its discovery and
+verification scans skip setup-only checks for aliases and competing names.
+Project removal walks
 the catalog without discovery, deduplicating by path, server map and
 case-insensitive server name so Pi and Claude Code share one removal.
 

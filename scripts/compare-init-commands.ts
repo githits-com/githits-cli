@@ -3,6 +3,7 @@
 import { renameSync, writeFileSync } from "node:fs";
 import {
   type AgentDefinition,
+  agentDefinitions,
   type CliCommand,
   getAgentSetupConfig,
   getInitAgentDefinitions,
@@ -36,8 +37,8 @@ if (!process.env.INIT_FIXTURE || (profile !== "local" && profile !== "remote"))
 const fs = new FileSystemServiceImpl();
 const exec = new ExecServiceImpl();
 const scope = process.env.INIT_SCOPE === "project" ? "project" : "user";
-const definition = getInitAgentDefinitions(
-  action === "remove" ? "local" : profile,
+const definition = (
+  action === "remove" ? agentDefinitions : getInitAgentDefinitions(profile)
 ).find((a) => a.id === id);
 
 async function scan(): Promise<AgentDefinition> {

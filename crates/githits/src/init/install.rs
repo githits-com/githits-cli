@@ -401,7 +401,10 @@ async fn install_agent<'a>(
     let mut agent = Agent {
         id,
         name: &host.name,
-        conflict: matches!(scan.file_error, Some(file::Error::Duplicates(_))),
+        conflict: matches!(
+            scan.file_error,
+            Some(file::Error::Duplicates(_) | file::Error::NonExactAlias(_))
+        ),
         hosted: host.http(scan.profile),
         requested: false,
         unconfirmed: false,
@@ -522,6 +525,34 @@ async fn install_agent<'a>(
         }
         Outcome::Unchanged => None,
         Outcome::Failed(message) => Some(message),
+        Outcome::RepairFailed {
+            removed,
+            message,
+            restore,
+            unconfirmed,
+        } => {
+            agent.unconfirmed = unconfirmed;
+            let retry = if removed {
+                Options {
+                    profile: Some(scan.profile),
+                    ..options
+                }
+                .command(Some(id))
+            } else {
+                retry
+            };
+            if json {
+                let restore =
+                    restore.map_or_else(String::new, |cmd| format!("{cmd}\nOr run setup again:\n"));
+                Some(format!("{message}\n{restore}{retry} --json"))
+            } else {
+                agent.retry = Some(match restore {
+                    Some(cmd) => format!("{cmd}\n\n      Or run setup again:\n\n        {retry}"),
+                    None => retry,
+                });
+                Some(message)
+            }
+        }
         Outcome::CheckFailed { source, after } => {
             check_failure(&mut agent, paths, &source, after, retry, json);
             return agent;

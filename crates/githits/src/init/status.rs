@@ -3,7 +3,7 @@
 use super::config::Inspection::{self, Status};
 use super::config::Selection;
 use super::config::file::Error as FileError;
-use super::{Available, Catalog, Host, Method, Paths, Profile, Route, Scope, config};
+use super::{Action, Available, Catalog, Host, Method, Paths, Profile, Route, Scope, config};
 use regex::Regex;
 use serde_json::Value;
 use std::io;
@@ -40,6 +40,7 @@ pub enum FailedCheck {
 }
 
 pub struct Scan {
+    pub(super) command_alias: Option<config::HostedAlias>,
     pub local_alias: Option<String>,
     pub failed_check: Option<FailedCheck>,
     pub state: State,
@@ -50,6 +51,7 @@ pub struct Scan {
 }
 
 struct ProbeResult {
+    command_alias: Option<config::HostedAlias>,
     inspection: Inspection,
     issue: Option<FileError>,
     failure: Option<FailedCheck>,
@@ -57,17 +59,19 @@ struct ProbeResult {
 
 impl Catalog {
     /// An omitted profile preserves canonical hosted entries and otherwise starts local.
-    pub async fn scan_host(
+    pub(super) async fn scan_host(
         &self,
         id: &str,
         paths: &Paths<'_>,
         scope: Scope,
         requested: Option<Profile>,
+        action: Action,
     ) -> Scan {
         let host = &self.hosts[id];
         let profile = requested.unwrap_or(Profile::Local);
         let available = self.availability(id, paths).await;
         let mut scan = Scan {
+            command_alias: None,
             local_alias: None,
             failed_check: None,
             state: State::NotDetected,
@@ -99,11 +103,11 @@ impl Catalog {
         } else {
             None
         };
-        let mode = if requested.is_none() {
+        let mode = (action == Action::Install).then_some(if requested.is_none() {
             Selection::Preserve
         } else {
             Selection::Migrate
-        };
+        });
         let mut result = probe(id, host, paths, &route, mode).await;
         let initial = result.inspection.check();
         if route.directory_url.is_some() {
@@ -115,13 +119,21 @@ impl Catalog {
             };
             return scan;
         }
+        if let Some(alias) = result.command_alias.take() {
+            scan.command_alias = Some(alias);
+            scan.state = State::Checked(Check::NonCanonical);
+            scan.profile = requested.unwrap_or(Profile::Remote);
+            scan.config_path = Some(route.path);
+            return scan;
+        }
         // An exact Codex lookup cannot see another spelling in TOML.
         // Check for duplicates and, on absence, a repairable hosted entry.
         let codex_lookup = id == "codex-cli"
             && scope == Scope::User
             && matches!(initial, Check::NotConfigured | Check::Configured);
         let codex_miss = codex_lookup && initial == Check::NotConfigured;
-        if !route.http
+        if action == Action::Install
+            && !route.http
             && (codex_miss
                 || (requested.is_none() && (initial == Check::NonCanonical || codex_lookup)))
         {
@@ -197,20 +209,41 @@ fn inspect_file(id: &str, route: &Route<'_>, selection: Option<Selection>) -> Pr
         serde_json::json!(route.path.to_string_lossy())
     );
     let mut detail = None;
+    let mut command_alias = None;
     let (inspection, issue) = match std::fs::read_to_string(&route.path) {
-        Ok(text) => (
-            config::inspect(
-                id == "claude-code" && route.method == Method::Cli,
-                route,
-                &text,
-                selection,
-            )
-            .unwrap_or_else(|error| {
-                detail = Some(config::file::Diagnostic::Syntax(error));
-                Status(Check::ProbeFailed)
-            }),
-            None,
-        ),
+        Ok(text) => {
+            let command = route.method == Method::Cli && matches!(id, "claude-code" | "gemini-cli");
+            // Only setup chooses a transport. Removal uses the ordinary exact-name probe.
+            let entry = (command && selection.is_some())
+                .then(|| config::command_entry(&text, id == "gemini-cli"));
+            match entry {
+                Some(config::CommandEntry::Competing(mut keys)) => {
+                    keys.sort();
+                    (Inspection::Duplicates(keys), None)
+                }
+                Some(config::CommandEntry::NonExact(key)) => (
+                    Status(Check::ProbeFailed),
+                    Some(FileError::NonExactAlias(key)),
+                ),
+                Some(config::CommandEntry::Alias(alias)) => {
+                    command_alias = Some(alias);
+                    (Status(Check::NonCanonical), None)
+                }
+                _ => (
+                    config::inspect(
+                        id == "claude-code" && command,
+                        route,
+                        &text,
+                        selection.filter(|_| !command),
+                    )
+                    .unwrap_or_else(|error| {
+                        detail = Some(config::file::Diagnostic::Syntax(error));
+                        Status(Check::ProbeFailed)
+                    }),
+                    None,
+                ),
+            }
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             match config::file::destination(&route.path) {
                 Ok(_) => (Status(Check::NotConfigured), None),
@@ -248,6 +281,7 @@ fn inspect_file(id: &str, route: &Route<'_>, selection: Option<Selection>) -> Pr
         detail,
     });
     ProbeResult {
+        command_alias,
         inspection,
         issue,
         failure,
@@ -259,24 +293,21 @@ async fn probe(
     host: &Host,
     paths: &Paths<'_>,
     route: &Route<'_>,
-    mode: Selection,
+    mode: Option<Selection>,
 ) -> ProbeResult {
     if id == "codex-cli" && route.method == Method::Cli {
         let check = codex(host, paths, route)
             .await
             .unwrap_or(Check::ProbeFailed);
         return ProbeResult {
+            command_alias: None,
             inspection: Status(check),
             issue: None,
             failure: (check == Check::ProbeFailed).then_some(FailedCheck::Codex),
         };
     }
-    let file_route = route.method != Method::Cli || id == "amazon-q-cli";
-    inspect_file(
-        id,
-        route,
-        (file_route && route.directory_url.is_none()).then_some(mode),
-    )
+
+    inspect_file(id, route, mode.filter(|_| route.directory_url.is_none()))
 }
 
 async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Check> {
@@ -424,6 +455,31 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
     #[cfg(windows)]
     use std::os::windows::process::ExitStatusExt;
+
+    #[test]
+    fn only_a_single_exact_hosted_alias_qualifies_for_command_repair() {
+        use config::CommandEntry::*;
+        use config::command_entry;
+        let hosted = super::super::Shape::Http.entry();
+        for entry in [
+            format!(r#""GitHits":{hosted},"GitHits":{hosted}"#),
+            format!(r#""GitHits":{hosted},"githits":{hosted}"#),
+            r#""GitHits":{"type":"http","url":"https://mcp.githits.com","disabled":true}"#.into(),
+            r#""GitHits":{"type":"http","url":"https://mcp.githits.com","timeout":5}"#.into(),
+            r#""GitHits":42"#.into(),
+        ] {
+            let text = format!(r#"{{"mcpServers":{{{entry}}}}}"#);
+            for gemini in [false, true] {
+                assert!(matches!(
+                    command_entry(&text, gemini),
+                    NonExact(_) | Competing(_)
+                ));
+            }
+        }
+        let legacy = r#"{"mcpServers":{"GitHits":{"httpUrl":"https://mcp.githits.com"}}}"#;
+        assert_eq!(command_entry(legacy, false), NonExact("GitHits".into()));
+        assert!(matches!(command_entry(legacy, true), Alias(_)));
+    }
 
     #[test]
     fn pi_matches_package_rows_and_headings_not_path_fragments() {

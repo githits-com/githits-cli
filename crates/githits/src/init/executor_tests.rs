@@ -6,13 +6,38 @@ use serde_json::{Value, json};
 use std::fs;
 use std::process::Command as Process;
 
+fn test_bun() -> PathBuf {
+    env::split_paths(&env::var_os("PATH").unwrap())
+        .map(|dir| dir.join(if cfg!(windows) { "bun.exe" } else { "bun" }))
+        .find(|file| file.is_file())
+        .unwrap()
+}
+
+#[test]
+#[ignore = "requires Bun and the TypeScript workspace"]
+fn compare_init_hosts_alias_removal() {
+    let bun = test_bun();
+    for (id, binary, scenario) in [
+        ("claude-code", "claude", "alias-both"),
+        ("gemini-cli", "gemini", "alias-both"),
+        ("claude-code", "claude", "alias-plugin"),
+    ] {
+        compare(
+            &bun,
+            id,
+            binary,
+            Profile::Local,
+            Scope::User,
+            "remove",
+            scenario,
+        );
+    }
+}
+
 #[test]
 #[ignore = "requires Bun and the TypeScript workspace"]
 fn compare_init_hosts_commands() {
-    let bun = env::split_paths(&env::var_os("PATH").unwrap())
-        .map(|dir| dir.join(if cfg!(windows) { "bun.exe" } else { "bun" }))
-        .find(|file| file.is_file())
-        .unwrap();
+    let bun = test_bun();
     for scenario in ["failed-inspection", "settings-warning", "project-adapter"] {
         compare(
             &bun,
@@ -236,6 +261,12 @@ fn compare(
             "false-absence" | "adapter-only" | "fresh" | "missing" | "cleaned" | "break-presence"
         ) {
             let contents = match scenario {
+                "alias-both" => {
+                    r#"{"mcpServers":{"githits":{"command":"abc"},"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}"#
+                }
+                "alias-plugin" => {
+                    r#"{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}"#
+                }
                 "malformed" => "{",
                 "bad-entry" => r#"{"mcpServers":{"GitHits":"x"}}"#,
                 "disabled" => r#"{"mcpServers":{"githits":{"command":"old","disabled":true}}}"#,
@@ -444,6 +475,19 @@ fn compare(
                         "{result}"
                     );
                 }
+                if matches!(scenario, "alias-both" | "alias-plugin") {
+                    let value: Value = serde_json::from_slice(&fs::read(&target).unwrap()).unwrap();
+                    assert!(value["mcpServers"].get("githits").is_none());
+                    assert!(value["mcpServers"].get("GitHits").is_some());
+                    assert_eq!(
+                        result["outcome"],
+                        if id == "gemini-cli" {
+                            "verification_failed"
+                        } else {
+                            "removed"
+                        }
+                    );
+                }
                 if scenario == "wrong-scope" {
                     assert_eq!(result["outcome"], "failed");
                 }
@@ -538,6 +582,7 @@ async fn isolated_commands() {
                 } else {
                     profile
                 }),
+                action,
             )
             .await;
         if matches!(
@@ -581,7 +626,9 @@ async fn isolated_commands() {
                 assert_eq!(row, "pi-mcp-adapter left unchanged");
                 ("failed", Some(summary.as_str()))
             }
-            Outcome::Failed(message) => ("failed", Some(message.as_str())),
+            Outcome::RepairFailed { message, .. } | Outcome::Failed(message) => {
+                ("failed", Some(message.as_str()))
+            }
             Outcome::FileFailed(file::Error::InvalidConfig(_)) => {
                 ("failed", Some("invalid_config"))
             }
@@ -647,6 +694,7 @@ async fn plans_cover_supported_routes() {
                 let route = catalog.route(host, &paths, scope, profile);
                 for check in [Check::NotConfigured, Check::Disabled, Check::ProbeFailed] {
                     let scan = Scan {
+                        command_alias: None,
                         local_alias: None,
                         failed_check: None,
                         file_error: None,

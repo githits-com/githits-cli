@@ -107,6 +107,28 @@ history. Cursor has the same hosted config in both profiles, so no-selector
 setup retains its existing four-skill policy; explicit remote requests the
 MCP-only subset. There is no fallback to another transport after a failure.
 
+Claude Code and Gemini CLI user setup use host commands to repair a
+single differently capitalized key whose complete value is the hosted
+HTTP entry. Gemini also accepts the older `httpUrl` form. After legacy
+cleanup, setup rechecks the original key and value, removes that exact
+name and confirms absence before adding `githits`. It verifies one
+canonical entry with the selected transport. An explicit local migration
+uses the same sequence. If replacement fails and the entry is gone,
+setup prints a command to restore the previous hosted name and a scoped
+retry. This retry pins the chosen transport because an empty file no
+longer tells setup to preserve hosted access. If the original entry
+changed or remains installed, the retry keeps the original flags.
+User setup for these two hosts blocks competing names in every mode
+before cleanup. Their exact-name commands cannot collapse case variants
+during a migration. A single differently capitalized entry without an
+exact hosted value also blocks setup. The user can rename or remove it.
+This protects local, custom, disabled and malformed entries from a
+second server. These checks do not apply to uninstall.
+After confirmed removal, the retry pins the chosen
+transport even if the new entry cannot be verified. Gemini has no
+conditional remove or add. An edit saved between the final check and
+Gemini reading the file can be lost.
+
 Staged `installableIds` remains
 MCP-only; `actionableIds` adds guidance repair. The top-level `setupProfile` is
 `remote`, `local`, or `preserve`; per-agent `setupProfile` and `transport` report
@@ -211,7 +233,8 @@ JSONC parser location. Omit the position when the parser supplies none.
 Parser messages and YAML warnings can quote unrelated settings, so keep
 them out of command output during detection, editing and verification.
 The earlier setup preflight still reports a generic failed check. Direct
-agent command failures retain their own diagnostics.
+agent command failures name the command and retain its exit code and
+diagnostics.
 
 ## JSON and JSONC configuration edits
 

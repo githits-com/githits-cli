@@ -112,6 +112,68 @@ fn parse_checked(format: ConfigFormat, text: &str) -> Result<Value, String> {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct HostedAlias {
+    pub key: String,
+    shape: Shape,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum CommandEntry {
+    Alias(HostedAlias),
+    Competing(Vec<String>),
+    NonExact(String),
+    Missing,
+    Canonical,
+    Unreadable,
+    Syntax(String),
+    Issue(String),
+    Other,
+}
+
+/// Command-backed setup must recheck the original spelling and value after legacy cleanup.
+pub(super) fn command_entry(text: &str, gemini: bool) -> CommandEntry {
+    use CommandEntry::*;
+    let root = match parse_checked(ConfigFormat::Json, text) {
+        Ok(Value::Object(root)) => root,
+        Ok(_) => return Syntax(invalid_root(ConfigFormat::Json)),
+        Err(reason) => return Syntax(reason),
+    };
+    if !gemini && text.trim_start_matches('\u{feff}').trim().is_empty() {
+        return Unreadable;
+    }
+    let keys = json::server_names(text, "mcpServers", "githits");
+    if keys.len() > 1 {
+        return Competing(keys);
+    }
+    let Some(servers) = root.get("mcpServers") else {
+        return if keys.is_empty() { Missing } else { Other };
+    };
+    let Some(servers) = servers.as_object() else {
+        return Other;
+    };
+    match keys.as_slice() {
+        [] if !servers.keys().any(|k| k.eq_ignore_ascii_case("githits")) => Missing,
+        [key] if servers.contains_key(key) => {
+            if key == "githits" {
+                return Canonical;
+            }
+            let shape = if servers[key] == Shape::Http.entry() {
+                Shape::Http
+            } else if gemini && servers[key] == Shape::HttpUrl.entry() {
+                Shape::HttpUrl
+            } else {
+                return NonExact(key.clone());
+            };
+            Alias(HostedAlias {
+                key: key.clone(),
+                shape,
+            })
+        }
+        _ => Other,
+    }
+}
+
 fn strings(value: &Value) -> bool {
     value
         .as_array()

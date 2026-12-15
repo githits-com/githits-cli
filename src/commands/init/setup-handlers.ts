@@ -1,3 +1,4 @@
+import { DEFAULT_MCP_URL } from "@githits/core-internal";
 import { getNodeValue, type ParseError, parseTree } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 import {
@@ -755,6 +756,7 @@ export function getMatchingServerKeys(
 
 /** Result of executing a setup operation */
 export interface SetupResult {
+  repairFailure?: { removed: boolean; restore?: string };
   retrySetup?: true | "if_missing";
   failedCheck?: FailedCheck;
   unconfirmed?: boolean;
@@ -1676,6 +1678,11 @@ async function getCliPreconditionStatus(
   return dispatchSetupCheck(cmd.precondition, fileSystem, execService);
 }
 
+function commandFailure(cmd: CliCommand, result: ExecResult): string {
+  const detail = result.stderr.trim() || result.stdout.trim();
+  return `\`${formatCliCommand(cmd)}\` failed (exit code ${result.exitCode})${detail ? `: ${detail}` : ""}`;
+}
+
 async function executeCliCommand(
   cmd: CliCommand,
   fileSystem: FileSystemService,
@@ -1721,11 +1728,7 @@ async function executeCliCommand(
     if (result.exitCode === 0) {
       return { status: "success", message: "Configured successfully" };
     }
-    const detail = result.stderr.trim() || result.stdout.trim();
-    return {
-      status: "failed",
-      message: `Command exited with code ${result.exitCode}${detail ? `: ${detail}` : ""}`,
-    };
+    return { status: "failed", message: commandFailure(cmd, result) };
   } catch (err) {
     // ENOENT means the CLI binary is not installed/on PATH
     if (err instanceof Error && "code" in err && err.code === "ENOENT") {
@@ -1786,11 +1789,7 @@ async function executeCliUninstallCommand(
       return { status: "removed", message: "Removed successfully" };
     }
 
-    const detail = result.stderr.trim() || result.stdout.trim();
-    return {
-      status: "failed",
-      message: `Command exited with code ${result.exitCode}${detail ? `: ${detail}` : ""}`,
-    };
+    return { status: "failed", message: commandFailure(cmd, result) };
   } catch (err) {
     if (err instanceof Error && "code" in err && err.code === "ENOENT") {
       return {
@@ -1803,6 +1802,115 @@ async function executeCliUninstallCommand(
       message: `Failed to run command: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
+}
+
+export interface HostedAlias {
+  key: string;
+  shape: "http" | "httpUrl";
+}
+
+type CommandEntry =
+  | HostedAlias
+  | { keys: string[] }
+  | { nonExact: string }
+  | { syntax: string }
+  | { issue: string }
+  | "missing"
+  | "canonical"
+  | "other"
+  | "unreadable";
+
+/** The host addresses exact keys. Only replace a single, unmodified hosted entry. */
+export function commandEntry(content: string, gemini: boolean): CommandEntry {
+  const parsed = parseConfigObject(content);
+  if (parsed.format === "invalid") return { syntax: parsed.error };
+  if (!gemini && !content.trim()) return "unreadable";
+  const servers = parsed.value.mcpServers;
+  const keys = jsonServerNames(content, "mcpServers", "githits");
+  if (keys.length > 1) return { keys };
+  if (servers === undefined && !keys.length) return "missing";
+  if (!isPlainObject(servers)) return "other";
+  if (!keys.length)
+    return getMatchingServerKeys(servers, "githits").length
+      ? "other"
+      : "missing";
+  const [key] = keys;
+  if (!key || !(key in servers)) return "other";
+  if (key === "githits") return "canonical";
+  if (deepEqual(servers[key], { type: "http", url: DEFAULT_MCP_URL }))
+    return { key, shape: "http" };
+  if (gemini && deepEqual(servers[key], { httpUrl: DEFAULT_MCP_URL }))
+    return { key, shape: "httpUrl" };
+  return { nonExact: key };
+}
+
+async function currentEntry(
+  repair: NonNullable<CliSetup["repair"]>,
+  fs: FileSystemService,
+): Promise<CommandEntry> {
+  try {
+    return commandEntry(
+      await fs.readFile(repair.path, "strict"),
+      repair.gemini,
+    );
+  } catch (error) {
+    let issue: string | undefined;
+    const state = await fileReadStatus(error, repair.path, fs, (problem) => {
+      if (problem.kind !== "command" && problem.kind !== "file")
+        issue = fileProblemMessage(problem, fs, "check");
+    });
+    if (issue) return { issue };
+    return state === "not_configured" ? "missing" : "unreadable";
+  }
+}
+
+function repairFailure(
+  repair: NonNullable<CliSetup["repair"]>,
+  cmd: CliCommand,
+  current: CommandEntry,
+  fs: FileSystemService,
+  changes: SetupChange[],
+  result?: SetupResult,
+): SetupResult {
+  const { key } = repair.alias;
+  const detail = result?.status === "failed" ? `${result.message}\n` : "";
+  const failure: SetupResult = {
+    status: "failed",
+    changes,
+    repairFailure: { removed: cmd.args[1] === "add" },
+    unconfirmed: result?.status === "success" && cmd.args[1] === "add",
+    message: detail,
+  };
+  if (current === "missing") {
+    failure.message += result
+      ? `The hosted \`${key}\` entry was removed, but setup did not finish. To restore it:`
+      : `The hosted \`${key}\` entry is no longer listed, and setup did not finish. To restore it:`;
+    failure.repairFailure = {
+      removed: true,
+      restore: `${cmd.command} mcp add --transport http --scope user ${key} ${DEFAULT_MCP_URL}`,
+    };
+  } else if (current === "unreadable") {
+    failure.message += `Could not read \`${formatConfigPath(repair.path, fs)}\`. Make sure the file is readable, then run setup again:`;
+  } else if (typeof current === "object" && "syntax" in current) {
+    failure.message += `\`${formatConfigPath(repair.path, fs)}\` ${current.syntax}. Fix the file, then run setup again:`;
+  } else if (typeof current === "object" && "issue" in current) {
+    failure.message += `${current.issue}, then run setup again:`;
+  } else if (typeof current === "object" && "keys" in current) {
+    const names = current.keys.map((name) => `\`${name}\``).join(", ");
+    const action =
+      current.keys.length === 2
+        ? "Remove the extra one"
+        : "Keep only one GitHits entry";
+    failure.message += `\`${formatConfigPath(repair.path, fs)}\` now lists more than one GitHits entry (${names}). ${action}, then run setup again:`;
+  } else if (!result) {
+    failure.message += `The \`${key}\` entry changed while setup was running, so it was left as it is. Run setup again:`;
+  } else if (cmd.args[1] === "remove" && deepEqual(current, repair.alias)) {
+    failure.message += `\`${key}\` is still listed after \`${cmd.command} mcp remove\`. Remove it in ${repair.name} MCP settings, then run setup again:`;
+  } else {
+    failure.message +=
+      "Could not confirm a single `githits` entry. Check the MCP settings, then run setup again:";
+  }
+  return failure;
 }
 
 /**
@@ -1824,8 +1932,31 @@ export async function executeCliSetup(
   // command's individual outcome.
   const changes: SetupChange[] = [];
 
+  const { repair } = setup;
   for (const cmd of setup.commands) {
+    const step = repair && cmd.args[0] === "mcp" ? cmd.args[1] : undefined;
+    if (repair && step === "remove") {
+      const current = await currentEntry(repair, fileSystem);
+      if (!deepEqual(current, repair.alias))
+        return repairFailure(repair, cmd, current, fileSystem, changes);
+    }
     const result = await executeCliCommand(cmd, fileSystem, execService);
+    if (repair && step) {
+      const current = await currentEntry(repair, fileSystem);
+      const removing = step === "remove";
+      if (
+        result.status === "failed" ||
+        current !== (removing ? "missing" : "canonical")
+      ) {
+        if (result.status === "success")
+          changes.push({
+            kind: "command",
+            command: formatCliCommand(cmd),
+            change: "ran",
+          });
+        return repairFailure(repair, cmd, current, fileSystem, changes, result);
+      }
+    }
 
     if (result.status === "failed") {
       // Keep the commands that already ran visible on failure.
@@ -1996,6 +2127,7 @@ async function executeUninstallStep(
 /** Keep the probe result separate from the recovery text for each command. */
 export type FileProblem =
   | { path: string; kind: "duplicates"; keys: string[] }
+  | { path: string; kind: "alias"; key: string }
   | { path: string; kind: "encoding" }
   | { path: string; kind: "link"; missing: { link: string; target: string } };
 
@@ -2008,6 +2140,8 @@ export function fileProblemMessage(
   const { path } = problem;
   const config = formatConfigPath(path, fs);
   const detail = action === "configure" ? `${unchanged} ` : "";
+  if (problem.kind === "alias")
+    return `\`${config}\` already contains an entry named \`${problem.key}\`. ${detail}Rename \`${problem.key}\` to \`githits\` or remove it`;
   if (problem.kind === "duplicates") {
     const [first, second] = problem.keys;
     if (problem.keys.length > 2)
