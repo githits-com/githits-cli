@@ -13,6 +13,7 @@ import { stripVTControlCharacters } from "node:util";
 import { ExitPromptError } from "@inquirer/core";
 import { parse as parseToml } from "smol-toml";
 import { version } from "../../../package.json";
+import { InvalidUtf8Error } from "../../services/filesystem-service.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
 import {
   createMockExecService,
@@ -238,6 +239,42 @@ describe("disabled project setup", () => {
       expect(text).not.toContain("--install-agents");
       expect(text).not.toContain("already configured");
       expect(f.files[path]).toBe(contents);
+      expect(f.createLoginDeps).not.toHaveBeenCalled();
+    });
+  }
+
+  for (const problem of ["broken link", "invalid encoding"]) {
+    it(`excludes a project file with ${problem} and gives the specific recovery`, async () => {
+      const f = fixture(["codex-cli"]);
+      const read = f.fs.readFile;
+      const target = "/repo/settings/codex.toml";
+      if (problem === "broken link") {
+        f.fs.danglingLink = mock(async (link: string) =>
+          link === path ? { link, target } : undefined,
+        );
+      } else {
+        f.fs.readFile = mock(async (file: string, mode?: "strict") => {
+          if (file === path && mode) throw new InvalidUtf8Error(file);
+          return read(file, mode);
+        });
+      }
+      const detect = { project: true, remote: true, detectAgents: true };
+      await f.run({ ...detect, json: true });
+      const result = f.json();
+      const entry = result.agents.find(
+        (row: { id: string }) => row.id === "codex-cli",
+      );
+      const recovery =
+        problem === "broken link"
+          ? "Restore `./settings/codex.toml` or remove the link"
+          : "Save it as UTF-8";
+      expect(entry.status).toBe("probe_failed");
+      expect(entry.reason).toContain(recovery);
+      expect(entry.verificationInstructions).toBeUndefined();
+      expect(result.installableIds).toEqual([]);
+      expect(result.actionableIds).toEqual([]);
+      expect(result.suggestedCommand).toBeNull();
+      expect((await f.run(detect)).replace(/\s+/g, " ")).toContain(recovery);
       expect(f.createLoginDeps).not.toHaveBeenCalled();
     });
   }

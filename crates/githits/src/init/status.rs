@@ -1,5 +1,6 @@
 //! Read-only MCP probes and per-host transport selection.
 
+use super::config::file::Error as FileError;
 use super::{Available, Catalog, Host, Method, Paths, Profile, Route, Scope, config};
 use regex::Regex;
 use serde_json::Value;
@@ -30,6 +31,7 @@ pub struct Scan {
     pub state: State,
     pub profile: Profile,
     pub available: Option<Available>,
+    pub file_error: Option<FileError>,
     pub config_path: Option<std::path::PathBuf>,
 }
 
@@ -49,6 +51,7 @@ impl Catalog {
             state: State::NotDetected,
             profile,
             available,
+            file_error: None,
             config_path: None,
         };
         let Some(available) = &scan.available else {
@@ -58,7 +61,7 @@ impl Catalog {
             scan.state = State::Unsupported;
             return scan;
         };
-        let mut check = probe(id, host, paths, scope, available, &route).await;
+        let (mut check, mut issue) = probe(id, host, paths, scope, available, &route).await;
         if route.directory_url.is_some() {
             scan.state = State::Manual {
                 legacy_configured: matches!(
@@ -72,7 +75,8 @@ impl Catalog {
             let remote = self
                 .route(host, paths, scope, Profile::Remote)
                 .expect("same scope as local route");
-            let alternate = probe(id, host, paths, scope, available, &remote).await;
+            let (alternate, alternate_issue) =
+                probe(id, host, paths, scope, available, &remote).await;
             if alternate == Check::Configured {
                 scan.profile = Profile::Remote;
             }
@@ -81,8 +85,10 @@ impl Catalog {
                 Check::Configured | Check::Disabled | Check::ProbeFailed
             ) {
                 check = alternate;
+                issue = alternate_issue;
             }
         }
+        scan.file_error = issue;
         scan.config_path = Some(route.path);
         scan.state = State::Checked(check);
         scan
@@ -90,15 +96,29 @@ impl Catalog {
 }
 
 pub(super) fn file(id: &str, route: &Route<'_>) -> Check {
+    inspect_file(id, route).0
+}
+
+// A dangling link has no entry to remove, but setup cannot write through it.
+fn inspect_file(id: &str, route: &Route<'_>) -> (Check, Option<FileError>) {
     let start = std::time::Instant::now();
     trace!(
         "probe:start agent={id} phase=check path={}",
         serde_json::json!(route.path.to_string_lossy())
     );
-    let result = match std::fs::read_to_string(&route.path) {
-        Ok(text) => config::classify(id, route, &text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Check::NotConfigured,
-        Err(_) => Check::ProbeFailed,
+    let (result, issue) = match std::fs::read_to_string(&route.path) {
+        Ok(text) => (config::classify(id, route, &text), None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            match config::file::destination(&route.path) {
+                Ok(_) => (Check::NotConfigured, None),
+                Err(e @ FileError::Dangling { .. }) => (Check::NotConfigured, Some(e)),
+                Err(_) => (Check::ProbeFailed, None),
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            (Check::ProbeFailed, Some(FileError::InvalidUtf8))
+        }
+        Err(_) => (Check::ProbeFailed, None),
     };
     trace!(
         "probe:end agent={id} phase=check elapsedMs={} result={}",
@@ -111,7 +131,7 @@ pub(super) fn file(id: &str, route: &Route<'_>) -> Check {
             Check::ProbeFailed => "probe_failed",
         }
     );
-    result
+    (result, issue)
 }
 
 async fn probe(
@@ -121,14 +141,17 @@ async fn probe(
     scope: Scope,
     available: &Available,
     route: &Route<'_>,
-) -> Check {
+) -> (Check, Option<FileError>) {
     if id == "codex-cli" && route.method == Method::Cli {
-        return codex(host, paths, route)
-            .await
-            .unwrap_or(Check::ProbeFailed);
+        return (
+            codex(host, paths, route)
+                .await
+                .unwrap_or(Check::ProbeFailed),
+            None,
+        );
     }
     if route.method != Method::Composite {
-        return file(id, route);
+        return inspect_file(id, route);
     }
     let adapter = pi_adapter(
         available
@@ -138,13 +161,14 @@ async fn probe(
         scope,
     )
     .await;
-    let entry = file(id, route);
-    match (adapter, entry) {
+    let (entry, issue) = inspect_file(id, route);
+    let check = match (adapter, entry) {
         (Check::ProbeFailed, _) | (_, Check::ProbeFailed) => Check::ProbeFailed,
         (_, Check::Disabled | Check::NonCanonical) => entry,
         (Check::Configured, Check::Configured) => Check::Configured,
         _ => Check::NotConfigured,
-    }
+    };
+    (check, issue)
 }
 
 async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Check> {

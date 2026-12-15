@@ -63,7 +63,10 @@ successes/failures. Staged output reports `manual_action_required`,
 the same handoff. Existing local Desktop config is retained during init.
 
 Detection reports `disabled` and `probe_failed` with a recovery `reason`.
-These targets keep their independent guidance status but are excluded from
+Invalid UTF-8 and dangling file or folder links report the affected path
+and the specific repair. Detection treats a dangling link as a failed
+check because setup cannot write through it. Uninstall still treats the
+missing entry as absent. These targets keep their independent guidance status but are excluded from
 both ID lists and suggested commands, even when guidance needs repair.
 A scan with only blocked or manual targets gives the recovery or handoff
 without a configured claim or authentication review. Mixed scans name only

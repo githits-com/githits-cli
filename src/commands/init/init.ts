@@ -102,6 +102,7 @@ import {
   executeManagedBlockUninstall,
   executeSkillSetup,
   executeSkillUninstall,
+  fileProblemMessage,
   getConfigUninstallCheckStatus,
   isSetupAlreadyConfigured,
   linkProblem,
@@ -1555,7 +1556,9 @@ async function buildStagedDetection(
   for (const agent of scan.needsSetup) {
     // Terminal selection (including --yes) still allows an explicit attempt
     // and reports the installer's scoped failure. Detection recommends only viable writes.
-    const status = agent.resolvedSetupCheckStatus;
+    const status = agent.resolvedFileError
+      ? "probe_failed"
+      : agent.resolvedSetupCheckStatus;
     if (
       purpose === "detect" &&
       (status === "disabled" || status === "probe_failed")
@@ -1564,7 +1567,9 @@ async function buildStagedDetection(
       const recovery =
         status === "disabled"
           ? disabledEntryMessage(config, fileSystemService)
-          : probeFailureMessage(agent, config, fileSystemService);
+          : agent.resolvedFileError
+            ? `${fileProblemMessage(agent.resolvedFileError, fileSystemService, "check")}.`
+            : probeFailureMessage(agent, config, fileSystemService);
       statuses.set(agent.id, {
         status,
         reason: `${recovery} Rerun detection after resolving it.`,
@@ -4175,7 +4180,7 @@ async function executeAgentSetupWithVerification(
     return {
       status: "failed",
       retrySetup: true,
-      message: agent.resolvedFileError,
+      message: fileProblemMessage(agent.resolvedFileError, fileSystemService),
       changes:
         agent.resolvedSetupCheckStatus === "probe_failed" ? [] : undefined,
     };
@@ -5047,10 +5052,13 @@ async function scanAgentsForUninstall(
             ? "not_configured"
             : {
                 status: "failed",
-                invalidUtf8: !!agent.resolvedFileError,
-                message:
-                  agent.resolvedFileError ??
-                  `Cannot inspect ${agent.name}: its settings could not be read.`,
+                invalidUtf8: agent.resolvedFileError?.kind === "encoding",
+                message: agent.resolvedFileError
+                  ? fileProblemMessage(
+                      agent.resolvedFileError,
+                      fileSystemService,
+                    )
+                  : `Cannot inspect ${agent.name}: its settings could not be read.`,
               }
         : await inspectSetupForUninstall(
             agent,

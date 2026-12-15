@@ -1,3 +1,4 @@
+use super::config::file::Error as FileError;
 use super::status::{Check, State};
 use super::{Catalog, Paths, Profile, Scope, guidance, report};
 use crate::auth;
@@ -185,6 +186,7 @@ fn entry<'a>(
         State::NotDetected => "not_detected",
         State::Unsupported => "unsupported_project_config",
         State::Manual { .. } => "manual_action_required",
+        State::Checked(_) if scan.file_error.is_some() => "probe_failed",
         State::Checked(Check::Configured) => "already_configured",
         State::Checked(Check::Disabled) => "disabled",
         State::Checked(Check::ProbeFailed) => "probe_failed",
@@ -229,15 +231,38 @@ fn entry<'a>(
         manual_action,
         reason: match scan.state {
             State::Unsupported => host.unsupported.clone(),
-            State::Checked(Check::Disabled | Check::ProbeFailed) => {
-                let path = paths.display(scan.config_path.as_deref().expect("checked route"));
-                let recovery = if status == "disabled" {
-                    format!("Re-enable or remove the disabled `githits` entry in `{path}`.")
-                } else {
-                    format!(
-                        "Could not read the {} settings. Check permissions, syntax and the GitHits entry in `{path}`.",
+            State::Checked(_) if matches!(status, "disabled" | "probe_failed") => {
+                let path = scan.config_path.as_deref().expect("checked route");
+                let name = paths.display(path);
+                let recovery = match scan.file_error {
+                    Some(FileError::InvalidUtf8) => {
+                        format!("`{name}` is not valid UTF-8 text. Save it as UTF-8.")
+                    }
+                    Some(FileError::Dangling { link, target }) => {
+                        let folder = link != path;
+                        let link = paths.display(&link);
+                        let target = paths.display(&target);
+                        let context = if folder {
+                            format!("Cannot check `{name}`. ")
+                        } else {
+                            String::new()
+                        };
+                        let restore = if folder {
+                            format!("the `{target}` folder")
+                        } else {
+                            format!("`{target}`")
+                        };
+                        format!(
+                            "{context}The link `{link}` points to `{target}`, which is missing. Restore {restore} or remove the link."
+                        )
+                    }
+                    _ if status == "disabled" => {
+                        format!("Re-enable or remove the disabled `githits` entry in `{name}`.")
+                    }
+                    _ => format!(
+                        "Could not read the {} settings. Check permissions, syntax and the GitHits entry in `{name}`.",
                         host.name
-                    )
+                    ),
                 };
                 Some(format!("{recovery} Rerun detection after resolving it."))
             }

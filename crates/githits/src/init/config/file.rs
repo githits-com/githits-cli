@@ -31,7 +31,7 @@ pub enum Error {
 
 /// Resolve only existing targets. Before creating a new file, distinguish a
 /// missing component from a dangling link anywhere along the missing path.
-fn destination(path: &Path) -> Result<PathBuf, Error> {
+pub(in crate::init) fn destination(path: &Path) -> Result<PathBuf, Error> {
     match fs::canonicalize(path) {
         Ok(target) => return Ok(target),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -45,7 +45,18 @@ fn destination(path: &Path) -> Result<PathBuf, Error> {
                 let mut target = component.to_owned();
                 loop {
                     let next = fs::read_link(&target).map_err(Error::Write)?;
-                    target = target.parent().unwrap_or(Path::new("")).join(next);
+                    // Resolve leading parent steps through the existing directory,
+                    // but do not collapse missing/../file across a missing component.
+                    let mut base = target.parent().unwrap_or(Path::new("")).to_owned();
+                    let mut rest = next.as_path();
+                    if rest.starts_with("..") {
+                        base = fs::canonicalize(&base).map_err(Error::Write)?;
+                        while let Ok(tail) = rest.strip_prefix("..") {
+                            base.pop();
+                            rest = tail;
+                        }
+                    }
+                    target = base.join(rest);
                     if !target.is_symlink() {
                         return Err(Error::Dangling {
                             link: component.to_owned(),

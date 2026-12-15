@@ -1079,7 +1079,7 @@ export async function isAlreadyConfigured(
 export async function getConfigSetupCheckStatus(
   config: ConfigFileSetup,
   fs: FileSystemService,
-  onFileError?: (message: string) => void,
+  onFileError?: (problem: FileProblem) => void,
 ): Promise<SetupCheckStatus> {
   let content: string;
   try {
@@ -1276,7 +1276,7 @@ export async function getSetupCheckStatus(
   fs: FileSystemService,
   execService: ExecService,
   trace?: { agentId: string; phase: string },
-  onFileError?: (message: string) => void,
+  onFileError?: (problem: FileProblem) => void,
 ): Promise<SetupCheckStatus> {
   if (config.method === "config-file") {
     return getConfigSetupCheckStatus(config, fs, onFileError);
@@ -1479,7 +1479,7 @@ export async function dispatchSetupCheck(
   fileSystem: FileSystemService,
   execService: ExecService,
   trace?: { agentId: string; phase: string },
-  onFileError?: (message: string) => void,
+  onFileError?: (problem: FileProblem) => void,
 ): Promise<SetupCheckStatus> {
   if (check.kind === "command") {
     return getCliCheckStatus(check, execService, fileSystem, trace);
@@ -1548,10 +1548,10 @@ async function fileReadStatus(
   error: unknown,
   path: string,
   fs: FileSystemService,
-  onFileError?: (message: string) => void,
+  onFileError?: (problem: FileProblem) => void,
 ): Promise<SetupCheckStatus> {
   if (error instanceof InvalidUtf8Error)
-    onFileError?.(encodingMessage(error.path, fs));
+    onFileError?.({ path: error.path, kind: "encoding" });
   if (
     typeof error === "object" &&
     error !== null &&
@@ -1560,8 +1560,8 @@ async function fileReadStatus(
   ) {
     if (onFileError) {
       try {
-        const problem = await linkProblem(path, fs);
-        if (problem) onFileError(problem);
+        const missing = await fs.danglingLink(path);
+        if (missing) onFileError({ path, kind: "link", missing });
       } catch {
         return "probe_failed";
       }
@@ -1922,12 +1922,43 @@ async function executeUninstallStep(
   return executeManagedBlockUninstall(step, fs);
 }
 
+/** Keep the probe result separate from the recovery text for each command. */
+export type FileProblem =
+  | { path: string; kind: "encoding" }
+  | { path: string; kind: "link"; missing: { link: string; target: string } };
+
+export function fileProblemMessage(
+  problem: FileProblem,
+  fs: FileSystemService,
+  action: "check" | "configure" = "configure",
+  unchanged = "Nothing was changed.",
+): string {
+  const { path } = problem;
+  const config = formatConfigPath(path, fs);
+  const detail = action === "configure" ? `${unchanged} ` : "";
+  if (problem.kind === "encoding")
+    return `\`${config}\` is not valid UTF-8 text. ${detail}Save it as UTF-8`;
+  const { missing } = problem;
+  const target = formatConfigPath(missing.target, fs);
+  const link = formatConfigPath(missing.link, fs);
+  const context =
+    path === missing.link ? "" : `Cannot ${action} \`${config}\`. `;
+  const restore =
+    path === missing.link ? `\`${target}\`` : `the \`${target}\` folder`;
+  return `${context}The link \`${link}\` points to \`${target}\`, which is missing. ${detail}Restore ${restore} or remove the link`;
+}
+
 function encodingMessage(
   path: string,
   fs: FileSystemService,
-  unchanged = "Nothing was changed.",
+  unchanged?: string,
 ): string {
-  return `\`${formatConfigPath(path, fs)}\` is not valid UTF-8 text. ${unchanged} Save it as UTF-8`;
+  return fileProblemMessage(
+    { path, kind: "encoding" },
+    fs,
+    "configure",
+    unchanged,
+  );
 }
 
 function removalEncodingMessage(
@@ -1947,15 +1978,13 @@ export async function linkProblem(
   unchanged = "Nothing was changed.",
 ): Promise<string | undefined> {
   const missing = await fs.danglingLink(path);
-  if (!missing) return;
-  const config = formatConfigPath(path, fs);
-  const target = formatConfigPath(missing.target, fs);
-  const link = formatConfigPath(missing.link, fs);
-  const context =
-    path === missing.link ? "" : `Cannot configure \`${config}\`. `;
-  const restore =
-    path === missing.link ? `\`${target}\`` : `the \`${target}\` folder`;
-  return `${context}The link \`${link}\` points to \`${target}\`, which is missing. ${unchanged} Restore ${restore} or remove the link`;
+  if (missing)
+    return fileProblemMessage(
+      { path, kind: "link", missing },
+      fs,
+      "configure",
+      unchanged,
+    );
 }
 
 /** Preserve linked agent config/instruction documents; credential writes are separate. */
