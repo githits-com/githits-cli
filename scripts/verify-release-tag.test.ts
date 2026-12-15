@@ -24,17 +24,10 @@ it.skipIf(process.platform === "win32")(
         );
       }
       git("add", ".");
-      git(
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "fixture",
-      );
+      git("config", "user.name", "Test");
+      git("config", "user.email", "test@example.invalid");
+      git("config", "commit.gpgsign", "false");
+      git("commit", "-qm", "fixture");
       const sha = git("rev-parse", "HEAD");
       await writeFile(
         join(cwd, "gh"),
@@ -68,7 +61,7 @@ echo "$RUNS"
           ],
           {
             cwd,
-            stdout: "ignore",
+            stdout: "pipe",
             stderr: "ignore",
             env: {
               PATH: `${cwd}:${process.env.PATH}`,
@@ -76,7 +69,7 @@ echo "$RUNS"
               GITHUB_REF: ref,
               GITHUB_REPOSITORY: "test/fixture",
               HTTP_CODE: httpCode,
-              RUN_SHA: sha,
+              RUN_SHA: dispatch,
               RUNS: JSON.stringify({
                 workflow_runs: [
                   {
@@ -90,7 +83,12 @@ echo "$RUNS"
             },
           },
         );
-        return proc.exited;
+        const stdout = await new Response(proc.stdout).text();
+        const status = await proc.exited;
+        if (httpCode) {
+          expect(stdout).toBe(status === 0 ? "v1.2.3\n" : "");
+        }
+        return status;
       };
       const prepare = (code: string): Promise<number> =>
         verify("githits", sha, sha, undefined, "success", code);
@@ -117,6 +115,11 @@ echo "$RUNS"
       const other = "0".repeat(40);
       expect(await verify("githits", other)).not.toBe(0);
       expect(await verify("githits", sha, other)).not.toBe(0);
+
+      git("commit", "--allow-empty", "-qm", "later merge");
+      const later = git("rev-parse", "HEAD");
+      git("update-ref", "refs/remotes/origin/main", later);
+      expect(await verify("githits", later, later)).not.toBe(0);
     } finally {
       await rm(cwd, { force: true, recursive: true });
     }
