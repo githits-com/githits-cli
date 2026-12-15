@@ -163,6 +163,15 @@ true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
 the same project GitHits entry; review/detection disclose that changing it
 affects both hosts. Other scopes and unrelated server entries are preserved.
 
+## Configuration diagnostics
+
+The TypeScript setup handlers report syntax errors with the path, format
+and available one-based line and column. JSON and JSONC share the final
+JSONC parser location. Omit the position when the parser supplies none.
+Parser messages and YAML warnings can quote unrelated settings, so keep
+them out of command output during detection, editing and verification.
+Direct agent command failures retain their own diagnostics.
+
 ## JSON and JSONC configuration edits
 
 Setup and uninstall validate the root and server map before editing.

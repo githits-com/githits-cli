@@ -3215,7 +3215,21 @@ async function cleanupLegacyProjectSetupState(
   }
 }
 
-function printProjectUninstallSummary(summary: ProjectUninstallSummary): void {
+function projectFailureDetail(
+  path: string,
+  message: string,
+  fs: FileSystemService,
+): string {
+  const display = formatConfigPath(path, fs);
+  return message.startsWith(`\`${display}\``)
+    ? message
+    : `${display}: ${message}`;
+}
+
+function printProjectUninstallSummary(
+  summary: ProjectUninstallSummary,
+  fs: FileSystemService,
+): void {
   const totalRemoved =
     summary.removed.length +
     summary.legacyRemoved.length +
@@ -3246,7 +3260,9 @@ function printProjectUninstallSummary(summary: ProjectUninstallSummary): void {
       `  Failed to remove ${summary.failed.length} item${summary.failed.length !== 1 ? "s" : ""}:`,
     );
     for (const failure of summary.failed) {
-      console.log(`    - ${failure.path}: ${failure.reason}`);
+      console.log(
+        `    - ${projectFailureDetail(failure.path, failure.reason, fs)}`,
+      );
     }
   }
   console.log();
@@ -3262,7 +3278,7 @@ function printProjectUninstallRow(
   message?: string,
 ): void {
   const detail = message
-    ? `${formatConfigPath(path, fileSystemService)}: ${message}`
+    ? projectFailureDetail(path, message, fileSystemService)
     : formatConfigPath(path, fileSystemService);
   const lines = renderChangeRows([{ tone, label, verb, detail }], {
     useColors,
@@ -3353,12 +3369,15 @@ async function runProjectMcpUninstall(
     legacyProbeFailures.length === 0 &&
     options.keepGuidance
   ) {
-    printProjectUninstallSummary({
-      removed: [],
-      legacyRemoved: [],
-      skipped,
-      failed: [],
-    });
+    printProjectUninstallSummary(
+      {
+        removed: [],
+        legacyRemoved: [],
+        skipped,
+        failed: [],
+      },
+      fileSystemService,
+    );
     return;
   }
   if (!hasWork) {
@@ -3376,7 +3395,7 @@ async function runProjectMcpUninstall(
     if (summary.failed.length > 0) {
       process.exitCode = 1;
     }
-    printProjectUninstallSummary(summary);
+    printProjectUninstallSummary(summary, fileSystemService);
     return;
   }
 
@@ -3528,7 +3547,7 @@ async function runProjectMcpUninstall(
   if (summary.failed.length > 0) {
     process.exitCode = 1;
   }
-  printProjectUninstallSummary(summary);
+  printProjectUninstallSummary(summary, fileSystemService);
 }
 
 function printNonInteractiveUninstallGuidance(useColors: boolean): void {

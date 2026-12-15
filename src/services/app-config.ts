@@ -3,6 +3,7 @@ import {
   getAuthConfigPath,
   getLegacyMacAuthConfigPath,
 } from "./app-config-paths.js";
+import { formatSettingsPath, invalidToml } from "./config-diagnostics.js";
 import type { FileSystemService } from "./filesystem-service.js";
 
 /** The parsed contents of the shared GitHits TOML configuration document. */
@@ -42,15 +43,20 @@ export async function readAppConfig(
     }
   }
 
+  const path = formatSettingsPath(configPath, fs);
+  let source: string;
   try {
-    return {
-      configPath,
-      data: parseToml(await fs.readFile(configPath)),
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    source = await fs.readFile(configPath);
+  } catch {
     throw new AppConfigError(
-      `Cannot parse GitHits config at ${configPath}: ${message}`,
+      `Could not read your GitHits settings file \`${path}\`. Check file permissions and try again.`,
+    );
+  }
+  try {
+    return { configPath, data: parseToml(source) };
+  } catch (error) {
+    throw new AppConfigError(
+      `Your GitHits settings file \`${path}\` ${invalidToml(error)}. Fix the file, then run the command again.`,
     );
   }
 }

@@ -677,8 +677,7 @@ out of the transport-neutral tool library.
    routes and both parsers for malformed or warning-producing documents,
    including collection keys and unresolved aliases. A failed local
    Codex check blocks changes without forwarding the host diagnostic.
-   Direct mutation commands still forward host output independently of
-   parser errors and need a separate check for input changed after scan.
+   Direct agent command failures keep their existing diagnostics.
    Before cutover, match safe numeric locations in native setup wherever
    available. Separately correct native auth storage mode text and wire
    tests, TOML errors and config read failures in the native auth loader.
@@ -725,8 +724,8 @@ streams for staged runs, fake login dependencies for auth branches and no
 live sign-in or credential access. Check stdout, stderr, status, parsed JSON,
 ordered stub calls, and before/after trees including bytes and link targets.
 Normalize temporary paths and terminal control noise. Compare safe parse
-diagnostics, authored text, codes, paths,
-locations where available and unchanged file bytes. Check narrow
+diagnostics, authored text, codes, paths, locations where available and
+unchanged file bytes. Check narrow
 no-color prose and copyable commands. Cover every host and supported scope
 in both profiles plus unsupported scopes, default/preserve, explicit migration,
 repeat runs, broken files, partial failures and repair. Exercise executors

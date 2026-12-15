@@ -87,6 +87,20 @@ describe("shared app config", () => {
     });
   });
 
+  it("distinguishes read errors without repeating their details", async () => {
+    const fs = createMockFileSystemService({
+      exists: mock(async () => true),
+      readFile: mock(async () => {
+        throw new Error("SENTINEL_PRIVATE_VALUE");
+      }),
+    });
+    await withDefaultLinuxConfigPath(async () => {
+      await expect(readAppConfig(fs)).rejects.toThrow(
+        /^Could not read your GitHits settings file `~\/\.config\/githits\/config\.toml`\. Check file permissions and try again\.$/,
+      );
+    });
+  });
+
   it("rejects invalid TOML with the selected path", async () => {
     const fs = createMockFileSystemService({
       exists: mock(() => Promise.resolve(true)),
@@ -95,7 +109,7 @@ describe("shared app config", () => {
 
     await withDefaultLinuxConfigPath(async () => {
       await expect(readAppConfig(fs)).rejects.toThrow(
-        /Cannot parse GitHits config at \/home\/test\/\.config\/githits\/config\.toml/,
+        "Your GitHits settings file `~/.config/githits/config.toml` is not valid TOML",
       );
       await expect(readAppConfig(fs)).rejects.toBeInstanceOf(AppConfigError);
     });

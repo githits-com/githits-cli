@@ -301,6 +301,10 @@ prompt. Other CLI reads and local MCP reads time out after ten seconds. JSON
 errors use `KEYCHAIN_TIMEOUT`. Approve the keychain access prompt or unlock the
 keychain, then retry.
 
+The TypeScript loader reports the settings path and structured TOML line
+and column when available. It distinguishes read errors from syntax errors.
+Neither parser text nor a rejected storage value belongs in diagnostics.
+
 Both runtimes require `auth` to be a TOML table and `auth.storage` to be a
 string when present. Doctor applies the same shape check and names the field
 without quoting the configured value. The environment storage override takes

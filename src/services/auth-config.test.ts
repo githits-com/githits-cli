@@ -130,7 +130,7 @@ describe("auth config", () => {
             readFile: mock(() => Promise.resolve("[auth\n")),
           }),
         ),
-      ).rejects.toThrow(/Cannot parse GitHits config/);
+      ).rejects.toThrow(/is not valid TOML/);
     });
   });
 
@@ -145,7 +145,7 @@ describe("auth config", () => {
             ),
           }),
         ),
-      ).rejects.toThrow(/Invalid GitHits config/);
+      ).rejects.toThrow(/`auth.storage` in .* must be/);
     });
   });
 
