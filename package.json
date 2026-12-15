@@ -106,7 +106,7 @@
   },
   "dependencies": {
     "@inquirer/checkbox": "5.2.6",
-    "@inquirer/confirm": "6.3.3",
+    "@inquirer/confirm": "7.0.0",
     "@inquirer/core": "12.0.4",
     "@inquirer/select": "5.2.6",
     "@modelcontextprotocol/server": "^2.4.0",
