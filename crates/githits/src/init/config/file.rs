@@ -1,7 +1,8 @@
 //! One file step. Callers own selection, command sequencing and user-facing errors.
 
 use super::{
-    Check, ConfigFormat, Method, Route, Value, classify_root, json, parse, toml_edit, yaml_edit,
+    Check, ConfigFormat, Method, Route, Value, classify_root, json, parse, parse_document,
+    toml_edit, yaml_edit,
 };
 use crate::init::Action;
 use std::fs;
@@ -114,9 +115,14 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => (String::new(), false),
         Err(e) => return Err(Error::Read(e)),
     };
-    let Some(Value::Object(mut root)) = parse(route.format, &source) else {
+    let Some(Value::Object(mut root)) = parse_document(route.format, &source) else {
         return Err(Error::InvalidConfig);
     };
+    // The TypeScript YAML editor treats a null server section as absent,
+    // even though discovery rejects it as a non-mapping.
+    if route.format == ConfigFormat::Yaml && root.get(route.key) == Some(&Value::Null) {
+        root.remove(route.key);
+    }
     if installing {
         match classify_root(&root, route) {
             Check::ProbeFailed => return Err(Error::InvalidConfig),
@@ -146,7 +152,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
         servers.get(route.server_name),
     )
     .ok_or(Error::Preservation)?;
-    if parse(route.format, &content) != Some(Value::Object(root)) {
+    if parse_document(route.format, &content) != Some(Value::Object(root)) {
         return Err(Error::Preservation);
     }
 
@@ -164,7 +170,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     };
     let verified = fs::read_to_string(&route.path)
         .ok()
-        .and_then(|text| parse(route.format, &text))
+        .and_then(|text| parse_document(route.format, &text))
         .is_some_and(|doc| {
             doc.as_object()
                 .is_some_and(|root| classify_root(root, route) == expected)

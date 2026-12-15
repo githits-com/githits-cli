@@ -82,6 +82,8 @@ fn hermes_migration_preserves_unicode_and_refuses_unsafe_edits() {
     assert_eq!(execute(&route, Remove).unwrap(), Change::Unchanged);
 
     for source in [
+        "# comment only\n",
+        "null",
         "mcp_servers: [",
         "mcp_servers: []",
         "mcp_servers: { GitHits: &server { command: old } }\ncopy: *server\n",
@@ -94,6 +96,30 @@ fn hermes_migration_preserves_unicode_and_refuses_unsafe_edits() {
             ));
             assert_eq!(fs::read_to_string(path).unwrap(), source);
         }
+    }
+}
+
+#[test]
+fn hermes_null_section_is_empty_only_for_file_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = Route {
+        format: ConfigFormat::Yaml,
+        key: "mcp_servers",
+        shape: Shape::Oauth,
+        ..fixture(&dir.path().join("config.yaml"))
+    };
+    fs::write(&route.path, b"# invalid comment \xff").unwrap();
+    assert_eq!(execute(&route, Remove).unwrap(), Change::Unchanged);
+    for source in ["mcp_servers:", "mcp_servers: null"] {
+        assert_eq!(classify("hermes-agent", &route, source), Check::ProbeFailed);
+        fs::write(&route.path, source).unwrap();
+        assert_eq!(execute(&route, Remove).unwrap(), Change::Unchanged);
+        assert_eq!(fs::read_to_string(&route.path).unwrap(), source);
+        assert_eq!(execute(&route, Install).unwrap(), Change::Updated);
+        assert_eq!(
+            fs::read_to_string(&route.path).unwrap(),
+            format!("mcp_servers: {{ GitHits: {{ url: {URL}, auth: oauth }} }}")
+        );
     }
 }
 

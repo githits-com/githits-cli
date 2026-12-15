@@ -570,8 +570,10 @@ For Hermes YAML, `init::config::yaml_edit` maps character positions from
 `granit-parser` events to byte offsets in the original UTF-8 text. It edits
 block and flow mappings in place, preserving indentation, line endings and
 comments outside the changed entries. Removal keeps an empty mapping when
-the last server disappears. All formats share the semantic checks and file
-transaction.
+the last server disappears. Discovery treats a null or comment-only document
+as empty, while file edits require a mapping. A null server section in a
+mapping fails discovery but counts as absent for direct file edits. All
+formats share the semantic checks and file transaction.
 
 Follow existing symlinks to their targets. A dangling file or ancestor
 link blocks creation and carries both paths for the caller. Missing targets

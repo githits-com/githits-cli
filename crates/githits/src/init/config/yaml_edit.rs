@@ -167,10 +167,11 @@ fn pairs<'a>(s: &str, node: &'a Node) -> Option<Vec<Pair<'a>>> {
         return None;
     }
     let mut entries = Vec::new();
+    let mut previous = node.span.start;
     let (members, _) = node.children.as_chunks::<2>();
     for (i, [key, value]) in members.iter().enumerate() {
-        let before = s[..key.span.start].trim_end_matches([' ', '\t']);
-        let start = before.strip_suffix('?').map_or(key.span.start, str::len);
+        // An explicit key indicator can occupy a separate line.
+        let start = punctuation(s, previous, key.span.start, '?').unwrap_or(key.span.start);
         let stop = members
             .get(i + 1)
             .map_or(node.span.end, |[next, _]| next.span.start);
@@ -191,6 +192,7 @@ fn pairs<'a>(s: &str, node: &'a Node) -> Option<Vec<Pair<'a>>> {
         } else {
             punctuation(s, end, stop, ',')
         };
+        previous = end;
         entries.push(Pair {
             key,
             value,
