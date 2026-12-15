@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import type { ManagedBlockSetup, SkillSetup } from "./agent-definitions.js";
-import { getSkillFilePaths } from "./guidance-assets.js";
+import { GUIDANCE_INSTRUCTIONS, getSkillFilePaths } from "./guidance-assets.js";
 
 type Target = SkillSetup | ManagedBlockSetup;
 
@@ -11,6 +11,32 @@ function files(step: Target, fs: FileSystemService): string[] {
   return getSkillFilePaths(step.skillName).map((relative) =>
     fs.joinPath(root, ...relative.split("/")),
   );
+}
+
+/** An instruction link can belong to a tool omitted from uninstall. */
+export async function hasInstructionLink(
+  path: string,
+  fs: FileSystemService,
+): Promise<boolean> {
+  for (const scope of ["project", "user"] as const) {
+    const base = scope === "project" ? fs.getCwd() : fs.getHomeDir();
+    const paths = new Set<string>();
+    for (const target of Object.values(GUIDANCE_INSTRUCTIONS)) {
+      const relative = target[scope];
+      if (relative) paths.add(fs.joinPath(base, ...relative.split("/")));
+    }
+    if (!paths.has(path)) continue;
+    for (const other of paths) {
+      if (
+        other !== path &&
+        (await fs.isSymbolicLink(other).catch(() => false)) &&
+        (await fs.realpath(other).catch(() => undefined)) ===
+          (await fs.realpath(path))
+      )
+        return true;
+    }
+  }
+  return false;
 }
 
 /** A broken link is removable even when another step already removed its target. */

@@ -351,8 +351,11 @@ or a final newline.
 Uninstall removes the managed block and preserves the remaining instruction
 content, including the BOM, blank lines, Markdown hard breaks and final
 whitespace. Remove at most one preceding blank separator at EOF or before
-a blank line. Keep the paragraph break before following text. If only whitespace or the GitHits-supplied file header remains, it
-deletes the instruction file instead of leaving an empty file.
+a blank line. Keep the paragraph break before following text. If only
+whitespace or the GitHits-supplied file header remains, uninstall deletes
+the file unless it is a link or the destination of an instruction link in
+the same scope. Even if the linking agent was omitted, keep the target
+empty so the link still works on the next setup.
 
 Remote MCP docs and setup help recommend the `githits-mcp` skill. The skill
 carries the stable quick-start guide, so a skill-loaded agent skips the

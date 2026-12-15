@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileSystemServiceImpl } from "../../services/filesystem-service.js";
-import type { SkillSetup } from "./agent-definitions.js";
+import type { ManagedBlockSetup, SkillSetup } from "./agent-definitions.js";
 import {
   GITHITS_GUIDANCE_BLOCK as body,
   GITHITS_SKILL_SOURCE_PATHS,
@@ -19,6 +19,8 @@ import {
 } from "./guidance-assets.js";
 import { unprotectedGuidance } from "./guidance-paths.js";
 import {
+  executeManagedBlockSetup,
+  executeManagedBlockUninstall,
   executeSkillSetup,
   executeSkillUninstall,
   mergeManagedBlock,
@@ -447,4 +449,65 @@ it("protects the resolved instruction file across case variants", async () =>
     expect(await unprotectedGuidance([selected], [retained], fs)).toEqual(
       (await fs.exists(retained.targetPath)) ? [] : [selected],
     );
+  }));
+
+it("leaves linked instruction targets usable when either or both agents uninstall", async () => {
+  for (const names of [
+    ["AGENTS.md", "CLAUDE.md"],
+    ["CLAUDE.md", "AGENTS.md"],
+    ["AGENTS.md"],
+  ]) {
+    await fixture(async (root) => {
+      const files = new FileSystemServiceImpl();
+      files.getCwd = () => root;
+      files.getHomeDir = () => join(root, "home");
+      const step = (name: string): ManagedBlockSetup => ({
+        method: "managed-block",
+        targetPath: join(root, name),
+        marker,
+        blockContent: body,
+      });
+      const link = step("CLAUDE.md");
+      const target = step("AGENTS.md");
+      await symlink("AGENTS.md", link.targetPath, "file");
+      expect((await executeManagedBlockSetup(target, files)).status).toBe(
+        "success",
+      );
+      for (const name of names) {
+        const removal = await executeManagedBlockUninstall(step(name), files);
+        expect(removal.status).toBe(
+          name === names[0] ? "removed" : "not_configured",
+        );
+      }
+      expect(await files.isSymbolicLink(link.targetPath)).toBe(true);
+      expect(await readFile(link.targetPath, "utf8")).toBe("");
+      expect((await executeManagedBlockSetup(link, files)).status).toBe(
+        "success",
+      );
+      expect(await readFile(target.targetPath, "utf8")).toContain(body);
+    });
+  }
+});
+
+it("keeps a user instruction target linked from a different agent directory", async () =>
+  fixture(async (root) => {
+    const files = new FileSystemServiceImpl();
+    files.getCwd = () => join(root, "project");
+    files.getHomeDir = () => root;
+    const target: ManagedBlockSetup = {
+      method: "managed-block",
+      targetPath: join(root, ".codex", "AGENTS.md"),
+      marker,
+      blockContent: body,
+    };
+    const link = join(root, ".claude", "CLAUDE.md");
+    await mkdir(join(root, ".claude"));
+    expect((await executeManagedBlockSetup(target, files)).status).toBe(
+      "success",
+    );
+    await symlink(target.targetPath, link, "file");
+    expect((await executeManagedBlockUninstall(target, files)).status).toBe(
+      "removed",
+    );
+    expect(await readFile(link, "utf8")).toBe("");
   }));

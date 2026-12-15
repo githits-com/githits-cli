@@ -53,7 +53,7 @@ export {
   removeManagedBlock,
 } from "./guidance-block.js";
 
-import { removableSkillFiles } from "./guidance-paths.js";
+import { hasInstructionLink, removableSkillFiles } from "./guidance-paths.js";
 import { traceProbeEnd, traceProbeStart } from "./init-trace.js";
 import { editJsonServer } from "./json-server-edit.js";
 import {
@@ -2434,7 +2434,8 @@ export async function executeManagedBlockUninstall(
 
     if (
       result.content.trim().length === 0 &&
-      !(await fs.isSymbolicLink(setup.targetPath))
+      !(await fs.isSymbolicLink(setup.targetPath)) &&
+      !(await hasInstructionLink(setup.targetPath, fs))
     ) {
       await fs.deleteFile(setup.targetPath);
     } else {
