@@ -31,7 +31,8 @@ export async function createInstall(
   // /var). A second npx can then replace files the first is still executing.
   const cwd = await realpath(directory);
   const prefix = join(cwd, "prefix");
-  await mkdir(prefix, { recursive: true });
+  // npm 10 checks the global library before resolving even a fresh npx install.
+  await mkdir(windows ? prefix : join(prefix, "lib"), { recursive: true });
   const user = join(cwd, "user.npmrc");
   const config = join(cwd, "global.npmrc");
   await writeFile(user, "");

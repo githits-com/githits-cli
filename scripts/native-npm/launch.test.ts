@@ -5,6 +5,7 @@ import {
   mkdtemp,
   realpath,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -12,6 +13,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInstall } from "./launch.ts";
 import { startRegistry } from "./registry.ts";
+
+it.skipIf(process.platform === "win32")(
+  "prepares the global library directory before a fresh npx lookup",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "fresh-npx-"));
+    try {
+      const install = await createInstall(root, "http://127.0.0.1:1", "npx");
+      expect(
+        (await stat(join(install.cwd, "prefix", "lib"))).isDirectory(),
+      ).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "changes latest in place in isolated global and npx installs",
