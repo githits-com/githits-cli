@@ -320,7 +320,16 @@ pub(super) fn inspect(
     let value = parse_checked(route.format, text)?;
     match value {
         Value::Object(root) if user_claude => Ok(Status(claude_user(&root, route))),
-        Value::Object(root) => Ok(classify_root(&root, route)),
+        Value::Object(root) => {
+            let inspection = classify_root(&root, route);
+            if inspection == KeyRepair
+                && route.format == ConfigFormat::Json
+                && !json::single_server(text, route.key, route.server_name)
+            {
+                return Ok(Status(Check::NonCanonical));
+            }
+            Ok(inspection)
+        }
         Value::Null if route.format == ConfigFormat::Yaml => Ok(Status(Check::NotConfigured)),
         _ => Err(invalid_root(route.format)),
     }

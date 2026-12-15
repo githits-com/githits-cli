@@ -55,7 +55,7 @@ export {
 
 import { hasInstructionLink, removableSkillFiles } from "./guidance-paths.js";
 import { traceProbeEnd, traceProbeStart } from "./init-trace.js";
-import { editJsonServer } from "./json-server-edit.js";
+import { editJsonServer, hasSingleJsonServer } from "./json-server-edit.js";
 import {
   describeConfigAsUnchanged,
   formatCliCommand,
@@ -1091,7 +1091,13 @@ export function classifyConfigSetupContent(
   if (keys.length !== 1 || !key) return "non_canonical";
   if (key !== config.serverName) {
     // Only an exact value permits inferring transport from a case variant.
-    if (onKeyRepair && deepEqual(servers[key], config.serverConfig))
+    if (
+      onKeyRepair &&
+      deepEqual(servers[key], config.serverConfig) &&
+      (config.format === "yaml" ||
+        config.format === "toml" ||
+        hasSingleJsonServer(content, config.serversKey, config.serverName))
+    )
       onKeyRepair();
     return "non_canonical";
   }

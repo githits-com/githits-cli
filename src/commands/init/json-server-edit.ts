@@ -18,6 +18,23 @@ function properties(object: Node): Property[] {
   return object.children as Property[];
 }
 
+/** Parsed objects hide duplicate members with identical spelling. */
+export function hasSingleJsonServer(
+  source: string,
+  section: string,
+  name: string,
+): boolean {
+  const root = parseTree(source.replace(/^\uFEFF/, ""), [], options);
+  if (root?.type !== "object") return false;
+  const matches = properties(root)
+    .filter(
+      (p) => p.children[0].value === section && p.children[1].type === "object",
+    )
+    .flatMap((p) => properties(p.children[1]))
+    .filter((p) => p.children[0].value.toLowerCase() === name.toLowerCase());
+  return matches.length === 1;
+}
+
 function end(node: Node): number {
   return node.offset + node.length;
 }

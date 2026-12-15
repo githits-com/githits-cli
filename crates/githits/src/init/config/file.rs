@@ -171,14 +171,17 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     if route.format == ConfigFormat::Yaml && root.get(route.key) == Some(&Value::Null) {
         root.remove(route.key);
     }
-    if installing {
-        match classify_root(&root, route).check() {
+    let rename_yaml_key = if installing {
+        let inspection = classify_root(&root, route);
+        match inspection.check() {
             Check::ProbeFailed => return Err(Error::InvalidConfig(None)),
             Check::Disabled => return Err(Error::Disabled),
             Check::Configured => return Ok(Change::Unchanged),
-            _ => {}
+            _ => route.format == ConfigFormat::Yaml && inspection == super::Inspection::KeyRepair,
         }
-    }
+    } else {
+        false
+    };
     let servers = root
         .entry(route.key)
         .or_insert_with(|| serde_json::json!({}))
@@ -193,12 +196,16 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     } else if servers.len() == before {
         return Ok(Change::Unchanged);
     }
-    let content = edit(
-        &source,
-        route.key,
-        route.server_name,
-        servers.get(route.server_name),
-    )
+    let content = if rename_yaml_key {
+        yaml_edit::rename(&source, route.key, route.server_name)
+    } else {
+        edit(
+            &source,
+            route.key,
+            route.server_name,
+            servers.get(route.server_name),
+        )
+    }
     .ok_or(Error::Preservation)?;
     if parse_document(route.format, &content) != Some(Value::Object(root)) {
         return Err(Error::Preservation);

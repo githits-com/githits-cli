@@ -417,6 +417,12 @@ def compare_init(commands):
         for agent_id in ("pi", "claude-code"):
             entry = next(agent for agent in result["agents"] if agent["id"] == agent_id)
             assert entry["status"] == "needs_setup" and entry["setupProfile"] == "remote", entry
+        # Parsed JSON hides duplicate members with identical spelling.
+        write(shared, '{"mcpServers":{"githits":{"command":"custom"},"githits":{"type":"http","url":"https://mcp.githits.com"}}}')
+        result = detect("--project --no-guidance")
+        for agent_id in ("pi", "claude-code"):
+            entry = next(agent for agent in result["agents"] if agent["id"] == agent_id)
+            assert entry["status"] == "needs_setup" and entry["setupProfile"] == "local", entry
         shared.unlink()
         # A failed settings read omits one scope from an otherwise successful list.
         pi = binaries / ("pi.cmd" if os.name == "nt" else "pi")
@@ -568,7 +574,7 @@ exit 0
                 if ids == "hermes-agent":
                     config = home / ".hermes/config.yaml"
                     config.parent.mkdir()
-                    config.write_text("mcp_servers:\n  githits:\n    auth: oauth\n    url: https://mcp.githits.com\n")
+                    config.write_text("mcp_servers:\n  githits:\n    auth: oauth\n    url: &shared https://mcp.githits.com\n  other:\n    url: *shared\n")
                 if ids == "codex-cli":
                     config = home / ".codex/config.toml"
                     config.parent.mkdir()
@@ -730,6 +736,8 @@ exit 0
                     assert ("https://mcp.githits.com" in data) == ("--local" not in flags)
                     name = "githits" if ids == "codex-cli" else "GitHits"
                     assert name in data and data.lower().count("githits") == 2, (ids, run)
+                    if ids == "hermes-agent":
+                        assert data == "mcp_servers:\n  GitHits:\n    auth: oauth\n    url: &shared https://mcp.githits.com\n  other:\n    url: *shared\n"
                     if ids == "kiro":
                         assert data.startswith("// keep me")
                     if ids == "cursor":

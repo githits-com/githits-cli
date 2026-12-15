@@ -89,7 +89,10 @@ canonical local or hosted transport. On file routes a single matching
 server name with different capitalization and an exact hosted value
 also keeps hosted transport. Setup repairs the name before reporting
 the connection as configured. Extra fields, including Amazon Q defaults,
-do not qualify for this exception. Preserve mode does not infer installation
+do not qualify for this exception. Repeated JSON or JSONC members count
+separately even with identical spelling. For an exact hosted Hermes
+entry, rename only the YAML key so sibling aliases retain their anchors.
+Preserve mode does not infer installation
 history. Cursor has the same hosted config in both profiles, so no-selector
 setup retains its existing four-skill policy; explicit remote requests the
 MCP-only subset. There is no fallback to another transport after a failure.

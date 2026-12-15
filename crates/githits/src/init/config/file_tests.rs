@@ -124,6 +124,29 @@ fn hermes_null_section_is_empty_only_for_file_edits() {
 }
 
 #[test]
+fn hermes_key_repair_preserves_anchors_and_compact_quoted_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = Route {
+        format: ConfigFormat::Yaml,
+        key: "mcp_servers",
+        shape: Shape::Oauth,
+        http: true,
+        ..fixture(&dir.path().join("config.yaml"))
+    };
+    for source in [
+        "mcp_servers:\n  githits:\n    url: &shared https://mcp.githits.com # keep\n    auth: oauth\n  other: {url: *shared}\n",
+        "\u{feff}mcp_servers: {\"githits\":{\"url\":\"https://mcp.githits.com\",\"auth\":\"oauth\"}}\r\n",
+    ] {
+        fs::write(&route.path, source).unwrap();
+        assert_eq!(execute(&route, Install).unwrap(), Change::Updated);
+        assert_eq!(
+            fs::read_to_string(&route.path).unwrap(),
+            source.replacen("githits", "GitHits", 1)
+        );
+    }
+}
+
+#[test]
 fn hermes_compact_update() {
     let dir = tempfile::tempdir().unwrap();
     let route = Route {

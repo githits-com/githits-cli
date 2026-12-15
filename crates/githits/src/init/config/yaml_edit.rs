@@ -463,6 +463,36 @@ fn remove_flow(
     }
 }
 
+// Rename only the key. A sibling may reference an anchor inside the value.
+pub(super) fn rename(source: &str, key: &str, name: &str) -> Option<String> {
+    let s = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let root = document(s)?;
+    let servers = pairs(s, &root)?
+        .into_iter()
+        .find(|p| p.key.scalar.as_deref() == Some(key))?
+        .value;
+    let field = pairs(s, servers)?.into_iter().find(|p| {
+        p.key
+            .scalar
+            .as_ref()
+            .is_some_and(|k| k.eq_ignore_ascii_case(name))
+    })?;
+    let span = field.key.span.clone();
+    let quote = match s[span.clone()].chars().next()? {
+        '"' => "\"",
+        '\'' => "'",
+        _ => "",
+    };
+    Some(format!(
+        "{}{}{}{}{}",
+        &source[..source.len() - s.len() + span.start],
+        quote,
+        name,
+        quote,
+        &s[span.end..]
+    ))
+}
+
 pub(super) fn edit(
     source: &str,
     key: &str,

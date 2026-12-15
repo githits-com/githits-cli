@@ -327,6 +327,7 @@ function patch(
   key: string,
   name: string,
   value: Record<string, unknown> | undefined,
+  existing: Record<string, unknown>,
 ): Edit[] {
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   const section = root.items.find(
@@ -360,6 +361,20 @@ function patch(
   const edits: Edit[] = [];
   const first = matches[0];
   if (first && value) {
+    // A sibling may depend on an anchor in the existing value.
+    if (
+      matches.length === 1 &&
+      isScalar(first.key) &&
+      typeof first.key.value === "string" &&
+      first.key.value !== name &&
+      value.url &&
+      isDeepStrictEqual(existing[first.key.value], value)
+    ) {
+      const [start, end] = first.key.range;
+      const quote =
+        source[start] === '"' || source[start] === "'" ? source[start] : "";
+      return [{ start, end, text: quote + name + quote }];
+    }
     edits.push(...replace(source, first, name, value, unit, newline));
     matches.shift();
   }
@@ -414,12 +429,13 @@ export function editYamlServer(
     const root = doc.contents;
     if (!isMap(root)) throw new Error();
     const expected = doc.toJS();
-    const servers = { ...expected[key] };
+    const existing = expected[key];
+    const servers = { ...existing };
     for (const k of Object.keys(servers))
       if (k.toLowerCase() === name.toLowerCase()) delete servers[k];
     if (value) servers[name] = value;
     expected[key] = servers;
-    const edits = patch(source, root, key, name, value);
+    const edits = patch(source, root, key, name, value, existing);
     let result = source;
     // Apply later source ranges first. At a shared offset the comma
     // must precede the added member, so apply the member first.
