@@ -359,6 +359,8 @@ export interface Dependencies {
 }
 
 export interface CreateContainerOptions {
+  /** Observe CLI Research dispatch, response headers, and rejected-attempt refresh. */
+  onResearchAttempt?: (event: "dispatch" | "refresh" | Response) => void;
   /** Enabled only by interactive CLI commands and local stdio MCP. */
   openProviderRecovery?: boolean;
   /** Resolve stored OAuth immediately. Disable for MCP startup to avoid keychain prompts until first tool use. */
@@ -443,7 +445,25 @@ function networkClients(
     authService,
     api() {
       const apiUrl = getApiUrl();
-      const ask = new AgenticAskServiceImpl(apiUrl, tokenProvider, fetchFn, {
+      const { onResearchAttempt } = options;
+      const askFetch = onResearchAttempt
+        ? ((async (...args: Parameters<typeof fetch>): Promise<Response> => {
+            onResearchAttempt("dispatch");
+            const response = await fetchFn(...args);
+            onResearchAttempt(response);
+            return response;
+          }) as typeof fetch)
+        : fetchFn;
+      const askTokens = onResearchAttempt
+        ? {
+            getToken: () => tokenProvider.getToken(),
+            forceRefresh: () => {
+              onResearchAttempt("refresh");
+              return tokenProvider.forceRefresh();
+            },
+          }
+        : tokenProvider;
+      const ask = new AgenticAskServiceImpl(apiUrl, askTokens, askFetch, {
         ...serviceRuntime,
         timeoutMs: AGENTIC_ASK_REQUEST_TIMEOUT_MS,
       });
