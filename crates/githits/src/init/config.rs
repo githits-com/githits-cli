@@ -133,7 +133,7 @@ pub(super) fn command_entry(text: &str, gemini: bool) -> CommandEntry {
     let Some(Value::Object(root)) = parse(ConfigFormat::Json, text) else {
         return Unreadable;
     };
-    if text.trim_start_matches('\u{feff}').trim().is_empty() {
+    if !gemini && text.trim_start_matches('\u{feff}').trim().is_empty() {
         return Unreadable;
     }
     let keys = json::server_names(text, "mcpServers", "githits");
@@ -396,12 +396,14 @@ pub(super) fn inspect(
     }
     let value = parse_checked(route.format, text)?;
     match value {
-        Value::Object(root) if user_claude => Ok(Status(claude_user(&root, route))),
         Value::Object(root) => {
             if let Some(mode) = selection
                 && let Some(keys) = duplicates(&root, route, text, mode)
             {
                 return Ok(Inspection::Duplicates(keys));
+            }
+            if user_claude {
+                return Ok(Status(claude_user(&root, route)));
             }
             Ok(classify_root(&root, route))
         }

@@ -1032,10 +1032,11 @@ out of the transport-neutral tool library.
      a second server when an exact hosted value has a different key
      spelling. Accept exact `{type:"http",url}` and, for Gemini, the
      older `{httpUrl}`. Preserve hosted by default. Explicit local or
-     remote replaces the old key with the requested transport. Leave
-     handling of duplicates, disabled, malformed and custom entries
-     unchanged. Assume host commands address exact names. Verify this
-     with stubs without relying on command exit alone.
+     remote replaces the old key with the requested transport. Apply
+     the file-route duplicate checks on the existing user probe. Leave
+     handling of disabled, malformed and custom entries unchanged.
+     Assume host commands address exact names. Verify this with stubs
+     without relying on command exit alone.
      - Keep legacy cleanup, then recheck the original key and value.
        Remove the actual spelling with the host's user command and
        confirm absence before adding canonical `githits`. Never add a

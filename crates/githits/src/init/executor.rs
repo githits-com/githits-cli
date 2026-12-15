@@ -19,6 +19,7 @@ pub(super) enum Outcome {
     Absent,
     Failed(String),
     RepairFailed {
+        unconfirmed: bool,
         message: String,
         restore: Option<String>,
     },
@@ -426,21 +427,9 @@ impl Plan<'_> {
                         && removing
                     {
                         let current = self.current_entry();
-                        if !matches!(&current,CommandEntry::Alias(original) if original==alias) {
-                            let path = self.paths.display(&self.route.path);
-                            result.outcome = Outcome::RepairFailed {
-                                message: if current == CommandEntry::Unreadable {
-                                    format!(
-                                        "Could not read `{path}`. Make sure the file is readable, then run setup again:"
-                                    )
-                                } else {
-                                    format!(
-                                        "The `{}` entry changed while setup was running, so it was left as it is. Run setup again:",
-                                        alias.key
-                                    )
-                                },
-                                restore: None,
-                            };
+                        if !matches!(&current, CommandEntry::Alias(original) if original == alias) {
+                            result.outcome =
+                                self.repair_failure(alias, binary, current, removing, None);
                             return result;
                         }
                     }
@@ -459,7 +448,13 @@ impl Plan<'_> {
                                     ran: true,
                                 });
                             }
-                            result.outcome = self.repair_failure(alias, binary, current, removing);
+                            result.outcome = self.repair_failure(
+                                alias,
+                                binary,
+                                current,
+                                removing,
+                                Some(executed),
+                            );
                             return result;
                         }
                     }
@@ -544,20 +539,27 @@ impl Plan<'_> {
         binary: &str,
         current: CommandEntry,
         removing: bool,
+        executed: Option<Result<bool, String>>,
     ) -> Outcome {
         let key = &alias.key;
-        if current == CommandEntry::Missing {
-            return Outcome::RepairFailed {
-                message: format!(
-                    "The hosted `{key}` entry was removed, but setup did not finish. To restore it:"
-                ),
-                restore: Some(format!(
-                    "{binary} mcp add --transport http --scope user {key} {DEFAULT_MCP_URL}"
-                )),
-            };
-        }
-        let message = if removing
-            && matches!(current,CommandEntry::Alias(ref original) if original==alias)
+        let mut restore = None;
+        let mut message = if current == CommandEntry::Missing {
+            restore = Some(format!(
+                "{binary} mcp add --transport http --scope user {key} {DEFAULT_MCP_URL}"
+            ));
+            format!(
+                "The hosted `{key}` entry was removed, but setup did not finish. To restore it:"
+            )
+        } else if current == CommandEntry::Unreadable {
+            let path = self.paths.display(&self.route.path);
+            format!(
+                "Could not read `{path}`. Make sure the file is readable, then run setup again:"
+            )
+        } else if executed.is_none() {
+            format!(
+                "The `{key}` entry changed while setup was running, so it was left as it is. Run setup again:"
+            )
+        } else if removing && matches!(&current, CommandEntry::Alias(original) if original == alias)
         {
             let name = &self.catalog.hosts[self.id].name;
             format!(
@@ -566,9 +568,15 @@ impl Plan<'_> {
         } else {
             "Could not confirm a single `githits` entry. Check the MCP settings, then run setup again:".into()
         };
+        let unconfirmed =
+            current == CommandEntry::Unreadable && !removing && matches!(executed, Some(Ok(true)));
+        if let Some(Err(detail)) = executed {
+            message = format!("{detail}\n{message}");
+        }
         Outcome::RepairFailed {
             message,
-            restore: None,
+            restore,
+            unconfirmed,
         }
     }
 

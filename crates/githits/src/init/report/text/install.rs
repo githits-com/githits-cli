@@ -122,7 +122,11 @@ fn agent_rows<'a>(agent: &'a Agent<'_>, paths: &Paths<'_>) -> Vec<Row<'a>> {
             retry: agent.retry.as_deref(),
             label: agent.name.into(),
             verb: "failed",
-            detail: message.clone(),
+            detail: if agent.retry.is_some() {
+                message.replace('\n', "\n      ")
+            } else {
+                message.clone()
+            },
         });
     } else if rows.is_empty() {
         rows.push(Row {

@@ -749,6 +749,9 @@ exit 0
                 hosted = {"type": "http", "url": url}
                 entry = {"httpUrl": url} if scenario == "alias-legacy" else hosted
                 config.write_text(json.dumps({"mcpServers": {"GitHits": entry}}))
+                if scenario in ("alias-duplicate", "alias-conflict"):
+                    second = "GitHits" if scenario == "alias-duplicate" else "githits"
+                    config.write_text('{"mcpServers":{"GitHits":' + json.dumps(entry) + ',"' + second + '":{}}}')
                 env.update(TARGET=str(config), CASE=scenario)
                 stub = binaries / binary
                 stub.write_text(f"#!{sys.executable}\n" + r"""
@@ -759,8 +762,10 @@ home, path = Path(os.environ["HOME"]), Path(os.environ["TARGET"])
 scenario = os.environ["CASE"]
 with (home / "calls").open("a") as log:
     print(" ".join(args), file=log)
-servers = json.loads(path.read_text())["mcpServers"]
+servers = json.loads(path.read_text())["mcpServers"] if path.read_text().strip() else {}
 if args[0] != "mcp":
+    if scenario == "alias-vanished":
+        servers.pop("GitHits", None)
     if scenario == "alias-changed":
         servers["GitHits"]["timeout"] = 42
     if scenario == "alias-unreadable" and (args[0] == "extensions" or args[1] == "marketplace"):
@@ -771,6 +776,9 @@ elif args[1] == "remove":
     name = args[2] if args[2] != "--scope" else args[-1]
     if scenario == "alias-remove-failure":
         sys.exit("cannot remove")
+    if scenario == "alias-blank":
+        path.write_text("   ")
+        sys.exit(0)
     if scenario != "alias-stale":
         servers.pop(name, None)
 else:
@@ -781,6 +789,10 @@ else:
         sys.exit("cannot add" if scenario == "alias-add-failure" else "MCP server already exists")
     servers[args[6]] = ({"type":"http","url":args[7]} if args[3] == "http" else
                         {"command":"npx","args":["-y","githits@latest","mcp","start"]})
+    if scenario == "alias-post-unreadable":
+        path.unlink()
+        path.mkdir()
+        sys.exit(0)
     if scenario == "alias-extra":
         servers["GitHits"] = servers[args[6]]
 path.write_text(json.dumps({"mcpServers":servers}))
@@ -796,7 +808,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         for tree in (home, cwd) for p in tree.rglob("*")}
             results = []
             runs = {"guidance": 3, "migrate": 3, "codex": 3, "adapter": 2, "key": 2, "adapter-key": 2, "local-alias": 2, "custom-alias": 2}
-            if scenario in ("alias-repair", "alias-legacy", "alias-add-failure", "alias-exists"):
+            if scenario in ("alias-repair", "alias-legacy", "alias-add-failure", "alias-exists", "alias-vanished"):
                 runs[scenario] = 2
             for run in range(runs.get(scenario, 1)):
                 if run == 2 and scenario == "guidance":
@@ -826,14 +838,24 @@ path.write_text(json.dumps({"mcpServers":servers}))
                     return text.replace(str(base), "<root>")
                 after = snapshot()
                 if scenario.startswith("alias-"):
-                    calls = (home / "calls").read_text().splitlines()
-                    servers = json.loads(config.read_text())["mcpServers"] if config.is_file() else {}
+                    calls = (home / "calls").read_text().splitlines() if (home / "calls").exists() else []
+                    servers = json.loads(config.read_text())["mcpServers"] if config.is_file() and config.read_text().strip() else {}
+                    if not run and scenario in ("alias-remove-failure", "alias-add-failure"):
+                        assert ("cannot remove" if scenario == "alias-remove-failure" else "cannot add") in proc.stdout.decode(), scenario
+                        if not structured:
+                            assert b"\n      `GitHits` is still listed" in proc.stdout or b"\n      The hosted" in proc.stdout
                     assert not (home / "added-before-removal").exists(), (ids, scenario, calls)
                     if scenario in ("alias-changed", "alias-stale", "alias-remove-failure", "alias-unreadable"):
                         message = json.loads(proc.stdout)["outcomes"][0]["message"] if structured else proc.stdout.decode()
                         retry_line = f"npx -y githits@latest init --install-agents {ids} {flags}" + (" --json" if structured else "")
                         assert retry_line in [line.strip() for line in message.splitlines()], message
-                    if scenario == "alias-unreadable":
+                    if scenario in ("alias-duplicate", "alias-conflict"):
+                        assert proc.returncode == 1 and before == after and not calls and b"GitHits" in proc.stdout
+                    elif scenario == "alias-post-unreadable":
+                        assert proc.returncode == 1 and calls[-1].startswith("mcp add")
+                        advice = json.loads(proc.stdout)["auth"]["reason"] if structured else proc.stdout.decode()
+                        assert "Could not confirm setup in" in advice
+                    elif scenario == "alias-unreadable":
                         assert proc.returncode == 1 and calls == cleanup and f"Could not read `~/custom home/{config.relative_to(root)}`" in message
                     elif scenario == "alias-changed":
                         assert proc.returncode == 1 and calls == cleanup and servers["GitHits"]["timeout"] == 42
@@ -841,8 +863,12 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         assert proc.returncode == 1 and calls == cleanup + [remove] and servers == {"GitHits": entry}
                     elif scenario == "alias-extra":
                         assert proc.returncode == 1 and len(servers) == 2
-                    elif not run and scenario in ("alias-add-failure", "alias-exists"):
-                        assert proc.returncode == 1 and not servers and calls[:len(cleanup)+1] == cleanup + [remove]
+                    elif not run and scenario in ("alias-add-failure", "alias-exists", "alias-vanished"):
+                        assert proc.returncode == 1 and not servers
+                        if scenario == "alias-vanished":
+                            assert calls == cleanup
+                        else:
+                            assert calls[:len(cleanup)+1] == cleanup + [remove]
                         message = json.loads(proc.stdout)["outcomes"][0]["message"] if structured else proc.stdout.decode()
                         restore = f"{binary} mcp add --transport http --scope user GitHits {url}"
                         assert restore in [line.strip() for line in message.splitlines()], message
@@ -1050,11 +1076,14 @@ path.write_text(json.dumps({"mcpServers":servers}))
         for agent in ("claude-code", "gemini-cli"):
             cases.extend((agent, "--no-guidance", case) for case in (
                 "alias-repair", "alias-changed", "alias-stale", "alias-remove-failure", "alias-unreadable",
-                "alias-add-failure", "alias-exists", "alias-extra"))
-            cases.extend([(agent, "--remote --no-guidance", "alias-repair"),
+                "alias-add-failure", "alias-exists", "alias-extra", "alias-post-unreadable",
+                "alias-vanished", "alias-duplicate", "alias-conflict"))
+            cases.extend([(agent, "--remote --no-guidance", "alias-duplicate"),
+                          (agent, "--remote --no-guidance", "alias-repair"),
                           (agent, "--local --no-guidance", "alias-repair"),
                           (agent, "--local --no-guidance", "alias-add-failure")])
-        cases.append(("gemini-cli", "--no-guidance", "alias-legacy"))
+        cases.extend([("gemini-cli", "--no-guidance", "alias-legacy"),
+                      ("gemini-cli", "--no-guidance", "alias-blank")])
     # Node replaces invalid bytes before setup can inspect the environment.
     if os.name != "nt":
         raw = run_install(commands[1], "cline", "--no-guidance", "invalid-utf8", True)[0]

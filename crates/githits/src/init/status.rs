@@ -293,12 +293,8 @@ async fn probe(
             failure: (check == Check::ProbeFailed).then_some(FailedCheck::Codex),
         };
     }
-    let file_route = route.method != Method::Cli || id == "amazon-q-cli";
-    inspect_file(
-        id,
-        route,
-        (file_route && route.directory_url.is_none()).then_some(mode),
-    )
+
+    inspect_file(id, route, route.directory_url.is_none().then_some(mode))
 }
 
 async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Check> {

@@ -1820,11 +1820,18 @@ type CommandEntry =
   | "unreadable";
 
 /** The host addresses exact keys. Only replace a single, unmodified hosted entry. */
-export function commandEntry(content: string, gemini: boolean): CommandEntry {
+export function commandEntry(
+  content: string,
+  gemini: boolean,
+  selection?: { preserve: boolean; onConflict: (keys: string[]) => void },
+): CommandEntry {
   const parsed = parseConfigObject(content);
-  if (!content.trim() || parsed.format === "invalid") return "unreadable";
+  if ((!gemini && !content.trim()) || parsed.format === "invalid")
+    return "unreadable";
   const servers = parsed.value.mcpServers;
   const keys = jsonServerNames(content, "mcpServers", "githits");
+  if (selection && conflictingNames(keys, selection.preserve))
+    selection.onConflict(keys.sort());
   if (servers === undefined && !keys.length) return "missing";
   if (!isPlainObject(servers)) return "other";
   if (!keys.length)
@@ -1859,6 +1866,41 @@ async function currentEntry(
   }
 }
 
+function repairFailure(
+  repair: NonNullable<CliSetup["repair"]>,
+  cmd: CliCommand,
+  current: CommandEntry,
+  fs: FileSystemService,
+  changes: SetupChange[],
+  result?: SetupResult,
+): SetupResult {
+  const { key } = repair.alias;
+  const detail = result?.status === "failed" ? `${result.message}\n` : "";
+  const failure: SetupResult = {
+    status: "failed",
+    changes,
+    repairFailure: {},
+    message: detail,
+  };
+  if (current === "missing") {
+    failure.message += `The hosted \`${key}\` entry was removed, but setup did not finish. To restore it:`;
+    failure.repairFailure = {
+      restore: `${cmd.command} mcp add --transport http --scope user ${key} ${DEFAULT_MCP_URL}`,
+    };
+  } else if (current === "unreadable") {
+    failure.message += `Could not read \`${formatConfigPath(repair.path, fs)}\`. Make sure the file is readable, then run setup again:`;
+    failure.unconfirmed = result?.status === "success" && cmd.args[1] === "add";
+  } else if (!result) {
+    failure.message += `The \`${key}\` entry changed while setup was running, so it was left as it is. Run setup again:`;
+  } else if (cmd.args[1] === "remove" && deepEqual(current, repair.alias)) {
+    failure.message += `\`${key}\` is still listed after \`${cmd.command} mcp remove\`. Remove it in ${repair.name} MCP settings, then run setup again:`;
+  } else {
+    failure.message +=
+      "Could not confirm a single `githits` entry. Check the MCP settings, then run setup again:";
+  }
+  return failure;
+}
+
 /**
  * Execute a CLI-based setup with one or more sequential commands.
  * Returns a result object — does not throw on failure.
@@ -1884,15 +1926,7 @@ export async function executeCliSetup(
     if (repair && step === "remove") {
       const current = await currentEntry(repair, fileSystem);
       if (!deepEqual(current, repair.alias))
-        return {
-          status: "failed",
-          changes,
-          repairFailure: {},
-          message:
-            current === "unreadable"
-              ? `Could not read \`${formatConfigPath(repair.path, fileSystem)}\`. Make sure the file is readable, then run setup again:`
-              : `The \`${repair.alias.key}\` entry changed while setup was running, so it was left as it is. Run setup again:`,
-        };
+        return repairFailure(repair, cmd, current, fileSystem, changes);
     }
     const result = await executeCliCommand(cmd, fileSystem, execService);
     if (repair && step) {
@@ -1908,25 +1942,7 @@ export async function executeCliSetup(
             command: formatCliCommand(cmd),
             change: "ran",
           });
-        const { key } = repair.alias;
-        if (current === "missing")
-          return {
-            status: "failed",
-            changes,
-            message: `The hosted \`${key}\` entry was removed, but setup did not finish. To restore it:`,
-            repairFailure: {
-              restore: `${cmd.command} mcp add --transport http --scope user ${key} ${DEFAULT_MCP_URL}`,
-            },
-          };
-        return {
-          status: "failed",
-          changes,
-          repairFailure: {},
-          message:
-            removing && deepEqual(current, repair.alias)
-              ? `\`${key}\` is still listed after \`${cmd.command} mcp remove\`. Remove it in ${repair.name} MCP settings, then run setup again:`
-              : "Could not confirm a single `githits` entry. Check the MCP settings, then run setup again:",
-        };
+        return repairFailure(repair, cmd, current, fileSystem, changes, result);
       }
     }
 

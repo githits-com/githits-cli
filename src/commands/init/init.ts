@@ -4530,7 +4530,10 @@ function agentOutcomeRows(
       tone: "error",
       label: outcome.name,
       verb: "failed",
-      detail: outcome.message ?? "verification failed",
+      detail:
+        outcome.retryCommand && outcome.message
+          ? outcome.message.replaceAll("\n", "\n      ")
+          : (outcome.message ?? "verification failed"),
       retryCommand: outcome.retryCommand,
     });
   } else if (rows.length === 0) {

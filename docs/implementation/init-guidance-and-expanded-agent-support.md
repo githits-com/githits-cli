@@ -118,6 +118,9 @@ setup prints a command to restore the previous hosted name and a scoped
 retry. This retry pins the chosen transport because an empty file no
 longer tells setup to preserve hosted access. If the original entry
 changed or remains installed, the retry keeps the original flags.
+Both commands use the same duplicate checks as file setup before cleanup.
+Gemini removes by name and offers no conditional remove. An edit saved
+between the final check and Gemini reading the file can be lost.
 
 Staged `installableIds` remains
 MCP-only; `actionableIds` adds guidance repair. The top-level `setupProfile` is
