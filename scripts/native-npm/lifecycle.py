@@ -32,6 +32,8 @@ if (path.basename(entry) === "cli.js") {
     const child = spawn(...args);
     // Let the launcher register signal handlers before reporting its PID.
     queueMicrotask(() => record(child.pid, args[1]));
+    child.once("exit", (code, signal) => fs.writeFileSync("child-status.json", JSON.stringify({code,signal})));
+    process.once("exit", (code) => fs.writeFileSync("launcher-status.json", JSON.stringify({code})));
     return child;
   };
   require("node:module").syncBuiltinESMExports();
@@ -86,6 +88,12 @@ def check_shutdown(entry):
     require_exit(entry["pid"])
     if runtime == "native":
         require_exit(entry["child"])
+        if windows:
+            child = json.loads((home / "child-status.json").read_bytes())
+            launcher = json.loads((home / "launcher-status.json").read_bytes())
+            assert child["code"] == launcher["code"], (child, launcher)
+            (home / "child-status.json").unlink()
+            (home / "launcher-status.json").unlink()
 
 
 def stop(method):
