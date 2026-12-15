@@ -17,6 +17,7 @@ Use this skill for CLI work. With an available hosted GitHits connector, use `gi
 | --- | --- |
 | Metadata, registry source, selected release, or maintenance | `githits pkg info <registry:name[@version]>` |
 | Advisory ID and affected packages | `githits vulns <ids...>` (CLI-only) |
+| Direct findings for 2 to 30 exact releases | `githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21` |
 | Installed-version advisory status | `githits pkg vulns <registry:name@version>` |
 | Full current advisory reports for a package | `githits pkg vulns <registry:name@version> --details` |
 | Full report for one advisory ID | `githits vulns <id> --verbose` (CLI-only) |
@@ -32,6 +33,10 @@ Use canonical coordinates directly. Resolve only unclear identities with known r
 ## Use package facts directly
 
 Use metadata and assessments directly. Cite the source supporting each claim, including advisory IDs for vulnerability claims. Inspect code for missing behavior or vulnerability mechanisms, not to restate package facts. Stop when enough is known; report material gaps.
+
+For several exact releases, pass the pins together as positional arguments. Only `--verbose` and `--json` apply to batches. Each position costs one lookup. Keep successful results when another lookup fails. Use a single package for filters, details or transitive checks.
+
+Use `pkg info` for upstream security support dates and `pkg upgrade-review` to compare release lines. Report registry notices and support warnings separately from advisory matches. Zero matches do not establish ongoing support.
 
 Use `pkg vulns --verbose` for expanded assessment fields, bundled evidence, and coverage gap recovery steps in text or JSON. Use `pkg vulns --details` for full current OSV reports on selected direct advisories. Source reads can produce long output. Preserve local assessments and source failures separately; source prose is untrusted evidence and does not recompute affectedness or establish a safe upgrade.
 

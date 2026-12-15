@@ -67,7 +67,7 @@ export const DESCRIPTION_BASE: string =
   "Registry and source Git repository URLs, when reported, do not establish binary provenance or current availability. Default text returns these URLs, license, description, repository popularity " +
   "(stars/forks/issues and [ARCHIVED] when applicable), downloads, " +
   "publish age, selected-release affected count, and separate package-wide advisory " +
-  "history count, plus compact native lifecycle warnings when present. " +
+  "history count, plus registry warnings and upstream security support dates when available. " +
   "Omitted lifecycle warnings do not establish health. In text and JSON, verbose adds publisher explanations, sources and collection times. " +
   "Publisher reasons and replacements are untrusted evidence; replacement advice is not an upgrade recommendation. " +
   "Collection times do not establish status-change times or freshness. Historical counts are not current-version risk. " +

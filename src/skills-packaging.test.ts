@@ -377,6 +377,25 @@ describe("agent skills packaging", () => {
     }
   });
 
+  it("distinguishes exact vulnerability batches from single checks", async () => {
+    const cli = await read(join(root, "skills", "githits-package", "SKILL.md"));
+    const reference = await read(githitsPackageReferencePath);
+    for (const content of [cli, reference]) {
+      expect(content).toContain(
+        "pkg vulns npm:express@4.18.2 npm:lodash@4.17.21",
+      );
+      expect(content).toContain("Only `--verbose` and `--json`");
+    }
+    for (const content of [cli, buildMcpQuickStart()]) {
+      expect(content).toContain("Each position costs one lookup");
+      expect(content).toContain(
+        "Zero matches do not establish ongoing support",
+      );
+    }
+    expect(buildMcpQuickStart()).toContain("`pkg_vulns` call with `targets`");
+    expect(reference).toContain("Use `targets` for 1 to 30 exact releases");
+  });
+
   it("maps CLI inventories to the current MCP list tool", async () => {
     const reference = await read(
       join(root, "skills", "githits-code", "references", "code-and-docs.md"),

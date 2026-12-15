@@ -181,6 +181,7 @@ const DESCRIPTION_ROUTING: Record<
       "optional exact version or numeric prefix",
       "default selected release",
       "Historical counts are not current-version risk",
+      "upstream security support",
     ],
   },
   pkg_vulns: {
@@ -190,6 +191,7 @@ const DESCRIPTION_ROUTING: Record<
       "Check package vulnerabilities and full advisory reports; never rely on memory. A",
     body: [
       "a cutoff disclaimer is not current evidence",
+      "upstream security support",
       '`advisory_scope:"all"`',
       '`{"target":"npm:next","advisory_scope":"all"}`',
       "unpinned target",
@@ -234,6 +236,7 @@ const DESCRIPTION_ROUTING: Record<
       "changelog statements in source order with nearby URLs and coverage",
       "keep any returned unclassified statements",
       "triage rows",
+      "upstream security support",
       "at most 30",
       "start assessments here",
       "pkg_changelog or code_diff",

@@ -88,7 +88,18 @@ successful lookup establishes safety. This command has no MCP equivalent.
 
 `githits pkg vulns <registry:name[@version]>` lists known advisories. Omit the version for latest.
 
-Flags: `--severity low|medium|high|critical`, `--scope affected|non_affecting|unknown|all`, `--include-withdrawn`, `--transitive`, `--details`, `--verbose`, `--json`.
+For 2 to 30 exact releases, use one command such as
+`githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21`. Omit prefixes and
+ranges. Only `--verbose` and `--json` apply. Each position costs one lookup,
+including duplicates. JSON preserves input order in `results`. Read each
+`target` and its `assessment` or `error`. A failed lookup sets exit status 1
+while retaining the other results.
+
+Check `lifecycle.upstreamSupport` on the single report or each batch assessment.
+Use `--verbose` for support dates and sources. Missing evidence leaves support
+unknown. An end-of-life warning can accompany zero matching advisories.
+
+Single-package flags: `--severity low|medium|high|critical`, `--scope affected|non_affecting|unknown|all`, `--include-withdrawn`, `--transitive`, `--details`, `--verbose`, `--json`.
 
 Direct-only is the default. `--transitive` adds vulnerability evidence for versions in the resolved dependency graph, at additional graph-analysis cost; it does not inspect a local application lockfile. `--severity` and `--scope` apply to root and dependency rows. `--include-withdrawn` affects direct rows only; transitive withdrawn advisories remain excluded. Use `--scope all` for affected, historical and unknown advisories, `--scope non_affecting` for historical rows, or `--scope unknown` for advisories that could not be evaluated, with readable reasons. Reports show unknown counts; treat an unknown assessment as unresolved, not as affected or safe, and verify it before concluding.
 
@@ -177,6 +188,8 @@ Generated statements are not publisher-written notes. They follow original notes
 
 Batch form: `githits pkg upgrade-review --package <registry:name@current>..<target> --package <registry:name@current>..<target>`.
 
+Review upstream security support under `reviews[].lifecycle.current` and `reviews[].lifecycle.target`. Keep gaps and disputed dates explicit.
+
 Evidence includes current and target direct vulnerabilities, changelog range evidence, target deprecation metadata, peer dependency changes, dependency changes, and transitive security by default. Dependency-issue diffs are opt-in with `--dependency-issues`.
 
 Detailed reviews link displayed findings to original advisory publications
@@ -219,7 +232,7 @@ nor a patch version establishes compatibility.
 
 - `githits vulns` is CLI-only; there is no MCP advisory-ID lookup tool.
 - `githits pkg info` maps to MCP `pkg_info`.
-- `githits pkg vulns` maps to MCP `pkg_vulns`; CLI `--transitive` maps to `include_transitive:true`, and `--details` maps to `details:true`.
+- `githits pkg vulns` maps to MCP `pkg_vulns`. Use `targets` for 1 to 30 exact releases with only `verbose` and `format`. Use `target` for one package with filters or additional evidence. CLI `--transitive` maps to `include_transitive:true`, and `--details` maps to `details:true`.
 - `githits pkg deps` maps to MCP `pkg_deps`.
 - `githits pkg changelog` maps to MCP `pkg_changelog`; `--changes`, `--verbatim`, `--no-body`, and `--json` map to `changes`, `verbatim:true`, `omit_bodies:true`, and `format:"json"`.
 - `githits pkg upgrade-review` maps to MCP `pkg_upgrade_review`; `--changes <view>` maps to `changes:"<view>"`.
