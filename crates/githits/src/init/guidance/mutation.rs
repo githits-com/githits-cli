@@ -1,4 +1,4 @@
-use super::{Kind, Plan, Target, block, links};
+use super::{Kind, Plan, Target, block, catalog_path, links};
 use crate::init::{Profile, Scope, config::file};
 use crate::mcp_skill;
 use std::collections::HashSet;
@@ -154,7 +154,7 @@ impl Target {
             Kind::Skill(name, files) => {
                 let mut pending = Vec::new();
                 for &(relative, content) in files {
-                    let path = self.path.with_file_name(relative);
+                    let path = self.path.with_file_name(catalog_path(relative));
                     at.clone_from(&path);
                     let old = read(&path)?;
                     if old.is_none() {
@@ -269,7 +269,7 @@ fn remove_skill(
         if dir.try_exists()? {
             let mut found = false;
             for &(name, _) in files {
-                *at = dir.join(name);
+                *at = dir.join(catalog_path(name));
                 match at.symlink_metadata() {
                     Ok(_) => {
                         found = true;
@@ -293,7 +293,7 @@ fn remove_skill(
         return Ok(true);
     }
     for &(relative, _) in files.iter().rev() {
-        let file = dir.join(relative);
+        let file = dir.join(catalog_path(relative));
         let parent = file.parent().unwrap();
         at.clone_from(&file);
         match links::unlink(&file) {

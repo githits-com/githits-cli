@@ -114,7 +114,11 @@ fn repair_and_cleanup_wait_for_verification() {
     fs::remove_file(&reference).unwrap();
     assert_eq!(status("cline", User, Local, base), "needs_setup");
     let repair = plan.install();
-    assert_eq!(repair.changes[0].path, reference);
+    // Path equality treats mixed separators as equivalent on Windows.
+    assert_eq!(
+        repair.changes[0].path.as_os_str(),
+        reference.components().collect::<PathBuf>().as_os_str()
+    );
     assert_eq!(success(repair)[0], Effect::Created);
     assert_eq!(status("cline", User, Local, base), "already_configured");
     assert!(
@@ -122,6 +126,29 @@ fn repair_and_cleanup_wait_for_verification() {
             .iter()
             .all(|effect| *effect == Effect::Unchanged)
     );
+}
+
+#[test]
+fn nested_instruction_rows_use_native_separators() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = Plan::new(&[("vscode", Local)], User, dir.path(), false);
+    let expected = dir
+        .path()
+        .join(".copilot")
+        .join("instructions")
+        .join("githits.instructions.md");
+    for out in [
+        plan.install(),
+        Plan::uninstall(&["vscode"], &[], User, dir.path()),
+    ] {
+        assert!(out.failures.is_empty(), "{out:?}");
+        assert!(
+            out.changes
+                .iter()
+                .any(|row| row.path.as_os_str() == expected.as_os_str()),
+            "{out:?}"
+        );
+    }
 }
 
 #[test]

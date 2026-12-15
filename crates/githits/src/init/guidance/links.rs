@@ -1,5 +1,5 @@
 //! Protect each file and directory needed to reach retained guidance.
-use super::{GUIDANCE, Kind, Scope, Target};
+use super::{GUIDANCE, Kind, Scope, Target, catalog_path};
 use std::collections::HashSet;
 use std::fs;
 use std::io;
@@ -16,7 +16,7 @@ pub(super) fn instruction_targets(scope: Scope, base: &Path) -> HashSet<PathBuf>
         .instructions
         .values()
         .filter_map(|paths| paths.get(scope.label()))
-        .map(|path| base.join(path))
+        .map(|path| base.join(catalog_path(path)))
         .filter(|path| linked(path))
         .filter_map(|path| path.canonicalize().ok())
         .collect()
@@ -57,7 +57,7 @@ impl Protected {
             match target.kind {
                 Kind::Skill(_, files) => {
                     for (name, _) in files {
-                        paths.keep(&target.path.with_file_name(name));
+                        paths.keep(&target.path.with_file_name(catalog_path(name)));
                     }
                 }
                 Kind::Block { .. } => paths.keep(&target.path),
@@ -107,7 +107,7 @@ impl Protected {
                     || (!linked(dir)
                         && files
                             .iter()
-                            .any(|(name, _)| self.has_entry(&entry(&dir.join(name)))))
+                            .any(|(name, _)| self.has_entry(&entry(&dir.join(catalog_path(name))))))
             }
         }
     }

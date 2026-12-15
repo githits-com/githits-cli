@@ -31,6 +31,12 @@ static GUIDANCE: LazyLock<Guidance> = LazyLock::new(|| {
 });
 static SKILLS: LazyLock<mcp_skill::SkillData> = LazyLock::new(mcp_skill::data);
 
+// The catalog uses slash-separated names. Join each component so displayed
+// paths use the host separator, including reference-only changes on Windows.
+fn catalog_path(relative: &str) -> PathBuf {
+    relative.split('/').collect()
+}
+
 pub(super) type Files = &'static [(&'static str, &'static str)];
 macro_rules! skill {
     ($name:literal,$reference:literal) => {
@@ -87,7 +93,9 @@ impl Target {
     fn current(&self) -> bool {
         match self.kind {
             Kind::Skill(name, files) => files.iter().all(|(relative, content)| {
-                let Ok(installed) = fs::read_to_string(self.path.with_file_name(relative)) else {
+                let Ok(installed) =
+                    fs::read_to_string(self.path.with_file_name(catalog_path(relative)))
+                else {
                     return false;
                 };
                 skill_matches(name, &installed, content)
@@ -147,7 +155,7 @@ impl Plan {
                 .get(id)
                 .and_then(|paths| paths.get(scope.label()))
             {
-                let path = base.join(relative);
+                let path = base.join(catalog_path(relative));
                 if seen.insert(path.clone()) {
                     blocks.push(Target {
                         path,
