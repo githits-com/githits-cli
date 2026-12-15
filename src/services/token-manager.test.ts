@@ -473,7 +473,7 @@ describe("TokenManager", () => {
       });
 
       await expect(manager.getToken()).rejects.toThrow(
-        "OAuth client registration is missing",
+        "saved sign-in details are missing",
       );
       expect(authService.refreshAccessToken).not.toHaveBeenCalled();
     });
@@ -1049,7 +1049,7 @@ describe("TokenManager", () => {
       });
 
       await expect(manager.getToken()).rejects.toThrow(
-        "OAuth client registration is missing or unreadable",
+        "saved sign-in details are missing or unreadable",
       );
     });
 

@@ -37,7 +37,7 @@ service manages sign-in and consent. The native CLI launches the browser and
 serves the local callback in `crates/githits/src/auth`.
 
 1. **Discover endpoints** — Fetch `.well-known/oauth-authorization-server` from the MCP URL. Production OAuth endpoints are served by the GitHits Supabase account host at `https://accounts.githits.com`.
-2. **Load or register client via DCR** — Reuse the registration for an existing session, or register a new client. A changed `--port` that changes the redirect URI requires a new registration. Requests include both the base callback URI and its stable CLI-attributed variant.
+2. **Load or register client via DCR** — Reuse the registration for an existing session, or register a new client. The stored callback must match `http://127.0.0.1:{port}/callback` with a valid port. An invalid saved callback or a different `--port` starts a fresh registration without replacing the saved session until exchange succeeds. Requests include both the base callback URI and its stable CLI-attributed variant.
 3. **Generate PKCE params** — Create `code_verifier`, `code_challenge` (S256), and `state`
 4. **Build auth URL** — Construct the authorization URL with PKCE challenge. The exact callback URI carries stable CLI attribution parameters; the same URI is used for the later token exchange.
 5. **Start callback server** — Bind local HTTP server to `127.0.0.1:{port}/callback` before opening the browser

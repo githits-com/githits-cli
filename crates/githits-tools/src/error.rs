@@ -27,6 +27,13 @@ impl ToolError {
         }
     }
 
+    fn missing_sign_in(message: String, action: String) -> Self {
+        Self {
+            details: Some(json!({"authSource": "local", "action": action})),
+            ..Self::new("AUTH_REQUIRED", message, false)
+        }
+    }
+
     fn refresh_protocol(message: String, action: String) -> Self {
         Self {
             details: Some(json!({"action": action})),
@@ -270,6 +277,9 @@ impl ToolError {
                 ..Self::new("RATE_LIMITED", message, true)
             },
             ApiError::Timeout => Self::new("TIMEOUT", message, true),
+            ApiError::MissingSignInDetails { action, .. } => {
+                ToolError::missing_sign_in(message, action)
+            }
             ApiError::AuthenticationRefreshProtocol { action, .. } => {
                 ToolError::refresh_protocol(message, action)
             }
@@ -367,6 +377,9 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
         ApiError::Forbidden => ToolError::new("ACCESS_DENIED", message, false),
         ApiError::TermsAcceptanceRequired(problem) => source_terms(&problem, false),
         ApiError::Timeout => ToolError::new("TIMEOUT", message, true),
+        ApiError::MissingSignInDetails { action, .. } => {
+            ToolError::missing_sign_in(message, action)
+        }
         ApiError::AuthenticationRefreshProtocol { action, .. } => {
             ToolError::refresh_protocol(message, action)
         }

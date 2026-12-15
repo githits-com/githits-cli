@@ -2,7 +2,11 @@ import { describe, expect, it, mock, spyOn } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FetchTimeoutError } from "@githits/core-internal";
+import {
+  FetchTimeoutError,
+  OAuthNetworkError,
+  OAuthTimeoutError,
+} from "@githits/core-internal";
 import { TokenExchangeError } from "../services/auth-service.js";
 import { AuthStorageImpl } from "../services/auth-storage.js";
 import { FileSystemServiceImpl } from "../services/filesystem-service.js";
@@ -288,7 +292,7 @@ describe("loginAction", () => {
     );
 
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("Cannot persist OAuth credentials");
+    expect(result.message).toContain("Could not save your GitHits sign-in");
     expect(authService.discoverEndpoints).not.toHaveBeenCalled();
     expect(authService.registerClient).not.toHaveBeenCalled();
     expect(browserService.open).not.toHaveBeenCalled();
@@ -533,6 +537,41 @@ describe("loginFlow", () => {
     consoleSpy.mockRestore();
   });
 
+  it.each([
+    [
+      new OAuthNetworkError(),
+      "The GitHits sign-in service could not be reached.",
+    ],
+    [
+      new OAuthTimeoutError(100),
+      "The GitHits sign-in service did not respond in time.",
+    ],
+  ] as const)(
+    "identifies a post-callback transport failure (%s)",
+    async (error, reason) => {
+      const result = await loginFlow(
+        { port: 8080 },
+        {
+          authService: createMockAuthService({
+            exchangeCodeForTokens: mock(async () => {
+              throw error;
+            }),
+          }),
+          authStorage: createMockAuthStorage(),
+          browserService: createMockBrowserService(),
+          mcpUrl,
+        },
+        silentLoginOutput,
+      );
+      expect(result).toEqual({
+        status: "failed",
+        message: `Could not finish sign-in: ${reason}`,
+        action: "Check your connection and proxy settings, then try again.",
+        retryable: true,
+      });
+    },
+  );
+
   for (const [name, error, expected] of [
     [
       "network failure",
@@ -642,7 +681,7 @@ describe("loginFlow", () => {
     );
 
     expect(result.message).toBe(
-      "Cannot persist OAuth credentials: Unexpected error.",
+      "Could not save your GitHits sign-in: Unexpected error.",
     );
     expect(result.message).not.toContain("hidden");
   });

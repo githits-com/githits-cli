@@ -3,6 +3,8 @@ import {
   AuthenticationError,
   ClientUpdateRequiredError,
   MalformedPackageIntelligenceResponseError,
+  OAuthNetworkError,
+  OAuthTimeoutError,
   PackageIntelligenceAccessError,
   PackageIntelligenceBackendError,
   PackageIntelligenceDocumentationSectionUnresolvedError,
@@ -17,6 +19,19 @@ import {
 import { mapPackageIntelligenceError } from "./package-intelligence-error-map.js";
 
 describe("mapPackageIntelligenceError", () => {
+  it("distinguishes sign-in failures from package requests", () => {
+    expect(mapPackageIntelligenceError(new OAuthTimeoutError(1234))).toEqual({
+      code: "TIMEOUT",
+      message: "The GitHits sign-in service did not respond in time.",
+      retryable: true,
+      details: { timeoutMs: 1234 },
+    });
+    expect(mapPackageIntelligenceError(new OAuthNetworkError())).toEqual({
+      code: "NETWORK",
+      message: "Could not reach the GitHits sign-in service.",
+      retryable: true,
+    });
+  });
   it("maps terms gating with stable URL remediation", () => {
     expect(
       mapPackageIntelligenceError(new TermsAcceptanceRequiredError()),
