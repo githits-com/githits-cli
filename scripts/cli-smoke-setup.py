@@ -361,7 +361,12 @@ def compare_init(commands):
         write(home / ".claude/CLAUDE.md", "\n".join(("user text", data["marker"], data["block"], data["marker"], "")))
         detect()
         instructions = home / ".claude/CLAUDE.md"
-        instructions.write_bytes(b"caf\xe9\n" + instructions.read_bytes())
+        original = instructions.read_bytes()
+        instructions.write_bytes(b"\xef\xbb\xbf" + original)
+        detect("--remote")
+        instructions.write_bytes(original.replace(b"\n", b"\r\n"))
+        detect("--remote")
+        instructions.write_bytes(b"caf\xe9\n" + original)
         detect("--remote")
         detect("--project --remote")
         detect("--project --local --no-guidance")

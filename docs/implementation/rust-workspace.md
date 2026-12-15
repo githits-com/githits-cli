@@ -609,7 +609,9 @@ probe output and file contents.
 Both hosts read the marker, block, instruction destinations and historical
 skill roots from `crates/githits/data/init-guidance.json`. Active roots and
 the MCP checksum verifier are shared with installed skill upkeep. Both
-use the original skill file bytes, including checkout line endings. Detection
+use the packaged skill bytes. Git checks out the Markdown sources and
+their Claude plugin copies with LF endings on every platform so native
+checksums match the published skills. Detection
 checks only the MCP skill for a hosted profile and all packaged skills and
 references for a local profile. Neither check enrolls or refreshes files.
 
