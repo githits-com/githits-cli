@@ -1,7 +1,13 @@
 # Unified read
 
-MCP advertises one `read` tool. CLI provides `githits read`; `githits code read`
+MCP advertises one `read` tool. Both CLIs provide `githits read`. In TypeScript, `githits code read`
 and `githits docs read` remain compatible commands, marked deprecated in help.
+The native CLI omits the `docs` group from help. Both `docs read` and
+`docs list` exit with a non-retryable `INVALID_ARGUMENT` and migration
+instructions before sign-in. Use `githits read <target>` for URLs and page
+IDs. Use `githits list site:<host[/path]>` for hosted pages or
+`githits list <package>` for package files. These inventories are separate.
+
 Compact advertised MCP reads and compact top-level CLI reads, including exact
 files, call the transport-neutral `ReadService` once, which sends one backend
 `Query.read` request. Validation, range caps, formatting, and error recovery

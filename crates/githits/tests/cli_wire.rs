@@ -309,6 +309,49 @@ fn json_parser_errors_exit_one_even_with_closed_stderr() {
 }
 
 #[test]
+fn retired_docs_commands_explain_the_replacement_before_authentication() {
+    for (command, target, replacements) in [
+        (
+            "list",
+            "npm:express",
+            &["githits list site:<host[/path]>", "githits list <package>"][..],
+        ),
+        ("read", "page-id", &["githits read <target>"][..]),
+    ] {
+        for json in [false, true] {
+            let mut cli = without_npm_update_check();
+            cli.env("GITHITS_ENV", "invalid")
+                .args(["docs", command, target]);
+            if json {
+                cli.arg("--json");
+            }
+            let output = cli.output().unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+            let message = if json {
+                let body: Value = serde_json::from_slice(&output.stderr).unwrap();
+                assert_eq!(body["code"], "INVALID_ARGUMENT");
+                assert_eq!(body["retryable"], false);
+                body["error"].as_str().unwrap().to_owned()
+            } else {
+                String::from_utf8(output.stderr).unwrap()
+            };
+            for replacement in replacements {
+                assert!(message.contains(replacement), "{message}");
+            }
+        }
+    }
+    let help = without_npm_update_check().arg("--help").output().unwrap();
+    assert!(help.status.success());
+    assert!(
+        !String::from_utf8(help.stdout)
+            .unwrap()
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some("docs"))
+    );
+}
+
+#[test]
 fn unknown_commands_without_json_keep_native_usage() {
     let output = without_npm_update_check()
         .arg("unknown-command")

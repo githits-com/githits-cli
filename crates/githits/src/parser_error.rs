@@ -8,6 +8,18 @@ use std::io::{self, Write};
 
 pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
     let json = argv[1..].iter().any(|arg| arg == "--json");
+    if let [group, action, ..] = &argv[1..]
+        && group == "docs"
+        && let Some(message) = retired_docs(action)
+    {
+        let output = if json {
+            configuration(message).json()
+        } else {
+            githits_tools::wrap_terminal_prose(message, crate::terminal::stderr_width(80))
+        };
+        let _ = writeln!(io::stderr().lock(), "{output}");
+        return;
+    }
     let init = argv.get(1).is_some_and(|s| s == "init");
     let settings = argv.get(1).is_some_and(|s| s == "settings");
     let login = argv.get(1).is_some_and(|s| s == "login");
@@ -52,6 +64,18 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
         message
     };
     let _ = writeln!(io::stderr().lock(), "{output}");
+}
+
+fn retired_docs(action: &std::ffi::OsStr) -> Option<&'static str> {
+    match action.to_str()? {
+        "list" => Some(
+            "`githits docs list` has been removed.\n\nFor hosted pages, use\n  githits list site:<host[/path]>\n\nFor package files, use\n  githits list <package>",
+        ),
+        "read" => Some(
+            "`githits docs read` has been removed.\n\nFor a page URL or page ID, use\n  githits read <target>",
+        ),
+        _ => None,
+    }
 }
 
 fn message(command: &Command, args: &[OsString], error: &Error) -> String {

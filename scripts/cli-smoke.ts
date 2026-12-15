@@ -118,6 +118,9 @@ export const EXPECTED_STABLE_TOP_LEVEL_COMMANDS = [
   "auth",
 ] as const;
 
+export const EXPECTED_NATIVE_TOP_LEVEL_COMMANDS =
+  EXPECTED_STABLE_TOP_LEVEL_COMMANDS.filter((name) => name !== "docs");
+
 /** Backwards-compatible name for the exact stable baseline command set. */
 export const EXPECTED_TOP_LEVEL_COMMANDS = EXPECTED_STABLE_TOP_LEVEL_COMMANDS;
 
@@ -5387,7 +5390,9 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
     );
     assertRootHelpStructure(
       helpResult.stdout,
-      EXPECTED_STABLE_TOP_LEVEL_COMMANDS,
+      cliLaunchTarget.kind === "native"
+        ? EXPECTED_NATIVE_TOP_LEVEL_COMMANDS
+        : EXPECTED_STABLE_TOP_LEVEL_COMMANDS,
     );
     assert(
       helpResult.stdout.includes('githits research npm:express "How?"'),
@@ -5677,7 +5682,9 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
       ["read", "https://docs.example.test/guide#section"],
       ["code", "read", SMOKE_PACKAGE_SPEC, "package.json"],
       ["code", "read", SMOKE_PACKAGE_SPEC, "src/example:12", "--literal-path"],
-      ["docs", "read", "docs-id"],
+      ...(cliLaunchTarget.kind === "native"
+        ? []
+        : [["docs", "read", "docs-id"]]),
     ]) {
       const read = await runCliWithEnv([...args, "--json"], env);
       assert(
@@ -5740,7 +5747,25 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
         readHelp.stdout.includes("N, N-M, N-, or -M (1-based, inclusive)"),
       "read help must expose exact single-line selections",
     );
-    for (const group of ["code", "docs"]) {
+    if (cliLaunchTarget.kind === "native") {
+      for (const [command, replacement] of [
+        ["list", "githits list site:"],
+        ["read", "githits read <target>"],
+      ] as const) {
+        const result = await runCliWithEnv(
+          ["docs", command, SMOKE_PACKAGE_SPEC, "--json"],
+          env,
+        );
+        assertJsonErrorCode(result, "retired docs command", "INVALID_ARGUMENT");
+        assert(
+          result.stderr.includes(replacement),
+          "missing docs migration command",
+        );
+      }
+    }
+    for (const group of cliLaunchTarget.kind === "native"
+      ? ["code"]
+      : ["code", "docs"]) {
       const help = await runCliWithEnv([group, "read", "--help"], env);
       assert(
         help.exitCode === 0 &&
@@ -5812,7 +5837,9 @@ async function assertLegacyExperimentalOptInIgnored(): Promise<void> {
     );
     assertRootHelpStructure(
       helpResult.stdout,
-      EXPECTED_STABLE_TOP_LEVEL_COMMANDS,
+      cliLaunchTarget.kind === "native"
+        ? EXPECTED_NATIVE_TOP_LEVEL_COMMANDS
+        : EXPECTED_STABLE_TOP_LEVEL_COMMANDS,
     );
     const researchJson = await runCliWithEnv(
       ["research", "npm:express", "How is routing implemented?", "--json"],
@@ -6158,6 +6185,192 @@ async function assertPkgInfoCli(
   assert(
     !("install" in pkgInfoJson) && !("usage" in pkgInfoJson),
     "pkg info json should not include quickstart fields",
+  );
+}
+
+async function assertLegacyDocs(
+  runCli: (args: string[]) => Promise<CommandResult>,
+): Promise<void> {
+  const docsJson = assertJsonOutput(
+    await runCli([
+      "docs",
+      "list",
+      SMOKE_PACKAGE_SPEC,
+      "--limit",
+      "500",
+      "--json",
+    ]),
+    "docs list json",
+  );
+  assertRecord(docsJson, "docs list json");
+  assert(Array.isArray(docsJson.pages), "docs list json missing pages array");
+  const docsPages = docsJson.pages as unknown[];
+  const crawledPage = docsPages.find(
+    (page) =>
+      typeof page === "object" &&
+      page !== null &&
+      (page as Record<string, unknown>).sourceKind === "crawled" &&
+      typeof (page as Record<string, unknown>).docsReadTarget === "string" &&
+      /^https?:\/\//.test(
+        (page as Record<string, unknown>).docsReadTarget as string,
+      ),
+  ) as Record<string, unknown> | undefined;
+  const repoPage = docsPages.find(
+    (page) =>
+      typeof page === "object" &&
+      page !== null &&
+      (page as Record<string, unknown>).sourceKind === "repo",
+  ) as Record<string, unknown> | undefined;
+  assert(
+    crawledPage &&
+      typeof crawledPage.docsReadTarget === "string" &&
+      typeof crawledPage.pageId === "string" &&
+      typeof crawledPage.sourceUrl === "string",
+    "docs list json missing crawled URL target, stable page ID, or source URL",
+  );
+  assert(
+    repoPage &&
+      typeof repoPage.docsReadTarget === "string" &&
+      typeof repoPage.pageId === "string" &&
+      typeof repoPage.sourceUrl === "string",
+    "docs list json missing repo-backed target, stable page ID, or source URL",
+  );
+  assert(
+    repoPage.docsReadTarget === repoPage.pageId,
+    "docs list json repo-backed docsReadTarget should remain snapshot-pinned",
+  );
+
+  const crawledPageIndex = docsPages.indexOf(crawledPage);
+  let crawledPageAfter: string | undefined;
+  if (crawledPageIndex > 0) {
+    const precedingDocs = assertJsonOutput(
+      await runCli([
+        "docs",
+        "list",
+        SMOKE_PACKAGE_SPEC,
+        "--limit",
+        String(crawledPageIndex),
+        "--json",
+      ]),
+      "docs list crawled target cursor",
+    );
+    assertRecord(precedingDocs, "docs list crawled target cursor");
+    assert(
+      typeof precedingDocs.nextCursor === "string",
+      "docs list crawled target cursor missing nextCursor",
+    );
+    crawledPageAfter = precedingDocs.nextCursor;
+  }
+  const docsListArgs = ["docs", "list", SMOKE_PACKAGE_SPEC, "--limit", "1"];
+  if (crawledPageAfter) docsListArgs.push("--after", crawledPageAfter);
+  const docsText = assertTerminalOutput(
+    await runCli(docsListArgs),
+    "docs list crawled target terminal",
+  );
+  assert(
+    docsText.includes(buildCliDocsReadCommand(crawledPage.docsReadTarget)),
+    "docs list terminal missing shell-quoted crawled URL follow-up",
+  );
+
+  const docsReadText = assertTerminalOutput(
+    await runCli(["read", crawledPage.docsReadTarget, "--lines", "1-5"]),
+    "docs read crawled URL terminal",
+  );
+  assert(
+    docsReadText.length > 0,
+    "docs read crawled URL terminal missing content",
+  );
+
+  const docsReadJson = assertJsonOutput(
+    await runCli([
+      "read",
+      crawledPage.docsReadTarget,
+      "--lines",
+      "1-5",
+      "--json",
+    ]),
+    "docs read crawled URL json",
+  );
+  assertRecord(docsReadJson, "docs read crawled URL json");
+  assert(
+    docsReadJson.docsReadTarget === crawledPage.docsReadTarget &&
+      docsReadJson.pageId === crawledPage.pageId &&
+      docsReadJson.sourceUrl === crawledPage.sourceUrl &&
+      typeof docsReadJson.content === "string" &&
+      docsReadJson.startLine === 1 &&
+      typeof docsReadJson.endLine === "number" &&
+      docsReadJson.endLine >= 1 &&
+      docsReadJson.endLine <= 5 &&
+      typeof docsReadJson.totalLines === "number" &&
+      docsReadJson.totalLines >= docsReadJson.endLine,
+    "docs read crawled URL json missing locators, content, or backend range",
+  );
+
+  const legacyCrawledRead = assertJsonOutput(
+    await runCli([
+      "docs",
+      "read",
+      crawledPage.pageId,
+      "--lines",
+      "1-5",
+      "--json",
+    ]),
+    "docs read legacy crawled ID json",
+  );
+  assertRecord(legacyCrawledRead, "docs read legacy crawled ID json");
+  assert(
+    legacyCrawledRead.pageId === docsReadJson.pageId &&
+      legacyCrawledRead.content === docsReadJson.content,
+    "docs read URL and legacy crawled ID returned different ranged content",
+  );
+
+  const repoRead = assertJsonOutput(
+    await runCli(["docs", "read", repoPage.docsReadTarget, "--json"]),
+    "docs read repo-backed ID json",
+  );
+  assertRecord(repoRead, "docs read repo-backed ID json");
+  assert(
+    repoRead.docsReadTarget === repoPage.docsReadTarget &&
+      repoRead.pageId === repoPage.pageId &&
+      typeof repoRead.content === "string" &&
+      typeof repoRead.totalLines === "number" &&
+      (repoRead.totalLines === 0 ||
+        (typeof repoRead.startLine === "number" &&
+          typeof repoRead.endLine === "number")),
+    "docs read repo-backed ID json missing snapshot locators, content, or range",
+  );
+
+  const snapshotPath = /@[a-f0-9]{40}\/(.+)$/i.exec(
+    repoPage.docsReadTarget as string,
+  )?.[1];
+  assert(snapshotPath, "repo-backed target must contain a snapshot file path");
+  const snapshotFileRead = assertJsonOutput(
+    await runCli([
+      "read",
+      repoPage.docsReadTarget as string,
+      snapshotPath,
+      "--json",
+    ]),
+    "unified read repo-backed ID plus path json",
+  );
+  assertRecord(snapshotFileRead, "unified read repo-backed ID plus path json");
+  assert(
+    snapshotFileRead.path === snapshotPath &&
+      typeof snapshotFileRead.content === "string" &&
+      snapshotFileRead.gitRef ===
+        /@([a-f0-9]{40})\//i.exec(repoPage.docsReadTarget as string)?.[1],
+    "unified read repo-backed ID plus path lost snapshot file identity",
+  );
+
+  assertJsonErrorCode(
+    await runCli([
+      "docs",
+      "read",
+      "https://docs.example.invalid/githits-smoke-unknown",
+      "--json",
+    ]),
+    "docs read unknown URL",
+    "NOT_FOUND",
   );
 }
 
@@ -7123,187 +7336,9 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     );
   }
 
-  const docsJson = assertJsonOutput(
-    await runCli([
-      "docs",
-      "list",
-      SMOKE_PACKAGE_SPEC,
-      "--limit",
-      "500",
-      "--json",
-    ]),
-    "docs list json",
-  );
-  assertRecord(docsJson, "docs list json");
-  assert(Array.isArray(docsJson.pages), "docs list json missing pages array");
-  const docsPages = docsJson.pages as unknown[];
-  const crawledPage = docsPages.find(
-    (page) =>
-      typeof page === "object" &&
-      page !== null &&
-      (page as Record<string, unknown>).sourceKind === "crawled" &&
-      typeof (page as Record<string, unknown>).docsReadTarget === "string" &&
-      /^https?:\/\//.test(
-        (page as Record<string, unknown>).docsReadTarget as string,
-      ),
-  ) as Record<string, unknown> | undefined;
-  const repoPage = docsPages.find(
-    (page) =>
-      typeof page === "object" &&
-      page !== null &&
-      (page as Record<string, unknown>).sourceKind === "repo",
-  ) as Record<string, unknown> | undefined;
-  assert(
-    crawledPage &&
-      typeof crawledPage.docsReadTarget === "string" &&
-      typeof crawledPage.pageId === "string" &&
-      typeof crawledPage.sourceUrl === "string",
-    "docs list json missing crawled URL target, stable page ID, or source URL",
-  );
-  assert(
-    repoPage &&
-      typeof repoPage.docsReadTarget === "string" &&
-      typeof repoPage.pageId === "string" &&
-      typeof repoPage.sourceUrl === "string",
-    "docs list json missing repo-backed target, stable page ID, or source URL",
-  );
-  assert(
-    repoPage.docsReadTarget === repoPage.pageId,
-    "docs list json repo-backed docsReadTarget should remain snapshot-pinned",
-  );
-
-  const crawledPageIndex = docsPages.indexOf(crawledPage);
-  let crawledPageAfter: string | undefined;
-  if (crawledPageIndex > 0) {
-    const precedingDocs = assertJsonOutput(
-      await runCli([
-        "docs",
-        "list",
-        SMOKE_PACKAGE_SPEC,
-        "--limit",
-        String(crawledPageIndex),
-        "--json",
-      ]),
-      "docs list crawled target cursor",
-    );
-    assertRecord(precedingDocs, "docs list crawled target cursor");
-    assert(
-      typeof precedingDocs.nextCursor === "string",
-      "docs list crawled target cursor missing nextCursor",
-    );
-    crawledPageAfter = precedingDocs.nextCursor;
+  if (cliLaunchTarget.kind !== "native") {
+    await assertLegacyDocs(runCli);
   }
-  const docsListArgs = ["docs", "list", SMOKE_PACKAGE_SPEC, "--limit", "1"];
-  if (crawledPageAfter) docsListArgs.push("--after", crawledPageAfter);
-  const docsText = assertTerminalOutput(
-    await runCli(docsListArgs),
-    "docs list crawled target terminal",
-  );
-  assert(
-    docsText.includes(buildCliDocsReadCommand(crawledPage.docsReadTarget)),
-    "docs list terminal missing shell-quoted crawled URL follow-up",
-  );
-
-  const docsReadText = assertTerminalOutput(
-    await runCli(["read", crawledPage.docsReadTarget, "--lines", "1-5"]),
-    "docs read crawled URL terminal",
-  );
-  assert(
-    docsReadText.length > 0,
-    "docs read crawled URL terminal missing content",
-  );
-
-  const docsReadJson = assertJsonOutput(
-    await runCli([
-      "read",
-      crawledPage.docsReadTarget,
-      "--lines",
-      "1-5",
-      "--json",
-    ]),
-    "docs read crawled URL json",
-  );
-  assertRecord(docsReadJson, "docs read crawled URL json");
-  assert(
-    docsReadJson.docsReadTarget === crawledPage.docsReadTarget &&
-      docsReadJson.pageId === crawledPage.pageId &&
-      docsReadJson.sourceUrl === crawledPage.sourceUrl &&
-      typeof docsReadJson.content === "string" &&
-      docsReadJson.startLine === 1 &&
-      typeof docsReadJson.endLine === "number" &&
-      docsReadJson.endLine >= 1 &&
-      docsReadJson.endLine <= 5 &&
-      typeof docsReadJson.totalLines === "number" &&
-      docsReadJson.totalLines >= docsReadJson.endLine,
-    "docs read crawled URL json missing locators, content, or backend range",
-  );
-
-  const legacyCrawledRead = assertJsonOutput(
-    await runCli([
-      "docs",
-      "read",
-      crawledPage.pageId,
-      "--lines",
-      "1-5",
-      "--json",
-    ]),
-    "docs read legacy crawled ID json",
-  );
-  assertRecord(legacyCrawledRead, "docs read legacy crawled ID json");
-  assert(
-    legacyCrawledRead.pageId === docsReadJson.pageId &&
-      legacyCrawledRead.content === docsReadJson.content,
-    "docs read URL and legacy crawled ID returned different ranged content",
-  );
-
-  const repoRead = assertJsonOutput(
-    await runCli(["docs", "read", repoPage.docsReadTarget, "--json"]),
-    "docs read repo-backed ID json",
-  );
-  assertRecord(repoRead, "docs read repo-backed ID json");
-  assert(
-    repoRead.docsReadTarget === repoPage.docsReadTarget &&
-      repoRead.pageId === repoPage.pageId &&
-      typeof repoRead.content === "string" &&
-      typeof repoRead.totalLines === "number" &&
-      (repoRead.totalLines === 0 ||
-        (typeof repoRead.startLine === "number" &&
-          typeof repoRead.endLine === "number")),
-    "docs read repo-backed ID json missing snapshot locators, content, or range",
-  );
-
-  const snapshotPath = /@[a-f0-9]{40}\/(.+)$/i.exec(
-    repoPage.docsReadTarget as string,
-  )?.[1];
-  assert(snapshotPath, "repo-backed target must contain a snapshot file path");
-  const snapshotFileRead = assertJsonOutput(
-    await runCli([
-      "read",
-      repoPage.docsReadTarget as string,
-      snapshotPath,
-      "--json",
-    ]),
-    "unified read repo-backed ID plus path json",
-  );
-  assertRecord(snapshotFileRead, "unified read repo-backed ID plus path json");
-  assert(
-    snapshotFileRead.path === snapshotPath &&
-      typeof snapshotFileRead.content === "string" &&
-      snapshotFileRead.gitRef ===
-        /@([a-f0-9]{40})\//i.exec(repoPage.docsReadTarget as string)?.[1],
-    "unified read repo-backed ID plus path lost snapshot file identity",
-  );
-
-  assertJsonErrorCode(
-    await runCli([
-      "docs",
-      "read",
-      "https://docs.example.invalid/githits-smoke-unknown",
-      "--json",
-    ]),
-    "docs read unknown URL",
-    "NOT_FOUND",
-  );
 
   const codeFilesText = assertTerminalOutput(
     await runCli([
