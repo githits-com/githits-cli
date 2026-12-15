@@ -797,11 +797,47 @@ out of the transport-neutral tool library.
      Markdown hard breaks, final whitespace and text below a block.
      Update the CLI commands and expanded agent support documentation
      for the directory link policy. Add a CLI patch fragment.
-7. **Staged installation.** Wire `--install-agents` text and JSON to the
-   same scan and executors. Match ID validation, selected-only changes,
-   partial results, no-ops, guidance repair, `--skip-login` and recovery.
-   Reuse native login only for eligible local work. No CLI login dependency
-   for hosted, manual or guidance-only selections.
+7. **Staged installation.** Stack on the native guidance executor. Match
+   `runInstallAgentsMode` in the TypeScript CLI built from this PR's base.
+   Recheck after each parent merges. Leave TypeScript unchanged here.
+   - Share the ordered catalog scan with detection. Retain each host's
+     availability, state and resolved profile for installation. Trim and
+     deduplicate comma-separated IDs in request order. Reject the entire
+     selection before writing on empty, unknown, unsupported-project or
+     undetected IDs in that order. Match detected-ID grouping and stderr.
+   - In the host's init module, execute selected automatic targets in order
+     through the existing MCP plans. Preserve disabled and failed-probe
+     refusals, scoped retries, unchanged descriptions, ordered partial
+     changes and verification failures. Append manual directory handoffs.
+     Unless opted out, run one deduplicated guidance plan for selected
+     automatic agents, including already configured and failed ones. Use
+     the scan's resolved profiles, not a new scan or global default.
+   - Derive text and JSON from the same outcomes. Reuse detection's
+     transport, manual, verification, command and terminal helpers. Keep
+     human path shortening, wrapping, alignment and colors out of JSON.
+     Preserve output streams, status codes, remote actions, guidance-only
+     repairs, reload and verification instructions, and error recovery.
+   - Staged setup never starts login. TypeScript checks status even with
+     `--skip-login` when the set needing MCP changes includes local work
+     and at least one requested MCP change has a usable result. This can
+     include a mixed set where only a hosted change succeeded. Verify
+     this inherited behavior with a failed Cline and a successful Cursor.
+     Use native auth lazily behind a status-only
+     boundary. Never ask for auth for manual-only, all-hosted, no-op,
+     guidance-only or entirely failed MCP work. Preserve result output
+     before surfacing a keychain read timeout. Test auth states with fakes.
+   - Extend the existing Python CLI comparison for redirected text and
+     parsed JSON with independent isolated trees, file-backed empty auth
+     stores, stub executables and no live services. Compare both scopes,
+     validation and no writes, requested order, profile preservation and
+     migration, Cursor, manual handoff, guidance flags, repeat and repair,
+     mixed success, disabled and failed probes, failed verification,
+     retry, and retained files. Check status, both streams, operation
+     order per host and resulting bytes. Keep independent concurrent
+     discovery probes unordered. Pin temporary differences from pending
+     paired fixes to named cases and remove them at integration. Run on
+     macOS locally and Linux and Windows via existing CI. Terminal prompts,
+     browser login and uninstall remain separate delivery units.
 8. **Terminal setup.** Share staged decisions with terminal `--yes` and
    interactive profile, scope, agent, guidance and review prompts. Cover
    cancellation, empty selection, direct CLI skills without MCP probes,
