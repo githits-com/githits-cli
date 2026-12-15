@@ -6645,6 +6645,30 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
   );
+  const django = assertJsonOutput(
+    await runCli([
+      "pkg",
+      "vulns",
+      "pypi:Django@4.2.30",
+      "--severity",
+      "critical",
+      "--json",
+    ]),
+    "Django lifecycle",
+  );
+  assertRecord(django, "Django report");
+  assertRecord(django.lifecycle, "Django lifecycle");
+  const support = django.lifecycle.upstreamSupport;
+  assertRecord(support, "Django upstream support");
+  assert(
+    support.version === "4.2.30" &&
+      support.line === "4.2" &&
+      typeof support.status === "string" &&
+      typeof support.stale === "boolean" &&
+      Array.isArray(support.securityEvidence) &&
+      Array.isArray(support.gaps),
+    "missing selected release support evidence",
+  );
   const verboseVulns = assertJsonOutput(
     await runCli(["pkg", "vulns", "npm:express", "--verbose", "--json"]),
     "pkg vulns verbose json",

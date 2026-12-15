@@ -35,15 +35,73 @@ export interface PackageLifecycleRetainedWarning {
   reason: string;
 }
 
+/** Compact terminal requests omit per-claim detail and schedule diagnostics. */
+export interface UpstreamSupport {
+  product: string;
+  line: string;
+  version?: string;
+  scope?: string;
+  status: string;
+  endsOn: string | null;
+  stale: boolean;
+  securityEvidence: {
+    source: string;
+    observedAt: string;
+    endsOn?: string;
+    authority?: string;
+    method?: string;
+  }[];
+  gaps?: { source: string; reason: string }[];
+}
+
+const upstreamSupportSchema: z.ZodType<UpstreamSupport> = z.object({
+  product: z.string(),
+  line: z.string(),
+  version: z.string().optional(),
+  scope: z.string().optional(),
+  status: z.string(),
+  endsOn: z.string().nullable(),
+  stale: z.boolean(),
+  securityEvidence: z.array(
+    z.object({
+      source: z.string(),
+      observedAt: z.string(),
+      endsOn: z.string().optional(),
+      authority: z.string().optional(),
+      method: z.string().optional(),
+    }),
+  ),
+  gaps: z
+    .array(z.object({ source: z.string(), reason: z.string() }))
+    .optional(),
+});
+
+/** Request evidence for this release only. Compact JSON retains support provenance. */
+export function lifecycleSelection(view: "text" | "json" | "verbose"): string {
+  const fullSupport = view !== "text";
+  return `lifecycle {
+    findings { kind scope reason replacement ${view === "verbose" ? "source reasonCodes sourceVersion observedAt" : ""} }
+    retainedWarnings { classification reason }
+    contentSafety { filtered }
+    upstreamSupport {
+      product line status endsOn stale
+      securityEvidence { source observedAt ${fullSupport ? "endsOn authority method" : ""} }
+      ${fullSupport ? "version scope gaps { source reason }" : ""}
+    }
+  }`;
+}
+
 /** Native findings and publisher/source evidence for the selected release. */
 export interface PackageLifecycle {
+  upstreamSupport?: UpstreamSupport | null;
   findings: PackageLifecycleFinding[];
   retainedWarnings: PackageLifecycleRetainedWarning[];
   contentSafety: { filtered: boolean };
 }
 
 /** Validate structure without rejecting future backend categorical values. */
-export const packageLifecycleSchema: z.ZodType<PackageLifecycle> = z.object({
+export const packageLifecycleSchema = z.object({
+  upstreamSupport: upstreamSupportSchema.nullish(),
   findings: z.array(
     z.object({
       kind: z.string(),
@@ -63,4 +121,15 @@ export const packageLifecycleSchema: z.ZodType<PackageLifecycle> = z.object({
     }),
   ),
   contentSafety: z.object({ filtered: z.boolean() }),
+}) satisfies z.ZodType<PackageLifecycle>;
+
+/** Compact vulnerability reports omit native provenance until verbose mode. */
+export const reportLifecycleSchema = packageLifecycleSchema.extend({
+  findings: z.array(
+    packageLifecycleSchema.shape.findings.element.partial({
+      source: true,
+      reasonCodes: true,
+    }),
+  ),
 });
+export type ReportLifecycle = z.infer<typeof reportLifecycleSchema>;

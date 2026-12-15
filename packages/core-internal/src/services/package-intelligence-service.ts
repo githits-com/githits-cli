@@ -69,6 +69,7 @@ import type { VulnerabilitySourceEntry } from "./osv-source-details.js";
 import {
   type PackageLifecycle,
   packageLifecycleSchema,
+  type ReportLifecycle,
 } from "./package-lifecycle.js";
 import {
   fetchPackageVulnerabilityReport,
@@ -405,6 +406,7 @@ export interface VulnerabilitySecurityDetails {
 }
 
 export interface VulnerabilityReport {
+  lifecycle?: ReportLifecycle;
   paginationComplete?: false;
   related?: {
     totalCount: number;
@@ -1268,7 +1270,10 @@ export class PackageIntelligenceGraphQLError extends Error {
 }
 
 export class PackageIntelligenceTargetNotFoundError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    public readonly reason?: "registry_withdrawn",
+  ) {
     super(message);
     this.name = "PackageIntelligenceTargetNotFoundError";
   }
@@ -5523,7 +5528,13 @@ export function createPackageIntelligenceGraphQLError(
   switch (code) {
     case "NOT_FOUND":
     case "PACKAGE_NOT_FOUND":
-      return new PackageIntelligenceTargetNotFoundError(message);
+      return new PackageIntelligenceTargetNotFoundError(
+        message,
+        code === "PACKAGE_NOT_FOUND" &&
+          extensions?.reason === "registry_withdrawn"
+          ? "registry_withdrawn"
+          : undefined,
+      );
 
     case "VERSION_NOT_FOUND": {
       const recovery = parseVersionRefRecovery(extensions);

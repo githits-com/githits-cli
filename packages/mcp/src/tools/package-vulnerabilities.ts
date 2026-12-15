@@ -192,6 +192,7 @@ export function createPackageVulnerabilitiesTool(
           );
         }
         const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
+          verbose: args.verbose,
           requestedVersion: params.version,
           filter,
           compactJson,

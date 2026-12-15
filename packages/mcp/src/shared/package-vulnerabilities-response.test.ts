@@ -3379,3 +3379,176 @@ it("keeps a confirmed port finding and one actionable limitation per missing che
   expect(text).toContain("Check the publisher's source declaration.");
   expect(text).not.toContain("Long coverage details");
 });
+
+describe("selected release security support", () => {
+  const claim = {
+    source: "https://example.org/schedule",
+    observedAt: "2026-04-08T04:05:06Z",
+    endsOn: "2026-04-07",
+    authority: "AGGREGATOR",
+    method: "INTEGRATION",
+  };
+  const support = {
+    product: "Example",
+    line: "1",
+    version: "1.0.0",
+    scope: "Upstream security fixes",
+    status: "END_OF_LIFE",
+    endsOn: claim.endsOn,
+    stale: false,
+    securityEvidence: [claim],
+    gaps: [],
+  };
+  const lifecycle = {
+    findings: [],
+    retainedWarnings: [],
+    contentSafety: { filtered: false },
+    upstreamSupport: support,
+  };
+  it.each([40, 60, 80])(
+    "warns once at %i columns with no filtered findings",
+    (terminalWidth) => {
+      const report = { ...zeroVulnsFixture(), lifecycle };
+      const filter = { minSeverity: "critical" as const };
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        terminalWidth,
+        filter,
+        useColors: false,
+      });
+      expect(text.match(/WARNING:/g)).toHaveLength(1);
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "Example 1 security support ended 2026-04-07. Upstream security fixes may no longer arrive.",
+      );
+      expect(text).toContain("Source: example.org");
+      expect(text).toContain("Filter");
+      expect(
+        text
+          .split("WARNING:")[1]!
+          .split("Source: example.org")[0]!
+          .split("\n")
+          .every((row) => row.length <= terminalWidth),
+      ).toBe(true);
+      expect(
+        buildPackageVulnerabilitiesSuccessPayload(report, {
+          compactJson: true,
+          filter,
+        }),
+      ).toMatchObject({
+        summary: { total: 0 },
+        lifecycle: { upstreamSupport: support },
+      });
+    },
+  );
+  it("keeps an incomplete assessment and native yank distinct before affected rows", () => {
+    const report = cloneFixture();
+    report.lifecycle = {
+      ...lifecycle,
+      findings: [
+        {
+          kind: "YANKED",
+          scope: "RELEASE",
+          source: "registry",
+          reasonCodes: [],
+        },
+      ],
+    };
+    report.security!.assessmentComplete = false;
+    report.security!.assessmentReasons = [];
+    const text = stripAnsi(
+      formatPackageVulnerabilitiesTerminal(report, { useColors: true }),
+    );
+    expect(text).toContain("Yanked.");
+    expect(text).not.toContain("Deprecated");
+    expect(text).toContain("Some advisory results could not be determined.");
+    expect(text.indexOf("WARNING:")).toBeGreaterThan(-1);
+    expect(text.indexOf("WARNING:")).toBeLessThan(
+      text.indexOf(report.security!.vulnerabilities![0]!.osvId!),
+    );
+  });
+  it("qualifies stale EOL even when there are no findings", () => {
+    const text = formatPackageVulnerabilitiesTerminal({
+      ...zeroVulnsFixture(),
+      lifecycle: { ...lifecycle, upstreamSupport: { ...support, stale: true } },
+    });
+    expect(text).toContain("unconfirmed");
+    expect(text).toContain("observed 2026-04-08");
+    expect(text).toContain("2026-04-07");
+    expect(text).not.toContain("support ended");
+  });
+  it("preserves competing evidence and gaps without assigning a date", () => {
+    const upstreamSupport = {
+      ...support,
+      status: "CONFLICTING",
+      endsOn: null,
+      securityEvidence: [
+        claim,
+        { ...claim, source: "second", endsOn: "2027-01-01" },
+      ],
+      gaps: [{ source: "other", reason: "SCHEDULE_UNAVAILABLE" }],
+    };
+    const report = {
+      ...zeroVulnsFixture(),
+      lifecycle: { ...lifecycle, upstreamSupport },
+    };
+    const text = formatPackageVulnerabilitiesTerminal(report);
+    expect(text).toContain("disputed");
+    expect(text).not.toContain("support ended");
+    const verbose = formatPackageVulnerabilitiesTerminal(report, {
+      verbose: true,
+    });
+    for (const fact of [
+      "2026-04-07",
+      "2027-01-01",
+      "AGGREGATOR",
+      "INTEGRATION",
+      "SCHEDULE_UNAVAILABLE",
+      claim.source,
+    ])
+      expect(verbose).toContain(fact);
+    expect(
+      buildPackageVulnerabilitiesSuccessPayload(report).lifecycle
+        ?.upstreamSupport,
+    ).toEqual(upstreamSupport);
+  });
+  it.each(["SUPPORTED", "UNKNOWN", "FUTURE_STATUS"])(
+    "keeps %s quiet unless requested",
+    (status) => {
+      const report = {
+        ...zeroVulnsFixture(),
+        lifecycle: {
+          ...lifecycle,
+          upstreamSupport: {
+            ...support,
+            status,
+            product: "Example\x1b[2J",
+            endsOn: status === "SUPPORTED" ? "2028-04-30" : null,
+          },
+        },
+      };
+      expect(formatPackageVulnerabilitiesTerminal(report)).toBe(
+        formatPackageVulnerabilitiesTerminal(zeroVulnsFixture()),
+      );
+      const verbose = formatPackageVulnerabilitiesTerminal(report, {
+        verbose: true,
+      });
+      expect(verbose).not.toContain(ESC);
+      expect(verbose).toContain(
+        status === "SUPPORTED"
+          ? "security support ends 2028-04-30"
+          : "security support is unconfirmed",
+      );
+    },
+  );
+  it("omits unmapped support without losing native evidence", () => {
+    const report = {
+      ...zeroVulnsFixture(),
+      lifecycle: { ...lifecycle, upstreamSupport: null },
+    };
+    expect(
+      buildPackageVulnerabilitiesSuccessPayload(report),
+    ).not.toHaveProperty("lifecycle");
+    expect(
+      formatPackageVulnerabilitiesTerminal(report, { verbose: true }),
+    ).not.toContain("security support");
+  });
+});

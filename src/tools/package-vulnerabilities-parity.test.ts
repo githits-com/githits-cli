@@ -721,7 +721,33 @@ describe("package_vulnerabilities parity", () => {
   });
 
   it("PARITY-JSON-KEYS: filtered zero response CLI === MCP", async () => {
-    const fn = mock(() => Promise.resolve(zeroVulnsReport()));
+    const report = zeroVulnsReport();
+    const upstreamSupport = {
+      product: "Clean",
+      line: "1",
+      version: "1.0.0",
+      scope: "Upstream security fixes",
+      status: "END_OF_LIFE",
+      endsOn: "2026-04-07",
+      stale: false,
+      securityEvidence: [
+        {
+          source: "https://example.org/",
+          observedAt: "2026-04-08T00:00:00Z",
+          endsOn: "2026-04-07",
+          authority: "PUBLISHER",
+          method: "MANUAL",
+        },
+      ],
+      gaps: [],
+    };
+    report.lifecycle = {
+      findings: [],
+      retainedWarnings: [],
+      contentSafety: { filtered: false },
+      upstreamSupport,
+    };
+    const fn = mock(() => Promise.resolve(report));
     const cli = await cliJson(
       "npm:clean",
       { severity: "high" },
@@ -735,6 +761,11 @@ describe("package_vulnerabilities parity", () => {
       { target: "npm:clean", min_severity: "high" },
       fn as never,
     );
+    expect(cli).toMatchObject({
+      summary: { total: 0 },
+      lifecycle: { upstreamSupport },
+    });
+    expect(fn).toHaveBeenCalledTimes(2);
     expect(cli).toEqual(json);
     expect((cli as { filter?: unknown }).filter).toEqual({
       minSeverity: "high",

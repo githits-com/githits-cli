@@ -1,0 +1,304 @@
+import type { ReportLifecycle, UpstreamSupport } from "@githits/core-internal";
+import { toIsoDate } from "./format-date.js";
+import { wrapText } from "./terminal-text.js";
+
+export interface LeanLifecycleFinding {
+  kind: string;
+  /** Release scope is implicit in the overview header. */
+  scope?: string;
+  reason?: string;
+  reasonTruncated?: true;
+  /** Publisher advice, not a verified upgrade recommendation. */
+  replacement?: string;
+  source?: string;
+  sourceVersion?: string;
+  observedAt?: string;
+  reasonCodes?: string[];
+}
+
+export interface LeanLifecycleWarning {
+  classification: string;
+  reason?: string;
+  reasonTruncated?: true;
+}
+
+export interface LeanPackageLifecycle {
+  upstreamSupport?: UpstreamSupport;
+  findings?: LeanLifecycleFinding[];
+  retainedWarnings?: LeanLifecycleWarning[];
+  contentSafety?: { filtered: true };
+}
+
+/** Keep the same user-facing warning shape, adding source evidence only when requested. */
+export function buildLifecyclePayload(
+  lifecycle: ReportLifecycle | undefined,
+  verbose = false,
+): LeanPackageLifecycle | undefined {
+  if (!lifecycle) return undefined;
+  const findings = lifecycle.findings.map((finding): LeanLifecycleFinding => {
+    const replacement = finding.replacement?.trim();
+    const reasonFields = lifecycleReason(finding.reason, verbose);
+    return {
+      kind: finding.kind,
+      ...(finding.scope !== "RELEASE" ? { scope: finding.scope } : {}),
+      ...reasonFields,
+      ...(replacement &&
+      !reasonMentionsReplacement(reasonFields.reason, replacement)
+        ? { replacement }
+        : {}),
+      ...(verbose
+        ? {
+            ...(finding.source ? { source: finding.source } : {}),
+            ...(finding.sourceVersion
+              ? { sourceVersion: finding.sourceVersion }
+              : {}),
+            ...(finding.observedAt ? { observedAt: finding.observedAt } : {}),
+            ...(finding.reasonCodes?.length
+              ? { reasonCodes: finding.reasonCodes }
+              : {}),
+          }
+        : {}),
+    };
+  });
+  const retainedWarnings = lifecycle.retainedWarnings.map(
+    (warning): LeanLifecycleWarning => ({
+      classification: warning.classification,
+      ...lifecycleReason(warning.reason, verbose),
+    }),
+  );
+  if (
+    findings.length === 0 &&
+    retainedWarnings.length === 0 &&
+    !lifecycle.upstreamSupport
+  )
+    return undefined;
+  return {
+    ...(lifecycle.upstreamSupport
+      ? { upstreamSupport: lifecycle.upstreamSupport }
+      : {}),
+    ...(findings.length > 0 ? { findings } : {}),
+    ...(retainedWarnings.length > 0 ? { retainedWarnings } : {}),
+    ...(lifecycle.contentSafety.filtered
+      ? { contentSafety: { filtered: true } }
+      : {}),
+  };
+}
+
+/** Avoid repeating a publisher package name without matching inside other words. */
+function reasonMentionsReplacement(
+  reason: string | undefined,
+  replacement: string,
+): boolean {
+  if (!reason) return false;
+  const escaped = replacement.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(
+    `(?:^|[^\\p{L}\\p{N}@._/~+-])${escaped}(?=$|[^\\p{L}\\p{N}@._/~+-]|\\.(?=\\s|$))`,
+    "u",
+  ).test(reason);
+}
+
+function lifecycleReason(
+  reason: string | null | undefined,
+  verbose: boolean,
+): {
+  reason?: string;
+  reasonTruncated?: true;
+} {
+  if (!reason?.trim()) return {};
+  if (verbose) return { reason };
+  const normalized = reason.replace(/\s+/g, " ").trim();
+  const characters = Array.from(normalized);
+  return characters.length > 160
+    ? {
+        reason: `${characters.slice(0, 157).join("").trimEnd()}...`,
+        reasonTruncated: true,
+      }
+    : { reason: normalized };
+}
+
+/** Default text shows concise warnings; verbose expands publisher/source evidence. */
+export function formatCompactLifecycle(
+  lifecycle: LeanPackageLifecycle | undefined,
+  width: number,
+): string {
+  if (!lifecycle) return "";
+  const lines: string[] = [];
+  const append = (label: string, detail: string): void => {
+    const text = detail ? `${label}: ${detail}` : `${label}.`;
+    lines.push(
+      wrapText(text, Math.max(1, width - 2))
+        .split("\n")
+        .map((line, index) => `${index === 0 ? "" : "  "}${line}`)
+        .join("\n"),
+    );
+  };
+  for (const finding of lifecycle.findings ?? []) {
+    const details = [finding.reason];
+    if (finding.replacement)
+      details.push(`publisher suggests ${finding.replacement}`);
+    append(
+      lifecycleFindingLabel(finding.kind, finding.scope),
+      details.filter(Boolean).join("; "),
+    );
+  }
+  for (const warning of lifecycle.retainedWarnings ?? []) {
+    const classification =
+      warning.classification === "LEGACY_UNCLASSIFIED"
+        ? "unclassified"
+        : warning.classification;
+    append(`Publisher warning (${classification})`, warning.reason ?? "");
+  }
+  if (lines.length > 0 && lifecycle.contentSafety?.filtered)
+    lines.push(wrapText("Publisher text filtered.", width));
+  if (
+    [...(lifecycle.findings ?? []), ...(lifecycle.retainedWarnings ?? [])].some(
+      (item) => item.reasonTruncated,
+    )
+  )
+    lines.push(wrapText("Full publisher reason in verbose output.", width));
+  return lines.join("\n");
+}
+
+/** Express the backend's native kind and scope without repeated identity. */
+function lifecycleFindingLabel(kind: string, scope?: string): string {
+  const labels: Record<string, string> = {
+    DEPRECATED: "Deprecated",
+    RETIRED: "Retired",
+    ABANDONED: "Abandoned",
+    DISCONTINUED: "Discontinued",
+    YANKED: "Yanked",
+    PARTIALLY_YANKED: "Partially yanked",
+    RETRACTED: "Retracted",
+    UNLISTED: "Unlisted",
+  };
+  const qualifier =
+    scope === "PACKAGE"
+      ? " (package-wide)"
+      : scope === "FILES"
+        ? " (files)"
+        : scope === undefined || scope === "RELEASE"
+          ? ""
+          : ` (${scope})`;
+  return `${labels[kind] ?? kind}${qualifier}`;
+}
+
+/** Explain publisher and source evidence without internal collection diagnostics. */
+export function formatLifecycle(
+  lifecycle: ReportLifecycle | undefined,
+  width: number,
+  selectedVersion: string | undefined,
+): string {
+  if (
+    !lifecycle ||
+    (lifecycle.findings.length === 0 && lifecycle.retainedWarnings.length === 0)
+  )
+    return "";
+  const lines: string[] = ["Lifecycle"];
+  const append = (text: string, indent = 0): void => {
+    const prefix = " ".repeat(Math.min(indent, width - 1));
+    const continuation = " ".repeat(Math.min(indent + 2, width - 1));
+    const wrapped = wrapText(text, width - continuation.length).split("\n");
+    lines.push(
+      wrapped
+        .map((line, index) => `${index === 0 ? prefix : continuation}${line}`)
+        .join("\n"),
+    );
+  };
+  for (const finding of lifecycle.findings) {
+    append(lifecycleFindingLabel(finding.kind, finding.scope));
+    if (finding.reason) append(`Publisher reason: ${finding.reason}`, 2);
+    if (
+      finding.replacement &&
+      !reasonMentionsReplacement(
+        finding.reason ?? undefined,
+        finding.replacement,
+      )
+    )
+      append(`Replacement suggested by publisher: ${finding.replacement}`, 2);
+    const authority =
+      finding.sourceVersion == null
+        ? ""
+        : finding.sourceVersion === selectedVersion
+          ? " (selected release)"
+          : ` (version ${finding.sourceVersion})`;
+    if (finding.source) append(`Source: ${finding.source}${authority}`, 2);
+    if (finding.observedAt && toIsoDate(finding.observedAt)) {
+      const collected = new Date(finding.observedAt)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " ");
+      append(`Collected: ${collected} UTC`, 2);
+    }
+    if (finding.reasonCodes?.length)
+      append(`Publisher codes: ${finding.reasonCodes.join(", ")}`, 2);
+  }
+  for (const warning of lifecycle.retainedWarnings) {
+    const classification =
+      warning.classification === "LEGACY_UNCLASSIFIED"
+        ? "unclassified"
+        : warning.classification;
+    append(`Publisher warning (${classification}): ${warning.reason}`);
+  }
+  if (lifecycle.contentSafety.filtered)
+    append("Publisher text was filtered by the backend; it remains untrusted.");
+  return lines.join("\n");
+}
+
+/** Keep last observations separate from confirmed security support. */
+export function formatSecuritySupport(
+  support: UpstreamSupport | null | undefined,
+  width: number,
+  verbose: boolean,
+): string {
+  if (!support) return "";
+  const { product, line, status, endsOn, stale, securityEvidence } = support;
+  const subject = `${product} ${line} security support`;
+  const lines: string[] = [];
+  if (status === "CONFLICTING") {
+    lines.push(`${subject} is disputed. Sources disagree on the end date.`);
+  } else if (status === "END_OF_LIFE" && endsOn) {
+    lines.push(
+      stale
+        ? `WARNING: ${subject} is unconfirmed. Stale evidence last reported an end date of ${endsOn}.`
+        : `WARNING: ${subject} ended ${endsOn}. Upstream security fixes may no longer arrive.`,
+    );
+  } else if (!verbose) {
+    return "";
+  } else if (status === "SUPPORTED" && endsOn && !stale) {
+    lines.push(`${subject} ends ${endsOn}.`);
+  } else {
+    lines.push(
+      `${subject} is unconfirmed.${stale && endsOn ? ` Last reported end date: ${endsOn} (stale).` : ""}`,
+    );
+  }
+  if (verbose) {
+    if (support.scope) lines.push(`Scope: ${support.scope}`);
+    for (const claim of securityEvidence) {
+      lines.push(`Source: ${claim.source}`);
+      lines.push(
+        [
+          claim.authority,
+          claim.method,
+          claim.endsOn && `end ${claim.endsOn}`,
+          `observed ${claim.observedAt}`,
+        ]
+          .filter(Boolean)
+          .join(" | "),
+      );
+    }
+    for (const gap of support.gaps ?? [])
+      lines.push(`Support gap: ${gap.source} (${gap.reason})`);
+  } else {
+    const sources = securityEvidence.map(({ source, observedAt }) => {
+      const label = URL.canParse(source)
+        ? new URL(source).hostname || source
+        : source;
+      return stale
+        ? `${label} (stale, observed ${toIsoDate(observedAt) ?? observedAt})`
+        : label;
+    });
+    if (sources.length)
+      lines.push(`Source: ${[...new Set(sources)].join(", ")}`);
+  }
+  return lines.map((line) => wrapText(line, width)).join("\n");
+}

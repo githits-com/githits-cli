@@ -714,6 +714,72 @@ describe("PackageIntelligenceServiceImpl", () => {
     ).rejects.toBeInstanceOf(PackageIntelligenceTargetNotFoundError);
   });
 
+  it.each([
+    [
+      "PACKAGE_NOT_FOUND with the withdrawal reason",
+      "PACKAGE_NOT_FOUND",
+      "registry_withdrawn",
+      "registry_withdrawn",
+    ],
+    [
+      "PACKAGE_NOT_FOUND with another reason",
+      "PACKAGE_NOT_FOUND",
+      "other",
+      undefined,
+    ],
+    [
+      "NOT_FOUND with the withdrawal reason",
+      "NOT_FOUND",
+      "registry_withdrawn",
+      undefined,
+    ],
+    [
+      "PACKAGE_NOT_FOUND without a reason",
+      "PACKAGE_NOT_FOUND",
+      undefined,
+      undefined,
+    ],
+  ] as const)(
+    "retains registry withdrawal only for %s",
+    async (_label, code, reason, expectedReason) => {
+      const fetchFn = mock(() =>
+        Promise.resolve(
+          jsonResponse({
+            errors: [
+              {
+                message:
+                  "Package withdrawn from registry; confirm a replacement.",
+                extensions: {
+                  code,
+                  ...(reason ? { reason } : {}),
+                },
+              },
+            ],
+          }),
+        ),
+      );
+      const service = new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(fetchFn),
+      );
+
+      try {
+        await service.packageSummary({
+          registry: "NPM",
+          packageName: "ghost",
+        });
+        throw new Error("expected package target error");
+      } catch (error) {
+        expect(error).toBeInstanceOf(PackageIntelligenceTargetNotFoundError);
+        expect(error).toMatchObject({
+          message: "Package withdrawn from registry; confirm a replacement.",
+          reason: expectedReason,
+        });
+      }
+    },
+  );
+
   it("classifies GraphQL VALIDATION_ERROR as PackageIntelligenceValidationError", async () => {
     const fetchFn = mock(() =>
       Promise.resolve(
@@ -4560,7 +4626,7 @@ describe("packageSummaryBatch", () => {
     },
   );
 
-  it("keeps typed lookup, validation and nullable evidence errors at their index", async () => {
+  it("keeps typed withdrawal, lookup, validation and nullable evidence errors at their index", async () => {
     const selected = {
       ...HAPPY_BODY.data.packageInfo,
       selectedVersion: {
@@ -4579,6 +4645,7 @@ describe("packageSummaryBatch", () => {
               { info: selected },
               { info: null },
               { info: selected },
+              { info: null },
             ],
           },
           errors: [
@@ -4608,6 +4675,15 @@ describe("packageSummaryBatch", () => {
               message: "Invalid selector",
               extensions: { code: "VALIDATION_ERROR" },
             },
+            {
+              path: ["packageInfoBatch", 4, "info"],
+              message:
+                "Package withdrawn from registry; confirm a replacement.",
+              extensions: {
+                code: "PACKAGE_NOT_FOUND",
+                reason: "registry_withdrawn",
+              },
+            },
           ],
         }),
       ),
@@ -4618,7 +4694,7 @@ describe("packageSummaryBatch", () => {
       asFetchFn(wire),
     );
     const results = await service.packageSummaryBatch({
-      targets: [missing, exact, { ...exact, version: "^4" }, exact],
+      targets: [missing, exact, { ...exact, version: "^4" }, exact, missing],
     });
     expect(results[0]).toMatchObject({
       error: {
@@ -4644,6 +4720,13 @@ describe("packageSummaryBatch", () => {
       info: { package: { version: "4.21.2" } },
     });
     expect(results[3]).not.toHaveProperty("fieldErrors");
+    expect(results[4]).toMatchObject({
+      error: {
+        name: "PackageIntelligenceTargetNotFoundError",
+        message: "Package withdrawn from registry; confirm a replacement.",
+        reason: "registry_withdrawn",
+      },
+    });
   });
 
   it.each([

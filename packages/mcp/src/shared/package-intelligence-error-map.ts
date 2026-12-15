@@ -69,6 +69,9 @@ function classify(error: unknown): MappedError {
       code: "NOT_FOUND",
       message: error.message,
       retryable: false,
+      ...(error.reason === "registry_withdrawn"
+        ? { details: { reason: error.reason } }
+        : {}),
     };
   }
   if (error instanceof PackageIntelligenceDocumentationSectionUnresolvedError) {

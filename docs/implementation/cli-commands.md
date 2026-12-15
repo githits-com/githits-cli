@@ -827,6 +827,12 @@ field selection, partial-envelope handling and continuation.
 
 ### `githits pkg vulns`
 
+The npm CLI shows registry warnings and reports the end of upstream security
+support before advisory rows, even when no findings match. Use `--verbose`
+for support sources and observation dates or `--json` for `lifecycle`. Missing
+support evidence makes no health claim. Lifecycle does not change exit status.
+See [selected release lifecycle](package-vulnerability-assessments.md#selected-release-lifecycle).
+
 #### Check multiple releases
 
 Pass 2 to 30 exact `registry:name@version` arguments. A short version must

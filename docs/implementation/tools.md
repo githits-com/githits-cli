@@ -504,6 +504,11 @@ call for the exact selected release and `advisory_scope: "unknown"`.
 
 ### `pkg_vulns` response shape
 
+Optional `lifecycle` contains native findings, retained warnings and
+`upstreamSupport` for the release actually assessed. Both JSON modes preserve
+support claims and gaps. Text warns about ended support even with zero findings.
+See [selected release lifecycle](package-vulnerability-assessments.md#selected-release-lifecycle).
+
 Pass `{"targets":["npm:express@4.18.2","npm:lodash@4.17.21"]}` to check
 direct findings in one call. Each position costs one lookup. Only `format`
 and `verbose` apply. JSON returns ordered `results` even for one pin.
@@ -514,7 +519,7 @@ for errors and coverage. The following single-report rules apply to `target`.
 
 **Filter-aware summary.** `min_severity`, `advisory_scope`, and `include_withdrawn` are passed straight through to the service. `summary.total` always means advisories affecting the inspected version, preserving the risk signal even when `advisory_scope:"non_affecting"` returns only non-affecting rows. `advisory_scope` defaults to `affected`; `non_affecting` lists non-affecting package advisories that do not affect the inspected version; `all` lists affected + non-affecting + unknown rows. Explicit filters and non-default scope are echoed as top-level `filter` in JSON (`{minSeverity?, advisoryScope?, includeWithdrawn?: true}`) and as `Filter` / `Scope` lines in text. Defaults and explicit `include_withdrawn:false` do not echo.
 
-**Compact text vs verbose/JSON.** CLI default text renders every selected direct and transitive advisory row with no advisory-row cap. MCP compact text caps the selected advisory list at 5 rendered rows and appends its surface-native hint (`use verbose=true or format=json`). Hidden-advisory counts are derived from the rendered advisory array, not backend summary counts. `--verbose` / `verbose:true` adds aliases, dates where relevant, and complete range/fix evidence without changing CLI row completeness; MCP verbose text shows all rows and full detail rows. JSON is never capped and ignores `verbose`.
+**Compact text vs verbose/JSON.** CLI default text renders every selected direct and transitive advisory row with no advisory-row cap. MCP compact text caps the selected advisory list at 5 rendered rows and appends its surface-native hint (`use verbose=true or format=json`). Hidden-advisory counts are derived from the rendered advisory array, not backend summary counts. `--verbose` / `verbose:true` adds aliases, dates where relevant, and complete range/fix evidence without changing CLI row completeness; MCP verbose text shows all rows and full detail rows. JSON is never capped. Verbose JSON expands evidence.
 
 Withdrawn package advisory headlines include `[withdrawn]` in plain and colored
 text. Compact summaries that exceed the available width wrap beneath the

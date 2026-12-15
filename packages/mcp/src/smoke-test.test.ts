@@ -1942,6 +1942,20 @@ function smokeJsonResponse(
       }
       return jsonResult({ runtime: {} });
     case "pkg_vulns":
+      if (args.target === "pypi:Django@4.2.30")
+        return jsonResult({
+          summary: { total: 0, assessmentComplete: true },
+          lifecycle: {
+            upstreamSupport: {
+              version: "4.2.30",
+              line: "4.2",
+              status: "UNKNOWN",
+              stale: false,
+              securityEvidence: [],
+              gaps: [],
+            },
+          },
+        });
       if (Array.isArray(args.targets))
         return jsonResult({
           results: args.targets.map((target) => ({

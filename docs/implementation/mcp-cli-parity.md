@@ -742,6 +742,10 @@ When a new tool lands with both MCP and CLI surfaces:
 
 ### `pkg_vulns`
 
+- **Selected release.** Both surfaces use `package-lifecycle-response.ts` for
+  shared registry labels, bounded publisher text and support evidence. The
+  [lifecycle contract](package-vulnerability-assessments.md#selected-release-lifecycle)
+  applies independently of advisory scope, filter, pagination and output cap.
 - **Exact-release batches.** Two to 30 npm CLI operands or TypeScript MCP
   `targets` (1–30) use `package-vulnerabilities-batch.ts` for validation and
   rendering. Native MCP uses the Rust `VulnerabilityBatchQuery` and renderers.

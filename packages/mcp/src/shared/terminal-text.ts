@@ -52,3 +52,43 @@ export function literalMarkdownLines(
     return safe ? `${indent}${safe}` : "";
   });
 }
+
+/** Wrap sanitized prose, splitting long unbroken words to fit narrow terminals. */
+export function wrapText(text: string, width: number): string {
+  const safeWidth = Math.max(1, width);
+  const words = sanitizeTerminalText(text.replace(/\s+/g, " ")).split(/\s+/);
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    if (terminalWidth(word) > safeWidth) {
+      if (current.length > 0) {
+        lines.push(current);
+        current = "";
+      }
+      for (const character of word) {
+        if (current && terminalWidth(current + character) > safeWidth) {
+          lines.push(current);
+          current = "";
+        }
+        current += character;
+        if (terminalWidth(current) >= safeWidth) {
+          lines.push(current);
+          current = "";
+        }
+      }
+      continue;
+    }
+    if (current.length === 0) {
+      current = word;
+      continue;
+    }
+    if (terminalWidth(current) + 1 + terminalWidth(word) > safeWidth) {
+      lines.push(current);
+      current = word;
+    } else {
+      current += ` ${word}`;
+    }
+  }
+  if (current.length > 0) lines.push(current);
+  return lines.join("\n");
+}
