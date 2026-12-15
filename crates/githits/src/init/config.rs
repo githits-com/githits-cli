@@ -405,14 +405,12 @@ pub(super) fn inspect(
     }
     let value = parse_checked(route.format, text)?;
     match value {
+        Value::Object(root) if user_claude => Ok(Status(claude_user(&root, route))),
         Value::Object(root) => {
             if let Some(mode) = selection
                 && let Some(keys) = duplicates(&root, route, text, mode)
             {
                 return Ok(Inspection::Duplicates(keys));
-            }
-            if user_claude {
-                return Ok(Status(claude_user(&root, route)));
             }
             Ok(classify_root(&root, route))
         }
