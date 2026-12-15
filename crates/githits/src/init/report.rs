@@ -237,21 +237,34 @@ fn names(agents: Vec<&str>) -> String {
     }
 }
 
-fn partial_sign_in(result: &Install<'_>) -> String {
-    let failed: Vec<_> = result
-        .agents
-        .iter()
-        .filter(|a| a.status == Status::Failed)
-        .map(|a| a.name)
-        .collect();
-    if let [name] = failed.as_slice() {
-        format!("{name} was not set up. Fix the error above and retry, then sign in.")
-    } else {
-        format!(
-            "{} were not set up. Fix the errors above and retry, then sign in.",
-            names(failed)
-        )
+fn failed_sign_in_advice(result: &Install<'_>) -> String {
+    let mut uncertain = Vec::new();
+    let mut blocked = Vec::new();
+    for agent in result.agents.iter().filter(|a| a.status == Status::Failed) {
+        if agent.unconfirmed {
+            uncertain.push(agent.name);
+        } else {
+            blocked.push(agent.name);
+        }
     }
+    let mut advice = Vec::new();
+    match blocked.as_slice() {
+        [] => (),
+        [name] => advice.push(format!(
+            "{name} was not set up. Fix the error above and retry, then sign in."
+        )),
+        _ => advice.push(format!(
+            "{} were not set up. Fix the errors above and retry, then sign in.",
+            names(blocked)
+        )),
+    }
+    if !uncertain.is_empty() {
+        advice.push(format!(
+            "Could not confirm setup in {}. Check the result above before signing in.",
+            names(uncertain)
+        ));
+    }
+    advice.join(" ")
 }
 
 fn login_commands(status: StagedStatus) -> (&'static str, &'static str) {
@@ -266,7 +279,6 @@ fn login_commands(status: StagedStatus) -> (&'static str, &'static str) {
     }
 }
 
-const FIX: &str = "Fix installation errors before starting sign-in.";
 const NO_CHANGES: &str = "No MCP changes were needed; sign-in was not checked.";
 
 fn reload(scope: Scope) -> &'static str {
@@ -310,9 +322,8 @@ fn invalid_override(reason: &str) -> String {
 pub(super) fn install_json(result: &Install<'_>) {
     let options = result.options;
     let requested = result.requested();
-    let partial =
-        (requested && result.auth == Auth::NotApplicable && result.remote().next().is_some())
-            .then(|| partial_sign_in(result));
+    let blocked = requested && result.auth == Auth::NotApplicable;
+    let advice = blocked.then(|| failed_sign_in_advice(result));
     let auth = match result.auth {
         Auth::Cursor => {
             json!({"required":null,"status":"managed_by_cursor","loginCommand":CURSOR_LOGIN,"verificationCommands":["agent mcp list","agent mcp list-tools GitHits"]})
@@ -332,7 +343,7 @@ pub(super) fn install_json(result: &Install<'_>) {
             json!({"required":null,"status":"not_checked","command":LOGIN,"noBrowserCommand":NO_BROWSER})
         }
         Auth::NotApplicable => {
-            json!({"required":false,"status":"not_applicable","reason":partial.as_deref().unwrap_or(if requested { FIX } else {NO_CHANGES})})
+            json!({"required":false,"status":"not_applicable","reason":advice.as_deref().unwrap_or(NO_CHANGES)})
         }
     };
     let verify = format!(
@@ -364,11 +375,8 @@ pub(super) fn install_json(result: &Install<'_>) {
         ));
     }
     lines.insert(guidance_instruction(result));
-    let blocked = requested && result.auth == Auth::NotApplicable;
-    if blocked {
-        lines.insert(partial.unwrap_or_else(|| {
-            "Fix installation errors before asking the user to sign in.".into()
-        }));
+    if let Some(advice) = advice {
+        lines.insert(advice);
     }
     if local {
         lines.insert(verify.clone());
@@ -434,29 +442,59 @@ pub(super) fn file_issue(
     })
 }
 
-pub(super) fn check_issue(id: &str, host: &str, path: &str, scan: &super::status::Scan) -> String {
-    use super::status::{Check, State};
-    if scan.state == State::Checked(Check::Disabled) {
-        format!("Re-enable or remove the disabled `githits` entry in `{path}`.")
-    } else if id == "pi" {
-        let command = scan
-            .available
-            .as_ref()
-            .and_then(|a| a.command.as_deref())
-            .expect("Pi discovery resolves its command");
-        let executable = if command == std::path::Path::new("pi") {
-            String::new()
-        } else {
-            format!(" using `{}`", command.display())
-        };
-        format!(
-            "Could not read Pi's settings. Run `pi list`{executable} to see the error, then check permissions, syntax and the GitHits entry in `{path}`."
-        )
+fn pi_executable(binary: &str) -> String {
+    if binary == "pi" {
+        binary.to_owned()
+    } else if cfg!(windows) {
+        format!("& '{}'", binary.replace('\'', "''"))
     } else {
-        format!(
-            "Could not read the {host} settings. Check permissions, syntax and the GitHits entry in `{path}`."
-        )
+        format!("'{}'", binary.replace('\'', "'\"'\"'"))
     }
+}
+
+pub(super) fn check_failure(
+    host: &str,
+    paths: &Paths<'_>,
+    check: &super::status::FailedCheck,
+    after: Option<super::Action>,
+) -> String {
+    use super::{Action, status::FailedCheck};
+    let lead = match after {
+        Some(Action::Install) => format!("Could not confirm GitHits setup in {host}."),
+        Some(Action::Remove) => format!("Could not confirm GitHits removal from {host}."),
+        None => format!("Could not check {host}."),
+    };
+    let (action, purpose) = match check {
+        FailedCheck::Codex => (
+            "From your home folder, run `codex mcp get githits`".into(),
+            "to check the GitHits entry",
+        ),
+        FailedCheck::Pi(binary) => (
+            format!("Run `{} list`", pi_executable(&binary.to_string_lossy())),
+            "to check whether pi-mcp-adapter is listed",
+        ),
+        FailedCheck::File { path, detail } => {
+            let path = paths.display(path);
+            return match detail {
+                Some(reason) => format!("{lead} `{path}` {reason}. Fix the file"),
+                None => {
+                    format!("{lead} Check permissions, syntax and the GitHits entry in `{path}`")
+                }
+            };
+        }
+    };
+    format!(
+        "{lead} {action} {}",
+        if after.is_some() {
+            purpose
+        } else {
+            "to see the error"
+        }
+    )
+}
+
+pub(super) fn disabled(path: &str) -> String {
+    format!("Re-enable or remove the disabled `githits` entry in `{path}`.")
 }
 
 #[cfg(test)]

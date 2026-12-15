@@ -3,6 +3,23 @@
 use crate::{Failure, configuration};
 use std::{env, fs, path::PathBuf};
 
+pub(crate) fn toml_location(contents: &str, error: &toml::de::Error) -> String {
+    // Parser messages can include input. Keep only the structured position.
+    error.span().map_or_else(String::new, |span| {
+        let (mut line, mut column) = (1, 1);
+        for (_, character) in contents.char_indices().take_while(|(i, _)| *i < span.start) {
+            if character == '\n' {
+                line += 1;
+                column = 1;
+            } else {
+                // Match the published CLI's UTF-16 column count.
+                column += character.len_utf16();
+            }
+        }
+        format!(" (line {line}, column {column})")
+    })
+}
+
 pub(crate) fn config_dir() -> Option<PathBuf> {
     let root = if cfg!(windows) {
         env::var_os("APPDATA")

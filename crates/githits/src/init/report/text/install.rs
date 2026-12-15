@@ -57,7 +57,7 @@ impl Printer {
                     println!("      {}", row.detail);
                 }
                 if let Some(command) = row.retry {
-                    println!("\n  {command}");
+                    println!("\n        {command}");
                 }
             } else {
                 println!("{}", format!("{heading}  {}", row.detail).trim_end());
@@ -288,12 +288,8 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
         println!();
     }
     if result.requested() && result.auth == Auth::NotApplicable {
-        if result.remote().next().is_some() {
-            p.prose(&partial_sign_in(result));
-            p.remote(result.remote().map(|a| (a.id, a.name)));
-        } else {
-            p.prose(FIX);
-        }
+        p.prose(&failed_sign_in_advice(result));
+        p.remote(result.remote().map(|a| (a.id, a.name)));
     } else {
         match result.auth {
             Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved)) => {

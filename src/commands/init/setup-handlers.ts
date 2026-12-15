@@ -106,11 +106,20 @@ export type CliCheckCommand = CommandSetupCheckFields;
 export interface FileSetupCheck {
   kind: "file";
   path: string;
-  evaluateContent: (content: string) => SetupCheckStatus;
+  evaluateContent: (
+    content: string,
+    onInvalid?: (detail: string) => void,
+  ) => SetupCheckStatus;
 }
 
 /** The two supported setup-check variants. */
 export type SetupCheck = CommandSetupCheck | FileSetupCheck;
+
+/** Only structured diagnostics cross the check boundary, never process output or file contents. */
+export type FailedCheck =
+  | { kind: "command"; command: string }
+  | { kind: "file"; path: string; detail?: string };
+type ReportProblem = (problem: FileProblem | FailedCheck) => void;
 
 export type SetupCheckStatus =
   | "configured"
@@ -731,7 +740,9 @@ export function getMatchingServerKeys(
 
 /** Result of executing a setup operation */
 export interface SetupResult {
-  retrySetup?: boolean;
+  retrySetup?: true | "if_missing";
+  failedCheck?: FailedCheck;
+  unconfirmed?: boolean;
   status: "success" | "already_configured" | "failed";
   /** Human-readable message describing the outcome */
   message: string;
@@ -998,15 +1009,21 @@ export async function isAlreadyConfigured(
 export async function getConfigSetupCheckStatus(
   config: ConfigFileSetup,
   fs: FileSystemService,
-  onFileError?: (problem: FileProblem) => void,
+  onProblem?: ReportProblem,
 ): Promise<SetupCheckStatus> {
   let content: string;
   try {
     content = await fs.readFile(config.configPath, "strict");
   } catch (error) {
-    return fileReadStatus(error, config.configPath, fs, onFileError);
+    return fileReadStatus(error, config.configPath, fs, onProblem);
   }
-  return classifyConfigSetupContent(config, content);
+  let detail: string | undefined;
+  const status = classifyConfigSetupContent(config, content, (reason) => {
+    detail = reason;
+  });
+  if (status === "probe_failed")
+    onProblem?.({ kind: "file", path: config.configPath, detail });
+  return status;
 }
 
 /** File and Claude user probes check enablement before comparing transports. */
@@ -1026,9 +1043,13 @@ export function entryBlocker(
 export function classifyConfigSetupContent(
   config: ConfigFileSetup,
   content: string,
+  onInvalid?: (detail: string) => void,
 ): SetupCheckStatus {
   const parsed = parseConfigObjectForFormat(content, config.format);
-  if ("error" in parsed) return "probe_failed";
+  if ("error" in parsed) {
+    onInvalid?.(parsed.error);
+    return "probe_failed";
+  }
   const servers = parsed.value[config.serversKey];
   if (servers === undefined) return "not_configured";
   if (!isPlainObject(servers)) return "probe_failed";
@@ -1200,10 +1221,15 @@ export async function getSetupCheckStatus(
   fs: FileSystemService,
   execService: ExecService,
   trace?: { agentId: string; phase: string },
-  onFileError?: (problem: FileProblem) => void,
+  onProblem?: ReportProblem,
 ): Promise<SetupCheckStatus> {
   if (config.method === "config-file") {
-    return getConfigSetupCheckStatus(config, fs, onFileError);
+    return getConfigSetupCheckStatus(config, fs, onProblem);
+  }
+  if (config.method === "cli") {
+    return config.check
+      ? dispatchSetupCheck(config.check, fs, execService, trace, onProblem)
+      : "not_configured";
   }
 
   if (config.method === "skill") {
@@ -1218,23 +1244,10 @@ export async function getSetupCheckStatus(
       : "not_configured";
   }
 
-  if (config.method === "cli") {
-    if (!config.check) {
-      return "not_configured";
-    }
-    return dispatchSetupCheck(
-      config.check,
-      fs,
-      execService,
-      trace,
-      onFileError,
-    );
-  }
-
   const statuses: SetupCheckStatus[] = [];
   for (const step of config.steps) {
     statuses.push(
-      await getSetupCheckStatus(step, fs, execService, trace, onFileError),
+      await getSetupCheckStatus(step, fs, execService, trace, onProblem),
     );
   }
   if (statuses.some((status) => status === "probe_failed")) {
@@ -1403,10 +1416,18 @@ export async function dispatchSetupCheck(
   fileSystem: FileSystemService,
   execService: ExecService,
   trace?: { agentId: string; phase: string },
-  onFileError?: (problem: FileProblem) => void,
+  onProblem?: ReportProblem,
 ): Promise<SetupCheckStatus> {
   if (check.kind === "command") {
-    return getCliCheckStatus(check, execService, fileSystem, trace);
+    const status = await getCliCheckStatus(
+      check,
+      execService,
+      fileSystem,
+      trace,
+    );
+    if (status === "probe_failed")
+      onProblem?.({ kind: "command", command: check.command });
+    return status;
   }
 
   const startedAt = Date.now();
@@ -1426,7 +1447,7 @@ export async function dispatchSetupCheck(
       error,
       check.path,
       fileSystem,
-      onFileError,
+      onProblem,
     );
     if (trace) {
       traceProbeEnd({
@@ -1441,7 +1462,12 @@ export async function dispatchSetupCheck(
   }
 
   try {
-    const status = check.evaluateContent(content);
+    let detail: string | undefined;
+    const status = check.evaluateContent(content, (reason) => {
+      detail = reason;
+    });
+    if (status === "probe_failed")
+      onProblem?.({ kind: "file", path: check.path, detail });
     if (trace) {
       traceProbeEnd({
         agentId: trace.agentId,
@@ -1453,6 +1479,7 @@ export async function dispatchSetupCheck(
     }
     return status;
   } catch {
+    onProblem?.({ kind: "file", path: check.path });
     const status = "probe_failed";
     if (trace) {
       traceProbeEnd({
@@ -1472,26 +1499,30 @@ async function fileReadStatus(
   error: unknown,
   path: string,
   fs: FileSystemService,
-  onFileError?: (problem: FileProblem) => void,
+  onProblem?: ReportProblem,
 ): Promise<SetupCheckStatus> {
-  if (error instanceof InvalidUtf8Error)
-    onFileError?.({ path: error.path, kind: "encoding" });
+  if (error instanceof InvalidUtf8Error) {
+    onProblem?.({ path: error.path, kind: "encoding" });
+    return "probe_failed";
+  }
   if (
     typeof error === "object" &&
     error !== null &&
     "code" in error &&
     error.code === "ENOENT"
   ) {
-    if (onFileError) {
+    if (onProblem) {
       try {
         const missing = await fs.danglingLink(path);
-        if (missing) onFileError({ path, kind: "link", missing });
+        if (missing) onProblem({ path, kind: "link", missing });
       } catch {
+        onProblem({ kind: "file", path });
         return "probe_failed";
       }
     }
     return "not_configured";
   }
+  onProblem?.({ kind: "file", path });
   return "probe_failed";
 }
 
@@ -2216,18 +2247,37 @@ export async function executeCompositeSetup(
   const changes: SetupChange[] = [];
 
   for (const step of setup.steps) {
-    const status = await getSetupCheckStatus(step, fs, execService);
+    let problem: FailedCheck | FileProblem | undefined;
+    const status = await getSetupCheckStatus(
+      step,
+      fs,
+      execService,
+      undefined,
+      (value) => {
+        problem ??= value;
+      },
+    );
+    if (problem?.kind === "encoding" || problem?.kind === "link") {
+      return {
+        status: "failed",
+        message: fileProblemMessage(
+          problem,
+          fs,
+          "configure",
+          changedAny ? "The MCP configuration was left unchanged." : undefined,
+        ),
+        retrySetup: true,
+        changes,
+      };
+    }
     if (status === "probe_failed" || status === "disabled") {
-      const detail =
-        step.method === "cli" && step.check?.kind === "command"
-          ? `Run \`${formatCliCommand(step.check)}\` to see the error, then retry.`
-          : "Check permissions and syntax before retrying.";
       return {
         status: "failed",
         message:
           status === "disabled"
             ? "The GitHits entry is disabled."
-            : `Could not read the settings. ${detail}`,
+            : "Could not check the settings.",
+        failedCheck: problem,
         changes,
       };
     }

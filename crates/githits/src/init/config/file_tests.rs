@@ -92,7 +92,7 @@ fn hermes_migration_preserves_unicode_and_refuses_unsafe_edits() {
         for action in [Install, Remove] {
             assert!(matches!(
                 execute(&route, action),
-                Err(Error::InvalidConfig | Error::Preservation)
+                Err(Error::InvalidConfig(_) | Error::Preservation)
             ));
             assert_eq!(fs::read_to_string(path).unwrap(), source);
         }
@@ -227,7 +227,7 @@ fn codex_profile_migration_and_recovery() {
         fs::write(path, source).unwrap();
         assert!(matches!(
             execute(&route, Install),
-            Err(Error::InvalidConfig | Error::Disabled)
+            Err(Error::InvalidConfig(_) | Error::Disabled)
         ));
         assert_eq!(fs::read_to_string(path).unwrap(), source);
     }
@@ -280,7 +280,10 @@ fn malformed_or_disabled_files_stay_intact() {
     for source in ["{", "[]", "{\"mcpServers\":null}"] {
         fs::write(path, source).unwrap();
         for action in [Install, Remove] {
-            assert!(matches!(execute(&route, action), Err(Error::InvalidConfig)));
+            assert!(matches!(
+                execute(&route, action),
+                Err(Error::InvalidConfig(_))
+            ));
             assert_eq!(fs::read_to_string(path).unwrap(), source);
         }
     }
@@ -315,7 +318,7 @@ fn removal_checks_the_server_name_even_if_install_fields_are_invalid() {
         fs::write(&path, source).unwrap();
         assert!(matches!(
             execute(&route, Install),
-            Err(Error::InvalidConfig)
+            Err(Error::InvalidConfig(_))
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
         assert_eq!(execute(&route, Remove).unwrap(), Change::Updated);

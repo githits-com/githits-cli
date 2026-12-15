@@ -515,20 +515,7 @@ fn parse_auth_storage_mode(
     path: &Path,
 ) -> Result<Option<StorageMode>, AuthConfigError> {
     let config: toml::Table = toml::from_str(contents).map_err(|error| {
-        // Parser messages can include input. Keep only the structured position.
-        let location = error.span().map_or_else(String::new, |span| {
-            let (mut line, mut column) = (1, 1);
-            for (_, character) in contents.char_indices().take_while(|(i, _)| *i < span.start) {
-                if character == '\n' {
-                    line += 1;
-                    column = 1;
-                } else {
-                    // Match the published CLI's UTF-16 column count.
-                    column += character.len_utf16();
-                }
-            }
-            format!(" (line {line}, column {column})")
-        });
+        let location = crate::app_config::toml_location(contents, &error);
         AuthConfigError::Toml(configuration(&format!(
             "Your GitHits settings file `{}` is not valid TOML{location}. Fix the file, then run the command again.",
             settings_path(path).display(),

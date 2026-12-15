@@ -18,6 +18,10 @@ pub(super) enum Outcome {
     Removed,
     Absent,
     Failed(String),
+    CheckFailed {
+        source: status::FailedCheck,
+        after: bool,
+    },
     #[cfg_attr(
         not(test),
         expect(
@@ -320,7 +324,35 @@ impl Plan<'_> {
                                     change: *change,
                                 });
                             }
-                            result.outcome = Outcome::FileFailed(err);
+                            // Pi's package step can change the file between scan and write.
+                            // The transaction's strict read is also the preflight for this step.
+                            result.outcome = match err {
+                                file::Error::InvalidConfig(detail)
+                                    if self.action == Action::Install
+                                        && self.route.method == Method::Composite =>
+                                {
+                                    Outcome::CheckFailed {
+                                        source: status::FailedCheck::File {
+                                            path: path.to_owned(),
+                                            detail,
+                                        },
+                                        after: false,
+                                    }
+                                }
+                                file::Error::Read(_)
+                                    if self.action == Action::Install
+                                        && self.route.method == Method::Composite =>
+                                {
+                                    Outcome::CheckFailed {
+                                        source: status::FailedCheck::File {
+                                            path: path.to_owned(),
+                                            detail: None,
+                                        },
+                                        after: false,
+                                    }
+                                }
+                                err => Outcome::FileFailed(err),
+                            };
                             return result;
                         }
                     };
@@ -339,26 +371,47 @@ impl Plan<'_> {
                     }
                     changed
                 }
-                Step::Command(binary, cmd) => match self.run(binary, cmd).await {
-                    Ok(ran) => {
-                        result.changes.push(Change::Command {
-                            command: cmd.display(binary),
-                            ran,
-                        });
-                        ran
+                Step::Command(binary, cmd) => {
+                    if self.route.method == Method::Composite && self.action == Action::Install {
+                        match status::pi_adapter(Path::new(binary), self.scope).await {
+                            Check::Configured => {
+                                result.changes.push(Change::Command {
+                                    command: cmd.display(binary),
+                                    ran: false,
+                                });
+                                continue;
+                            }
+                            Check::NotConfigured => (),
+                            _ => {
+                                result.outcome = Outcome::CheckFailed {
+                                    source: status::FailedCheck::Pi(PathBuf::from(binary)),
+                                    after: false,
+                                };
+                                return result;
+                            }
+                        }
                     }
-                    Err(message)
-                        if self.route.method == Method::Cli
-                            && matches!(result.outcome, Outcome::Removed) =>
-                    {
-                        result.warnings.push(message);
-                        continue;
+                    match self.run(binary, cmd).await {
+                        Ok(ran) => {
+                            result.changes.push(Change::Command {
+                                command: cmd.display(binary),
+                                ran,
+                            });
+                            ran
+                        }
+                        Err(message)
+                            if self.route.method == Method::Cli
+                                && matches!(result.outcome, Outcome::Removed) =>
+                        {
+                            result.warnings.push(message);
+                            continue;
+                        }
+                        Err(message) => {
+                            result.outcome = Outcome::Failed(message);
+                            return result;
+                        }
                     }
-                    Err(message) => {
-                        result.outcome = Outcome::Failed(message);
-                        return result;
-                    }
-                },
+                }
             };
             if changed {
                 result.outcome = if self.action == Action::Install {
@@ -378,12 +431,28 @@ impl Plan<'_> {
                 let Some(Step::Command(binary, _)) = self.steps.last() else {
                     return result;
                 };
-                State::Checked(status::pi_adapter(Path::new(binary), self.scope).await)
+                let check = status::pi_adapter(Path::new(binary), self.scope).await;
+                if check == Check::ProbeFailed {
+                    result.outcome = Outcome::CheckFailed {
+                        source: status::FailedCheck::Pi(PathBuf::from(binary)),
+                        after: true,
+                    };
+                    return result;
+                }
+                State::Checked(check)
             } else {
-                self.catalog
+                let scan = self
+                    .catalog
                     .scan_host(self.id, self.paths, self.scope, Some(self.profile))
-                    .await
-                    .state
+                    .await;
+                if let Some(source) = scan.failed_check {
+                    result.outcome = Outcome::CheckFailed {
+                        source,
+                        after: true,
+                    };
+                    return result;
+                }
+                scan.state
             };
             let expected = if self.action == Action::Install {
                 Check::Configured
@@ -410,17 +479,6 @@ impl Plan<'_> {
         }
         let mut cmd = if self.route.method == Method::Composite {
             let path = Path::new(binary);
-            if self.action == Action::Install {
-                match status::pi_adapter(path, self.scope).await {
-                    Check::Configured => return Ok(false),
-                    Check::NotConfigured => (),
-                    _ => {
-                        return Err(format!(
-                            "Could not read the settings. Run `{binary} list` to see the error, then retry."
-                        ));
-                    }
-                }
-            }
             let mut cmd = status::pi_command(path);
             cmd.args(&step.args);
             cmd

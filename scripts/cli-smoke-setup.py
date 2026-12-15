@@ -525,6 +525,19 @@ echo checked > "$HOME/listed"
                 path.chmod(0o755)
                 if scenario == "pi-warning":
                     (home / "listed").touch()
+            if scenario in ("pi-file", "pi-late-file", "pi-late-encoding"):
+                config = home / ".pi/agent/mcp.json"
+                config.parent.mkdir(parents=True)
+                if scenario == "pi-file":
+                    config.write_text("{private-sentinel")
+                stub = binaries / "pi"
+                stub.write_text("""#!/bin/sh
+if [ "$1" = install ]; then echo '{private-sentinel' > "$HOME/.pi/agent/mcp.json"; fi
+exit 0
+""")
+                if scenario == "pi-late-encoding":
+                    stub.write_text(stub.read_text().replace("echo '{private-sentinel'", "printf '\\377'"))
+                stub.chmod(0o755)
             if scenario == "adapter":
                 (cwd / ".mcp.json").write_text('{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}')
                 for name in ("pi", "claude"):
@@ -550,6 +563,14 @@ fi
 """ if scenario != "probe" else '#!/bin/sh\n[ "$1" = --version ] && exit 0\nexit 1\n')
                 if scenario == "verify-codex":
                     stub.write_text(stub.read_text().replace('if [ -f "$HOME/installed" ]; then', 'if [ -f "$HOME/installed" ]; then exit 2;'))
+                stub.chmod(0o755)
+            if scenario == "alternate-codex":
+                (home / ".codex").mkdir()
+                (home / ".codex/config.toml").write_text("{private-sentinel")
+                stub = binaries / "codex"
+                stub.write_text("""#!/bin/sh
+echo '{"name":"githits","transport":{"type":"streamable_http"}}'
+""")
                 stub.chmod(0o755)
             if scenario == "environment":
                 env["GITHITS_ENV"] = "invalid"
@@ -607,6 +628,7 @@ fi
                 before = snapshot()
                 proc = subprocess.run([*cli, *args], env=env, cwd=cwd,
                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                assert b"private-sentinel" not in proc.stdout + proc.stderr
                 def normalize(data):
                     text = data.decode()
                     if structured and text:
@@ -635,6 +657,22 @@ fi
                         assert proc.returncode == 1 and value["guidance"]["status"] == "failed"
                     if scenario == "codex":
                         assert value["outcomes"][0]["status"] == ("success" if run == 0 else "already_configured")
+                    if scenario in ("probe", "verify-codex"):
+                        message = value["outcomes"][0]["message"]
+                        assert "from your home folder" in message.lower() and "`codex mcp get githits`" in message
+                        assert "codex mcp get githits --json" not in message
+                        assert value["auth"]["reason"] == (
+                            "Could not confirm setup in Codex CLI. Check the result above before signing in."
+                            if scenario == "verify-codex" else
+                            "Codex CLI was not set up. Fix the error above and retry, then sign in.")
+                    if scenario == "pi-late-encoding":
+                        outcome = value["outcomes"][0]
+                        assert proc.returncode == 1 and outcome["changes"][0]["change"] == "ran"
+                        assert "not valid UTF-8 text. The MCP configuration was left unchanged." in outcome["message"]
+                    if scenario in ("pi-file", "pi-late-file", "alternate-codex"):
+                        message = value["outcomes"][0]["message"]
+                        assert proc.returncode == 1 and "line 1, column" in message, message
+                        assert ("config.toml" if scenario == "alternate-codex" else "mcp.json") in message
                     if scenario in ("blocked", "disabled", "verify", "probe", "command", "multiline", "verify-codex"):
                         assert proc.returncode == 1 and any(o["status"] == "failed" for o in value["outcomes"])
                 results.append((proc.returncode, normalize(proc.stdout), normalize(proc.stderr), after))
@@ -665,6 +703,10 @@ fi
                       ("gemini-cli,claude-code", "--no-guidance --remote", "command"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "multiline"),
                       ("codex-cli", "--no-guidance --local", "verify-codex"),
+                      ("codex-cli", "--no-guidance", "alternate-codex"),
+                      ("pi", "--no-guidance", "pi-file"),
+                      ("pi", "--no-guidance", "pi-late-file"),
+                      ("pi", "--no-guidance", "pi-late-encoding"),
                       ("pi", "--local --no-guidance", "pi-warning"),
                       ("pi", "--local --no-guidance", "pi-recheck"),
                       ("cursor", "--no-guidance", "symlink"),

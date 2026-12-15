@@ -21,7 +21,7 @@ pub enum Error {
     Unsupported,
     Read(io::Error),
     InvalidUtf8,
-    InvalidConfig,
+    InvalidConfig(Option<String>),
     Disabled,
     Dangling { link: PathBuf, target: PathBuf },
     Preservation,
@@ -153,8 +153,12 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => (String::new(), false),
         Err(e) => return Err(Error::Read(e)),
     };
-    let Some(Value::Object(mut root)) = parse_document(route.format, &source) else {
-        return Err(Error::InvalidConfig);
+    let Value::Object(mut root) = super::parse_checked(route.format, &source)
+        .map_err(|detail| Error::InvalidConfig(Some(detail)))?
+    else {
+        return Err(Error::InvalidConfig(Some(super::invalid_root(
+            route.format,
+        ))));
     };
     // The TypeScript YAML editor treats a null server section as absent,
     // even though discovery rejects it as a non-mapping.
@@ -163,7 +167,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     }
     if installing {
         match classify_root(&root, route) {
-            Check::ProbeFailed => return Err(Error::InvalidConfig),
+            Check::ProbeFailed => return Err(Error::InvalidConfig(None)),
             Check::Disabled => return Err(Error::Disabled),
             Check::Configured => return Ok(Change::Unchanged),
             _ => {}
@@ -173,7 +177,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
         .entry(route.key)
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
-        .ok_or(Error::InvalidConfig)?;
+        .ok_or(Error::InvalidConfig(None))?;
     // Removal owns matching keys, even when the entry itself is malformed.
     // The surrounding document and server map must still be valid.
     let before = servers.len();
