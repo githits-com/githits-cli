@@ -50,6 +50,24 @@ async function modules(install: Install, kind: string): Promise<string> {
   return join(cache, keys[0], "node_modules");
 }
 
+/** A locked rehearsal directory must not hide a launch failure on Windows. */
+export async function withCleanup(
+  run: () => Promise<void>,
+  cleanup: () => Promise<void>,
+): Promise<void> {
+  const failures: unknown[] = [];
+  for (const step of [run, cleanup]) {
+    try {
+      await step();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1)
+    throw new AggregateError(failures, "Rehearsal and cleanup failed");
+}
+
 export async function verify(
   dir: string,
   target: Target,
@@ -157,7 +175,14 @@ export async function verify(
       ]),
     );
   }
-  try {
+  await withCleanup(exercise, async () => {
+    registry.stop();
+    api.stop(true);
+    deny.close();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  async function exercise(): Promise<void> {
     for (const kind of ["global", "npx"] as const) {
       for (const [label, sequence] of [
         ["fresh", [candidate]],
@@ -412,10 +437,5 @@ export async function verify(
       }
     }
     assert.equal(external, 0, "unexpected outbound connection");
-  } finally {
-    registry.stop();
-    api.stop(true);
-    deny.close();
-    await rm(home, { recursive: true, force: true });
   }
 }
