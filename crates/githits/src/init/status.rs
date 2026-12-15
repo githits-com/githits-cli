@@ -56,7 +56,7 @@ impl Catalog {
             scan.state = State::Unsupported;
             return scan;
         };
-        let mut check = probe(id, host, paths, available, &route).await;
+        let mut check = probe(id, host, paths, scope, available, &route).await;
         if route.directory_url.is_some() {
             scan.state = State::Manual {
                 legacy_configured: matches!(
@@ -70,7 +70,7 @@ impl Catalog {
             let remote = self
                 .route(host, paths, scope, Profile::Remote)
                 .expect("same scope as local route");
-            let alternate = probe(id, host, paths, available, &remote).await;
+            let alternate = probe(id, host, paths, scope, available, &remote).await;
             if alternate == Check::Configured {
                 scan.profile = Profile::Remote;
             }
@@ -98,6 +98,7 @@ async fn probe(
     id: &str,
     host: &Host,
     paths: &Paths<'_>,
+    scope: Scope,
     available: &Available,
     route: &Route<'_>,
 ) -> Check {
@@ -114,6 +115,7 @@ async fn probe(
             .command
             .as_deref()
             .expect("Pi discovery resolves its command"),
+        scope,
     )
     .await;
     let entry = file(id, route);
@@ -181,19 +183,23 @@ fn codex_status(output: &Output) -> Check {
     }
 }
 
-async fn pi_adapter(command: &Path) -> Check {
+pub(super) fn pi_command(command: &Path) -> Command {
     // Global discovery may return an absolute path containing shell metacharacters.
     // Only the catalog's bare name uses Windows shell lookup.
-    let mut cmd = if command.is_absolute() || command.components().count() > 1 {
+    if command.is_absolute() || command.components().count() > 1 {
         Command::new(command)
     } else {
         super::probe_command(command.to_str().expect("catalog command"))
-    };
+    }
+}
+
+pub(super) async fn pi_adapter(command: &Path, scope: Scope) -> Check {
+    let mut cmd = pi_command(command);
     cmd.arg("list");
     let Some(output) = super::output(cmd, 5_000).await else {
         return Check::ProbeFailed;
     };
-    pi_status(&output, cfg!(windows))
+    pi_status(&output, cfg!(windows), scope)
 }
 
 pub(super) fn windows_command_missing(output: &Output) -> bool {
@@ -204,19 +210,34 @@ pub(super) fn windows_command_missing(output: &Output) -> bool {
     !output.status.success() && NOT_FOUND.is_match(&String::from_utf8_lossy(&output.stderr))
 }
 
-fn pi_status(output: &Output, windows: bool) -> Check {
+fn pi_status(output: &Output, windows: bool, scope: Scope) -> Check {
     if windows && windows_command_missing(output) {
         return Check::ProbeFailed;
     }
     static ADAPTER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)(?:^|\s|:)(?:npm:)?pi-mcp-adapter(?:[\s@:]|$)").unwrap());
-    if [&output.stdout, &output.stderr]
-        .iter()
-        .any(|bytes| ADAPTER.is_match(&String::from_utf8_lossy(bytes)))
-    {
-        Check::Configured
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Pi lists user packages first. A project install cannot satisfy a user operation.
+    let packages = if scope == Scope::User {
+        stdout
+            .split_once("Project packages:")
+            .map_or(stdout.as_ref(), |(user, _)| user)
     } else {
+        stdout.as_ref()
+    };
+    let global_error = stderr.contains("Warning (package command, global settings):");
+    let project_error = stderr.contains("Warning (package command, project settings):");
+    if ADAPTER.is_match(packages) {
+        Check::Configured
+    } else if global_error || (scope == Scope::Project && project_error) {
+        Check::ProbeFailed
+    } else if !project_error && ADAPTER.is_match(&stderr) {
+        Check::Configured
+    } else if output.status.success() {
         Check::NotConfigured
+    } else {
+        Check::ProbeFailed
     }
 }
 
@@ -231,6 +252,22 @@ mod tests {
     use std::os::windows::process::ExitStatusExt;
 
     #[test]
+    fn project_settings_error_does_not_hide_the_user_list() {
+        let mut output = Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: b"No packages installed.".to_vec(),
+            stderr: b"Warning (package command, project settings): bad npm:pi-mcp-adapter entry"
+                .to_vec(),
+        };
+        assert_eq!(pi_status(&output, false, Scope::User), NotConfigured);
+        assert_eq!(pi_status(&output, false, Scope::Project), ProbeFailed);
+        output
+            .stderr
+            .extend_from_slice(b"\nWarning (package command, global settings): unreadable");
+        assert_eq!(pi_status(&output, false, Scope::User), ProbeFailed);
+    }
+
+    #[test]
     fn windows_shell_lookup_failure_is_not_an_absent_pi_adapter() {
         let stderr = b"'pi' is not recognized as an internal or external command,\r\noperable program or batch file.";
         let mut output = Output {
@@ -238,12 +275,13 @@ mod tests {
             stdout: vec![],
             stderr: stderr.to_vec(),
         };
-        assert_eq!(pi_status(&output, true), ProbeFailed);
-        assert_eq!(pi_status(&output, false), NotConfigured);
+        assert_eq!(pi_status(&output, true, Scope::User), ProbeFailed);
+        output.stderr = b"cannot list packages".to_vec();
+        assert_eq!(pi_status(&output, false, Scope::User), ProbeFailed);
         output.stderr = b"'qchat'  is not recognized as an internal or external command,".to_vec();
         assert!(super::windows_command_missing(&output));
         output.stderr = b"npm:pi-mcp-adapter@1.2.3".to_vec();
-        assert_eq!(pi_status(&output, true), Configured);
+        assert_eq!(pi_status(&output, true, Scope::User), Configured);
     }
 
     #[test]

@@ -44,7 +44,7 @@ async fn failed_and_timed_out_probes_are_unavailable() {
     assert!(run("/bin/sleep", &["5"], 10).await.is_none());
 }
 
-fn stub(bin: &Path, name: &str, body: &str) {
+pub(super) fn stub(bin: &Path, name: &str, body: &str) {
     #[cfg(windows)]
     fs::write(
         bin.join(format!("{name}.cmd")),

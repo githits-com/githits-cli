@@ -1,11 +1,13 @@
-//! User-scoped MCP command plans. File and composite routes have separate owners.
+//! Ordered MCP mutations. The file transaction owns all format-specific changes.
 
-use super::config::INVOCATION;
+use super::config::{INVOCATION, file};
 use super::status::{self, Check, Scan, State};
 use super::{Action, Catalog, Method, Paths, Profile, Route, Scope};
 use crate::auth::DEFAULT_MCP_URL;
 use regex::Regex;
+use std::collections::HashSet;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::LazyLock;
 use tokio::process::Command;
@@ -16,6 +18,7 @@ pub(super) enum Outcome {
     Removed,
     Absent,
     Failed(String),
+    FileFailed(file::Error),
     VerificationFailed(State),
 }
 
@@ -25,9 +28,19 @@ pub(super) struct Execution {
     pub warnings: Vec<String>,
 }
 
-pub(super) struct Change {
-    pub command: String,
-    pub ran: bool,
+pub(super) enum Change {
+    Command { command: String, ran: bool },
+    File { path: PathBuf, change: file::Change },
+}
+
+enum Step<'a> {
+    File,
+    Command(&'a str, Invocation),
+}
+
+pub(super) enum Preview<'a> {
+    File(&'a Path),
+    Command(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,12 +50,16 @@ enum Kind {
     ClaudeRemoval,
 }
 
-struct Step {
+struct Invocation {
     args: Vec<String>,
     kind: Kind,
 }
 
-impl Step {
+impl Invocation {
+    fn display(&self, binary: &str) -> String {
+        format!("{} {}", binary, self.args.join(" "))
+    }
+
     fn new(args: &[&str]) -> Self {
         Self {
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -65,14 +82,13 @@ pub(super) struct Plan<'a> {
     profile: Profile,
     scope: Scope,
     route: Route<'a>,
-    binary: &'a str,
     action: Action,
-    steps: Vec<Step>,
+    steps: Vec<Step<'a>>,
 }
 
 impl Catalog {
     /// Resolve once for preview and execution. Blocked installs are reported by the caller.
-    pub(super) fn command_plan<'a>(
+    pub(super) async fn plan<'a>(
         &'a self,
         id: &'a str,
         paths: &'a Paths<'a>,
@@ -80,115 +96,181 @@ impl Catalog {
         scan: &'a Scan,
         action: Action,
     ) -> Option<Plan<'a>> {
-        let State::Checked(check) = scan.state else {
-            return None;
+        let removing = action == Action::Remove;
+        if removing && scope == Scope::Project {
+            return None; // Project removal uses project_removals without a scan.
+        }
+        let profile = if removing {
+            Profile::Local
+        } else {
+            scan.profile
         };
-        if check == Check::ProbeFailed || (check == Check::Disabled && action == Action::Install) {
+        let route = self.route(&self.hosts[id], paths, scope, profile)?;
+        let checked = matches!(scan.state, State::Checked(check) if check != Check::ProbeFailed && (removing || check != Check::Disabled));
+        if !checked && (!removing || route.method == Method::Cli) {
             return None;
         }
-        let host = &self.hosts[id];
-        let route = self.route(host, paths, scope, scan.profile)?;
-        if route.method != Method::Cli {
-            return None;
-        }
-        let binary = scan.available.as_ref()?.command.as_deref()?.to_str()?;
-        let name = route.server_name;
-        let steps = match id {
-            "claude-code" | "gemini-cli" => {
-                let claude = id == "claude-code";
-                let mut legacy = if claude {
-                    vec![
-                        Step::cleanup(&["plugin", "uninstall", "githits"]),
-                        Step::cleanup(&["plugin", "marketplace", "remove", "githits-plugins"]),
-                    ]
-                } else {
-                    vec![Step::cleanup(&["extensions", "uninstall", "githits"])]
-                };
-                let remove = if claude {
-                    Step {
-                        kind: Kind::ClaudeRemoval,
-                        ..Step::new(&["mcp", "remove", name, "--scope", "user"])
-                    }
-                } else {
-                    Step::cleanup(&["mcp", "remove", "--scope", "user", name])
-                };
-                if action == Action::Remove {
-                    legacy.insert(0, remove);
-                } else {
-                    legacy.push(remove);
-                    let transport = if route.http { "http" } else { "stdio" };
-                    let mut add = vec![
-                        "mcp",
-                        "add",
-                        "--transport",
-                        transport,
-                        "--scope",
-                        "user",
-                        name,
-                    ];
-                    if route.http {
-                        add.push(DEFAULT_MCP_URL);
-                    } else if claude {
-                        add.push("--");
-                        add.extend(INVOCATION);
-                    } else {
-                        add.extend([INVOCATION[0], "--"]);
-                        add.extend_from_slice(&INVOCATION[1..]);
-                    }
-                    legacy.push(Step::new(&add));
-                }
-                legacy
+        let binary = scan.available.as_ref().and_then(|a| a.command.as_deref());
+        let steps = match route.method {
+            Method::ConfigFile => vec![Step::File],
+            Method::Cli => {
+                let name = binary?.to_str()?;
+                cli_commands(id, &route, action)?
+                    .into_iter()
+                    .map(|cmd| Step::Command(name, cmd))
+                    .collect()
             }
-            "codex-cli" => vec![match action {
-                Action::Install => {
-                    let mut args = vec!["mcp", "add", name, "--"];
-                    args.extend(INVOCATION);
-                    Step::new(&args)
+            Method::Composite if removing && scan.state == State::NotDetected => {
+                vec![Step::File]
+            }
+            Method::Composite => {
+                let binary = binary?;
+                // The aggregate scan cannot distinguish a malformed entry from a failed adapter probe.
+                if removing && status::pi_adapter(binary, scope).await == Check::ProbeFailed {
+                    return None;
                 }
-                Action::Remove => Step::new(&["mcp", "remove", name]),
-            }],
-            "amazon-q-cli" => vec![match action {
-                Action::Install => Step::new(&[
-                    "mcp",
-                    "add",
-                    "--name",
-                    name,
-                    "--force",
-                    "--command",
-                    INVOCATION[0],
-                    "--args",
-                    &serde_json::to_string(&INVOCATION[1..]).unwrap(),
-                ]),
-                Action::Remove => Step::new(&["mcp", "remove", "--name", name]),
-            }],
-            _ => return None,
+                let verb = if removing { "remove" } else { "install" };
+                let adapter = Step::Command(
+                    binary.to_str()?,
+                    Invocation::new(&[verb, "npm:pi-mcp-adapter"]),
+                );
+                if removing {
+                    vec![Step::File, adapter]
+                } else {
+                    vec![adapter, Step::File]
+                }
+            }
         };
         Some(Plan {
             catalog: self,
             paths,
             id,
-            profile: scan.profile,
+            profile,
             scope,
             route,
-            binary,
             action,
             steps,
         })
     }
+
+    /// Project uninstall walks the catalog without discovery. Claude and Pi share one entry.
+    pub(super) fn project_removals<'a>(&'a self, paths: &'a Paths<'a>) -> Vec<Plan<'a>> {
+        let mut seen = HashSet::new();
+        self.hosts
+            .iter()
+            .filter_map(|(id, host)| {
+                let route = self.route(host, paths, Scope::Project, Profile::Local)?;
+                seen.insert((
+                    route.path.clone(),
+                    route.key,
+                    route.server_name.to_ascii_lowercase(),
+                ))
+                .then(|| Plan {
+                    catalog: self,
+                    paths,
+                    id,
+                    profile: Profile::Local,
+                    scope: Scope::Project,
+                    route,
+                    action: Action::Remove,
+                    steps: vec![Step::File],
+                })
+            })
+            .collect()
+    }
+}
+
+fn cli_commands(id: &str, route: &Route<'_>, action: Action) -> Option<Vec<Invocation>> {
+    let name = route.server_name;
+    let steps = match id {
+        "claude-code" | "gemini-cli" => {
+            let claude = id == "claude-code";
+            let mut legacy = if claude {
+                vec![
+                    Invocation::cleanup(&["plugin", "uninstall", "githits"]),
+                    Invocation::cleanup(&["plugin", "marketplace", "remove", "githits-plugins"]),
+                ]
+            } else {
+                vec![Invocation::cleanup(&["extensions", "uninstall", "githits"])]
+            };
+            let remove = if claude {
+                Invocation {
+                    kind: Kind::ClaudeRemoval,
+                    ..Invocation::new(&["mcp", "remove", name, "--scope", "user"])
+                }
+            } else {
+                Invocation::cleanup(&["mcp", "remove", "--scope", "user", name])
+            };
+            if action == Action::Remove {
+                legacy.insert(0, remove);
+            } else {
+                legacy.push(remove);
+                let transport = if route.http { "http" } else { "stdio" };
+                let mut add = vec![
+                    "mcp",
+                    "add",
+                    "--transport",
+                    transport,
+                    "--scope",
+                    "user",
+                    name,
+                ];
+                if route.http {
+                    add.push(DEFAULT_MCP_URL);
+                } else if claude {
+                    add.push("--");
+                    add.extend(INVOCATION);
+                } else {
+                    add.extend([INVOCATION[0], "--"]);
+                    add.extend_from_slice(&INVOCATION[1..]);
+                }
+                legacy.push(Invocation::new(&add));
+            }
+            legacy
+        }
+        "codex-cli" => vec![match action {
+            Action::Install => {
+                let mut args = vec!["mcp", "add", name, "--"];
+                args.extend(INVOCATION);
+                Invocation::new(&args)
+            }
+            Action::Remove => Invocation::new(&["mcp", "remove", name]),
+        }],
+        "amazon-q-cli" => vec![match action {
+            Action::Install => Invocation::new(&[
+                "mcp",
+                "add",
+                "--name",
+                name,
+                "--force",
+                "--command",
+                INVOCATION[0],
+                "--args",
+                &serde_json::to_string(&INVOCATION[1..]).unwrap(),
+            ]),
+            Action::Remove => Invocation::new(&["mcp", "remove", "--name", name]),
+        }],
+        _ => return None,
+    };
+    Some(steps)
 }
 
 impl Plan<'_> {
-    pub(super) fn commands(&self) -> impl Iterator<Item = String> + '_ {
-        self.steps
-            .iter()
-            .map(|step| format!("{} {}", self.binary, step.args.join(" ")))
+    pub(super) fn preview(&self) -> impl Iterator<Item = Preview<'_>> + '_ {
+        self.steps.iter().map(|step| match step {
+            Step::File => Preview::File(&self.route.path),
+            Step::Command(binary, cmd) => Preview::Command(cmd.display(binary)),
+        })
     }
 
     #[cfg(test)]
     pub(super) fn windows_commands(&self) -> Vec<String> {
         self.steps
             .iter()
-            .map(|step| windows_line(self.binary, &step.args))
+            .filter_map(|step| match step {
+                Step::File => None,
+                Step::Command(binary, cmd) => Some(windows_line(binary, &cmd.args)),
+            })
             .collect()
     }
 
@@ -202,36 +284,72 @@ impl Plan<'_> {
             changes: Vec::new(),
             warnings: Vec::new(),
         };
-        for (step, display) in self.steps.iter().zip(self.commands()) {
-            match self.run(step).await {
-                Ok(ran) => {
-                    if ran {
-                        result.outcome = if self.action == Action::Install {
-                            Outcome::Success
-                        } else {
-                            Outcome::Removed
-                        };
-                    }
-                    result.changes.push(Change {
-                        command: display,
-                        ran,
+        for step in &self.steps {
+            let changed = match step {
+                Step::File => {
+                    let path = &self.route.path;
+                    let change = match file::execute(&self.route, self.action) {
+                        Ok(change) => change,
+                        Err(err) => {
+                            if let file::Error::Verification(ref change) = err {
+                                result.changes.push(Change::File {
+                                    path: path.to_owned(),
+                                    change: *change,
+                                });
+                            }
+                            result.outcome = Outcome::FileFailed(err);
+                            return result;
+                        }
+                    };
+                    let changed = change != file::Change::Unchanged;
+                    result.changes.push(Change::File {
+                        path: path.to_owned(),
+                        change,
                     });
+                    changed
                 }
-                Err(message) if matches!(result.outcome, Outcome::Removed) => {
-                    result.warnings.push(message)
-                }
-                Err(message) => {
-                    result.outcome = Outcome::Failed(message);
-                    return result;
-                }
+                Step::Command(binary, cmd) => match self.run(binary, cmd).await {
+                    Ok(ran) => {
+                        result.changes.push(Change::Command {
+                            command: cmd.display(binary),
+                            ran,
+                        });
+                        ran
+                    }
+                    Err(message)
+                        if self.route.method == Method::Cli
+                            && matches!(result.outcome, Outcome::Removed) =>
+                    {
+                        result.warnings.push(message);
+                        continue;
+                    }
+                    Err(message) => {
+                        result.outcome = Outcome::Failed(message);
+                        return result;
+                    }
+                },
+            };
+            if changed {
+                result.outcome = if self.action == Action::Install {
+                    Outcome::Success
+                } else {
+                    Outcome::Removed
+                };
             }
         }
-        if !matches!(result.outcome, Outcome::Absent) {
-            let state = self
-                .catalog
-                .scan_host(self.id, self.paths, self.scope, Some(self.profile))
-                .await
-                .state;
+        if self.route.method == Method::Composite || !matches!(result.outcome, Outcome::Absent) {
+            let state = if self.action == Action::Remove && self.route.method != Method::Cli {
+                // File steps verify their own writes. A missing entry alone would mask a stale adapter.
+                let Some(Step::Command(binary, _)) = self.steps.last() else {
+                    return result;
+                };
+                State::Checked(status::pi_adapter(Path::new(binary), self.scope).await)
+            } else {
+                self.catalog
+                    .scan_host(self.id, self.paths, self.scope, Some(self.profile))
+                    .await
+                    .state
+            };
             let expected = if self.action == Action::Install {
                 Check::Configured
             } else {
@@ -244,7 +362,7 @@ impl Plan<'_> {
         result
     }
 
-    async fn run(&self, step: &Step) -> Result<bool, String> {
+    async fn run(&self, binary: &str, step: &Invocation) -> Result<bool, String> {
         // The plugin cleanup itself may have changed the user entry.
         if step.kind == Kind::ClaudeRemoval {
             match status::file(self.id, &self.route) {
@@ -255,14 +373,27 @@ impl Plan<'_> {
                 Check::Configured | Check::NonCanonical | Check::Disabled => (),
             }
         }
-        let output = command(self.binary, &step.args)
+        let mut cmd = if self.route.method == Method::Composite {
+            let path = Path::new(binary);
+            if self.action == Action::Install
+                && status::pi_adapter(path, self.scope).await == Check::Configured
+            {
+                return Ok(false);
+            }
+            let mut cmd = status::pi_command(path);
+            cmd.args(&step.args);
+            cmd
+        } else {
+            command(binary, &step.args)
+        };
+        let output = cmd
             .stdin(Stdio::null())
             .kill_on_drop(true)
             .output()
             .await
             .map_err(|error| {
                 if error.kind() == io::ErrorKind::NotFound {
-                    self.missing()
+                    self.missing(binary)
                 } else {
                     format!("Failed to run command: {error}")
                 }
@@ -270,7 +401,7 @@ impl Plan<'_> {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         if cfg!(windows) && status::windows_command_missing(&output) {
-            return Err(self.missing());
+            return Err(self.missing(binary));
         }
         let combined = format!("{stdout} {stderr}");
         if ((step.kind != Kind::Required || self.action == Action::Remove)
@@ -298,12 +429,12 @@ impl Plan<'_> {
         Err(message)
     }
 
-    fn missing(&self) -> String {
+    fn missing(&self, binary: &str) -> String {
         let advice = match self.action {
             Action::Install => "Install it or configure manually.",
             Action::Remove => "Install it or remove GitHits manually.",
         };
-        format!("\"{}\" not found on PATH. {advice}", self.binary)
+        format!("\"{}\" not found on PATH. {advice}", binary)
     }
 }
 
@@ -315,6 +446,7 @@ static ABSENT: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?i)(?:plugin|extension|server|mcp server)\s+["']?githits["']?\s+(?:was\s+)?not\s+found"#,
         r#"|["']?githits["']?\s+(?:plugin|extension|server)?\s*(?:does\s+not\s+exist|is\s+not\s+installed|not\s+installed)"#,
         r#"|(?:package\s+)?["']?pi-mcp-adapter["']?\s+(?:(?:is\s+)?not\s+installed|not\s+found)"#,
+        r#"|no matching package found for npm:pi-mcp-adapter\b"#,
         r#"|unknown\s+(?:plugin|extension|server)\s+["']?githits["']?"#,
         r#"|marketplace\s+["']?githits-plugins["']?\s+(?:was\s+)?not\s+found"#,
     )).unwrap()

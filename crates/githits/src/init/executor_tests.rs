@@ -1,4 +1,5 @@
-use super::executor::Outcome;
+use super::config::file;
+use super::executor::{Change, Outcome, Preview};
 use super::status::{Check, Scan, State};
 use super::*;
 use serde_json::{Value, json};
@@ -12,6 +13,44 @@ fn compare_init_hosts_commands() {
         .map(|dir| dir.join(if cfg!(windows) { "bun.exe" } else { "bun" }))
         .find(|file| file.is_file())
         .unwrap();
+    for scenario in ["failed-inspection", "settings-warning", "project-adapter"] {
+        compare(
+            &bun,
+            "pi",
+            "pi",
+            Profile::Local,
+            Scope::User,
+            "install",
+            scenario,
+        );
+    }
+    compare(
+        &bun,
+        "pi",
+        "pi",
+        Profile::Local,
+        Scope::Project,
+        "install",
+        "project-adapter",
+    );
+    for scenario in [
+        "project-adapter",
+        "settings-warning",
+        "colored",
+        "false-absence",
+        "failed-verification",
+        "failed-inspection",
+    ] {
+        compare(
+            &bun,
+            "pi",
+            "pi",
+            Profile::Local,
+            Scope::User,
+            "remove",
+            scenario,
+        );
+    }
     let catalog = Catalog::load();
     for (id, host) in &catalog.hosts {
         let root = tempfile::tempdir().unwrap();
@@ -39,7 +78,7 @@ fn compare_init_hosts_commands() {
                     ("remove", "missing"),
                     ("remove", "stale"),
                 ] {
-                    compare(&bun, id, binary, profile, action, scenario);
+                    compare(&bun, id, binary, profile, scope, action, scenario);
                 }
             }
         }
@@ -62,11 +101,93 @@ fn compare_init_hosts_commands() {
         ("amazon-q-cli", "qchat", "install", "fresh"),
         ("amazon-q-cli", "qchat", "remove", "replace"),
     ] {
-        compare(&bun, id, binary, Profile::Local, action, case);
+        compare(&bun, id, binary, Profile::Local, Scope::User, action, case);
+    }
+    compare(
+        &bun,
+        "pi",
+        "pi",
+        Profile::Local,
+        Scope::User,
+        "install",
+        "global",
+    );
+    for profile in [Profile::Local, Profile::Remote] {
+        for scope in [Scope::User, Scope::Project] {
+            for scenario in [
+                "fresh",
+                "adapter-only",
+                "file-only",
+                "install-failure",
+                "file-failure",
+                "disabled",
+                "malformed",
+                "lost-probe",
+            ] {
+                compare(&bun, "pi", "pi", profile, scope, "install", scenario);
+            }
+            compare(&bun, "pi", "pi", profile, scope, "remove", "both");
+        }
+        for order in ["pi-first", "claude-first"] {
+            compare(&bun, "pi", "pi", profile, Scope::Project, "install", order);
+        }
+        for (id, binary) in [
+            ("claude-code", "claude"),
+            ("codex-cli", "codex"),
+            ("gemini-cli", "gemini"),
+        ] {
+            compare(
+                &bun,
+                id,
+                binary,
+                profile,
+                Scope::Project,
+                "install",
+                "fresh",
+            );
+        }
+    }
+    for (id, binary) in [("amazon-q-cli", "qchat"), ("codex-cli", "codex")] {
+        compare(
+            &bun,
+            id,
+            binary,
+            Profile::Remote,
+            Scope::User,
+            "install",
+            "fresh",
+        );
+    }
+    for scenario in [
+        "file-only",
+        "adapter-only",
+        "still-installed",
+        "remove-failure",
+        "no-pi",
+        "bad-entry",
+        "lost-probe",
+    ] {
+        compare(
+            &bun,
+            "pi",
+            "pi",
+            Profile::Local,
+            Scope::User,
+            "remove",
+            scenario,
+        );
     }
 }
 
-fn compare(bun: &Path, id: &str, binary: &str, profile: Profile, action: &str, scenario: &str) {
+fn compare(
+    bun: &Path,
+    id: &str,
+    binary: &str,
+    profile: Profile,
+    scope: Scope,
+    action: &str,
+    scenario: &str,
+) {
     let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts");
     let mut results = vec![];
     for native in [false, true] {
@@ -87,13 +208,34 @@ fn compare(bun: &Path, id: &str, binary: &str, profile: Profile, action: &str, s
             variable: &|_| None,
         };
         let target = catalog
-            .route(&catalog.hosts[id], &paths, Scope::User, profile)
+            .route(&catalog.hosts[id], &paths, scope, profile)
             .unwrap()
             .path;
         fs::create_dir_all(target.parent().unwrap()).unwrap();
-        if !matches!(scenario, "fresh" | "missing" | "cleaned" | "break-presence") {
+        if matches!(
+            scenario,
+            "false-absence"
+                | "project-adapter"
+                | "settings-warning"
+                | "failed-verification"
+                | "failed-inspection"
+                | "adapter-only"
+                | "both"
+                | "still-installed"
+                | "remove-failure"
+                | "bad-entry"
+        ) && id == "pi"
+            && (action == "remove" || scenario == "adapter-only")
+        {
+            fs::write(project.join("adapter"), "").unwrap();
+        }
+        if !matches!(
+            scenario,
+            "false-absence" | "adapter-only" | "fresh" | "missing" | "cleaned" | "break-presence"
+        ) {
             let contents = match scenario {
                 "malformed" => "{",
+                "bad-entry" => r#"{"mcpServers":{"GitHits":"x"}}"#,
                 "disabled" => r#"{"mcpServers":{"githits":{"command":"old","disabled":true}}}"#,
                 "stale" if id == "codex-cli" => {
                     r#"{"name":"githits","transport":{"type":"streamable_http"}}"#
@@ -105,114 +247,306 @@ fn compare(bun: &Path, id: &str, binary: &str, profile: Profile, action: &str, s
         }
         let stub = scripts.join("init-command-stub.ts");
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::os::unix::fs::symlink("/usr/bin/which", bin.join("which")).unwrap();
-            let shim = bin.join(binary);
-            fs::write(
-                &shim,
-                format!("#!/bin/sh\nexec \"$TEST_BUN\" \"$TEST_STUB\" {binary} \"$@\"\n"),
-            )
-            .unwrap();
-            fs::set_permissions(shim, fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/which", bin.join("which")).unwrap();
+        let global = root_path.join("global & tools");
+        let shim_dir = if scenario == "global" {
+            fs::create_dir(&global).unwrap();
+            fs::write(project.join("global-dir.txt"), global.to_str().unwrap()).unwrap();
+            tests::stub(
+                &bin,
+                "pnpm",
+                if cfg!(windows) {
+                    "type global-dir.txt"
+                } else {
+                    "/bin/cat global-dir.txt"
+                },
+            );
+            &global
+        } else {
+            &bin
+        };
+        let body = if cfg!(windows) {
+            format!(r#""%TEST_BUN%" "%TEST_STUB%" {binary} %*"#)
+        } else {
+            format!(r#"exec "$TEST_BUN" "$TEST_STUB" {binary} "$@""#)
+        };
+        tests::stub(shim_dir, binary, &body);
+        let shared = matches!(scenario, "pi-first" | "claude-first");
+        if shared {
+            tests::stub(&bin, "claude", "exit 1");
+            fs::write(&target, r#"{"mcpServers":{"other":{"command":"keep"}}}"#).unwrap();
         }
-        #[cfg(windows)]
-        fs::write(
-            bin.join(format!("{binary}.cmd")),
-            format!("@echo off\r\n\"%TEST_BUN%\" \"%TEST_STUB%\" {binary} %*\r\n"),
-        )
-        .unwrap();
+        if scenario == "no-pi" || (scope == Scope::Project && action == "remove") {
+            fs::rename(&bin, root_path.join("gone")).unwrap();
+            fs::create_dir(&bin).unwrap();
+        }
         let mode = if profile == Profile::Remote {
             "remote"
         } else {
             "local"
         };
-        let mut child = if native {
-            let mut cmd = Process::new(env::current_exe().unwrap());
-            cmd.args([
-                "--exact",
-                "init::executor_tests::isolated_commands",
-                "--ignored",
-            ]);
-            cmd
-        } else {
-            let mut cmd = Process::new(bun);
-            cmd.arg(scripts.join("compare-init-commands.ts"))
-                .args([id, mode, action]);
-            cmd
+
+        let sequence = match scenario {
+            "pi-first" => vec![
+                ("pi", "install"),
+                ("claude-code", "install"),
+                ("pi", "remove"),
+            ],
+            "claude-first" => vec![
+                ("claude-code", "install"),
+                ("pi", "install"),
+                ("pi", "remove"),
+            ],
+            _ => vec![(id, action)],
         };
         let calls = project.join("calls");
         fs::write(&calls, "").unwrap();
-        child
-            .env_clear()
-            .current_dir(&project)
-            .env("HOME", &home)
-            .env("USERPROFILE", &home)
-            .env("PATH", &bin)
-            .env("TEMP", &home)
-            .env("TMP", &home)
-            .env("TMPDIR", &home)
-            .env("TEST_BUN", bun)
-            .env("TEST_STUB", stub)
-            .env("INIT_FIXTURE", scenario)
-            .env("INIT_TARGET", &target)
-            .env("INIT_CALLS", &calls)
-            .env("INIT_ID", id)
-            .env("INIT_PROFILE", mode)
-            .env("INIT_ACTION", action);
-        #[cfg(windows)]
-        {
-            let system = PathBuf::from(env::var_os("SystemRoot").unwrap());
+        for (id, action) in sequence {
+            let mut child = if native {
+                let mut cmd = Process::new(env::current_exe().unwrap());
+                cmd.args([
+                    "--exact",
+                    "init::executor_tests::isolated_commands",
+                    "--ignored",
+                ]);
+                cmd
+            } else {
+                let mut cmd = Process::new(bun);
+                cmd.arg(scripts.join("compare-init-commands.ts"))
+                    .args([id, mode, action]);
+                cmd
+            };
             child
-                .env("SystemRoot", &system)
-                .env("PATHEXT", ".EXE;.CMD")
+                .env_clear()
+                .current_dir(&project)
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("PATH", &bin)
+                .env("TEMP", &home)
+                .env("TMP", &home)
+                .env("TMPDIR", &home)
+                .env("TEST_BUN", bun)
+                .env("TEST_STUB", &stub)
                 .env(
-                    "PATH",
-                    env::join_paths([bin, system.join("System32")]).unwrap(),
-                );
-        }
-        let repeat = scenario == "fresh" || (scenario == "replace" && action == "remove");
-        for attempt in 0..=usize::from(repeat) {
-            let output = child.output().unwrap();
-            assert!(
-                output.status.success(),
-                "{id} {action} {scenario} native={native}: {} {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let result: Value =
-                serde_json::from_slice(&fs::read(project.join("result.json")).unwrap()).unwrap();
-            if scenario == "vanished" {
+                    "INIT_SCOPE",
+                    if scope == Scope::User {
+                        "user"
+                    } else {
+                        "project"
+                    },
+                )
+                .env("INIT_FIXTURE", scenario)
+                .env("INIT_TARGET", &target)
+                .env("INIT_CALLS", &calls)
+                .env("INIT_ID", id)
+                .env("INIT_PROFILE", mode)
+                .env("INIT_ACTION", action);
+            #[cfg(windows)]
+            {
+                let system = PathBuf::from(env::var_os("SystemRoot").unwrap());
+                child
+                    .env("SystemRoot", &system)
+                    .env("PATHEXT", ".EXE;.CMD")
+                    .env(
+                        "PATH",
+                        env::join_paths([bin.clone(), system.join("System32")]).unwrap(),
+                    );
+            }
+            let repeat = scenario == "fresh" || (scenario == "replace" && action == "remove");
+            let repair = usize::from(scenario == "fresh" && id == "pi");
+            for attempt in 0..=usize::from(repeat || scenario == "file-failure") + repair {
+                if attempt == 2 {
+                    fs::remove_file(project.join("adapter")).unwrap();
+                }
+                let output = child.output().unwrap();
                 assert!(
-                    result["error"]
-                        .as_str()
-                        .unwrap()
-                        .contains("not found on PATH"),
-                    "{result}"
+                    output.status.success(),
+                    "{id} {action} {scenario} native={native}: {} {}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
                 );
+                let mut result: Value =
+                    serde_json::from_slice(&fs::read(project.join("result.json")).unwrap())
+                        .unwrap();
+                if scenario == "global" {
+                    assert_eq!(result["outcome"], "success", "{result}");
+                    assert!(
+                        result["changes"][0]["command"]
+                            .as_str()
+                            .unwrap()
+                            .starts_with(global.to_str().unwrap())
+                    );
+                    {
+                        let field = &mut result["changes"][0]["command"];
+                        *field = json!(
+                            field
+                                .as_str()
+                                .unwrap()
+                                .replace(root_path.to_str().unwrap(), "ROOT")
+                        );
+                    }
+                    result["windows"][0] = json!(
+                        result["windows"][0]
+                            .as_str()
+                            .unwrap()
+                            .replace(root_path.file_name().unwrap().to_str().unwrap(), "ROOT")
+                    );
+                }
+                if let Some(changes) = result.get_mut("changes").and_then(Value::as_array_mut) {
+                    for row in changes {
+                        if row["kind"] == "config-file" {
+                            assert_eq!(row["path"], target.to_str().unwrap());
+                            row["path"] = json!("target");
+                        }
+                    }
+                }
+                if scenario == "file-failure" && attempt == 0 {
+                    assert_eq!(result["outcome"], "failed");
+                    assert!(project.join("adapter").exists());
+                    assert_eq!(fs::read_to_string(&target).unwrap(), "{");
+                    fs::remove_file(&target).unwrap();
+                }
+                if scenario == "lost-probe" && action == "remove" {
+                    assert!(result.is_null(), "{native} {result}");
+                    assert!(fs::read_to_string(&target).unwrap().contains("old"));
+                }
+                if scope == Scope::Project && action == "remove" {
+                    assert!(project.join("adapter").exists());
+                    assert_eq!(result["outcome"], "removed");
+                }
+                if scenario == "vanished" {
+                    assert!(
+                        result["error"]
+                            .as_str()
+                            .unwrap()
+                            .contains("not found on PATH"),
+                        "{result}"
+                    );
+                }
+                if scenario == "stale" {
+                    assert_eq!(result["outcome"], "verification_failed", "{id} {action}");
+                }
+                if repeat {
+                    let expected = match (action, attempt) {
+                        ("remove", 0) => "removed",
+                        ("remove", _) => "not_configured",
+                        ("install", 1)
+                            if scope == Scope::Project
+                                || id == "pi"
+                                || (profile == Profile::Remote
+                                    && matches!(id, "codex-cli" | "amazon-q-cli")) =>
+                        {
+                            "already_configured"
+                        }
+                        _ => "success",
+                    };
+                    assert_eq!(
+                        result["outcome"], expected,
+                        "{id} {action} {scenario} attempt {attempt}: {result}"
+                    );
+                }
+                if shared && action == "remove" {
+                    assert_eq!(
+                        fs::read_to_string(&target).unwrap(),
+                        r#"{"mcpServers":{"other":{"command":"keep"}}}"#
+                    );
+                }
+                results.push((
+                    result,
+                    fs::read_to_string(&calls).unwrap(),
+                    fs::read(&target).ok(),
+                    project.join("adapter").exists(),
+                ));
             }
-            if scenario == "stale" {
-                assert_eq!(result["outcome"], "verification_failed", "{id} {action}");
-            }
-            if repeat {
-                let expected = match (action, attempt) {
-                    ("remove", 0) => "removed",
-                    ("remove", _) => "not_configured",
-                    _ => "success",
-                };
-                assert_eq!(
-                    result["outcome"], expected,
-                    "{id} {action} {scenario} attempt {attempt}: {result}"
-                );
-            }
-            results.push((
-                result,
-                fs::read_to_string(&calls).unwrap(),
-                fs::read(&target).ok(),
-            ));
         }
     }
+
     let (typescript, native) = results.split_at(results.len() / 2);
+    // Interim differences until the paired Pi uninstall correction lands in TypeScript.
+    if action == "install"
+        && scope == Scope::User
+        && matches!(
+            scenario,
+            "failed-inspection" | "settings-warning" | "project-adapter"
+        )
+    {
+        let (ts, _, _, ts_installed) = &typescript[0];
+        let (rs, _, _, rs_installed) = &native[0];
+        if scenario == "project-adapter" {
+            assert_eq!(ts["outcome"], "success");
+            assert_eq!(rs["outcome"], "success");
+            assert!(!ts_installed && *rs_installed);
+        } else {
+            assert_eq!(ts["outcome"], "verification_failed");
+            assert!(rs.is_null(), "{scenario}: {rs}");
+            assert!(*ts_installed && !rs_installed);
+        }
+        return;
+    }
+    if action == "remove"
+        && matches!(
+            scenario,
+            "file-only"
+                | "settings-warning"
+                | "colored"
+                | "still-installed"
+                | "false-absence"
+                | "failed-verification"
+                | "failed-inspection"
+        )
+    {
+        let [(ts, ts_calls, ts_bytes, ts_adapter)] = typescript else {
+            unreachable!()
+        };
+        let [(rs, rs_calls, rs_bytes, rs_adapter)] = native else {
+            unreachable!()
+        };
+        if scenario == "settings-warning" {
+            assert_eq!(ts["outcome"], "failed");
+            assert!(rs.is_null());
+            assert!(*rs_adapter && *ts_adapter);
+            assert!(!rs_calls.contains("remove"));
+            return;
+        }
+        if scenario == "failed-inspection" {
+            assert!(rs.is_null(), "{rs}");
+            assert_eq!(ts["outcome"], "removed");
+            assert!(*rs_adapter && !ts_adapter);
+            assert!(String::from_utf8_lossy(rs_bytes.as_ref().unwrap()).contains("old"));
+            assert!(!rs_calls.contains("remove"));
+            return;
+        }
+        assert_eq!((ts_bytes, ts_adapter), (rs_bytes, rs_adapter));
+        if matches!(scenario, "file-only" | "false-absence" | "colored") {
+            assert!(
+                ts["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("No matching package found")
+            );
+            if scenario == "false-absence" {
+                assert_eq!(rs["outcome"], "verification_failed");
+                assert_eq!(rs["verification"], "configured");
+            } else {
+                assert_eq!(rs["outcome"], "removed");
+            }
+            assert_eq!(rs["changes"][1]["change"], "unchanged");
+            assert_eq!(rs_calls, &format!("{ts_calls}[\"pi\",\"list\"]\n"));
+        } else {
+            assert_eq!(ts["outcome"], "removed");
+            assert_eq!(rs["outcome"], "verification_failed");
+            assert_eq!(
+                rs["verification"],
+                if scenario == "failed-verification" {
+                    "probe_failed"
+                } else {
+                    "configured"
+                }
+            );
+            assert_eq!(ts_calls, rs_calls);
+        }
+        return;
+    }
     assert_eq!(
         typescript, native,
         "{id} {binary} {profile:?} {action} {scenario}"
@@ -242,13 +576,44 @@ async fn isolated_commands() {
         cwd: &env::current_dir().unwrap(),
         variable: &|key| env::var(key).ok(),
     };
-    let scan = catalog
-        .scan_host(&id, &paths, Scope::User, Some(profile))
-        .await;
-    let result = if let Some(plan) = catalog.command_plan(&id, &paths, Scope::User, &scan, action) {
-        if env::var("INIT_FIXTURE").unwrap() == "vanished" {
+    let scope = if env::var("INIT_SCOPE").unwrap() == "project" {
+        Scope::Project
+    } else {
+        Scope::User
+    };
+    let scan;
+    let plan = if scope == Scope::Project && action == Action::Remove {
+        let target = PathBuf::from(env::var_os("INIT_TARGET").unwrap());
+        catalog
+            .project_removals(&paths)
+            .into_iter()
+            .find(|plan| matches!(plan.preview().next(),Some(Preview::File(path)) if path==target))
+    } else {
+        scan = catalog
+            .scan_host(
+                &id,
+                &paths,
+                scope,
+                Some(if action == Action::Remove {
+                    Profile::Local
+                } else {
+                    profile
+                }),
+            )
+            .await;
+        if matches!(
+            env::var("INIT_FIXTURE").unwrap().as_str(),
+            "lost-probe" | "vanished"
+        ) {
             fs::rename("../agent & tools", "../gone").unwrap();
         }
+        catalog.plan(&id, &paths, scope, &scan, action).await
+    };
+    let result = if let Some(plan) = plan {
+        let mut preview = plan.preview().map(|step| match step {
+            Preview::File(path) => path.to_string_lossy().into_owned(),
+            Preview::Command(command) => command,
+        });
         let result = plan.execute().await;
         let (outcome, error) = match &result.outcome {
             Outcome::Success => ("success", None),
@@ -256,14 +621,25 @@ async fn isolated_commands() {
             Outcome::Removed => ("removed", None),
             Outcome::Absent => ("not_configured", None),
             Outcome::VerificationFailed(_) => ("verification_failed", None),
-            Outcome::Failed(message) => ("failed", Some(message)),
+            Outcome::Failed(message) => ("failed", Some(message.as_str())),
+            Outcome::FileFailed(file::Error::InvalidConfig) => ("failed", Some("invalid_config")),
+            Outcome::FileFailed(error) => panic!("{error:?}"),
         };
         let changes: Vec<_> = result
             .changes
             .iter()
-            .map(|change| {
-                let effect = if change.ran { "ran" } else { "unchanged" };
-                json!({"kind":"command","command":change.command,"change":effect})
+            .map(|change| match change {
+                Change::Command { command, ran } => {
+                    // Failed cleanup steps produce a warning instead of a change.
+                    assert!(preview.any(|step| &step == command));
+                    let effect = if *ran { "ran" } else { "unchanged" };
+                    json!({"kind":"command","command":command,"change":effect})
+                }
+                Change::File { path, change } => {
+                    assert_eq!(preview.next().unwrap(), path.to_string_lossy());
+                    let effect = format!("{change:?}").to_lowercase();
+                    json!({"kind":"config-file","path":path,"change":effect})
+                }
             })
             .collect();
         let verification = if let Outcome::VerificationFailed(state) = result.outcome {
@@ -292,8 +668,8 @@ async fn isolated_commands() {
     fs::write("result.json", serde_json::to_vec(&result).unwrap()).unwrap();
 }
 
-#[test]
-fn command_plans_only_cover_checked_cli_routes() {
+#[tokio::test]
+async fn plans_cover_supported_routes() {
     let catalog = Catalog::load();
     let temp = tempfile::tempdir().unwrap();
     let paths = Paths {
@@ -304,27 +680,43 @@ fn command_plans_only_cover_checked_cli_routes() {
     for (id, host) in &catalog.hosts {
         for scope in [Scope::User, Scope::Project] {
             for profile in [Profile::Local, Profile::Remote] {
-                let cli = catalog
-                    .route(host, &paths, scope, profile)
-                    .is_some_and(|route| route.method == Method::Cli);
+                let route = catalog.route(host, &paths, scope, profile);
                 for check in [Check::NotConfigured, Check::Disabled, Check::ProbeFailed] {
                     let scan = Scan {
                         profile,
-                        state: State::Checked(check),
+                        state: if route.as_ref().is_some_and(|r| r.directory_url.is_some()) {
+                            State::Manual {
+                                legacy_configured: true,
+                            }
+                        } else {
+                            State::Checked(check)
+                        },
                         available: Some(Available {
                             command: Some("stub".into()),
                         }),
                     };
                     for action in [Action::Remove, Action::Install] {
-                        let eligible = cli
-                            && match check {
-                                Check::ProbeFailed => false,
-                                Check::Disabled => action == Action::Remove,
-                                _ => true,
-                            };
+                        if action == Action::Remove && id == "pi" && scope == Scope::User {
+                            continue;
+                        }
+                        let eligible = route.as_ref().is_some_and(|r| match action {
+                            Action::Install => {
+                                r.directory_url.is_none() && check == Check::NotConfigured
+                            }
+                            Action::Remove if scope == Scope::Project => false,
+                            Action::Remove => {
+                                check != Check::ProbeFailed
+                                    || catalog
+                                        .route(host, &paths, scope, Profile::Local)
+                                        .unwrap()
+                                        .method
+                                        != Method::Cli
+                            }
+                        });
                         assert_eq!(
                             catalog
-                                .command_plan(id, &paths, scope, &scan, action)
+                                .plan(id, &paths, scope, &scan, action)
+                                .await
                                 .is_some(),
                             eligible,
                             "{id} {profile:?} {check:?}"
@@ -334,4 +726,31 @@ fn command_plans_only_cover_checked_cli_routes() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn shared_project_entry_has_one_removal() {
+    let catalog = Catalog::load();
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths {
+        home: temp.path(),
+        cwd: temp.path(),
+        variable: &|_| None,
+    };
+    let project = temp.path().join(".mcp.json");
+    let removals = catalog.project_removals(&paths);
+    let entries: Vec<_> = removals
+        .iter()
+        .filter(|plan| matches!(plan.preview().next(),Some(Preview::File(path)) if path==project))
+        .collect();
+    assert_eq!(entries.len(), 1);
+    fs::write(&project, r#"{"mcpServers":{"GitHits":"x","other":{}}}"#).unwrap();
+    assert!(matches!(
+        entries[0].execute().await.outcome,
+        Outcome::Removed
+    ));
+    assert_eq!(
+        fs::read_to_string(project).unwrap(),
+        r#"{"mcpServers":{"other":{}}}"#
+    );
 }

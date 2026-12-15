@@ -526,17 +526,33 @@ A disabled entry or failed probe on that second check takes precedence
 over the original mismatch. The shared host comparison exercises both
 scopes and all three modes against the TypeScript factories.
 
-The native init executor owns ordered user-level CLI mutations. It builds
+The native init executor orders command and file changes. It builds
 the preview and change list from the same steps. Claude Code and Gemini
 CLI remove legacy integrations before setup in either profile. Claude
 checks the user entry again immediately before removal. Local Codex and
 Amazon Q use their CLI commands, including the detected Q alias. Hosted
-Codex and Q, project files and Pi composites do not use this executor.
+Codex and Q write user files. Project setup writes project files. User
+removal always uses the local catalog definitions. Project removal walks
+the catalog without discovery, deduplicating by path, server map and
+case-insensitive server name so Pi and Claude Code share one removal.
 
-A failed check blocks changes. Disabled entries allow explicit removal
-only. A setup failure preserves earlier changes and stops the sequence.
-During uninstall, failures after a successful removal become warnings.
-A fresh scan verifies successful and unchanged setup and actual removal.
+Pi lists user packages before project packages. Only project setup may
+count either section as evidence of installation. A warning about a
+required scope without a positive list entry leaves the check inconclusive.
+User checks ignore project settings diagnostics. Setup checks
+the adapter again before installing it and then edits the file.
+User removal checks the adapter before any edit, removes the file entry
+first, then removes the adapter and verifies it independently. An absent
+adapter is unchanged. An unsuccessful list without an adapter match
+cannot establish absence. With no executable only the stale file is
+cleaned up. Project removal always leaves the global adapter installed.
+
+Failed setup checks and disabled entries block installation. File removal
+checks key presence independently of the entry's validity. A failed step
+preserves earlier changes and stops the sequence. Legacy CLI cleanup
+failures after a successful removal become warnings. File-only removal
+relies on the transaction's persisted check. A fresh scan verifies
+successful and unchanged setup and user CLI removal.
 The executor returns the observed state on a verification failure so the
 caller can explain the result without losing completed steps.
 
