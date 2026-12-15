@@ -833,7 +833,7 @@ Pass 2 to 30 exact `registry:name@version` arguments. A short version must
 identify a published release. Batches never select a newer prefix match.
 
 ```sh
-githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
+githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21
 githits pkg vulns 'vcpkg:openssl@3.6.1#0' npm:undici@6.29.2 --json
 ```
 

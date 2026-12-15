@@ -18,7 +18,7 @@ from your request and flags unconfirmed releases. JSON keeps your input in
 target and the inspected release in assessment.version (null if unconfirmed).
 Failed lookups set exit status 1 and leave other results on stdout.
 
-Example: githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7"
+Example: githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21"
 )]
 pub(crate) struct VulnerabilityArgs {
     /// Package registry:name[@version], e.g. npm:express@4.17.1.

@@ -181,7 +181,7 @@ const PKG_VULNS_DESCRIPTION = `Show known vulnerabilities for a package, with se
 Pass 2 to 30 exact versions for direct checks in one request. Only --verbose
 and --json apply to batches. Each position costs one lookup, including duplicates.
 Failed lookups set exit status 1 and keep other results in order.
-Example: githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7
+Example: githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21
 
 For one package, CLI text shows every selected direct and transitive advisory row. --verbose expands
 assessment fields without changing the advisory row count. --json returns compact
