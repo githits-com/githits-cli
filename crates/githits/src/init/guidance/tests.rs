@@ -343,15 +343,7 @@ fn compare_init_hosts_guidance() {
                     "{}",
                     String::from_utf8_lossy(&out.stderr)
                 );
-                let mut expected: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
-                // Until the paired CLI change lands, a reference-only repair
-                // is reported as an update to the existing entrypoint.
-                if attempt == 2 && agents.iter().any(|(_, profile)| *profile == Local) {
-                    let root = Path::new(".agents/skills/githits-code");
-                    let old = json!([root.join("SKILL.md"), "skill", "updated"]);
-                    let row = expected.iter_mut().find(|row| **row == old).unwrap();
-                    *row = json!([root.join("references/code-and-docs.md"), "skill", "created"]);
-                }
+                let expected: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
                 let result = if action == "remove" {
                     Plan::uninstall(&ids, &[], scope, &native)
                 } else {
