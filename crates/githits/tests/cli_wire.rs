@@ -5629,23 +5629,38 @@ fn advisory_missing_token_keeps_both_recovery_options() {
 }
 
 #[test]
-fn advisory_ambiguity_keeps_candidates_and_truncation() {
-    let (api, server) = api_fixture_server(
-        "409 Conflict",
-        r#"{"code":"AMBIGUOUS_VULNERABILITY_ID","detail":"Choose an ID.","candidate_ids":["OSV-a","OSV-b"],"candidate_ids_truncated":true}"#,
-    );
-    let output = without_npm_update_check()
-        .env("GITHITS_API_TOKEN", "fixture")
-        .env("GITHITS_PUBLIC_API_URL", api)
-        .args(["vulns", "CVE-valid", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let d =
-        &serde_json::from_slice::<Value>(&output.stdout).unwrap()["results"][0]["diagnostics"][0];
-    assert_eq!(d["candidateIds"], serde_json::json!(["OSV-a", "OSV-b"]));
-    assert_eq!(d["candidateIdsTruncated"], true);
-    server.join().unwrap();
+fn advisory_lookup_problem_keeps_one_detailed_diagnostic_and_ambiguity_candidates() {
+    for (status, code) in [
+        ("404 Not Found", "NOT_FOUND"),
+        ("422 Unprocessable Entity", "AMBIGUOUS_VULNERABILITY_ID"),
+    ] {
+        let mut problem = serde_json::json!({"code":code,"detail":"Lookup summary.","retryable":false,
+          "diagnostics":[{"code":code,"message":"Source diagnostic.","section":"advisory","retryable":false,
+          "path":null,"candidate_ids":null,"candidate_ids_truncated":null}]});
+        if code == "AMBIGUOUS_VULNERABILITY_ID" {
+            problem["candidate_ids"] = serde_json::json!(["OSV-a", "OSV-b"]);
+            problem["candidate_ids_truncated"] = true.into();
+        }
+        let (api, server) = api_fixture_server(status, problem.to_string());
+        let output = without_npm_update_check()
+            .env("GITHITS_API_TOKEN", "fixture")
+            .env("GITHITS_PUBLIC_API_URL", api)
+            .args(["vulns", "CVE-valid", "--json"])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let diagnostics =
+            &serde_json::from_slice::<Value>(&output.stdout).unwrap()["results"][0]["diagnostics"];
+        assert_eq!(diagnostics.as_array().unwrap().len(), 1);
+        let d = &diagnostics[0];
+        assert_eq!(d["message"], "Source diagnostic.");
+        assert_eq!(d["section"], "ADVISORY");
+        if code == "AMBIGUOUS_VULNERABILITY_ID" {
+            assert_eq!(d["candidateIds"], serde_json::json!(["OSV-a", "OSV-b"]));
+            assert_eq!(d["candidateIdsTruncated"], true);
+        }
+    }
 }
 
 #[test]

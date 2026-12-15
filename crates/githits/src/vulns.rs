@@ -186,7 +186,16 @@ impl Lookup {
                 item
             }
             AdvisoryError::Problem(problem) => {
-                let p = problem.common;
+                let mut p = problem.common;
+                // The HTTP summary wraps a source diagnostic. Use the specific
+                // message from this response, never an earlier page or display warning.
+                if let Some(source) = problem
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.path.is_none() && d.code == p.code)
+                {
+                    p.detail.clone_from(&source.message);
+                }
                 let offset = self.packages.as_ref().map_or(0, |p| p.entries.len());
                 if self.packages.is_none() {
                     self.packages = problem.affected_packages;
