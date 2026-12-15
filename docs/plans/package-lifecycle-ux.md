@@ -20,7 +20,7 @@ external gates. No merge, release or deployment is part of implementation.
 
 ## Evidence and contracts
 
-At CLI main 7f19249, dev GraphQL through the configured OSS endpoint returns:
+The pre-integration baseline at CLI main 7f19249 used dev GraphQL through the configured OSS endpoint.
 
 - Django 4.2.1 and 4.2.30 have security end 2026-04-07. The latter at critical
   severity has zero affected and complete coverage. Django 5.2.1 has support
@@ -39,7 +39,7 @@ At CLI main 7f19249, dev GraphQL through the configured OSS endpoint returns:
   cost 510 in verbose. Full verbose passes at 27 and fails at 28. PkgSeer's
   PackageBatch.complexity scales child selections by target count. Preserve
   all 30 positions including duplicates and the shared deadline.
-- Dev REST exposes native info and review lifecycle only. Direct vulnerability
+- Baseline dev REST exposes native info and review lifecycle only. Direct vulnerability
   fields=lifecycle is rejected and batch assessments omit lifecycle.
 
 Use one transport-neutral lifecycle type and selection in core-internal's
@@ -49,8 +49,7 @@ nullable endsOn, stale, securityEvidence[{source, observedAt, endsOn, authority,
 method}] and gaps[{source, reason}]. Follow actual schema nullability.
 The existing injected package service owns I/O. Shared MCP response helpers own
 pure lean JSON projection and width-aware, sanitized ASCII-authored text for
-both clients. Extract the existing info lifecycle helpers rather than duplicating
-them in command handlers. Preserve native scope, publisher warning deduplication,
+both clients. Reuse the extracted package-lifecycle-response.ts helpers in each surface. Preserve native scope, publisher warning deduplication,
 reason bounds, replacement and content safety. No internal checks in output.
 
 In JSON keep the selected support object, including evidence, unresolved dates,
@@ -62,51 +61,12 @@ exact source, authority, method, dates, competing claims and gaps. Select fields
 used by each mode (including structured consumers) and no unrelated milestones.
 Keep null, failed and unmapped selections distinct from affirmative status.
 
-## 1. Warn in direct package vulnerability reports
+## 1. Direct package vulnerability reports
 
-Outcome: published TypeScript CLI and shared MCP responses carry lifecycle on
-the selected vulnerability report. Assume deployed
-GraphQL follows the verified dev schema. No product unknowns. Depends on the
-existing direct GraphQL transport, independent of REST and batch changes.
-
-1. In package-vulnerability-report.ts select lifecycle only on the first list
-   request of the accepted report attempt. Carry it through normalization and
-   VulnerabilityReport to top-level lifecycle beside summary. No reads on
-   evidence continuations, transitive graph requests or individual advisory rows.
-   Leave unrelated transport, pagination and field errors intact.
-2. In package-vulnerabilities-response.ts present the summary, coverage and
-   warning before lengthy rows, including the zero-row return. For fresh
-   END_OF_LIFE with resolved date say whose security support ended, when and
-   that upstream fixes may no longer arrive. Never infer safety or change
-   classification. Normally supported and
-   unmapped cases stay quiet in default security text. Show stale dates as
-   last reported with observation date even with zero findings. Warn about
-   stale EOL as a previous report, explicitly saying current status is
-   unconfirmed. Show conflicting claims as disputed in default text. Show
-   UNKNOWN and stale non-EOL in verbose only unless comparing against EOL. No definitive warning from these states,
-   missing dates or unfamiliar statuses. Independent gaps do not cancel a
-   fresh resolved claim. Preserve advisory gaps separately.
-3. Render native findings once with their own labels. Preserve registry_withdrawn
-   from PACKAGE_NOT_FOUND extensions through the target error and shared mapper
-   as details.reason with existing NOT_FOUND behavior. Allow only this exact
-   reason on that code. Keep the backend withdrawal explanation once.
-   Scope is the package mapper, not the separate code navigation mapper.
-   No security-removal claim.
-4. Verify with focused bun tests using existing mock factories and small synthetic
-   fixtures (about a dozen status/transition cases, no stored live reports).
-   Assert wire selections, response paths, CLI/MCP parity, 40/60/80 columns,
-   color independence, malicious prose sanitization, incomplete and filtered
-   empty results including stale EOL, multi-page, unknown and withdrawal cases.
-   Exercise real dev Django and unmapped controls,
-   CLI/MCP smoke, build and targeted agent:e2e filter workload.
-   Update help, docs/implementation CLI commands, tools, parity, vulnerability
-   docs, smoke assertions and a changes fragment for both packages.
-   Keep descriptor scope stable unless an existing claim becomes incorrect.
-
-Accept when both output modes preserve evidence and exits, a filtered empty
-report warns once, withdrawal stays distinct from a generic miss,
-and normal supported/unmapped reports gain no default support noise. Bound
-implementation to the shared selection, projection and command integration.
+The npm CLI and MCP share [selected release lifecycle output](../implementation/package-vulnerability-assessments.md#selected-release-lifecycle).
+Reports preserve registry warnings, upstream support evidence and advisory
+coverage independently, including filtered zero results. Package errors retain
+the confirmed withdrawal reason.
 
 ## 2. Show support in package info
 
@@ -157,8 +117,10 @@ Outcome: the planned TypeScript vulnerability batch (#768) uses
 packageVulnerabilitiesBatch[].assessment.lifecycle and the native client reads
 the same evidence through REST. Assume public API parity without direct GraphQL
 from Rust. Dependencies are the batch implementation and public API gateway
-work. Actual selectors, rollout and landing order remain unknown until those
-contracts settle. Reorient against main before detailing each independent path.
+work. [Gateway PR #200](https://github.com/githits-com/githits-public-api/pull/200)
+proposes selected_version.lifecycle for info, lifecycle for direct vulnerability
+and review requests, and assessment.lifecycle on batch results. Confirm final
+selectors and rollout on dev before native integration. Reorient against main before detailing each independent path.
 
 ## Delivery and retirement
 
