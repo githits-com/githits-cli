@@ -821,13 +821,24 @@ out of the transport-neutral tool library.
      status lazily through native auth only for usable local MCP changes.
      Keep auth out of manual-only, all-hosted, no-op, guidance-only and
      entirely failed work. Preserve result output before surfacing a
-     keychain read timeout. Test auth states with fakes.
+     keychain read timeout. Keep the status-only interface in auth.
+     An environment override means authenticated. Otherwise use
+     `session::resolve`, which can refresh and save a session. A resolved
+     session means authenticated, absence means required and other errors
+     mean not checked. Test with fakes, including offline expiry, missing
+     client registration and timeout.
    - Interim difference until the paired TypeScript fix immediately
      afterward. If local setup fails and only hosted MCP succeeds, the
      current CLI asks for local sign-in. Report host-managed auth for
-     those successes without querying CLI auth. Preserve the partial
+     those successes without querying CLI auth. Decide both hosted-only
+     and Cursor-only from usable MCP changes. Cursor alone gets
+     `managed_by_cursor` including login and verification commands.
+     Update the setup output contract in the paired fix. Preserve the partial
      failure exit. Assert both versions with Cursor and failed Cline,
      and render text and JSON for the paired fix.
+   - Expose the install and JSON flags in native help, document the
+     staged command in the Rust workspace guide and add a native-only
+     changes fragment with no npm impact.
    - Extend the existing Python CLI comparison for redirected text and
      parsed JSON with independent isolated trees, file-backed empty auth
      stores, stub executables and no live services. Compare both scopes,
