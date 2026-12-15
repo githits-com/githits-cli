@@ -40,6 +40,17 @@ pub(crate) fn has_certificate_directory(paths: &std::ffi::OsStr) -> bool {
     std::env::split_paths(paths).any(|path| !path.as_os_str().is_empty())
 }
 
+fn pem_overrides(file: Option<&std::ffi::OsStr>, dir: Option<&std::ffi::OsStr>) -> (bool, bool) {
+    (file.is_some(), dir.is_some_and(has_certificate_directory))
+}
+
+fn configured_pem_overrides() -> (bool, bool) {
+    pem_overrides(
+        std::env::var_os("SSL_CERT_FILE").as_deref(),
+        std::env::var_os("SSL_CERT_DIR").as_deref(),
+    )
+}
+
 pub(crate) fn client_error(error: &reqwest::Error, context: &str) -> Failure {
     // The Linux platform verifier reports an empty trust store through
     // rustls's General error. reqwest has no typed predicate for this cause.
@@ -50,27 +61,18 @@ pub(crate) fn client_error(error: &reqwest::Error, context: &str) -> Failure {
                 .ends_with("No CA certificates were loaded from the system")
         })
     {
-        return configuration(
-            match (
-                std::env::var_os("SSL_CERT_FILE").is_some(),
-                std::env::var_os("SSL_CERT_DIR")
-                    .as_deref()
-                    .is_some_and(has_certificate_directory),
-            ) {
-                (false, false) => {
-                    "GitHits cannot make secure connections because this system has no trusted certificates. Install the ca-certificates package, or set SSL_CERT_FILE to a trusted PEM certificate bundle."
-                }
-                (true, false) => {
-                    "GitHits found no trusted certificates in SSL_CERT_FILE. Point it to a trusted PEM certificate bundle, or unset it to use the system certificates."
-                }
-                (false, true) => {
-                    "GitHits found no trusted certificates in SSL_CERT_DIR. Point it to a directory of trusted PEM certificates, or unset it to use the system certificates."
-                }
-                (true, true) => {
-                    "GitHits found no trusted certificates in SSL_CERT_FILE or SSL_CERT_DIR. Point them to trusted PEM certificates, or unset both to use the system certificates."
-                }
-            },
-        );
+        return configuration(match configured_pem_overrides() {
+            (false, false) => context,
+            (true, false) => {
+                "GitHits found no trusted certificates in SSL_CERT_FILE. Point it to a trusted PEM certificate bundle, or unset it to use the system certificates."
+            }
+            (false, true) => {
+                "GitHits found no trusted certificates in SSL_CERT_DIR. Point it to a directory of trusted PEM certificates, or unset it to use the system certificates."
+            }
+            (true, true) => {
+                "GitHits found no trusted certificates in SSL_CERT_FILE or SSL_CERT_DIR. Point them to trusted PEM certificates, or unset both to use the system certificates."
+            }
+        });
     }
     configuration(context)
 }
@@ -95,15 +97,11 @@ pub(crate) fn client_builder() -> Result<ClientBuilder, Failure> {
     let (http, https) = scheme_proxies()?;
     let builder = Client::builder().no_proxy();
     #[cfg(target_os = "linux")]
-    let builder = if std::env::var_os("SSL_CERT_FILE").is_none()
-        && std::env::var_os("SSL_CERT_DIR").is_none()
-    {
+    let builder = if configured_pem_overrides() == (false, false) {
         let mut system = rustls_native_certs::load_native_certs();
-        let roots = select_roots(&mut system)
-            .iter()
-            .map(|der| reqwest::Certificate::from_der(der))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| configuration("GitHits could not load trusted certificates."))?;
+        let roots = select_roots(&mut system).iter().map(|der| {
+            reqwest::Certificate::from_der(der).expect("rustls accepts DER certificate bytes")
+        });
         builder.tls_certs_only(roots)
     } else {
         builder
@@ -212,6 +210,22 @@ fn bypasses(target: &Url, entries: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn empty_directory_entries_allow_system_and_bundled_roots() {
+        for value in ["", ":", "::"] {
+            assert_eq!(pem_overrides(None, Some(value.as_ref())), (false, false));
+            assert_eq!(
+                pem_overrides(Some("".as_ref()), Some(value.as_ref())),
+                (true, false)
+            );
+        }
+        assert_eq!(
+            pem_overrides(None, Some(":/roots:".as_ref())),
+            (false, true)
+        );
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
