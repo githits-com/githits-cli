@@ -201,7 +201,9 @@ JSON overview and update output remains the canonical settings object.
 value. Every mutation sends exactly one selective PATCH. JSON batch input is
 intentionally omitted until an atomic multi-setting workflow is required.
 
-Terms acceptance prompts unless `--yes` is supplied. OAuth sessions are
+Terms acceptance prompts unless `--yes` is supplied. In the TypeScript CLI,
+No and Ctrl-D return `{"accepted":false}` in JSON mode. Ctrl-C interrupts
+the command without emitting an answer. OAuth sessions are
 force-refreshed after the write so subsequent requests receive the updated JWT
 claim. Static `GITHITS_API_TOKEN` credentials are not refreshed; their terms
 state is re-evaluated server-side without token refresh. If acceptance succeeds but

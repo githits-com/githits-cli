@@ -1,5 +1,6 @@
 import { TERMS_URL } from "@githits/core-internal";
 import { requireAuth } from "@githits/mcp/internal";
+import { ExitPromptError } from "@inquirer/core";
 import { type Command, InvalidArgumentError } from "commander";
 import { createContainer, type Dependencies } from "../container.js";
 import type { PromptService } from "../services/prompt-service.js";
@@ -133,10 +134,13 @@ export async function settingsTermsAcceptAction(
         "Confirmation required. Review the Terms of Service, then run `githits settings terms accept --yes`.",
       );
     }
-    const accepted = await promptService.confirm(
-      `Accept the GitHits Terms of Service at ${TERMS_URL}?`,
-      false,
-    );
+    const accepted = await promptService
+      .confirm(`Accept the GitHits Terms of Service at ${TERMS_URL}?`, false)
+      .catch((error: unknown) => {
+        if (error instanceof ExitPromptError) return undefined;
+        throw error;
+      });
+    if (accepted === undefined && options.json) return;
     if (!accepted) {
       if (options.json) {
         console.log(JSON.stringify({ accepted: false }));

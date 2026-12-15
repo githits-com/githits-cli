@@ -2779,7 +2779,7 @@ async function runInitAuthentication(
           );
         } catch (err) {
           if (err instanceof ExitPromptError) {
-            console.log("\n  Setup cancelled.\n");
+            console.log("\n  Setup cancelled. No changes made.\n");
             return "cancelled";
           }
           throw err;
@@ -2796,7 +2796,7 @@ async function runInitAuthentication(
         }
         if (authChoice === "cancel") {
           console.log(
-            `\n  Setup cancelled. Run \`${INTERACTIVE_LOGIN_COMMAND}\` to authenticate.\n`,
+            `\n  Setup cancelled. No changes made.\n  Run \`${INTERACTIVE_LOGIN_COMMAND}\` to authenticate.\n`,
           );
           return "cancelled";
         }
@@ -2859,7 +2859,7 @@ async function runInitAuthentication(
       );
     } catch (err) {
       if (err instanceof ExitPromptError) {
-        console.log("\n  Setup cancelled.\n");
+        printInitProse("\n  Setup cancelled. No changes made to your tools.\n");
         return "cancelled";
       }
       throw err;
@@ -2871,7 +2871,7 @@ async function runInitAuthentication(
     }
     if (choice === "cancel") {
       printInitProse(
-        `\n  Setup cancelled. Run \`${INTERACTIVE_LOGIN_COMMAND}\` to authenticate.\n`,
+        `\n  Setup cancelled. No changes made to your tools.\n  Run \`${INTERACTIVE_LOGIN_COMMAND}\` to authenticate.\n`,
       );
       return "cancelled";
     }
