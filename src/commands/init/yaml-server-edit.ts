@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  type CST,
   type Document,
   isMap,
   isScalar,
@@ -73,6 +74,22 @@ function keyComments(source: string, pair: Member, end: number): string {
   );
 }
 
+// A block ending in an implicit null can include the next sibling's
+// comments and indentation in its range. Stop after the field's own line.
+function valueEnd(node: Member["key"]): number {
+  let token: CST.Token | undefined = node.srcToken;
+  while (token?.type === "block-map" || token?.type === "block-seq") {
+    const last: CST.CollectionItem | undefined = token.items.at(-1);
+    if (!last?.value) {
+      const newline = last?.sep?.find((part) => part.type === "newline");
+      if (newline) return newline.offset + newline.source.length;
+      break;
+    }
+    token = last.value;
+  }
+  return node.range[1];
+}
+
 function append(
   source: string,
   map: YAMLMap.Parsed,
@@ -80,7 +97,8 @@ function append(
   unit: number,
   newline: string,
 ): Edit[] {
-  const [start, end] = map.range;
+  const start = map.range[0];
+  const end = valueEnd(map);
   const padding = indent(source, start);
   if (!map.flow) {
     const terminated = source[end - 1] === "\n";
@@ -133,7 +151,8 @@ function replace(
   const edits: Edit[] = [{ start, end, text: name }];
   if (!pair.value || pair.value.range[0] === pair.value.range[1])
     return [...edits, setEmpty(pair, value)];
-  const [from, to] = pair.value.range;
+  const from = pair.value.range[0];
+  const to = valueEnd(pair.value);
   if (
     pair.srcToken?.value?.type === "block-map" ||
     pair.srcToken?.value?.type === "block-seq"
@@ -146,7 +165,10 @@ function replace(
       text: block(value, padding, unit, newline) + suffix,
     });
   } else {
-    edits.push({ start: from, end: to, text: flow(value) });
+    // A quoted JSON key can touch the value separator. Its plain YAML
+    // replacement needs a space before the flow mapping.
+    const gap = source[from - 1] === ":" ? " " : "";
+    edits.push({ start: from, end: to, text: gap + flow(value) });
   }
   return edits;
 }
@@ -159,7 +181,7 @@ function commentStart(source: string, end: number): number {
 
 function removeBlock(source: string, pair: Member, empty: boolean): Edit {
   const start = pairStart(pair);
-  const end = (pair.value ?? pair.key).range[1];
+  const end = valueEnd(pair.value ?? pair.key);
   const text = empty ? "{}" : "";
   const finish =
     source[end - 1] === "\n" ? end - (source[end - 2] === "\r" ? 2 : 1) : end;

@@ -79,6 +79,39 @@ describe("Hermes YAML source edits", () => {
         .replace("command: old", "url: fixture"),
     });
   });
+  it("separates a plain server key from a compact flow value", () => {
+    const source = 'mcp_servers: {"GitHits":{"url":"old"}}';
+    expect(add(source)).toEqual({
+      status: "updated",
+      content: "mcp_servers: {GitHits: { url: fixture }}",
+    });
+  });
+  for (const newline of ["\n", "\r\n"]) {
+    it(`keeps sibling comments after nested empty fields with ${JSON.stringify(newline)}`, () => {
+      const prefix = "mcp_servers:" + newline;
+      const tail = "  # keep" + newline + "  other: {}" + newline;
+      const member = ["  GitHits:", "    env:", "      key: # old", ""].join(
+        newline,
+      );
+      const source = prefix + member + tail;
+      expect(add(source)).toEqual({
+        status: "updated",
+        content:
+          prefix + "  GitHits:" + newline + "    url: fixture" + newline + tail,
+      });
+      expect(remove(source)).toEqual({
+        status: "removed",
+        content: prefix + tail,
+      });
+    });
+  }
+  it("appends before a footer after an empty field in a neighboring server", () => {
+    const prefix = "mcp_servers:\n  other:\n    key:\n";
+    expect(add(prefix + "# footer\n")).toEqual({
+      status: "added",
+      content: prefix + "  GitHits:\n    url: fixture\n# footer\n",
+    });
+  });
   it("replaces a flow member in place and removes variants", () => {
     const source =
       "mcp_servers: {githits: {url: old}, x: 1.00, GitHits: {}} # keep\n";

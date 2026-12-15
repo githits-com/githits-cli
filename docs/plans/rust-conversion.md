@@ -549,9 +549,6 @@ out of the transport-neutral tool library.
      comments and separators in the source gaps between those spans.
      Match explicit keys, implicit nulls, footer comments and empty sections
      in `yaml-server-edit.ts`. Reject edits that change unrelated aliases.
-     Pair two differences with TypeScript fixes. Separate the colon from a
-     compact flow mapping when rewriting the key without quotes, and keep
-     sibling comments after empty nested fields during replacement or removal.
 
    Check the captured inputs into Rust test data. Exercise the current
    TypeScript handlers under isolated homes from `compare_init_hosts_*`

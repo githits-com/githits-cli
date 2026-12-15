@@ -53,3 +53,10 @@
 {"source":"mcp_servers:\n  GitHits: &g # note\n    url: o\n  z: 1\n","entry":null,"expected":"mcp_servers:\n  # note\n  z: 1\n","key":"mcp_servers","name":"GitHits"}
 {"source":"mcp_servers:\n  GitHits: !!map # note\n    url: o\n  z: 1\n","entry":null,"expected":"mcp_servers:\n  # note\n  z: 1\n","key":"mcp_servers","name":"GitHits"}
 {"source":"mcp_servers:\n  GitHits: &g#anchor # note\n    url: o\n  z: 1\n","entry":null,"expected":"mcp_servers:\n  # note\n  z: 1\n","key":"mcp_servers","name":"GitHits"}
+{"source":"mcp_servers: {\"GitHits\":{\"url\":\"old\"}}","key":"mcp_servers","name":"GitHits","entry":{"url":"fixture"},"expected":"mcp_servers: {GitHits: { url: fixture }}"}
+{"source":"mcp_servers: {\"GitHits\":{\"url\":\"old\"}}","key":"mcp_servers","name":"GitHits","entry":null,"expected":"mcp_servers: {}"}
+{"source":"mcp_servers:\n  GitHits:\n    env:\n      key: # old\n  # keep\n  other: {}\n","key":"mcp_servers","name":"GitHits","entry":{"url":"fixture"},"expected":"mcp_servers:\n  GitHits:\n    url: fixture\n  # keep\n  other: {}\n"}
+{"source":"mcp_servers:\n  GitHits:\n    env:\n      key: # old\n  # keep\n  other: {}\n","key":"mcp_servers","name":"GitHits","entry":null,"expected":"mcp_servers:\n  # keep\n  other: {}\n"}
+{"source":"mcp_servers:\r\n  GitHits:\r\n    env:\r\n      key: # old\r\n  # keep\r\n  other: {}\r\n","key":"mcp_servers","name":"GitHits","entry":{"url":"fixture"},"expected":"mcp_servers:\r\n  GitHits:\r\n    url: fixture\r\n  # keep\r\n  other: {}\r\n"}
+{"source":"mcp_servers:\r\n  GitHits:\r\n    env:\r\n      key: # old\r\n  # keep\r\n  other: {}\r\n","key":"mcp_servers","name":"GitHits","entry":null,"expected":"mcp_servers:\r\n  # keep\r\n  other: {}\r\n"}
+{"source":"mcp_servers:\n  other:\n    key:\n# footer\n","key":"mcp_servers","name":"GitHits","entry":{"url":"fixture"},"expected":"mcp_servers:\n  other:\n    key:\n  GitHits:\n    url: fixture\n# footer\n"}
