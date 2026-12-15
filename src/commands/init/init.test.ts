@@ -8597,9 +8597,12 @@ describe("initUninstallAction", () => {
       const output = getLogOutput().join("\n");
       if (scenario === "retained" || scenario === "false absence") {
         expect(output).toContain("Pi still lists pi-mcp-adapter after removal");
+        expect(output).toContain("User packages");
         expect(output).toContain("pi list");
         expect(output).toContain("\n\n  pi remove npm:pi-mcp-adapter");
       }
+      if (scenario === "failed verification")
+        expect(output).toContain("after uninstall");
       if (!blocked && scenario !== "false absence")
         expect(output).toContain("updated");
     });

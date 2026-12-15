@@ -249,7 +249,7 @@ export function formatPiRemovalRecovery(
       : platform === "win32"
         ? `& '${command.replaceAll("'", "''")}'`
         : shellQuoteExact(command);
-  return `Pi still lists pi-mcp-adapter after removal. Remove it, then check that \`${pi} list\` no longer shows it:\n\n  ${pi} remove npm:pi-mcp-adapter`;
+  return `Pi still lists pi-mcp-adapter after removal. Remove it, then check that \`${pi} list\` no longer shows it under User packages:\n\n  ${pi} remove npm:pi-mcp-adapter`;
 }
 
 /** Render a CLI command + args as a copy-pasteable string. */

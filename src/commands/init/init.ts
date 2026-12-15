@@ -3761,7 +3761,14 @@ async function uninstallSelectedAgents(
         execService,
       );
       if (check.status !== "not_configured") {
-        result = { ...result, status: "failed", message: check.message };
+        result = {
+          ...result,
+          status: "failed",
+          message:
+            check.status === "probe_failed"
+              ? `Verification inconclusive after uninstall. ${check.message}`
+              : check.message,
+        };
       }
     } else if (
       result.status === "removed" &&
