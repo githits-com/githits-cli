@@ -38,6 +38,25 @@ fn requires_https_for_non_loopback_overrides_before_loading_credentials() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn empty_certificate_file_override_never_uses_bundled_roots() {
+    let home = tempfile::tempdir().unwrap();
+    let result = Command::new(CLI)
+        .env_clear()
+        .env("HOME", home.path())
+        .env("npm_lifecycle_event", "npx")
+        .env("GITHITS_API_TOKEN", "synthetic-token")
+        .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+        .env("SSL_CERT_FILE", "")
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    let error: Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["code"], "INVALID_ARGUMENT");
+    assert!(error["error"].as_str().unwrap().contains("SSL_CERT_FILE"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn missing_trusted_roots_explain_how_to_configure_tls() {
     let home = tempfile::tempdir().unwrap();
     for (args, file, dir) in [

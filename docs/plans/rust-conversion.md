@@ -1195,7 +1195,10 @@ and parent-shell fallback. See the [request session contract](../implementation/
 ### Native TLS trust
 
 The native CLI uses OS roots and retains certificate and hostname verification.
-Linux supports PEM file and directory overrides.
+Linux uses bundled Mozilla roots only when the platform has no usable roots
+and no PEM override is active. Ignore empty directory entries, but treat an
+empty certificate file setting as an override. Keep overrides authoritative and
+never add bundled roots to a populated store.
 See the [native TLS contract](../implementation/config.md#native-tls-trust).
 
 ### Isolated agent evals
@@ -1249,7 +1252,9 @@ Use one static musl executable per Linux CPU. The ARM64 prototype ran on
 Alpine, with comparable loopback package batch times on GNU and musl.
 Prove both final executables have no ELF interpreter or shared-library
 requirements and run each unchanged in pinned Alpine and stock glibc images
-without libdbus. Verify DNS, loopback API requests, system TLS trust and PEM
+without libdbus or a mounted CA bundle. Verify the empty-store case in stock
+Ubuntu and the populated store in Alpine. Verify DNS, loopback API requests,
+system TLS trust and PEM
 overrides with the existing native TLS fixture. Run the private session bus
 Secret Service interoperability fixture against each final executable. A
 failure blocks cutover until the approved Linux targets pass.
@@ -1281,7 +1286,10 @@ failure blocks cutover until the approved Linux targets pass.
    Leave the private CLI package placeholder unchanged. One target table
    drives CI, packaging and launcher mapping. Stage
    `@githits/cli-<os>-<cpu>@V` with npm `os` and `cpu` restrictions, license
-   and only its executable (`bin/githits` or `bin/githits.exe`). Stage
+   and only its executable (`bin/githits` or `bin/githits.exe`). Before public
+   distribution include third-party license notices with the staged license,
+   including the CDLA-Permissive-2.0 text for bundled Mozilla roots on Linux.
+   Verify the notices in each unpacked platform package. Stage
    `githits@V` with exact `optionalDependencies` for every approved target.
    Keep the root Node engine range, public version export and types, package
    metadata, skills and generated assistant assets. Replace the staged bin

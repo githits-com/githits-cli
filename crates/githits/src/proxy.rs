@@ -40,6 +40,17 @@ pub(crate) fn has_certificate_directory(paths: &std::ffi::OsStr) -> bool {
     std::env::split_paths(paths).any(|path| !path.as_os_str().is_empty())
 }
 
+fn pem_overrides(file: Option<&std::ffi::OsStr>, dir: Option<&std::ffi::OsStr>) -> (bool, bool) {
+    (file.is_some(), dir.is_some_and(has_certificate_directory))
+}
+
+fn configured_pem_overrides() -> (bool, bool) {
+    pem_overrides(
+        std::env::var_os("SSL_CERT_FILE").as_deref(),
+        std::env::var_os("SSL_CERT_DIR").as_deref(),
+    )
+}
+
 pub(crate) fn client_error(error: &reqwest::Error, context: &str) -> Failure {
     // The Linux platform verifier reports an empty trust store through
     // rustls's General error. reqwest has no typed predicate for this cause.
@@ -50,34 +61,51 @@ pub(crate) fn client_error(error: &reqwest::Error, context: &str) -> Failure {
                 .ends_with("No CA certificates were loaded from the system")
         })
     {
-        return configuration(
-            match (
-                std::env::var_os("SSL_CERT_FILE").is_some(),
-                std::env::var_os("SSL_CERT_DIR")
-                    .as_deref()
-                    .is_some_and(has_certificate_directory),
-            ) {
-                (false, false) => {
-                    "GitHits cannot make secure connections because this system has no trusted certificates. Install the ca-certificates package, or set SSL_CERT_FILE to a trusted PEM certificate bundle."
-                }
-                (true, false) => {
-                    "GitHits found no trusted certificates in SSL_CERT_FILE. Point it to a trusted PEM certificate bundle, or unset it to use the system certificates."
-                }
-                (false, true) => {
-                    "GitHits found no trusted certificates in SSL_CERT_DIR. Point it to a directory of trusted PEM certificates, or unset it to use the system certificates."
-                }
-                (true, true) => {
-                    "GitHits found no trusted certificates in SSL_CERT_FILE or SSL_CERT_DIR. Point them to trusted PEM certificates, or unset both to use the system certificates."
-                }
-            },
-        );
+        return configuration(match configured_pem_overrides() {
+            (false, false) => context,
+            (true, false) => {
+                "GitHits found no trusted certificates in SSL_CERT_FILE. Point it to a trusted PEM certificate bundle, or unset it to use the system certificates."
+            }
+            (false, true) => {
+                "GitHits found no trusted certificates in SSL_CERT_DIR. Point it to a directory of trusted PEM certificates, or unset it to use the system certificates."
+            }
+            (true, true) => {
+                "GitHits found no trusted certificates in SSL_CERT_FILE or SSL_CERT_DIR. Point them to trusted PEM certificates, or unset both to use the system certificates."
+            }
+        });
     }
     configuration(context)
 }
 
+// Linux's platform verifier uses the same native loader and discards malformed
+// anchors. Select exactly one trust source, even if only one local root works.
+#[cfg(target_os = "linux")]
+fn select_roots(
+    system: &mut rustls_native_certs::CertificateResult,
+) -> &[rustls_pki_types::CertificateDer<'static>] {
+    system
+        .certs
+        .retain(|der| webpki::anchor_from_trusted_cert(der).is_ok());
+    if system.certs.is_empty() {
+        webpki_root_certs::TLS_SERVER_ROOT_CERTS
+    } else {
+        &system.certs
+    }
+}
+
 pub(crate) fn client_builder() -> Result<ClientBuilder, Failure> {
-    let builder = Client::builder().no_proxy();
     let (http, https) = scheme_proxies()?;
+    let builder = Client::builder().no_proxy();
+    #[cfg(target_os = "linux")]
+    let builder = if configured_pem_overrides() == (false, false) {
+        let mut system = rustls_native_certs::load_native_certs();
+        let roots = select_roots(&mut system).iter().map(|der| {
+            reqwest::Certificate::from_der(der).expect("rustls accepts DER certificate bytes")
+        });
+        builder.tls_certs_only(roots)
+    } else {
+        builder
+    };
     let https = https.or_else(|| http.clone());
     let bypass = select("no_proxy", "NO_PROXY", read)
         .map(|(_, value)| value.to_ascii_lowercase())
@@ -182,6 +210,35 @@ fn bypasses(target: &Url, entries: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn empty_directory_entries_allow_system_and_bundled_roots() {
+        for value in ["", ":", "::"] {
+            assert_eq!(pem_overrides(None, Some(value.as_ref())), (false, false));
+            assert_eq!(
+                pem_overrides(Some("".as_ref()), Some(value.as_ref())),
+                (true, false)
+            );
+        }
+        assert_eq!(
+            pem_overrides(None, Some(":/roots:".as_ref())),
+            (false, true)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_an_empty_system_store_uses_bundled_roots() {
+        let bundled = webpki_root_certs::TLS_SERVER_ROOT_CERTS;
+        let mut system = rustls_native_certs::CertificateResult::default();
+        assert_eq!(select_roots(&mut system), bundled);
+        system.certs.push(vec![1, 2, 3].into());
+        assert_eq!(select_roots(&mut system), bundled);
+        system.certs.push(vec![1, 2, 3].into());
+        system.certs.push(bundled[0].clone());
+        assert_eq!(select_roots(&mut system), &bundled[..1]);
+    }
 
     #[test]
     fn lowercase_including_empty_shadows_uppercase() {
