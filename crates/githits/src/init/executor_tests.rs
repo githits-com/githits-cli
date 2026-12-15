@@ -683,6 +683,7 @@ async fn plans_cover_supported_routes() {
                 let route = catalog.route(host, &paths, scope, profile);
                 for check in [Check::NotConfigured, Check::Disabled, Check::ProbeFailed] {
                     let scan = Scan {
+                        config_path: route.as_ref().map(|route| route.path.clone()),
                         profile,
                         state: if route.as_ref().is_some_and(|r| r.directory_url.is_some()) {
                             State::Manual {
