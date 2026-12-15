@@ -97,7 +97,7 @@ entry. The update row names the old key and the JSON change includes
 separately. Setup leaves repeated identical names alone in every mode.
 Distinct case variants require an explicit migration or manual cleanup.
 The file writer repeats the duplicate check on the source it edits so a
-change during confirmation cannot silently merge entries. A blocked host
+change during confirmation cannot silently merge entries. A host blocked by a server name conflict
 gets no guidance writes. The completion summary groups
 hosts by the actual server name for the selected scope.
 For an exact hosted Hermes
@@ -127,7 +127,10 @@ second server. These checks do not apply to uninstall.
 After confirmed removal, the retry pins the chosen
 transport even if the new entry cannot be verified. Gemini has no
 conditional remove or add. An edit saved between the final check and
-Gemini reading the file can be lost.
+Gemini reading the file can be lost. Setup does not lock host settings
+during review or browser sign-in. An entry added under the canonical
+name during that wait can be replaced by the selected setup, including
+Claude Code's remove and add commands.
 
 Staged `installableIds` remains
 MCP-only; `actionableIds` adds guidance repair. The top-level `setupProfile` is

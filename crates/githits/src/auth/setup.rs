@@ -14,7 +14,9 @@ pub(crate) enum Outcome {
     Failed(Failure),
     Unsaved(&'static str),
     LoginNotSaved(String),
-    KeychainUnavailable(String),
+    // A shell override takes precedence over any file setting.
+    KeychainUnavailable(Option<String>),
+    CallbackExpired { no_browser: bool, port: Option<u16> },
     InvalidOverride(&'static str),
 }
 
@@ -82,7 +84,9 @@ fn classify(
             ) =>
         {
             if let Some(path) = store.unavailable_keychain_settings(&error) {
-                Ok(Check::Done(Outcome::KeychainUnavailable(path)))
+                Ok(Check::Done(Outcome::KeychainUnavailable(
+                    super::env_storage_mode().is_none().then_some(path),
+                )))
             } else {
                 recover(error)
             }
@@ -102,6 +106,8 @@ impl Pending {
     ) -> Result<Outcome, Failure> {
         finish(
             self.0.mode,
+            no_browser,
+            port,
             LoginArgs::for_setup(no_browser, port)
                 .sign_in(self.0, write)
                 .await,
@@ -109,13 +115,25 @@ impl Pending {
     }
 }
 
-fn finish(mode: StorageMode, result: Result<LoginOutcome, Failure>) -> Result<Outcome, Failure> {
+fn finish(
+    mode: StorageMode,
+    no_browser: bool,
+    port: Option<u16>,
+    result: Result<LoginOutcome, Failure>,
+) -> Result<Outcome, Failure> {
     match result {
         Ok(LoginOutcome::SignedIn) => Ok(Outcome::SignedIn),
         Ok(LoginOutcome::AlreadySignedIn) => Ok(Outcome::AlreadySignedIn),
+        Err(error) if error.message == super::callback::TIMEOUT_MESSAGE => {
+            Ok(Outcome::CallbackExpired { no_browser, port })
+        }
         Err(error) => {
             if let Some(reason) = super::login::final_save_reason(&error.message) {
-                let reason = if error.code == keychain::READ_TIMEOUT_CODE {
+                let reason = if let Some(io) =
+                    reason.strip_prefix(super::storage::FILE_ERROR_PREFIX)
+                {
+                    format!("{}.", io.trim_end_matches('.'))
+                } else if mode == StorageMode::File || error.code == keychain::READ_TIMEOUT_CODE {
                     reason.to_owned()
                 } else {
                     let mut sentence = format!("{}.", mode.save_failure());
@@ -154,13 +172,33 @@ pub(crate) fn unavailable_keychain_fixture() -> Outcome {
 #[cfg(test)]
 pub(crate) fn refused_final_save() -> Outcome {
     let error = super::login::final_save_failure(refused_keychain_write());
-    finish(StorageMode::Keychain, Err(error)).unwrap()
+    finish(StorageMode::Keychain, false, None, Err(error)).unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn expired_callback_fixture(no_browser: bool, port: Option<u16>) -> Outcome {
+    let error = super::oauth::protocol_error(super::callback::TIMEOUT_MESSAGE);
+    finish(StorageMode::File, no_browser, port, Err(error)).unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn failed_file_save_fixture() -> Outcome {
+    let error = super::storage::file_error(std::io::Error::other("No space left on device"));
+    let error = super::login::final_save_failure(error);
+    finish(StorageMode::File, false, None, Err(error)).unwrap()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::auth::storage::tests::session_fixture;
+
+    fn finish(
+        mode: StorageMode,
+        result: Result<LoginOutcome, Failure>,
+    ) -> Result<Outcome, Failure> {
+        super::finish(mode, false, None, result)
+    }
 
     #[test]
     fn only_a_missing_or_expired_session_goes_to_browser_login() {

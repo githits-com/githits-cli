@@ -338,6 +338,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn expired_callback_keeps_no_browser_and_port() {
+        let outcome = setup::expired_callback_fixture(true, Some(49152));
+        assert!(matches!(
+            outcome,
+            Outcome::CallbackExpired {
+                no_browser: true,
+                port: Some(49152)
+            }
+        ));
+        with_login(Ok(outcome), true).await;
+    }
+
+    #[tokio::test]
+    async fn expired_browser_callback_keeps_installing() {
+        with_login(Ok(setup::expired_callback_fixture(false, None)), true).await;
+    }
+
+    #[tokio::test]
+    async fn failed_file_save_reports_the_io_error() {
+        let outcome = setup::failed_file_save_fixture();
+        assert!(
+            matches!(&outcome, Outcome::LoginNotSaved(reason) if reason.contains("No space left on device"))
+        );
+        with_login(Ok(outcome), true).await;
+    }
+
+    #[tokio::test]
     async fn invalid_override_installs_without_starting_login() {
         with_login(
             Ok(Outcome::InvalidOverride(

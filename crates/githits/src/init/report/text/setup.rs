@@ -359,6 +359,11 @@ impl<'a> Terminal<'a> {
                 let suffix = if cursor { " (local CLI auth only)" } else { "" };
                 self.task("✓", &format!("{label}{suffix}"), "");
             }
+            Outcome::CallbackExpired { .. } => self.task(
+                "⚠",
+                "Sign-in timed out after 5 minutes. The browser link has expired.",
+                "",
+            ),
             Outcome::KeychainUnavailable(_) => self.task(
                 "⚠",
                 "Could not read your saved GitHits sign-in: the system keychain is unavailable.",
@@ -456,6 +461,7 @@ impl<'a> Terminal<'a> {
                     | Outcome::Unsaved(_)
                     | Outcome::LoginNotSaved(_)
                     | Outcome::KeychainUnavailable(_)
+                    | Outcome::CallbackExpired { .. }
             )
         });
         if !failed || result.changed() || !remote.is_empty() || correction.is_some() {
@@ -486,7 +492,20 @@ impl<'a> Terminal<'a> {
                 "GitHits MCP is configured. "
             };
             match outcome {
-                Outcome::KeychainUnavailable(path) => self.keychain_options(prefix, path),
+                Outcome::KeychainUnavailable(path) => {
+                    self.keychain_options(prefix, path.as_deref())
+                }
+                Outcome::CallbackExpired { no_browser, port } => {
+                    let port = port.map(|p| format!(" --port {p}")).unwrap_or_default();
+                    let login =
+                        |flag: &str| p.command(&format!("npx -y githits@latest login{flag}{port}"));
+                    p.prose(&format!("  {prefix}To get a new sign-in link, run:"));
+                    if !no_browser {
+                        println!("\n    {}\n", login(""));
+                        p.prose("  If the browser did not open or you are using SSH, run:");
+                    }
+                    println!("\n    {}", login(" --no-browser"));
+                }
                 Outcome::InvalidOverride(_) => {
                     p.prose(&format!(
                         "  {prefix}Fix GITHITS_API_TOKEN as shown above, then check your sign-in:"
@@ -547,7 +566,7 @@ impl<'a> Terminal<'a> {
         println!();
     }
 
-    fn keychain_options(&self, prefix: &str, path: &str) {
+    fn keychain_options(&self, prefix: &str, path: Option<&str>) {
         let p = &self.p;
         p.prose(&format!(
             "  {prefix}GitHits can sign in once it can store your sign-in. Choose one:"
@@ -557,10 +576,15 @@ impl<'a> Terminal<'a> {
         println!("\n       {}\n", p.command("npx -y githits@latest login"));
         p.prose("  2. For CI or automation, set GITHITS_API_TOKEN.");
         println!();
-        p.prose(&format!(
-            "  3. To store your sign-in unencrypted on disk, add this to `{path}`, then sign in:"
-        ));
-        println!("\n       [auth]\n       storage = \"file\"\n");
+        if let Some(path) = path {
+            p.prose(&format!(
+                "  3. To store your sign-in unencrypted on disk, add this to `{path}`, then sign in:"
+            ));
+            println!("\n       [auth]\n       storage = \"file\"\n");
+        } else {
+            p.prose("  3. To store your sign-in unencrypted on disk, set GITHITS_AUTH_STORAGE=file in your shell, then sign in.");
+            println!();
+        }
         p.prose("     File storage is plaintext; use it only where local file access is trusted.");
     }
 

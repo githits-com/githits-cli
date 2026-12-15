@@ -409,12 +409,10 @@ impl LockedAuth {
     }
 }
 
-fn file_error(error: io::Error) -> Failure {
-    Failure::new(
-        "UNKNOWN",
-        format!("Could not access file auth: {error}"),
-        false,
-    )
+pub(super) const FILE_ERROR_PREFIX: &str = "Could not access file auth: ";
+
+pub(super) fn file_error(error: io::Error) -> Failure {
+    Failure::new("UNKNOWN", format!("{FILE_ERROR_PREFIX}{error}"), false)
 }
 
 #[cfg(test)]
