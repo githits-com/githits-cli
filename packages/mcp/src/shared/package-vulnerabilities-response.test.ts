@@ -3465,6 +3465,27 @@ describe("selected release security support", () => {
       text.indexOf(report.security!.vulnerabilities![0]!.osvId!),
     );
   });
+  it.each([true, false])(
+    "separates support and coverage notices from excluded examples (complete=%s)",
+    (complete) => {
+      const report = zeroVulnsFixture();
+      report.lifecycle = lifecycle;
+      Object.assign(report.security!, {
+        assessmentComplete: complete,
+        nonAffectingVulnerabilityCount: 1,
+        allVulnerabilityCount: 1,
+        nonAffectingExamples: [
+          { id: "GHSA-example", advisoryPublications: [] },
+        ],
+      });
+      const text = formatPackageVulnerabilitiesTerminal(report);
+      const notice = complete
+        ? "Source: example.org"
+        : "Some advisory results could not be determined.";
+      expect(text).toContain(`${notice}\n\nExcluded example: GHSA-example`);
+      expect(text).not.toContain("\n\n\n");
+    },
+  );
   it("qualifies stale EOL even when there are no findings", () => {
     const text = formatPackageVulnerabilitiesTerminal({
       ...zeroVulnsFixture(),

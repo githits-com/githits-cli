@@ -1376,34 +1376,35 @@ export function formatPackageVulnerabilitiesTerminal(
       lines.push("", lifecycleNotice, ...(corpus.length ? [""] : []));
     lines.push(...corpus);
     if (assessmentNotice) lines.push("", assessmentNotice);
-    if (excluded?.length) lines.push("Non-affecting examples:", ...excluded);
+    const evidence: string[] = [];
+    if (excluded?.length) evidence.push("Non-affecting examples:", ...excluded);
     if (!verbose && sample?.length) {
       const example = compactExample(sample, payload.version);
       const identity = sanitizeIdentity(example.id);
       const source = example.sourcePublisher
         ? ` (${sanitizeIdentity(example.sourcePublisher)}${example.sourceId ? ` ${sanitizeIdentity(example.sourceId)}` : ""})`
         : "";
-      lines.push(
+      evidence.push(
         ...wrapTerminalProse(`Excluded example: ${identity}${source}`, width),
       );
       if (example.matchingFix)
-        lines.push(
+        evidence.push(
           ...wrapTerminalProse(
             `Source-reported fix: ${sanitizeIdentity(example.matchingFix)}`,
             width,
           ),
         );
-      if (example.advisoryUrl) lines.push(example.advisoryUrl);
+      if (example.advisoryUrl) evidence.push(example.advisoryUrl);
     }
     if (payload.summary.samplePublishers)
-      lines.push(
+      evidence.push(
         ...wrapTerminalProse(
           `Publishers in sample: ${payload.summary.samplePublishers.map(sanitizeIdentity).join(", ")}`,
           width,
         ),
       );
     if (payload.summary.latestAdvisoryModifiedAt)
-      lines.push(
+      evidence.push(
         ...wrapTerminalProse(
           `Latest advisory edit: ${sanitizeIdentity(verbose ? payload.summary.latestAdvisoryModifiedAt : (toIsoDate(payload.summary.latestAdvisoryModifiedAt) ?? payload.summary.latestAdvisoryModifiedAt))}`,
           width,
@@ -1415,15 +1416,20 @@ export function formatPackageVulnerabilitiesTerminal(
       payload.version &&
       payload.summary.assessmentStatus !== "UNSUPPORTED"
     )
-      lines.push(
+      evidence.push(
         ...wrapTerminalProse(
           "Source coverage and feed freshness unavailable.",
           width,
         ),
       );
-    lines.push(
+    evidence.push(
       ...formatAssessmentLines(payload, surface, options.terminalWidth),
     );
+    if (evidence.length) {
+      if (assessmentNotice || (lifecycleNotice && !corpus.length))
+        lines.push("");
+      lines.push(...evidence);
+    }
     if (directBlock) lines.push("", directBlock);
     if (relatedBlock) lines.push("", relatedBlock);
 
