@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const CLI: &str = env!("CARGO_BIN_EXE_githits");
 const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
@@ -68,6 +68,201 @@ fn kernel_org_target_guidance_precedes_client_configuration() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn parser_errors_match_the_typescript_json_envelope_across_commands() {
+    for (args, message) in [
+        (
+            "unknown-command --json",
+            "error: unknown command 'unknown-command'",
+        ),
+        ("pkg nope --json", "error: unknown command 'nope'"),
+        ("pkg in🦀🦀 --json", "error: unknown command 'in🦀🦀'"),
+        (
+            "pkg info --versoin --json",
+            "error: unknown option '--versoin'\n(Did you mean --version?)",
+        ),
+        (
+            "pkg info npm:x --bad --json --package",
+            "error: option '--package <spec>' argument missing",
+        ),
+        (
+            "resolve a --json --bad -n",
+            "error: option '-n, --limit <n>' argument missing",
+        ),
+        ("login foo --json", "error: unknown option '--json'"),
+        ("login --json --bogus", "error: unknown option '--json'"),
+        ("login --bogus --json", "error: unknown option '--bogus'"),
+        ("grep pat -zq --json", "error: unknown option '-zq'"),
+        ("pkg info foo -vzq --json", "error: unknown option '-zq'"),
+        (
+            "pkg info🦀 --json",
+            "error: unknown command 'info🦀'\n(Did you mean info?)",
+        ),
+        (
+            "pkg info npm:express --json --bad --bad=abc",
+            "error: unknown option '--bad'",
+        ),
+        ("mcp strat --bad --json", "error: unknown option '--bad'"),
+        (
+            "resolve --json express -- --verbose",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "resolve --json express -",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "resolve --json -vq context first extra",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "resolve --json express react --query",
+            "error: option '-q, --query <text>' argument missing",
+        ),
+        (
+            "login --json --port --",
+            "error: option '--port <port>' argument '--' is invalid. Port must be an integer between 1 and 65535.",
+        ),
+        (
+            "pkg inof --json",
+            "error: unknown command 'inof'\n(Did you mean info?)",
+        ),
+        ("auth nope --json", "error: unknown command 'nope'"),
+        ("--json pkg info", "error: unknown option '--json'"),
+        ("--bad --json", "error: unknown option '--bad'"),
+        (
+            "code diff --unknown-option --json",
+            "error: unknown option '--unknown-option'",
+        ),
+        (
+            "auth status --zzzz --json",
+            "error: unknown option '--zzzz'",
+        ),
+        (
+            "pkg info --verbse --json",
+            "error: unknown option '--verbse'\n(Did you mean --verbose?)",
+        ),
+        (
+            "pkg info --json --invalid=abc",
+            "error: unknown option '--invalid=abc'",
+        ),
+        ("pkg deps --json", "error: missing required argument 'spec'"),
+        (
+            "pkg vulns --json",
+            "error: missing required argument 'spec'",
+        ),
+        (
+            "pkg changelog --json",
+            "error: missing required argument 'spec'",
+        ),
+        ("resolve --json", "error: missing required argument 'name'"),
+        (
+            "resolve --query q a b --json",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "pkg info foo bar --json",
+            "error: too many arguments for 'info'. Expected 1 argument but got 2.",
+        ),
+        (
+            "doctor foo --json",
+            "error: too many arguments for 'doctor'. Expected 0 arguments but got 1.",
+        ),
+        (
+            "pkg info --json --package",
+            "error: option '--package <spec>' argument missing",
+        ),
+        (
+            "resolve a --json -n",
+            "error: option '-n, --limit <n>' argument missing",
+        ),
+        (
+            "research --json --source-format",
+            "error: option '--source-format <format>' argument missing",
+        ),
+        (
+            "login --json --port bad",
+            "error: option '--port <port>' argument 'bad' is invalid. Port must be an integer between 1 and 65535.",
+        ),
+        (
+            "login --json --port",
+            "error: option '--port <port>' argument missing",
+        ),
+        (
+            "login --port --json",
+            "error: option '--port <port>' argument '--json' is invalid. Port must be an integer between 1 and 65535.",
+        ),
+        (
+            "search q --in npm:x --source bad --json",
+            "Unsupported source 'bad'.",
+        ),
+        (
+            "search q --in npm:x --category bad --json",
+            "error: option '--category <category>' argument 'bad' is invalid. Allowed choices are callable, type, module, data, documentation.",
+        ),
+    ] {
+        let output = without_npm_update_check()
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args}");
+        assert!(output.stdout.is_empty(), "{args}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&stderr).unwrap_or_else(|_| panic!("{args}: {stderr}")),
+            serde_json::json!({"error":message,"code":"INVALID_ARGUMENT","retryable":false}),
+            "{args}"
+        );
+    }
+}
+
+#[test]
+fn missing_option_values_before_a_flag_use_public_labels() {
+    // Clap treats --json as a flag here, even when Commander consumes it as a value.
+    for (args, label) in [
+        ("resolve a -n --json", "-n, --limit <n>"),
+        (
+            "search q --in npm:x --category --json",
+            "--category <category>",
+        ),
+    ] {
+        let output = without_npm_update_check()
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr).unwrap()["error"],
+            format!("error: option '{label}' argument missing")
+        );
+    }
+}
+
+#[test]
+fn json_parser_errors_exit_one_even_with_closed_stderr() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = without_npm_update_check()
+        .args(["unknown-command", "--json"])
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn unknown_commands_without_json_keep_native_usage() {
+    let output = without_npm_update_check()
+        .arg("unknown-command")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("unrecognized subcommand 'unknown-command'"));
+    assert!(stderr.contains("Usage: githits"));
 }
 
 #[test]
@@ -178,7 +373,7 @@ fn grep_cli_rejects_wait_outside_the_advertised_range() {
 }
 
 #[test]
-fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
+fn grep_cli_accepts_hyphen_values_and_checks_arguments_before_auth() {
     for (flag, value, message) in [
         (
             "-A",
@@ -220,75 +415,73 @@ fn grep_cli_accepts_hyphen_values_and_checks_auth_before_arguments() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(error["code"], "AUTH_REQUIRED");
+    assert_eq!(error["code"], "INVALID_ARGUMENT");
+    assert!(error["error"].as_str().unwrap().contains("--wait"));
 }
 
 #[test]
-fn auth_storage_errors_identify_the_source_and_invalid_setting() {
-    struct ConfigFixture(PathBuf);
-    impl Drop for ConfigFixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let config_root = std::env::temp_dir().join(format!(
-        "githits-cli-{}-{}-auth-config",
-        std::process::id(),
-        timestamp.as_nanos(),
-    ));
-    std::fs::create_dir(&config_root).unwrap();
-    let fixture = ConfigFixture(config_root);
-    let config_root = &fixture.0;
-    let config_dir = config_root.join("githits");
-    std::fs::create_dir(&config_dir).unwrap();
-    let config_file = config_dir.join("config.toml");
-    let invalid = " invalid-storage-fixture ";
-    let mode_error = format!(
-        "Invalid auth storage mode \"{invalid}\". Use \"keychain\" or \"file\". File mode stores OAuth credentials unencrypted on disk."
-    );
-    let path = config_file.display();
+fn auth_storage_errors_identify_the_setting_without_quoting_input() {
+    let home = tempfile::tempdir().unwrap();
+    let config_file = home.path().join("githits").join("config.toml");
+    std::fs::create_dir(config_file.parent().unwrap()).unwrap();
+    let invalid = "SENTINEL_PRIVATE_VALUE";
+    let mode_error = r#"must be "keychain" or "file". With "file", your GitHits sign-in is stored unencrypted on disk."#;
+    let path = PathBuf::from("~").join("githits").join("config.toml");
+    let path = path.display();
     let cases = [
         (
             invalid,
-            String::new(),
-            format!("Invalid GITHITS_AUTH_STORAGE: {mode_error}"),
+            Some(Vec::new()),
+            format!("`GITHITS_AUTH_STORAGE` {mode_error}"),
         ),
         (
             "",
-            format!("[auth]\nstorage = \"{invalid}\""),
-            format!("Invalid GitHits config at {path}: {mode_error}"),
+            Some(format!("[auth]\nstorage = \"{invalid}\"").into_bytes()),
+            format!("`auth.storage` in `{path}` {mode_error}"),
         ),
         (
             "",
-            "[auth]\nstorage = malformed-fixture".into(),
+            Some(format!("[auth]\r\n\"🌿\" = {invalid}").into_bytes()),
             format!(
-                "Cannot parse GitHits config at {path}: string values must be quoted, expected literal string at line 2, column 11"
+                "Your GitHits settings file `{path}` is not valid TOML (line 2, column 8). Fix the file, then run the command again."
+            ),
+        ),
+        (
+            "",
+            Some(vec![0xff, 0xfe, b'[', 0]),
+            format!(
+                "Your GitHits settings file `{path}` is not valid UTF-8 text. Save it as UTF-8, then run the command again."
+            ),
+        ),
+        (
+            "",
+            None,
+            format!(
+                "Could not read your GitHits settings file `{path}`. Check that the path points to a file you can read, then run the command again."
             ),
         ),
     ];
-    let outputs = cases.map(|(mode, raw_toml, expected)| {
-        std::fs::write(&config_file, raw_toml).unwrap();
-        let output = without_npm_update_check()
+    for (mode, raw_toml, expected) in cases {
+        if let Some(contents) = raw_toml {
+            std::fs::write(&config_file, contents).unwrap();
+        } else {
+            std::fs::remove_file(&config_file).unwrap();
+            std::fs::create_dir(&config_file).unwrap();
+        }
+        let mut cli = file_auth_cli(home.path(), "http://127.0.0.1:1");
+        cli.env("npm_lifecycle_event", "npx")
+            .env("GITHITS_AUTH_STORAGE", mode);
+        let output = cli
             .args(["pkg", "info", "npm:express", "--json"])
-            .env("GITHITS_ENV", "prod")
-            .env_remove("GITHITS_PUBLIC_API_URL")
-            .env_remove("GITHITS_API_TOKEN")
-            .env("GITHITS_AUTH_STORAGE", mode)
-            .env("XDG_CONFIG_HOME", config_root)
-            .env("APPDATA", config_root)
             .output()
             .unwrap();
-        (output, expected)
-    });
-    for (output, expected) in outputs {
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["code"], "INVALID_ARGUMENT");
         assert_eq!(error["error"], expected);
         assert_eq!(error["retryable"], false);
+        assert!(!error.to_string().contains(invalid));
     }
 }
 
@@ -821,6 +1014,17 @@ fn code_diff_mcp_renders_a_typed_missing_version_action() {
     );
 }
 
+fn initialize_mcp(input: &mut impl Write, output: &mut std::io::Lines<impl BufRead>) {
+    writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"wire","version":"1"}}})).unwrap();
+    let response: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
+    assert_eq!(response["id"], 1);
+    writeln!(
+        input,
+        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+    )
+    .unwrap();
+}
+
 fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
     let mut child = command
         .args(["mcp", "start"])
@@ -831,14 +1035,7 @@ fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
         .unwrap();
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-    writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"wire","version":"1"}}})).unwrap();
-    let response: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
-    assert_eq!(response["id"], 1);
-    writeln!(
-        input,
-        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
-    )
-    .unwrap();
+    initialize_mcp(&mut input, &mut output);
     writeln!(input, "{}", serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
     let response: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
     drop(input);
@@ -1808,6 +2005,280 @@ fn oauth_test_server(
     (url, server)
 }
 
+fn proxy_cli(home: &std::path::Path, proxy: &str) -> Command {
+    let mut cli = file_auth_cli(home, "http://127.0.0.1:1");
+    cli.env("npm_lifecycle_event", "npx")
+        .env("HTTP_PROXY", proxy)
+        .env("NO_PROXY", "")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("ALL_PROXY");
+    #[cfg(not(windows))]
+    for key in ["http_proxy", "https_proxy", "no_proxy", "all_proxy"] {
+        cli.env_remove(key);
+    }
+    cli
+}
+
+#[test]
+fn proxy_configuration_is_lazy_and_redacted() {
+    let home = tempfile::tempdir().unwrap();
+    let cli = || {
+        let mut cli = proxy_cli(
+            home.path(),
+            "ftp://hidden:private@localhost/secret?q#fragment",
+        );
+        cli.env("GITHITS_API_TOKEN", "fake-token")
+            .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1");
+        cli
+    };
+    let local = cli().args(["auth", "token"]).output().unwrap();
+    assert!(local.status.success());
+    assert_eq!(local.stdout, b"fake-token\n");
+    let guide = call_mcp_tool(&mut cli(), "quick_start", serde_json::json!({}));
+    assert!(guide["content"][0]["text"].is_string());
+    let remote = cli()
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(remote.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&remote.stderr).unwrap();
+    assert_eq!(
+        error["error"].as_str().unwrap().to_ascii_uppercase(),
+        "HTTP_PROXY MUST BE AN HTTP:// OR HTTPS:// PROXY URL."
+    );
+    assert!(!String::from_utf8_lossy(&remote.stderr).contains("hidden"));
+}
+
+#[test]
+fn proxy_validation_precedes_login_storage_writes() {
+    let home = tempfile::tempdir().unwrap();
+    let store = home.path().join("githits/auth");
+    save_auth_fixture(&store, "http://127.0.0.1:1", None);
+    let result = proxy_cli(home.path(), "ftp://hidden:private@localhost/secret")
+        .args(["login", "--no-browser", "--force"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .to_ascii_lowercase()
+            .contains("http_proxy must be an http:// or https:// proxy url.")
+    );
+    assert!(result.stdout.is_empty());
+    assert!(!store.join("metadata.json").exists());
+}
+
+#[test]
+fn proxy_routes_oauth_and_accounts_requests() {
+    let home = tempfile::tempdir().unwrap();
+    let scope = "http://127.0.0.1:1";
+    save_auth_fixture(
+        &home.path().join("githits/auth"),
+        scope,
+        Some("2025-01-01T01:00:00.000Z"),
+    );
+    let (proxy, server) = oauth_test_server(|_| {
+        vec![
+            oauth_metadata(scope),
+            (
+                "200 OK",
+                r#"{"access_token":"fake-fresh-access","expires_in":9000}"#.into(),
+            ),
+            ("503 Service Unavailable", "{}".into()),
+        ]
+    });
+    let output = proxy_cli(home.path(), &proxy)
+        .args(["auth", "token"])
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"fake-fresh-access\n");
+    let output = proxy_cli(home.path(), &proxy)
+        .env("GITHITS_ACCOUNTS_URL", scope)
+        .env("GITHITS_API_TOKEN", "fake-token")
+        .args(["settings", "show", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let requests = server.join().unwrap();
+    assert!(requests[0].starts_with(&format!(
+        "GET {scope}/.well-known/oauth-authorization-server "
+    )));
+    assert!(requests[1].starts_with(&format!("POST {scope}/token ")));
+    assert!(requests[2].starts_with(&format!("GET {scope}/functions/v1/settings/me ")));
+}
+
+#[test]
+fn proxy_tunnels_https_api_with_http_fallback_and_redacts_failures() {
+    let home = tempfile::tempdir().unwrap();
+    let (proxy, server) =
+        oauth_test_server(|_| vec![("407 Proxy Authentication Required", "{}".into())]);
+    let proxy = format!(
+        "{}/private-path?private-query#private-fragment",
+        proxy.replace("http://", "http://private-user:private-pass@")
+    );
+    let output = proxy_cli(home.path(), &proxy)
+        .env("GITHITS_PUBLIC_API_URL", "https://127.0.0.1:1")
+        .env("ALL_PROXY", "http://127.0.0.1:1")
+        .env("GITHITS_API_TOKEN", "fake-token")
+        .env("GITHITS_DEBUG", "*")
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private-"));
+    let request = &server.join().unwrap()[0];
+    assert!(request.starts_with("CONNECT 127.0.0.1:1 "));
+    assert!(
+        request
+            .to_ascii_lowercase()
+            .contains("proxy-authorization: basic ")
+    );
+    assert!(!request.contains("fake-token"));
+}
+
+#[test]
+fn proxy_errors_precede_sign_in_and_expired_status() {
+    let home = tempfile::tempdir().unwrap();
+    let settings = proxy_cli(home.path(), "wrong")
+        .args(["settings", "show", "--json"])
+        .output()
+        .unwrap();
+    let error: Value = serde_json::from_slice(&settings.stderr).unwrap();
+    assert_eq!(error["code"], "INVALID_ARGUMENT");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .to_ascii_lowercase()
+            .contains("http_proxy")
+    );
+    save_auth_fixture(
+        &home.path().join("githits/auth"),
+        "http://127.0.0.1:1",
+        Some("2025-01-01T01:00:00Z"),
+    );
+    let status = proxy_cli(home.path(), "")
+        .env("HTTPS_PROXY", "wrong")
+        .args(["auth", "status"])
+        .output()
+        .unwrap();
+    assert_eq!(status.status.code(), Some(1));
+    assert!(status.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&status.stderr)
+            .to_ascii_lowercase()
+            .contains("https_proxy")
+    );
+}
+
+#[test]
+fn proxy_invalid_all_is_ignored_only_when_needed() {
+    let home = tempfile::tempdir().unwrap();
+    let cli = || {
+        let mut cli = proxy_cli(home.path(), "");
+        cli.env("ALL_PROXY", "socks5://hidden:private@localhost/private")
+            .env("GITHITS_API_TOKEN", "fake-token")
+            .env("GITHITS_DEBUG", "http-request");
+        cli
+    };
+    let (proxy, server) = oauth_test_server(|_| vec![("502 Bad Gateway", "{}".into())]);
+    let https = cli()
+        .env("HTTPS_PROXY", proxy)
+        .env("GITHITS_PUBLIC_API_URL", "https://127.0.0.1:1")
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&https.stderr)
+            .to_ascii_lowercase()
+            .contains("all_proxy")
+    );
+    assert!(server.join().unwrap()[0].starts_with("CONNECT 127.0.0.1:1 "));
+    let (origin, server) = oauth_test_server(|_| vec![("200 OK", EXPRESS.into())]);
+    let direct = cli()
+        .env("GITHITS_PUBLIC_API_URL", origin)
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert!(direct.status.success());
+    assert!(server.join().unwrap()[0].starts_with("GET /"));
+    let debug = String::from_utf8(direct.stderr)
+        .unwrap()
+        .to_ascii_lowercase();
+    assert_eq!(debug.matches("all_proxy").count(), 1);
+    assert!(!debug.contains("hidden") && !debug.contains("private"));
+}
+
+#[test]
+fn proxy_all_is_the_last_fallback() {
+    let home = tempfile::tempdir().unwrap();
+    let (proxy, server) = oauth_test_server(|_| vec![("200 OK", EXPRESS.into())]);
+    let output = proxy_cli(home.path(), "")
+        .env("ALL_PROXY", &proxy)
+        .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+        .env("GITHITS_API_TOKEN", "fake-token")
+        .args(["pkg", "info", "npm:express", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(server.join().unwrap()[0].starts_with("GET http://127.0.0.1:1/"));
+}
+
+#[test]
+fn proxy_bypass_keeps_proxy_authorization_off_the_origin() {
+    for subnet in [true, false] {
+        let home = tempfile::tempdir().unwrap();
+        let (origin, server) = oauth_test_server(|_| vec![("200 OK", EXPRESS.into())]);
+        let output = proxy_cli(home.path(), "http://fixture:password@127.0.0.1:1")
+            .env(
+                "NO_PROXY",
+                format!(
+                    "example.test {}",
+                    if subnet {
+                        "127.0.0.0/8"
+                    } else {
+                        origin.trim_start_matches("http://")
+                    }
+                ),
+            )
+            .env("GITHITS_PUBLIC_API_URL", &origin)
+            .env("GITHITS_API_TOKEN", "fake-token")
+            .args(["pkg", "info", "npm:express", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let request = &server.join().unwrap()[0];
+        assert!(request.starts_with("GET /"));
+        assert!(!request.to_ascii_lowercase().contains("proxy-authorization"));
+    }
+}
+
+#[test]
+fn proxy_update_check_prefers_https_proxy() {
+    let home = tempfile::tempdir().unwrap();
+    let (proxy, server) = oauth_test_server(|_| vec![("502 Bad Gateway", "{}".into())]);
+    // Keep stdio open until the background check connects, independent of the exit flush budget.
+    let mut child = proxy_cli(home.path(), "http://127.0.0.1:1")
+        .env_remove("npm_lifecycle_event")
+        .env_remove("npm_command")
+        .env("HTTPS_PROXY", proxy)
+        .env("GITHITS_DISABLE_SKILL_UPDATE", "1")
+        .args(["mcp", "start"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap()).lines();
+    initialize_mcp(child.stdin.as_mut().unwrap(), &mut stdout);
+    let requests = server.join();
+    drop(child.stdin.take());
+    let output = child.wait_with_output().unwrap();
+    assert!(requests.unwrap()[0].starts_with("CONNECT registry.npmjs.org:443 "));
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+}
+
 fn oauth_metadata(url: &str) -> (&'static str, String) {
     (
         "200 OK",
@@ -1818,6 +2289,48 @@ fn oauth_metadata(url: &str) -> (&'static str, String) {
         })
         .to_string(),
     )
+}
+
+#[test]
+fn refresh_gateway_timeout_survives_truncated_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let scope = format!("http://{}", listener.local_addr().unwrap());
+    let (status, metadata) = oauth_metadata(&scope);
+    let server = std::thread::spawn(move || {
+        let mut discovery = accept_fixture_client(&listener);
+        assert!(
+            read_request(&mut discovery)
+                .starts_with("GET /.well-known/oauth-authorization-server ")
+        );
+        respond(&mut discovery, status, &metadata);
+        drop(discovery);
+        let mut token = accept_fixture_client(&listener);
+        assert!(read_request(&mut token).starts_with("POST /token "));
+        write!(
+            token,
+            "HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort"
+        )
+        .unwrap();
+    });
+    let home = tempfile::tempdir().unwrap();
+    save_auth_fixture(
+        &home.path().join("githits/auth"),
+        &scope,
+        Some("2025-01-02T03:04:05.000Z"),
+    );
+    let output = file_auth_cli(home.path(), &scope)
+        .env("GITHITS_PUBLIC_API_URL", &scope)
+        .env("GITHITS_DISABLE_UPDATE_CHECK", "1")
+        .args(["pkg", "info", "npm:fixture", "--json"])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "TIMEOUT");
+    assert_eq!(error["retryable"], true);
+    assert!(error.get("details").is_none());
 }
 
 #[test]
@@ -1899,7 +2412,10 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                     );
                     assert_eq!(error["code"], "TIMEOUT");
                     assert_eq!(error["retryable"], true);
-                    assert_eq!(message, "GitHits OAuth request timed out.");
+                    assert_eq!(
+                        message,
+                        "The GitHits sign-in service did not respond in time."
+                    );
                 }
                 "forced-rejection" | "forced-gateway" | "forced-network" => {
                     let mut expected_routes = vec![
@@ -1915,14 +2431,22 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                         assert_eq!(error["details"]["authSource"], "server");
                         assert!(!message.contains("may already have been saved"));
                     } else {
-                        assert_eq!(error["code"], "TIMEOUT");
+                        assert_eq!(
+                            error["code"],
+                            if stage == "forced-network" {
+                                "NETWORK"
+                            } else {
+                                "TIMEOUT"
+                            }
+                        );
+                        assert!(error["details"].get("timeoutMs").is_none());
                         assert_eq!(error["retryable"], true);
                         assert_eq!(
                             message,
                             if stage == "forced-network" {
-                                "Could not reach the GitHits OAuth endpoint."
+                                "Could not reach the GitHits sign-in service."
                             } else {
-                                "GitHits OAuth request timed out."
+                                "The GitHits sign-in service did not respond in time."
                             }
                         );
                     }
@@ -1969,6 +2493,52 @@ fn save_auth_fixture(dir: &std::path::Path, scope: &str, expires: Option<&str>) 
 }
 
 #[test]
+fn login_reports_invalid_mcp_configuration_without_auth_recovery() {
+    let home = tempfile::tempdir().unwrap();
+    let result = file_auth_cli(home.path(), "bad-url")
+        .args(["login", "--no-browser"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(result.stderr).unwrap().trim(),
+        "Invalid GITHITS_MCP_URL: enter a full https:// URL. To use the default GitHits service, unset GITHITS_MCP_URL."
+    );
+}
+
+#[test]
+fn login_explains_invalid_service_urls_without_echoing_them() {
+    for (url, reason) in [
+        (
+            "https://fixture@example.test",
+            "a URL with a user name or password",
+        ),
+        ("not-a-url", "an invalid URL"),
+        ("http://example.test", "an insecure URL"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (scope, server) = oauth_test_server(move |_| vec![oauth_metadata(url)]);
+        let result = file_auth_cli(home.path(), &scope)
+            .args(["login", "--no-browser"])
+            .output()
+            .unwrap();
+        assert!(result.stdout.is_empty(), "unexpected login recovery");
+        assert_eq!(result.status.code(), Some(1));
+        let text = String::from_utf8(result.stderr).unwrap();
+        assert!(!text.ends_with("\n\n"));
+        assert!(text.lines().all(|line| line.len() <= 80));
+        assert_eq!(
+            text.lines().collect::<Vec<_>>().join(" "),
+            format!(
+                "Could not start sign-in: the sign-in service returned {reason}. Contact support@githits.com."
+            )
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+}
+
+#[test]
 fn login_rejects_incomplete_registration_without_opening_a_browser() {
     let home = tempfile::tempdir().unwrap();
     let (scope, server) = oauth_test_server(|url| {
@@ -1998,9 +2568,10 @@ fn login_rejects_incomplete_registration_without_opening_a_browser() {
 #[test]
 fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
     let home = tempfile::tempdir().unwrap();
-    let (scope, server) = oauth_test_server(|url| {
+    let scope = String::from("http://127.0.0.1:1");
+    let (proxy, server) = oauth_test_server(|_| {
         vec![
-            oauth_metadata(url),
+            oauth_metadata(&scope),
             (
                 "200 OK",
                 r#"{"client_id":"fake-new-client","client_secret":"fake-new-secret"}"#.into(),
@@ -2016,7 +2587,7 @@ fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = reservation.local_addr().unwrap();
     drop(reservation);
-    let mut child = file_auth_cli(home.path(), &scope)
+    let mut child = proxy_cli(home.path(), &proxy)
         .args(["login", "--force", "--no-browser", "--port"])
         .arg(address.port().to_string())
         .stdout(Stdio::piped())
@@ -2078,7 +2649,8 @@ fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
     );
     assert_eq!(lines.collect::<Vec<_>>(), [""]);
     let requests = server.join().unwrap();
-    assert!(requests[2].starts_with("POST /token "));
+    assert!(requests[1].starts_with(&format!("POST {scope}/register ")));
+    assert!(requests[2].starts_with(&format!("POST {scope}/token ")));
     assert!(requests[2].contains("grant_type=authorization_code"));
 
     assert!(auth_path.is_dir());
@@ -2093,6 +2665,213 @@ fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
     let clients: Value =
         serde_json::from_slice(&std::fs::read(dir.join("client.json")).unwrap()).unwrap();
     assert_eq!(clients["clients"][&scope]["clientId"], "fake-new-client");
+}
+
+#[test]
+fn auth_token_reports_a_closed_output_pipe_without_panicking() {
+    let home = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = file_auth_cli(home.path(), "http://127.0.0.1:1")
+        .env("GITHITS_API_TOKEN", "fake-access")
+        .args(["auth", "token"])
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn environment_token_is_raw_for_export_and_trimmed_for_http_only() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|_| vec![("404 Not Found", "{}".into())]);
+    let run = |args: &[&str]| {
+        file_auth_cli(home.path(), &scope)
+            .env("GITHITS_PUBLIC_API_URL", &scope)
+            .env("GITHITS_API_TOKEN", " fake-access\r\n")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let exported = run(&["auth", "token"]);
+    assert!(exported.status.success());
+    assert_eq!(exported.stdout, b" fake-access\r\n\n");
+    let result = run(&["pkg", "info", "npm:express", "--json"]);
+    assert!(!String::from_utf8_lossy(&result.stderr).contains("AUTH_REQUIRED"));
+    assert_eq!(
+        request_header(&server.join().unwrap()[0], "authorization"),
+        Some("Bearer fake-access")
+    );
+}
+
+#[test]
+fn login_reports_failure_even_with_closed_stderr() {
+    let home = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = file_auth_cli(home.path(), "http://127.0.0.1:1")
+        .env("GITHITS_AUTH_STORAGE", "invalid")
+        .arg("login")
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn non_unicode_environment_token_never_selects_stored_oauth() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let home = tempfile::tempdir().unwrap();
+    let scope = "http://127.0.0.1:1";
+    save_auth_fixture(&home.path().join("githits/auth"), scope, None);
+    for args in [
+        vec!["auth", "token"],
+        vec!["auth", "status"],
+        vec!["research", "why", "--json"],
+    ] {
+        let output = file_auth_cli(home.path(), scope)
+            .env("GITHITS_PUBLIC_API_URL", scope)
+            .env("GITHITS_API_TOKEN", OsString::from_vec(vec![0xff]))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("GITHITS_API_TOKEN must be valid UTF-8."),
+            "{args:?}"
+        );
+        if args.contains(&"--json") {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&stderr).unwrap()["code"],
+                "INVALID_ARGUMENT"
+            );
+        }
+    }
+}
+
+#[test]
+fn auth_token_reports_failure_even_with_closed_stderr() {
+    let home = tempfile::tempdir().unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = file_auth_cli(home.path(), "http://127.0.0.1:1")
+        .args(["auth", "token"])
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn auth_token_refreshes_an_unusable_bearer_with_a_saved_client() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|url| {
+        vec![
+            oauth_metadata(url),
+            (
+                "200 OK",
+                r#"{"access_token":"fake-renewed-access","expires_in":9000}"#.into(),
+            ),
+        ]
+    });
+    let dir = home.path().join("githits/auth");
+    save_auth_fixture(&dir, &scope, None);
+    let path = dir.join("auth.json");
+    let mut store: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    store["tokens"][&scope]["accessToken"] = "".into();
+    std::fs::write(path, store.to_string()).unwrap();
+    let output = file_auth_cli(home.path(), &scope)
+        .args(["auth", "token"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"fake-renewed-access\n");
+    assert!(server.join().unwrap()[1].starts_with("POST /token "));
+}
+
+#[test]
+fn auth_token_and_login_agree_on_unusable_records_without_a_client() {
+    for (access, expiry) in [("", None), ("fake-access", Some("invalid"))] {
+        let (scope, server) = oauth_test_server(|_| vec![("503 Service Unavailable", "{}".into())]);
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("githits/auth");
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = serde_json::json!({"version": 1, "tokens": {scope.as_str(): {
+            "accessToken": access,
+            "refreshToken": "fake-refresh",
+            "expiresAt": expiry,
+            "createdAt": "2025-01-01T00:00:00Z",
+        }}});
+        std::fs::write(dir.join("auth.json"), record.to_string()).unwrap();
+        let output = file_auth_cli(home.path(), &scope)
+            .args(["auth", "token"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert!(
+            output
+                .stderr
+                .starts_with(b"Authentication required to print token.")
+        );
+        let login = file_auth_cli(home.path(), &scope)
+            .arg("login")
+            .output()
+            .unwrap();
+        assert_eq!(login.status.code(), Some(1));
+        assert!(login.stdout.starts_with(b"Starting sign-in..."));
+        assert!(server.join().unwrap()[0].starts_with("GET /.well-known/"));
+    }
+}
+
+#[test]
+fn auth_token_surfaces_invalid_environment_only_when_refresh_needs_it() {
+    let home = tempfile::tempdir().unwrap();
+    let scope = "http://127.0.0.1:1";
+    let dir = home.path().join("githits/auth");
+    let run = |cmd| {
+        file_auth_cli(home.path(), scope)
+            .env("GITHITS_ENV", "development")
+            .args(["auth", cmd])
+            .output()
+            .unwrap()
+    };
+    save_auth_fixture(&dir, scope, None);
+    assert_eq!(run("token").stdout, b"fake-oauth-access\n");
+    save_auth_fixture(&dir, scope, Some("2025-01-01T01:00:00Z"));
+    let output = run("token");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(output.stderr, b"Invalid GITHITS_ENV: use prod or dev.\n");
+    assert_eq!(run("status").stderr, output.stderr);
+}
+
+#[test]
+fn auth_token_recovery_ignores_invalid_public_api_url() {
+    let home = tempfile::tempdir().unwrap();
+    for scope in [None, Some("https://example.test/mcp")] {
+        let mut cli = file_auth_cli(home.path(), "");
+        cli.env_remove("GITHITS_MCP_URL")
+            .env("GITHITS_ENV", "dev")
+            .env("GITHITS_PUBLIC_API_URL", "invalid");
+        if let Some(url) = scope {
+            cli.env("GITHITS_MCP_URL", url);
+        }
+        let output = cli.args(["auth", "token"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains(scope.unwrap_or("https://mcp-dev.githits.com"))
+        );
+    }
 }
 
 #[test]
@@ -2174,6 +2953,11 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
             vec!["auth", "status"],
             false,
         ),
+        (
+            Some("2025-01-01T01:00:00.000Z"),
+            vec!["auth", "token"],
+            false,
+        ),
         (None, vec!["example", "query", "--json"], true),
     ] {
         let home = tempfile::tempdir().unwrap();
@@ -2205,7 +2989,7 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
         let output = file_auth_cli(home.path(), &scope)
             .env("GITHITS_PUBLIC_API_URL", &scope)
             .env("GITHITS_DISABLE_UPDATE_CHECK", "1")
-            .args(args)
+            .args(&args)
             .output()
             .unwrap();
         fs::set_permissions(&dir, writable).unwrap();
@@ -2213,7 +2997,7 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(
             stderr
-                .matches("Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nCould not access file auth")
+                .matches("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. This command continues. Once credential storage is writable, sign in again:\n  githits login --force")
                 .count(),
             1,
             "{stderr}"
@@ -2226,6 +3010,9 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
                 request_header(requests.last().unwrap(), "authorization"),
                 Some("Bearer fake-fresh-access")
             );
+        } else if args == ["auth", "token"] {
+            assert!(output.status.success(), "{stderr}");
+            assert_eq!(output.stdout, b"fake-fresh-access\n");
         } else {
             // The stored record is still the expired one, and status says so.
             assert!(output.status.success(), "{stderr}");
@@ -2361,56 +3148,102 @@ fn auth_status_keeps_transient_failures_and_clears_a_rejected_refresh_token() {
 
 #[test]
 fn expired_credential_distinguishes_transient_oauth_failures_from_rejection() {
-    for (response, code, retryable, cleared) in [
-        (None, "NETWORK", true, false),
+    for (response, code, retryable, cleared, message) in [
+        (
+            None,
+            "NETWORK",
+            true,
+            false,
+            "Could not reach the GitHits sign-in service.",
+        ),
         (
             Some(("503 Service Unavailable", r#"{"error":"invalid_grant"}"#)),
             "BACKEND_ERROR",
             true,
             false,
+            "Could not refresh your GitHits sign-in: the sign-in service returned HTTP 503.",
+        ),
+        (
+            Some(("504 Gateway Timeout", "")),
+            "TIMEOUT",
+            true,
+            false,
+            "The GitHits sign-in service did not respond in time.",
+        ),
+        (
+            Some(("429 Too Many Requests", "")),
+            "RATE_LIMITED",
+            true,
+            false,
+            "Too many GitHits sign-in requests.",
         ),
         (
             Some(("200 OK", "invalid fixture response")),
             "PROTOCOL_ERROR",
             false,
             false,
+            "The GitHits sign-in service returned an incomplete response.",
         ),
         (
             Some(("400 Bad Request", r#"{"error":"invalid_grant"}"#)),
             "AUTH_REQUIRED",
             false,
             true,
+            "Authentication required to print token.",
         ),
     ] {
-        let home = tempfile::tempdir().unwrap();
-        let (scope, server) = oauth_test_server(|url| {
-            // With no token response the listener closes after discovery.
-            let mut responses = vec![oauth_metadata(url)];
-            if let Some((status, body)) = response {
-                responses.push((status, body.into()));
+        for args in [
+            &["auth", "token"][..],
+            &["pkg", "info", "npm:fixture", "--json"][..],
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let (scope, server) = oauth_test_server(|url| {
+                // With no token response the listener closes after discovery.
+                let mut responses = vec![oauth_metadata(url)];
+                if let Some((status, body)) = response {
+                    responses.push((status, body.into()));
+                }
+                responses
+            });
+            let dir = home.path().join("githits/auth");
+            save_auth_fixture(&dir, &scope, Some("2025-01-02T03:04:05.000Z"));
+            let load_store = || -> Value {
+                serde_json::from_slice(&std::fs::read(dir.join("auth.json")).unwrap()).unwrap()
+            };
+            let before = load_store();
+            let result = file_auth_cli(home.path(), &scope)
+                .env("GITHITS_PUBLIC_API_URL", &scope)
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(1));
+            assert!(result.stdout.is_empty());
+            if args[0] == "auth" {
+                let stderr = String::from_utf8(result.stderr).unwrap();
+                assert!(stderr.starts_with(message), "{code}: {stderr}");
+                assert_eq!(stderr.contains("Try again."), retryable, "{code}");
+                assert_eq!(stderr.contains("githits login"), cleared, "{code}");
+                assert_eq!(
+                    stderr.contains("\n\nIf this keeps happening, contact support@githits.com."),
+                    code == "PROTOCOL_ERROR"
+                );
+            } else {
+                let error: Value = serde_json::from_slice(&result.stderr).unwrap();
+                assert_eq!(error["code"], code);
+                assert_eq!(error["retryable"], retryable);
+                assert_eq!(error["details"].get("authSource").is_some(), cleared);
             }
-            responses
-        });
-        let dir = home.path().join("githits/auth");
-        save_auth_fixture(&dir, &scope, Some("2025-01-02T03:04:05.000Z"));
-        let result = file_auth_cli(home.path(), &scope)
-            .env("GITHITS_PUBLIC_API_URL", &scope)
-            .args(["pkg", "info", "npm:fixture", "--json"])
-            .output()
-            .unwrap();
-        assert_eq!(result.status.code(), Some(1));
-        assert!(result.stdout.is_empty());
-        let error: Value = serde_json::from_slice(&result.stderr).unwrap();
-        assert_eq!(error["code"], code);
-        assert_eq!(error["retryable"], retryable);
-        assert_eq!(error["details"].get("authSource").is_some(), cleared);
-        server.join().unwrap();
+            server.join().unwrap();
 
-        let data: Value =
-            serde_json::from_slice(&std::fs::read(dir.join("auth.json")).unwrap()).unwrap();
-        assert_eq!(data["tokens"].get(&scope).is_none(), cleared);
-        assert!(data["tokens"].get("https://other.example.test").is_some());
-        assert_eq!(dir.join("diagnostics.json").exists(), cleared);
+            let data = load_store();
+            if cleared {
+                assert!(data["tokens"].get(&scope).is_none());
+            } else {
+                assert!(data == before, "{code} changed stored credentials");
+            }
+            assert!(data["tokens"].get("https://other.example.test").is_some());
+            assert_eq!(dir.join("diagnostics.json").exists(), cleared);
+        }
     }
 }
 
@@ -2435,6 +3268,33 @@ fn cli_example_validates_operands_before_authentication() {
             serde_json::from_slice::<Value>(&output.stderr).unwrap(),
             serde_json::json!({"code":"INVALID_ARGUMENT","error":message,"retryable":false})
         );
+    }
+}
+
+#[test]
+fn mcp_paid_operands_reject_blanks_before_authentication() {
+    use serde_json::json;
+    for blank in [" ", "\u{85}", "\u{feff}", "\u{3000}\u{feff}"] {
+        for (name, args) in [
+            ("get_example", json!({"query":blank})),
+            ("get_example", json!({"query":"why", "language":blank})),
+            ("research", json!({"question":blank})),
+            ("research", json!({"question":"why", "target":blank})),
+        ] {
+            let result = call_mcp_tool(
+                without_npm_update_check().env("GITHITS_ENV", "invalid"),
+                name,
+                args,
+            );
+            assert_eq!(result["isError"], true);
+            assert!(
+                result["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("non-empty"),
+                "{result}"
+            );
+        }
     }
 }
 
@@ -2580,10 +3440,238 @@ mod research {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn cli_research_interrupt_with_full_debug_pipe() {
+        use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::{Pid, pipe};
+        use std::os::fd::AsFd;
+
+        let (_reader, writer) = pipe().unwrap();
+        let mut writer = std::fs::File::from(writer);
+        loop {
+            let mut fds = [PollFd::new(writer.as_fd(), PollFlags::POLLOUT)];
+            if poll(&mut fds, PollTimeout::ZERO).unwrap() == 0 {
+                break;
+            }
+            writer.write_all(&[0; 4096]).unwrap();
+        }
+        let (url, listener) = listen();
+        let mut child = command(&url)
+            .args(["research", "Why?", "--json"])
+            .env("GITHITS_DEBUG", "http-request")
+            .stderr(writer)
+            .spawn()
+            .unwrap();
+        let mut socket = accept_fixture_client(&listener);
+        read_request(&mut socket);
+        let pid = Pid::from_raw(child.id() as i32);
+        kill(pid, Signal::SIGINT).unwrap();
+        // The API request has been cancelled when the connection closes.
+        let _ = socket.read(&mut [0]);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("blocked HTTP diagnostics prevented cancellation");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = kill(pid, Signal::SIGINT);
+        }
+        assert_eq!(child.wait().unwrap().code(), Some(130));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_research_interrupt_preserves_headers_and_complete_events() {
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::Pid;
+        for mode in ["headers", "result", "error", "closed-stderr", "full-pipe"] {
+            let (url, listener) = listen();
+            let mut cli = command(&url);
+            if mode == "closed-stderr" {
+                cli.env("GITHITS_DEBUG", "http-request");
+            }
+            let mut child = cli
+                .args(["research", "Why?", "--json"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut socket = accept_fixture_client(&listener);
+            read_request(&mut socket);
+            match mode {
+                "closed-stderr" => drop(child.stderr.take()),
+                "full-pipe" => {
+                    let wire = event(
+                        "result",
+                        json!({"display_markdown":"x".repeat(4 * 1024 * 1024)}),
+                    );
+                    reply(&mut socket, STREAM, "", &wire);
+                    // The write has started. Leave the remainder in the pipe.
+                    child.stdout.as_mut().unwrap().read_exact(&mut [0]).unwrap();
+                }
+                _ => {
+                    write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: {STREAM}\r\nX-GitHits-Tool-Call-Id: {RUN}\r\nX-GitHits-Thread-Id: {THREAD}\r\nConnection: close\r\n\r\n").unwrap();
+                    let frame = match mode {
+                        "result" => event("result", json!({"display_markdown":"Answer"})),
+                        "error" => event(
+                            "error",
+                            json!({"status":429,"code":"RATE_LIMITED","detail":"Slow down"}),
+                        ),
+                        _ => String::new(),
+                    };
+                    // Force the client to read the first frame without sending EOF.
+                    socket.write_all(frame.as_bytes()).unwrap();
+                    for _ in 0..1024 {
+                        socket.write_all(&[b':'; 4095]).unwrap();
+                        socket.write_all(b"\n").unwrap();
+                    }
+                }
+            }
+            kill(Pid::from_raw(child.id() as i32), Signal::SIGINT).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while child.try_wait().unwrap().is_none() {
+                if Instant::now() >= deadline {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    panic!("Ctrl-C failed to stop {mode}");
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let result = child.wait_with_output().unwrap();
+            match mode {
+                "result" => {
+                    assert!(result.status.success());
+                    assert!(result.stderr.is_empty());
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&result.stdout).unwrap()["display_markdown"],
+                        "Answer"
+                    );
+                }
+                "error" => {
+                    assert_eq!(result.status.code(), Some(1));
+                    let body: Value = serde_json::from_slice(&result.stderr).unwrap();
+                    assert_eq!(body["code"], "RATE_LIMITED");
+                    assert_eq!(body["tool_call_id"], RUN);
+                    assert_eq!(body["thread_id"], THREAD);
+                }
+                "headers" => {
+                    assert_eq!(result.status.code(), Some(130));
+                    let body: Value = serde_json::from_slice(&result.stderr).unwrap();
+                    assert_eq!(body["thread_id"], THREAD);
+                    assert_eq!(body["tool_call_id"], RUN);
+                    assert!(
+                        body["error"]
+                            .as_str()
+                            .unwrap()
+                            .contains("GitHits received your Research request.")
+                    );
+                }
+                _ => assert_eq!(result.status.code(), Some(130)),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_research_interrupt_only_warns_after_submission() {
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::Pid;
+        use std::os::unix::process::ExitStatusExt;
+
+        for mode in ["auth", "refresh", "text", "json"] {
+            let home = tempfile::tempdir().unwrap();
+            let (url, listener) = listen();
+            let mut cli = if matches!(mode, "auth" | "refresh") {
+                save_auth_fixture(
+                    &home.path().join("githits/auth"),
+                    &url,
+                    (mode == "auth").then_some("2025-01-02T03:04:05.000Z"),
+                );
+                file_auth_cli(home.path(), &url)
+            } else {
+                command(&url)
+            };
+            cli.env("GITHITS_PUBLIC_API_URL", &url)
+                .env("GITHITS_DISABLE_UPDATE_CHECK", "1")
+                .args(["research", "--thread", THREAD, "Continue?"]);
+            if mode == "json" {
+                cli.arg("--json");
+            }
+            let child = cli
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut socket = accept_fixture_client(&listener);
+            let request = read_request(&mut socket);
+            if mode == "auth" {
+                assert!(request.starts_with("GET /.well-known/oauth-authorization-server "));
+            } else {
+                check(
+                    &request,
+                    true,
+                    json!({"thread_id":THREAD,"question":"Continue?", "source_format":"cli"}),
+                );
+            }
+            if mode == "refresh" {
+                respond(
+                    &mut socket,
+                    "401 Unauthorized",
+                    r#"{"code":"AUTHENTICATION_REQUIRED","detail":"Refresh sign-in."}"#,
+                );
+                socket = accept_fixture_client(&listener);
+                assert!(
+                    read_request(&mut socket)
+                        .starts_with("GET /.well-known/oauth-authorization-server ")
+                );
+            }
+            kill(Pid::from_raw(child.id() as i32), Signal::SIGINT).unwrap();
+            let result = child.wait_with_output().unwrap();
+            assert!(result.stdout.is_empty());
+            if mode == "auth" {
+                assert_eq!(result.status.signal(), Some(2));
+                assert!(result.stderr.is_empty());
+                continue;
+            }
+            assert_eq!(result.status.code(), Some(130));
+            if mode == "refresh" {
+                assert!(result.stderr.is_empty());
+                continue;
+            }
+            let message = if mode == "json" {
+                let body: Value = serde_json::from_slice(&result.stderr).unwrap();
+                assert_eq!(body["thread_id"], THREAD);
+                assert_eq!(body["retryable"], false);
+                assert_eq!(body["code"], "CANCELLED");
+                body["error"].as_str().unwrap().to_owned()
+            } else {
+                let text = String::from_utf8(result.stderr).unwrap();
+                assert!(text.contains(&format!("Thread ID: {THREAD}")));
+                text.split_whitespace().collect::<Vec<_>>().join(" ")
+            };
+            assert!(message.contains(
+                "GitHits may have received your Research request. Running it again may use more credits."
+            ));
+            assert!(message.contains(
+                "If your project saves sessions, open Agent sessions at https://app.githits.com/"
+            ));
+            assert!(
+                matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock)
+            );
+        }
+    }
+
     #[test]
     fn cli_research_does_not_repeat_a_failed_or_interrupted_run() {
         for scenario in [
             "thread-missing",
+            "rejected",
+            "upstream",
+            "internal",
             "reset-before-headers",
             "eof",
             "body-closed",
@@ -2602,6 +3690,21 @@ mod research {
                 );
                 match scenario {
                     "reset-before-headers"=>{},
+                    "internal" => respond(
+                        &mut client,
+                        "500 Internal Server Error",
+                        r#"{"code":"INTERNAL_SERVER_ERROR","detail":"Internal failure."}"#,
+                    ),
+                    "upstream" => respond(
+                        &mut client,
+                        "502 Bad Gateway",
+                        r#"{"code":"UPSTREAM_ERROR","detail":"Gateway failure."}"#,
+                    ),
+                    "rejected" => respond(
+                        &mut client,
+                        "422 Unprocessable Entity",
+                        r#"{"code":"NEW_VALIDATION_CODE","detail":"Question rejected."}"#,
+                    ),
                     "thread-missing" => respond(
                         &mut client,
                         "404 Not Found",
@@ -2643,11 +3746,30 @@ mod research {
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
             let expected = match scenario {
                 "thread-missing" => "NOT_FOUND",
+                "rejected" => "INVALID_ARGUMENT",
                 "eof" | "body-closed" | "reset-before-headers" => "NETWORK",
                 _ => "BACKEND_ERROR",
             };
             assert_eq!(error["code"], expected);
-            if matches!(scenario, "eof" | "body-closed" | "reset-before-headers") {
+            if matches!(
+                scenario,
+                "eof" | "body-closed" | "reset-before-headers" | "upstream" | "internal"
+            ) {
+                assert_eq!(error["thread_id"], THREAD);
+                assert_eq!(
+                    error["error"]
+                        .as_str()
+                        .unwrap()
+                        .matches("Running it again may use more credits.")
+                        .count(),
+                    1
+                );
+                assert!(
+                    error["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Agent sessions at https://app.githits.com/")
+                );
                 assert_eq!(error["retryable"], false);
                 assert!(
                     error["error"]
@@ -2655,6 +3777,12 @@ mod research {
                         .unwrap()
                         .contains("The run may have completed.")
                 );
+            }
+            if matches!(
+                scenario,
+                "rejected" | "thread-missing" | "terminal-http-status"
+            ) {
+                assert!(!error["error"].as_str().unwrap().contains("Agent sessions"));
             }
             if scenario == "terminal-http-status" {
                 assert_eq!(error["tool_call_id"], RUN);
@@ -2871,6 +3999,10 @@ mod research {
                 assert_eq!(error["tool_call_id"], RUN);
                 assert!(error["details"].get("timeoutMs").is_none());
                 assert_eq!(
+                    error["error"].as_str().unwrap().contains("Agent sessions"),
+                    retry != Some(true)
+                );
+                assert_eq!(
                     error["error"]
                         .as_str()
                         .unwrap()
@@ -2933,6 +4065,94 @@ mod research {
         }
     }
     #[test]
+    fn research_503_requires_explicit_retry_evidence() {
+        for (code, retry, safe) in [
+            ("UPSTREAM_UNAVAILABLE", None, false),
+            ("UPSTREAM_UNAVAILABLE", Some(false), false),
+            ("UPSTREAM_UNAVAILABLE", Some(true), true),
+            ("QUOTA_UNAVAILABLE", Some(true), true),
+        ] {
+            for stream in [false, true] {
+                let (url, listener) = listen();
+                let server = std::thread::spawn(move || {
+                    let (mut client, _) = listener.accept().unwrap();
+                    read_request(&mut client);
+                    let mut body = json!({"status":503,"code":code,"detail":"Unavailable."});
+                    if let Some(value) = retry {
+                        body["retryable"] = json!(value);
+                    }
+                    if stream {
+                        reply(&mut client, STREAM, &event("error", body), "");
+                    } else {
+                        respond(&mut client, "503 Service Unavailable", &body.to_string());
+                    }
+                });
+                let result = call_mcp_tool(
+                    &mut command(&url),
+                    "research",
+                    json!({"question":"Why?", "thread_id":THREAD,"format":"json"}),
+                );
+                server.join().unwrap();
+                let error: Value =
+                    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(error["retryable"], safe, "{code} {retry:?} stream={stream}");
+                let message = error["error"].as_str().unwrap();
+                assert_eq!(
+                    message.contains("Running it again may use more credits."),
+                    !safe
+                );
+                assert_eq!(message.contains("Agent sessions"), !safe);
+                assert_eq!(error["thread_id"].as_str(), (!safe).then_some(THREAD));
+            }
+        }
+    }
+
+    #[test]
+    fn research_denied_suggests_checking_terms_and_project_access() {
+        for body in [
+            r#"{"code":"FORBIDDEN","detail":"Access denied."}"#,
+            r#"{"code":"UNFAMILIAR","detail":"Access denied."}"#,
+            "",
+        ] {
+            let (url, server) = super::api_fixture_server("403 Forbidden", body);
+            let output = command(&url)
+                .args(["research", "Why?", "--json"])
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "ACCESS_DENIED");
+            assert_eq!(error["retryable"], false);
+            assert_eq!(error["details"]["status"], 403);
+            let message = error["error"].as_str().unwrap();
+            assert!(message.ends_with("\n\n  githits settings terms"));
+            assert!(message.contains("personal token"));
+            assert!(message.contains("project has Research access"));
+        }
+    }
+
+    #[test]
+    fn research_503_retry_after_does_not_authorize_another_submission() {
+        let (url, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            read_request(&mut client);
+            client.write_all(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 17\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let output = command(&url).args(["research", "Why?"]).output().unwrap();
+        server.join().unwrap();
+        let message = String::from_utf8(output.stderr)
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(message.contains(
+            "If your project saves sessions, open Agent sessions at https://app.githits.com/"
+        ));
+        assert!(!message.contains("Try again"));
+    }
+
+    #[test]
     fn research_untyped_gateway_failures_keep_run_identifiers() {
         for status in [500, 502, 503, 504] {
             let (url, listener) = listen();
@@ -2947,7 +4167,7 @@ mod research {
                 .unwrap();
             server.join().unwrap();
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-            assert_eq!(error["retryable"], status == 503);
+            assert_eq!(error["retryable"], false);
             if status == 503 {
                 assert_eq!(error["details"]["retryAfterSeconds"], 17);
             }
@@ -2970,13 +4190,9 @@ mod research {
             assert_eq!(error["thread_id"], THREAD);
             assert_eq!(error["tool_call_id"], RUN);
             assert!(error["details"].get("timeoutMs").is_none());
-            assert_eq!(
-                error["error"]
-                    .as_str()
-                    .unwrap()
-                    .contains("may have completed"),
-                status != 503
-            );
+            let message = error["error"].as_str().unwrap();
+            assert!(message.contains("may have completed"));
+            assert!(message.contains("Agent sessions"));
         }
     }
 
@@ -3176,6 +4392,47 @@ mod research {
     }
 
     #[test]
+    fn mcp_research_denial_keeps_the_terms_command_copyable() {
+        let (url, server) = super::api_fixture_server("403 Forbidden", "");
+        let result = call_mcp_tool(&mut command(&url), "research", json!({"question":"Why?"}));
+        server.join().unwrap();
+        assert!(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("\n\n  githits settings terms")
+        );
+    }
+
+    #[test]
+    fn mcp_interrupted_follow_up_keeps_the_thread_and_dev_destination() {
+        let (url, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            check(
+                &read_request(&mut client),
+                true,
+                json!({
+                    "thread_id":THREAD,"question":"Continue?", "source_format":"mcp"
+                }),
+            );
+        });
+        let result = call_mcp_tool(
+            command(&url).env("GITHITS_ENV", "dev"),
+            "research",
+            json!({"question":"Continue?", "thread_id":THREAD, "format":"json"}),
+        );
+        server.join().unwrap();
+        let error: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(error["thread_id"], THREAD);
+        assert_eq!(error["retryable"], false);
+        assert!(error["error"].as_str().unwrap().contains(
+            "If your project saves sessions, open Agent sessions at https://dev.githits.com/"
+        ));
+    }
+
+    #[test]
     fn mcp_research_returns_typed_target_details_and_ids_without_a_progress_token() {
         let (url, listener) = listen();
         let server = std::thread::spawn(move || {
@@ -3310,7 +4567,7 @@ fn oauth_throttle_reaches_tools_before_and_after_a_bearer_rejection() {
                 assert_eq!(result["code"], "RATE_LIMITED");
                 assert_eq!(result["retryable"], true);
                 assert_eq!(result["details"]["retryAfterSeconds"], 19);
-                assert_eq!(result["error"], "GitHits OAuth request rate limited.");
+                assert_eq!(result["error"], "Too many GitHits sign-in requests.");
             }
         }
     }

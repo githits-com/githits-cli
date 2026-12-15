@@ -1,7 +1,7 @@
-import { TERMS_URL, type TokenProvider } from "@githits/core-internal";
+import { TERMS_URL } from "@githits/core-internal";
 import { requireAuth } from "@githits/mcp/internal";
 import { type Command, InvalidArgumentError } from "commander";
-import { createContainer } from "../container.js";
+import { createContainer, type Dependencies } from "../container.js";
 import type { PromptService } from "../services/prompt-service.js";
 import { PromptServiceImpl } from "../services/prompt-service.js";
 import { createCliFetch } from "../services/proxy-fetch.js";
@@ -37,10 +37,9 @@ export interface SettingsTermsAcceptOptions extends SettingsOptions {
 
 export interface SettingsCommandDependencies {
   settingsService: SettingsService;
-  tokenProvider: TokenProvider;
+  refreshSignIn?: Dependencies["refreshSignIn"];
   hasValidToken: boolean;
   mcpUrl: string;
-  staticApiToken: boolean;
 }
 
 export interface SettingsTermsConfirmation {
@@ -52,8 +51,13 @@ export interface SettingsTermsConfirmation {
 export type SettingsDependenciesFactory =
   () => Promise<SettingsCommandDependencies>;
 
+type SettingsContainer = Pick<
+  Dependencies,
+  "hasValidToken" | "mcpUrl" | "tokenProvider" | "refreshSignIn"
+>;
+
 interface SettingsRegistrationOptions {
-  autoLogin?: (command: Command) => Promise<void>;
+  autoLogin?: (command: Command) => Promise<SettingsContainer | undefined>;
   termsConfirmation?: SettingsTermsConfirmation;
 }
 
@@ -148,13 +152,13 @@ export async function settingsTermsAcceptAction(
   const settings = await deps.settingsService.acceptTerms();
   let tokenRefreshed: boolean | null = null;
   let warning: string | undefined;
-  if (!deps.staticApiToken) {
-    try {
-      tokenRefreshed = (await deps.tokenProvider.forceRefresh()) !== undefined;
-    } catch {
-      tokenRefreshed = false;
-    }
-    if (!tokenRefreshed) warning = REFRESH_FAILURE_WARNING;
+  if (deps.refreshSignIn) {
+    const refreshed = await deps.refreshSignIn().catch(() => undefined);
+    tokenRefreshed = refreshed !== undefined && !refreshed.saveFailure;
+    if (refreshed === undefined) warning = REFRESH_FAILURE_WARNING;
+    // The token manager already reports a failed save on stderr.
+    else if (refreshed.saveFailure && options.json)
+      warning = `Could not save your refreshed GitHits sign-in: ${refreshed.saveFailure}. Once credential storage is writable, run \`githits login --force\`.`;
   }
 
   if (options.json) {
@@ -182,6 +186,7 @@ export function registerSettingsCommand(
   program: Command,
   dependenciesFactory: (
     accountsUrl: string,
+    authenticated?: SettingsContainer,
   ) => Promise<SettingsCommandDependencies> = createSettingsDependencies,
   { autoLogin, termsConfirmation }: SettingsRegistrationOptions = {},
 ): readonly Command[] {
@@ -189,8 +194,8 @@ export function registerSettingsCommand(
     command: Command,
   ): Promise<SettingsCommandDependencies> => {
     const accountsUrl = getAccountsUrl();
-    await autoLogin?.(command);
-    return dependenciesFactory(accountsUrl);
+    const authenticated = await autoLogin?.(command);
+    return dependenciesFactory(accountsUrl, authenticated);
   };
   const settings = program
     .command("settings")
@@ -393,17 +398,17 @@ function formatList(values: string[] | null): string {
 
 async function createSettingsDependencies(
   accountsUrl: string,
+  authenticated?: SettingsContainer,
 ): Promise<SettingsCommandDependencies> {
-  const container = await createContainer();
+  const container = authenticated ?? (await createContainer());
   return {
     settingsService: new SettingsServiceImpl(
       accountsUrl,
       container.tokenProvider,
       createCliFetch(),
     ),
-    tokenProvider: container.tokenProvider,
+    refreshSignIn: container.refreshSignIn,
     hasValidToken: container.hasValidToken,
     mcpUrl: container.mcpUrl,
-    staticApiToken: container.envApiToken !== undefined,
   };
 }

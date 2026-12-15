@@ -127,6 +127,119 @@ def discovery(control):
     return hello, catalog
 
 
+def decline_with_ctrl_d(cli, args, prompts, expected):
+    import select
+
+    with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
+        home = Path(root)
+        (home / ".cursor").mkdir()
+        env = {
+            "HOME": root, "PATH": root, "XDG_CONFIG_HOME": root,
+            "GITHITS_AUTH_STORAGE": "file", "GITHITS_DISABLE_UPDATE_CHECK": "1",
+            "GITHITS_ACCOUNTS_URL": "http://127.0.0.1:1",
+            "GITHITS_MCP_URL": "http://127.0.0.1:1", "NO_COLOR": "1", "TERM": "xterm",
+        }
+        master, slave = terminal(stack)
+        with subprocess.Popen([*cli, *args], cwd=root, env=env, stdin=slave,
+                              stdout=slave, stderr=subprocess.PIPE) as child:
+            slave.close()
+            try:
+                output = b""
+                for prompt, answer in [*prompts, (expected, None)]:
+                    while prompt not in output:
+                        assert select.select([master], [], [], 10)[0], prompt
+                        chunk = master.read(4096)
+                        assert chunk, prompt
+                        output += chunk
+                    if answer is not None:
+                        master.write(answer)
+                assert child.wait(timeout=10) == 0, args
+                assert not child.stderr.read(), args
+                assert not (home / ".cursor" / "mcp.json").exists()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+
+def doctor(cli):
+    import termios
+
+    with tempfile.TemporaryDirectory() as root:
+        env = {
+            "HOME": root, "XDG_CONFIG_HOME": root, "PATH": root,
+            "npm_lifecycle_event": "npx", "NO_COLOR": "1",
+            "GITHITS_AUTH_STORAGE": "keychain",
+        }
+        directory = Path(root) / "githits" / "auth"
+        directory.mkdir(parents=True)
+        url = "https://mcp.githits.com"
+        when = "2026-01-02T03:04:05.000Z"
+
+        def write(name, key, record):
+            (directory / name).write_text(json.dumps({"version": 1, key: {url: record}}))
+
+        invalid = {**env, "GITHITS_ACCOUNTS_URL": "https://accounts.example.test?query"}
+        def render(environment, width):
+            with ExitStack() as stack:
+                master, slave = terminal(stack)
+                termios.tcsetwinsize(slave, (24, width))
+                with subprocess.Popen([*cli, "doctor"], env=environment, stdout=slave) as child:
+                    slave.close()
+                    text = drain(master).decode()
+                    assert child.wait() == 0
+                    return text
+
+        for width in (22, 80):
+            services = render(invalid, width).split("Services:\n")[1].split("Config:")[0]
+            assert "GITHITS_ACCOUNTS_URL:" in services, services
+            assert "remove the user name, password, query and fragment." in " ".join(services.split())
+            accounts = services.split("  Accounts URL:", 1)[1].split("  Code navigation", 1)[0]
+            assert all(len(line) <= width for line in ("  Accounts URL:" + accounts).splitlines())
+
+        if len(cli) == 1:  # Native login rejects user names before discovery.
+            login_env = {**env, "GITHITS_AUTH_STORAGE": "file", "GITHITS_MCP_URL": "https://fixture@example.test"}
+            with ExitStack() as stack:
+                master, slave = terminal(stack)
+                termios.tcsetwinsize(slave, (24, 80))
+                with subprocess.Popen([*cli, "login", "--no-browser"], env=login_env,
+                                      stderr=slave, stdout=subprocess.DEVNULL) as child:
+                    slave.close()
+                    lines = drain(master).decode().splitlines()
+                    assert child.wait() == 1
+            assert "remove the user name and password." in " ".join(lines)
+            assert all(len(line) <= 80 for line in lines), lines
+
+        def recommendations():
+            report = json.loads(subprocess.check_output([*cli, "doctor", "--json"], env=env))
+            assert report["auth"]["files"][0]["token"]["status"] == "present"
+            return report["recommendations"]
+
+        write("auth.json", "tokens", {"accessToken": "fixture", "refreshToken": "fixture",
+                                     "createdAt": when, "expiresAt": None})
+        write("diagnostics.json", "events", {"at": when, "reason": "terminal_invalid_refresh_token"})
+        advice = recommendations()
+        for width in (24, 32, 48, 120):
+            lines = render(env, width).split("Recommendations:\n")[1].splitlines()
+            assert all(len(line) <= width for line in lines), lines
+            assert any("`githits doctor --json`" in line for line in lines)
+            assert all(line.startswith("    ") or line.startswith("  XDG_CONFIG_HOME") or
+                       line.startswith("  GitHits rejected") or line.lstrip().startswith("`") for line in lines), lines
+            if width >= 48:
+                assert sum(not line.startswith("    ") for line in lines) == len(advice)
+                assert " ".join(line.strip() for line in lines) == " ".join(advice)
+            else:
+                assert "".join("".join(lines).split()) == "".join("".join(advice).split())
+            assert all("\n" not in item for item in advice)
+
+        assert any("GitHits rejected your saved sign-in." in line and "githits login" in line for line in advice)
+        env["GITHITS_AUTH_STORAGE"] = "file"
+        assert not any("githits login" in line for line in recommendations())
+        env["GITHITS_AUTH_STORAGE"] = "keychain"
+        write("metadata.json", "sessions", {"createdAt": when, "expiresAt": None,
+                                          "updatedAt": "2026-01-03T03:04:05.000Z"})
+        assert not any("githits login" in line for line in recommendations())
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Run setup comparisons with Python assertions enabled")
@@ -135,6 +248,19 @@ def main():
     native = [str(Path(sys.argv[1]).resolve(strict=True))]
     cases = [(False, False)]
     if os.name != "nt":
+        decline_with_ctrl_d(typescript, ["settings", "terms", "accept"],
+                            [(b"Accept the GitHits Terms", b"\x04")], b"Terms were not accepted.")
+        # Ctrl-A and Ctrl-D edit a nonempty answer. The "no" answer
+        # must still be visible before we submit it with Enter.
+        decline_with_ctrl_d(typescript, ["settings", "terms", "accept"], [
+            (b"Accept the GitHits Terms", b"xno\x01\x04"),
+            (b"N) no", b"\r"),
+        ], b"Terms were not accepted.")
+        steps = []
+        for prompt in [b"User-level config", b"Select which tools", b"Continue with GitHits setup?"]:
+            decline_with_ctrl_d(typescript, ["init", "--remote", "--no-guidance", "--skip-login"],
+                                [*steps, (prompt, b"\x04")], b"Setup cancelled. No changes made.")
+            steps.append((prompt, b"\r"))
         cases.extend([(True, False), (False, True), (True, True)])
         for color in (False, True):
             expected = run(typescript, ["mcp"], True, True, color)
@@ -146,6 +272,10 @@ def main():
             print(f"PASS terminal setup color={color}")
 
     commands = (typescript, native)
+    if os.name != "nt":
+        for cli in commands:
+            doctor(cli)
+        print("PASS doctor recovery and terminal width")
     controls = [run(cli, ["mcp", "start"], False, False) for cli in commands]
     assert discovery(controls[0]) == discovery(controls[1])
     print("PASS mcp start stdin_tty=False stdout_tty=False")

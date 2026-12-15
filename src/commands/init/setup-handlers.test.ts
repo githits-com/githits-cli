@@ -1,4 +1,5 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
+import { parse as parseJsonc } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { version } from "../../../package.json";
@@ -1158,7 +1159,7 @@ describe("mergeServerConfig", () => {
       serverConfig,
     );
     const content = expectAdded(result);
-    const parsed = JSON.parse(content);
+    const parsed = parseJsonc(content, [], { allowTrailingComma: true });
     expect(parsed.mcpServers.other).toEqual({ command: "other" });
     expect(parsed.mcpServers.GitHits).toEqual(serverConfig);
   });
@@ -1185,7 +1186,7 @@ describe("mergeServerConfig", () => {
     expect(error).toContain("not a JSON object");
   });
 
-  it("strips BOM prefix before parsing", () => {
+  it("preserves the original BOM", () => {
     const bom = "\uFEFF";
     const existing = `${bom}{"mcpServers": {}}`;
     const result = mergeServerConfig(
@@ -1195,7 +1196,8 @@ describe("mergeServerConfig", () => {
       serverConfig,
     );
     const content = expectAdded(result);
-    const parsed = JSON.parse(content);
+    expect(content.startsWith(bom)).toBe(true);
+    const parsed = JSON.parse(content.slice(1));
     expect(parsed.mcpServers.GitHits).toEqual(serverConfig);
   });
 
@@ -1213,13 +1215,8 @@ describe("mergeServerConfig", () => {
     expect(parsed.mcpServers.GitHits).toEqual(serverConfig);
   });
 
-  it("outputs 2-space indentation with trailing newline", () => {
-    const result = mergeServerConfig(
-      "{}",
-      "mcpServers",
-      "GitHits",
-      serverConfig,
-    );
+  it("uses two spaces and a trailing newline for new files", () => {
+    const result = mergeServerConfig("", "mcpServers", "GitHits", serverConfig);
     const content = expectAdded(result);
     expect(content).toMatch(/^{\n {2}/); // starts with 2-space indent
     expect(content).toEndWith("}\n"); // trailing newline
@@ -1477,7 +1474,7 @@ describe("removeServerConfig", () => {
     expect(result.status).toBe("parse_error");
   });
 
-  it("supports JSONC and writes canonical JSON", () => {
+  it("preserves JSONC comments and trailing commas", () => {
     const existing = `{
       // comment
       "mcpServers": {
@@ -1488,8 +1485,9 @@ describe("removeServerConfig", () => {
     const content = expectRemoved(
       removeServerConfig(existing, "mcpServers", "GitHits"),
     );
-    expect(content).toEndWith("\n");
-    const parsed = JSON.parse(content);
+    expect(content).toContain("// comment");
+    expect(content).toEndWith("    }");
+    const parsed = parseJsonc(content, [], { allowTrailingComma: true });
     expect(parsed.mcpServers.GitHits).toBeUndefined();
     expect(parsed.mcpServers.other).toEqual({ command: "other" });
   });
@@ -3042,7 +3040,8 @@ describe("executeConfigFileSetup", () => {
     if (typeof writtenContent !== "string") {
       throw new Error("Expected written config content");
     }
-    const parsed = JSON.parse(writtenContent);
+    expect(writtenContent).toContain("// existing server");
+    const parsed = parseJsonc(writtenContent, [], { allowTrailingComma: true });
     expect(parsed.mcpServers.other).toEqual({ command: "other" });
     expect(parsed.mcpServers.GitHits).toEqual(configSetup.serverConfig);
   });

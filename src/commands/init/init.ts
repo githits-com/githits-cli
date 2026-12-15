@@ -488,7 +488,7 @@ function printReadyNextSteps(): void {
   );
   console.log();
   printInitProse(
-    "  • Search, grep, list files, and read exact lines in any repo or package to gather information",
+    "  • Search public dependency source code and read exact lines",
   );
   printInitProse(
     "      -> “How does Next.js implement route prefetching internally?”",
@@ -569,6 +569,7 @@ function printAgenticAuthNotChecked(useColors: boolean): void {
 }
 
 function printNonInteractiveInitGuidance(
+  scopes: InitSetupScope[],
   useColors: boolean,
   commandOptions: StagedCommandOptions,
 ): void {
@@ -580,19 +581,26 @@ function printNonInteractiveInitGuidance(
     "  If you are an AI coding agent helping a user install GitHits:",
   );
   console.log();
-  printInitProse("  1. Ask the user whether GitHits should be installed for:");
-  printInitProse("     - this user account on this machine, or");
-  printInitProse("     - only this project/repo via project-local MCP files.");
+  if (scopes.length === 1) {
+    printInitProse("  1. Use project-level config as requested.");
+  } else {
+    printInitProse(
+      "  1. Ask the user whether GitHits should be installed for:",
+    );
+    printInitProse("     - this user account on this machine, or");
+    printInitProse(
+      "     - only this project/repo via project-local MCP files.",
+    );
+  }
   console.log();
-  printInitProse("  2. For user-level install, run:");
-  console.log(
-    `     ${formatCommand(getAgentDetectCommand("user", commandOptions), useColors)}`,
-  );
-  console.log();
-  printInitProse("     For project-level install, run:");
-  console.log(
-    `     ${formatCommand(getAgentDetectCommand("project", commandOptions), useColors)}`,
-  );
+  printInitProse("  2. Detect tools for the chosen scope:");
+  for (const scope of scopes) {
+    if (scopes.length > 1)
+      printInitProse(`     For ${scope}-level install, run:`);
+    console.log(
+      `     ${formatCommand(getAgentDetectCommand(scope, commandOptions), useColors)}`,
+    );
+  }
   console.log();
   printInitProse("  3. Show the detected tools to the user.");
   console.log();
@@ -608,12 +616,10 @@ function printNonInteractiveInitGuidance(
   );
   console.log();
   printInitProse("  6. Only after approval, run the matching install command:");
-  console.log(
-    `     ${formatCommand(`${getAgentInstallCommand("user")} <ids>${guidanceCommandSuffix(commandOptions)}`, useColors)}`,
-  );
-  console.log(
-    `     ${formatCommand(`${getAgentInstallCommand("project")} <ids>${guidanceCommandSuffix(commandOptions)}`, useColors)}`,
-  );
+  for (const scope of scopes)
+    console.log(
+      `     ${formatCommand(`${getAgentInstallCommand(scope)} <ids>${guidanceCommandSuffix(commandOptions)}`, useColors)}`,
+    );
   console.log();
   printInitProse(
     commandOptions.guidanceRequested
@@ -622,11 +628,12 @@ function printNonInteractiveInitGuidance(
   );
   console.log();
   console.log(`  ${AGENTIC_INIT_YES_WARNING}`);
-  console.log(`  ${getAgenticVerifyInstruction("user", commandOptions)}`);
-  console.log(`  ${getAgenticVerifyInstruction("project", commandOptions)}`);
+  for (const scope of scopes)
+    console.log(`  ${getAgenticVerifyInstruction(scope, commandOptions)}`);
 }
 
 function printNonInteractiveYesRejected(
+  scopes: InitSetupScope[],
   useColors: boolean,
   commandOptions: StagedCommandOptions,
 ): void {
@@ -635,18 +642,15 @@ function printNonInteractiveYesRejected(
   );
   console.error();
   console.error("Use the agent-safe staged flow instead:");
-  console.error(
-    `  ${formatCommand(getAgentDetectCommand("user", commandOptions), useColors)}`,
-  );
-  console.error(
-    `  ${formatCommand(`${getAgentInstallCommand("user")} <ids>${guidanceCommandSuffix(commandOptions)}`, useColors)}`,
-  );
-  console.error(
-    `  ${formatCommand(getAgentDetectCommand("project", commandOptions), useColors)}`,
-  );
-  console.error(
-    `  ${formatCommand(`${getAgentInstallCommand("project")} <ids>${guidanceCommandSuffix(commandOptions)}`, useColors)}`,
-  );
+  for (const scope of scopes) {
+    console.error(
+      `  ${formatCommand(getAgentDetectCommand(scope, commandOptions), useColors)}`,
+    );
+    console.error(
+      `  ${formatCommand(`${getAgentInstallCommand(scope)} <ids>${guidanceCommandSuffix(commandOptions)}`, useColors)}`,
+    );
+    console.error(`  ${getAgenticVerifyInstruction(scope, commandOptions)}`);
+  }
   process.exitCode = 1;
 }
 
@@ -804,7 +808,7 @@ const AUTH_RECOVERY_CHOICES: SelectChoice<InitAuthRecoveryChoice>[] = [
   {
     name: "Continue setup without signing in",
     value: "continue_without_auth",
-    description: `Sign in later with \`${INTERACTIVE_LOGIN_COMMAND}\`.`,
+    description: `Sign in later with\n\`${INTERACTIVE_LOGIN_COMMAND}\`.`,
   },
   { name: "Cancel setup", value: "cancel" },
 ];
@@ -818,7 +822,7 @@ const AUTH_START_CHOICES: SelectChoice<InitAuthStartChoice>[] = [
   {
     name: "Skip for now",
     value: "skip",
-    description: `Finish setup and sign in later with \`${INTERACTIVE_LOGIN_COMMAND}\`.`,
+    description: `Sign in later with\n\`${INTERACTIVE_LOGIN_COMMAND}\`.`,
   },
   { name: "Cancel setup", value: "cancel" },
 ];
@@ -831,10 +835,12 @@ function printSection(title: string, useColors: boolean): void {
   console.log(`  ${colorize("-".repeat(title.length), "dim", useColors)}`);
 }
 
+const hostNames = agentDefinitions.map((agent) => agent.name);
+
 /** Print natural-language init output at the current terminal width. */
 function printInitProse(text: string): void {
   const columns = process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH;
-  for (const line of wrapInitProse(text, columns)) {
+  for (const line of wrapInitProse(text, columns, hostNames)) {
     console.log(line);
   }
 }
@@ -845,7 +851,17 @@ function printTask(
   detail: string | undefined,
   useColors: boolean,
 ): void {
-  const suffix = detail ? `  ${colorize(detail, "dim", useColors)}` : "";
+  const width = process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH;
+  const [first = "", ...rest] = wrapInitProse(
+    `      ${label}`,
+    width,
+    hostNames,
+  );
+  label = first.trimStart();
+  const below =
+    detail && (rest.length || 8 + label.length + detail.length > width);
+  const suffix =
+    detail && !below ? `  ${colorize(detail, "dim", useColors)}` : "";
   if (status === "success") {
     console.log(`    ${success(label, useColors)}${suffix}`);
   } else if (status === "failed") {
@@ -855,14 +871,17 @@ function printTask(
   } else {
     console.log(`    ${colorize("○", "dim", useColors)} ${label}${suffix}`);
   }
+  for (const line of rest) console.log(line);
+  if (below) {
+    for (const line of wrapInitProse(`      ${detail}`, width, hostNames))
+      console.log(colorize(line, "dim", useColors));
+  }
 }
 
 function printInitIntro(useColors: boolean): void {
   console.log(colorizeLogo(GITHITS_ASCII_LOGO, useColors));
-  printInitProse("  Your agent can only read your local codebase.");
-  console.log();
   printInitProse(
-    "  GitHits lets it navigate the open-source code your app depends on.",
+    "  GitHits helps your agent explore the open-source dependencies your app uses.",
   );
   console.log();
   console.log(
@@ -872,16 +891,14 @@ function printInitIntro(useColors: boolean): void {
     "  • Find implementation examples from open-source code, issues, discussions, and pull requests",
   );
   printInitProse(
-    "  • Search, grep, list files, and read exact lines in any repo or package",
+    "  • Search public dependency source code and read exact lines",
   );
   printInitProse(
     "  • Inspect dependency internals, versions, changelogs, and upgrade changes",
   );
   printInitProse("  • Access package documentation");
   console.log();
-  printInitProse(
-    "  No cloning or local indexing required. GitHits handles everything automatically.",
-  );
+  printInitProse("  No cloning or local indexing required.");
   console.log();
   printInitProse(
     "  Works with Cursor, Claude Code, Codex, OpenCode, Pi, VS Code, Windsurf, and more.",
@@ -907,11 +924,16 @@ function printInstallReview(
     console.log(`    Scope: ${scope === "project" ? "Project" : "User"}`);
   }
   if (mcpAgents) {
-    console.log(
+    printInitProse(
       `    MCP tools to configure: ${mcpAgents.length > 0 ? mcpAgents.map((agent) => agent.name).join(", ") : "None"}`,
     );
     if (mcpAgents.length > 0) {
-      console.log(`    MCP transport: ${describeMcpTransport(mcpAgents)}`);
+      printInitProse(`    MCP transport: ${describeMcpTransport(mcpAgents)}`);
+      for (const agent of mcpAgents)
+        if (agent.resolvedSetupCheckStatus === "disabled")
+          printInitProse(
+            `    ${agent.name} is disabled. Setup will fail for this tool and leave its entry unchanged.`,
+          );
       const replacements = mcpAgents.filter(
         (agent) => agent.resolvedSetupCheckStatus === "non_canonical",
       );
@@ -922,17 +944,17 @@ function printInstallReview(
     }
   }
   if (guidanceAgents) {
-    console.log(
+    printInitProse(
       `    Guidance targets: ${guidanceAgents.length > 0 ? guidanceAgents.map((agent) => agent.name).join(", ") : "None"}`,
     );
   }
   if (unchangedAgents.length > 0) {
-    console.log(
+    printInitProse(
       `    Already configured: ${unchangedAgents.map((agent) => agent.name).join(", ")}`,
     );
   }
   if (installSupportingGuidance !== undefined) {
-    console.log(
+    printInitProse(
       `    Supporting instructions: ${installSupportingGuidance ? "Install" : "Do not install"}`,
     );
   }
@@ -1321,13 +1343,18 @@ function createScanProgressReporter(useColors: boolean): ScanProgressReporter {
     return { onProgress: () => {}, finish: () => {} };
   }
 
+  const longestName = Math.max(...hostNames.map((name) => name.length));
   let wrote = false;
   return {
     onProgress: (progress) => {
-      const width = 20;
+      const count = `${progress.completed}/${progress.total}`;
+      const columns = process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH;
+      const fixed = `  Scanning tools [] ${progress.total}/${progress.total} `
+        .length;
+      const width = Math.max(0, Math.min(20, columns - fixed - longestName));
       const filled = Math.round((progress.completed / progress.total) * width);
       const bar = `${colorizeBrand("#".repeat(filled), "primary", useColors)}${"-".repeat(width - filled)}`;
-      const line = `  Scanning tools [${bar}] ${progress.completed}/${progress.total} ${progress.agent.name}`;
+      const line = `  Scanning ${width ? `tools [${bar}] ` : ""}${count} ${progress.agent.name}`;
       process.stdout.write(`\r\x1b[2K${line}`);
       wrote = true;
     },
@@ -1409,6 +1436,7 @@ function describeMcpTransport(agents: AgentDefinition[]): string {
 
 function buildInitAgentChoices(
   detection: StagedDetection,
+  scan: ScanResult,
 ): CheckboxChoice<string>[] {
   return detection.entries
     .filter((entry) => entry.status !== "not_detected")
@@ -1430,11 +1458,16 @@ function buildInitAgentChoices(
           checked: true,
         };
       if (entry.status === "needs_setup") {
+        const disabled = scan.needsSetup.some(
+          (agent) =>
+            agent.id === entry.id &&
+            agent.resolvedSetupCheckStatus === "disabled",
+        );
         return {
-          name: entry.name,
+          name: disabled ? `${entry.name} (disabled)` : entry.name,
           value: entry.id,
           short: entry.name,
-          checked: true,
+          checked: !disabled,
         };
       }
       if (entry.guidanceStatus === "needs_setup") {
@@ -1534,7 +1567,14 @@ function printScanSummary(
     printTask("success", agent.name, "already configured", useColors);
   }
   for (const agent of scan.needsSetup) {
-    printTask("warning", agent.name, "needs setup", useColors);
+    printTask(
+      "warning",
+      agent.name,
+      agent.resolvedSetupCheckStatus === "disabled"
+        ? "disabled"
+        : "needs setup",
+      useColors,
+    );
   }
   for (const agent of scan.manualSetup ?? [])
     printTask(
@@ -1562,11 +1602,11 @@ function printScanSummary(
   if (detected > 0) {
     console.log();
     if (scope === "project") {
-      console.log(
+      printInitProse(
         `    Found ${detected} tool${detected !== 1 ? "s" : ""}. ${projectSupported} support${projectSupported === 1 ? "s" : ""} project-level config.`,
       );
     } else {
-      console.log(
+      printInitProse(
         `    Found ${detected} supported tool${detected !== 1 ? "s" : ""}.`,
       );
     }
@@ -1575,10 +1615,14 @@ function printScanSummary(
 
 function printProjectScopeExplanation(useColors: boolean): void {
   console.log();
-  console.log(
-    `  ${warning("Project-level config is available for some tools.", useColors)}`,
-  );
-  console.log(
+  for (const [index, line] of wrapInitProse(
+    "    Project-level config is available for some tools.",
+    process.stdout.columns,
+  ).entries())
+    console.log(
+      index === 0 ? `  ${warning(line.trimStart(), useColors)}` : line,
+    );
+  printInitProse(
     "  Tools without project-level config are shown below but won't be selected.",
   );
 }
@@ -2577,6 +2621,14 @@ async function runInstallAgentsMode(
     false,
     scope,
   );
+  for (const agent of mcpTargets) {
+    if (!isSetupBlocked(agent)) continue;
+    const outcome = outcomes.find((item) => item.id === agent.id);
+    if (outcome) {
+      const retry = formatInstallCommand([agent.id], scope, commandOptions);
+      outcome.message += ` Retry with \`${retry}${options.json ? " --json" : ""}\`.`;
+    }
+  }
   outcomes.push(...manualAgents.map(manualOutcome));
   const guidance = guidanceRequested
     ? await installGuidance(agents, fileSystemService, execService, scope)
@@ -2671,9 +2723,6 @@ async function runInstallAgentsMode(
     }
   } else {
     console.log("GitHits MCP installation completed with errors.");
-    for (const outcome of failed) {
-      console.log(`  ${outcome.name}: ${outcome.message ?? "Unknown error"}`);
-    }
   }
   console.log();
   const sharedGuidanceReady = hasSharedGuidanceOutcome(
@@ -2726,20 +2775,22 @@ async function runInstallAgentsMode(
 }
 
 function printAuthExplanation(options: InitOptions): void {
-  console.log(
+  printInitProse(
     "    GitHits authentication is required before your agent can use GitHits tools.",
   );
   console.log();
   if (options.browser === false) {
-    console.log("    We'll print a sign-in URL to open in your browser.");
+    printInitProse("    We'll print a sign-in URL to open in your browser.");
   } else {
-    console.log(
+    printInitProse(
       "    We'll open your browser to connect your account and print the sign-in URL in case the browser does not open.",
     );
   }
-  console.log("    Credentials are stored on this machine.");
+  printInitProse("    Credentials are stored on this machine.");
   console.log();
-  console.log("    Credentials are not added to your agent's configuration.");
+  printInitProse(
+    "    Credentials are not added to your agent's configuration.",
+  );
   console.log();
 }
 
@@ -2857,7 +2908,8 @@ async function runInitAuthentication(
     }
 
     const loginError = loginResult.message.replaceAll("\n", "\n    ");
-    console.log(`    ${warning(`Login failed: ${loginError}`, useColors)}\n`);
+    printTask("warning", `Login failed: ${loginError}`, undefined, useColors);
+    console.log();
     printAuthRecoveryHint(useColors);
 
     if (options.yes) {
@@ -2885,7 +2937,7 @@ async function runInitAuthentication(
       continue;
     }
     if (choice === "cancel") {
-      console.log(
+      printInitProse(
         `\n  Setup cancelled. Run \`${INTERACTIVE_LOGIN_COMMAND}\` to authenticate.\n`,
       );
       return "cancelled";
@@ -4009,6 +4061,35 @@ async function verifyAgentConfigured(
   };
 }
 
+/** These probe outcomes stop setup before any MCP writes. */
+function isSetupBlocked(agent: AgentDefinition): boolean {
+  return (
+    agent.resolvedSetupCheckStatus === "disabled" ||
+    agent.resolvedSetupCheckStatus === "probe_failed"
+  );
+}
+
+function setupConfigPaths(
+  config: SetupConfig,
+  fs: FileSystemService,
+): string[] {
+  const paths = getConfigFileSetups(config).map((setup) => setup.configPath);
+  if (config.method === "cli") {
+    if (config.check?.kind === "file") paths.push(config.check.path);
+    else if (config.configPath) paths.push(config.configPath);
+  }
+  return paths.map((path) => `\`${formatConfigPath(path, fs)}\``);
+}
+
+function disabledEntryMessage(
+  config: SetupConfig,
+  fs: FileSystemService,
+): string {
+  const paths = setupConfigPaths(config, fs);
+  const location = paths.length ? ` in ${paths.join(", ")}` : "";
+  return `Re-enable or remove the disabled githits entry${location}.`;
+}
+
 async function executeAgentSetupWithVerification(
   agent: AgentDefinition,
   fileSystemService: FileSystemService,
@@ -4019,18 +4100,16 @@ async function executeAgentSetupWithVerification(
   if (agent.resolvedSetupCheckStatus === "disabled") {
     return {
       status: "failed",
-      message: `${agent.name} has a disabled githits entry. Re-enable or remove it, then run init again. The existing entry was left unchanged.`,
+      message: disabledEntryMessage(config, fileSystemService),
       changes: [],
     };
   }
   if (agent.resolvedSetupCheckStatus === "probe_failed") {
-    const paths = getConfigFileSetups(config).map((setup) => setup.configPath);
-    if (config.method === "cli" && config.check?.kind === "file")
-      paths.push(config.check.path);
+    const paths = setupConfigPaths(config, fileSystemService);
     const location = paths.length ? ` for ${paths.join(", ")}` : "";
     return {
       status: "failed",
-      message: `${agent.name} configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry, then rerun init. The existing configuration was left unchanged.`,
+      message: `Configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry. The existing configuration was left unchanged.`,
       changes: [],
     };
   }
@@ -4249,7 +4328,7 @@ function printMcpServerSummary(
   const columns = process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH;
   // Reserve two columns for the success prefix while keeping continuations
   // aligned under the first line's text.
-  const lines = wrapInitProse(`    ${verb}: ${transport}`, columns);
+  const lines = wrapInitProse(`    ${verb}: ${transport}`, columns, hostNames);
   for (const [lineIndex, line] of lines.entries()) {
     console.log(lineIndex === 0 ? success(line.slice(2), useColors) : line);
   }
@@ -4425,6 +4504,7 @@ function printChangeRowsSection(
     useColors,
     labelWidth: widths.labelWidth,
     verbWidth: CHANGE_VERB_WIDTH,
+    columns: process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH,
   });
   for (const line of lines) {
     console.log(line);
@@ -4965,12 +5045,12 @@ async function runCliSkillsSetup(
     printInitProse(
       `    Agents: ${selected.map((agent) => agent.name).join(", ")}`,
     );
-    console.log(
+    printInitProse(
       "    Install githits-code and githits-package, including their reference files:",
     );
     for (const step of steps)
       for (const relativePath of getSkillFilePaths(step.skillName))
-        printInitProse(
+        console.log(
           `      ${formatConfigPath(fs.joinPath(fs.getDirname(step.targetPath), ...relativePath.split("/")), fs)}`,
         );
     printInitProse(
@@ -5045,7 +5125,7 @@ async function runCliSkillsSetup(
     );
     console.log(`    ${formatCommand(INTERACTIVE_LOGIN_COMMAND, useColors)}`);
   }
-  console.log("  Open a new coding agent session to load the CLI skills.\n");
+  printInitProse("  Open a new coding agent session to load the CLI skills.\n");
 }
 
 /**
@@ -5093,11 +5173,14 @@ export async function initAction(
       guidanceRequested: shouldInstallGuidanceForStaged(options),
       setupProfile: initSetupMode(options),
     };
+    const scopes: InitSetupScope[] = options.project
+      ? ["project"]
+      : ["user", "project"];
     if (options.yes) {
-      printNonInteractiveYesRejected(useColors, commandOptions);
+      printNonInteractiveYesRejected(scopes, useColors, commandOptions);
       return;
     }
-    printNonInteractiveInitGuidance(useColors, commandOptions);
+    printNonInteractiveInitGuidance(scopes, useColors, commandOptions);
     console.log();
     return;
   }
@@ -5238,7 +5321,7 @@ export async function initAction(
     try {
       selectedIds = await promptService.checkbox(
         "  Select which tools should use GitHits:",
-        buildInitAgentChoices(detection),
+        buildInitAgentChoices(detection, scan),
       );
     } catch (err) {
       if (err instanceof ExitPromptError) {
@@ -5260,6 +5343,15 @@ export async function initAction(
     printTask("success", "Selected tools needing setup", "--yes", useColors);
   }
 
+  for (const agent of scan.needsSetup) {
+    if (
+      agent.resolvedSetupCheckStatus === "disabled" &&
+      !selectedIds.includes(agent.id)
+    )
+      printInitProse(
+        `  ${agent.name}: ${disabledEntryMessage(getResolvedSetupConfig(agent, fileSystemService), fileSystemService)}`,
+      );
+  }
   let selection = getInteractiveInitSelection(
     detection,
     scan,
@@ -5383,9 +5475,11 @@ export async function initAction(
   }
 
   let authStatus: InitAuthStatus = "unavailable";
-  const hostManagedOnly =
-    selection.mcpAgents.length > 0 && selection.mcpAgents.every(usesHostedMcp);
-  if (selection.mcpAgents.length > 0 && !hostManagedOnly) {
+  if (
+    selection.mcpAgents.some(
+      (agent) => !usesHostedMcp(agent) && !isSetupBlocked(agent),
+    )
+  ) {
     printSection("Sign in", useColors);
     authStatus = await runInitAuthentication(
       options,
@@ -5498,19 +5592,6 @@ export async function initAction(
     console.log(
       `  ${failed} tool${failed !== 1 ? "s" : ""} failed to configure.`,
     );
-    for (const outcome of outcomes.filter((o) => o.status === "failed")) {
-      console.log(
-        `    - ${outcome.name}: ${outcome.message ?? "Unknown error"}`,
-      );
-    }
-    if (guidanceOutcome?.status === "failed") {
-      console.log(
-        `    - GitHits guidance: ${guidanceOutcome.message ?? "Unknown error"}`,
-      );
-    }
-  }
-
-  if (failed > 0) {
     process.exitCode = 1;
     console.log("  Setup completed with errors.");
   }
@@ -5603,18 +5684,18 @@ export async function initUninstallAction(
 }
 
 function printAuthRecoveryHint(useColors: boolean): void {
-  console.log(
+  printInitProse(
     "    You can still configure MCP, but GitHits tools will require auth.",
   );
-  console.log("    Recovery steps:");
+  printInitProse("    Recovery steps:");
   console.log(
     `      ${formatCommand(INTERACTIVE_AUTH_STATUS_COMMAND, useColors)}`,
   );
   console.log(
     `      ${formatCommand(INTERACTIVE_LOGIN_FORCE_COMMAND, useColors)}`,
   );
-  console.log("    For CI or locked-down machines, set GITHITS_API_TOKEN.");
-  console.log(
+  printInitProse("    For CI or locked-down machines, set GITHITS_API_TOKEN.");
+  printInitProse(
     "    If your system keychain is unavailable, set GITHITS_AUTH_STORAGE=file after accepting plaintext storage.\n",
   );
 }
@@ -5786,7 +5867,7 @@ function printRemoteInstructions(agents: AgentDefinition[]): boolean {
 }
 
 function printTroubleshootingLink(): void {
-  console.log(`  Troubleshooting: ${TROUBLESHOOTING_URL}`);
+  printInitProse(`  Troubleshooting: ${TROUBLESHOOTING_URL}`);
 }
 
 function directoryAction(agent: AgentDefinition): {

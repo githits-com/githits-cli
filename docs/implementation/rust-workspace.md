@@ -38,6 +38,12 @@ canonical `githits-mcp` skill, and read its Markdown at
 directory expose the same file. These methods are served directly from the
 embedded contract and require no credentials.
 
+The binary's `proxy` module reads [native proxy settings](config.md#native-proxy-settings)
+and builds the HTTP transport for OAuth, account settings, update checks and
+the public API. `ApiClient::with_http_builder` accepts the host's transport
+while the API library retains redirect, retry and deadline policy. Embedders
+can continue using `ApiClient::new` without the CLI's environment policy.
+
 Native HTTPS clients use the platform verifier selected by `reqwest`'s
 `rustls` feature. The verifier owns root loading and certificate and hostname
 checks for the public API, account settings, OAuth, and npm update clients.
@@ -246,7 +252,8 @@ omitted when `transitive.truncated` is true. Per-package occurrence counts
 are only populated for complete lists. An unavailable requested graph is
 `transitive: null`, distinct from a zero count and an unrequested graph.
 Dependency occurrences follow the [assessment contract](package-vulnerability-assessments.md).
-JSON omits implied statuses and empty reasons and preserves unfamiliar
+JSON omits nonpositive or absent severity scores, false malware flags,
+implied statuses and empty reasons. It preserves unfamiliar
 status and reason strings. Text omits reasons on confirmed matches and
 points to the host's unknown-scope option when unresolved rows are excluded.
 In unknown scope, the dependency report points to reasons only when it
@@ -256,7 +263,9 @@ higher fix when available, and original links. It does not expose graph
 calculation time, per-package excluded counts, full historical advisory
 ranges, dates, or the full list of checked higher fixes.
 The native projection shares the direct scope, fix evidence, candidate status
-and unknown feed coverage semantics. The REST projection lacks the GraphQL
+and unknown feed coverage semantics. The upgrade review action uses the sole
+distinct report candidate when available. It keeps `TARGET` when the report
+has zero or multiple candidates. The REST projection lacks the GraphQL
 corpus checks, publication sample and latest advisory edit. Native text and JSON omit those
 fields and retain the advisory IDs supplied by REST.
 
@@ -301,8 +310,14 @@ direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
 
-Publication parity remains open for detailed native text and JSON. The
-aggregate currently lacks latest-version metadata, statement selection and
+The public selector supplies `advisory_publications` only on target-version
+direct advisories. Detailed text and JSON also need original links on the
+introduced, fixed and unchanged lists and on transitive packages. Transitive
+rows identify findings only by `advisory_ids`. JSON also needs links on
+current-version advisories. The host keeps the single aggregate request so
+evidence comes from one comparison.
+
+The aggregate currently lacks latest-version metadata, statement selection and
 coverage, migration guides, and per-advisory assessment status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
 matches do not stand in for statements or the sampled release set. Pub is
@@ -474,12 +489,23 @@ existing TypeScript CLI credential in that MCP URL's namespace. Use
 `target/release/githits login` to sign in through the browser and save a session,
 or set `GITHITS_ENV=dev` with that command to sign in to development. The native
 host owns the storage adapter and refresh lifecycle. `GITHITS_AUTH_STORAGE`
-takes precedence over `[auth].storage` in `config.toml`. Keychain mode uses
+takes precedence over `[auth].storage` in `config.toml`. Storage diagnostics
+identify the setting without quoting its value. Syntax errors report the
+settings path and available one-based TOML location, omitting parser messages.
+Invalid UTF-8 has its own recovery message. Only a missing canonical file
+permits legacy lookup on macOS. With no override, an absent file or an
+absent or blank storage setting selects the keychain.
+
+Keychain mode uses
 macOS Keychain, Windows Credential Manager, or Linux Secret Service by
 default. A locally rebuilt macOS binary may prompt for Keychain access. On
 Windows, the host reads and writes the TypeScript chunk format and removes
-retired chunks after replacing or clearing a record. A write whose read of
-the previous sentinel times out still proceeds and leaves those chunks behind.
+retired chunks after replacing or clearing a record. Windows sign-in reads both
+old sentinels before replacing either record. A timeout leaves the pair
+intact. Token rotation still saves the new credential on a sentinel timeout
+because the previous refresh token has already been spent.
+Linux file-mode logout leaves duplicate Secret Service entries untouched
+and names the affected records and server for manual removal.
 For the shared auth lock,
 the native host checks the Windows process handle's termination signal
 without blocking. An exited
@@ -515,7 +541,103 @@ hosted runner's Credential Manager and checks replacement across the chunk
 limit in both directions. The no-libdbus check inspects the Linux release ELF
 and runs help, version and a loopback API request in a pinned stock image.
 
+## Native setup status
+
+The CLI host resolves the shared init catalog and checks each available
+agent before choosing an MCP transport. The file classifier reads JSONC,
+TOML and YAML without editing them. Command checks use a temporary working
+directory for Codex user scope and the discovered Pi executable for the
+adapter check. Probe output and config contents stay out of reported status.
+Claude Desktop reports a manual directory action and tracks legacy config
+separately. Project support is checked after availability.
+
+Explicit profiles inspect the requested route. Preserve mode begins with
+the local-first route and checks the hosted alternative only for a
+noncanonical entry. Only a configured alternate changes the profile.
+A disabled entry or failed probe on that second check takes precedence
+over the original mismatch. The shared host comparison exercises both
+scopes and all three modes against the TypeScript factories.
+
+The native init executor orders command and file changes. It builds
+the preview and change list from the same steps. Claude Code and Gemini
+CLI remove legacy integrations before setup in either profile. Claude
+checks the user entry again immediately before removal. Local Codex and
+Amazon Q use their CLI commands, including the detected Q alias. Hosted
+Codex and Q write user files. Project setup writes project files. User
+removal always uses the local catalog definitions. Project removal walks
+the catalog without discovery, deduplicating by path, server map and
+case-insensitive server name so Pi and Claude Code share one removal.
+
+Pi lists user packages before project packages. Only project setup may
+count either section as evidence of installation. A warning about a
+required scope without a positive list entry leaves the check inconclusive.
+User checks ignore project settings diagnostics. Setup checks
+the adapter again before installing it and then edits the file.
+User removal checks the adapter before any edit, removes the file entry
+first, then removes the adapter and verifies it independently. An absent
+adapter is unchanged. An unsuccessful list without an adapter match
+cannot establish absence. With no executable only the stale file is
+cleaned up. Project removal always leaves the global adapter installed.
+
+Failed setup checks and disabled entries block installation. File removal
+checks key presence independently of the entry's validity. A failed step
+preserves earlier changes and stops the sequence. Legacy CLI cleanup
+failures after a successful removal become warnings. File-only removal
+relies on the transaction's persisted check. A fresh scan verifies
+successful and unchanged setup and user CLI removal.
+The executor returns the observed state on a verification failure so the
+caller can explain the result without losing completed steps.
+
+### Native setup file changes
+
+The CLI host's `init::config` owns the file transaction. It accepts a
+resolved file route or the file step of a composite. It refuses to install
+legacy Claude Desktop files. Read the current file as strict UTF-8 before
+classifying it, including on reruns. If decoding fails during removal,
+a lossy view may confirm the absence of a GitHits entry. Never use that
+view to produce an edit. Never report file contents in errors.
+Equivalent setup and absent removal leave the file alone. Setup rejects
+failed probes and disabled entries. Explicit removal requires a valid
+document and server map but can delete a disabled or malformed GitHits entry.
+
+For JSON and JSONC the editor applies the [same insertion and removal
+rules](init-guidance-and-expanded-agent-support.md#json-and-jsonc-configuration-edits)
+to source ranges from `jsonc-parser`. Only missing or whitespace-only
+files start with a fresh document. Reparse and compare the entire intended
+object before writing, then verify the persisted entry with the classifier.
+A verification failure retains the change already made.
+
+For Codex TOML, `init::config::toml_edit` uses `toml_parser` event spans
+to distinguish table headers, dotted keys and inline members from strings
+and comments. Delete matching statements and descendants, retaining trailing
+comments. Replace the first matching inline member in place and remove its
+variants. For ordinary tables append the canonical server table using the
+original newline style. Removal keeps an empty server table if the last entry
+was removed.
+For Hermes YAML, `init::config::yaml_edit` maps character positions from
+`granit-parser` events to byte offsets in the original UTF-8 text. It edits
+block and flow mappings in place, preserving indentation, line endings and
+comments outside the changed entries. Removal keeps an empty mapping when
+the last server disappears. Discovery treats a null or comment-only document
+as empty, while file edits require a mapping. A null server section in a
+mapping fails discovery but counts as absent for direct file edits. All
+formats share the semantic checks and file transaction.
+
+Follow existing symlinks to their targets. A dangling file or ancestor
+link blocks creation and carries both paths for the caller. Missing targets
+are already absent for removal. A same-directory temporary file preserves
+Unix permission bits on replacement and uses 0600 for new files. The
+rename is atomic for one file. It provides no coordination across writers.
+
 ## Local checks
+
+With Bun and workspace dependencies installed, run
+`cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
+to compare discovery, command execution and JSON, JSONC, TOML and YAML file edits
+against TypeScript. The
+command comparisons launch both implementations with separate temporary
+homes and stub-only agent paths. They check argument order, Windows shell
+quoting, file contents, verification, warnings and repeated operations.
 
 After `bun run build` and the release build, run
 `python3 scripts/cli-smoke-setup.py target/release/githits` from the repository
@@ -591,8 +713,10 @@ and ask the user to check Agent sessions in the same app. It also says the
 example can take 5-10 minutes to appear. Both JSON envelopes mark the example
 timeout as non-retryable. An OAuth client deadline or HTTP 504 from the token
 exchange reports a retryable `TIMEOUT` before an example request can be
-accepted. On the Rust forced-refresh path after a bearer rejection, a refresh
-network failure also reports a retryable `TIMEOUT`. OAuth throttling reports
+accepted. In Rust, refresh connection failures report retryable `NETWORK`,
+including after a bearer rejection. Local OAuth deadlines include
+`details.timeoutMs`. HTTP 504 during discovery or exchange reports `TIMEOUT`
+without a local duration. OAuth throttling reports
 `RATE_LIMITED` with any Retry-After delay. A local credential storage failure
 before the exchange during that refresh reports `UNKNOWN` with the storage
 message. A failed save of rotated tokens does not fail the request: it

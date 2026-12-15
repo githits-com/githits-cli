@@ -78,38 +78,13 @@ export async function codeDiffAction(
       );
     }
 
-    const positionals = resolvePositionals(
+    const build = prepareCodeDiff(
       arg1,
       arg2,
       arg3,
-      options.repoUrl !== undefined,
+      options,
+      pathGlobAfterDoubleDash,
     );
-    if (positionals.pathGlob !== undefined && !pathGlobAfterDoubleDash) {
-      throw new InvalidPackageSpecError(
-        "Pass the repository-relative <path-glob> after `--`.",
-      );
-    }
-    const view = resolveView(options);
-    const build = buildCliCodeDiffParams({
-      target: positionals.target,
-      repoUrl: options.repoUrl,
-      range: positionals.range,
-      view,
-      pathGlob: positionals.pathGlob,
-      maxFiles: parseIntCliOption(
-        options.maxFiles,
-        "--max-files",
-        CODE_DIFF_MAX_FILES_MIN,
-        CODE_DIFF_MAX_FILES_MAX,
-      ),
-      maxPatchBytes: parseIntCliOption(
-        options.maxPatchBytes,
-        "--max-patch-bytes",
-        CODE_DIFF_MAX_PATCH_BYTES_MIN,
-        CODE_DIFF_MAX_PATCH_BYTES_MAX,
-      ),
-    });
-
     const spinner = startSpinner(SPINNER_MESSAGES.code, !options.json);
     const result = await deps.codeNavigationService
       .codeDiff(build.params)
@@ -405,4 +380,71 @@ async function createCodeDiffCommandDependencies(): Promise<CodeDiffCommandDepen
     hasValidToken: deps.hasValidToken,
     mcpUrl: deps.mcpUrl,
   };
+}
+
+function prepareCodeDiff(
+  arg1: string | undefined,
+  arg2: string | undefined,
+  arg3: string | undefined,
+  options: CodeDiffCommandOptions,
+  pathGlobAfterDoubleDash: boolean,
+): ReturnType<typeof buildCliCodeDiffParams> {
+  const positionals = resolvePositionals(
+    arg1,
+    arg2,
+    arg3,
+    options.repoUrl !== undefined,
+  );
+  if (positionals.pathGlob !== undefined && !pathGlobAfterDoubleDash) {
+    throw new InvalidPackageSpecError(
+      "Pass the repository-relative <path-glob> after `--`.",
+    );
+  }
+  const view = resolveView(options);
+  return buildCliCodeDiffParams({
+    target: positionals.target,
+    repoUrl: options.repoUrl,
+    range: positionals.range,
+    view,
+    pathGlob: positionals.pathGlob,
+    maxFiles: parseIntCliOption(
+      options.maxFiles,
+      "--max-files",
+      CODE_DIFF_MAX_FILES_MIN,
+      CODE_DIFF_MAX_FILES_MAX,
+    ),
+    maxPatchBytes: parseIntCliOption(
+      options.maxPatchBytes,
+      "--max-patch-bytes",
+      CODE_DIFF_MAX_PATCH_BYTES_MIN,
+      CODE_DIFF_MAX_PATCH_BYTES_MAX,
+    ),
+  });
+}
+
+export function validateCodeDiffBeforeAction(command: Command): void {
+  const [arg1, arg2, arg3] = command.processedArgs as [
+    string | undefined,
+    string | undefined,
+    string | undefined,
+  ];
+  const options = command.opts<CodeDiffCommandOptions>();
+  try {
+    prepareCodeDiff(
+      arg1,
+      arg2,
+      arg3,
+      options,
+      pathGlobFollowsDoubleDash(
+        command,
+        options.repoUrl !== undefined ? arg2 : arg3,
+      ),
+    );
+  } catch (error) {
+    handleCodeNavCommandError(
+      error,
+      options.json ?? false,
+      formatCodeDiffError,
+    );
+  }
 }

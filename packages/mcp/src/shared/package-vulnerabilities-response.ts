@@ -2866,18 +2866,19 @@ function resolveAffectedRangesLimit(terminalWidth: number | undefined): number {
 // Upgrade footer
 // --------------------------------------------------------------------
 
-/** Only the caller knows the proposed target. Never choose one from source fixes. */
+/** Prefill a sole report candidate, never a fix from an individual advisory. */
 function upgradeReviewAction(
   payload: LeanVulnerabilityReport,
   surface: VulnerabilitiesTextSurface,
   width: number,
 ): string | undefined {
-  const { registry, name, version } = payload;
+  const { registry, name, version, upgradePaths } = payload;
   if (!registry || !version) return undefined;
+  const target = upgradePaths?.length === 1 ? upgradePaths[0] : undefined;
   if (surface === "cli")
-    return `githits pkg upgrade-review ${shellQuoteExact(`${registry}:${name}@${version}`)} --to TARGET`;
+    return `githits pkg upgrade-review ${shellQuoteExact(`${registry}:${name}@${version}`)} --to ${target === undefined ? "TARGET" : shellQuoteExact(target)}`;
   return wrapTerminalProse(
-    `pkg_upgrade_review registry=${JSON.stringify(registry)} package_name=${JSON.stringify(name)} current_version=${JSON.stringify(version)} target_version="TARGET"`,
+    `pkg_upgrade_review registry=${JSON.stringify(registry)} package_name=${JSON.stringify(name)} current_version=${JSON.stringify(version)} target_version=${JSON.stringify(target ?? "TARGET")}`,
     width,
     "  ",
   ).join("\n");

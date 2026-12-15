@@ -25,9 +25,24 @@ export const MIN_INIT_PROSE_WIDTH = 40;
  * indent, while ordinary lines retain their initial indentation. The helper
  * is pure; the init command supplies `process.stdout.columns` at its boundary.
  */
-export function wrapInitProse(text: string, columns?: number): string[] {
+export function wrapInitProse(
+  text: string,
+  columns?: number,
+  keepTogether: readonly string[] = [],
+): string[] {
   const width = normalizeInitProseWidth(columns);
-  return text.split(/\r?\n/).flatMap((line) => wrapInitProseLine(line, width));
+  // Match intact spans in the original text so even nonbreaking spaces in
+  // a copied path survive. Host names are literal, not regex patterns.
+  const names = keepTogether.map((name) =>
+    name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+  );
+  const tokens = new RegExp(
+    [`\`[^\`]+\`\\S*`, ...names.map((name) => `${name}\\S*`), "\\S+"].join("|"),
+    "g",
+  );
+  return text
+    .split(/\r?\n/)
+    .flatMap((line) => wrapInitProseLine(line, width, tokens));
 }
 
 function normalizeInitProseWidth(columns: number | undefined): number {
@@ -37,7 +52,11 @@ function normalizeInitProseWidth(columns: number | undefined): number {
   return Math.max(MIN_INIT_PROSE_WIDTH, Math.floor(columns));
 }
 
-function wrapInitProseLine(line: string, width: number): string[] {
+function wrapInitProseLine(
+  line: string,
+  width: number,
+  tokens: RegExp,
+): string[] {
   if (line.trim().length === 0) return [line];
 
   const bullet = line.match(/^(\s*)((?:[-*•]|\d+[.)])\s+)(.*)$/);
@@ -52,7 +71,7 @@ function wrapInitProseLine(line: string, width: number): string[] {
   let prefix = firstPrefix;
   let current = "";
 
-  for (const word of content.trim().split(/\s+/)) {
+  for (const word of content.match(tokens) ?? []) {
     if (current.length === 0) {
       current = word;
       continue;
@@ -154,6 +173,7 @@ export interface RenderChangeRowsOptions {
   labelWidth: number;
   /** Width of the verb column, precomputed across the batch for alignment. */
   verbWidth: number;
+  columns?: number;
 }
 
 /**
@@ -170,16 +190,33 @@ export function renderChangeRows(
   options: RenderChangeRowsOptions,
 ): string[] {
   const { useColors, labelWidth, verbWidth } = options;
-  return rows.map((row) => {
+  const detailOffset = 10 + labelWidth + verbWidth;
+  const overflows = (row: ChangeRow): boolean =>
+    options.columns !== undefined &&
+    detailOffset + row.detail.length > options.columns;
+  // All commands in this section share a column, including continuations.
+  const isCommand = (row: ChangeRow): boolean =>
+    row.verb === "ran" || row.verb === "";
+  const stackCommands = rows.some((row) => isCommand(row) && overflows(row));
+  return rows.flatMap((row) => {
+    const stacked = isCommand(row) ? stackCommands : overflows(row);
     if (row.label === "" && row.verb === "") {
-      const detailOffset = 10 + labelWidth + verbWidth;
-      return `${" ".repeat(detailOffset)}${row.detail}`.trimEnd();
+      return `${" ".repeat(stacked ? 6 : detailOffset)}${row.detail}`.trimEnd();
     }
     const { glyph, color } = TONE_GLYPH[row.tone];
     const coloredGlyph = colorize(glyph, color, useColors);
     const label = row.label.padEnd(labelWidth);
     const verb = colorize(row.verb.padEnd(verbWidth), "dim", useColors);
-    return `    ${coloredGlyph} ${label}  ${verb}  ${row.detail}`.trimEnd();
+    const heading = `    ${coloredGlyph} ${label}  ${verb}`;
+    if (stacked) {
+      return [
+        heading.trimEnd(),
+        ...(row.tone === "error"
+          ? wrapInitProse(`      ${row.detail}`, options.columns, [row.label])
+          : [`      ${row.detail}`]),
+      ];
+    }
+    return `${heading}  ${row.detail}`.trimEnd();
   });
 }
 

@@ -1,7 +1,7 @@
 pub(crate) mod source;
 mod text;
 
-pub use text::{TextOptions, format_text};
+pub use text::{TextOptions, format_text, wrap_terminal_prose};
 pub(crate) use text::{compact_number, sanitize, wrap, wrap_words};
 
 use crate::{Format, PackageResult, ToolError};
@@ -12,9 +12,29 @@ use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime, UtcOffset};
 
-/// Wrap one paragraph of terminal prose without splitting words.
-pub fn wrap_terminal_prose(text: &str, width: usize) -> String {
-    wrap(text, width, false)
+/// Fit a plain, single-line label into terminal cells without cutting a grapheme.
+pub fn truncate_terminal_label(label: &str, width: usize) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+
+    if width == 0 {
+        return String::new();
+    }
+    if label.width() <= width {
+        return label.to_owned();
+    }
+    let dots = &"..."[..width.min(3)];
+    let mut remaining = width - dots.len();
+    let mut prefix = String::new();
+    for grapheme in label.graphemes(true) {
+        let Some(rest) = remaining.checked_sub(grapheme.width()) else {
+            break;
+        };
+        remaining = rest;
+        prefix.push_str(grapheme);
+    }
+    prefix.push_str(dots);
+    prefix
 }
 
 /// Render the single-target result envelope or an error that applies to the whole call.

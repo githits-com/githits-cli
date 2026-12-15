@@ -160,7 +160,7 @@ async fn keychain_wait_notice_reaches_stdio_clients_before_the_typed_timeout() {
             peer.initialize(version).await;
         }
         for (level, progress_token, expect_notice) in [
-            (None, None, true),
+            (None, None, version != MODERN),
             (Some("warning"), None, false),
             (None, Some(0), true),
             (Some("info"), None, true),
@@ -223,8 +223,16 @@ async fn keychain_wait_notice_reaches_stdio_clients_before_the_typed_timeout() {
 
 #[tokio::test]
 async fn keychain_wait_notice_reaches_stdio_clients_during_a_slow_write() {
-    let mut peer = Peer::start_with_package_handler(|_: PkgInfoInput| async {
-        Err(crate::auth::slow_keychain_write_fixture().await)
+    // A client may need the wait notice to unblock the tool.
+    let resume = std::sync::Arc::new(tokio::sync::Notify::new());
+    let tool = resume.clone();
+    let mut peer = Peer::start_with_package_handler(move |_: PkgInfoInput| {
+        let tool = tool.clone();
+        async move {
+            let failure = crate::auth::slow_keychain_write_fixture().await;
+            tool.notified().await;
+            Err(failure)
+        }
     });
     peer.initialize(LEGACY[4]).await;
     peer.id += 1;
@@ -238,6 +246,7 @@ async fn keychain_wait_notice_reaches_stdio_clients_during_a_slow_write() {
     let notice = peer.receive().await;
     assert_eq!(notice["method"], "notifications/progress");
     assert_eq!(notice["params"]["message"], crate::auth::WAIT_MESSAGE);
+    resume.notify_one();
     // The write's own result follows; the notice thread did not replace it.
     let response = peer.receive().await;
     let text = response["result"]["content"][0]["text"].as_str().unwrap();
@@ -246,9 +255,16 @@ async fn keychain_wait_notice_reaches_stdio_clients_during_a_slow_write() {
 }
 
 #[tokio::test]
-async fn an_unsaved_refresh_is_reported_to_stdio_clients() {
+async fn a_save_warning_precedes_an_immediate_tool_result() {
     let mut peer = Peer::start_with_package_handler(|_: PkgInfoInput| async {
-        Err(crate::auth::unsaved_refresh_fixture().await)
+        // Finish in the same poll that reports the failed save. There is no
+        // intervening network wait for a detached notification to run in.
+        crate::auth::warn_unsaved_refresh_fixture();
+        Err(crate::Failure::new(
+            "UNKNOWN",
+            "fixture request finished",
+            false,
+        ))
     });
     peer.initialize(LEGACY[4]).await;
     peer.id += 1;
@@ -258,17 +274,67 @@ async fn an_unsaved_refresh_is_reported_to_stdio_clients() {
         }
     }))
     .await;
-    let notice = peer.receive().await;
-    assert_eq!(notice["method"], "notifications/message");
-    assert_eq!(notice["params"]["logger"], "githits.keychain");
+    let first = peer.receive().await;
+    let second = peer.receive().await;
     assert_eq!(
-        notice["params"]["data"],
-        "Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again. This run continues.\nfixture storage error"
+        first["method"], "notifications/message",
+        "received {first} then {second}"
     );
-    let response = peer.receive().await;
-    let text = response["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("fixture request finished"), "{text}");
+    assert_eq!(first["params"]["logger"], "githits.auth");
+    assert_eq!(second["id"], peer.id);
     peer.finish().await;
+}
+
+#[tokio::test]
+async fn an_unsaved_refresh_is_reported_to_stdio_clients() {
+    for version in [MODERN, LEGACY[4]] {
+        for level in [Some("warning"), Some("error"), None] {
+            let mut peer = Peer::start_with_package_handler(|_: PkgInfoInput| async {
+                Err(crate::auth::unsaved_refresh_fixture().await)
+            });
+            let mut meta = json!({"progressToken": 0});
+            if version == MODERN {
+                peer.call("server/discover", json!({})).await;
+                meta["io.modelcontextprotocol/protocolVersion"] = json!(version);
+                meta["io.modelcontextprotocol/clientCapabilities"] = json!({});
+                if let Some(level) = level {
+                    meta["io.modelcontextprotocol/logLevel"] = json!(level);
+                }
+            } else {
+                peer.initialize(version).await;
+                if let Some(level) = level {
+                    peer.call("logging/setLevel", json!({"level":level})).await;
+                }
+            }
+            peer.id += 1;
+            peer.transmit(json!({
+                "jsonrpc": "2.0", "id": peer.id, "method": "tools/call", "params": {
+                    "_meta": meta, "name": "pkg_info", "arguments": {"target": "pypi:apsw", "format": "json"},
+                }
+            }))
+            .await;
+            let progress = peer.receive().await;
+            assert_eq!(progress["method"], "notifications/progress");
+            assert_eq!(progress["params"]["message"], crate::auth::WAIT_MESSAGE);
+            if level == Some("warning") || (version != MODERN && level.is_none()) {
+                let notice = peer.receive().await;
+                assert_eq!(
+                    notice["method"], "notifications/message",
+                    "received {notice} before the warning"
+                );
+                assert_eq!(notice["params"]["logger"], "githits.auth");
+                assert_eq!(notice["params"]["level"], "warning");
+                assert_eq!(
+                    notice["params"]["data"],
+                    "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. This session continues. Once credential storage is writable, sign in again:\n  githits login --force"
+                );
+            }
+            let response = peer.receive().await;
+            let text = response["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("fixture request finished"), "{text}");
+            peer.finish().await;
+        }
+    }
 }
 
 #[tokio::test]

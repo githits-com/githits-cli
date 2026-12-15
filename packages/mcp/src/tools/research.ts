@@ -10,6 +10,7 @@ import {
 } from "../shared/repository-target.js";
 import { RESEARCH_VERIFIED_ANSWER_GUIDANCE } from "../shared/research-guidance.js";
 import { sanitizeTerminalText } from "../shared/terminal-text.js";
+import { paidArgument, validatePaidInput } from "./paid-input.js";
 import {
   buildMcpErrorPayload,
   mcpMappedErrorResult,
@@ -20,6 +21,7 @@ import {
   errorResult,
   OPEN_WORLD_STATEFUL_TOOL_ANNOTATIONS,
   type ToolDefinition,
+  type ToolProgressOperation,
   textResult,
   type ZodRawShape,
 } from "./types.js";
@@ -33,27 +35,20 @@ export interface ResearchMcpArgs {
 }
 
 const schema: ZodRawShape = {
-  target: z
-    .string()
-    .min(1)
+  target: paidArgument
     .optional()
     .describe(
       "Optional canonical open-source package or repository target, such as npm:express or github:expressjs/express. Never a docs site (site:): research covers the project's code and docs. Omit target and thread_id to identify the target from the question. " +
         REPOSITORY_URL_GUIDANCE,
     ),
-  thread_id: z
-    .string()
-    .min(1)
+  thread_id: paidArgument
     .optional()
     .describe(
       "Omit when no thread was returned; never pass an empty string. Otherwise reuse the returned thread UUID for follow-ups, without target; name scope changes in the question.",
     ),
-  question: z
-    .string()
-    .min(1)
-    .describe(
-      "Focused research question about missing information for the task. Sources are included. Do not include credentials, personal data, private code, or proprietary content.",
-    ),
+  question: paidArgument.describe(
+    "Focused research question about missing information for the task. Sources are included. Do not include credentials, personal data, private code, or proprietary content.",
+  ),
   source_format: z
     .enum(["mcp", "url"])
     .default("mcp")
@@ -70,6 +65,8 @@ const schema: ZodRawShape = {
 
 export const DESCRIPTION: string = `Research a public repository or package to answer a question with sources. Omit target and thread_id for project identification. If Research returns candidates, retry with the one matching established context as target; never guess. Use pkg_info for registry metadata or repository URLs, package tools for assessments, and read for known symbols. Reuse thread_id for follow-ups; state scope changes. ${RESEARCH_VERIFIED_ANSWER_GUIDANCE} Request an overview only when needed. A rate limit covers all Research questions/targets: wait the returned delay, or use direct retrieval for a specific gap; daily limits wait until reset.`;
 
+const input = z.object(schema);
+
 export function createResearchTool(
   service: AgenticAskService,
 ): ToolDefinition<ResearchMcpArgs, typeof schema> {
@@ -79,6 +76,8 @@ export function createResearchTool(
     schema,
     annotations: OPEN_WORLD_STATEFUL_TOOL_ANNOTATIONS,
     handler: async (args, context) => {
+      const invalid = validatePaidInput(input, args, context);
+      if (invalid) return invalid;
       const subject = resolveResearchSubject(args);
       if ("error" in subject) {
         return mcpMappedErrorResult(
@@ -91,14 +90,15 @@ export function createResearchTool(
           args.format,
         );
       }
-      // Shown until the first live update, which the first call of a process
-      // can miss while the progress connection is still opening.
-      const progress = await context?.progress?.begin(
-        openingResearchMessage(
-          "target" in subject ? subject.target : undefined,
-        ),
-      );
+      let progress: ToolProgressOperation | undefined;
       try {
+        // Shown until the first live update, which the first call of a process
+        // can miss while the progress connection is still opening.
+        progress = await context?.progress?.begin(
+          openingResearchMessage(
+            "target" in subject ? subject.target : undefined,
+          ),
+        );
         const requestOptions =
           context?.signal || progress
             ? {
@@ -131,7 +131,11 @@ export function createResearchTool(
         );
       } catch (error) {
         throwIfCallerCancellation(error, context?.signal);
-        const failure = mapAgenticAskError(error);
+        const failure = mapAgenticAskError(
+          error,
+          "threadId" in subject ? subject.threadId : undefined,
+          service.appUrl,
+        );
         if (isTextFormat(args.format)) {
           const result = mcpMappedErrorResult(
             failure.mapped,

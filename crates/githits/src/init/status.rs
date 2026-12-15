@@ -1,0 +1,355 @@
+//! Read-only MCP probes and per-host transport selection.
+
+use super::{Available, Catalog, Host, Method, Paths, Profile, Route, Scope, config};
+use regex::Regex;
+use serde_json::Value;
+use std::io;
+use std::path::Path;
+use std::process::Output;
+use std::sync::LazyLock;
+use tokio::process::Command;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Check {
+    Configured,
+    NotConfigured,
+    NonCanonical,
+    Disabled,
+    ProbeFailed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum State {
+    NotDetected,
+    Unsupported,
+    Manual { legacy_configured: bool },
+    Checked(Check),
+}
+
+pub struct Scan {
+    pub state: State,
+    pub profile: Profile,
+    pub available: Option<Available>,
+}
+
+impl Catalog {
+    /// An omitted profile preserves canonical hosted entries and otherwise starts local.
+    pub async fn scan_host(
+        &self,
+        id: &str,
+        paths: &Paths<'_>,
+        scope: Scope,
+        requested: Option<Profile>,
+    ) -> Scan {
+        let host = &self.hosts[id];
+        let profile = requested.unwrap_or(Profile::Local);
+        let available = self.availability(host, paths).await;
+        let mut scan = Scan {
+            state: State::NotDetected,
+            profile,
+            available,
+        };
+        let Some(available) = &scan.available else {
+            return scan;
+        };
+        let Some(route) = self.route(host, paths, scope, profile) else {
+            scan.state = State::Unsupported;
+            return scan;
+        };
+        let mut check = probe(id, host, paths, scope, available, &route).await;
+        if route.directory_url.is_some() {
+            scan.state = State::Manual {
+                legacy_configured: matches!(
+                    check,
+                    Check::Configured | Check::NonCanonical | Check::Disabled
+                ),
+            };
+            return scan;
+        }
+        if requested.is_none() && check == Check::NonCanonical {
+            let remote = self
+                .route(host, paths, scope, Profile::Remote)
+                .expect("same scope as local route");
+            let alternate = probe(id, host, paths, scope, available, &remote).await;
+            if alternate == Check::Configured {
+                scan.profile = Profile::Remote;
+            }
+            if matches!(
+                alternate,
+                Check::Configured | Check::Disabled | Check::ProbeFailed
+            ) {
+                check = alternate;
+            }
+        }
+        scan.state = State::Checked(check);
+        scan
+    }
+}
+
+pub(super) fn file(id: &str, route: &Route<'_>) -> Check {
+    match std::fs::read_to_string(&route.path) {
+        Ok(text) => config::classify(id, route, &text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Check::NotConfigured,
+        Err(_) => Check::ProbeFailed,
+    }
+}
+
+async fn probe(
+    id: &str,
+    host: &Host,
+    paths: &Paths<'_>,
+    scope: Scope,
+    available: &Available,
+    route: &Route<'_>,
+) -> Check {
+    if id == "codex-cli" && route.method == Method::Cli {
+        return codex(host, paths, route)
+            .await
+            .unwrap_or(Check::ProbeFailed);
+    }
+    if route.method != Method::Composite {
+        return file(id, route);
+    }
+    let adapter = pi_adapter(
+        available
+            .command
+            .as_deref()
+            .expect("Pi discovery resolves its command"),
+        scope,
+    )
+    .await;
+    let entry = file(id, route);
+    match (adapter, entry) {
+        (Check::ProbeFailed, _) | (_, Check::ProbeFailed) => Check::ProbeFailed,
+        (_, Check::Disabled | Check::NonCanonical) => entry,
+        (Check::Configured, Check::Configured) => Check::Configured,
+        _ => Check::NotConfigured,
+    }
+}
+
+async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Check> {
+    let cwd = tempfile::Builder::new()
+        .prefix("githits-init-probe-")
+        .tempdir()
+        .ok()?;
+    let mut cmd = super::probe_command(host.binary.as_deref()?);
+    cmd.args(["mcp", "get", route.server_name, "--json"])
+        .current_dir(cwd.path());
+    if let Some(home) = (paths.variable)("CODEX_HOME").filter(|s| !s.is_empty()) {
+        cmd.env(
+            "CODEX_HOME",
+            if Path::new(&home).is_absolute() {
+                home.into()
+            } else {
+                super::join(paths.cwd, &home)
+            },
+        );
+    }
+    let output = super::output(cmd, 10_000).await;
+    // The host may have put files in its working directory. Remove only an empty directory.
+    let _ = std::fs::remove_dir(cwd.keep());
+    Some(codex_status(&output?))
+}
+
+fn codex_status(output: &Output) -> Check {
+    static MISSING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)^Error:\s*No MCP server named ['"]githits['"] found(?:\.|$)"#).unwrap()
+    });
+    if !output.status.success() {
+        let missing = [&output.stdout, &output.stderr].iter().any(|bytes| {
+            String::from_utf8_lossy(bytes)
+                .lines()
+                .any(|line| MISSING.is_match(line.trim()))
+        });
+        return if missing {
+            Check::NotConfigured
+        } else {
+            Check::ProbeFailed
+        };
+    }
+    let Ok(value) = serde_json::from_str::<Value>(&String::from_utf8_lossy(&output.stdout)) else {
+        return Check::ProbeFailed;
+    };
+    if value["name"] != "githits" || value.get("enabled").is_some_and(|v| !v.is_boolean()) {
+        return Check::ProbeFailed;
+    }
+    if value["enabled"] == false {
+        return Check::Disabled;
+    }
+    match value["transport"].get("type") {
+        None => Check::ProbeFailed,
+        Some(kind) if kind == "stdio" => Check::Configured,
+        Some(_) => Check::NonCanonical,
+    }
+}
+
+pub(super) fn pi_command(command: &Path) -> Command {
+    // Global discovery may return an absolute path containing shell metacharacters.
+    // Only the catalog's bare name uses Windows shell lookup.
+    if command.is_absolute() || command.components().count() > 1 {
+        Command::new(command)
+    } else {
+        super::probe_command(command.to_str().expect("catalog command"))
+    }
+}
+
+pub(super) async fn pi_adapter(command: &Path, scope: Scope) -> Check {
+    let mut cmd = pi_command(command);
+    cmd.arg("list");
+    let Some(output) = super::output(cmd, 5_000).await else {
+        return Check::ProbeFailed;
+    };
+    pi_status(&output, cfg!(windows), scope)
+}
+
+pub(super) fn windows_command_missing(output: &Output) -> bool {
+    static NOT_FOUND: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\s*'[^']+'\s+is not recognized as an internal or external command,")
+            .unwrap()
+    });
+    !output.status.success() && NOT_FOUND.is_match(&String::from_utf8_lossy(&output.stderr))
+}
+
+fn pi_status(output: &Output, windows: bool, scope: Scope) -> Check {
+    if windows && windows_command_missing(output) {
+        return Check::ProbeFailed;
+    }
+    static ADAPTER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)(?:^|\s|:)(?:npm:)?pi-mcp-adapter(?:[\s@:]|$)").unwrap());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Pi lists user packages first. A project install cannot satisfy a user operation.
+    let packages = if scope == Scope::User {
+        stdout
+            .split_once("Project packages:")
+            .map_or(stdout.as_ref(), |(user, _)| user)
+    } else {
+        stdout.as_ref()
+    };
+    let global_error = stderr.contains("Warning (package command, global settings):");
+    let project_error = stderr.contains("Warning (package command, project settings):");
+    if ADAPTER.is_match(packages) {
+        Check::Configured
+    } else if global_error || (scope == Scope::Project && project_error) {
+        Check::ProbeFailed
+    } else if !project_error && ADAPTER.is_match(&stderr) {
+        Check::Configured
+    } else if output.status.success() {
+        Check::NotConfigured
+    } else {
+        Check::ProbeFailed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Check::*;
+
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+
+    #[test]
+    fn project_settings_error_does_not_hide_the_user_list() {
+        let mut output = Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: b"No packages installed.".to_vec(),
+            stderr: b"Warning (package command, project settings): bad npm:pi-mcp-adapter entry"
+                .to_vec(),
+        };
+        assert_eq!(pi_status(&output, false, Scope::User), NotConfigured);
+        assert_eq!(pi_status(&output, false, Scope::Project), ProbeFailed);
+        output
+            .stderr
+            .extend_from_slice(b"\nWarning (package command, global settings): unreadable");
+        assert_eq!(pi_status(&output, false, Scope::User), ProbeFailed);
+    }
+
+    #[test]
+    fn windows_shell_lookup_failure_is_not_an_absent_pi_adapter() {
+        let stderr = b"'pi' is not recognized as an internal or external command,\r\noperable program or batch file.";
+        let mut output = Output {
+            status: std::process::ExitStatus::from_raw(1),
+            stdout: vec![],
+            stderr: stderr.to_vec(),
+        };
+        assert_eq!(pi_status(&output, true, Scope::User), ProbeFailed);
+        output.stderr = b"cannot list packages".to_vec();
+        assert_eq!(pi_status(&output, false, Scope::User), ProbeFailed);
+        output.stderr = b"'qchat'  is not recognized as an internal or external command,".to_vec();
+        assert!(super::windows_command_missing(&output));
+        output.stderr = b"npm:pi-mcp-adapter@1.2.3".to_vec();
+        assert_eq!(pi_status(&output, true, Scope::User), Configured);
+    }
+
+    #[test]
+    fn codex_ignores_invalid_utf8_outside_checked_fields() {
+        let output = Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: b"{\"name\":\"githits\",\"extra\":\"\xff\",\"transport\":{\"type\":\"stdio\"}}"
+                .to_vec(),
+            stderr: vec![],
+        };
+        assert_eq!(codex_status(&output), Configured);
+    }
+
+    #[test]
+    fn codex_uses_the_named_server_and_distinguishes_absence_from_failure() {
+        for (success, stdout, stderr, expected) in [
+            (
+                true,
+                r#"{"name":"githits","transport":{"type":"stdio"}}"#,
+                "",
+                Configured,
+            ),
+            (
+                true,
+                r#"{"name":"githits","transport":{"type":"streamable_http"}}"#,
+                "",
+                NonCanonical,
+            ),
+            (
+                true,
+                r#"{"name":"other","transport":{"type":"stdio"}}"#,
+                "",
+                ProbeFailed,
+            ),
+            (true, r#"{"name":"githits","enabled":false}"#, "", Disabled),
+            (
+                true,
+                r#"{"name":"githits","enabled":"false"}"#,
+                "",
+                ProbeFailed,
+            ),
+            (true, "invalid", "", ProbeFailed),
+            (
+                false,
+                "",
+                "Error: No MCP server named 'githits' found.",
+                NotConfigured,
+            ),
+            (
+                false,
+                "Error: No MCP server named \"githits\" found",
+                "",
+                NotConfigured,
+            ),
+            (
+                false,
+                "",
+                "Error: No MCP server named 'other' found.",
+                ProbeFailed,
+            ),
+            (false, "", "permission denied", ProbeFailed),
+        ] {
+            let result = Output {
+                status: std::process::ExitStatus::from_raw(if success { 0 } else { 1 }),
+                stdout: stdout.as_bytes().to_vec(),
+                stderr: stderr.as_bytes().to_vec(),
+            };
+            assert_eq!(codex_status(&result), expected);
+        }
+    }
+}

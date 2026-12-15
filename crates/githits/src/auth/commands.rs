@@ -6,7 +6,9 @@ use clap::Subcommand;
 use icu_datetime::{DateTimeFormatter, fieldsets::YMD, input::Date, options::YearStyle};
 use icu_locale::Locale;
 use std::borrow::Cow;
+#[cfg(unix)]
 use std::env;
+use std::io::{Write, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -25,34 +27,88 @@ Displays details about the stored token including environment
 and expiration. If GITHITS_API_TOKEN is set, reports that source
 without reading local OAuth storage. Useful for debugging authentication issues.")]
     Status,
+    /// Print current access token
+    #[command(long_about = "Print the current access token.
+
+Writes only the bearer token to stdout so command substitution stays clean.
+If the stored token is expired, refreshes it using the saved OAuth client.
+Fails non-zero instead of starting an interactive login when no token is available.
+If GITHITS_API_TOKEN is set, prints that value without reading local OAuth storage.")]
+    Token,
 }
 
 impl AuthCommand {
     pub(crate) async fn run(self) -> ExitCode {
         match self {
             Self::Status => print_result(status().await),
+            Self::Token => print_result(token().await),
         }
+    }
+}
+
+enum RefreshErrors {
+    Report,
+    Ignore,
+}
+
+// A missing refresh token or client requires sign-in. Status also treats
+// failed exchanges as expired, but both commands surface storage and configuration errors.
+async fn refresh_unusable(
+    store: Arc<LocalAuth>,
+    refresh_errors: RefreshErrors,
+) -> Result<Option<session::Refreshed>, Failure> {
+    match session::refresh(store, RefreshWhen::Unusable).await {
+        Err(error) if error.code == "AUTH_REQUIRED" => Ok(None),
+        Err(error)
+            if matches!(
+                error.code,
+                super::keychain::READ_TIMEOUT_CODE | "UNKNOWN" | "INVALID_ARGUMENT"
+            ) =>
+        {
+            Err(error)
+        }
+        Err(_) if matches!(refresh_errors, RefreshErrors::Ignore) => Ok(None),
+        result => result,
     }
 }
 
 fn print_result(result: Result<String, Failure>) -> ExitCode {
     match result {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
+        Ok(text) if stdout().lock().write_all(text.as_bytes()).is_ok() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
         Err(error) => {
-            eprintln!(
-                "{}",
-                crate::error_text(&error, crate::terminal::stdout_width(80))
-            );
+            super::write_stderr(crate::error_text(&error, crate::terminal::stderr_width(80)));
             ExitCode::FAILURE
         }
     }
 }
 
+async fn load(store: Arc<LocalAuth>) -> Result<Option<StoredToken>, Failure> {
+    session::blocking(move || store.load_tokens()).await
+}
+
+async fn token() -> Result<String, Failure> {
+    if let Some(value) = super::env_api_token()? {
+        return Ok(format!("{value}\n"));
+    }
+    let store = session::blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await?;
+    let required = || super::oauth_failure("Authentication required to print token.");
+    let tokens = load(store.clone()).await?.ok_or_else(required)?;
+    if matches!(session::usable_bearer(&tokens), Ok(Some(_))) {
+        return Ok(format!("{}\n", tokens.access_token));
+    }
+    let tokens = refresh_unusable(store, RefreshErrors::Report)
+        .await?
+        .ok_or_else(required)?
+        .tokens;
+    session::usable_bearer(&tokens)
+        .map_err(|_| required())?
+        .ok_or_else(required)?;
+    Ok(format!("{}\n", tokens.access_token))
+}
+
 async fn status() -> Result<String, Failure> {
-    if env::var_os("GITHITS_API_TOKEN").is_some_and(|value| !value.is_empty()) {
+    if super::env_api_token()?.is_some() {
         return Ok(
             "Authenticated via environment variable.\n\n  Source: GITHITS_API_TOKEN\n".into(),
         );
@@ -62,8 +118,7 @@ async fn status() -> Result<String, Failure> {
 }
 
 pub(super) async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure> {
-    let reader = store.clone();
-    let loaded = session::blocking(move || reader.load_tokens()).await?;
+    let loaded = load(store.clone()).await?;
     let now = OffsetDateTime::now_utc();
     let scope = display_scope(&store.scope);
     let location = store.location();
@@ -73,23 +128,18 @@ pub(super) async fn status_for(store: Arc<LocalAuth>) -> Result<String, Failure>
         ));
     };
     if let Some(expired_at) = tokens.expiry().filter(|expiry| *expiry < now) {
-        match session::refresh(store.clone(), RefreshWhen::Expired).await {
-            // A refresh that could not be saved leaves the expired record in
-            // the store, so the next command cannot use the sign-in.
-            Ok(Some(refreshed)) if refreshed.saved => {
-                return Ok(current_status(
-                    "Authenticated (token refreshed).",
-                    &scope,
-                    &location,
-                    &refreshed.tokens,
-                    OffsetDateTime::now_utc(),
-                ));
-            }
-            // Storage failures are not an expired session.
-            Err(error) if matches!(error.code, super::keychain::READ_TIMEOUT_CODE | "UNKNOWN") => {
-                return Err(error);
-            }
-            _ => {}
+        // Status describes the persisted sign-in, even when this invocation
+        // could use a refreshed token that failed to save.
+        if let Some(refreshed) = refresh_unusable(store.clone(), RefreshErrors::Ignore).await?
+            && refreshed.save.is_ok()
+        {
+            return Ok(current_status(
+                "Authenticated (token refreshed).",
+                &scope,
+                &location,
+                &refreshed.tokens,
+                OffsetDateTime::now_utc(),
+            ));
         }
         let date = expiry_date(expired_at);
         return Ok(format!(
@@ -195,25 +245,60 @@ fn status_locale() -> Option<Locale> {
     None
 }
 
+// A redacted URL can name a different stored account. Never direct manual
+// deletion to a namespace that differs from the one searched.
+fn cleanup_target(scope: &str) -> &str {
+    let namespace = scope.trim_end_matches('/');
+    if display_scope(scope) == scope
+        && super::Url::parse(scope)
+            .is_ok_and(|url| url.has_host() && url.as_str().trim_end_matches('/') == namespace)
+    {
+        namespace
+    } else {
+        "<server>"
+    }
+}
+
 pub(crate) async fn logout() -> ExitCode {
     print_result(
         session::blocking(|| {
-            let outcome = Arc::new(LocalAuth::for_logout(auth_scope())?)
+            let scope = auth_scope();
+            let outcome = Arc::new(LocalAuth::for_logout(scope.clone())?)
                 .acquire()?
                 .logout();
+            if !outcome.keychain_duplicates.is_empty() {
+                let target = cleanup_target(&scope);
+                let accounts = outcome.keychain_duplicates.iter().map(|kind| format!("`keyring:{}@githits`", kind.name(target))).collect::<Vec<_>>().join(" and ");
+                let mut warning = format!("Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries named {accounts}.");
+                if target == "<server>" {
+                    warning.push_str(" Replace <server> with the value of GITHITS_MCP_URL, omitting trailing slashes.");
+                }
+                super::write_stderr(githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80)));
+            }
             if !outcome.keychain_needs_attention.is_empty() {
-                let warning = format!(
-                    "The system keychain still holds your {}. Unlock it and rerun your logout command with GITHITS_AUTH_STORAGE=keychain. Approve any prompt to finish keychain cleanup.",
-                    outcome.keychain_needs_attention.join(" and ")
-                );
-                eprintln!(
-                    "{}",
-                    githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80))
-                );
+                let warning = "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain, approve any prompts, and run:";
+                let prompt = githits_tools::wrap_terminal_prose(warning, crate::terminal::stderr_width(80));
+                super::write_stderr(format!("{prompt}\n  GITHITS_AUTH_STORAGE=keychain githits logout"));
             }
             outcome.result?;
             Ok("Logged out.\n".into())
         })
         .await,
     )
+}
+
+#[test]
+fn duplicate_cleanup_never_targets_a_different_account() {
+    assert_eq!(
+        cleanup_target("https://mcp.example.test/"),
+        "https://mcp.example.test"
+    );
+    for url in [
+        "https://mcp.example.test:443",
+        "https://mcp.example.test?tenant=fixture",
+    ] {
+        let target = cleanup_target(url);
+        assert_eq!(target, "<server>");
+        assert!(!target.contains("mcp.example.test"));
+    }
 }

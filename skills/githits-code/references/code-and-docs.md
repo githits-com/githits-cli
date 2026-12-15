@@ -234,7 +234,14 @@ Resolve unclear names; use canonical targets directly. Narrow with known `--regi
 
 Ask a focused question about missing information. Sources are included. Use direct reads/package commands when sufficient. Supply a package/repository target or omit it for identification; docs sites are unsupported.
 
-Reuse `--thread` and state scope changes. Cite returned sources; open them for missing details, contradictions, or required source inspection. Respect retry delays and daily resets. After failure, use a direct lookup for a specific gap.
+Use `--thread` for a new follow-up question and state scope changes. Cite returned sources; open them for missing details, contradictions, or required source inspection. Respect retry delays and daily resets. After failure, use a direct lookup for a specific gap.
+
+For Example and Research, omit optional language or target values when
+unknown. If a submission may have succeeded, do not retry automatically.
+The CLI cannot retrieve saved answers. Ask the user to check Agent sessions
+in the GitHits web app. Examples can take 5-10 minutes to appear. If the
+answer is missing, ask for approval before retrying because a second
+submission can spend credits twice.
 
 ## Invocation and authentication
 

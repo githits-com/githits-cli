@@ -192,6 +192,29 @@ describe("createCliFetch", () => {
     ).toBeUndefined();
   });
 
+  it.each(["20.18.1", "24.0.0"])(
+    "validates the proxy before selecting the transport on Node %s",
+    (nodeVersion) => {
+      for (const [HTTPS_PROXY, message] of [
+        [
+          "proxy.corp:8080",
+          "HTTPS_PROXY must be an http:// or https:// proxy URL.",
+        ],
+        [
+          "http://fixture:bad%@localhost:3128",
+          "HTTPS_PROXY credentials must be percent-encoded.",
+        ],
+      ] as const) {
+        expect(() =>
+          createCliFetch({
+            env: { HTTPS_PROXY, NODE_USE_ENV_PROXY: "1" },
+            nodeVersion,
+          }),
+        ).toThrow(message);
+      }
+    },
+  );
+
   it("fails malformed proxy env values without exposing their value", () => {
     expect(() =>
       createCliFetch({ env: { HTTP_PROXY: "not a proxy secret" } }),

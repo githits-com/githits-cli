@@ -18,6 +18,7 @@ import {
   mapPackageIntelligenceError,
   normalizeReadWaitTimeoutMs,
   parseLinesOption,
+  parseRepositoryTargetSpec,
   requireAuth,
   resolveReadLocator,
   shouldUseColors,
@@ -44,6 +45,7 @@ import {
   parsePathWithOptionalRange,
   pkgReadAction,
   resolveLineRange,
+  validatePkgReadBeforeAction,
 } from "./code/read.js";
 import {
   buildCliMappedErrorPayload,
@@ -70,87 +72,17 @@ export async function readAction(
   }
 
   if (options.selector !== undefined || !options.repoUrl) {
-    let requestedFilePath = "";
-    let exactFile = false;
-    let requestedTarget: string | undefined;
-    let exactRequest:
-      | ReturnType<typeof buildCliReadFileParams>["params"]
-      | undefined;
+    let request: ReturnType<typeof prepareRead> | undefined;
     try {
-      const selector = options.selector;
-      if (selector !== undefined && !selector.trim())
-        throw new InvalidPackageSpecError("--selector must be nonblank.");
-      if (!options.repoUrl && options.gitRef !== undefined) {
-        throw new InvalidPackageSpecError(
-          "Provide either a compact target or --repo-url with optional --git-ref, not both.",
-        );
-      }
-      if (options.repoUrl && secondArg !== undefined) {
-        throw new InvalidPackageSpecError(
-          "In --repo-url mode, pass at most one <path> positional.",
-        );
-      }
-      const target = options.repoUrl
-        ? `${options.repoUrl}${options.gitRef ? `@${options.gitRef}` : ""}`
-        : (firstArg ?? "");
-      const path = options.repoUrl ? firstArg : secondArg;
-      const locator = resolveReadLocator(target, path);
-      requestedTarget = locator.target;
-      exactFile =
-        selector === undefined &&
-        locator.path !== undefined &&
-        !locator.target.includes("#") &&
-        !isSiteReadTarget(locator.target);
-      const pathWithRange =
-        exactFile && locator.path
-          ? options.literalPath
-            ? { filePath: locator.path }
-            : parsePathWithOptionalRange(locator.path)
-          : undefined;
-      if (pathWithRange) requestedFilePath = pathWithRange.filePath;
-      if (
-        !exactFile &&
-        options.lines !== undefined &&
-        (options.start !== undefined || options.end !== undefined)
-      ) {
-        throw new InvalidPackageSpecError(
-          "Use --lines or --start / --end, not both.",
-        );
-      }
-      const range = pathWithRange
-        ? resolveLineRange(options, pathWithRange)
-        : options.lines !== undefined
-          ? parseLinesOption(options.lines)
-          : {
-              startLine: parseIntCliOption(
-                options.start,
-                "--start",
-                1,
-                MAX_READ_LINE,
-              ),
-              endLine: parseIntCliOption(
-                options.end,
-                "--end",
-                1,
-                MAX_READ_LINE,
-              ),
-            };
-      if (!exactFile) validateReadRange(range.startLine, range.endLine);
-      const wait = normalizeReadWaitTimeoutMs(
-        parseIntCliOption(options.wait, "--wait", 0, MAX_WAIT_TIMEOUT_MS),
-      );
-      if (pathWithRange) {
-        const exactTarget = resolveCliCodeNavTarget(locator.target, {});
-        const build = buildCliReadFileParams({
-          target: exactTarget,
-          filePath: pathWithRange.filePath,
-          startLine: range.startLine,
-          endLine: range.endLine,
-          waitTimeoutMs: wait,
-        });
-        exactRequest = build.params;
-        requestedFilePath = exactRequest.filePath;
-      }
+      request = prepareRead(firstArg, secondArg, options);
+      const {
+        locator,
+        selector,
+        range,
+        wait,
+        exactRequest,
+        requestedFilePath,
+      } = request;
       const spinner = startSpinner("Reading indexed content...", !options.json);
       const response = await deps.readService
         .read({
@@ -232,51 +164,7 @@ export async function readAction(
       }
       return;
     } catch (error) {
-      if (exactFile) {
-        handleCodeNavCommandError(
-          error,
-          options.json ?? false,
-          (mapped) =>
-            formatFileErrorWithFilesHint(mapped, {
-              target: requestedTarget,
-              operation: "read",
-            }),
-          1,
-          (mapped) =>
-            withIndexingRetryAction(
-              withCliReadFileRecovery(mapped, requestedFilePath),
-              "read",
-              "cli",
-              { maxWaitMs: MAX_READ_RETRY_WAIT_MS },
-            ),
-        );
-      }
-      const docsError = mapPackageIntelligenceError(error);
-      const mapped = withIndexingRetryAction(
-        docsError.code !== "UNKNOWN"
-          ? docsError
-          : mapCodeNavigationError(error),
-        "read",
-        "cli",
-        { maxWaitMs: MAX_READ_RETRY_WAIT_MS },
-      );
-      recordCliErrorClassification(
-        docsError.code !== "UNKNOWN" ? "pkg-intel" : "code-nav",
-        error,
-        mapped,
-      );
-      if (options.json)
-        console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
-      else
-        console.error(
-          mapped.code === "INDEXING"
-            ? formatIndexingError(mapped, {
-                target: requestedTarget,
-                operation: "read",
-              })
-            : formatMappedErrorForTerminal(mapped),
-        );
-      process.exit(1);
+      handleReadError(error, options, request);
     }
   }
 
@@ -330,4 +218,184 @@ Use \`--lines N\` for one line or \`N-M\` for a range. Cover the needed declarat
         await readAction(target, path, options, deps);
       },
     );
+}
+
+function prepareRead(
+  firstArg: string | undefined,
+  secondArg: string | undefined,
+  options: PkgReadCommandOptions,
+): {
+  locator: ReturnType<typeof resolveReadLocator>;
+  selector: string | undefined;
+  range: ReturnType<typeof resolveLineRange>;
+  wait: number;
+  exactRequest: ReturnType<typeof buildCliReadFileParams>["params"] | undefined;
+  exactFile: boolean;
+  requestedFilePath: string;
+} {
+  let requestedFilePath = "";
+
+  let exactRequest:
+    | ReturnType<typeof buildCliReadFileParams>["params"]
+    | undefined;
+
+  const selector = options.selector;
+  if (selector !== undefined && !selector.trim())
+    throw new InvalidPackageSpecError("--selector must be nonblank.");
+  if (!options.repoUrl && options.gitRef !== undefined) {
+    throw new InvalidPackageSpecError(
+      "Provide either a compact target or --repo-url with optional --git-ref, not both.",
+    );
+  }
+  if (options.repoUrl && secondArg !== undefined) {
+    throw new InvalidPackageSpecError(
+      "In --repo-url mode, pass at most one <path> positional.",
+    );
+  }
+  if (options.repoUrl) parseRepositoryTargetSpec(options.repoUrl);
+  const target = options.repoUrl
+    ? `${options.repoUrl}${options.gitRef ? `@${options.gitRef}` : ""}`
+    : (firstArg ?? "");
+  const path = options.repoUrl ? firstArg : secondArg;
+  const locator = resolveReadLocator(target, path);
+  if (selector !== undefined) {
+    if (/\p{Cc}/u.test(selector))
+      throw new InvalidPackageSpecError(
+        "Selector cannot contain control characters.",
+      );
+    if (locator.target.includes("#"))
+      throw new InvalidPackageSpecError(
+        "Provide selector or a target fragment, not both.",
+      );
+  }
+
+  const exactFile =
+    selector === undefined &&
+    locator.path !== undefined &&
+    !locator.target.includes("#") &&
+    !isSiteReadTarget(locator.target);
+  const pathWithRange =
+    exactFile && locator.path
+      ? options.literalPath
+        ? { filePath: locator.path }
+        : parsePathWithOptionalRange(locator.path)
+      : undefined;
+  if (pathWithRange) requestedFilePath = pathWithRange.filePath;
+  if (
+    !exactFile &&
+    options.lines !== undefined &&
+    (options.start !== undefined || options.end !== undefined)
+  ) {
+    throw new InvalidPackageSpecError(
+      "Use --lines or --start / --end, not both.",
+    );
+  }
+  const range = pathWithRange
+    ? resolveLineRange(options, pathWithRange)
+    : options.lines !== undefined
+      ? parseLinesOption(options.lines)
+      : {
+          startLine: parseIntCliOption(
+            options.start,
+            "--start",
+            1,
+            MAX_READ_LINE,
+          ),
+          endLine: parseIntCliOption(options.end, "--end", 1, MAX_READ_LINE),
+        };
+  if (!exactFile) validateReadRange(range.startLine, range.endLine);
+  const wait = normalizeReadWaitTimeoutMs(
+    parseIntCliOption(options.wait, "--wait", 0, MAX_WAIT_TIMEOUT_MS),
+  );
+  if (pathWithRange) {
+    const exactTarget = resolveCliCodeNavTarget(locator.target, {});
+    const build = buildCliReadFileParams({
+      target: exactTarget,
+      filePath: pathWithRange.filePath,
+      startLine: range.startLine,
+      endLine: range.endLine,
+      waitTimeoutMs: wait,
+    });
+    exactRequest = build.params;
+    requestedFilePath = exactRequest.filePath;
+  }
+  return {
+    locator,
+    selector,
+    range,
+    wait,
+    exactRequest,
+    exactFile,
+    requestedFilePath,
+  };
+}
+
+function handleReadError(
+  error: unknown,
+  options: PkgReadCommandOptions,
+  request?: ReturnType<typeof prepareRead>,
+): never {
+  const requestedTarget = request?.locator.target;
+  const requestedFilePath = request?.requestedFilePath ?? "";
+  const exactFile = request?.exactFile;
+  if (exactFile) {
+    handleCodeNavCommandError(
+      error,
+      options.json ?? false,
+      (mapped) =>
+        formatFileErrorWithFilesHint(mapped, {
+          target: requestedTarget,
+          operation: "read",
+        }),
+      1,
+      (mapped) =>
+        withIndexingRetryAction(
+          withCliReadFileRecovery(mapped, requestedFilePath),
+          "read",
+          "cli",
+          { maxWaitMs: MAX_READ_RETRY_WAIT_MS },
+        ),
+    );
+  }
+  const docsError = mapPackageIntelligenceError(error);
+  const mapped = withIndexingRetryAction(
+    docsError.code !== "UNKNOWN" ? docsError : mapCodeNavigationError(error),
+    "read",
+    "cli",
+    { maxWaitMs: MAX_READ_RETRY_WAIT_MS },
+  );
+  recordCliErrorClassification(
+    docsError.code !== "UNKNOWN" ? "pkg-intel" : "code-nav",
+    error,
+    mapped,
+  );
+  if (options.json)
+    console.error(JSON.stringify(buildCliMappedErrorPayload(mapped)));
+  else
+    console.error(
+      mapped.code === "INDEXING"
+        ? formatIndexingError(mapped, {
+            target: requestedTarget,
+            operation: "read",
+          })
+        : formatMappedErrorForTerminal(mapped),
+    );
+  process.exit(1);
+}
+
+export function validateReadBeforeAction(command: Command): void {
+  const [first, second] = command.processedArgs as [
+    string | undefined,
+    string | undefined,
+  ];
+  const options = command.opts<PkgReadCommandOptions>();
+  if (options.selector === undefined && options.repoUrl) {
+    validatePkgReadBeforeAction(command);
+    return;
+  }
+  try {
+    prepareRead(first, second, options);
+  } catch (error) {
+    handleReadError(error, options);
+  }
 }

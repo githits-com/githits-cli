@@ -1,64 +1,91 @@
-use super::keychain::READ_TIMEOUT_CODE;
-use super::login::{LoginArgs, LoginOutcome, auto_login_recovery};
+use super::login::{LoginArgs, LoginOutcome, auto_login_recovery, needs_login_recovery};
 use super::session::{blocking, resolve};
-use super::{LocalAuth, auth_scope};
+use super::{Credential, LocalAuth, auth_scope, write_stderr};
 use crate::{Failure, error_text, terminal};
-use std::env;
 use std::io::{IsTerminal, stdin, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+pub(crate) enum LoginService {
+    PublicApi,
+    Accounts,
+}
+
 /// The CLI supplies the continuation message and output mode after parsing.
 pub(crate) struct AutoLogin {
+    pub(crate) service: LoginService,
     pub(crate) continuation: &'static str,
     pub(crate) json: bool,
 }
 
+enum Prepared {
+    Skip,
+    Authenticated(Credential),
+    SignIn(Arc<LocalAuth>),
+}
+
 impl AutoLogin {
-    pub(crate) async fn run(&self) -> Result<(), ExitCode> {
-        if !stdin().is_terminal()
-            || !stdout().is_terminal()
-            || env::var_os("GITHITS_API_TOKEN").is_some_and(|token| !token.is_empty())
+    /// Let the command render its own preparation failure without touching credentials.
+    pub(crate) async fn after_validation<T>(
+        login: Option<Self>,
+        request: &Result<T, Failure>,
+    ) -> Result<(), ExitCode> {
+        if request.is_ok()
+            && let Some(login) = login
         {
-            return Ok(());
+            login.run().await?;
         }
-        let store = match prepare().await {
-            Ok(Some(store)) => store,
-            Ok(None) => return Ok(()),
+        Ok(())
+    }
+
+    pub(crate) async fn run(&self) -> Result<Option<Credential>, ExitCode> {
+        if !stdin().is_terminal() || !stdout().is_terminal() || super::raw_env_api_token().is_some()
+        {
+            return Ok(None);
+        }
+        let store = match prepare(&self.service).await {
+            Ok(Prepared::SignIn(store)) => store,
+            Ok(Prepared::Skip) => return Ok(None),
+            Ok(Prepared::Authenticated(credential)) => return Ok(Some(credential)),
             Err(error) => {
                 if self.json {
-                    eprintln!("{}", error.json());
+                    write_stderr(error.json());
                 } else {
-                    eprintln!("{}", error_text(&error, terminal::stderr_width(80)));
+                    write_stderr(error_text(&error, terminal::stderr_width(80)));
                 }
                 return Err(ExitCode::FAILURE);
             }
         };
         match LoginArgs::default()
-            .sign_in(store, |message| eprintln!("{message}"))
+            .sign_in(store, |message| write_stderr(message))
             .await
         {
-            Ok(LoginOutcome::SignedIn) => eprintln!("{}", self.continuation),
+            Ok(LoginOutcome::SignedIn) => write_stderr(self.continuation),
             Ok(LoginOutcome::AlreadySignedIn) => {}
             Err(error) => {
                 if self.json {
-                    eprintln!("{}", sign_in_failure(error).json());
-                } else if error.code == READ_TIMEOUT_CODE {
-                    eprintln!("{}", error_text(&error, terminal::stderr_width(80)));
+                    write_stderr(sign_in_failure(error).json());
+                } else if !needs_login_recovery(&error) {
+                    write_stderr(error_text(&error, terminal::stderr_width(80)));
                 } else {
-                    eprintln!("{}\n", error.message);
+                    super::login::write_login_error(&error.message);
                     auto_login_recovery(&error.message);
                 }
                 return Err(ExitCode::FAILURE);
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 
-async fn prepare() -> Result<Option<Arc<LocalAuth>>, Failure> {
-    let store = blocking(|| {
-        let scope = auth_scope();
+async fn prepare(service: &LoginService) -> Result<Prepared, Failure> {
+    crate::proxy::scheme_proxies()?;
+    let scope = match service {
+        LoginService::PublicApi => super::Environment::from_env()?.mcp_namespace,
+        // Settings has already validated its own endpoint and selector.
+        LoginService::Accounts => auth_scope(),
+    };
+    let store = blocking(move || {
         if LocalAuth::has_recent_session(&scope) {
             return Ok(None);
         }
@@ -66,16 +93,16 @@ async fn prepare() -> Result<Option<Arc<LocalAuth>>, Failure> {
     })
     .await?;
     let Some(store) = store else {
-        return Ok(None);
+        return Ok(Prepared::Skip);
     };
-    if resolve(store.clone()).await?.is_some() {
-        return Ok(None);
-    }
-    Ok(Some(store))
+    Ok(match resolve(store.clone()).await? {
+        Some(credential) => Prepared::Authenticated(credential),
+        None => Prepared::SignIn(store),
+    })
 }
 
 fn sign_in_failure(error: Failure) -> Failure {
-    if error.code == READ_TIMEOUT_CODE {
+    if !needs_login_recovery(&error) {
         return error;
     }
     Failure::new("AUTH_REQUIRED", error.message, false)
@@ -84,7 +111,13 @@ fn sign_in_failure(error: Failure) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::keychain::READ_TIMEOUT_MESSAGE;
+    use crate::auth::keychain::{READ_TIMEOUT_CODE, READ_TIMEOUT_MESSAGE};
+
+    #[test]
+    fn auto_login_preserves_invalid_proxy_configuration() {
+        let error = sign_in_failure(crate::configuration("Invalid HTTP_PROXY"));
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+    }
 
     #[test]
     fn auto_login_preserves_a_retryable_keychain_timeout() {

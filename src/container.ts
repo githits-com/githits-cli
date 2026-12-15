@@ -34,7 +34,10 @@ import {
   type ServiceDiagnostics,
   type TokenProvider,
 } from "@githits/core-internal";
-import { wrapTerminalProse } from "@githits/mcp/internal";
+import {
+  type LocalMcpToolServices,
+  wrapTerminalProse,
+} from "@githits/mcp/internal";
 import { version } from "../package.json";
 import {
   getAuthConfigPath,
@@ -275,22 +278,35 @@ export async function createLogoutCommandDependencies(): Promise<
   });
 }
 
+type LocalDependencies = Pick<
+  AuthCommandDependencies,
+  | "authStorage"
+  | "fileSystemService"
+  | "browserService"
+  | "envApiToken"
+  | "authDiagnostics"
+>;
+
+async function createLocalDependencies(): Promise<LocalDependencies> {
+  const fileSystemService = new FileSystemServiceImpl();
+  const envApiToken = getEnvApiToken();
+  return {
+    authStorage: envApiToken
+      ? createAuthStorageForMode(fileSystemService, "keychain")
+      : await createAuthStorage(fileSystemService),
+    browserService: new BrowserServiceImpl(),
+    fileSystemService,
+    authDiagnostics: new AuthDiagnosticsStorage(fileSystemService),
+    envApiToken,
+  };
+}
+
 export async function createAuthStatusDependencies(): Promise<AuthCommandDependencies> {
-  return withTelemetrySpan("container.create-auth-status", async () => {
-    const fileSystemService = new FileSystemServiceImpl();
-    const envApiToken = getEnvApiToken();
-    return {
-      authStorage: envApiToken
-        ? createAuthStorageForMode(fileSystemService, "keychain")
-        : await createAuthStorage(fileSystemService),
-      authService: new AuthServiceImpl(createAuthFetch()),
-      browserService: new BrowserServiceImpl(),
-      fileSystemService,
-      authDiagnostics: new AuthDiagnosticsStorage(fileSystemService),
-      mcpUrl: getMcpStorageKeyUrl(),
-      envApiToken,
-    };
-  });
+  return withTelemetrySpan("container.create-auth-status", async () => ({
+    ...(await createLocalDependencies()),
+    authService: new AuthServiceImpl(createAuthFetch()),
+    mcpUrl: getMcpStorageKeyUrl(),
+  }));
 }
 
 /**
@@ -338,6 +354,8 @@ export interface Dependencies {
   clientHeaders: ClientHeaderBuilder;
   /** Active credential provider shared by CLI-only account services. */
   tokenProvider: TokenProvider;
+  /** OAuth only. Reports whether the refreshed sign-in was persisted. */
+  refreshSignIn?: TokenManager["refreshSignIn"];
 }
 
 export interface CreateContainerOptions {
@@ -353,248 +371,244 @@ export interface CreateContainerOptions {
   agentProvider?: () => AgentInfo | undefined;
 }
 
-/**
- * Creates the production dependency container.
- * Async because token resolution requires reading stored auth.
- */
+type ApiClients = Pick<
+  Dependencies,
+  | "apiUrl"
+  | "githitsService"
+  | "agenticAskService"
+  | "clientHeaders"
+  | "tokenProvider"
+>;
+type SourceClients = Pick<
+  Dependencies,
+  | "codeNavigationUrl"
+  | "codeNavigationService"
+  | "advisoryService"
+  | "readService"
+  | "listService"
+  | "grepService"
+  | "resolveTargetService"
+> & { packageIntelligenceService: PackageIntelligenceServiceImpl };
+
+interface NetworkClients {
+  api(): ApiClients;
+  source(): SourceClients;
+}
+
+/** One credential provider and transport per host, shared by both endpoints. */
+function networkClients(
+  local: LocalDependencies,
+  options: CreateContainerOptions,
+): NetworkClients & Pick<Dependencies, "mcpUrl" | "authService"> {
+  const fetchFn = createCliFetch();
+  const authService = new AuthServiceImpl(fetchFn);
+  const { authStorage, browserService, authDiagnostics, envApiToken } = local;
+  const mcpUrl = getMcpUrl();
+  const tokenProvider = envApiToken
+    ? createStaticTokenProvider(envApiToken)
+    : new TokenManager({
+        authService,
+        authStorage,
+        mcpUrl,
+        refreshFailureMode: options.refreshFailureMode,
+        authDiagnostics,
+      });
+  const recoverProvider = createProviderRecoveryHandler(
+    browserService,
+    options.openProviderRecovery ?? false,
+  );
+  const clientHeaders = createLocalClientHeaderBuilder(
+    {
+      clientName: options.clientName ?? BASE_CLIENT_NAME,
+      clientVersion: version,
+      agentProvider: options.agentProvider,
+    },
+    getTerminalSession,
+  );
+  const diagnostics: ServiceDiagnostics = {
+    withOperation: withTelemetrySpan,
+    isEnabled: isDebugAreaEnabled,
+    debug: debugLog,
+  };
+  const serviceRuntime = {
+    appUrl: getServiceUrlDefaults(getGitHitsEnvironment()).appUrl,
+    clientHeaders,
+    userAgent: USER_AGENT,
+    clientVersion: version,
+    diagnostics,
+  };
+
+  return {
+    mcpUrl,
+    authService,
+    api() {
+      const apiUrl = getApiUrl();
+      const ask = new AgenticAskServiceImpl(apiUrl, tokenProvider, fetchFn, {
+        ...serviceRuntime,
+        timeoutMs: AGENTIC_ASK_REQUEST_TIMEOUT_MS,
+      });
+      const createService = (url: string, token: string): GitHitsService =>
+        new GitHitsServiceImpl(url, token, fetchFn, undefined, serviceRuntime);
+      const examples = envApiToken
+        ? createService(apiUrl, envApiToken)
+        : new RefreshingGitHitsService(
+            apiUrl,
+            tokenProvider,
+            createService,
+            serviceRuntime,
+          );
+      return {
+        apiUrl,
+        clientHeaders,
+        tokenProvider,
+        agenticAskService: {
+          appUrl: ask.appUrl,
+          ask: (...args) => ask.ask(...args).catch(recoverProvider),
+        },
+        githitsService: {
+          search: (...args) => examples.search(...args).catch(recoverProvider),
+        },
+      };
+    },
+    source() {
+      const codeNavigationUrl = getCodeNavigationUrl();
+      const args = [
+        codeNavigationUrl,
+        tokenProvider,
+        fetchFn,
+        serviceRuntime,
+      ] as const;
+      return {
+        codeNavigationUrl,
+        codeNavigationService: new CodeNavigationServiceImpl(...args),
+        packageIntelligenceService: new PackageIntelligenceServiceImpl(...args),
+        advisoryService: new AdvisoryServiceImpl(...args),
+        readService: new ReadServiceImpl(...args),
+        listService: new ListServiceImpl(...args),
+        grepService: new GrepServiceImpl(...args),
+        resolveTargetService: new ResolveTargetServiceImpl(...args),
+      };
+    },
+  };
+}
+
+/** Validate local storage at startup. Bind network clients only on first use. */
+export async function createLocalMcpClients(
+  agentProvider: () => AgentInfo | undefined,
+): Promise<{ services: LocalMcpToolServices; api(): ApiClients }> {
+  const local = await createLocalDependencies();
+  let network: NetworkClients | undefined;
+  let api: ApiClients | undefined;
+  let source: SourceClients | undefined;
+  const clients = (): NetworkClients =>
+    (network ??= networkClients(local, {
+      openProviderRecovery: true,
+      clientName: "githits-cli/mcp",
+      agentProvider,
+    }));
+  const getApi = (): ApiClients => (api ??= clients().api());
+  const getSource = (): SourceClients => (source ??= clients().source());
+  // Factories inspect services before tool input validation. Defer endpoint
+  // selection to method calls so local errors and guidance need no network.
+  const services: LocalMcpToolServices = {
+    githitsService: {
+      search: async (...args) => getApi().githitsService.search(...args),
+    },
+    agenticAskService: {
+      // Error formatting can only use an app URL from a successfully bound
+      // client. Never retry failed configuration while reporting that failure.
+      get appUrl() {
+        return api?.agenticAskService.appUrl;
+      },
+      ask: async (...args) => getApi().agenticAskService.ask(...args),
+    },
+    codeNavigationService: {
+      search: async (...args) =>
+        getSource().codeNavigationService.search(...args),
+      searchStatus: async (...args) =>
+        getSource().codeNavigationService.searchStatus(...args),
+      listFiles: async (...args) =>
+        getSource().codeNavigationService.listFiles(...args),
+      readFile: async (...args) =>
+        getSource().codeNavigationService.readFile(...args),
+      grepRepo: async (...args) =>
+        getSource().codeNavigationService.grepRepo(...args),
+      codeDiff: async (...args) =>
+        getSource().codeNavigationService.codeDiff(...args),
+    },
+    packageIntelligenceService: {
+      packageSummary: async (...args) =>
+        getSource().packageIntelligenceService.packageSummary(...args),
+      packageSummaryBatch: async (...args) =>
+        getSource().packageIntelligenceService.packageSummaryBatch(...args),
+      packageVulnerabilities: async (...args) =>
+        getSource().packageIntelligenceService.packageVulnerabilities(...args),
+      packageDependencies: async (...args) =>
+        getSource().packageIntelligenceService.packageDependencies(...args),
+      packageUpgradeDependencyProbe: async (...args) =>
+        getSource().packageIntelligenceService.packageUpgradeDependencyProbe(
+          ...args,
+        ),
+      packageUpgradeReview: async (...args) =>
+        getSource().packageIntelligenceService.packageUpgradeReview(...args),
+      packageChangelog: async (...args) =>
+        getSource().packageIntelligenceService.packageChangelog(...args),
+      listPackageDocs: async (...args) =>
+        getSource().packageIntelligenceService.listPackageDocs(...args),
+      readPackageDoc: async (...args) =>
+        getSource().packageIntelligenceService.readPackageDoc(...args),
+    },
+    listService: {
+      list: async (...args) => getSource().listService.list(...args),
+    },
+    grepService: {
+      grep: async (...args) => getSource().grepService.grep(...args),
+    },
+    readService: {
+      read: async (...args) => getSource().readService.read(...args),
+    },
+    resolveTargetService: {
+      resolveTarget: async (...args) =>
+        getSource().resolveTargetService.resolveTarget(...args),
+    },
+  };
+  return { services, api: getApi };
+}
+
+/** Direct CLI requests validate the network before token resolution or login. */
 export async function createContainer(
   options: CreateContainerOptions = {},
 ): Promise<Dependencies> {
   return withTelemetrySpan("container.create", async () => {
-    const resolveStoredToken = options.resolveStoredToken ?? true;
-    const mcpUrl = getMcpUrl();
-    const apiUrl = getApiUrl();
-    const codeNavigationUrl = getCodeNavigationUrl();
-    const fileSystemService = new FileSystemServiceImpl();
-    const fetchFn = createCliFetch();
-    const authService = new AuthServiceImpl(fetchFn);
-    const browserService = new BrowserServiceImpl();
-    const recoverProvider = createProviderRecoveryHandler(
-      browserService,
-      options.openProviderRecovery ?? false,
-    );
-    const clientHeaders = createLocalClientHeaderBuilder(
-      {
-        clientName: options.clientName ?? BASE_CLIENT_NAME,
-        clientVersion: version,
-        agentProvider: options.agentProvider,
-      },
-      getTerminalSession,
-    );
-    const diagnostics: ServiceDiagnostics = {
-      withOperation: withTelemetrySpan,
-      isEnabled: isDebugAreaEnabled,
-      debug: debugLog,
-    };
-    const serviceRuntime = {
-      appUrl: getServiceUrlDefaults(getGitHitsEnvironment()).appUrl,
-      clientHeaders,
-      userAgent: USER_AGENT,
-      clientVersion: version,
-      diagnostics,
-    };
-
-    // Check for env API token first
-    const envToken = getEnvApiToken();
-    if (envToken) {
-      const authStorage = createAuthStorageForMode(
-        fileSystemService,
-        "keychain",
+    const local = await createLocalDependencies();
+    const clients = networkClients(local, options);
+    const api = clients.api();
+    const tokenManager = api.tokenProvider;
+    const source = clients.source();
+    let apiToken = local.envApiToken || undefined;
+    if (!apiToken && (options.resolveStoredToken ?? true)) {
+      apiToken = await withTelemetrySpan("container.token.get", () =>
+        api.tokenProvider.getToken(),
       );
-      const tokenProvider = createStaticTokenProvider(envToken);
-      const codeNavigationService = new CodeNavigationServiceImpl(
-        codeNavigationUrl,
-        tokenProvider,
-        fetchFn,
-        serviceRuntime,
-      );
-      const packageIntelligenceService = new PackageIntelligenceServiceImpl(
-        codeNavigationUrl,
-        tokenProvider,
-        fetchFn,
-        serviceRuntime,
-      );
-      const readService = new ReadServiceImpl(
-        codeNavigationUrl,
-        tokenProvider,
-        fetchFn,
-        serviceRuntime,
-      );
-      const listService = new ListServiceImpl(
-        codeNavigationUrl,
-        tokenProvider,
-        fetchFn,
-        serviceRuntime,
-      );
-      const grepService = new GrepServiceImpl(
-        codeNavigationUrl,
-        tokenProvider,
-        fetchFn,
-        serviceRuntime,
-      );
-      const resolveTargetService = new ResolveTargetServiceImpl(
-        codeNavigationUrl,
-        tokenProvider,
-        fetchFn,
-        serviceRuntime,
-      );
-      const agenticAskService = new AgenticAskServiceImpl(
-        apiUrl,
-        tokenProvider,
-        fetchFn,
-        { ...serviceRuntime, timeoutMs: AGENTIC_ASK_REQUEST_TIMEOUT_MS },
-      );
-      const githitsService = new GitHitsServiceImpl(
-        apiUrl,
-        envToken,
-        fetchFn,
-        undefined,
-        serviceRuntime,
-      );
-
-      return {
-        authStorage,
-        authService,
-        browserService,
-        fileSystemService,
-        mcpUrl,
-        apiUrl,
-        apiToken: envToken,
-        hasValidToken: true,
-        envApiToken: envToken,
-        codeNavigationUrl,
-        codeNavigationService,
-        packageIntelligenceService,
-        advisoryService: new AdvisoryServiceImpl(
-          codeNavigationUrl,
-          tokenProvider,
-          fetchFn,
-          serviceRuntime,
-        ),
-        readService,
-        listService,
-        grepService,
-        resolveTargetService,
-        agenticAskService: {
-          ask: (...args) =>
-            agenticAskService.ask(...args).catch(recoverProvider),
-        },
-        githitsService: {
-          search: (...args) =>
-            githitsService.search(...args).catch(recoverProvider),
-        },
-        clientHeaders,
-        tokenProvider,
-      };
+      if (apiToken === undefined) {
+        await new AuthSessionMetadataStorage(local.fileSystemService).clear(
+          clients.mcpUrl,
+        );
+      }
     }
-
-    // Create token manager for stored auth with auto-refresh
-    const authStorage = await createAuthStorage(fileSystemService);
-    const tokenManager = new TokenManager({
-      authService,
-      authStorage,
-      mcpUrl,
-      ...(options.refreshFailureMode !== undefined
-        ? { refreshFailureMode: options.refreshFailureMode }
-        : {}),
-      authDiagnostics: new AuthDiagnosticsStorage(fileSystemService),
-    });
-    const apiToken = resolveStoredToken
-      ? await withTelemetrySpan("container.token.get", () =>
-          tokenManager.getToken(),
-        )
-      : undefined;
-    if (resolveStoredToken && apiToken === undefined) {
-      await new AuthSessionMetadataStorage(fileSystemService).clear(mcpUrl);
-    }
-    const codeNavigationService = new CodeNavigationServiceImpl(
-      codeNavigationUrl,
-      tokenManager,
-      fetchFn,
-      serviceRuntime,
-    );
-    const packageIntelligenceService = new PackageIntelligenceServiceImpl(
-      codeNavigationUrl,
-      tokenManager,
-      fetchFn,
-      serviceRuntime,
-    );
-    const readService = new ReadServiceImpl(
-      codeNavigationUrl,
-      tokenManager,
-      fetchFn,
-      serviceRuntime,
-    );
-    const listService = new ListServiceImpl(
-      codeNavigationUrl,
-      tokenManager,
-      fetchFn,
-      serviceRuntime,
-    );
-    const grepService = new GrepServiceImpl(
-      codeNavigationUrl,
-      tokenManager,
-      fetchFn,
-      serviceRuntime,
-    );
-    const resolveTargetService = new ResolveTargetServiceImpl(
-      codeNavigationUrl,
-      tokenManager,
-      fetchFn,
-      serviceRuntime,
-    );
-    const agenticAskService = new AgenticAskServiceImpl(
-      apiUrl,
-      tokenManager,
-      fetchFn,
-      { ...serviceRuntime, timeoutMs: AGENTIC_ASK_REQUEST_TIMEOUT_MS },
-    );
-    const githitsService = new RefreshingGitHitsService(
-      apiUrl,
-      tokenManager,
-      (innerApiUrl, token) =>
-        new GitHitsServiceImpl(
-          innerApiUrl,
-          token,
-          fetchFn,
-          undefined,
-          serviceRuntime,
-        ),
-      serviceRuntime,
-    );
-
     return {
-      authStorage,
-      authService,
-      browserService,
-      fileSystemService,
-      mcpUrl,
-      apiUrl,
+      ...local,
+      authService: clients.authService,
+      mcpUrl: clients.mcpUrl,
+      envApiToken: local.envApiToken || undefined,
+      ...api,
+      ...source,
       apiToken,
       hasValidToken: apiToken !== undefined,
-      envApiToken: undefined,
-      codeNavigationUrl,
-      codeNavigationService,
-      packageIntelligenceService,
-      advisoryService: new AdvisoryServiceImpl(
-        codeNavigationUrl,
-        tokenManager,
-        fetchFn,
-        serviceRuntime,
-      ),
-      readService,
-      listService,
-      grepService,
-      resolveTargetService,
-      agenticAskService: {
-        ask: (...args) => agenticAskService.ask(...args).catch(recoverProvider),
-      },
-      githitsService: {
-        search: (...args) =>
-          githitsService.search(...args).catch(recoverProvider),
-      },
-      clientHeaders,
-      tokenProvider: tokenManager,
+      refreshSignIn:
+        tokenManager instanceof TokenManager
+          ? () => tokenManager.refreshSignIn()
+          : undefined,
     };
   });
 }

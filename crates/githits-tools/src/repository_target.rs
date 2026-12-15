@@ -43,6 +43,12 @@ impl From<RepositoryTargetError> for ToolError {
     }
 }
 
+/// Validate an explicit repository operand independently of the separate Git ref.
+pub fn validate_repository_target(spec: &str) -> Result<(), ToolError> {
+    parse_repository_target(spec).ok_or_else(invalid)??;
+    Ok(())
+}
+
 pub(crate) fn parse_repository_target(
     spec: &str,
 ) -> Option<Result<RepositoryTarget, RepositoryTargetError>> {

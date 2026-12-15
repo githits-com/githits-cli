@@ -85,39 +85,9 @@ export async function pkgFilesAction(
       );
     }
 
-    const hasRepoUrl = Boolean(options.repoUrl);
-    const { spec, pathPrefix } = resolvePositionals(
-      firstArg,
-      secondArg,
-      hasRepoUrl,
-    );
-    requestedTarget = spec ?? options.repoUrl;
-
-    const target = resolveCliCodeNavTarget(spec, options);
-    const limit = parseIntCliOption(options.limit, "--limit", 1, 1000);
-    const wait = parseIntCliOption(
-      options.wait,
-      "--wait",
-      0,
-      MAX_WAIT_TIMEOUT_MS,
-    );
-
-    const build = buildCliListFilesParams({
-      target,
-      path: options.path,
-      pathPrefix,
-      globs: options.glob,
-      extensions: options.ext,
-      fileTypes: options.fileType,
-      languages: options.language,
-      fileIntents: options.fileIntent,
-      excludeFileIntents: options.excludeIntent,
-      excludeDocFiles: options.excludeDocs,
-      excludeTestFiles: options.excludeTests,
-      includeHidden: options.hidden,
-      limit,
-      waitTimeoutMs: wait,
-    });
+    const prepared = preparePkgFiles(firstArg, secondArg, options);
+    const { target, build } = prepared;
+    requestedTarget = prepared.requestedTarget;
     const spinner = startSpinner(SPINNER_MESSAGES.code, !options.json);
     const result = await deps.codeNavigationService
       .listFiles(build.params)
@@ -337,4 +307,65 @@ export function registerCodeFilesCommand(pkgCommand: Command): Command {
         });
       },
     );
+}
+
+function preparePkgFiles(
+  firstArg: string | undefined,
+  secondArg: string | undefined,
+  options: PkgFilesCommandOptions,
+): {
+  target: ReturnType<typeof resolveCliCodeNavTarget>;
+  build: ReturnType<typeof buildCliListFilesParams>;
+  requestedTarget: string | undefined;
+} {
+  const hasRepoUrl = Boolean(options.repoUrl);
+  const { spec, pathPrefix } = resolvePositionals(
+    firstArg,
+    secondArg,
+    hasRepoUrl,
+  );
+
+  const target = resolveCliCodeNavTarget(spec, options);
+  const limit = parseIntCliOption(options.limit, "--limit", 1, 1000);
+  const wait = parseIntCliOption(
+    options.wait,
+    "--wait",
+    0,
+    MAX_WAIT_TIMEOUT_MS,
+  );
+
+  const build = buildCliListFilesParams({
+    target,
+    path: options.path,
+    pathPrefix,
+    globs: options.glob,
+    extensions: options.ext,
+    fileTypes: options.fileType,
+    languages: options.language,
+    fileIntents: options.fileIntent,
+    excludeFileIntents: options.excludeIntent,
+    excludeDocFiles: options.excludeDocs,
+    excludeTestFiles: options.excludeTests,
+    includeHidden: options.hidden,
+    limit,
+    waitTimeoutMs: wait,
+  });
+  return { target, build, requestedTarget: spec ?? options.repoUrl };
+}
+
+export function validatePkgFilesBeforeAction(command: Command): void {
+  const [firstArg, secondArg] = command.processedArgs as [
+    string | undefined,
+    string | undefined,
+  ];
+  const options = command.opts<PkgFilesCommandOptions>();
+  try {
+    preparePkgFiles(firstArg, secondArg, options);
+  } catch (error) {
+    handleCodeNavCommandError(
+      error,
+      options.json ?? false,
+      formatIndexingError,
+    );
+  }
 }

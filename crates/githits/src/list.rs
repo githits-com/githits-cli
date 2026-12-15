@@ -40,7 +40,7 @@ pub(crate) struct ListArgs {
 }
 
 impl ListArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<crate::AutoLogin>) -> ExitCode {
         let options = ListTextOptions {
             syntax: ListSyntax::Cli,
             silent: self.silent,
@@ -49,7 +49,19 @@ impl ListArgs {
         };
         let json = self.json;
         let target = self.target.clone();
-        match self.execute(options).await {
+        let list = self.input().prepare(ListSyntax::Cli);
+        if let Err(exit) = crate::AutoLogin::after_validation(auto_login, &list).await {
+            return exit;
+        }
+        let result = async {
+            let list = list?;
+            let environment = crate::Environment::from_env()?;
+            let credential = environment.credential().await?;
+            let api = client(environment, credential)?;
+            list.run(&api, options).await
+        }
+        .await;
+        match result {
             Ok(output) => {
                 if output.is_empty() || writeln!(stdout().lock(), "{output}").is_ok() {
                     ExitCode::SUCCESS
@@ -69,13 +81,6 @@ impl ListArgs {
                 ExitCode::FAILURE
             }
         }
-    }
-
-    async fn execute(self, options: ListTextOptions) -> Result<String, Failure> {
-        let environment = Environment::from_env()?;
-        let credential = environment.credential().await?;
-        let list = self.input().prepare(ListSyntax::Cli)?;
-        list.run(&client(environment, credential)?, options).await
     }
 
     fn input(self) -> ListInput {

@@ -214,13 +214,15 @@ impl SettingsArgs {
         };
         let base = accounts_url()?;
         let auto_login = auth::AutoLogin {
+            service: auth::LoginService::Accounts,
             continuation,
             json: self.json,
         };
-        if let Err(exit) = auto_login.run().await {
-            return Ok(exit);
-        }
-        let credential = auth::credential_for_request(&auth::auth_scope()).await?;
+        let credential = match auto_login.run().await {
+            Ok(Some(credential)) => credential,
+            Ok(None) => auth::credential_for_request(&auth::auth_scope()).await?,
+            Err(exit) => return Ok(exit),
+        };
         let accounts = Accounts::new(base, credential.bearer())?;
         match &self.command {
             None | Some(Command::Show) => self.print_settings(&accounts.get().await?),
@@ -263,10 +265,15 @@ impl SettingsArgs {
                 command: Some(TermsCommand::Accept { .. }),
             }) => {
                 let settings = accounts.accept_terms().await?;
-                let refreshed = if credential.is_environment_override() {
-                    None
+                let (refreshed, warning) = if credential.is_environment_override() {
+                    (None, None)
                 } else {
-                    Some(matches!(credential.force_refresh().await, Ok(Some(_))))
+                    match credential.refresh_after_terms().await {
+                        Some(Ok(())) => (Some(true), None),
+                        // The session already reports a failed save on stderr.
+                        Some(Err(mode)) => (Some(false), self.json.then(|| format!("Could not save your refreshed GitHits sign-in: {}. Once credential storage is writable, run `githits login --force`.", mode.save_failure()))),
+                        None => (Some(false), Some(REFRESH_WARNING.to_owned())),
+                    }
                 };
                 if self.json {
                     let mut output = json!({
@@ -274,8 +281,8 @@ impl SettingsArgs {
                         "token_refreshed": refreshed,
                         "settings": settings,
                     });
-                    if refreshed == Some(false) {
-                        output["warning"] = json!(REFRESH_WARNING);
+                    if let Some(warning) = warning {
+                        output["warning"] = json!(warning);
                     }
                     println!("{output}");
                 } else {
@@ -284,8 +291,8 @@ impl SettingsArgs {
                     } else {
                         println!("Terms of Service accepted.");
                     }
-                    if refreshed == Some(false) {
-                        eprintln!("{REFRESH_WARNING}");
+                    if let Some(warning) = warning {
+                        eprintln!("{warning}");
                     }
                 }
             }
@@ -452,7 +459,7 @@ fn accounts_url() -> Result<String, Failure> {
 
 impl<'a> Accounts<'a> {
     fn new(base: String, bearer: &'a BearerToken) -> Result<Self, Failure> {
-        let client = Client::builder()
+        let client = crate::proxy::client_builder()?
             .timeout(Duration::from_secs(120))
             .redirect(reqwest::redirect::Policy::none())
             .build()

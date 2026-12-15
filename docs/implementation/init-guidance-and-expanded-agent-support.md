@@ -8,6 +8,22 @@ selector. This document records the shipped
 selection model, skill placement, migration behavior, and human-readable
 output contract.
 
+## Host definitions
+
+`crates/githits/data/init-hosts.json` owns the ordered agent list, detection
+rules, path templates, setup methods and MCP entry shapes. TypeScript imports
+it directly and the native CLI embeds it. Each host implementation resolves
+paths and runs availability probes at runtime. Project paths are relative to
+the selected project. The first component of a user or detection path names
+a platform or agent root. A directory link keeps a legacy file descriptor
+for inspection and uninstall. Skill locations remain in
+`crates/githits/data/installed-mcp-skill.json`.
+
+With workspace dependencies installed, run
+`cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
+to compare the TypeScript factories and native host definitions in isolated
+homes with stub commands.
+
 ## Setup and selection
 
 Interactive setup and staged `--install-agents` setup use the same per-agent
@@ -147,6 +163,30 @@ true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
 the same project GitHits entry; review/detection disclose that changing it
 affects both hosts. Other scopes and unrelated server entries are preserved.
 
+## JSON and JSONC configuration edits
+
+Setup and uninstall validate the root and server map before editing.
+`json-server-edit.ts` uses `jsonc-parser` property spans and punctuation
+tokens to edit only the named server. It reparses the result and compares
+it to the intended configuration before the atomic write. The original BOM,
+comments outside the replaced value, unrelated values, and final newline
+are preserved. Missing or blank files start with two-space JSON and a final LF.
+
+- Append to the existing server map or append a new map at the root. When
+  the closing brace is on its own line, insert just above it with the last
+  sibling's indentation. An empty map adds one level to the closing brace.
+  Use the file's line ending and indentation unit, defaulting to LF and two
+  spaces. Inline maps stay inline. Match the preceding separator's gap
+  when present, otherwise follow the last member's colon spacing.
+- Insert a missing separator at the preceding value's end, before any
+  trailing comment. When the old last member has a trailing comma, keep
+  that comma as the separator and give the added member a trailing comma.
+- Replace the first matching property's key and value in place. Drop extra
+  case variants. Removal drops each matching member and its following comma.
+  If a removed suffix lacked a trailing comma, drop the last retained
+  member's separator too. Remove a whole line only when no other content
+  shares it. Keep the empty server map and its comments after last removal.
+
 ## Native remote configuration
 
 Init uses the existing scope/path/server-key/name in each agent definition, replacing
@@ -234,6 +274,24 @@ The native settings-home override does not establish exclusive guidance
 discovery. Before changing guidance locations for a custom Gemini home, verify
 whether the native host also reads the standard location; the investigation
 criteria are recorded in [the backlog](../plans/open-backlog.md#verify-gemini-custom-home-guidance-discovery).
+
+### Hermes YAML configuration edits
+
+Setup and uninstall use the YAML parser's source ranges to edit GitHits in
+`mcp_servers`. They preserve unrelated settings, comments, quoting, the BOM
+and the file's line endings. New entries go at the end of the mapping before
+footer comments. Block mappings use the first nested block's indentation
+(default two spaces). Flow mappings keep their trailing comma convention.
+When replacing a quoted key in compact JSON-style YAML, separate its new
+plain key and flow value with a colon and space. A block entry ends after its
+last field and any comments indented deeper than the server key. Those
+comments go with the entry during replacement or removal. Comments aligned
+with server keys stay in place. Preserve trailing newlines in neighboring
+literal and folded strings (`|+` and `>+`) when deleting a server.
+Removing the last server leaves an explicit empty mapping. Block mappings
+become `{}` and flow mappings keep the spacing inside their braces.
+The editor parses the result and compares it with the requested change before
+writing. Edits that would also change an alias elsewhere leave the file intact.
 
 ## Supporting MCP guidance
 

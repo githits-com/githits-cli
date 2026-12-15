@@ -272,13 +272,14 @@ describe("pkgReadAction", () => {
       undefined,
       {
         repoUrl: "https://github.com/expressjs/express",
-        gitRef: "main",
+        gitRef: "fix/#42",
       },
       createDeps({ codeNavigationService: service }),
     );
     const calls = readFile.mock.calls as unknown as Array<
       [{ target: { registry?: string; repoUrl?: string; gitRef?: string } }]
     >;
+    expect(calls[0]?.[0]?.target.gitRef).toBe("fix/#42");
     expect(calls[0]?.[0]?.target.registry).toBeUndefined();
     expect(calls[0]?.[0]?.target.repoUrl).toBe(
       "https://github.com/expressjs/express",

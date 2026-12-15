@@ -12,17 +12,15 @@ mod storage;
 
 use crate::app_config::{ConfigFile, default_config_path, read_config_file};
 use crate::{Failure, auth_failure, configuration, service_url};
-pub(crate) use auto_login::AutoLogin;
+pub(crate) use auto_login::{AutoLogin, LoginService};
 pub(crate) use commands::{AuthCommand, logout};
 use githits_tools::{ApiClient, ApiError, BearerToken, Url};
-#[cfg(test)]
-pub(crate) use keychain::read::WAIT_MESSAGE;
-pub(crate) use keychain::read::{KEYCHAIN_WAIT_NOTICE, WaitNotice};
+pub(crate) use keychain::read::{CredentialNotice, KEYCHAIN_WAIT_NOTICE, WAIT_MESSAGE, WaitNotice};
 pub(crate) use login::{LoginArgs, PORT_REQUIREMENT};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use storage::LocalAuth;
 pub(crate) use storage::diagnostics;
@@ -60,12 +58,17 @@ pub(crate) async fn slow_keychain_write_fixture() -> Failure {
     .expect_err("the fixture reports its marker failure")
 }
 
+#[cfg(test)]
+pub(crate) fn warn_unsaved_refresh_fixture() {
+    session::emit_unsaved_warning(StorageMode::Keychain);
+}
+
 /// The report for a refresh whose save failed, sent as `settle` sends it.
 #[cfg(test)]
 pub(crate) async fn unsaved_refresh_fixture() -> Failure {
     session::blocking::<()>(|| {
-        let cause = Failure::new("UNKNOWN", "fixture storage error", false);
-        keychain::read::report(&session::unsaved_message(&cause));
+        keychain::read::notify_slow_write_fixture();
+        warn_unsaved_refresh_fixture();
         Err(Failure::new("UNKNOWN", "fixture request finished", false))
     })
     .await
@@ -81,6 +84,7 @@ pub struct Environment {
 impl Environment {
     pub fn from_env() -> Result<Self, Failure> {
         let development = is_development()?;
+        crate::attribution::validate_session_override()?;
         let app_url = if development {
             "https://dev.githits.com/"
         } else {
@@ -103,8 +107,9 @@ impl Environment {
 }
 
 pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Failure> {
-    if let Some(token) = env_value("GITHITS_API_TOKEN") {
-        let bearer = BearerToken::new(&token)
+    crate::proxy::scheme_proxies()?;
+    if let Some(token) = env_api_token()? {
+        let bearer = BearerToken::new(token.trim_matches([' ', '\t', '\r', '\n']))
             .map_err(|_| oauth_failure("The supplied authentication credential is invalid."))?;
         return Ok(Credential {
             bearer,
@@ -123,6 +128,8 @@ enum RefreshSource {
     Environment,
     Local(Arc<LocalAuth>),
     Throttled(Failure),
+    // A proactive exchange spent the refresh token still on disk.
+    Unsaved(StorageMode),
 }
 
 pub(crate) struct Credential {
@@ -139,22 +146,28 @@ impl Credential {
         matches!(self.refresh, RefreshSource::Environment)
     }
 
-    pub(crate) async fn force_refresh(&self) -> Result<Option<BearerToken>, Failure> {
+    pub(crate) async fn refresh_after_terms(&self) -> Option<Result<(), StorageMode>> {
+        if let RefreshSource::Unsaved(mode) = self.refresh {
+            return Some(Err(mode));
+        }
+        self.force_refresh()
+            .await
+            .ok()
+            .flatten()
+            .and_then(|fresh| fresh.terms_refresh_status())
+    }
+
+    async fn force_refresh(&self) -> Result<Option<session::Refreshed>, Failure> {
         let store = match &self.refresh {
-            RefreshSource::Environment => return Ok(None),
+            RefreshSource::Environment | RefreshSource::Unsaved(_) => return Ok(None),
             RefreshSource::Throttled(error) => return Err(error.clone()),
             RefreshSource::Local(store) => store,
         };
-        let fresh = session::refresh(
+        session::refresh(
             store.clone(),
             session::RefreshWhen::Rejected(self.bearer().clone()),
         )
-        .await?;
-        fresh
-            .map(|fresh| fresh.tokens)
-            .filter(|tokens| !tokens.is_expired(OffsetDateTime::now_utc()))
-            .map(|tokens| BearerToken::new(&tokens.access_token).map_err(|_| missing_credential()))
-            .transpose()
+        .await
     }
 
     pub(crate) fn provide(
@@ -165,13 +178,19 @@ impl Credential {
         let refresh_enabled = !self.is_environment_override();
         let Self { bearer, refresh } = self;
         let configuration_error = |_| configuration("Invalid GITHITS_PUBLIC_API_URL.");
+        let builder = crate::proxy::client_builder()?;
         if !refresh_enabled {
-            return ApiClient::new(api_url, move || Ok(bearer.clone()), diagnostics)
-                .map_err(configuration_error);
+            return ApiClient::with_http_builder(
+                api_url,
+                move || Ok(bearer.clone()),
+                diagnostics,
+                builder,
+            )
+            .map_err(configuration_error);
         }
         let bearer = Arc::new(std::sync::Mutex::new(bearer));
         let current = bearer.clone();
-        let api = ApiClient::new(
+        let api = ApiClient::with_http_builder(
             api_url,
             move || {
                 Ok(current
@@ -180,6 +199,7 @@ impl Credential {
                     .clone())
             },
             diagnostics,
+            builder,
         )
         .map_err(configuration_error)?;
         Ok(api.with_authentication_refresh(move |rejected| {
@@ -190,7 +210,10 @@ impl Credential {
             let bearer = bearer.clone();
             async move {
                 let fresh = match credential.force_refresh().await {
-                    Ok(Some(fresh)) => fresh,
+                    Ok(Some(fresh)) => match session::usable_bearer(&fresh.tokens) {
+                        Ok(Some(bearer)) => bearer,
+                        _ => return Ok(None),
+                    },
                     Err(error) if error.code == keychain::READ_TIMEOUT_CODE => {
                         return Err(ApiError::KeychainReadTimeout {
                             message: error.message,
@@ -205,8 +228,14 @@ impl Credential {
                                 .and_then(|d| d["retryAfterSeconds"].as_u64()),
                         });
                     }
-                    Err(error) if matches!(error.code, "TIMEOUT" | "NETWORK") => {
+                    Err(error) if error.code == "TIMEOUT" => {
                         return Err(ApiError::AuthenticationRefreshTimeout {
+                            message: error.message,
+                            timeout_ms: error.details.and_then(|d| d["timeoutMs"].as_u64()),
+                        });
+                    }
+                    Err(error) if error.code == "NETWORK" => {
+                        return Err(ApiError::AuthenticationRefreshNetwork {
                             message: error.message,
                         });
                     }
@@ -228,30 +257,43 @@ impl Credential {
     }
 }
 
+pub(crate) const DEFAULT_MCP_URL: &str = "https://mcp.githits.com";
+
 pub(crate) fn auth_scope() -> String {
     env::var("GITHITS_MCP_URL").unwrap_or_else(|_| {
         if env::var("GITHITS_ENV").as_deref() == Ok("dev") {
             "https://mcp-dev.githits.com".into()
         } else {
-            "https://mcp.githits.com".into()
+            DEFAULT_MCP_URL.into()
         }
     })
 }
 
 pub(crate) fn is_development() -> Result<bool, Failure> {
-    match env::var("GITHITS_ENV").ok().as_deref() {
-        Some("dev") => Ok(true),
-        None | Some("prod") => Ok(false),
-        Some(value) if value.trim().is_empty() => Ok(false),
+    match env::var("GITHITS_ENV").as_deref() {
+        Ok("dev") => Ok(true),
+        Err(env::VarError::NotPresent) | Ok("prod") => Ok(false),
+        Ok(value) if value.trim().is_empty() => Ok(false),
         _ => Err(configuration("Invalid GITHITS_ENV: use prod or dev.")),
     }
 }
 
-fn env_value(key: &str) -> Option<String> {
-    env::var(key)
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+// A closed diagnostic pipe must not change the command's exit status.
+fn write_stderr(message: impl std::fmt::Display) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr().lock(), "{message}");
+}
+
+// Presence checks must not discard a non-Unicode override and select OAuth.
+fn raw_env_api_token() -> Option<std::ffi::OsString> {
+    env::var_os("GITHITS_API_TOKEN").filter(|value| !value.is_empty())
+}
+
+fn env_api_token() -> Result<Option<String>, Failure> {
+    raw_env_api_token()
+        .map(std::ffi::OsString::into_string)
+        .transpose()
+        .map_err(|_| configuration("GITHITS_API_TOKEN must be valid UTF-8."))
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -331,23 +373,35 @@ pub(crate) enum StorageMode {
 }
 
 impl StorageMode {
+    pub(crate) fn save_failure(self) -> &'static str {
+        match self {
+            Self::Keychain => "the system keychain is unavailable",
+            Self::File => "the sign-in file could not be written",
+        }
+    }
+
     fn parse(value: &str, source: impl FnOnce() -> String) -> Result<Self, Failure> {
         match value.trim().to_ascii_lowercase().as_str() {
             "keychain" | "" => Ok(Self::Keychain),
             "file" => Ok(Self::File),
             _ => Err(configuration(&format!(
-                "{}: Invalid auth storage mode \"{value}\". Use \"keychain\" or \"file\". File mode stores OAuth credentials unencrypted on disk.",
+                r#"{} must be "keychain" or "file". With "file", your GitHits sign-in is stored unencrypted on disk."#,
                 source(),
             ))),
         }
     }
 }
 
+fn env_storage_mode() -> Option<String> {
+    env::var("GITHITS_AUTH_STORAGE")
+        .ok()
+        .filter(|mode| !mode.trim().is_empty())
+}
+
 fn storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
-    let mode = env::var("GITHITS_AUTH_STORAGE").ok();
-    match mode.filter(|mode| !mode.trim().is_empty()) {
+    match env_storage_mode() {
         Some(mode) => {
-            let mode = StorageMode::parse(&mode, || "Invalid GITHITS_AUTH_STORAGE".into())?;
+            let mode = StorageMode::parse(&mode, || "`GITHITS_AUTH_STORAGE`".into())?;
             Ok((mode, default_config_path()?))
         }
         None => read_configured_storage_mode(),
@@ -366,27 +420,37 @@ fn format_timestamp(value: OffsetDateTime) -> Option<String> {
         .ok()
 }
 
+fn settings_path(path: &Path) -> PathBuf {
+    if let Some(home) = env::home_dir()
+        && let Ok(relative) = path.strip_prefix(home)
+    {
+        return Path::new("~").join(relative);
+    }
+    path.to_owned()
+}
+
 fn parse_auth_storage_mode(
     contents: &str,
-    path: &std::path::Path,
+    path: &Path,
 ) -> Result<Option<StorageMode>, AuthConfigError> {
     let config: toml::Table = toml::from_str(contents).map_err(|error| {
-        let mut detail = error.message().to_owned();
-        if let Some(span) = error.span() {
+        // Parser messages can include input. Keep only the structured position.
+        let location = error.span().map_or_else(String::new, |span| {
             let (mut line, mut column) = (1, 1);
             for (_, character) in contents.char_indices().take_while(|(i, _)| *i < span.start) {
                 if character == '\n' {
                     line += 1;
                     column = 1;
                 } else {
-                    column += 1;
+                    // Match the published CLI's UTF-16 column count.
+                    column += character.len_utf16();
                 }
             }
-            detail = format!("{detail} at line {line}, column {column}");
-        }
+            format!(" (line {line}, column {column})")
+        });
         AuthConfigError::Toml(configuration(&format!(
-            "Cannot parse GitHits config at {}: {detail}",
-            path.display(),
+            "Your GitHits settings file `{}` is not valid TOML{location}. Fix the file, then run the command again.",
+            settings_path(path).display(),
         )))
     })?;
     let Some(auth) = config.get("auth") else {
@@ -407,7 +471,7 @@ fn parse_auth_storage_mode(
         .filter(|mode| !mode.trim().is_empty())
         .map(|mode| {
             StorageMode::parse(mode, || {
-                format!("Invalid GitHits config at {}", path.display())
+                format!("`auth.storage` in `{}`", settings_path(path).display())
             })
             .map_err(AuthConfigError::Mode)
         })
@@ -421,7 +485,7 @@ enum AuthConfigError {
 }
 
 impl AuthConfigError {
-    fn into_failure(self, path: &std::path::Path) -> Failure {
+    fn into_failure(self, path: &Path) -> Failure {
         match self {
             Self::Toml(failure) | Self::Mode(failure) => failure,
             Self::Shape(shape) => configuration(&format!(
@@ -460,9 +524,15 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Ok((StorageMode::Keychain, path))
         }
-        Err(error) => Err(configuration(&format!(
-            "Cannot parse GitHits config at {}: {error}",
-            path.display(),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            Err(configuration(&format!(
+                "Your GitHits settings file `{}` is not valid UTF-8 text. Save it as UTF-8, then run the command again.",
+                settings_path(&path).display(),
+            )))
+        }
+        Err(_) => Err(configuration(&format!(
+            "Could not read your GitHits settings file `{}`. Check that the path points to a file you can read, then run the command again.",
+            settings_path(&path).display(),
         ))),
     }
 }
@@ -470,6 +540,18 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_unsaved_proactive_refresh_cannot_refresh_the_stored_session_again() {
+        let credential = Credential {
+            bearer: BearerToken::new("fixture-bearer").unwrap(),
+            refresh: RefreshSource::Unsaved(StorageMode::File),
+        };
+        assert_eq!(
+            credential.refresh_after_terms().await,
+            Some(Err(StorageMode::File))
+        );
+    }
 
     #[tokio::test]
     async fn forced_refresh_deadline_is_retryable_without_resubmitting_the_example() {
@@ -552,7 +634,14 @@ mod tests {
         server.abort();
 
         assert_eq!(error.code, "TIMEOUT");
-        assert_eq!(error.message, "GitHits OAuth request timed out.");
+        assert_eq!(
+            error.details,
+            Some(serde_json::json!({"timeoutMs": 120_000}))
+        );
+        assert_eq!(
+            error.message,
+            "The GitHits sign-in service did not respond in time."
+        );
         assert!(error.retryable);
         assert_eq!(submitted.load(Ordering::Relaxed), 1);
     }

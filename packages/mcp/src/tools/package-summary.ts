@@ -6,7 +6,10 @@ import {
 import { z } from "zod";
 import { mapPackageIntelligenceError } from "../shared/package-intelligence-error-map.js";
 import { InvalidPackageSpecError } from "../shared/package-spec.js";
-import { renderPackageSummaryBatch } from "../shared/package-summary-batch.js";
+import {
+  preparePackageSummaryBatch,
+  renderPackageSummaryBatch,
+} from "../shared/package-summary-batch.js";
 import { parsePackageSummaryTarget } from "../shared/package-summary-request.js";
 import { formatPackageSummaryTerminal } from "../shared/package-summary-response.js";
 import { serviceRequestArgs } from "../shared/service-request-args.js";
@@ -96,7 +99,7 @@ export function createPackageSummaryTool(
         if (typeof input !== "string" || args.format === "json") {
           const batch = await renderPackageSummaryBatch(
             service,
-            input,
+            preparePackageSummaryBatch(input),
             { surface: "mcp", format: args.format, verbose: args.verbose },
             context?.signal,
           );

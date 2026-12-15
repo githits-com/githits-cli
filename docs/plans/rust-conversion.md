@@ -37,7 +37,7 @@ Users see no change until cutover. No Rust artifact is released before then.
 | ~200 PRs and +104k/−33k lines in `src` and `packages` merged in the last 90 days | `git log --since=90.days --first-parent main` |
 | TypeScript tools call the package/source GraphQL service and backend REST directly, with OAuth access tokens or personal API tokens | `docs/implementation/config.md`, `docs/implementation/auth.md` |
 | The public API has a route for every CLI/MCP tool. `research` and target resolution are experimental routes; `quick_start` is local guidance | Public API reference (v1) |
-| Existing TypeScript OAuth logins work through the public API in production and development. Personal tokens remain unverified. | Authenticated comparisons in [#599](https://github.com/githits-com/githits-cli/pull/599) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
+| Existing TypeScript OAuth logins work through the public API in production and development. | Authenticated comparisons in [#599](https://github.com/githits-com/githits-cli/pull/599) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
 | Native Research targets the approved public stream and authored display contracts. The deployed public route remains blocking until rollout. | [Native Research](../implementation/research.md#native-cli-and-mcp) |
 | The [public API parity work](#public-api-parity) owns the remaining `pkg info` gaps and the approved batch operation. | Field contract and comparisons in [#597](https://github.com/githits-com/githits-cli/pull/597) and [#600](https://github.com/githits-com/githits-cli/pull/600) |
 | TypeScript and Rust grep enforce the same 210000 ms wait cap, and TypeScript list uses that cap. | [TypeScript wait cap](https://github.com/githits-com/githits-cli/pull/601) and [Rust grep adapter](https://github.com/githits-com/githits-cli/pull/603) |
@@ -153,7 +153,6 @@ CI:
 
 | Item | Status | Resolved by | Latest phase |
 | --- | --- | --- | --- |
-| The public API accepts personal tokens | Existing TypeScript OAuth logins work in production and development. Personal tokens remain unverified. | One authenticated public API call with a personal token | Host features |
 | Rust reads and writes the keychain entries the TypeScript CLI wrote | Release tests exercise isolated Windows Credential Manager and Linux Secret Service. macOS read existing logins during the spike. | [Native auth storage](../implementation/rust-workspace.md#native-auth-storage) | Distribution prerequisites (phase 6) |
 | The public API path is efficient enough for each tool | Package info and grep measured. Other tools remain unverified. | [Package-info timing](https://github.com/githits-com/githits-cli/pull/599), [batch timing](https://github.com/githits-com/githits-cli/pull/600) and the [spike report](https://github.com/githits-com/githits-cli/pull/603#issuecomment-7523496116). Measure each tool as it is ported. | Each tool port |
 | The public API data covers every field each TypeScript tool shows | Known [public API gaps](#public-api-parity) for `pkg info`, `grep`, `read`, `list` and `search`. Other tools remain unverified. | Field contract table per tool | Each tool port |
@@ -364,12 +363,12 @@ unknowns. See the [public client and field contract](https://github.com/githits-
 and [native hosts and comparisons](https://github.com/githits-com/githits-cli/pull/633).
 [Compact native batches](../implementation/pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 request original publication links for target advisories and display links for
-up to two confirmed findings per target. Verify the Rack 3.1.23 and 3.1.24 comparison against
-the deployed upgrade-review API when the selector is available. Publication
-parity for detailed text and JSON remains open. Latest version, advisory
-assessment, statement evidence, ranking, migration guides and Pub admission
-remain public API gaps. Standalone changelog statements differ from upgrade
-review's range analysis.
+up to two confirmed findings per target. Detailed text and JSON need
+publication records on introduced, fixed and unchanged direct advisories and
+on transitive package rows in the public aggregate. JSON also needs them on
+current-version advisories. Latest version, advisory assessment, statement
+evidence, ranking, migration guides and Pub admission remain public API gaps.
+Standalone changelog statements differ from upgrade review's range analysis.
 
 Rust `resolve` and `resolve_target` rank packages, repositories and documentation
 sites through the public target resolution route. Both hosts keep rank and
@@ -377,8 +376,7 @@ ambiguity evidence, avoid unsafe continuations, and share the TypeScript
 descriptor. See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/635)
 and [native hosts](https://github.com/githits-com/githits-cli/pull/636).
 Distinct producer replay locators and Pub filter admission remain public API
-gaps. Production host comparison and measurement remain open pending working
-[credential retrieval](https://github.com/githits-com/githits-cli/pull/636#issuecomment-7567340646).
+gaps.
 
 Rust `example` and `get_example` generate and save examples through the public
 example route. The CLI, MCP and embedding library preserve Markdown, reference
@@ -390,7 +388,9 @@ explicit `--explain` is rejected before generation. See the
 Rust `research` uses the public event stream and authored display through the
 CLI and stdio MCP. Both preserve thread continuation and typed recovery. The
 blocking display route handles explicit stream unavailability. Loopback fakes
-cover these paths. Live development verification follows public API rollout.
+cover these paths. On Ctrl-C after submission, the TypeScript CLI still needs to show
+the Agent sessions recovery instructions and preserve exit status 130.
+An interrupt before submission should stay silent.
 See [Native Research](../implementation/research.md#native-cli-and-mcp).
 
 ## Phase 5: Host features
@@ -405,13 +405,10 @@ and [#642](https://github.com/githits-com/githits-cli/pull/642),
 [#647](https://github.com/githits-com/githits-cli/pull/647) and
 [#646](https://github.com/githits-com/githits-cli/pull/646).
 
-Personal-token admission by the public API remains open before cutover.
-The synthetic probes in [#671](https://github.com/githits-com/githits-cli/pull/671#issuecomment-7596243087)
-were rejected. Run the [development probe](../../scripts/probe-personal-token.py)
-locally with an approved personal token in `GITHITS_DEV_PERSONAL_TOKEN`.
-Record the HTTP status and problem code on the PR.
-Decide before cutover whether to carry over `githits auth token` for command
-substitution. Use synthetic credentials in its verification.
+The public API accepts personal tokens ([confirmed by the product owner on 2026-12-14](https://github.com/githits-com/githits-cli/pull/709#issuecomment-7705261455)).
+Native [`githits auth token`](../implementation/auth.md#rust-host-compatibility)
+supports command substitution. Both CLIs report refresh outages without
+asking users to sign in again.
 
 ### Browser login
 
@@ -502,27 +499,160 @@ out of the transport-neutral tool library.
    JSON/JSONC, Codex TOML and Hermes YAML individually. Preserve unrelated
    data and match formatting, comments, symlinks and atomic replacement
    behavior for each format. Reuse classification for preflight and recheck.
-   Before native writes, land two separate TypeScript fixes from main,
-   each with a change fragment and commented round-trip regression tests.
-   JSONC currently loses comments through whole-object serialization and
-   Hermes YAML reflows unrelated text through document rendering. Use the
-   existing JSONC edit and YAML source-range APIs to patch only the target.
-   Document the insertion rules in `docs/implementation/` with each fix.
-   Derive indentation and line endings from the file, align with siblings,
-   and specify comma placement and what remains after the last removal.
-   Verify untouched bytes and exact inserted text for add, replacement and
-   removal, including compact, multiline, CRLF and commented fixtures. These fixes
-   do not block bare MCP, the comparison harness or shared host data.
-   Before implementing native edits, prove localized preservation with Rust
-   libraries for each format, including TOML, against the same whole-file
-   expectations. If coverage is missing, report
-   the evidence and propose a minimal editor before proceeding. Never fall
-   back to whole-file serialization. Render from scratch only for missing
-   or empty files.
+   The merged TypeScript editors and their whole-file fixtures define
+   the byte contract. Direct library edits changed compact JSON layout,
+   TOML line endings and YAML indentation. Use source ranges from parsers
+   already in the lockfile. Never regenerate an existing nonblank document.
+   Keep each format's edits inside the CLI host's `init::config` module.
+   Share only the file transaction. Public setup and recovery output belong
+   to the later staged and terminal callers.
+
+   - **File transaction and JSON/JSONC.** Accept a resolved file route,
+     including the file step of a composite. Use the catalog key, spelling
+     and ordered shape. Exclude command routes and directory installs.
+     Read UTF-8, treating only a missing file as absent. Reuse classification
+     on the current text for install. Reject failed probes and disabled installs.
+     Removal checks the server map for matching names, including disabled
+     or malformed entries. Skip writes for equivalent installs
+     and absent removals. Compute the intended object by changing just the
+     matching keys. Reparse and compare before committing, then recheck the
+     persisted file. Preserve the observed change on a verification failure.
+     Resolve existing links and replace their targets via a temporary file
+     in the same directory, retaining existing Unix permissions and using
+     mode 0600 for new files. Invalid UTF-8 prevents editing. Removal can
+     use replacement decoding only to confirm absence. On a
+     missing setup path distinguish a new file from a dangling file or
+     ancestor link before creating directories. Check nested paths such
+     as a missing `~/.config` target above Zed. Refuse a dangling link,
+     reporting the link and missing target. Removal with no target is an
+     unchanged result that creates neither a file nor a directory.
+     Use `jsonc-parser` property and punctuation spans for inline and
+     multiline insertion, replacement of the first matching key and value,
+     and removal of variants, gaps and commas. Follow the documented rules
+     in `init-guidance-and-expanded-agent-support.md`. Render fresh JSON
+     only for missing or whitespace-only files.
+   - **Paired TypeScript correction immediately after JSON.** Record four
+     interim differences in the file comparison tests. TypeScript setup can
+     replace a dangling file link, emits a generic error for a dangling
+     directory link, decodes invalid bytes as replacement characters, and
+     applies the umask to existing modes (0664 becomes 0644 under 022).
+     Match native refusal and mode preservation in TypeScript. Keep 0600
+     private. Verify both operations, including text and JSON for setup.
+     Describe the config and missing target, confirm nothing changed and
+     explain how to restore the target or remove the link.
+   - **Codex TOML.** Declare the locked `toml_parser` version directly.
+     Use parser event spans for quoted and dotted paths, tables, descendants and
+     inline members. Match statement deletion, retained comments, empty
+     parent and appended table behavior in `toml-server-edit.ts`.
+   - **Hermes YAML.** Declare the locked `granit-parser` version directly.
+     Use mapping and scalar event spans for block and flow edits. Read
+     comments and separators in the source gaps between those spans.
+     Match explicit keys, implicit nulls, footer comments and empty sections
+     in `yaml-server-edit.ts`. Reject edits that change unrelated aliases.
+
+   Check the captured inputs into Rust test data. Exercise the current
+   TypeScript handlers under isolated homes from `compare_init_hosts_*`
+   tests selected by the existing Linux and Windows CI steps.
+   Compare every captured operation
+   byte-for-byte, covering compact and commented files, CRLF, BOM, trailing
+   separators and last removal. Exercise add, migration, rerun, removal,
+   malformed input, links, modes and failed writes with isolated fixtures.
+   Compare the actual catalog shapes for user and project routes against
+   the TypeScript handlers. The assumption is that these operations edit
+   one file at a time. Atomic replacement does not serialize concurrent
+   writers or roll back earlier successful actions.
 5. **Command and composite changes.** Match ordered Claude/Gemini legacy
    cleanup, scoped replacement, Pi adapter, Q and Codex native command
    behavior. Verify state after mutations, including shared Claude/Pi
    project files, failed steps and reruns. Hosted Codex edits TOML directly.
+
+   Start the user-level command executor independently of the file editors.
+   The host's init module resolves a selected CLI route from the catalog,
+   scan and requested operation. Use that single ordered list for previews,
+   execution and per-command outcomes. Preserve the resolved Q executable,
+   Claude's just-in-time user entry check, and legacy cleanup order for
+   Claude and Gemini in both profiles. Match local Codex and local Q. Stop
+   on setup failure and retain earlier changes. After a successful removal,
+   keep subsequent cleanup failures as warnings. Rescan to verify completed
+   setups and removals. Keep selection, recovery copy and public command
+   wiring with the staged and terminal callers.
+
+   Keep runtime argv construction in a separate init executor module,
+   using catalog identities, the existing launch invocation and hosted URL.
+   Scope dead-code allowances to unwired code as detection lands. Refuse
+   failed scans and disabled installs before launching anything. Allow
+   explicit removal of disabled entries. Reuse the Claude classifier for
+   presence so the pending JSONC and disabled-entry changes apply there too.
+   Run mutations without a probe timeout. Match the TypeScript Windows
+   shim escaping and missing-command handling, including Q's JSON argument.
+
+   Prove the executor against the TypeScript factories and CLI handlers
+   using isolated stub commands. Compare exact arguments, call order,
+   changes, warnings, failures and post-check state for fresh installs,
+   replacement, reruns, missing legacy entries, partial failures and removal.
+   Exercise absent, present and invalid Claude preconditions, disabled
+   settings, already-present and already-absent output, removal order and
+   verification after successful or unchanged setup and actual removal.
+   Use the existing compare_init_hosts CI step including Windows shims.
+   Confirm that file routes cannot execute commands. This assumes only the
+   four current CLI adapters and user scope, checked against the shared
+   catalog.
+
+   **Complete selected MCP routes after the file editors.** Extend the
+   existing init executor's ordered plan to represent a command or a file
+   step. The caller supplies scope. Install uses the scanned profile,
+   user removal always uses local definitions. Use the
+   same steps for preview, execution, changes and partial failure. The
+   executor owns order and overall verification. The file transaction owns
+   preflight, exact bytes and persisted-file verification. Preserve typed
+   file errors for later recovery output. No second catalog or public
+   command wiring in this increment.
+
+   - Hosted Amazon Q and Codex use their user files. Project routes use
+     project files, never user command replacements. Check unsupported,
+     manual and blocked installs without mutating. The file transaction
+     decides removal by key even for malformed entries and legacy Claude
+     Desktop files. A failed command probe blocks command removal. Check
+     Pi's adapter separately for removal since a failed composite scan
+     cannot distinguish a malformed entry from an adapter probe failure.
+     With Pi present, a failed adapter probe blocks the entire user
+     removal before any file edit. Test this separately from missing Pi.
+   - Pi uses the discovered executable, including absolute paths. On setup
+     check the adapter immediately before installation, skip an installed
+     adapter and check the file independently. As in TypeScript only a
+     positive just-in-time check skips installation, even if the second
+     probe fails. Initial failed setup checks still block. Match user Pi
+     fields and standard project shapes. Stop at a failed step, retaining
+     earlier changes. A rerun repairs the remaining step.
+   - User Pi removal edits the file first, then removes the adapter as a
+     required step. A missing Pi executable permits stale user file cleanup
+     only. Project removal deduplicates by path, server map and folded server
+     name across the catalog, including Claude Code and Pi. It needs no
+     installed agent and never removes the global adapter. Selection,
+     reporting and obsolete project marker cleanup belong to uninstall.
+     File-only removals rely on persisted verification without a host
+     rescan. Correct inherited Pi defects in native immediately:
+     an absent adapter can exit 1 with “No matching package found for
+     npm:pi-mcp-adapter”, and the post-removal composite scan accepts a
+     still-listed adapter when the file entry is gone. Match that absence
+     message and verify the adapter separately even after unchanged
+     steps. A failed list without an adapter match cannot prove absence.
+     User checks exclude Pi's trailing project package list and project
+     warnings. A warning for a relevant scope cannot prove absence. Pair
+     setup and removal probes in TypeScript with colored no-match output.
+     Record interim differences until the paired TypeScript fix. When
+     integrating the pending probe recovery change, align the failed
+     second setup probe and partial file cleanup with its new policy.
+   - Compare both profiles and scopes with TypeScript factories and real
+     handlers under isolated homes and stubs. Check ordered calls, file
+     bytes, unchanged rows, stale scans, missing executables, adapter-only
+     and file-only states, disabled and failed checks, failed second steps
+     and reruns. Exercise both orders of Claude and Pi setup on the same
+     project and a single removal. Verify installed state and document any
+     inherited TypeScript verification gaps before correcting them in a
+     paired change. Keep the existing Linux and Windows comparison entry
+     points.
+
 6. **Guidance lifecycle.** Install and verify the requested skill files and
    managed blocks, union shared targets by path, and clean historical
    Cline/Junie files only after successful verification. Reuse native marker
@@ -698,14 +828,6 @@ Settings already defers sign-in through local confirmation and Accounts
 configuration validation in both hosts. Keep that boundary and inherited
 JSON behavior. The remaining increments are grouped by contract.
 
-1. **Both CLIs, paid input.** Reject empty or whitespace-only example
-   queries, explicit languages and Research targets before login. Preserve
-   existing question checks, omitted targets, inferred languages and valid
-   strings. Check parsed Example arguments before login without quoting
-   whitespace in errors. Use Research's positional resolution to distinguish
-   a target from a question.
-   Verify zero requests in signed-out terminals and INVALID_ARGUMENT in
-   piped JSON, plus successful continuation for valid input.
 2. **Both CLIs, request preparation.** Check remaining eligible commands
    and aliases against registration, including lazy TypeScript groups.
    Reuse command-owned pure argument preparation before the root login
@@ -740,10 +862,6 @@ JSON behavior. The remaining increments are grouped by contract.
    transport across service, OAuth and doctor diagnostics. Resolve a bare
    executable name from the running binary, preserving explicit paths.
    Test a conflicting local entry and malformed HTTPS overrides.
-6. **Both hosts, Research terminal output.** Fit progress to one stderr row
-   including the mark and Unicode display widths. Wrap native error prose
-   at stderr width. Test a long daily-limit error, narrow and ordinary
-   terminals, redirected output and unchanged JSON.
 
 For each increment reproduce failures first with isolated inputs, inspect
 narrow plain output and machine envelopes, then run affected unit tests,
@@ -794,33 +912,180 @@ either local MCP or the isolated skills CLI shim. See
 The cutover release notes must tell users how to migrate custom CAs from
 `NODE_EXTRA_CA_CERTS` to the [native TLS configuration](../implementation/config.md#native-tls-trust).
 The TypeScript CLI retains its Node TLS behavior through cutover.
+Also announce the [native proxy extensions](../implementation/config.md#native-proxy-settings), `ALL_PROXY` fallback and CIDR entries in `NO_PROXY`.
 
-Rehearse npm packaging when the native host and tool parity gates are ready
-for the switch. Keep root `package.json` as the authored CLI version, and
-derive the native Cargo version and exact platform package versions from it.
-At the rehearsal, verify one version across the tarballs, CLI version, MCP
-server identity, API attribution, npm deprecation lookup and update cache.
-Stage the launcher and platform packages with exact optional dependencies so
-`npx githits@latest` still loads the correct binary. The local fixture has
-proved that a cold npm cache can resolve `latest` from staged tarballs and
-request only the matching platform tarball. Review the
-[Aigrep release workflow](https://github.com/githits-com/aigrep/blob/main/.github/workflows/release.yml)
-for the early version guard and artifact collection pattern.
+### Unsigned npm rehearsal
 
-Decide the supported platform matrix, Linux artifact baseline, and signing
-configuration when the cutover work starts. A static musl ARM64 prototype
-ran on Alpine, and the same loopback package batch had comparable timings
-on the GNU and musl prototypes. Verify the final portable artifacts against
-the maintained Secret Service adapter and the selected TLS trust policy.
-The launcher preserves stdio, exit status, supported signals and the settled
-terminal-session attribution across actual npm launch paths.
+Prove that a clean npm install and `npx githits@latest` run the intended
+release binary through the real launcher. Run an on-demand CI rehearsal against
+a loopback registry for one pinned commit. Use a manual workflow dispatch
+with the selected commit SHA, read-only repository access and Actions
+artifacts. Land the dispatch-only workflow on the [default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+before its first manual run. Dispatch with that branch as the workflow
+`ref` and the full implementation PR head SHA as a required input. Check
+out that exact commit in each job and record it in the artifact manifest.
+The five builds are a cutover gate outside required PR checks. Keep the
+published TypeScript entry point, release workflows and registry untouched until host
+parity, tool parity and public API availability are verified. No registry
+credentials, signing services, tags, publication or deployment.
 
-Rehearse pinned artifacts in CI before the switch. Validate the intended
-Developer ID signing and notarization path on macOS and the approved
-Authenticode and timestamping path on Windows. The unsigned rehearsal uses
-local tarballs and Actions artifacts. Signing services, publishing, tags,
-and registry changes require their own approval. Linux can use the existing
-npm integrity and provenance path.
+#### Approved five-target matrix
+
+Use Node's `process.platform` and `process.arch` for selection. The root
+CLI's `src/cli/native-targets.mjs` drives the launcher, platform packages
+and [hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+Check the images against the pinned Rust and Node toolchains.
+
+| npm os | npm cpu | Rust target | Runner |
+| --- | --- | --- | --- |
+| darwin | arm64 | `aarch64-apple-darwin` | `macos-15` |
+| linux | x64 | `x86_64-unknown-linux-musl` | `ubuntu-24.04` |
+| linux | arm64 | `aarch64-unknown-linux-musl` | `ubuntu-24.04-arm` |
+| win32 | x64 | `x86_64-pc-windows-msvc` | `windows-2022` |
+| win32 | arm64 | `aarch64-pc-windows-msvc` | `windows-11-arm` |
+
+Intel macOS users stay on the last TypeScript version at cutover. Give
+the exact version to pin in the release notes for users outside the
+matrix. The native launcher has no TypeScript fallback.
+
+Use one static musl executable per Linux CPU. The ARM64 prototype ran on
+Alpine, with comparable loopback package batch times on GNU and musl.
+Prove both final executables have no ELF interpreter or shared-library
+requirements and run each unchanged in pinned Alpine and stock glibc images
+without libdbus. Verify DNS, loopback API requests, system TLS trust and PEM
+overrides with the existing native TLS fixture. Run the private session bus
+Secret Service interoperability fixture against each final executable. A
+failure blocks cutover until the approved Linux targets pass.
+
+#### Build and collect one version
+
+1. Root `package.json` owns the CLI version. Extend existing release preparation
+   to generate the `crates/githits/Cargo.toml` package version and its
+   `Cargo.lock` entry. Include initial synchronization in that increment.
+   Check the root version against locked Cargo metadata and generated plugin
+   versions before matrix work. Reject drift and invalid versions before
+   compilation. Leave the tools crate and independently released
+   `@githits/mcp` versions alone. In disposable staging copies of the same
+   checkout, seed the TypeScript control at the root version, then set the
+   root version to a synthetic higher version `V` for the native candidate
+   and to a still higher version for the TypeScript rollback. Regenerate
+   and recheck all derived versions in each copy before building. Use the
+   exact same inputs in every job. Never push these synthetic versions.
+2. Build each target with `cargo build --locked --release -p githits --target <triple>`.
+   Record commit, target, version and executable SHA-256. Transfer as an
+   archive preserving Unix execute bits. Collect artifacts from this run only.
+   Reject missing, duplicate, unexpected, misversioned or mismatched inputs.
+   Follow the existing [version guard and artifact collection pattern](https://github.com/githits-com/aigrep/blob/main/.github/workflows/release.yml).
+3. Keep the staging script under `scripts/` alongside the existing package
+   validator. The bin entry belongs to the root npm package, so keep its
+   launcher in `src/cli/` as a dependency-free Node 20 `.mjs` file with
+   `// @ts-check`. Copy it verbatim to the staged executable entry only for
+   the native candidate. Leave the published bunup build unchanged.
+   Leave the private CLI package placeholder unchanged. One target table
+   drives CI, packaging and launcher mapping. Stage
+   `@githits/cli-<os>-<cpu>@V` with npm `os` and `cpu` restrictions, license
+   and only its executable (`bin/githits` or `bin/githits.exe`). Stage
+   `githits@V` with exact `optionalDependencies` for every approved target.
+   Keep the root Node engine range, public version export and types, package
+   metadata, skills and generated assistant assets. Replace the staged bin
+   with the Node launcher and omit the TypeScript command bundle and its
+   runtime dependencies. Pack outside the workspace with `npm pack --ignore-scripts`.
+   Inspect unpacked manifests, allowlists, executable modes, byte hashes and
+   asset parity. Reject platform dependency ranges, private workspace
+   references and extra bins.
+4. The launcher resolves the selected package relative to itself and checks
+   its version before spawning the packaged executable without a shell.
+   Unsupported targets, omitted optionals and mismatched versions must fail
+   on stderr with the target and corrective action. Exercise each case.
+   Keep selection local. Do not fetch a binary in an install hook or search
+   PATH for GitHits.
+
+#### Exercise the packed launch paths
+
+- The earlier cold-cache prototype resolved `latest` from staged tarballs
+  and fetched only the matching platform tarball. Recreate that shape with a
+  loopback npm registry serving metadata, integrity hashes and local
+  tarballs for the launcher and all targets with `latest` set to `V`.
+  Isolate home, npm config, cache, prefix and working
+  directory outside the checkout. Give npx its own empty global prefix
+  and keep the global install off its PATH. Verify the resolved entry lives
+  under the npx cache, since npm can reuse a matching global package.
+  Disable audit and external registry access.
+  On each native runner use fresh caches for `npx --yes githits@latest --version`
+  and `npm install --global --prefix <prefix> githits@latest`. Check the registry log
+  for the launcher and only the matching platform tarball. Verify binary
+  bytes against the build digest and exercise the installed shims including
+  both `githits.cmd` and `githits.ps1`. Import the version and resolve types
+  in a separate consumer. Run the pinned Node version on all five targets.
+  Repeat fresh and upgrade cases on Linux and Windows x64 with the engine
+  floor Node 20.18.1 and its npm 10. Run a Linux x64 `bunx githits@latest`
+  launch against the fixture and verify ephemeral behavior.
+- Rehearse the normal upgrade and rollback without clearing the npx cache
+  or global prefix. Serve the built TypeScript tarballs and their public
+  dependency closure locally, with integrity checked against the lockfile.
+  Populate both installs at the control version. Move fixture `latest` to
+  `V`, rerun the same `npx -y githits@latest` command and repeat the global
+  install. Verify the native hash and matching optional package, launch MCP
+  and check its version. Move `latest` to the higher TypeScript rollback
+  version as a real rollback would. Require both paths to execute that JS
+  version with no native binary required. Also start two concurrent npx
+  invocations against one empty cache, checking both identities and exits.
+- Compare direct binary, installed command and npx. Require version `V` from
+  CLI, MCP server identity and `x-githits-client-version` on loopback API
+  calls from CLI and MCP. Assert the existing `githits-cli` and
+  `githits-cli/mcp` names and agent identity. Keep npm lifecycle variables
+  intact. Seed fresh latest and installed-version records in the isolated
+  update cache for each launch version, including both TypeScript builds,
+  before timing or signal tests. Block and fail on external registry
+  attempts, including the native checker's hardcoded npm endpoint.
+  For npx assert the ephemeral policy skips the update cache and registry
+  check even with a cached deprecation. For installed use, exercise the
+  matching version fixture from `update_check_wire`. Test that another
+  version's deprecation cannot block startup in the injected-registry
+  tests, where a fresh lookup of the installed version is expected. Extend the
+  `update_check` release tests to use the compiled `CURRENT_VERSION` against
+  their injected loopback registry. Assert `GET /githits/V`,
+  `currentVersionStatus.version` in `githits/update-check.json`, required
+  update refusal for that version, and separate latest-tag advisory lookup.
+  Do not point the shipped checker at a test registry via a new user option.
+- Inherit all three streams, environment, cwd and exact argv, including
+  spaces, Unicode and literal shell punctuation. Compare success and nonzero
+  statuses, redirected JSON and stderr, interactive prompts, MCP initialization,
+  a tool call, cancellation and EOF. Keep stdout free of launcher text.
+  Test POSIX SIGINT and SIGTERM directed at the launcher and terminal Ctrl-C
+  through npm, plus Windows console Ctrl-C where supported. Propagate child
+  termination, verify client-observed status against the corresponding
+  TypeScript launch path and check that no child or listener survives.
+  Model a host stopping stdio MCP by closing stdin and terminating the
+  outer npx process (SIGTERM on POSIX, process termination on Windows).
+  Observe the native child PID and require its exit in this case too.
+- Extend `scripts/cli-smoke-session.ts` to execute actual npm launch paths.
+  Compare `x-githits-session-id` against the [session contract](../implementation/config.md#request-session-identifiers)
+  for explicit and invalid overrides, Claude and Codex markers, shared and
+  separate controlling terminals, Windows Terminal and marker-free detached
+  processes. Use the same calling process for CLI and MCP. The launcher adds
+  a parent process. Pass `process.pid` and `process.ppid` together in a
+  private child environment value `GITHITS_LAUNCHER_PIDS` as decimal
+  `launcher,caller`. Document this internal channel in the session contract
+  with the implementation. Native attribution uses the caller PID only at
+  the parent fallback and only when its direct parent matches the launcher.
+  Check a descendant inheriting the value cannot accidentally reuse it.
+  Keep precedence, hashing and validation in native attribution. Verify
+  fallback against the caller observed at each entry point, never the new
+  launcher PID. Use equivalent npm wrappers for the TypeScript control.
+  The actual calling shell PID can differ between npx invocations.
+
+Record compressed tarball sizes and compare cold and warm npx time to MCP
+initialization with the TypeScript control using the same loopback registry
+and runner. Attach the artifact manifest, comparisons and
+platform gaps to the rehearsal PR.
+
+### Distribution prerequisites outside the rehearsal
+
+Before actual distribution, macOS Developer ID signing and notarization need
+the Apple Developer account. Windows needs approved Authenticode signing and
+timestamping. Linux can use npm integrity and provenance. Those steps and
+any publication require separate approval.
 
 Release candidates and 1.0.0 require Developer ID signing with a stable
 designated requirement on macOS. An ad-hoc signature ties keychain trust to

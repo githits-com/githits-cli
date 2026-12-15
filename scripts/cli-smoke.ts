@@ -16,6 +16,7 @@ import { readMcpContract, withMcpClient } from "./mcp-call.ts";
 import {
   createIsolatedSmokeEnvironment,
   createScopedSmokeEnvironment,
+  smokeApiUrls,
   writeSmokeConfig,
 } from "./smoke-environment.ts";
 import {
@@ -1086,7 +1087,7 @@ async function assertMcpContractComparison(
   const env = {
     ...isolated.env,
     GITHITS_API_TOKEN: "dummy-probe",
-    GITHITS_PUBLIC_API_URL: "http://127.0.0.1:1",
+    ...smokeApiUrls("http://127.0.0.1:1"),
   };
   try {
     const launch = { env, cwd: isolated.root };
@@ -1842,13 +1843,13 @@ async function runListCliSubset(options: CliSmokeOptions): Promise<void> {
     const overCap = ["list", SMOKE_PACKAGE_SPEC, "--wait", "210001", "--json"];
     assertJsonErrorCode(
       await runCliWithEnv(overCap, isolated.env),
-      "list auth before wait validation",
-      "AUTH_REQUIRED",
+      "list wait validation before auth",
+      "INVALID_ARGUMENT",
     );
     const validationEnv = {
       ...isolated.env,
       GITHITS_API_TOKEN: "dummy-probe",
-      GITHITS_PUBLIC_API_URL: "http://127.0.0.1:1",
+      ...smokeApiUrls("http://127.0.0.1:1"),
     };
     const invalid = await runCliWithEnv(overCap, validationEnv);
     assertJsonErrorCode(invalid, "list wait 210001", "INVALID_ARGUMENT");
@@ -2182,7 +2183,7 @@ async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {
           {
             ...isolated.env,
             GITHITS_API_TOKEN: "dummy-probe",
-            GITHITS_PUBLIC_API_URL: "http://127.0.0.1:1",
+            ...smokeApiUrls("http://127.0.0.1:1"),
           },
           executable,
         );
@@ -3148,8 +3149,7 @@ async function assertExampleFixture(
     const env = {
       ...isolatedEnv,
       GITHITS_API_TOKEN: "local-example-smoke-token",
-      GITHITS_API_URL: server.url.origin,
-      GITHITS_PUBLIC_API_URL: server.url.origin,
+      ...smokeApiUrls(server.url.origin),
     };
     const cli = [
       "example",
@@ -5352,7 +5352,7 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
     const startupFailure = await runCliWithEnv(["example", "test", "--json"], {
       ...env,
       GITHITS_API_TOKEN: "synthetic-smoke-token",
-      GITHITS_API_URL: "http://invalid.test",
+      ...smokeApiUrls("http://invalid.test"),
     });
     assert(
       startupFailure.exitCode === 1,
@@ -5371,8 +5371,12 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
       startupPayload.retryable === false,
       "JSON startup failure: must not retry",
     );
+    const apiVariable =
+      cliLaunchTarget.kind === "native"
+        ? "GITHITS_PUBLIC_API_URL"
+        : "GITHITS_API_URL";
     assert(
-      startupPayload.error.includes("Invalid GITHITS_API_URL"),
+      startupPayload.error.includes(`Invalid ${apiVariable}`),
       "JSON startup failure: missing message",
     );
     const helpResult = await runCliWithEnv(["--help"], env);
@@ -5610,6 +5614,23 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
       HERMES_HOME: join(isolated.root, ".hermes"),
       PI_CODING_AGENT_DIR: join(isolated.root, ".pi", "agent"),
     };
+    const projectHelp = await runCliWithEnv(
+      ["init", "--project", "--remote", "--no-guidance"],
+      initEnv,
+    );
+    const projectCommands = projectHelp.stdout
+      .split("\n")
+      .filter((line) => line.includes("npx -y githits@latest init"));
+    assert(
+      projectHelp.exitCode === 0 &&
+        projectCommands.length === 3 &&
+        projectCommands.every(
+          (line) =>
+            line.includes("init --project ") &&
+            line.includes("--remote --no-guidance"),
+        ),
+      "non-interactive init should retain project scope through detection, installation and verification",
+    );
     const remoteDetection = await runCliWithEnv(
       ["init", "--remote", "--no-guidance", "--detect-agents", "--json"],
       initEnv,
@@ -5815,8 +5836,11 @@ async function assertLiveOrAuthRequired(
     env,
   );
   if (packageResult.exitCode === 0) {
-    const payload = parseJson(packageResult.stdout, "package auth probe");
-    assertRecord(payload, "package auth probe");
+    const payload = assertSinglePackageOverview(
+      parseJson(packageResult.stdout, "package auth probe"),
+      "npm:express",
+      "package auth probe",
+    );
     assert(payload.name === "express", "package auth probe: expected express");
     return true;
   }
@@ -5940,9 +5964,11 @@ async function runResolveLiveSmoke(env: Record<string, string>): Promise<void> {
   );
   assert(
     /\d+% name similarity/.test(fuzzyResolveVerbose) &&
-      fuzzyResolveVerbose.includes(
-        "Name similarity is coarse lexical support; candidate order follows broader backend policy.",
-      ),
+      fuzzyResolveVerbose
+        .replace(/\s+/g, " ")
+        .includes(
+          "Name similarity is coarse lexical support; candidate order follows broader backend policy.",
+        ),
     "fuzzy resolve verbose text should qualify lexical evidence",
   );
 
@@ -6075,7 +6101,6 @@ async function assertPkgInfoCli(
       target,
       context,
     );
-    assertRecord(metadata, context);
     assert(
       metadata.registry === "crates" && metadata.name === "serde",
       `${context}: expected canonical crates identity`,
@@ -6088,7 +6113,6 @@ async function assertPkgInfoCli(
       );
     rustVersion = metadata.version;
   }
-  assertRecord(pkgInfoJson, "pkg info json");
   assert(pkgInfoJson.registry === "npm", "pkg info json registry mismatch");
   assert(pkgInfoJson.name === "express", "pkg info json name mismatch");
   assert(
@@ -6387,14 +6411,19 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
   );
-  assertRecord(vulnsJson.related, "related vulnerabilities");
+  const verboseVulns = assertJsonOutput(
+    await runCli(["pkg", "vulns", "npm:express", "--verbose", "--json"]),
+    "pkg vulns verbose json",
+  );
+  assertRecord(verboseVulns, "verbose vulnerabilities");
+  assertRecord(verboseVulns.related, "related vulnerabilities");
   assert(
-    Array.isArray(vulnsJson.related.advisories),
+    Array.isArray(verboseVulns.related.advisories),
     "missing Related advisory rows",
   );
   assert(
-    "summary" in vulnsJson || "advisories" in vulnsJson,
-    "pkg vulns json missing vulnerability data",
+    typeof verboseVulns.related.totalCount === "number",
+    "missing Related advisory count",
   );
 
   const filteredVulnsJson = assertJsonOutput(

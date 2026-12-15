@@ -75,6 +75,10 @@ class Fixture(BaseHTTPRequestHandler):
                 self.reply({"client_id": "fixture-client", "client_secret": "fixture-secret"})
         elif path == "/token":
             form = parse_qs(body.decode())
+            if self.server.mode.startswith("refresh-save") and form["grant_type"] == ["refresh_token"]:
+                # Replace only the test session after the exchange starts.
+                self.server.token_path.unlink()
+                self.server.token_path.mkdir()
             if self.server.mode == "save":
                 # OAuth and the persistence probe completed. Block only the final token write.
                 self.server.token_path.mkdir()
@@ -94,14 +98,24 @@ class Fixture(BaseHTTPRequestHandler):
             assert json.loads(body) == {
                 "target": RESEARCH_ARGS[1], "question": RESEARCH_ARGS[2], "source_format": "cli",
             }
-            if path == RESEARCH_STREAM:
+            if self.server.mode == "daily":
+                self.reply({"code": "RATE_LIMITED", "detail": "Research daily request limit exceeded",
+                            "rate_limit_scope": "daily"}, 429)
+            elif self.server.mode == "terms":
+                self.reply({"code": "TERMS_ACCEPTANCE_REQUIRED", "detail": "Accept terms."}, 403)
+            elif self.server.mode == "reauth":
+                self.reply({"code": "REAUTH_REQUIRED", "detail": "Provider expired."}, 401)
+            elif self.server.mode == "hint":
+                self.reply({"code": "VALIDATION_ERROR", "detail": "Invalid target.",
+                            "hint": "Try this command:\ngithits pkg info npm:express"}, 400)
+            elif path == RESEARCH_STREAM:
                 frame = f"event: result\ndata: {json.dumps(RESEARCH_ANSWER)}\n\n"
                 self.reply_bytes(frame.encode(), 200, "text/event-stream")
             else:
                 self.reply(RESEARCH_ANSWER)
         elif path in (SETTINGS, ACCEPT):
             assert self.headers["Authorization"] == "Bearer fixture-access"
-            self.reply({**ACCOUNT, "terms_required": path != ACCEPT})
+            self.reply({**ACCOUNT, "terms_required": path != ACCEPT or self.server.mode == "refresh-save-required"})
         else:
             self.reply({"code": "FIXTURE_UNEXPECTED_ROUTE"}, 404)
 
@@ -113,7 +127,6 @@ def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out, stderr_w
     child = None
     try:
         if stderr_width:
-            assert not tty_out
             termios.tcsetwinsize(slave, (24, stderr_width))
         child = subprocess.Popen(
             [*entry, *args], cwd=home, env=env,
@@ -126,7 +139,9 @@ def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out, stderr_w
                 selector.register(master, selectors.EVENT_READ, "stdout")
             else:
                 selector.register(child.stdout, selectors.EVENT_READ, "stdout")
-            selector.register(master if stderr_width else child.stderr, selectors.EVENT_READ, "stderr")
+            # For interactive spinner tests the same terminal captures both streams.
+            if not (stderr_width and tty_out):
+                selector.register(master if stderr_width else child.stderr, selectors.EVENT_READ, "stderr")
             os.close(slave)
             slave = None
             captured = {"stdout": b"", "stderr": b""}
@@ -172,7 +187,7 @@ def launch(entry, args, home, env, mode, confirmation, tty_in, tty_out, stderr_w
 
 
 def run(server, entry, args, *, mode="success", tty=(True, True),
-        confirmation=None, seed=None, accounts_url=None, stderr_width=None):
+        confirmation=None, seed=None, accounts_url=None, stderr_width=None, overrides=None):
     server.mode, server.requests = mode, []
     with tempfile.TemporaryDirectory(prefix="githits-auto-login-") as root:
         home = Path(root)
@@ -192,6 +207,7 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
                 "MCP", "API", "CODE_NAV", "PUBLIC_API", "ACCOUNTS",
             )},
         }
+        env.update(overrides or {})
         if accounts_url is not None:
             env["GITHITS_ACCOUNTS_URL"] = accounts_url
         auth = home / "githits" / "auth"
@@ -207,16 +223,29 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
             (auth / "metadata.json").write_text(json.dumps({
                 "version": 1, "sessions": {server.base: metadata},
             }))
-            if seed == "stored":
-                (auth / "auth.json").write_text(json.dumps({
-                    "version": 1, "tokens": {server.base: {
-                        "accessToken": TOKENS["access_token"],
-                        "refreshToken": TOKENS["refresh_token"],
-                        "createdAt": now.isoformat(),
-                        "expiresAt": (now + timedelta(hours=1)).isoformat(),
+            if seed in ("stored", "expired", "proactive"):
+                expires = now + timedelta(hours=-1 if seed == "expired" else 1)
+                (auth / "client.json").write_text(json.dumps({
+                    "version": 1, "clients": {server.base: {
+                        "clientId": "fixture-client", "clientSecret": "fixture-secret",
+                        "registeredAt": now.isoformat(), "redirectUri": server.base,
                     }},
                 }))
-        code, output = launch(entry, args, home, env, mode, confirmation, *tty, stderr_width)
+                (auth / "auth.json").write_text(json.dumps({
+                    "version": 1, "tokens": {server.base: {
+                        "accessToken": "old-access" if seed == "proactive" else TOKENS["access_token"],
+                        "refreshToken": TOKENS["refresh_token"],
+                        "createdAt": (now - timedelta(hours=24 if seed == "proactive" else 2)).isoformat(),
+                        "expiresAt": expires.isoformat(),
+                    }},
+                }))
+        if seed == "proactive":
+            auth.chmod(0o500)
+        try:
+            code, output = launch(entry, args, home, env, mode, confirmation, *tty, stderr_width)
+        finally:
+            if seed == "proactive":
+                auth.chmod(0o700)
         assert not BROWSER_URL.search(output["stdout"].encode()), "OAuth URL on stdout"
         if seed in ("recent", "future"):
             assert not (auth / "metadata.json").exists(), "Missing credentials left a session hint"
@@ -225,6 +254,179 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
         if any(path == "/token" for _, path in server.requests) and mode == "success":
             assert (auth / "auth.json").is_file(), "Successful sign-in did not save its session"
         return code, output["stdout"], output["stderr"], server.requests
+
+
+INVALID_REQUESTS = [
+    ["read", "--repo-url", "https://unsupported.example/org/repo", "file"],
+    ["read", "--repo-url", "https://unsupported.example/org/repo", "--selector", "Router"],
+    ["search-status", ""],
+    ["read", "npm:express#Router", "--selector", "Router"],
+    ["read", "npm:express", "--selector", "a\nb"],
+    ["read", "npm:", "index.js"],
+    ["grep", "x", "npm:express", "--limit", "0"],
+    ["list", "npm:express", "--limit", "0"],
+    ["read", "npm:express", "index.js", "--lines", "1-3", "--start", "2"],
+    ["resolve", "express", "--limit", "0"],
+    ["search", "express", "--in", "npm:express", "--limit", "0"],
+    ["search-status", "fixture", "--wait", "-1"],
+    ["code", "diff", "npm:express", "4.18.1...4.18.2"],
+    ["pkg", "info"],
+    ["pkg", "info", "npm:express", "--package", "npm:zod"],
+    ["pkg", "info", "--package", "invalid"],
+    ["pkg", "deps", "npm:express", "--depth", "0"],
+    ["pkg", "changelog", "npm:express", "--limit", "0"],
+    ["pkg", "upgrade-review", "npm:express"],
+    ["pkg", "vulns", "invalid"],
+]
+TS_REQUESTS = [
+    ["code", "read", "--repo-url", "https://unsupported.example/org/repo", "file"],
+    ["code", "files", "--repo-url", "https://unsupported.example/org/repo"],
+    ["code", "grep", "--repo-url", "https://unsupported.example/org/repo", "x"],
+    ["code", "files", "npm:express", "--limit", "0"],
+    ["code", "read", "npm:express", "index.js", "--lines", "0"],
+    ["code", "grep", "npm:express", "x", "--limit", "0"],
+    ["docs", "list", "npm:express", "--limit", "0"],
+    ["docs", "read", "page", "--lines", "0"],
+    ["read", "--repo-url", "https://github.com/org/repo", "file", "--lines", "0"],
+]
+
+
+def check_preparation(server, entry, native):
+    code, stdout, stderr, calls = run(
+        server, entry, [*TERMS, "--json"], overrides={"GITHITS_MCP_URL": "bad-url"},
+    )
+    assert code == 1 and not stdout and not calls
+    error = json.loads(stderr)
+    assert error["code"] == "INVALID_ARGUMENT" and "GITHITS_MCP_URL" in error["error"], error
+    if native:
+        assert "To use the default GitHits service, unset GITHITS_MCP_URL." in error["error"]
+        code, stdout, stderr, calls = run(
+            server, entry, TERMS, overrides={"GITHITS_MCP_URL": "bad-url"},
+        )
+        assert code == 1 and not stdout and not calls
+        assert "To use the default GitHits service, unset GITHITS_MCP_URL." in " ".join(stderr.split())
+        assert "githits login" not in stderr and "githits auth status" not in stderr
+    for args in INVALID_REQUESTS + ([] if native else TS_REQUESTS):
+        for terminal, seed in [(True, None), (False, "expired")]:
+            code, stdout, stderr, calls = run(
+                server, entry, [*args, "--json"], tty=(terminal, terminal), seed=seed,
+            )
+            assert code != 0 and stdout == "" and not calls, (args, seed, calls)
+            assert json.loads(stderr)["code"] == "INVALID_ARGUMENT", (args, stderr)
+
+    for terminal, seed in [(True, None), (True, "expired"), (False, "expired")]:
+        code, stdout, stderr, calls = run(
+            server, entry, ["example", "why", "--json"], seed=seed, tty=(terminal, terminal),
+            overrides={"GITHITS_SESSION_ID": "invalid value"},
+        )
+        assert code == 1 and stdout == "" and not calls, (seed, calls)
+        assert json.loads(stderr)["code"] == "INVALID_ARGUMENT" and "GITHITS_SESSION_ID" in stderr
+
+    if not native:
+        # Legacy TypeScript positional parsing treats an empty override as omitted.
+        for command in [["read"], ["code", "read"]]:
+            code, stdout, stderr, calls = run(
+                server, entry, [*command, "npm:express", "index.js", "--repo-url", "", "--json"],
+                mode="cancel",
+            )
+            assert code == 1 and not stdout and calls == [("GET", DISCOVER), ("POST", "/register")]
+            assert json.loads(stderr.splitlines()[-1])["code"] == "AUTH_REQUIRED"
+        for seed in (None, "expired"):
+            code, stdout, stderr, calls = run(
+                server, entry, ["vulns", "bad id", "--json"], seed=seed,
+                overrides={"GITHITS_SESSION_ID": "invalid value"},
+            )
+            assert code == 1 and stderr == "" and not calls
+            assert json.loads(stdout)["results"][0]["diagnostics"][0]["code"] == "VALIDATION_ERROR"
+            code, stdout, stderr, calls = run(
+                server, entry, ["vulns", "CVE-2026-26996", "bad id", "CVE-2026-26996", "--json"],
+                seed=seed, overrides={"GITHITS_SESSION_ID": "invalid value"},
+            )
+            assert code == 1 and stderr == "" and not calls
+            results = json.loads(stdout)["results"]
+            assert [r["diagnostics"][0]["code"] for r in results] == [
+                "INVALID_ARGUMENT", "VALIDATION_ERROR", "INVALID_ARGUMENT",
+            ]
+        code, stdout, stderr, calls = run(
+            server, entry, ["vulns", "bad id", "CVE-2026-26996", "--json"], mode="cancel",
+        )
+        assert code == 1 and not stdout and calls == [("GET", DISCOVER), ("POST", "/register")]
+        assert json.loads(stderr.splitlines()[-1])["code"] == "AUTH_REQUIRED"
+
+    if native:
+        for seed in (None, "expired"):
+            code, stdout, stderr, calls = run(
+                server, entry, ["list", "npm:express", "--json"], seed=seed,
+                overrides={"GITHITS_ENV": b"\xff"},
+            )
+            assert code == 1 and not stdout and not calls
+            assert json.loads(stderr)["code"] == "INVALID_ARGUMENT" and "GITHITS_ENV" in stderr
+        code, stdout, stderr, calls = run(
+            server, entry, ["doctor", "--json"], overrides={"GITHITS_ENV": b"\xff"},
+        )
+        assert code == 0 and not calls
+        assert json.loads(stdout)["environment"]["backendEnvironment"]["status"] == "invalid"
+        code, stdout, stderr, calls = run(
+            server, entry, [*TERMS, "--json"],
+            overrides={"GITHITS_PUBLIC_API_URL": "unused", "GITHITS_SESSION_ID": "unused value"},
+        )
+        assert code == 0 and json.loads(stdout) == {"terms_required": True}
+        assert calls[-1] == ("GET", SETTINGS)
+        for args in [["example", "why"], RESEARCH_ARGS, ["search", "x", "--in", "npm:express"],
+                     ["resolve", "express"], ["code", "diff", "npm:express", "1..2"],
+                     ["pkg", "vulns", "npm:express"], ["grep", "x", "npm:express"]]:
+            for key, value in [("GITHITS_ENV", "staging"), ("GITHITS_PUBLIC_API_URL", "bad")]:
+                for seed in (None, "expired"):
+                    code, stdout, stderr, calls = run(
+                        server, entry, [*args, "--json"], seed=seed, overrides={key: value},
+                    )
+                    assert code == 1 and stdout == "" and not calls, (args, key, seed, calls)
+                    error = json.loads(stderr)
+                    assert error["code"] == "INVALID_ARGUMENT" and key in error["error"], error
+
+
+def check_research_terminal(server, entry, research_path):
+    code, terminal, _, calls = run(server, entry, RESEARCH_ARGS, tty=(False, True),
+                                   stderr_width=24, seed="env")
+    assert code == 0 and calls.count(("POST", research_path)) == 1
+    frames = terminal.split("\x1b[2K")[1:-1]
+    assert frames and all(len(frame) <= 24 and frame.endswith("...") for frame in frames), frames
+    assert RESEARCH_ANSWER["display_markdown"] in terminal
+
+    if research_path == RESEARCH_STREAM:
+        code, stdout, stderr, calls = run(
+            server, entry, ["research", "github:org/repo#release  candidate", "why"],
+            tty=(False, False), stderr_width=24,
+        )
+        assert code == 1 and not stdout and not calls
+        assert '"github:org/repo@release  candidate"' in stderr
+        code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, tty=(False, False),
+                                          stderr_width=24, seed="env", mode="terms")
+        assert code == 1 and not stdout and calls == [("POST", research_path)]
+        assert "githits settings terms accept" in [line.strip() for line in stderr.splitlines()]
+        code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, tty=(False, False),
+                                          stderr_width=24, seed="env", mode="reauth")
+        assert code == 1 and not stdout and calls == [("POST", research_path)]
+        assert "Sign in again in the GitHits app" in " ".join(stderr.split())
+        assert all(len(line) <= 24 for line in stderr.splitlines())
+        code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, tty=(False, False),
+                                          stderr_width=24, seed="env", mode="hint")
+        assert code == 1 and not stdout and calls == [("POST", research_path)]
+        assert "githits pkg info npm:express" in [line.strip() for line in stderr.splitlines()]
+        code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, tty=(False, False),
+                                          stderr_width=24, seed="env", mode="daily")
+        assert code == 1 and not stdout and calls == [("POST", research_path)]
+        assert "00:00 UTC" in " ".join(stderr.split()) and "\x1b" not in stderr
+        assert "githits search --in 'npm:express' -- 'your query'" in stderr.splitlines()
+        assert all(len(line) <= 24 or line.startswith("githits search ") for line in stderr.splitlines())
+        _, _, wide, _ = run(server, entry, RESEARCH_ARGS, tty=(False, False),
+                            stderr_width=200, seed="env", mode="daily")
+        assert " ".join(wide.split()) == " ".join(stderr.split())
+        assert all(len(line) <= 80 for line in wide.splitlines())
+        code, stdout, stderr, calls = run(server, entry, RESEARCH_ARGS, tty=(False, False), stderr_width=24)
+        assert code == 1 and not stdout and not calls
+        assert "githits login" in stderr
+        assert all(len(line) <= 24 for line in stderr.splitlines()), stderr
 
 
 def check_accounts_config(server, entry):
@@ -269,6 +471,35 @@ def check(server, entry, research_path):
         code, stdout, stderr, calls = run(server, entry, [*TERMS, "--json"], seed=seed)
         assert code == 0 and json.loads(stdout) == {"terms_required": True}
         assert stderr == "" and calls == [("GET", SETTINGS)], seed
+
+    code, stdout, stderr, calls = run(
+        server, entry, [*TERMS_ACCEPT, "--yes"], mode="refresh-save", seed="stored", tty=(False, False), stderr_width=24,
+    )
+    assert code == 0 and "Terms of Service accepted." in stdout
+    assert "  githits login --force" in stderr.splitlines()
+    assert "the sign-in file could not be written. This command continues." in " ".join(stderr.split())
+    for mode in ("refresh-save", "refresh-save-required"):
+        code, stdout, stderr, calls = run(
+            server, entry, [*TERMS_ACCEPT, "--yes", "--json"], mode=mode,
+        )
+        result = json.loads(JSON_LINE.findall(stdout)[-1])
+        assert code == 0 and result["accepted"] == (mode == "refresh-save")
+        assert result["token_refreshed"] is False
+        assert result["warning"] == "Could not save your refreshed GitHits sign-in: the sign-in file could not be written. Once credential storage is writable, run `githits login --force`."
+        assert stderr.count("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. This command continues. Once credential storage is writable, sign in again:\n  githits login --force") == 1
+        assert calls[-3:] == [("POST", ACCEPT), ("GET", DISCOVER), ("POST", "/token")]
+
+    # A privileged process can still write in the read-only fixture directory.
+    for interactive in ([False, True] if os.geteuid() != 0 else []):
+        code, stdout, stderr, calls = run(
+            server, entry, [*TERMS_ACCEPT, "--yes", "--json"], seed="proactive",
+            tty=(interactive, interactive),
+        )
+        result = json.loads(stdout)
+        assert code == 0 and result["accepted"] is True
+        assert result["token_refreshed"] is False and "the sign-in file could not be written" in result["warning"]
+        assert stderr.count("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. This command continues. Once credential storage is writable, sign in again:\n  githits login --force") == 1
+        assert calls == [("GET", DISCOVER), ("POST", "/token"), ("POST", ACCEPT)]
 
     code, stdout, stderr, calls = run(
         server, entry, [*TERMS_ACCEPT, "--json"], confirmation=b"y\n",
@@ -422,16 +653,36 @@ def main():
                 ("TypeScript", [bun, str(typescript)], "/ask"),
                 ("Rust", [str(native)], RESEARCH_STREAM),
             ]:
+                check_research_terminal(server, entry, research_path)
                 if name == "TypeScript":
+                    for key, value in [
+                        ("GITHITS_ENV", "staging"), ("GITHITS_MCP_URL", "bad"),
+                        ("GITHITS_API_URL", "bad"), ("GITHITS_CODE_NAV_URL", "bad"),
+                        ("HTTPS_PROXY", "proxy.corp:8080"),
+                    ]:
+                        code, stdout, stderr, calls = run(
+                            server, entry, ["example", "fixture", "--json"], overrides={key: value},
+                        )
+                        assert code == 1 and not stdout and not calls, key
+                        error = json.loads(stderr)
+                        assert key in error["error"] and error["code"] == "INVALID_ARGUMENT", key
                     # Commander accepts "--" as a required option value.
                     code, stdout, stderr, calls = run(
                         server, entry, ["research", "why", "--thread", "--", "--json"],
                     )
                     assert code == 1 and stdout == "" and not calls
                     assert json.loads(stderr)["code"] == "INVALID_ARGUMENT"
+                check_preparation(server, entry, name == "Rust")
                 check_accounts_config(server, entry)
                 check(server, entry, research_path)
                 print(f"{name} automatic sign-in parity cases passed")
+            code, stdout, stderr, calls = run(
+                server, [str(native)], ["auth", "token"], tty=(False, False), stderr_width=24,
+            )
+            assert code == 1 and stdout == "" and not calls
+            headline = stderr.split("\n\n")[0]
+            assert " ".join(headline.split()) == "Authentication required to print token."
+            assert all(len(line) <= 24 for line in headline.splitlines())
             origin = "https://git.kernel.org/pub/scm/git/git.git"
             for args, path in [
                 (["search", "parse_options", "--in", f"{origin}@main"], NATIVE_SEARCH),

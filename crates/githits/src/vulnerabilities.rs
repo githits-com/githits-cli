@@ -91,23 +91,14 @@ impl VulnerabilityArgs {
         } else {
             VulnerabilityBatchQuery::prepare(&self.specs).map(Query::Batch)
         };
-        let query = match query {
-            Ok(query) => query,
-            Err(error) => {
-                return package_report::print_cli_result(spec, format, options.width, Err(error));
-            }
-        };
-        if let Some(auto_login) = auto_login
-            && let Err(exit) = auto_login.run().await
-        {
-            return exit;
-        }
         let mut failed = false;
         let exit = package_report::run_cli(
             spec,
             format,
             options.width,
-            async |environment, credential| {
+            auto_login,
+            query,
+            async |query, environment, credential| {
                 let api = client(environment, credential)?;
                 match query {
                     Query::Single(query) => Ok(render(&query.run(&api).await?, format, options)),

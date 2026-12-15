@@ -135,7 +135,7 @@ impl GrepArgs {
         })
     }
 
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, auto_login: Option<crate::AutoLogin>) -> ExitCode {
         let width = crate::terminal::stdout_width(80);
         let options = GrepTextOptions {
             width,
@@ -144,7 +144,24 @@ impl GrepArgs {
         };
         let json = self.json;
         let target = (self.targets.len() == 1).then(|| self.targets[0].clone());
-        match self.execute(options).await {
+        let search = self
+            .input()
+            .and_then(|input| input.prepare(GrepSyntax::Cli));
+        if let Err(exit) = crate::AutoLogin::after_validation(auto_login, &search).await {
+            return exit;
+        }
+        let result = async {
+            let search = search?;
+            let environment = crate::Environment::from_env()?;
+            let credential = environment.credential().await?;
+            let api = client(environment, credential)?;
+            if let Some(notice) = search.text_notice() {
+                eprintln!("{notice}");
+            }
+            search.run(&api, options).await
+        }
+        .await;
+        match result {
             Ok(text) if writeln!(stdout().lock(), "{text}").is_ok() => ExitCode::SUCCESS,
             Ok(_) => ExitCode::FAILURE,
             Err(mut error) => {
@@ -159,17 +176,6 @@ impl GrepArgs {
                 ExitCode::FAILURE
             }
         }
-    }
-    async fn execute(self, options: GrepTextOptions) -> Result<String, Failure> {
-        // The CLI checks authentication before validating the search controls.
-        let environment = crate::Environment::from_env()?;
-        let token = environment.credential().await?;
-        let search = self.input()?.prepare(GrepSyntax::Cli)?;
-        let api = client(environment, token)?;
-        if let Some(notice) = search.text_notice() {
-            eprintln!("{notice}");
-        }
-        search.run(&api, options).await
     }
 }
 

@@ -6,6 +6,7 @@ import {
   KeychainReadTimeoutError,
   keychainWaitNotice,
 } from "./keyring-service.js";
+import { AuthStoragePolicyError } from "./mode-aware-file-auth-storage.js";
 import {
   createMockAuthService,
   createMockAuthStorage,
@@ -81,13 +82,19 @@ describe("shouldRefreshToken", () => {
 });
 
 describe("refreshExpiredToken", () => {
+  const diagnostics = { recordClear: async () => {}, load: async () => null };
   const MCP_URL = "https://mcp.githits.com";
 
   it("returns undefined when no tokens are stored", async () => {
     const authService = createMockAuthService();
     const authStorage = createMockAuthStorage();
 
-    const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
+    const result = await refreshExpiredToken(
+      authService,
+      authStorage,
+      MCP_URL,
+      diagnostics,
+    );
     expect(result).toBeUndefined();
   });
 
@@ -101,7 +108,12 @@ describe("refreshExpiredToken", () => {
       loadTokens: mock(() => Promise.resolve(expiredToken)),
     });
 
-    const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
+    const result = await refreshExpiredToken(
+      authService,
+      authStorage,
+      MCP_URL,
+      diagnostics,
+    );
     expect(result).toBeUndefined();
   });
 
@@ -116,7 +128,12 @@ describe("refreshExpiredToken", () => {
       loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
     });
 
-    const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
+    const result = await refreshExpiredToken(
+      authService,
+      authStorage,
+      MCP_URL,
+      diagnostics,
+    );
 
     expect(result?.tokens.accessToken).toBe(defaultTokenResponse.accessToken);
     expect(result?.saved).toBe(true);
@@ -144,7 +161,12 @@ describe("refreshExpiredToken", () => {
       loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
     });
 
-    const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
+    const result = await refreshExpiredToken(
+      authService,
+      authStorage,
+      MCP_URL,
+      diagnostics,
+    );
 
     expect(result?.tokens.accessToken).toBe("new-access-token");
     expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
@@ -171,6 +193,7 @@ describe("refreshExpiredToken", () => {
         createMockAuthService(),
         authStorage,
         MCP_URL,
+        diagnostics,
       );
 
       expect(result?.tokens.accessToken).toBe(defaultTokenResponse.accessToken);
@@ -195,7 +218,12 @@ describe("refreshExpiredToken", () => {
       loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
     });
 
-    const result = await refreshExpiredToken(authService, authStorage, MCP_URL);
+    const result = await refreshExpiredToken(
+      authService,
+      authStorage,
+      MCP_URL,
+      diagnostics,
+    );
 
     expect(result).toBeUndefined();
     expect(authStorage.clearActiveTokensIfUnchanged).not.toHaveBeenCalled();
@@ -511,7 +539,7 @@ describe("TokenManager", () => {
         expiresAt: new Date(Date.now() + 2 * 60_000).toISOString(),
       });
       const timeout = new KeychainReadTimeoutError();
-      const { manager } = createTokenManager({
+      const { manager, authDiagnostics } = createTokenManager({
         authService: createMockAuthService({
           refreshAccessToken: mock(async () => {
             throw new TokenRefreshError(400, '{"error":"invalid_client"}');
@@ -527,6 +555,10 @@ describe("TokenManager", () => {
         }),
       });
       await expect(manager.getToken()).rejects.toBe(timeout);
+      expect(authDiagnostics.recordClear).toHaveBeenCalledWith(
+        MCP_URL,
+        "terminal_invalid_client",
+      );
     });
 
     it("returns the current token when non-throwing proactive refresh fails", async () => {
@@ -1656,7 +1688,11 @@ describe("TokenManager", () => {
           loadTokens: mock(() => Promise.resolve(staleToken)),
           loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
           saveTokens: mock(() =>
-            Promise.reject(new Error("keychain write denied")),
+            Promise.reject(
+              new AuthStoragePolicyError(
+                "System keychain is unavailable. Additional storage options.",
+              ),
+            ),
           ),
         });
         const authService = createMockAuthService();
@@ -1682,15 +1718,22 @@ describe("TokenManager", () => {
             authStorage.clearActiveTokensIfUnchanged,
           ).not.toHaveBeenCalled();
 
+          expect(await manager.refreshSignIn()).toEqual({
+            saveFailure: "the system keychain is unavailable",
+          });
+          expect(authService.refreshAccessToken).toHaveBeenCalledTimes(1);
+
           // A second failed save in the same process is not reported again.
           await keychainWaitNotice.run(mcpNotice, () => manager.forceRefresh());
           expect(authStorage.saveTokens).toHaveBeenCalledTimes(2);
-          for (const report of [stderr, mcpNotice]) {
-            expect(report).toHaveBeenCalledTimes(1);
-            expect(report.mock.calls[0]?.[0]).toMatch(
-              /^Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again\. This run continues\.\nkeychain write denied$/,
-            );
-          }
+          const message =
+            "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. This session continues. Once credential storage is writable, sign in again:\n  githits login --force";
+          expect(mcpNotice).toHaveBeenCalledTimes(1);
+          expect(mcpNotice).toHaveBeenCalledWith(message, "warning");
+          expect(stderr).toHaveBeenCalledTimes(1);
+          expect(String(stderr.mock.calls[0]?.[0]).replace(/\s+/g, " ")).toBe(
+            message.replace(/\s+/g, " "),
+          );
         } finally {
           stderr.mockRestore();
         }

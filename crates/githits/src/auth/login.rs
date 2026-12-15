@@ -1,6 +1,6 @@
 use super::callback::{Callback, TIMEOUT_MESSAGE};
 use super::oauth::{self, bounded_line, protocol_error};
-use super::session::blocking;
+use super::session::{blocking, usable_bearer};
 use super::{LocalAuth, StoredToken, auth_scope, format_timestamp, is_development};
 use crate::Failure;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -69,10 +69,15 @@ fn parse_port(raw: &str) -> Result<u16, &'static str> {
 
 impl LoginArgs {
     pub(crate) async fn run(self) -> ExitCode {
-        let store = match blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await {
+        let store = match blocking(|| {
+            crate::proxy::scheme_proxies()?;
+            LocalAuth::configured(auth_scope()).map(Arc::new)
+        })
+        .await
+        {
             Ok(store) => store,
             Err(error) => {
-                eprintln!("{}\n", error.message);
+                write_login_error(&error.message);
                 return ExitCode::FAILURE;
             }
         };
@@ -82,8 +87,8 @@ impl LoginArgs {
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                eprintln!("{}\n", error.message);
-                if error.code != super::keychain::READ_TIMEOUT_CODE {
+                write_login_error(&error.message);
+                if needs_login_recovery(&error) {
                     recovery(&error.message);
                 }
                 ExitCode::FAILURE
@@ -103,22 +108,19 @@ impl LoginArgs {
         if let Some(tokens) = &existing {
             if self.force {
                 write("Signing in again...\n");
-            } else if tokens
-                .expiry()
-                .is_some_and(|expiry| expiry < OffsetDateTime::now_utc())
-            {
-                write("Starting sign-in...\n");
-            } else {
+            } else if matches!(usable_bearer(tokens), Ok(Some(_))) {
                 return Ok(LoginOutcome::AlreadySignedIn);
+            } else {
+                write("Starting sign-in...\n");
             }
         }
+        is_development().map_err(start_failure)?;
+        let http = oauth::transport()?;
         let probe_store = store.clone();
         blocking(move || probe_store.acquire()?.probe_persistence())
             .await
             .map_err(storage_failure)?;
 
-        is_development().map_err(start_failure)?;
-        let http = oauth::transport().map_err(start_failure)?;
         let endpoints = oauth::discover(&http, &store.scope)
             .await
             .map_err(|error| start_failure(error.login_failure()))?;
@@ -315,6 +317,7 @@ fn storage_failure(error: Failure) -> Failure {
 
 fn start_failure(error: Failure) -> Failure {
     match error.code {
+        "INVALID_ARGUMENT" => error,
         "TIMEOUT" => protocol_error(
             "GitHits timed out while starting sign-in. Check your connection and proxy settings, then try again.",
         ),
@@ -328,8 +331,36 @@ fn start_failure(error: Failure) -> Failure {
     }
 }
 
+pub(super) fn write_login_error(message: &str) {
+    use std::io::IsTerminal;
+
+    if message.ends_with(oauth::SERVICE_URL_ADVICE) {
+        super::write_stderr(githits_tools::wrap_terminal_prose(
+            message,
+            crate::terminal::stderr_width(80),
+        ));
+        return;
+    }
+    // Preserve structured storage guidance and the piped error format.
+    if std::io::stderr().is_terminal() && !message.contains('\n') {
+        let prose = githits_tools::wrap_terminal_prose(message, crate::terminal::stderr_width(80));
+        super::write_stderr(format_args!("{prose}\n"));
+    } else {
+        super::write_stderr(format_args!("{message}\n"));
+    }
+}
+
+pub(super) fn needs_login_recovery(error: &Failure) -> bool {
+    !matches!(
+        error.code,
+        super::keychain::READ_TIMEOUT_CODE | "INVALID_ARGUMENT"
+    )
+}
+
 fn recovery(message: &str) {
-    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE) {
+    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE)
+        || message.ends_with(oauth::SERVICE_URL_ADVICE)
+    {
         return;
     }
     println!("Recovery steps:");
@@ -348,24 +379,28 @@ fn recovery(message: &str) {
 }
 
 pub(super) fn auto_login_recovery(message: &str) {
-    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE) {
+    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE)
+        || message.ends_with(oauth::SERVICE_URL_ADVICE)
+    {
         return;
     }
     if message == TIMEOUT_MESSAGE {
-        eprintln!("Run the same command again to open a fresh sign-in link.");
-        eprintln!(
-            "If the browser did not open, run `githits login --no-browser` and follow the printed link."
+        super::write_stderr("Run the same command again to open a fresh sign-in link.");
+        super::write_stderr(
+            "If the browser did not open, run `githits login --no-browser` and follow the printed link.",
         );
-        eprintln!(
-            "If sign-in keeps failing after a retry, run `githits logout` and then run your command again."
+        super::write_stderr(
+            "If sign-in keeps failing after a retry, run `githits logout` and then run your command again.",
         );
         return;
     }
-    eprintln!("Run the same command again to try signing in again.");
-    eprintln!("Run `githits auth status` to check whether you are signed in.");
+    super::write_stderr("Run the same command again to try signing in again.");
+    super::write_stderr("Run `githits auth status` to check whether you are signed in.");
     if message.contains("Cannot persist OAuth credentials") {
-        eprintln!("If your system keychain is locked or unavailable, unlock it and try again.");
-        eprintln!("For CI/automation, set GITHITS_API_TOKEN.");
+        super::write_stderr(
+            "If your system keychain is locked or unavailable, unlock it and try again.",
+        );
+        super::write_stderr("For CI/automation, set GITHITS_API_TOKEN.");
     }
 }
 

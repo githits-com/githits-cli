@@ -124,7 +124,12 @@ pub enum ApiError {
     Timeout,
     /// OAuth could not complete after the public API rejected its bearer token.
     #[error("{message}")]
-    AuthenticationRefreshTimeout { message: String },
+    AuthenticationRefreshTimeout {
+        message: String,
+        timeout_ms: Option<u64>,
+    },
+    #[error("{message}")]
+    AuthenticationRefreshNetwork { message: String },
     #[error("{message}")]
     KeychainReadTimeout { message: String },
     /// Local credential storage failed while refreshing after a rejection.
@@ -258,8 +263,23 @@ impl ApiClient {
         credentials: impl Fn() -> Result<BearerToken, ApiError> + Send + Sync + 'static,
         diagnostics: impl Fn(RequestDiagnostics<'_>) + Send + Sync + 'static,
     ) -> Result<Self, ApiError> {
+        Self::with_http_builder(
+            base_url,
+            credentials,
+            diagnostics,
+            reqwest::Client::builder(),
+        )
+    }
+
+    /// Accept host transport settings while retaining API redirect, retry and timeout policy.
+    pub fn with_http_builder(
+        base_url: Url,
+        credentials: impl Fn() -> Result<BearerToken, ApiError> + Send + Sync + 'static,
+        diagnostics: impl Fn(RequestDiagnostics<'_>) + Send + Sync + 'static,
+        builder: reqwest::ClientBuilder,
+    ) -> Result<Self, ApiError> {
         Self::validate_base_url(&base_url)?;
-        let http = reqwest::Client::builder()
+        let http = builder
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(CONNECT_TIMEOUT)

@@ -12,13 +12,14 @@ import {
 } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
 import {
-  reportCredentialNotice,
+  reportUnsavedSignIn,
   rethrowKeychainReadTimeout,
 } from "./keyring-service.js";
 import {
   type LockingAuthStorage,
   withAuthStorageLock,
 } from "./locked-auth-storage.js";
+import { AuthStoragePolicyError } from "./mode-aware-file-auth-storage.js";
 
 /**
  * Ratio of token lifetime at which proactive refresh triggers.
@@ -33,8 +34,8 @@ export interface TokenManagerDeps {
   authService: AuthService;
   authStorage: LockingAuthStorage;
   mcpUrl: string;
-  /** Return undefined for refresh failures in local status/token probes. */
-  refreshFailureMode?: "throw" | "return-undefined";
+  /** Token export reports exchange errors but handles missing credentials like status. */
+  refreshFailureMode?: "throw" | "throw-exchange-errors" | "return-undefined";
   /**
    * Optional diagnostics breadcrumb store. When present, terminal refresh
    * failures that clear the token record why, so `doctor` can explain it later.
@@ -100,19 +101,24 @@ export function shouldRefreshToken(
  * Single-shot refresh of an expired token.
  * Delegates to a temporary TokenManager instance to avoid logic duplication.
  * Returns the resulting tokens and whether the store holds them, or undefined
- * on failure. Callers report from this result instead of reading the store
- * again, so a stalled read after the exchange cannot fail them.
+ * for missing or rejected credentials. Status also suppresses exchange errors.
+ * Callers use this result directly so a stalled read after refresh cannot fail them.
  */
 export async function refreshExpiredToken(
   authService: AuthService,
   authStorage: LockingAuthStorage,
   mcpUrl: string,
+  authDiagnostics: AuthDiagnosticsStore,
+  refreshFailureMode:
+    | "throw-exchange-errors"
+    | "return-undefined" = "return-undefined",
 ): Promise<ExpiredTokenRefresh | undefined> {
   const manager = new TokenManager({
     authService,
     authStorage,
     mcpUrl,
-    refreshFailureMode: "return-undefined",
+    authDiagnostics,
+    refreshFailureMode,
   });
   return manager.refreshExpired();
 }
@@ -125,12 +131,14 @@ export class TokenManager implements TokenProvider {
   private readonly authService: AuthService;
   private readonly authStorage: LockingAuthStorage;
   private readonly mcpUrl: string;
-  private readonly refreshFailureMode: "throw" | "return-undefined";
+  private readonly refreshFailureMode: NonNullable<
+    TokenManagerDeps["refreshFailureMode"]
+  >;
   private readonly authDiagnostics?: AuthDiagnosticsStore;
   private cachedToken: TokenData | null = null;
   private softRefreshPromise: Promise<RefreshResult> | null = null;
   private forceRefreshPromise: Promise<RefreshResult> | null = null;
-  private failedSaveReported = false;
+  private saveFailure?: string;
 
   constructor(deps: TokenManagerDeps) {
     this.authService = deps.authService;
@@ -226,6 +234,12 @@ export class TokenManager implements TokenProvider {
     return tokens && { tokens, saved };
   }
 
+  /** A proactive exchange may already have spent the stored refresh token. */
+  async refreshSignIn(): Promise<{ saveFailure?: string } | undefined> {
+    if (!this.saveFailure && !(await this.refreshExpired())) return undefined;
+    return { saveFailure: this.saveFailure };
+  }
+
   private async refreshAfterAuthFailure(): Promise<string | undefined> {
     const result = await this.forceEndpointRefresh();
     return result.tokens?.accessToken;
@@ -273,7 +287,7 @@ export class TokenManager implements TokenProvider {
           () => this.authStorage.loadClient(this.mcpUrl),
         );
         if (!client) {
-          if (this.refreshFailureMode === "return-undefined") {
+          if (this.refreshFailureMode !== "throw") {
             return refreshResult(undefined, false);
           }
           throw new AuthenticationError(
@@ -371,12 +385,12 @@ export class TokenManager implements TokenProvider {
    * the stored sign-in is lost. Say so once; the caller still gets its token.
    */
   private reportFailedSave(error: unknown): void {
-    if (this.failedSaveReported) return;
-    this.failedSaveReported = true;
-    const reason = error instanceof Error ? error.message : String(error);
-    reportCredentialNotice(
-      `Could not save your refreshed GitHits sign-in, so you will need to run \`githits login\` again. This run continues.\n${reason}`,
-    );
+    if (this.saveFailure) return;
+    this.saveFailure =
+      error instanceof AuthStoragePolicyError
+        ? "the system keychain is unavailable"
+        : "the sign-in file could not be written";
+    reportUnsavedSignIn(this.saveFailure);
   }
 
   private async clearTerminalRefreshFailure(
@@ -402,6 +416,7 @@ export class TokenManager implements TokenProvider {
     }
 
     this.cachedToken = null;
+    await this.authDiagnostics?.recordClear(this.mcpUrl, `terminal_${reason}`);
     if (reason === "invalid_client") {
       await withTelemetrySpan(
         "token-manager.clear-invalid-client",
@@ -409,8 +424,6 @@ export class TokenManager implements TokenProvider {
         { reason: "terminal_invalid_client" },
       ).catch(rethrowKeychainReadTimeout);
     }
-
-    await this.authDiagnostics?.recordClear(this.mcpUrl, `terminal_${reason}`);
 
     return refreshResult(undefined, false, true);
   }

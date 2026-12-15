@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import type { VulnerabilityReport } from "@githits/core-internal";
+import type {
+  VulnerabilityCoverageGap,
+  VulnerabilityReport,
+} from "@githits/core-internal";
 import { defaultVulnerabilityReport } from "../services/test-helpers.js";
 import {
   buildPackageVulnerabilitiesSuccessPayload,
@@ -1740,6 +1743,29 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(output).toContain("(requested v4.18.0)");
   });
 
+  it.each([
+    { paths: ["3.3.10"], cli: "'3.3.10'", mcp: '"3.3.10"' },
+    { paths: ["3.3.10", "3.3.10"], cli: "'3.3.10'", mcp: '"3.3.10"' },
+    { paths: ["3.3.10", "4.0.0"], cli: "TARGET", mcp: '"TARGET"' },
+    { paths: [], cli: "TARGET", mcp: '"TARGET"' },
+    { paths: [`3'rc"1`], cli: `'3'"'"'rc"1'`, mcp: String.raw`"3'rc\"1"` },
+  ])("formats the upgrade-review target for $paths", ({ paths, cli, mcp }) => {
+    const report = cloneFixture();
+    if (report.security) report.security.upgradePaths = [...paths];
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        useColors: false,
+        terminalWidth: 48,
+      });
+      expect(text).toContain(
+        surface === "cli"
+          ? `githits pkg upgrade-review 'npm:express@4.18.0' --to ${cli}`
+          : `target_version=${mcp}`,
+      );
+    }
+  });
+
   it("renders Candidate fix versions: A, B, C. for multiple paths", () => {
     const fixture = cloneFixture();
     if (fixture.security) {
@@ -2974,11 +3000,11 @@ it("cites the primary project publication once and keeps extensive proof in verb
     expect(text).toContain("CVE-example");
     expect(text).toContain(
       surface === "cli"
-        ? "githits pkg upgrade-review 'npm:clean@1.0.0' --to TARGET"
+        ? "githits pkg upgrade-review 'npm:clean@1.0.0' --to '2'"
         : 'pkg_upgrade_review registry="npm" package_name="clean"',
     );
     if (surface === "mcp")
-      expect(text).toContain('current_version="1.0.0" target_version="TARGET"');
+      expect(text).toContain('current_version="1.0.0" target_version="2"');
     expect(text).not.toContain("Candidate fix version");
     expect(text).not.toContain("<0.5");
   }
@@ -3048,6 +3074,131 @@ it("keeps a grouped fix separate from the chosen alias publication", () => {
   expect(text).toContain(
     "Excluded example: GHSA-group (CVE_LIST CVE-other)\nSource-reported fix: 1.0.0\nhttps://example.org/cve",
   );
+});
+
+function bundledGap(
+  advisoryId: string,
+  detail = "invalid events",
+): VulnerabilityCoverageGap {
+  return {
+    advisoryId,
+    check: "shipped_components",
+    reason: "bundled_git_scope_unresolved",
+    message: `The retained repository assessment for ${advisoryId} did not settle the shipped source (${detail}).`,
+    nextStep:
+      "Check the publisher's affected releases or request the report after source assessment can retry.",
+  };
+}
+
+it("groups current bundled Git explanations only for matching advisory IDs", () => {
+  const report = zeroVulnsFixture();
+  const cause = "The advisory does not give a usable range of commits.";
+  const current = (id: string): VulnerabilityCoverageGap => ({
+    ...bundledGap(id),
+    message: `GitHits could not tell whether ${id} affects the bundled code. ${cause}`,
+  });
+  const gaps = [
+    current("A"),
+    current("B"),
+    { ...current("D"), advisoryId: "C" },
+  ];
+  report.security!.coverageGaps = gaps;
+  const text = formatPackageVulnerabilitiesTerminal(report).replace(
+    /\s+/g,
+    " ",
+  );
+  expect(text).toContain(`A, B: Bundled code match unresolved. ${cause}`);
+  expect(text).toContain(`C: ${current("D").message}`);
+  expect(
+    buildPackageVulnerabilitiesSuccessPayload(report).summary.coverageGaps,
+  ).toEqual(gaps);
+});
+
+it("groups identical bundled checks regardless of their arrival order", () => {
+  const report = zeroVulnsFixture();
+  report.security!.coverageGaps = [
+    bundledGap("A"),
+    bundledGap("A", "invalid range"),
+    bundledGap("B", "invalid range"),
+    bundledGap("B"),
+  ];
+  const text = formatPackageVulnerabilitiesTerminal(report);
+  expect(text).toContain("4 unresolved advisory checks");
+  expect(text).toContain("A, B: Bundled code match unresolved");
+  expect(text.match(/invalid events/g)).toHaveLength(1);
+  expect(text.match(/invalid range/g)).toHaveLength(1);
+});
+
+it("groups bundled retries by the first UTC minute at or after each retry", () => {
+  const report = zeroVulnsFixture();
+  const gaps = [
+    { ...bundledGap("A"), retryAt: "2026-12-11T01:59:37.482913+02:00" },
+    { ...bundledGap("B"), retryAt: "2026-12-10T23:59:00.000001Z" },
+    { ...bundledGap("C"), retryAt: "2026-12-11T00:00:00.000000Z" },
+  ];
+  report.security!.coverageGaps = gaps;
+  const text = formatPackageVulnerabilitiesTerminal(report).replace(
+    /\s+/g,
+    " ",
+  );
+  expect(text).toContain("A, B, C: Bundled code match unresolved");
+  expect(text).toContain("retry after 2026-12-11 00:00 UTC");
+  const verbose = formatPackageVulnerabilitiesTerminal(report, {
+    verbose: true,
+  });
+  for (const gap of gaps) expect(verbose).toContain(gap.retryAt);
+  expect(
+    buildPackageVulnerabilitiesSuccessPayload(report).summary.coverageGaps,
+  ).toEqual(gaps);
+});
+
+it("groups only matching bundled source checks and preserves complete evidence", () => {
+  const report = zeroVulnsFixture();
+  const gaps = [
+    bundledGap("A"),
+    bundledGap("B"),
+    bundledGap("B1"),
+    bundledGap("B2"),
+    bundledGap("C", "invalid range, invalid events"),
+    { ...bundledGap("D"), nextStep: "Inspect the build." },
+    { ...bundledGap("E"), retryAt: "2026-12-10T10:15:00Z" },
+    { ...bundledGap("F"), retryAt: "2026-12-10T10:15:30Z" },
+    { ...bundledGap("G"), reason: "future_reason" },
+    { ...bundledGap("H"), message: "Other evidence for H." },
+    { ...bundledGap("I"), message: bundledGap("other").message },
+  ];
+  report.security!.assessmentComplete = true;
+  report.security!.coverageGaps = gaps;
+  for (const surface of ["cli", "mcp"] as const) {
+    const options = { surface, terminalWidth: 56 };
+    const text = formatPackageVulnerabilitiesTerminal(report, options).replace(
+      /\s+/g,
+      " ",
+    );
+    expect(text).toContain("11 unresolved advisory checks");
+    expect(text).toContain(
+      `4 (A, B, B1 +1 more): Bundled code match unresolved (invalid events). ${bundledGap("A").nextStep}`,
+    );
+    expect(text).toContain(
+      "C: Bundled code match unresolved (invalid range, invalid events).",
+    );
+    expect(text).toContain(
+      "D: Bundled code match unresolved (invalid events). Inspect the build.",
+    );
+    expect(text).toContain("retry after 2026-12-10 10:15 UTC");
+    expect(text).toContain("retry after 2026-12-10 10:16 UTC");
+    expect(text).toContain(`G: ${bundledGap("G").message}`);
+    expect(text).toContain("H: Other evidence for H.");
+    expect(text).toContain(`I: ${bundledGap("other").message}`);
+    const verbose = formatPackageVulnerabilitiesTerminal(report, {
+      ...options,
+      verbose: true,
+    }).replace(/\s+/g, " ");
+    for (const item of gaps) expect(verbose).toContain(item.message);
+  }
+  expect(
+    buildPackageVulnerabilitiesSuccessPayload(report).summary.coverageGaps,
+  ).toEqual(gaps);
 });
 
 it("distinguishes scheduled retries at the same UTC time on different dates", () => {

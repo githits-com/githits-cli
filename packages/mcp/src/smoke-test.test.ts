@@ -58,6 +58,22 @@ function createCaller(callTool: McpSmokeCaller["callTool"]): McpSmokeCaller {
 }
 
 describe("MCP smoke-test helpers", () => {
+  it("accepts a Related advisory added between live reports", async () => {
+    const caller = createCaller(async (name, args) => {
+      if (
+        name === "pkg_vulns" &&
+        args.verbose &&
+        args.format === "json" &&
+        args.target === "npm:express"
+      )
+        return jsonResult({
+          related: { totalCount: 1, advisories: [{ id: "CVE-related" }] },
+        });
+      return smokeResponse(name, args);
+    });
+    await runMcpSmoke(caller, { logger: { log: () => {}, error: () => {} } });
+  });
+
   it("requires completeness in package vulnerability JSON", async () => {
     const caller = createCaller(async (name, args) => {
       if (
@@ -1695,7 +1711,7 @@ function smokeResponse(
         return textResult(
           "Targets:\n  1. npm:lodash [high; package]\n     code: indexed package snapshot" +
             (args.verbose === true
-              ? "\n     91% name similarity\nName similarity is coarse lexical support; candidate order follows broader backend policy."
+              ? "\n     91% name similarity\nName similarity is coarse lexical support; candidate order follows broader\nbackend policy."
               : ""),
         );
       }
@@ -1964,7 +1980,7 @@ function smokeJsonResponse(
         });
       }
       return jsonResult({
-        related: { totalCount: 0, advisories: [] },
+        related: args.verbose ? { totalCount: 0, advisories: [] } : undefined,
         summary: {
           unknownVulnerabilityCount: 0,
           assessmentStatus: "AFFECTED",

@@ -1,5 +1,6 @@
 import { posix, win32 } from "node:path";
 import { DEFAULT_MCP_URL } from "@githits/core-internal";
+import catalog from "../../../crates/githits/data/init-hosts.json";
 import type { ExecService } from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import {
@@ -34,6 +35,8 @@ export type NonEmptyCliCommands = [CliCommand, ...CliCommand[]];
  * Supports multi-step installs (e.g., legacy cleanup followed by MCP add).
  */
 export interface CliSetup {
+  /** Config location for recovery when the host CLI owns the probe. */
+  configPath?: string;
   method: "cli";
   /** One or more commands to execute sequentially */
   commands: CliCommand[];
@@ -142,8 +145,8 @@ export const GITHITS_MCP_INVOCATION = [
 ] as const;
 const CLAUDE_GITHITS_PLUGIN = "githits";
 const CLAUDE_GITHITS_MARKETPLACE = "githits-plugins";
-const BINARY_LOOKUP_TIMEOUT_MS = 2_000;
-const GLOBAL_BIN_PROBE_TIMEOUT_MS = 3_000;
+const BINARY_LOOKUP_TIMEOUT_MS = catalog.lookupTimeoutMs;
+const GLOBAL_BIN_PROBE_TIMEOUT_MS = catalog.globalTimeoutMs;
 const CODEX_MCP_CHECK_TIMEOUT_MS = 10_000;
 
 function getClaudeUserMcpCheck(fs: FileSystemService): FileSetupCheck {
@@ -297,22 +300,21 @@ export interface AgentDefinition {
 
 /**
  * Returns platform-specific application data directory path.
- * macOS: ~/Library/Application Support/<app>
- * Windows: %APPDATA%/<app>
- * Linux: ~/.config/<app>
+ * macOS: ~/Library/Application Support
+ * Windows: %APPDATA%
+ * Linux: ~/.config
  */
-function getAppDataPath(fs: FileSystemService, appName: string): string {
+function getAppDataPath(fs: FileSystemService): string {
   const home = fs.getHomeDir();
   switch (process.platform) {
     case "win32":
       return fs.joinPath(
         process.env.APPDATA ?? fs.joinPath(home, "AppData", "Roaming"),
-        appName,
       );
     case "darwin":
-      return fs.joinPath(home, "Library", "Application Support", appName);
+      return fs.joinPath(home, "Library", "Application Support");
     default:
-      return fs.joinPath(home, ".config", appName);
+      return fs.joinPath(home, ".config");
   }
 }
 
@@ -359,20 +361,12 @@ function getPiAgentDir(fs: FileSystemService): string {
   return fs.joinPath(fs.getHomeDir(), ".pi", "agent");
 }
 
-function getPiMcpConfigPath(fs: FileSystemService): string {
-  return fs.joinPath(getPiAgentDir(fs), "mcp.json");
-}
-
 function getHermesHomeDir(fs: FileSystemService): string {
   const configuredDir = process.env.HERMES_HOME?.trim();
   if (configuredDir) {
     return expandHomePath(fs, configuredDir);
   }
   return fs.joinPath(fs.getHomeDir(), ".hermes");
-}
-
-function getHermesConfigPath(fs: FileSystemService): string {
-  return fs.joinPath(getHermesHomeDir(fs), "config.yaml");
 }
 
 export function getStandardMcpServerConfig(): Record<string, unknown> {
@@ -382,56 +376,156 @@ export function getStandardMcpServerConfig(): Record<string, unknown> {
   };
 }
 
-function getRemoteMcpServerConfig(): Record<string, unknown> {
-  return { url: DEFAULT_MCP_URL };
+interface HostFields {
+  name: string;
+  binary?: string;
+  paths?: string[];
+  windowsPaths?: string[];
+  probe?: string;
+  alternative?: string;
+  user: string;
+
+  local: string;
+  remote: string;
+  projectLocal?: string;
+  projectRemote?: string;
+  method?: AgentDefinition["setupMethod"];
+  remoteMethod?: AgentDefinition["setupMethod"];
+  key?: string;
+  format?: ConfigFileFormat;
+  serverName?: string;
+  userServerName?: string;
+  directoryUrl?: string;
 }
 
-function getVsCodeMcpServerConfig(): Record<string, unknown> {
-  return {
-    type: "stdio",
-    ...getStandardMcpServerConfig(),
-  };
+type HostSpec = HostFields &
+  (
+    | { project: string; unsupported?: never }
+    | { project?: never; unsupported: string }
+  );
+
+const hosts = catalog.hosts as Record<keyof typeof catalog.hosts, HostSpec>;
+
+/** Resolve only the requested template, using the caller's filesystem and environment. */
+function userPath(fs: FileSystemService, template: string): string {
+  const [base, ...parts] = template.split("/");
+  let root: string;
+  switch (base) {
+    case "claude":
+      return resolveClaudeUserConfigPath(fs);
+    case "home":
+      root = fs.getHomeDir();
+      break;
+    case "data":
+      root = getUserDataRoot(fs);
+      break;
+    case "app":
+      root = getAppDataPath(fs);
+      break;
+    case "local":
+      root =
+        process.env.LOCALAPPDATA ??
+        fs.joinPath(fs.getHomeDir(), "AppData", "Local");
+      break;
+    case "opencode":
+      root = getOpenCodeConfigDir(fs);
+      break;
+    case "codex":
+      root = getCodexHome(fs);
+      break;
+    case "pi":
+      root = getPiAgentDir(fs);
+      break;
+    case "hermes":
+      root = getHermesHomeDir(fs);
+      break;
+    case "gemini": {
+      const override = process.env.GEMINI_CLI_HOME;
+      root = override
+        ? (process.platform === "win32" ? win32 : posix).resolve(
+            fs.getCwd(),
+            override,
+          )
+        : fs.getHomeDir();
+      break;
+    }
+    default:
+      throw new Error(`Unknown init path root: ${base}`);
+  }
+  return parts.length ? fs.joinPath(root, ...parts) : root;
 }
 
-function getLocalCommandArrayMcpServerConfig(): Record<string, unknown> {
-  return {
-    type: "local",
-    command: [...GITHITS_MCP_INVOCATION],
-    enabled: true,
-  };
+function serverValue(shape: string): Record<string, unknown> {
+  const url = DEFAULT_MCP_URL;
+  switch (shape) {
+    case "stdio":
+      return getStandardMcpServerConfig();
+    case "typed":
+      return { type: "stdio", ...getStandardMcpServerConfig() };
+    case "array":
+      return {
+        type: "local",
+        command: [...GITHITS_MCP_INVOCATION],
+        enabled: true,
+      };
+    case "zed":
+      return {
+        source: "custom",
+        command: { path: GITHITS_MCP_COMMAND, args: [...GITHITS_MCP_ARGS] },
+      };
+    case "pi":
+      return {
+        ...getStandardMcpServerConfig(),
+        lifecycle: "eager",
+        directTools: true,
+      };
+    case "url":
+      return { url };
+    case "http":
+    case "streamableHttp":
+      return { type: shape, url };
+    case "serverUrl":
+    case "httpUrl":
+      return { [shape]: url };
+    case "remote":
+      return { type: "remote", url, enabled: true };
+    case "oauth":
+      return { url, auth: "oauth" };
+    case "piHttp":
+      return { url, lifecycle: "eager", directTools: true };
+    default:
+      throw new Error(`Unknown init server shape: ${shape}`);
+  }
 }
 
-function getZedMcpServerConfig(): Record<string, unknown> {
-  return {
-    source: "custom",
-    command: {
-      path: GITHITS_MCP_COMMAND,
-      args: [...GITHITS_MCP_ARGS],
-    },
-  };
-}
-
-function getProjectPath(fs: FileSystemService): string {
-  return fs.getCwd();
-}
-
-function getProjectJsonConfig(
+function fileConfig(
   fs: FileSystemService,
-  relativePath: string[],
-  serversKey: string,
-  serverConfig: Record<string, unknown> = getStandardMcpServerConfig(),
+  host: HostSpec,
+  scope: InitSetupScope,
+  remote = false,
 ): ConfigFileSetup {
+  const project = scope === "project";
+  let configPath: string;
+  if (project) {
+    if (host.project === undefined) throw new Error(host.unsupported);
+    configPath = fs.joinPath(fs.getCwd(), ...host.project.split("/"));
+  } else {
+    configPath = userPath(fs, host.user);
+  }
+  const shape = remote
+    ? ((project ? host.projectRemote : undefined) ?? host.remote)
+    : ((project ? host.projectLocal : undefined) ?? host.local);
   return {
     method: "config-file",
-    configPath: fs.joinPath(getProjectPath(fs), ...relativePath),
-    serversKey,
-    serverName: GITHITS_SERVER_NAME,
-    serverConfig,
+    ...(host.format && { format: host.format }),
+    configPath,
+    serversKey: host.key ?? "mcpServers",
+    serverName:
+      (!project ? host.userServerName : undefined) ??
+      host.serverName ??
+      GITHITS_SERVER_NAME,
+    serverConfig: serverValue(shape),
   };
-}
-
-function getUnsupportedProjectSetup(reason: string): ProjectSetupSupport {
-  return { supported: false, reason };
 }
 
 export function getAgentSetupConfig(
@@ -464,21 +558,6 @@ export function getProjectSetupUnsupportedReason(
   return agent.projectSetup?.reason ?? "project-level MCP config not verified";
 }
 
-function getUserJsonConfig(
-  fs: FileSystemService,
-  relativePath: string[],
-  serversKey: string,
-  serverConfig: Record<string, unknown> = getStandardMcpServerConfig(),
-): ConfigFileSetup {
-  return {
-    method: "config-file",
-    configPath: fs.joinPath(fs.getHomeDir(), ...relativePath),
-    serversKey,
-    serverName: GITHITS_SERVER_NAME,
-    serverConfig,
-  };
-}
-
 export function getSetupUnsupportedReason(
   agent: AgentDefinition,
   scope: InitSetupScope,
@@ -487,16 +566,6 @@ export function getSetupUnsupportedReason(
     return agent.userSetup.supported ? null : agent.userSetup.reason;
   }
   return getProjectSetupUnsupportedReason(agent);
-}
-
-function getOpenCodeDesktopDetectPaths(fs: FileSystemService): string[] {
-  const userDataRoot = getUserDataRoot(fs);
-  return [
-    fs.joinPath(userDataRoot, "ai.opencode.desktop"),
-    fs.joinPath(userDataRoot, "ai.opencode.desktop.beta"),
-    fs.joinPath(userDataRoot, "ai.opencode.desktop.dev"),
-    getOpenCodeConfigDir(fs),
-  ];
 }
 
 /**
@@ -518,36 +587,7 @@ async function isExecutableAvailable(
   }
 }
 
-async function isCodexExecutableAvailable(exec: ExecService): Promise<boolean> {
-  try {
-    const lookupCommand = process.platform === "win32" ? "where" : "which";
-    const lookupResult = await exec.exec(lookupCommand, ["codex"], {
-      timeoutMs: BINARY_LOOKUP_TIMEOUT_MS,
-    });
-    if (lookupResult.exitCode !== 0) {
-      return false;
-    }
-    const versionResult = await exec.exec("codex", ["--version"], {
-      timeoutMs: BINARY_LOOKUP_TIMEOUT_MS,
-    });
-    return versionResult.exitCode === 0;
-  } catch {
-    return false;
-  }
-}
-
-async function resolveExecutableFromPath(
-  exec: ExecService,
-  executable: string,
-): Promise<boolean> {
-  return isExecutableAvailable(exec, executable);
-}
-
-const PI_GLOBAL_BIN_PROBES = [
-  { command: "npm", args: ["prefix", "-g"], output: "prefix" },
-  { command: "pnpm", args: ["bin", "-g"], output: "binDir" },
-  { command: "bun", args: ["pm", "bin", "-g"], output: "binDir" },
-] as const;
+const PI_GLOBAL_BIN_PROBES = catalog.globalBins;
 
 type PiGlobalBinProbe = (typeof PI_GLOBAL_BIN_PROBES)[number];
 
@@ -555,7 +595,9 @@ const PI_ADAPTER_CONFIGURED_PATTERN =
   /(?:^|\s|:)(?:npm:)?pi-mcp-adapter(?:[\s@:]|$)/i;
 
 function getPiExecutableNames(): string[] {
-  return process.platform === "win32" ? ["pi.cmd", "pi.exe", "pi"] : ["pi"];
+  return process.platform === "win32"
+    ? catalog.windowsPi
+    : [catalog.hosts.pi.binary];
 }
 
 async function runGlobalBinProbe(
@@ -593,8 +635,8 @@ async function detectPiExecutable(
   exec: ExecService,
   fs: FileSystemService,
 ): Promise<ResolvedAgentCommand | null> {
-  if (await resolveExecutableFromPath(exec, "pi")) {
-    return { command: "pi" };
+  if (await isExecutableAvailable(exec, catalog.hosts.pi.binary)) {
+    return { command: catalog.hosts.pi.binary };
   }
 
   for (const probe of PI_GLOBAL_BIN_PROBES) {
@@ -613,46 +655,33 @@ async function detectPiExecutable(
   return null;
 }
 
-async function detectAmazonQCommand(
-  exec: ExecService,
-): Promise<ResolvedAgentCommand | null> {
-  if (await resolveExecutableFromPath(exec, "q")) {
-    return { command: "q" };
-  }
-  if (await resolveExecutableFromPath(exec, "qchat")) {
-    return { command: "qchat" };
-  }
-  return null;
-}
-
-/** Claude Code: detected by claude executable, configured via npm/stdio. */
-const claudeCode: AgentDefinition = {
-  name: "Claude Code",
-  id: "claude-code",
-  detectionMethod: "binary",
-  setupMethod: "cli",
-  detectBinary: async (exec) => isExecutableAvailable(exec, "claude"),
+// Only command adapters have executable checks and ordered cleanup steps.
+type CommandAdapter = Pick<
+  AgentDefinition,
+  "getSetupConfig" | "getUninstallConfig"
+>;
+const claudeCode: CommandAdapter = {
   getSetupConfig: (fs) => ({
     method: "cli",
     commands: [
       {
-        command: "claude",
+        command: catalog.hosts["claude-code"].binary,
         args: ["plugin", "uninstall", CLAUDE_GITHITS_PLUGIN],
         allowAlreadyAbsent: true,
       },
       {
-        command: "claude",
+        command: catalog.hosts["claude-code"].binary,
         args: ["plugin", "marketplace", "remove", CLAUDE_GITHITS_MARKETPLACE],
         allowAlreadyAbsent: true,
       },
       {
-        command: "claude",
+        command: catalog.hosts["claude-code"].binary,
         args: ["mcp", "remove", "githits", "--scope", "user"],
         precondition: getClaudeUserMcpPresenceCheck(fs),
         allowAlreadyAbsent: true,
       },
       {
-        command: "claude",
+        command: catalog.hosts["claude-code"].binary,
         args: [
           "mcp",
           "add",
@@ -672,139 +701,43 @@ const claudeCode: AgentDefinition = {
     method: "cli",
     commands: [
       {
-        command: "claude",
+        command: catalog.hosts["claude-code"].binary,
         args: ["mcp", "remove", "githits", "--scope", "user"],
         precondition: getClaudeUserMcpPresenceCheck(fs),
       },
       {
-        command: "claude",
+        command: catalog.hosts["claude-code"].binary,
         args: ["plugin", "uninstall", CLAUDE_GITHITS_PLUGIN],
         allowAlreadyAbsent: true,
       },
       {
-        command: "claude",
+        command: catalog.hosts["claude-code"].binary,
         args: ["plugin", "marketplace", "remove", CLAUDE_GITHITS_MARKETPLACE],
         allowAlreadyAbsent: true,
       },
     ],
   }),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(fs, [".mcp.json"], "mcpServers"),
-  },
 };
 
-/** Cursor: detected by ~/.cursor/ directory, configured via remote MCP */
-const cursor: AgentDefinition = {
-  name: "Cursor",
-  id: "cursor",
-  detectionMethod: "path",
-  setupMethod: "config-file",
-  detectPaths: (fs) => [fs.joinPath(fs.getHomeDir(), ".cursor")],
-  getSetupConfig: (fs) => ({
-    method: "config-file",
-    configPath: fs.joinPath(fs.getHomeDir(), ".cursor", "mcp.json"),
-    serversKey: "mcpServers",
-    serverName: GITHITS_SERVER_NAME,
-    serverConfig: getRemoteMcpServerConfig(),
-  }),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(
-        fs,
-        [".cursor", "mcp.json"],
-        "mcpServers",
-        getRemoteMcpServerConfig(),
-      ),
-  },
-};
-
-/**
- * Windsurf: detected by ~/.codeium/windsurf/ directory.
- * Uses npm MCP command.
- */
-const windsurf: AgentDefinition = {
-  name: "Windsurf",
-  id: "windsurf",
-  detectionMethod: "path",
-  setupMethod: "config-file",
-  detectPaths: (fs) => [fs.joinPath(fs.getHomeDir(), ".codeium", "windsurf")],
-  getSetupConfig: (fs) => ({
-    method: "config-file",
-    configPath: fs.joinPath(
-      fs.getHomeDir(),
-      ".codeium",
-      "windsurf",
-      "mcp_config.json",
-    ),
-    serversKey: "mcpServers",
-    serverName: GITHITS_SERVER_NAME,
-    serverConfig: getStandardMcpServerConfig(),
-  }),
-  projectSetup: getUnsupportedProjectSetup(
-    "project-level MCP config not verified for Windsurf",
-  ),
-};
-
-/** Claude Desktop: detected by platform-specific Claude directory, uses npm MCP command */
-const claudeDesktop: AgentDefinition = {
-  name: "Claude Desktop",
-  id: "claude-desktop",
-  detectionMethod: "path",
-  setupMethod: "config-file",
-  detectPaths: (fs) => {
-    const appData = getAppDataPath(fs, "Claude");
-    if (process.platform === "win32") {
-      const home = fs.getHomeDir();
-      const localAppData =
-        process.env.LOCALAPPDATA ?? fs.joinPath(home, "AppData", "Local");
-      return [
-        appData,
-        fs.joinPath(localAppData, "Claude"),
-        fs.joinPath(localAppData, "Programs", "Claude"),
-      ];
-    }
-    return [appData];
-  },
-  getSetupConfig: (fs) => {
-    const appData = getAppDataPath(fs, "Claude");
-    return {
-      method: "config-file",
-      configPath: fs.joinPath(appData, "claude_desktop_config.json"),
-      serversKey: "mcpServers",
-      serverName: GITHITS_SERVER_NAME,
-      serverConfig: getStandardMcpServerConfig(),
-    };
-  },
-  projectSetup: getUnsupportedProjectSetup(
-    "Claude Desktop uses user-level desktop config",
-  ),
-};
-
-/** Codex CLI: detected by codex executable, configured via npm/stdio */
-const codexCli: AgentDefinition = {
-  name: "Codex CLI",
-  id: "codex-cli",
-  detectionMethod: "binary",
-  setupMethod: "cli",
-  detectBinary: isCodexExecutableAvailable,
+const codexCli: CommandAdapter = {
   getSetupConfig: (fs) => ({
     method: "cli",
+    configPath: userPath(fs, catalog.hosts["codex-cli"].user),
     commands: [
       {
-        command: "codex",
+        command: catalog.hosts["codex-cli"].binary,
         args: ["mcp", "add", "githits", "--", ...GITHITS_MCP_INVOCATION],
       },
     ],
     check: {
       kind: "command",
-      command: "codex",
+      command: catalog.hosts["codex-cli"].binary,
       args: ["mcp", "get", "githits", "--json"],
       timeoutMs: CODEX_MCP_CHECK_TIMEOUT_MS,
       useIsolatedCwd: true,
-      ...(process.env.CODEX_HOME && { env: { CODEX_HOME: getCodexHome(fs) } }),
+      ...(process.env.CODEX_HOME && {
+        env: { CODEX_HOME: getCodexHome(fs) },
+      }),
       evaluateResult: evaluateCodexMcpGet,
     },
   }),
@@ -812,206 +745,29 @@ const codexCli: AgentDefinition = {
     method: "cli",
     commands: [
       {
-        command: "codex",
+        command: catalog.hosts["codex-cli"].binary,
         args: ["mcp", "remove", "githits"],
       },
     ],
   }),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) => ({
-      method: "config-file",
-      format: "toml",
-      configPath: fs.joinPath(getProjectPath(fs), ".codex", "config.toml"),
-      serversKey: "mcp_servers",
-      serverName: "githits",
-      serverConfig: getStandardMcpServerConfig(),
-    }),
-  },
 };
 
-/** Pi: detected by pi executable, configured through adapter package + Pi-owned MCP config */
-const pi: AgentDefinition = {
-  name: "Pi",
-  id: "pi",
-  detectionMethod: "binary",
-  setupMethod: "composite",
-  detectCommand: detectPiExecutable,
-  getSetupConfig: (fs, context) => {
-    const piCommand = context?.command ?? "pi";
-    return {
-      method: "composite",
-      steps: [
-        {
-          method: "cli",
-          commands: [
-            {
-              command: piCommand,
-              args: ["install", "npm:pi-mcp-adapter"],
-            },
-          ],
-          check: {
-            kind: "command",
-            command: piCommand,
-            args: ["list"],
-            configuredPattern: PI_ADAPTER_CONFIGURED_PATTERN,
-          },
-        },
-        {
-          method: "config-file",
-          configPath: getPiMcpConfigPath(fs),
-          serversKey: "mcpServers",
-          serverName: GITHITS_SERVER_NAME,
-          serverConfig: {
-            ...getStandardMcpServerConfig(),
-            lifecycle: "eager",
-            directTools: true,
-          },
-        },
-      ],
-    };
-  },
-  getUninstallConfig: (fs, context) => {
-    const piCommand = context?.command ?? "pi";
-    return {
-      method: "composite",
-      steps: [
-        {
-          failureMode: "required",
-          step: {
-            method: "config-file",
-            configPath: getPiMcpConfigPath(fs),
-            serversKey: "mcpServers",
-            serverName: GITHITS_SERVER_NAME,
-            // Config-file uninstall ignores serverConfig; keep the shape shared.
-            serverConfig: {},
-          },
-        },
-        {
-          failureMode: "required",
-          step: {
-            method: "cli",
-            commands: [
-              {
-                command: piCommand,
-                args: ["remove", "npm:pi-mcp-adapter"],
-              },
-            ],
-          },
-        },
-      ],
-    };
-  },
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs, context) => {
-      const piCommand = context?.command ?? "pi";
-      return {
-        method: "composite",
-        steps: [
-          {
-            method: "cli",
-            commands: [
-              {
-                command: piCommand,
-                args: ["install", "npm:pi-mcp-adapter"],
-              },
-            ],
-            check: {
-              kind: "command",
-              command: piCommand,
-              args: ["list"],
-              configuredPattern: PI_ADAPTER_CONFIGURED_PATTERN,
-            },
-          },
-          // Project .mcp.json is shared with Claude Code and Pi's adapter, so
-          // keep it to the standard MCP shape instead of Pi's eager lifecycle.
-          getProjectJsonConfig(fs, [".mcp.json"], "mcpServers"),
-        ],
-      };
-    },
-  },
-};
-
-/** VS Code / Copilot: detected by platform-specific Code directory, uses npm MCP command */
-const vscode: AgentDefinition = {
-  name: "VS Code / Copilot",
-  id: "vscode",
-  detectionMethod: "path",
-  setupMethod: "config-file",
-  detectPaths: (fs) => {
-    const appData = getAppDataPath(fs, "Code");
-    return [appData];
-  },
-  getSetupConfig: (fs) => {
-    const appData = getAppDataPath(fs, "Code");
-    return {
-      method: "config-file",
-      configPath: fs.joinPath(appData, "User", "mcp.json"),
-      serversKey: "servers",
-      serverName: GITHITS_SERVER_NAME,
-      serverConfig: getVsCodeMcpServerConfig(),
-    };
-  },
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(
-        fs,
-        [".vscode", "mcp.json"],
-        "servers",
-        getVsCodeMcpServerConfig(),
-      ),
-  },
-};
-
-/** Cline: detected by ~/.cline/ directory, uses npm MCP command */
-const cline: AgentDefinition = {
-  name: "Cline",
-  id: "cline",
-  detectionMethod: "path",
-  setupMethod: "config-file",
-  detectPaths: (fs) => [fs.joinPath(fs.getHomeDir(), ".cline")],
-  getSetupConfig: (fs) => ({
-    method: "config-file",
-    configPath: fs.joinPath(
-      fs.getHomeDir(),
-      ".cline",
-      "data",
-      "settings",
-      "cline_mcp_settings.json",
-    ),
-    serversKey: "mcpServers",
-    serverName: GITHITS_SERVER_NAME,
-    serverConfig: getStandardMcpServerConfig(),
-  }),
-  projectSetup: getUnsupportedProjectSetup(
-    "Project-level MCP config not verified",
-  ),
-};
-
-/** Gemini CLI: detected by gemini executable, configured via npm/stdio. */
-const geminiCli: AgentDefinition = {
-  name: "Gemini CLI",
-  id: "gemini-cli",
-  detectionMethod: "binary",
-  setupMethod: "cli",
-  detectBinary: async (exec) => isExecutableAvailable(exec, "gemini"),
+const geminiCli: CommandAdapter = {
   getSetupConfig: (fs) => ({
     method: "cli",
     commands: [
       {
-        command: "gemini",
+        command: catalog.hosts["gemini-cli"].binary,
         args: ["extensions", "uninstall", "githits"],
         allowAlreadyAbsent: true,
       },
       {
-        command: "gemini",
+        command: catalog.hosts["gemini-cli"].binary,
         args: ["mcp", "remove", "--scope", "user", "githits"],
         allowAlreadyAbsent: true,
       },
       {
-        command: "gemini",
+        command: catalog.hosts["gemini-cli"].binary,
         args: [
           "mcp",
           "add",
@@ -1032,239 +788,21 @@ const geminiCli: AgentDefinition = {
     method: "cli",
     commands: [
       {
-        command: "gemini",
+        command: catalog.hosts["gemini-cli"].binary,
         args: ["mcp", "remove", "--scope", "user", "githits"],
       },
       {
-        command: "gemini",
+        command: catalog.hosts["gemini-cli"].binary,
         args: ["extensions", "uninstall", "githits"],
         allowAlreadyAbsent: true,
       },
     ],
   }),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(fs, [".gemini", "settings.json"], "mcpServers"),
-  },
 };
 
-/** Google Antigravity: detected by ~/.gemini/antigravity/ directory */
-const googleAntigravity: AgentDefinition = {
-  name: "Google Antigravity",
-  id: "google-antigravity",
-  detectionMethod: "path",
-  setupMethod: "config-file",
-  detectPaths: (fs) => [fs.joinPath(fs.getHomeDir(), ".gemini", "antigravity")],
-  getSetupConfig: (fs) => ({
-    method: "config-file",
-    configPath: fs.joinPath(
-      fs.getHomeDir(),
-      ".gemini",
-      "config",
-      "mcp_config.json",
-    ),
-    serversKey: "mcpServers",
-    serverName: GITHITS_SERVER_NAME,
-    serverConfig: getStandardMcpServerConfig(),
-  }),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(fs, [".agents", "mcp_config.json"], "mcpServers"),
-  },
-};
-
-/** OpenCode: detected by CLI binary or desktop/config directories, configured via config file */
-const openCode: AgentDefinition = {
-  name: "OpenCode",
-  id: "opencode",
-  detectionMethod: "hybrid",
-  setupMethod: "config-file",
-  detectPaths: (fs) => getOpenCodeDesktopDetectPaths(fs),
-  detectBinary: async (exec) => isExecutableAvailable(exec, "opencode"),
-  getSetupConfig: (fs) => ({
-    method: "config-file",
-    configPath: fs.joinPath(getOpenCodeConfigDir(fs), "opencode.json"),
-    serversKey: "mcp",
-    serverName: GITHITS_SERVER_NAME,
-    serverConfig: {
-      type: "local",
-      command: [...GITHITS_MCP_INVOCATION],
-      enabled: true,
-    },
-  }),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(fs, ["opencode.json"], "mcp", {
-        type: "local",
-        command: [...GITHITS_MCP_INVOCATION],
-        enabled: true,
-      }),
-  },
-};
-
-/** Hermes Agent: detected by hermes-agent executable or ~/.hermes, configured via YAML MCP config */
-const hermesAgent: AgentDefinition = {
-  name: "Hermes Agent",
-  id: "hermes-agent",
-  detectionMethod: "hybrid",
-  setupMethod: "config-file",
-  detectPaths: (fs) => [getHermesHomeDir(fs)],
-  // Probe hermes-agent specifically to avoid false positives from other
-  // toolchains that ship a generic `hermes` binary (e.g., Facebook Hermes).
-  detectBinary: async (exec) => isExecutableAvailable(exec, "hermes-agent"),
-  getSetupConfig: (fs) => ({
-    method: "config-file",
-    format: "yaml",
-    configPath: getHermesConfigPath(fs),
-    serversKey: "mcp_servers",
-    serverName: GITHITS_SERVER_NAME,
-    serverConfig: getStandardMcpServerConfig(),
-  }),
-  projectSetup: getUnsupportedProjectSetup(
-    "Hermes Agent project-level MCP config not verified",
-  ),
-};
-
-/** Zed: detected by zed executable or config directory, configured via context_servers */
-const zed: AgentDefinition = {
-  name: "Zed",
-  id: "zed",
-  detectionMethod: "hybrid",
-  setupMethod: "config-file",
-  detectBinary: async (exec) => isExecutableAvailable(exec, "zed"),
-  detectPaths: (fs) => [
-    fs.joinPath(fs.getHomeDir(), ".config", "zed"),
-    fs.joinPath(fs.getHomeDir(), ".zed"),
-  ],
-  getSetupConfig: (fs) => ({
-    method: "config-file",
-    configPath: fs.joinPath(fs.getHomeDir(), ".config", "zed", "settings.json"),
-    serversKey: "context_servers",
-    serverName: GITHITS_SERVER_NAME,
-    serverConfig: getZedMcpServerConfig(),
-  }),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(
-        fs,
-        [".zed", "settings.json"],
-        "context_servers",
-        getZedMcpServerConfig(),
-      ),
-  },
-};
-
-/** Junie: detected by CLI/config directory, configured via MCP JSON */
-const junie: AgentDefinition = {
-  name: "Junie",
-  id: "junie",
-  detectionMethod: "hybrid",
-  setupMethod: "config-file",
-  detectBinary: async (exec) => isExecutableAvailable(exec, "junie"),
-  detectPaths: (fs) => [fs.joinPath(fs.getHomeDir(), ".junie")],
-  getSetupConfig: (fs) =>
-    getUserJsonConfig(fs, [".junie", "mcp", "mcp.json"], "mcpServers"),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(fs, [".junie", "mcp", "mcp.json"], "mcpServers"),
-  },
-};
-
-/** Qwen Code: detected by qwen executable or config directory */
-const qwenCode: AgentDefinition = {
-  name: "Qwen Code",
-  id: "qwen-code",
-  detectionMethod: "hybrid",
-  setupMethod: "config-file",
-  detectBinary: async (exec) => isExecutableAvailable(exec, "qwen"),
-  detectPaths: (fs) => [fs.joinPath(fs.getHomeDir(), ".qwen")],
-  getSetupConfig: (fs) =>
-    getUserJsonConfig(fs, [".qwen", "settings.json"], "mcpServers"),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(fs, [".qwen", "settings.json"], "mcpServers"),
-  },
-};
-
-/** Kiro: detected by kiro executable or config directory */
-const kiro: AgentDefinition = {
-  name: "Kiro",
-  id: "kiro",
-  detectionMethod: "hybrid",
-  setupMethod: "config-file",
-  detectBinary: async (exec) => isExecutableAvailable(exec, "kiro"),
-  detectPaths: (fs) => [fs.joinPath(fs.getHomeDir(), ".kiro")],
-  getSetupConfig: (fs) =>
-    getUserJsonConfig(fs, [".kiro", "settings", "mcp.json"], "mcpServers"),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(fs, [".kiro", "settings", "mcp.json"], "mcpServers"),
-  },
-};
-
-/** Kilo Code: detected by kilo executable or config directory */
-const kiloCode: AgentDefinition = {
-  name: "Kilo Code",
-  id: "kilo-code",
-  detectionMethod: "hybrid",
-  setupMethod: "config-file",
-  detectBinary: async (exec) => isExecutableAvailable(exec, "kilo"),
-  detectPaths: (fs) => [
-    fs.joinPath(fs.getHomeDir(), ".config", "kilo"),
-    fs.joinPath(getUserDataRoot(fs), "kilo"),
-  ],
-  getSetupConfig: (fs) =>
-    getUserJsonConfig(
-      fs,
-      [".config", "kilo", "kilo.jsonc"],
-      "mcp",
-      getLocalCommandArrayMcpServerConfig(),
-    ),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(
-        fs,
-        [".kilo", "kilo.jsonc"],
-        "mcp",
-        getLocalCommandArrayMcpServerConfig(),
-      ),
-  },
-};
-
-/** Factory Droid: detected by droid executable or config directory */
-const factoryDroid: AgentDefinition = {
-  name: "Factory Droid",
-  id: "factory-droid",
-  detectionMethod: "hybrid",
-  setupMethod: "config-file",
-  detectBinary: async (exec) => isExecutableAvailable(exec, "droid"),
-  detectPaths: (fs) => [fs.joinPath(fs.getHomeDir(), ".factory")],
-  getSetupConfig: (fs) =>
-    getUserJsonConfig(fs, [".factory", "mcp.json"], "mcpServers"),
-  projectSetup: {
-    supported: true,
-    getSetupConfig: (fs) =>
-      getProjectJsonConfig(fs, [".factory", "mcp.json"], "mcpServers"),
-  },
-};
-
-/** Amazon Q CLI: detected by q/qchat executable, configured through the CLI */
-const amazonQCli: AgentDefinition = {
-  name: "Amazon Q CLI",
-  id: "amazon-q-cli",
-  detectionMethod: "binary",
-  setupMethod: "cli",
-  detectCommand: async (exec) => detectAmazonQCommand(exec),
+const amazonQCli: CommandAdapter = {
   getSetupConfig: (fs, context) => {
-    const command = context?.command ?? "q";
+    const command = context?.command ?? catalog.hosts["amazon-q-cli"].binary;
     return {
       method: "cli",
       commands: [
@@ -1292,42 +830,148 @@ const amazonQCli: AgentDefinition = {
     method: "cli",
     commands: [
       {
-        command: context?.command ?? "q",
+        command: context?.command ?? catalog.hosts["amazon-q-cli"].binary,
         args: ["mcp", "remove", "--name", "githits"],
       },
     ],
   }),
-  projectSetup: getUnsupportedProjectSetup(
-    "Amazon Q CLI project-level MCP config not verified",
-  ),
 };
 
-/**
- * All supported agent definitions, ordered by popularity/likelihood.
- * New agents should be added here.
- * @deprecated Use scanAgents() instead, which also checks configuration status.
- */
-export const agentDefinitions: AgentDefinition[] = [
-  claudeCode,
-  cursor,
-  windsurf,
-  vscode,
-  cline,
-  claudeDesktop,
-  codexCli,
-  pi,
-  geminiCli,
-  googleAntigravity,
-  openCode,
-  hermesAgent,
-  zed,
-  junie,
-  qwenCode,
-  kiro,
-  kiloCode,
-  factoryDroid,
-  amazonQCli,
-];
+const pi: CommandAdapter = {
+  getSetupConfig: (fs, context) => piSetup(fs, "user", context),
+  getUninstallConfig: (fs, context) => {
+    const piCommand = context?.command ?? catalog.hosts.pi.binary;
+    return {
+      method: "composite",
+      steps: [
+        {
+          failureMode: "required",
+          step: {
+            method: "config-file",
+            configPath: userPath(fs, catalog.hosts.pi.user),
+            serversKey: "mcpServers",
+            serverName: GITHITS_SERVER_NAME,
+            // Config-file uninstall ignores serverConfig; keep the shape shared.
+            serverConfig: {},
+          },
+        },
+        {
+          failureMode: "required",
+          step: {
+            method: "cli",
+            commands: [
+              {
+                command: piCommand,
+                args: ["remove", "npm:pi-mcp-adapter"],
+              },
+            ],
+          },
+        },
+      ],
+    };
+  },
+};
+
+const commandAdapters: Record<string, CommandAdapter> = {
+  "claude-code": claudeCode,
+  "codex-cli": codexCli,
+  "gemini-cli": geminiCli,
+  "amazon-q-cli": amazonQCli,
+  pi: pi,
+};
+
+function piSetup(
+  fs: FileSystemService,
+  scope: InitSetupScope,
+  context?: AgentSetupContext,
+): CompositeSetup {
+  const command = context?.command ?? catalog.hosts.pi.binary;
+  return {
+    method: "composite",
+    steps: [
+      {
+        method: "cli",
+        commands: [{ command, args: ["install", "npm:pi-mcp-adapter"] }],
+        check: {
+          kind: "command",
+          command,
+          args: ["list"],
+          configuredPattern: PI_ADAPTER_CONFIGURED_PATTERN,
+        },
+      },
+      fileConfig(fs, hosts.pi, scope),
+    ],
+  };
+}
+
+function availability(
+  host: HostSpec,
+): Pick<
+  AgentDefinition,
+  "detectionMethod" | "detectPaths" | "detectBinary" | "detectCommand"
+> {
+  const { binary, paths, alternative } = host;
+  const result: Pick<
+    AgentDefinition,
+    "detectionMethod" | "detectPaths" | "detectBinary" | "detectCommand"
+  > = {
+    detectionMethod: paths ? (binary ? "hybrid" : "path") : "binary",
+  };
+  if (paths)
+    result.detectPaths = (fs) =>
+      [
+        ...paths,
+        ...(process.platform === "win32" ? (host.windowsPaths ?? []) : []),
+      ].map((path) => userPath(fs, path));
+  if (!binary) return result;
+  if (host.probe === "global") result.detectCommand = detectPiExecutable;
+  else if (alternative)
+    result.detectCommand = async (exec) => {
+      for (const command of [binary, alternative])
+        if (await isExecutableAvailable(exec, command)) return { command };
+      return null;
+    };
+  else
+    result.detectBinary = async (exec) => {
+      if (!(await isExecutableAvailable(exec, binary))) return false;
+      if (host.probe !== "version") return true;
+      try {
+        return (
+          (
+            await exec.exec(binary, ["--version"], {
+              timeoutMs: BINARY_LOOKUP_TIMEOUT_MS,
+            })
+          ).exitCode === 0
+        );
+      } catch {
+        return false;
+      }
+    };
+  return result;
+}
+
+/** Preserve catalog order for prompts, detection and staged responses. */
+export const agentDefinitions: AgentDefinition[] = Object.entries(hosts).map(
+  ([id, host]): AgentDefinition => ({
+    id,
+    name: host.name,
+    ...availability(host),
+    setupMethod: host.method ?? "config-file",
+    ...(commandAdapters[id] ?? {
+      getSetupConfig: (fs: FileSystemService) => fileConfig(fs, host, "user"),
+    }),
+    projectSetup:
+      host.project !== undefined
+        ? {
+            supported: true,
+            getSetupConfig: (fs, context) =>
+              host.method === "composite"
+                ? piSetup(fs, "project", context)
+                : fileConfig(fs, host, "project"),
+          }
+        : { supported: false, reason: host.unsupported },
+  }),
+);
 
 /**
  * Detect agents that expose directory probes (path + hybrid) by checking if
@@ -1672,33 +1316,15 @@ export function buildCheckboxChoices(
 }
 
 function getAmazonQConfig(fs: FileSystemService): ConfigFileSetup {
-  return {
-    method: "config-file",
-    configPath: fs.joinPath(fs.getHomeDir(), ".aws", "amazonq", "mcp.json"),
-    serversKey: "mcpServers",
-    serverName: "githits",
-    serverConfig: getStandardMcpServerConfig(),
-  };
+  return fileConfig(fs, hosts["amazon-q-cli"], "user");
 }
 function getGeminiConfig(
   fs: FileSystemService,
   remote = false,
 ): ConfigFileSetup {
-  const override = process.env.GEMINI_CLI_HOME;
-  const paths = process.platform === "win32" ? win32 : posix;
-  const home = override
-    ? paths.resolve(fs.getCwd(), override)
-    : fs.getHomeDir();
-  return {
-    method: "config-file",
-    configPath: fs.joinPath(home, ".gemini", "settings.json"),
-    serversKey: "mcpServers",
-    serverName: "githits",
-    serverConfig: remote
-      ? { httpUrl: DEFAULT_MCP_URL }
-      : getStandardMcpServerConfig(),
-  };
+  return fileConfig(fs, hosts["gemini-cli"], "user", remote);
 }
+
 function configFileCheck(
   config: ConfigFileSetup,
   alternate?: Record<string, unknown>,
@@ -1718,70 +1344,31 @@ function configFileCheck(
   };
 }
 
-function nativeRemoteValue(
-  id: string,
-  scope: InitSetupScope,
-): Record<string, unknown> {
-  const url = DEFAULT_MCP_URL;
-  switch (id) {
-    case "claude-code":
-    case "vscode":
-    case "factory-droid":
-      return { type: "http", url };
-    case "cline":
-      return { type: "streamableHttp", url };
-    case "windsurf":
-    case "google-antigravity":
-      return { serverUrl: url };
-    case "gemini-cli":
-    case "qwen-code":
-      return { httpUrl: url };
-    case "opencode":
-    case "kilo-code":
-      return { type: "remote", url, enabled: true };
-    case "hermes-agent":
-      return { url, auth: "oauth" };
-    case "pi":
-      return scope === "user"
-        ? { url, lifecycle: "eager", directTools: true }
-        : { type: "http", url };
-    case "amazon-q-cli":
-      return { type: "http", url };
-    default:
-      return { url };
-  }
-}
-
 function remoteSetup(
   agent: AgentDefinition,
   fs: FileSystemService,
   scope: InitSetupScope,
   context?: AgentSetupContext,
 ): SetupConfig {
-  const value = nativeRemoteValue(agent.id, scope);
-  const local = getAgentSetupConfig(agent, fs, scope, context)!;
-  if (scope === "user" && agent.id === "codex-cli") {
-    const home = getCodexHome(fs);
-    return {
-      method: "config-file",
-      configPath: fs.joinPath(home, "config.toml"),
-      format: "toml",
-      serversKey: "mcp_servers",
-      serverName: "githits",
-      serverConfig: value,
-    };
-  }
-  if (scope === "user" && agent.id === "amazon-q-cli")
-    return { ...getAmazonQConfig(fs), serverConfig: value };
-  if (local.method === "config-file") return { ...local, serverConfig: value };
-  if (local.method === "composite")
+  const host = hosts[agent.id as keyof typeof hosts];
+  if (
+    (scope === "project" && host.method !== "composite") ||
+    (scope === "user" &&
+      (host.remoteMethod ?? host.method ?? "config-file") === "config-file")
+  )
+    return fileConfig(fs, host, scope, true);
+  const local = getAgentSetupConfig(agent, fs, scope, context);
+
+  if (local?.method === "composite")
     return {
       ...local,
       steps: local.steps.map((step) =>
-        step.method === "config-file" ? { ...step, serverConfig: value } : step,
+        step.method === "config-file"
+          ? fileConfig(fs, host, scope, true)
+          : step,
       ),
     };
-  if (local.method !== "cli")
+  if (local?.method !== "cli")
     throw new Error("Unsupported remote setup descriptor");
   const commands = local.commands.map((command) => {
     if (command.args[0] !== "mcp" || command.args[1] !== "add") return command;
@@ -1842,6 +1429,7 @@ function resolveInitAgent(
   mode: InitSetupMode,
 ): AgentDefinition {
   const remote = mode === "remote";
+  const host = hosts[agent.id as keyof typeof hosts];
   const actions: Record<string, string> = {
     "claude-code": "Open /mcp in Claude Code and authenticate githits.",
     cursor: `${CURSOR_MCP_UI_INSTRUCTION} If you use Cursor CLI, run \`${CURSOR_MCP_LOGIN_COMMAND}\`.`,
@@ -1854,7 +1442,7 @@ function resolveInitAgent(
   const result: AgentDefinition = {
     ...agent,
     setupProfile: remote ? "remote" : "local",
-    mcpTransport: remote || agent.id === "cursor" ? "http" : "stdio",
+    mcpTransport: remote || host.local === "url" ? "http" : "stdio",
     preserveTransport: mode === "preserve",
     remoteInstructions: [
       actions[agent.id] ??
@@ -1865,11 +1453,9 @@ function resolveInitAgent(
   if (agent.id === "claude-code" || agent.id === "pi")
     result.projectSharedConfigNotice =
       "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both hosts.";
-  if (agent.id === "claude-desktop")
-    result.directoryUrl = "https://claude.ai/directory/githits";
-  if (remote && agent.id !== "claude-desktop") {
-    if (agent.id === "codex-cli" || agent.id === "amazon-q-cli")
-      result.setupMethod = "config-file";
+  if (host.directoryUrl) result.directoryUrl = host.directoryUrl;
+  if (remote && !host.directoryUrl) {
+    if (host.remoteMethod) result.setupMethod = host.remoteMethod;
     result.getSetupConfig = (fs, context) =>
       remoteSetup(agent, fs, "user", context);
     if (agent.projectSetup?.supported)

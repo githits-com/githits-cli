@@ -73,6 +73,19 @@ function fixture(): VulnerabilityReport {
   };
 }
 describe("ordinary package and Related output", () => {
+  it("omits only empty Related groups in compact JSON", () => {
+    const report = fixture();
+    const compact = () =>
+      buildPackageVulnerabilitiesSuccessPayload(report, { compactJson: true });
+    expect(compact().related?.advisories[0]?.id).toBe("CVE-related");
+    report.related = { totalCount: 0, vulnerabilities: [] };
+    expect(compact()).not.toHaveProperty("related");
+    expect(buildPackageVulnerabilitiesSuccessPayload(report).related).toEqual({
+      totalCount: 0,
+      advisories: [],
+    });
+  });
+
   it("encodes record URLs for the same advisory IDs as the native client", () => {
     const report = fixture();
     const security = report.security;

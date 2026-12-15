@@ -650,13 +650,14 @@ describe("top-level read", () => {
         await expect(
           readAction(target, undefined, { selector, json: true }, services),
         ).rejects.toThrow("exit");
-        expect(services.readService.read).toHaveBeenCalledWith(
-          expect.objectContaining({
-            target,
-            ...(selector ? { selector } : {}),
-          }),
-        );
-        expect(services.readService.read).toHaveBeenCalledTimes(1);
+        if (selector !== undefined) {
+          expect(services.readService.read).not.toHaveBeenCalled();
+        } else {
+          expect(services.readService.read).toHaveBeenCalledWith(
+            expect.objectContaining({ target }),
+          );
+          expect(services.readService.read).toHaveBeenCalledTimes(1);
+        }
         expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({
           code: "INVALID_ARGUMENT",
         });

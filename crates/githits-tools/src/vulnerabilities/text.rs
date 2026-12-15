@@ -178,9 +178,28 @@ impl VulnerabilityOutcome {
             if let Some(version) = &package.version
                 && package.registry != "pub"
             {
+                let target = match paths.as_slice() {
+                    [only] => Some(*only),
+                    _ => None,
+                };
                 guidance.push(match options.syntax {
-                    VulnerabilitySyntax::Cli => format!("githits pkg upgrade-review {} --to TARGET",shell_quote(&format!("{}:{}@{version}", package.registry, package.name))),
-                    VulnerabilitySyntax::Mcp => wrap_words(&format!(r#"pkg_upgrade_review registry={} package_name={} current_version={} target_version="TARGET""#,serde_json::json!(package.registry),serde_json::json!(package.name),serde_json::json!(version)),options.width,"","  "),
+                    VulnerabilitySyntax::Cli => format!(
+                        "githits pkg upgrade-review {} --to {}",
+                        shell_quote(&format!("{}:{}@{version}", package.registry, package.name)),
+                        target.map_or_else(|| "TARGET".into(), shell_quote),
+                    ),
+                    VulnerabilitySyntax::Mcp => wrap_words(
+                        &format!(
+                            "pkg_upgrade_review registry={} package_name={} current_version={} target_version={}",
+                            serde_json::json!(package.registry),
+                            serde_json::json!(package.name),
+                            serde_json::json!(version),
+                            serde_json::json!(target.unwrap_or("TARGET")),
+                        ),
+                        options.width,
+                        "",
+                        "  ",
+                    ),
                 });
             }
             if !guidance.is_empty() {
@@ -1091,6 +1110,50 @@ fn gap_wording(reason: &str) -> Option<(&'static str, GapAction)> {
     }
 }
 
+fn compact_gap_message(gap: &VulnerabilityCoverageGap) -> String {
+    let Some(id) = gap.advisory_id.as_deref() else {
+        return gap.message.clone();
+    };
+    if gap.reason == "bundled_git_scope_unresolved" {
+        let prefix = format!("GitHits could not tell whether {id} affects the bundled code. ");
+        if let Some(cause) = gap.message.strip_prefix(&prefix) {
+            return format!("Bundled code match unresolved. {cause}");
+        }
+        let legacy = format!(
+            "The retained repository assessment for {id} did not settle the shipped source ("
+        );
+        if let Some(causes) = gap
+            .message
+            .strip_prefix(&legacy)
+            .and_then(|s| s.strip_suffix(")."))
+        {
+            return format!("Bundled code match unresolved ({causes}).");
+        }
+    }
+    gap.message
+        .strip_prefix(&format!("{id} — "))
+        .unwrap_or(&gap.message)
+        .to_owned()
+}
+
+fn compact_retry_minute(value: &str) -> Option<OffsetDateTime> {
+    let utc = OffsetDateTime::parse(value, &Rfc3339)
+        .ok()?
+        .to_offset(UtcOffset::UTC);
+    // Parsing discards digits beyond nanoseconds. Even a smaller nonzero
+    // fraction puts the first safe retry in the next minute.
+    let fractional = value.split_once('.').is_some_and(|(_, tail)| {
+        tail.bytes()
+            .take_while(u8::is_ascii_digit)
+            .any(|digit| digit != b'0')
+    });
+    Some(if utc.second() != 0 || fractional {
+        utc.saturating_add(time::Duration::minutes(1))
+    } else {
+        utc
+    })
+}
+
 fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
     gaps.sort_by(|left, right| left.reason.cmp(&right.reason));
     let mut conditions = Vec::new();
@@ -1099,10 +1162,7 @@ fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
     let mut details = Vec::new();
     for gap in gaps {
         let known = gap_wording(&gap.reason);
-        let retry = gap
-            .retry_at
-            .as_deref()
-            .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok());
+        let retry = gap.retry_at.as_deref().and_then(compact_retry_minute);
         if let (Some((condition, action)), None) = (known, retry) {
             push_unique(&mut conditions, condition);
             match action {
@@ -1119,16 +1179,9 @@ fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
                 GapAction::NextStep(step) => format!("{sentence} {step}"),
             }
         } else {
-            // The compact heading already shows the ID prefixed by the backend.
-            let message = gap
-                .advisory_id
-                .as_deref()
-                .and_then(|id| gap.message.strip_prefix(id)?.strip_prefix(" — "))
-                .unwrap_or(&gap.message);
-            prose(&format!("{message} {}", gap.next_step))
+            prose(&format!("{} {}", compact_gap_message(gap), gap.next_step))
         };
-        if let Some(timestamp) = retry {
-            let utc = timestamp.to_offset(UtcOffset::UTC);
+        if let Some(utc) = retry {
             if guidance.ends_with('.') {
                 guidance.pop();
             }
@@ -1150,6 +1203,7 @@ fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
         sentences.push(format!("Check {}.", join_gap_phrases(&checks)));
     }
     sentences.extend(steps.into_iter().map(str::to_owned));
+    details.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
     sentences.extend(details);
     sentences.join(" ")
 }
@@ -1197,6 +1251,67 @@ fn paint(value: &str, code: u8, color: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_bundled_git_checks_group_only_matching_ids() {
+        let gaps = [("A", "A"), ("B", "B"), ("C", "D")].map(|(id, embedded)| VulnerabilityCoverageGap {
+            check: "shipped_components".into(),
+            reason: "bundled_git_scope_unresolved".into(),
+            message: format!("GitHits could not tell whether {embedded} affects the bundled code. The advisory does not give a usable range of commits."),
+            next_step: "Check affected releases.".into(),
+            retry_at: None,
+            advisory_id: Some(id.into()),
+        });
+        let lines = compact_coverage_gaps(&gaps);
+        assert!(lines.contains(&"  A, B: Bundled code match unresolved. The advisory does not give a usable range of commits. Check affected releases.".to_string()));
+        assert!(lines.contains(&format!(
+            "  C: {} Check affected releases.",
+            gaps[2].message
+        )));
+    }
+
+    #[test]
+    fn compact_legacy_git_causes_group_in_display_order() {
+        let mut gaps = Vec::new();
+        for (id, causes) in [
+            ("A", "range"),
+            ("A", "events"),
+            ("B", "events"),
+            ("B", "range"),
+        ] {
+            gaps.push(VulnerabilityCoverageGap {
+                check: "shipped_components".into(),
+                reason: "bundled_git_scope_unresolved".into(),
+                message: format!("The retained repository assessment for {id} did not settle the shipped source ({causes})."),
+                next_step: "Inspect.".into(), retry_at: None, advisory_id: Some(id.into()),
+            });
+        }
+        assert_eq!(
+            compact_coverage_gaps(&gaps)[1],
+            "  A, B: Bundled code match unresolved (events). Inspect. Bundled code match unresolved (range). Inspect."
+        );
+    }
+
+    #[test]
+    fn compact_retry_never_suggests_a_minute_before_the_deadline() {
+        let gaps = [
+            "2026-12-10T23:59:00.000001Z",
+            "2026-12-10T23:59:00.0000000001Z",
+            "2026-12-11T00:00:00.000000+00:00",
+        ]
+        .map(|retry_at| VulnerabilityCoverageGap {
+            check: "shipped_components".into(),
+            reason: "bundled_git_scope_unresolved".into(),
+            message: "Incomplete.".into(),
+            next_step: "Retry.".into(),
+            retry_at: Some(retry_at.into()),
+            advisory_id: None,
+        });
+        assert_eq!(
+            compact_coverage_gaps(&gaps),
+            ["Incomplete. Retry (retry after 2026-12-11 00:00 UTC)."]
+        );
+    }
 
     #[test]
     fn compact_labels_count_only_truncated_advisory_id_lists() {

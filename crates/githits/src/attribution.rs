@@ -116,7 +116,18 @@ fn resolve_session(
             if parent == 0 {
                 random_id()
             } else {
-                parent.to_string()
+                // Only skip our immediate npm launcher. Descendants inherit the
+                // same environment but have a different direct parent.
+                read("GITHITS_LAUNCHER_PIDS")
+                    .and_then(|pair| {
+                        let (launcher, caller) = pair.split_once(',')?;
+                        if launcher.parse::<u32>().ok()? != parent {
+                            return None;
+                        }
+                        caller.parse::<u32>().ok().filter(|pid| *pid != 0)
+                    })
+                    .unwrap_or(parent)
+                    .to_string()
             }
         });
     let digest = Sha256::digest(raw.as_bytes());
@@ -328,6 +339,19 @@ mod tests {
             assert_eq!(
                 session(&[("ITERM_SESSION_ID", "inherited")], Some(raw), 42).unwrap(),
                 expected
+            );
+        }
+        let launcher = ("GITHITS_LAUNCHER_PIDS", "77,42");
+        assert_eq!(session(&[launcher], None, 77), session(&[], None, 42));
+        assert_eq!(session(&[launcher], None, 88), session(&[], None, 88));
+        assert_eq!(
+            session(&[launcher], Some("pty"), 77),
+            session(&[], Some("pty"), 42)
+        );
+        for value in ["77", "77,0", "77,1,2", "77,abc", "0,42"] {
+            assert_eq!(
+                session(&[("GITHITS_LAUNCHER_PIDS", value)], None, 77),
+                session(&[], None, 77)
             );
         }
         assert_eq!(session(&[], None, 42).unwrap(), "73475cb40a568e8d");

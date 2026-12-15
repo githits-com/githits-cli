@@ -20,8 +20,9 @@ compatibility alias for `githits uninstall`.
 - `wrapInitProse` is pure and used only at the init/uninstall human-prose
   boundary. It wraps natural-language lines at terminal width with an 80-column
   fallback and 40-column minimum, preserving indentation and hanging bullets.
-  JSON, standalone copyable command lines, paths/change rows, and raw
-  structured output are not wrapped; inline commands in prose may wrap.
+  Scan and review keep host names together. Backtick-delimited commands,
+  standalone paths, command lines and JSON stay intact. Long install failure
+  messages wrap below the change row.
 
 Setup handlers preserve partial changes and verification failures. Composite
 setups report each executed step and synthesize unchanged rows only for steps
@@ -174,6 +175,17 @@ does not claim to disconnect that account-level connector.
 
 
 ## Partial failures
+
+The interactive picker shows disabled entries unchecked. Terminal `--yes`
+explicitly selects all detected targets, including disabled ones. Skipped entries get a
+recovery hint after selection. Explicitly selecting one warns before confirmation
+and reports recovery in its failure row. Both use the resolved config path
+when available. Disabled targets alone cannot trigger CLI sign-in. Staged
+install failures for disabled or unreadable entries include a retry command
+for the affected ID with the original scope, profile, guidance and JSON
+choices. The final counts do not repeat per-target errors.
+Noninteractive `--project` instructions keep detection, installation and
+verification scoped to the project.
 
 Interactive setup exits nonzero when any selected setup fails. It retains
 sign-in actions for successfully configured hosted targets even

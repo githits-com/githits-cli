@@ -46,6 +46,7 @@ surprising or actively harmful.
 | `login` | Already the explicit auth entry point. |
 | `logout` | Must work even when auth is broken or absent. |
 | `auth status` | Informational; should explain missing auth, not launch browser. |
+| `auth token` | Shell scripts need a token or a nonzero exit without browser sign-in. |
 | `mcp` / `mcp start` | Agent hosts and stdio launches should not unexpectedly open a browser. |
 
 ### Phase 1 candidates

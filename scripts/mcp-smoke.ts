@@ -381,6 +381,21 @@ async function runRegistrationSmoke(target: CliLaunchTarget): Promise<void> {
         ).code === "AUTH_REQUIRED",
         "stable resolve_target must reach auth without experimental opt-in",
       );
+      for (const [name, args, field] of [
+        ["get_example", { query: "\uFEFF" }, "query"],
+        ["get_example", { query: "ok", language: "\u0085" }, "language"],
+        ["research", { question: " " }, "question"],
+        ["research", { question: "ok", target: "\u3000" }, "target"],
+      ] as const) {
+        const result = (await client.callTool({
+          name,
+          arguments: args,
+        })) as McpSmokeToolResult;
+        assert(
+          result.isError && resultText(result, name).includes(field),
+          `${name} must reject blank ${field} before authentication`,
+        );
+      }
       for (const subject of [{ target: "npm:express" }, {}]) {
         const researchResult = (await trackSmokeStep(
           `mcp research ${JSON.stringify(subject)} registration`,

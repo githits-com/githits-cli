@@ -7,10 +7,14 @@ mod dependencies;
 mod doctor;
 mod example;
 mod grep;
+#[expect(dead_code, reason = "init status will consume the host catalog")]
+mod init;
 mod list;
 mod mcp;
 mod mcp_skill;
 mod package_report;
+mod parser_error;
+mod proxy;
 mod read;
 mod research;
 mod resolve;
@@ -23,7 +27,7 @@ mod upgrade_review;
 mod vulnerabilities;
 
 use auth::{AutoLogin, Credential, Environment};
-use clap::error::{ContextKind, ErrorKind};
+use clap::error::ErrorKind;
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use githits_tools::{
@@ -139,24 +143,6 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Ok(parsed) => parsed,
         Err(exit) => return exit,
     };
-    // These commands validate their requests before offering sign-in.
-    if !matches!(
-        &cli.command,
-        Command::Example(_)
-            | Command::Research(_)
-            | Command::Search(_)
-            | Command::Resolve(_)
-            | Command::Code {
-                command: CodeCommand::Diff(_),
-            }
-            | Command::Pkg {
-                command: PackageCommand::Vulns(_),
-            }
-    ) && let Some(auto_login) = &auto_login
-        && let Err(exit) = auto_login.run().await
-    {
-        return exit;
-    }
     match cli.command {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
@@ -165,27 +151,27 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
             command: CodeCommand::Diff(args),
         } => args.run(auto_login).await,
         Command::Example(args) => args.run(auto_login).await,
-        Command::Grep(args) => args.run().await,
-        Command::List(args) => args.run().await,
-        Command::Read(args) => args.run().await,
+        Command::Grep(args) => args.run(auto_login).await,
+        Command::List(args) => args.run(auto_login).await,
+        Command::Read(args) => args.run(auto_login).await,
         Command::Resolve(args) => args.run(auto_login).await,
         Command::Research(args) => args.run(auto_login).await,
         Command::Search(args) => args.run(auto_login).await,
-        Command::SearchStatus(args) => args.run().await,
+        Command::SearchStatus(args) => args.run(auto_login).await,
         Command::Settings(args) => args.run().await,
         Command::Doctor(args) => args.run().await,
         Command::Pkg {
             command: PackageCommand::Deps(args),
-        } => args.run().await,
+        } => args.run(auto_login).await,
         Command::Pkg {
             command: PackageCommand::Vulns(args),
         } => args.run(auto_login).await,
         Command::Pkg {
             command: PackageCommand::Changelog(args),
-        } => args.run().await,
+        } => args.run(auto_login).await,
         Command::Pkg {
             command: PackageCommand::UpgradeReview(args),
-        } => args.run().await,
+        } => args.run(auto_login).await,
         Command::Pkg {
             command:
                 PackageCommand::Info {
@@ -213,7 +199,11 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
                 ..TextOptions::default()
             };
             let width = options.width;
-            match execute(&input, options, Surface::Cli).await {
+            let request = prepare_package_info(&input, Surface::Cli);
+            if let Err(exit) = crate::AutoLogin::after_validation(auto_login, &request).await {
+                return exit;
+            }
+            match execute(&input, options, Surface::Cli, request).await {
                 Ok(output) => {
                     let mut out = stdout().lock();
                     if writeln!(out, "{}", output.text.trim_end()).is_ok() && output.failed == 0 {
@@ -305,13 +295,15 @@ fn cli_auto_login(mut args: &ArgMatches) -> Option<AutoLogin> {
         return None;
     }
     Some(AutoLogin {
+        service: auth::LoginService::PublicApi,
         continuation,
         json: args.get_flag("json"),
     })
 }
 
 fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
-    let error = match Cli::command().try_get_matches_from(argv) {
+    let mut command = Cli::command();
+    let error = match command.try_get_matches_from_mut(argv) {
         Ok(matches) => {
             let mut cli = Cli::from_arg_matches(&matches).expect("parsed command");
             if let Command::Grep(args) = &mut cli.command {
@@ -331,159 +323,7 @@ fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
             ExitCode::FAILURE
         });
     }
-    if argv.get(1).is_some_and(|arg| arg == "login")
-        && error
-            .get(ContextKind::InvalidArg)
-            .is_some_and(|arg| arg.to_string() == "--port <port>")
-    {
-        if error.kind() == ErrorKind::ValueValidation {
-            let value = error
-                .get(ContextKind::InvalidValue)
-                .map(ToString::to_string)
-                .unwrap_or_default();
-            eprintln!(
-                "error: option '--port <port>' argument '{value}' is invalid. {}",
-                auth::PORT_REQUIREMENT
-            );
-            return Err(ExitCode::FAILURE);
-        }
-        if error.kind() == ErrorKind::InvalidValue {
-            eprintln!("error: option '--port <port>' argument missing");
-            return Err(ExitCode::FAILURE);
-        }
-    }
-    let example = argv.get(1).is_some_and(|arg| arg == "example");
-    let grep = argv.get(1).is_some_and(|arg| arg == "grep");
-    let read = argv.get(1).is_some_and(|arg| arg == "read");
-    let list = argv.get(1).is_some_and(|arg| arg == "list");
-    let research = argv.get(1).is_some_and(|arg| arg == "research");
-    let search = argv.get(1).is_some_and(|arg| arg == "search");
-    let search_status = argv.get(1).is_some_and(|arg| arg == "search-status");
-    let settings = argv.get(1).is_some_and(|arg| arg == "settings");
-    let doctor = argv.get(1).is_some_and(|arg| arg == "doctor");
-    let package_info =
-        argv.get(1).is_some_and(|arg| arg == "pkg") && argv.get(2).is_some_and(|arg| arg == "info");
-    let json = argv
-        .iter()
-        .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "--json");
-    if settings
-        || ((example
-            || grep
-            || package_info
-            || read
-            || list
-            || research
-            || search
-            || search_status
-            || doctor)
-            && json)
-    {
-        let message = match error.kind() {
-            ErrorKind::MissingRequiredArgument => {
-                let name = if example {
-                    "query"
-                } else if package_info {
-                    "spec"
-                } else if list {
-                    "target"
-                } else if search_status {
-                    "search-ref"
-                } else if settings {
-                    if error
-                        .get(ContextKind::InvalidArg)
-                        .is_some_and(|args| args.to_string().contains("<key>"))
-                    {
-                        "key"
-                    } else {
-                        "values"
-                    }
-                } else if search {
-                    if error
-                        .get(ContextKind::InvalidArg)
-                        .is_some_and(|args| args.to_string().contains("<QUERY>"))
-                    {
-                        "query"
-                    } else {
-                        "in"
-                    }
-                } else if error
-                    .get(ContextKind::InvalidArg)
-                    .is_some_and(|args| args.to_string().contains("<PATTERN>"))
-                {
-                    "pattern"
-                } else {
-                    "targets"
-                };
-                if search && name == "in" {
-                    "Provide at least one --in target.".into()
-                } else {
-                    format!("error: missing required argument '{name}'")
-                }
-            }
-            ErrorKind::ValueValidation
-                if example
-                    && error
-                        .get(ContextKind::InvalidArg)
-                        .is_some_and(|arg| arg.to_string().starts_with("--license ")) =>
-            {
-                let value = error
-                    .get(ContextKind::InvalidValue)
-                    .map(ToString::to_string)
-                    .unwrap_or_default();
-                format!(
-                    "error: option '--license <mode>' argument '{value}' is invalid. Allowed choices are strict, yolo, custom."
-                )
-            }
-            ErrorKind::InvalidValue | ErrorKind::ValueValidation
-                if research
-                    && error
-                        .get(ContextKind::InvalidArg)
-                        .is_some_and(|arg| arg.to_string().starts_with("--source-format "))
-                    && error.get(ContextKind::InvalidValue).is_some() =>
-            {
-                let value = error
-                    .get(ContextKind::InvalidValue)
-                    .map(ToString::to_string)
-                    .unwrap_or_default();
-                format!(
-                    "error: option '--source-format <format>' argument '{value}' is invalid. Allowed choices are cli, url."
-                )
-            }
-            ErrorKind::InvalidSubcommand if settings => {
-                let mut operands = argv
-                    .iter()
-                    .skip(2)
-                    .filter(|arg| *arg != "--json" && *arg != "--");
-                let first = operands.next();
-                let (command, count) = if first.is_some_and(|arg| arg == "terms") {
-                    ("terms", operands.count())
-                } else {
-                    ("settings", 1 + operands.count())
-                };
-                format!(
-                    "error: too many arguments for '{command}'. Expected 0 arguments but got {count}."
-                )
-            }
-            ErrorKind::UnknownArgument => error.get(ContextKind::InvalidArg).map_or_else(
-                || "error: unknown option".into(),
-                |arg| format!("error: unknown option '{arg}'"),
-            ),
-            _ => error
-                .to_string()
-                .lines()
-                .next()
-                .unwrap_or("error: invalid arguments")
-                .to_owned(),
-        };
-        if json {
-            eprintln!("{}", configuration(&message).json());
-        } else {
-            eprintln!("{message}");
-        }
-    } else {
-        let _ = error.print();
-    }
+    parser_error::print(&command, argv, &error);
     Err(ExitCode::FAILURE)
 }
 
@@ -519,13 +359,10 @@ impl Surface {
     }
 }
 
-async fn execute(
+fn prepare_package_info(
     input: &PkgInfoInput,
-    options: TextOptions,
     surface: Surface,
-) -> Result<PackageOutput, Failure> {
-    let environment = Environment::from_env()?;
-    let credential = environment.credential().await?;
+) -> Result<(&[String], Vec<Target>), Failure> {
     let batch = !input.targets.is_empty();
     if matches!(surface, Surface::Cli) && batch && input.target.is_some() {
         return Err(configuration(
@@ -537,6 +374,19 @@ async fn execute(
         .iter()
         .map(|spec| Target::parse(spec))
         .collect::<Result<Vec<_>, _>>()?;
+    Ok((specs, targets))
+}
+
+async fn execute(
+    input: &PkgInfoInput,
+    options: TextOptions,
+    surface: Surface,
+    request: Result<(&[String], Vec<Target>), Failure>,
+) -> Result<PackageOutput, Failure> {
+    let (specs, targets) = request?;
+    let batch = !input.targets.is_empty();
+    let environment = Environment::from_env()?;
+    let credential = environment.credential().await?;
     let api = client(environment, credential)?;
     let reports: Vec<_> = stream::iter(targets)
         .map(|target| {
@@ -587,13 +437,17 @@ async fn execute(
     })
 }
 
-fn client(environment: Environment, credential: Credential) -> Result<ApiClient, Failure> {
-    let debug = env::var("GITHITS_DEBUG").is_ok_and(|value| {
+fn debug_http() -> bool {
+    env::var("GITHITS_DEBUG").is_ok_and(|value| {
         value
             .split(',')
             .map(str::trim)
             .any(|scope| matches!(scope, "http-request" | "*"))
-    });
+    })
+}
+
+fn client(environment: Environment, credential: Credential) -> Result<ApiClient, Failure> {
+    let debug = debug_http();
     let api = credential.provide(environment.api_url, move |request| {
         if debug {
             print_diagnostics(request)
@@ -603,6 +457,18 @@ fn client(environment: Environment, credential: Credential) -> Result<ApiClient,
 }
 
 fn print_diagnostics(request: RequestDiagnostics<'_>) {
+    // This synchronous sink can run while dropping an interrupted request.
+    // Skip best-effort debug output if the pipe is already full.
+    #[cfg(unix)]
+    {
+        use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+        use std::os::fd::AsFd;
+        let err = std::io::stderr();
+        let mut fds = [PollFd::new(err.as_fd(), PollFlags::POLLOUT)];
+        if matches!(poll(&mut fds, PollTimeout::ZERO), Ok(0)) {
+            return;
+        }
+    }
     let mut message = json!({
         "area": "http-request",
         "method": request.method,
@@ -614,7 +480,7 @@ fn print_diagnostics(request: RequestDiagnostics<'_>) {
     if request.ignored_trailing_research_bytes != 0 {
         message["ignoredTrailingResearchBytes"] = json!(request.ignored_trailing_research_bytes);
     }
-    eprintln!("{message}");
+    let _ = writeln!(std::io::stderr().lock(), "{message}");
 }
 
 type Failure = ToolError;
@@ -649,13 +515,6 @@ fn rate_limited(message: &str, response: &reqwest::Response) -> Failure {
             .get(reqwest::header::RETRY_AFTER)
             .and_then(githits_tools::retry_after),
     )
-}
-
-/// Match TypeScript on Unicode whitespace and a pasted byte order mark.
-fn is_blank_argument(value: &str) -> bool {
-    value
-        .chars()
-        .all(|ch| ch.is_whitespace() || ch == '\u{feff}')
 }
 
 fn configuration(message: &str) -> Failure {
@@ -705,26 +564,26 @@ fn error_text(error: &Failure, width: usize) -> String {
                 .and_then(serde_json::Value::as_str)
                 == Some("server") =>
         {
-            return format!(
-                "{error} Re-authenticate with `githits login` or update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com."
-            );
+            return error.text(width, Some(
+                "Re-authenticate with:\n  githits login\n\nOr update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.",
+            ));
         }
         "AUTH_REQUIRED" => "githits login",
-        "REAUTH_REQUIRED"
-            if error
+        "REAUTH_REQUIRED" => {
+            if let Some(action) = error
                 .details
                 .as_ref()
                 .and_then(|details| details["action"].as_str())
-                .is_some() =>
-        {
-            return error.text(width, None);
+            {
+                return error.text(width, Some(action));
+            }
+            "npx githits@latest login"
         }
-        "REAUTH_REQUIRED" => "npx githits@latest login",
         _ => return error.text(width, None),
     };
-    let namespace = Environment::from_env()
+    let namespace = githits_tools::Url::parse(&auth::auth_scope())
         .ok()
-        .and_then(|env| {
+        .and_then(|mut url| {
             let environment = if env::var("GITHITS_MCP_URL").is_ok() {
                 "a custom"
             } else if env::var("GITHITS_ENV").as_deref() == Ok("dev") {
@@ -732,7 +591,6 @@ fn error_text(error: &Failure, width: usize) -> String {
             } else {
                 return None;
             };
-            let mut url = githits_tools::Url::parse(&env.mcp_namespace).ok()?;
             url.set_password(None).ok()?;
             url.set_username("").ok()?;
             url.set_query(None);
@@ -762,6 +620,7 @@ mod tests {
                 "auth status",
                 "Reports credential state, including missing credentials.",
             ),
+            ("auth token", "Prints a token without interactive sign-in."),
             ("login", "Starts explicit sign-in."),
             (
                 "logout",
@@ -889,6 +748,7 @@ mod tests {
             "example query --explain --json",
             "settings terms accept --json",
             "auth status",
+            "auth token",
             "login",
             "logout",
             "doctor --json",
