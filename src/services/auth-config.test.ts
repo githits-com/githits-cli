@@ -74,10 +74,11 @@ describe("auth config", () => {
       await withPlatform("darwin", async () => {
         const config = await loadAuthConfig(
           createMockFileSystemService({
-            exists: mock((path: string) =>
-              Promise.resolve(path.includes("Library/Application Support")),
-            ),
-            readFile: mock(() => Promise.resolve('[auth]\nstorage = "file"\n')),
+            readFile: mock(async (path: string) => {
+              if (!path.includes("Library/Application Support"))
+                throw Object.assign(new Error("missing"), { code: "ENOENT" });
+              return '[auth]\nstorage = "file"\n';
+            }),
           }),
         );
         expect(config).toEqual({
