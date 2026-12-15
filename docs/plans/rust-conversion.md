@@ -1287,7 +1287,8 @@ out of the transport-neutral tool library.
      Add interactive profile, scope, agent,
      guidance and review prompts. Cover cancellation, empty selection,
      direct CLI skills without MCP probes, login consent and hosted checks.
-     In direct CLI skills setup, put the login command after a blank line,
+     Confirm verified CLI skills installation and sign-in without claiming
+     service readiness. Put the login command after a blank line,
      two spaces deeper than the warning row. Leave a blank line before the
      reload reminder.
 9. **Uninstall.** Wire both `uninstall` and `init uninstall` to the same

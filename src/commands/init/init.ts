@@ -5726,7 +5726,12 @@ async function runCliSkillsSetup(
   if (hasSharedGuidanceOutcome(guidance, fs, scope))
     printSharedGuidanceVisibility(scope);
   if (auth === "authenticated")
-    printTask("success", "GitHits CLI is ready", undefined, useColors);
+    printTask(
+      "success",
+      "CLI skills installed. You are signed in to GitHits.",
+      undefined,
+      useColors,
+    );
   else {
     printTask(
       "warning",

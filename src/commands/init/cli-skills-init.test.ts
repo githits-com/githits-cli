@@ -260,7 +260,10 @@ describe("direct CLI setup", () => {
       expect(f.files[other]).toBe("keep other skill");
       expect(f.fs.atomicWriteFile).toHaveBeenCalledTimes(4);
       expect(f.auth).toHaveBeenCalledTimes(1);
-      expect(output).toContain("GitHits CLI is ready");
+      expect(output).toContain(
+        "CLI skills installed. You are signed in to GitHits.",
+      );
+      expect(output).not.toContain("CLI is ready");
       expect(output).not.toContain("MCP server configured");
       expect(output).toContain("global CLI install is not required");
       if (project) expect(output).toContain("may be committed");
@@ -307,7 +310,7 @@ describe("direct CLI setup", () => {
     expect(f.prompts.confirm).not.toHaveBeenCalled();
     expect(output).toContain("sign-in is still required");
     expect(output).not.toContain("Open a new coding agent session");
-    expect(output).not.toContain("CLI is ready");
+    expect(output).not.toContain("You are signed in to GitHits");
     assertNoMcpCalls(f);
   });
   it("repairs a missing skill reference", async () => {
@@ -355,7 +358,7 @@ describe("direct CLI setup", () => {
         "npx -y githits@latest login",
       );
       expect(Object.keys(f.files)).toHaveLength(choice === "cancel" ? 0 : 4);
-      expect(output).not.toContain("CLI is ready");
+      expect(output).not.toContain("You are signed in to GitHits");
       assertNoMcpCalls(f);
     });
   it.each([false, true])(
@@ -378,7 +381,7 @@ describe("direct CLI setup", () => {
         1,
       );
       expect(output).not.toMatch(
-        /CLI is ready|MCP is configured|sign-in is still required/,
+        /You are signed in to GitHits|MCP is configured|sign-in is still required/,
       );
     },
   );
@@ -397,7 +400,7 @@ describe("direct CLI setup", () => {
     ) as PromptService["select"];
     const output = await f.run();
     expect(Object.keys(f.files)).toHaveLength(4);
-    expect(output).not.toContain("CLI is ready");
+    expect(output).not.toContain("You are signed in to GitHits");
   });
   it("installs without an auth factory and reports sign-in unavailable", async () => {
     const f = fixture();
@@ -411,7 +414,7 @@ describe("direct CLI setup", () => {
     ).toContain(
       "sign-in was not checked\n\n      npx -y githits@latest login\n\n  Open a new coding agent session",
     );
-    expect(output).not.toContain("CLI is ready");
+    expect(output).not.toContain("You are signed in to GitHits");
   });
   for (const failure of ["write", "verification"])
     it(`fails ${failure} without claiming readiness`, async () => {
@@ -421,7 +424,7 @@ describe("direct CLI setup", () => {
       });
       const output = await f.run();
       expect(process.exitCode).toBe(1);
-      expect(output).not.toContain("CLI is ready");
+      expect(output).not.toContain("You are signed in to GitHits");
       expect(output).toContain(
         failure === "write" ? "Read-only folder" : "verification failed",
       );
