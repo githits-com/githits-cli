@@ -1,7 +1,15 @@
 # Unified read
 
-MCP advertises one `read` tool. CLI provides `githits read`; `githits code read`
-and `githits docs read` remain compatible commands, marked deprecated in help.
+MCP advertises one `read` tool. Both CLIs provide `githits read`. In TypeScript,
+`githits code read` and `githits docs read` remain compatible commands, marked deprecated in help.
+The native CLI omits the `docs` group from help. Both `docs read` and
+`docs list` exit with a non-retryable `INVALID_ARGUMENT` and migration
+instructions before sign-in. Use `githits read <target>` for URLs and page
+IDs. Older `repo-page:` IDs without a ref require the legacy operation.
+Search for the page again and read the returned target. Use
+`githits list site:<host[/path]>` for hosted pages or
+`githits list <package>` for package files. These inventories are separate.
+
 Compact advertised MCP reads and compact top-level CLI reads, including exact
 files, call the transport-neutral `ReadService` once, which sends one backend
 `Query.read` request. Validation, range caps, formatting, and error recovery
@@ -259,21 +267,21 @@ code selector read(target, selector, optional path) -> Query.read(...)
 compact symbol read(target#symbol, optional path) -> Query.read(...)
 docs selector read(target, selector)  -> Query.read(...)
 githits code read ...                 -> legacy fetchCodeContext
-githits docs read ...                 -> legacy getDocPage
+githits docs read ...                 -> legacy getDocPage (TypeScript only)
 githits read --repo-url ...           -> legacy fetchCodeContext
 githits read --repo-url ... --selector <name> -> Query.read(...)
 ```
 
 The compact MCP tool and compact top-level CLI command are the canonical read
-surfaces and record backend usage as `read`. Deprecated `githits code read` and
+surfaces and record backend usage as `read`. In TypeScript, deprecated
+`githits code read` and
 `githits docs read` stay on their legacy roots so their usage remains an
 observable compatibility cohort; backend analytics distinguish canonical
 `read` from legacy `code_read`/`docs_read`. Top-level `githits read --repo-url ...`
 without selector also stays on `fetchCodeContext`: its structured repository URL
 plus git-ref input is an independent compatibility interface. Selector reads
-use `Query.read`. These
-paths have no removal date or threshold in this documentation; usage statistics
-are evidence for a future product decision.
+use `Query.read`. Native cutover retires `githits docs read`. No removal date
+is set here for the other compatibility paths.
 
 The root `githits` 0.22.1 release carries CLI and local stdio MCP fragment
 reads. Published `@githits/mcp` 0.22.0 introduced the MCP implementation.

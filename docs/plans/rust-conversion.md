@@ -56,6 +56,10 @@ Rust tool libraries; additions or v2 endpoints in the public API where the
 CLI needs them; npm distribution that keeps `npx githits@latest`; moving
 `@githits/mcp` consumers to the Rust libraries.
 
+At native cutover, retire the legacy `docs` group. Keep the TypeScript
+commands until then. Check both help inventories and the native
+[migration errors](../implementation/unified-read.md) in text and JSON.
+
 Non-goals:
 
 - Porting dev tooling in `scripts/` (evals, smoke runners, plugin

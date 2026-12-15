@@ -33,6 +33,7 @@ import {
   compareUpgradeReviewText,
   compareVulnerabilityJson,
   compareVulnerabilityText,
+  EXPECTED_NATIVE_TOP_LEVEL_COMMANDS,
   EXPECTED_STABLE_TOP_LEVEL_COMMANDS,
   EXPECTED_TOP_LEVEL_COMMANDS,
   formatCliLiveCohortSummary,
@@ -1402,6 +1403,19 @@ describe("CLI root help smoke contract", () => {
     expect(EXPECTED_STABLE_TOP_LEVEL_COMMANDS).toContain("uninstall");
     expect(EXPECTED_STABLE_TOP_LEVEL_COMMANDS).toContain("research");
     expect(EXPECTED_STABLE_TOP_LEVEL_COMMANDS).toContain("resolve");
+  });
+
+  it("retires only docs from the native root command set", () => {
+    expect(EXPECTED_STABLE_TOP_LEVEL_COMMANDS).toContain("docs");
+    expect(EXPECTED_NATIVE_TOP_LEVEL_COMMANDS).toEqual(
+      EXPECTED_STABLE_TOP_LEVEL_COMMANDS.filter((name) => name !== "docs"),
+    );
+    expect(() =>
+      assertRootHelpStructure(
+        rootHelpFixture(EXPECTED_STABLE_TOP_LEVEL_COMMANDS),
+        EXPECTED_NATIVE_TOP_LEVEL_COMMANDS,
+      ),
+    ).toThrow("unexpected: docs");
   });
 
   it("accepts the complete product command set and ignores generated help", () => {

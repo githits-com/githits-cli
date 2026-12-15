@@ -183,8 +183,9 @@ npx githits@latest pkg upgrade-review npm:zod@4.3.6 --to 4.4.3
 Browse and read package documentation:
 
 ```sh
-npx githits@latest docs list npm:express
-npx githits@latest docs read <docs-read-target> --lines 20-80
+npx githits@latest list site:expressjs.com/en
+npx githits@latest list npm:express
+npx githits@latest read https://expressjs.com/en/4x/api/ --lines 20-80
 ```
 
 ## Source Diffs
@@ -501,9 +502,10 @@ githits resolve          Resolve a fuzzy name to canonical targets
 githits settings         View and update preferences, privacy, and terms
 githits search           Explore repository code, dependencies, docs, and symbols
 githits search-status    Check the status of a previous indexed search
+githits list             Browse package files, repository files, or a documentation website
+githits read             Read a source file, symbol, or documentation page
 githits code             List, read, grep, or diff source
 githits pkg              Inspect package metadata, vulnerabilities, deps, and changelogs
-githits docs             Browse and read package documentation
 githits auth             Manage authentication
 githits auth status      Show authentication status
 ```

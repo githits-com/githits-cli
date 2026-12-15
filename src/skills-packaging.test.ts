@@ -454,11 +454,12 @@ describe("agent skills packaging", () => {
       "reuse returned heading IDs",
       "Current hosted docs do not establish historical behavior",
       "then replay its `followUp` with every supplied argument unchanged",
-      "From `docs list`, pass `docsReadTarget`",
+      "Historical `pageId` values remain supported",
       "Hosted/crawled HTTP(S) targets address mutable current content",
       "A direct HTTP(S) fragment read without explicit bounds returns its heading and full subtree",
       "Repository docs remain snapshot-addressed",
     ]);
+    expect(reference).not.toMatch(/githits docs (?:list|read)/);
     expect(content.split(/\s+/).length).toBeLessThan(600);
   });
 
