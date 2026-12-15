@@ -366,6 +366,9 @@ def compare_init(commands):
         detect("--remote")
         instructions.write_bytes(original.replace(b"\n", b"\r\n"))
         detect("--remote")
+        # An older installer could append a complete pair after an orphan.
+        instructions.write_bytes((data["marker"] + "\nUser text\n").encode() + original)
+        detect("--remote")
         instructions.write_bytes(b"caf\xe9\n" + original)
         detect("--remote")
         detect("--project --remote")

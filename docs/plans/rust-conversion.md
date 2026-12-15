@@ -772,14 +772,12 @@ out of the transport-neutral tool library.
      shared roots and protected paths, local and remote profiles, direct
      skills, changed or missing references, repeated repair and removal,
      stale and malformed markers, verification failure before migration,
-     partial cleanup, BOM, CRLF and links where supported. Assert the
-     approved interim differences explicitly. TypeScript currently
-     normalizes unrelated instruction bytes, rewrites CRLF blocks, can
-     capture text after a lone marker, replaces skill symlinks and can
-     delete shared files through directory aliases. Pair the preservation
-     fixes immediately after this increment.
-   - Pair these corrections in TypeScript. Keep the guidance source and
-     historical hashes shared. Use one block locator for detection,
+     partial cleanup, BOM, CRLF and links where supported.
+   - Deliver the shared data and native instruction check with the
+     TypeScript preservation changes. Both hosts must already recognize
+     CRLF and the shipped pair after an orphan during detection. Extend
+     the same native locator to installation and removal when wiring
+     native writes. Keep one TypeScript locator for detection,
      installation, absence checks and removal. Reuse the strict reads,
      link diagnostics and retry commands from file recovery. Check all
      missing skill destinations before writing the first pending file.
@@ -793,8 +791,7 @@ out of the transport-neutral tool library.
      stay in the filesystem service. Exercise user and project calls with
      fake homes, directory junctions on Windows, dangling link recovery
      in text and JSON, skipped guidance and repeated setup and uninstall.
-     When both changes meet, remove the interim smoke differences and
-     compare the same files and result rows directly against native.
+     Compare the same files and result rows directly against native.
    - Scope dangling link messages to the unchanged skill file. For direct
      CLI skills retry interactive init with the same project and skip-login
      choices, never an MCP installation command. Cover the full retry in
