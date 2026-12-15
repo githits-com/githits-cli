@@ -817,15 +817,17 @@ out of the transport-neutral tool library.
      human path shortening, wrapping, alignment and colors out of JSON.
      Preserve output streams, status codes, remote actions, guidance-only
      repairs, reload and verification instructions, and error recovery.
-   - Staged setup never starts login. TypeScript checks status even with
-     `--skip-login` when the set needing MCP changes includes local work
-     and at least one requested MCP change has a usable result. This can
-     include a mixed set where only a hosted change succeeded. Verify
-     this inherited behavior with a failed Cline and a successful Cursor.
-     Use native auth lazily behind a status-only
-     boundary. Never ask for auth for manual-only, all-hosted, no-op,
-     guidance-only or entirely failed MCP work. Preserve result output
-     before surfacing a keychain read timeout. Test auth states with fakes.
+   - Staged setup never starts login. Even with `--skip-login`, check
+     status lazily through native auth only for usable local MCP changes.
+     Keep auth out of manual-only, all-hosted, no-op, guidance-only and
+     entirely failed work. Preserve result output before surfacing a
+     keychain read timeout. Test auth states with fakes.
+   - Interim difference until the paired TypeScript fix immediately
+     afterward. If local setup fails and only hosted MCP succeeds, the
+     current CLI asks for local sign-in. Report host-managed auth for
+     those successes without querying CLI auth. Preserve the partial
+     failure exit. Assert both versions with Cursor and failed Cline,
+     and render text and JSON for the paired fix.
    - Extend the existing Python CLI comparison for redirected text and
      parsed JSON with independent isolated trees, file-backed empty auth
      stores, stub executables and no live services. Compare both scopes,
