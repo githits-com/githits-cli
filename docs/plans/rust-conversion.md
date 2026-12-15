@@ -795,6 +795,18 @@ out of the transport-neutral tool library.
      in text and JSON, skipped guidance and repeated setup and uninstall.
      When both changes meet, remove the interim smoke differences and
      compare the same files and result rows directly against native.
+   - Scope dangling link messages to the unchanged skill file. For direct
+     CLI skills retry interactive init with the same project and skip-login
+     choices, never an MCP installation command. Cover the full retry in
+     the CLI skills tests. Include dangling skill links in the project
+     uninstall availability check. A regular file in place of a parent
+     folder means the skill is absent on removal.
+   - Run Bun byte fixtures for a lone marker through setup, rerun and
+     uninstall, recovery of a shipped last pair among three markers,
+     first-pair ownership otherwise, BOM, CRLF readback without rewriting,
+     Markdown hard breaks, final whitespace and text below a block.
+     Update the CLI commands and expanded agent support documentation
+     for the directory link policy. Add a CLI patch fragment.
 7. **Staged installation.** Wire `--install-agents` text and JSON to the
    same scan and executors. Match ID validation, selected-only changes,
    partial results, no-ops, guidance repair, `--skip-login` and recovery.
