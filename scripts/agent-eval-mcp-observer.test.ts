@@ -90,18 +90,48 @@ describe("agent eval MCP protocol observation", () => {
         { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
       );
       const reader = child.stdout.getReader();
+      async function readLine(): Promise<string> {
+        const decoder = new TextDecoder();
+        let line = "";
+        while (!line.endsWith("\n")) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          line += decoder.decode(value);
+        }
+        return line;
+      }
       let fixturePid: number | undefined;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
-        const ready = new TextDecoder().decode((await reader.read()).value);
+        const ready = await readLine();
         expect(ready).toMatch(/^fixture-ready:\d+\n$/);
         fixturePid = Number(ready.split(":")[1]);
         if (closeReplyPipe) await reader.cancel();
-        await child.stdin.end();
-        expect(await child.exited).toBe(1);
-        expect(await new Response(child.stderr).text()).toBe("");
+        // Allow both Bun processes to start before measuring disconnect. The
+        // observer deliberately waits two seconds before forcing a stuck child out.
+        const timeout = new Promise<never>((_, reject) => {
+          deadline = setTimeout(
+            () =>
+              reject(new Error("Observer did not shut down within 5s of EOF")),
+            5_000,
+          );
+        });
+        const [code, stderr, reply] = await Promise.race([
+          Promise.all([
+            child.exited,
+            new Response(child.stderr).text(),
+            readLine(),
+            child.stdin.end(),
+          ]),
+          timeout,
+        ]);
+        expect(code).toBe(1);
+        expect(stderr).toBe("");
+        expect(reply).toBe(closeReplyPipe ? "" : "fixture-late\n");
         const pid = fixturePid;
         expect(() => process.kill(pid, 0)).toThrow();
       } finally {
+        clearTimeout(deadline);
         reader.releaseLock();
         child.kill();
         if (fixturePid) {
@@ -114,5 +144,6 @@ describe("agent eval MCP protocol observation", () => {
         await rm(root, { force: true, recursive: true });
       }
     },
+    15_000,
   );
 });
