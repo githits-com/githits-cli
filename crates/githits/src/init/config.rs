@@ -25,6 +25,11 @@ mod json;
     expect(dead_code, reason = "used by file edits before public setup wiring")
 )]
 mod toml_edit;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by file edits before public setup wiring")
+)]
+mod yaml_edit;
 
 pub(super) const INVOCATION: [&str; 5] = ["npx", "-y", "githits@latest", "mcp", "start"];
 const URL_KEYS: [&str; 3] = ["url", "serverUrl", "httpUrl"];

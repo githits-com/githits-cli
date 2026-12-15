@@ -1,6 +1,8 @@
 //! One file step. Callers own selection, command sequencing and user-facing errors.
 
-use super::{Check, ConfigFormat, Method, Route, Value, classify_root, json, parse, toml_edit};
+use super::{
+    Check, ConfigFormat, Method, Route, Value, classify_root, json, parse, toml_edit, yaml_edit,
+};
 use crate::init::Action;
 use std::fs;
 use std::io::{self, Write};
@@ -89,7 +91,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     let edit = match route.format {
         ConfigFormat::Json => json::edit,
         ConfigFormat::Toml => toml_edit::edit,
-        ConfigFormat::Yaml => return Err(Error::Unsupported),
+        ConfigFormat::Yaml => yaml_edit::edit,
     };
     let (source, existed) = match fs::read(&route.path) {
         Ok(bytes) => match String::from_utf8(bytes) {

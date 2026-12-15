@@ -549,7 +549,8 @@ out of the transport-neutral tool library.
      removal and duplicate cleanup with CRLF and a trailing comma, then
      compare both editors on those files.
    - **Hermes YAML.** Declare the locked `granit-parser` version directly.
-     Use mapping, scalar and comment event spans for block and flow edits.
+     Use mapping and scalar event spans for block and flow edits. Read
+     comments and separators in the source gaps between those spans.
      Match explicit keys, implicit nulls, footer comments and empty sections
      in `yaml-server-edit.ts`. Reject edits that change unrelated aliases.
 

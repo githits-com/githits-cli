@@ -565,7 +565,13 @@ and comments. Delete matching statements and descendants, retaining trailing
 comments. Replace the first matching inline member in place and remove its
 variants. For ordinary tables append the canonical server table using the
 original newline style. Removal keeps an empty server table if the last entry
-was removed. Both formats use the same semantic checks and file transaction.
+was removed.
+For Hermes YAML, `init::config::yaml_edit` maps character positions from
+`granit-parser` events to byte offsets in the original UTF-8 text. It edits
+block and flow mappings in place, preserving indentation, line endings and
+comments outside the changed entries. Removal keeps an empty mapping when
+the last server disappears. All formats share the semantic checks and file
+transaction.
 
 Follow existing symlinks to their targets. A dangling file or ancestor
 link blocks creation and carries both paths for the caller. Missing targets
@@ -577,7 +583,8 @@ rename is atomic for one file. It provides no coordination across writers.
 
 With Bun and workspace dependencies installed, run
 `cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
-to compare discovery, command execution and JSON, JSONC and TOML file edits against TypeScript. The
+to compare discovery, command execution and JSON, JSONC, TOML and YAML file edits
+against TypeScript. The
 command comparisons launch both implementations with separate temporary
 homes and stub-only agent paths. They check argument order, Windows shell
 quoting, file contents, verification, warnings and repeated operations.
