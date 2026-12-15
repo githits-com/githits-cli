@@ -2,7 +2,8 @@
 //! Only the auth module sees the store or a bearer.
 use super::login::{LoginArgs, LoginOutcome};
 use super::{
-    LocalAuth, StagedStatus, auth_scope, keychain, override_status, session, staged_session_status,
+    LocalAuth, StagedStatus, StorageMode, auth_scope, keychain, override_status, session,
+    staged_session_status,
 };
 use crate::Failure;
 use std::sync::Arc;
@@ -95,6 +96,7 @@ impl Pending {
         write: impl Fn(&str),
     ) -> Result<Outcome, Failure> {
         finish(
+            self.0.mode,
             LoginArgs::for_setup(no_browser, port)
                 .sign_in(self.0, write)
                 .await,
@@ -102,13 +104,20 @@ impl Pending {
     }
 }
 
-fn finish(result: Result<LoginOutcome, Failure>) -> Result<Outcome, Failure> {
+fn finish(mode: StorageMode, result: Result<LoginOutcome, Failure>) -> Result<Outcome, Failure> {
     match result {
         Ok(LoginOutcome::SignedIn) => Ok(Outcome::SignedIn),
         Ok(LoginOutcome::AlreadySignedIn) => Ok(Outcome::AlreadySignedIn),
         Err(error) => {
             if let Some(reason) = super::login::final_save_reason(&error.message) {
-                Ok(Outcome::LoginNotSaved(reason.into()))
+                let reason = if error.code == keychain::READ_TIMEOUT_CODE {
+                    reason.to_owned()
+                } else {
+                    let mut sentence = format!("{}.", mode.save_failure());
+                    sentence[..1].make_ascii_uppercase();
+                    sentence
+                };
+                Ok(Outcome::LoginNotSaved(reason))
             } else if matches!(error.code, keychain::READ_TIMEOUT_CODE | "INVALID_ARGUMENT") {
                 Err(error)
             } else {
@@ -116,6 +125,20 @@ fn finish(result: Result<LoginOutcome, Failure>) -> Result<Outcome, Failure> {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn refused_keychain_write() -> Failure {
+    let (_home, store, faults) = super::storage::tests::session_fixture_with_keychain_faults();
+    faults.refuse_writes();
+    let transaction = store.acquire().unwrap();
+    transaction.probe_persistence().unwrap_err()
+}
+
+#[cfg(test)]
+pub(crate) fn refused_final_save() -> Outcome {
+    let error = super::login::final_save_failure(refused_keychain_write());
+    finish(StorageMode::Keychain, Err(error)).unwrap()
 }
 
 #[cfg(test)]
@@ -160,24 +183,41 @@ mod tests {
             Ok(Check::Done(Outcome::Failed(_)))
         ));
         assert!(classify(Err(crate::configuration("HTTPS_PROXY")), store).is_err());
-        assert!(finish(Err(crate::configuration("no trusted roots"))).is_err());
+        assert!(
+            finish(
+                StorageMode::Keychain,
+                Err(crate::configuration("no trusted roots"))
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn unavailable_keychain_after_sign_in_has_a_short_storage_reason() {
+        assert!(
+            matches!(refused_final_save(), Outcome::LoginNotSaved(reason)
+            if reason == "The system keychain is unavailable.")
+        );
     }
 
     #[test]
     fn timeout_before_exchange_is_fatal() {
         let timeout = || Failure::new(keychain::READ_TIMEOUT_CODE, "fixture", true);
         assert!(recover(timeout()).is_err());
-        assert!(finish(Err(timeout())).is_err());
+        assert!(finish(StorageMode::Keychain, Err(timeout())).is_err());
         assert!(matches!(
-            finish(Err(super::super::login::final_save_failure(timeout()))),
+            finish(StorageMode::Keychain, Err(super::super::login::final_save_failure(timeout()))),
             Ok(Outcome::LoginNotSaved(reason)) if reason == "fixture"
         ));
         assert!(matches!(
-            finish(Err(Failure::new("NETWORK", "fixture", true))),
+            finish(
+                StorageMode::Keychain,
+                Err(Failure::new("NETWORK", "fixture", true))
+            ),
             Ok(Outcome::Failed(_))
         ));
         assert!(matches!(
-            finish(Ok(LoginOutcome::SignedIn)),
+            finish(StorageMode::Keychain, Ok(LoginOutcome::SignedIn)),
             Ok(Outcome::SignedIn)
         ));
     }

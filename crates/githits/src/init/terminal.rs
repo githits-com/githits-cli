@@ -329,13 +329,12 @@ mod tests {
 
     #[tokio::test]
     async fn unsaved_browser_sign_in_keeps_installing() {
-        with_login(
-            Ok(Outcome::LoginNotSaved(
-                "The system keychain is unavailable.".into(),
-            )),
-            true,
-        )
-        .await;
+        with_login(Ok(setup::refused_final_save()), true).await;
+    }
+
+    #[tokio::test]
+    async fn keychain_warning_keeps_installing() {
+        with_login(Ok(Outcome::Failed(setup::refused_keychain_write())), true).await;
     }
 
     #[tokio::test]

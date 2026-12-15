@@ -40,9 +40,18 @@ impl<'a> Terminal<'a> {
         );
     }
 
+    fn task_lines(&self, label: &str) -> Vec<String> {
+        let mut lines = label.split('\n');
+        let mut wrapped = self.p.wrap(&format!("      {}", lines.next().unwrap()));
+        for line in lines {
+            wrapped.extend(self.p.wrap(&format!("    {line}")));
+        }
+        wrapped
+    }
+
     fn task(&self, glyph: &str, label: &str, detail: &str) {
         let p = &self.p;
-        let lines = p.wrap(&format!("      {label}"));
+        let lines = self.task_lines(label);
         let first = lines[0].trim_start();
         let below = lines.len() > 1
             || 8 + first.encode_utf16().count() + detail.encode_utf16().count() > p.width;
@@ -554,5 +563,29 @@ impl<'a> Terminal<'a> {
         p.prose(r#"  In your normal workflow, your agent will call GitHits automatically depending on the task, but you can prompt it to use GitHits explicitly by adding "use GitHits"."#);
         println!();
         p.prose("  See docs for more use cases and trigger guides: https://docs.githits.com");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keychain_warning_preserves_numbered_options_and_toml_lines() {
+        let catalog = Catalog::load();
+        let options = Options {
+            scope: Scope::User,
+            profile: None,
+            guidance: false,
+            no_color: true,
+        };
+        let ui = Terminal::new(&catalog, options);
+        let failure = crate::auth::setup::refused_keychain_write();
+        let lines = ui.task_lines(&format!("Login failed: {}", failure.message));
+        assert!(lines.iter().any(|line| line.starts_with("      1. Unlock")));
+        assert!(
+            lines
+                .windows(2)
+                .any(|pair| pair == ["         [auth]", "         storage = \"file\""])
+        );
     }
 }

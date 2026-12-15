@@ -16,7 +16,7 @@ use time::OffsetDateTime;
 pub(super) struct LocalAuth {
     pub(super) scope: String,
     namespace: String,
-    mode: StorageMode,
+    pub(super) mode: StorageMode,
     canonical: PathBuf,
     config_path: PathBuf,
     state_dir: PathBuf,
