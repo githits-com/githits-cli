@@ -908,6 +908,7 @@ void new GrepServiceImpl("https://example.invalid", createStaticTokenProvider("t
         },
         include: [
           "check.ts",
+          "vulnerability-batch-check.ts",
           "code-diff-check.ts",
           "resolve-target-check.ts",
           "research-check.ts",
@@ -920,6 +921,23 @@ void new GrepServiceImpl("https://example.invalid", createStaticTokenProvider("t
       null,
       2,
     ),
+  );
+  await writeFile(
+    join(appDirectory, "vulnerability-batch-check.ts"),
+    `import type { PackageIntelligenceServiceImpl, VulnerabilityBatchAssessment } from "@githits/mcp/client";
+declare const client: PackageIntelligenceServiceImpl;
+const rows = await client.packageVulnerabilitiesBatch({
+  targets: [{ registry: "NPM", name: "demo", version: "1" }],
+  format: "json", verbose: false,
+});
+for (const row of rows) {
+  if ("error" in row) continue;
+  const assessment: VulnerabilityBatchAssessment = row.assessment;
+  const release: string | null = assessment.version;
+  const ids: string[] = assessment.findings.map(finding => finding.osvId);
+  void [release, ids];
+}
+`,
   );
   await writeFile(
     join(appDirectory, "tools-check.ts"),
