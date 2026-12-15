@@ -467,7 +467,9 @@ host owns the storage adapter and refresh lifecycle. `GITHITS_AUTH_STORAGE`
 takes precedence over `[auth].storage` in `config.toml`. Storage diagnostics
 identify the setting without quoting its value. Syntax errors report the
 settings path and available one-based TOML location, omitting parser messages.
-Only a missing file permits fallback to legacy settings or defaults.
+Invalid UTF-8 has its own recovery message. Only a missing canonical file
+permits legacy lookup on macOS. With no override, an absent file or an
+absent or blank storage setting selects the keychain.
 
 Keychain mode uses
 macOS Keychain, Windows Credential Manager, or Linux Secret Service by

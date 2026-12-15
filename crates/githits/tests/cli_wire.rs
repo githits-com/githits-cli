@@ -431,19 +431,26 @@ fn auth_storage_errors_identify_the_setting_without_quoting_input() {
     let cases = [
         (
             invalid,
-            Some(String::new()),
+            Some(Vec::new()),
             format!("`GITHITS_AUTH_STORAGE` {mode_error}"),
         ),
         (
             "",
-            Some(format!("[auth]\nstorage = \"{invalid}\"")),
+            Some(format!("[auth]\nstorage = \"{invalid}\"").into_bytes()),
             format!("`auth.storage` in `{path}` {mode_error}"),
         ),
         (
             "",
-            Some(format!("[auth]\r\n\"🌿\" = {invalid}")),
+            Some(format!("[auth]\r\n\"🌿\" = {invalid}").into_bytes()),
             format!(
                 "Your GitHits settings file `{path}` is not valid TOML (line 2, column 8). Fix the file, then run the command again."
+            ),
+        ),
+        (
+            "",
+            Some(vec![0xff, 0xfe, b'[', 0]),
+            format!(
+                "Your GitHits settings file `{path}` is not valid UTF-8 text. Save it as UTF-8, then run the command again."
             ),
         ),
         (

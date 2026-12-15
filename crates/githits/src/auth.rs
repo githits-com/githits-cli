@@ -524,6 +524,12 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Ok((StorageMode::Keychain, path))
         }
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            Err(configuration(&format!(
+                "Your GitHits settings file `{}` is not valid UTF-8 text. Save it as UTF-8, then run the command again.",
+                settings_path(&path).display(),
+            )))
+        }
         Err(_) => Err(configuration(&format!(
             "Could not read your GitHits settings file `{}`. Check that the path points to a file you can read, then run the command again.",
             settings_path(&path).display(),
