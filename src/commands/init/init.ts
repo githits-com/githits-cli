@@ -4176,7 +4176,8 @@ async function executeAgentSetupWithVerification(
       status: "failed",
       retrySetup: true,
       message: agent.resolvedFileError,
-      changes: agent.resolvedSetupCheckStatus === "probe_failed" ? [] : undefined,
+      changes:
+        agent.resolvedSetupCheckStatus === "probe_failed" ? [] : undefined,
     };
   }
   if (agent.resolvedSetupCheckStatus === "probe_failed") {
