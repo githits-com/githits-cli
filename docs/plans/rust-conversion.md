@@ -1058,16 +1058,32 @@ out of the transport-neutral tool library.
        transport summaries with staged setup. Do not call the staged
        command as a shortcut. It checks sign-in after changes and takes
        explicit IDs. Terminal setup signs in first, installs only selected
-       changes and also reports unchanged agents on a no-op run.
+       changes and reports unchanged agents when there are no selectable
+       targets. A manual Claude Desktop handoff counts as a selection.
+       On a repeat with Desktop and an unchanged Cursor, show only the
+       directory handoff as TypeScript does.
      - Only for actionable, unblocked local MCP changes without
        `--skip-login`, use the existing native session and browser login
        in auth with the callback port and browser choice. Keep credential
-       handling there. Return outcomes to setup for explanation, recovery
-       and continuation. Preserve fatal keychain read timeouts and service
-       configuration errors before writes. Ordinary login failure warns
-       and continues under `--yes`. Never launch a hosted login command
+       handling there. Give setup a typed outcome for already signed in
+       (including a valid environment token), newly signed in, failed
+       but continue, and fatal errors. An expired session with a failed
+       refresh or missing client goes on to browser sign-in. Service
+       configuration errors and keychain read timeouts before login
+       abort before agent writes. Invalid storage settings, ordinary
+       login failures and a final save timeout after login warn and
+       continue. Distinguish the stage of failure because error codes
+       alone cannot separate these cases. Never launch a hosted login command
        in this path. Preserve manual instructions and the restart reminder
        after a command or file change, including partial success.
+     - **Paired correction immediately after A.** A session held only by
+       this process and an invalid environment token both make TypeScript
+       report Ready today. In native setup from the start, retain the
+       storage warning and recommend `login --force` for an unsaved refresh
+       without another exchange. For an invalid override show the staged
+       correction and no login command. Both continue installation without
+       claiming readiness. Record both interim differences until the
+       TypeScript correction and render both hosts for copy review.
      - Compare the built TypeScript CLI and release binary in isolated
        Unix PTYs at narrow and standard widths. Check stable text, streams,
        exit status, stub commands and file snapshots on first and repeat
@@ -1076,12 +1092,16 @@ out of the transport-neutral tool library.
        no tools, manual only, guidance repair, failed probes, disabled and
        conflicting entries, command failures and verification. Use
        `--skip-login` for local process fixtures and fake auth outcomes
-       for login ordering, success, failure and callback options. No live
+       for login ordering, success, failed refresh, final save failure,
+       unsaved rotation and callback options. Verify no mutations on
+       service configuration or read timeout failures. Exercise synthetic
+       token overrides and a manual-plus-unchanged rerun. No live
        credentials or sign-in. Keep Windows redirected checks. Update
        the native setup contract and add a native-only fragment.
    - **C. Hosted sign-in.** Compare hosted status, per-command consent,
      sequential sign-in and rechecks with stub agents. Prepare these
-     interactions before exposing guided setup.
+     interactions before exposing guided setup. Inject consent choices
+     for tests. The guided flow supplies the terminal input in B.
    - **B. Guided setup.** Compare a terminal input crate and line-based
      prompts for accessibility, release size and dependency cost before
      choosing the input layer. Add interactive profile, scope, agent,
