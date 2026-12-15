@@ -531,6 +531,8 @@ describe("remote init profile", () => {
       throw new Error("Read-only skill folder");
     });
     const output = await f.run({ remote: true, guidance: true });
+    expect(output).not.toContain("failed to configure.");
+    expect(output).toContain("Read-only skill folder");
     expect(output).toContain("Setup completed with errors");
     expect(output).not.toContain("Open a new coding agent session");
     expect(output).toContain("codex mcp login githits");
@@ -1786,6 +1788,26 @@ describe("authentication block context", () => {
       expect(f.createLoginDeps).not.toHaveBeenCalled();
     });
   }
+  it("counts only the failed host when supporting guidance also fails", async () => {
+    const f = fixture(["cursor", "cline"], { [CLINE]: "{ malformed" });
+    f.deps.promptService.checkbox = mock(async () => [
+      "cursor",
+      "cline",
+    ]) as typeof f.deps.promptService.checkbox;
+    const write = f.fs.atomicWriteFile;
+    f.fs.atomicWriteFile = mock(async (path: string, contents: string) => {
+      if (path.endsWith("/SKILL.md")) throw new Error("Read-only skill folder");
+      await write(path, contents);
+    });
+    const output = await f.run({ remote: true, guidance: true });
+    expect(output).toContain("Read-only skill folder");
+    expect(output).toContain("1 tool configured.");
+    expect(output).toContain("1 tool failed to configure.");
+    expect(output).toContain("Setup completed with errors.");
+    expect(output).toContain("Open a new coding agent session");
+    expect(output).toContain("Complete sign-in in each tool:");
+    expect(process.exitCode).toBe(1);
+  });
   it("introduces sign-in actions after a setup error", async () => {
     const f = fixture(["cursor", "cline"], { [CLINE]: "{ malformed" });
     f.deps.promptService.checkbox = mock(async () => [
