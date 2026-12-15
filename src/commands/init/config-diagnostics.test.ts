@@ -134,7 +134,7 @@ describe("configuration diagnostics", () => {
       write(
         join(bin, windows ? "codex.cmd" : "codex"),
         windows
-          ? '@echo off\r\nif "%1"=="--version" exit /b 0\r\nexit /b 1\r\n'
+          ? '@echo off\r\nif "%~1"=="--version" exit /b 0\r\nexit /b 1\r\n'
           : '#!/bin/sh\n[ "$1" = "--version" ]\n',
       );
       if (!windows) symlinkSync("/usr/bin/which", join(bin, "which"));
