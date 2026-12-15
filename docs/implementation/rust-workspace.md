@@ -174,6 +174,31 @@ suggestion array when the API supplies it and keeps API prose for display.
 MCP follow-up wording from its text options. Compact text reports hidden group
 names without expanding all group rows.
 
+With two to 30 positional coordinates, the native CLI runs one direct
+vulnerability check per submitted position in a single
+`POST /v1/packages/vulnerabilities/batch` request. For example:
+
+```sh
+githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
+```
+
+Every coordinate requires an exact version. Duplicates count toward the limit
+and cost one lookup per position. The API owns exact release matching and
+verified upgrade paths. The CLI requires a version before sign-in. The service
+rejects selectors such as ranges at their submitted positions so other results
+survive. The CLI accepts `--verbose` for aliases and gap details
+and `--json` for the full ordered `results` array. Each row identifies the input
+`target` and contains an `assessment` or the error, code, retryability and problem
+details. The required `assessment.version` is the release actually inspected,
+including any vcpkg revision, or null when unconfirmed. A finding owns its
+`osvId` and `sourceUrl`. Each publication retains its `originalId`,
+`sourcePublisher` and `url`. Coverage gaps keep their own advisory IDs.
+Failed lookups preserve successful siblings on stdout and set exit
+status 1. Unknown or unsupported assessments remain evidence with explicit
+incomplete coverage. Missing or misindexed rows fail the whole call.
+A single positional coordinate and the native MCP tool retain the single
+release report below.
+
 `VulnerabilityApi` reads package advisories through
 `GET /v1/packages/{registry}/{name}/vulnerabilities`. The shared tool requests
 the regular-only page and bundled component groups for every supported registry.
@@ -464,7 +489,14 @@ existing TypeScript CLI credential in that MCP URL's namespace. Use
 `target/release/githits login` to sign in through the browser and save a session,
 or set `GITHITS_ENV=dev` with that command to sign in to development. The native
 host owns the storage adapter and refresh lifecycle. `GITHITS_AUTH_STORAGE`
-takes precedence over `[auth].storage` in `config.toml`. Keychain mode uses
+takes precedence over `[auth].storage` in `config.toml`. Storage diagnostics
+identify the setting without quoting its value. Syntax errors report the
+settings path and available one-based TOML location, omitting parser messages.
+Invalid UTF-8 has its own recovery message. Only a missing canonical file
+permits legacy lookup on macOS. With no override, an absent file or an
+absent or blank storage setting selects the keychain.
+
+Keychain mode uses
 macOS Keychain, Windows Credential Manager, or Linux Secret Service by
 default. A locally rebuilt macOS binary may prompt for Keychain access. On
 Windows, the host reads and writes the TypeScript chunk format and removes
@@ -526,11 +558,110 @@ A disabled entry or failed probe on that second check takes precedence
 over the original mismatch. The shared host comparison exercises both
 scopes and all three modes against the TypeScript factories.
 
+The native init executor orders command and file changes. It builds
+the preview and change list from the same steps. Claude Code and Gemini
+CLI remove legacy integrations before setup in either profile. Claude
+checks the user entry again immediately before removal. Local Codex and
+Amazon Q use their CLI commands, including the detected Q alias. Hosted
+Codex and Q write user files. Project setup writes project files. User
+removal always uses the local catalog definitions. Project removal walks
+the catalog without discovery, deduplicating by path, server map and
+case-insensitive server name so Pi and Claude Code share one removal.
+
+Pi lists user packages before project packages. Only project setup may
+count either section as evidence of installation. A warning about a
+required scope without a positive list entry leaves the check inconclusive.
+User checks ignore project settings diagnostics. Setup checks
+the adapter again before installing it and then edits the file.
+User removal checks the adapter before any edit, removes the file entry
+first, then removes the adapter and verifies it independently. An absent
+adapter is unchanged. An unsuccessful list without an adapter match
+cannot establish absence. With no executable only the stale file is
+cleaned up. Project removal always leaves the global adapter installed.
+
+Failed setup checks and disabled entries block installation. File removal
+checks key presence independently of the entry's validity. A failed step
+preserves earlier changes and stops the sequence. Legacy CLI cleanup
+failures after a successful removal become warnings. File-only removal
+relies on the transaction's persisted check. A fresh scan verifies
+successful and unchanged setup and user CLI removal.
+The executor returns the observed state on a verification failure so the
+caller can explain the result without losing completed steps.
+
+### Native setup file changes
+
+The CLI host's `init::config` owns the file transaction. It accepts a
+resolved file route or the file step of a composite. It refuses to install
+legacy Claude Desktop files. Read the current file as strict UTF-8 before
+classifying it, including on reruns. If decoding fails during removal,
+a lossy view may confirm the absence of a GitHits entry. Never use that
+view to produce an edit. Never report file contents in errors.
+Equivalent setup and absent removal leave the file alone. Setup rejects
+failed probes and disabled entries. Explicit removal requires a valid
+document and server map but can delete a disabled or malformed GitHits entry.
+
+For JSON and JSONC the editor applies the [same insertion and removal
+rules](init-guidance-and-expanded-agent-support.md#json-and-jsonc-configuration-edits)
+to source ranges from `jsonc-parser`. Only missing or whitespace-only
+files start with a fresh document. Reparse and compare the entire intended
+object before writing, then verify the persisted entry with the classifier.
+A verification failure retains the change already made.
+
+For Codex TOML, `init::config::toml_edit` uses `toml_parser` event spans
+to distinguish table headers, dotted keys and inline members from strings
+and comments. Delete matching statements and descendants, retaining trailing
+comments. Replace the first matching inline member in place and remove its
+variants. For ordinary tables append the canonical server table using the
+original newline style. Removal keeps an empty server table if the last entry
+was removed.
+For Hermes YAML, `init::config::yaml_edit` maps character positions from
+`granit-parser` events to byte offsets in the original UTF-8 text. It edits
+block and flow mappings in place, preserving indentation, line endings and
+comments outside the changed entries. Removal keeps an empty mapping when
+the last server disappears. Discovery treats a null or comment-only document
+as empty, while file edits require a mapping. A null server section in a
+mapping fails discovery but counts as absent for direct file edits. All
+formats share the semantic checks and file transaction.
+
+Follow existing symlinks to their targets. A dangling file or ancestor
+link blocks creation and carries both paths for the caller. Missing targets
+are already absent for removal. A same-directory temporary file preserves
+Unix permission bits on replacement and uses 0600 for new files. The
+rename is atomic for one file. It provides no coordination across writers.
+
+Native `githits init --detect-agents` reports ordered MCP and guidance
+status for user or project scope. `--json` includes the installable and
+actionable IDs, manual and authentication steps, and the staged command
+for the selected profile. The command never initiates login or writes
+agent configuration. Plain non-interactive init gives staged instructions.
+Unattended `--yes` fails before discovery. Set `GITHITS_INIT_TRACE=1` for
+timings, exit codes, timeouts and file status on stderr. Trace events omit
+probe output and file contents.
+
+Both hosts read the marker, block, instruction destinations and historical
+skill roots from `crates/githits/data/init-guidance.json`. Active roots and
+the MCP checksum verifier are shared with installed skill upkeep. Both
+use the packaged skill bytes. Git checks out the Markdown sources and
+their Claude plugin copies with LF endings on every platform so native
+checksums match the published skills. Detection
+checks only the MCP skill for a hosted profile and all packaged skills and
+references for a local profile. Neither check enrolls or refreshes files.
+
 ## Local checks
+
+With Bun and workspace dependencies installed, run
+`cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
+to compare discovery, command execution and JSON, JSONC, TOML and YAML file edits
+against TypeScript. The
+command comparisons launch both implementations with separate temporary
+homes and stub-only agent paths. They check argument order, Windows shell
+quoting, file contents, verification, warnings and repeated operations.
 
 After `bun run build` and the release build, run
 `python3 scripts/cli-smoke-setup.py target/release/githits` from the repository
-root. It checks setup output and stdio discovery in isolated homes and projects.
+root. It compares setup output, exit codes, agent detection and stdio
+discovery in isolated homes and projects. Detection cases also compare
+the files before and after each invocation.
 On Windows pass `target/release/githits.exe` for the redirected cases. Unix
 pseudo-terminals additionally cover terminal help and mixed input/output.
 

@@ -1,11 +1,37 @@
-//! Read-only MCP entry classification. Never include config data in probe errors.
+//! MCP configuration classification and source-preserving file changes. Never include config data in probe errors.
 
 use super::status::Check;
 use super::{ConfigFormat, Method, Route, Shape};
 use crate::auth::DEFAULT_MCP_URL as URL;
 use serde_json::{Value, json};
 
-const INVOCATION: [&str; 5] = ["npx", "-y", "githits@latest", "mcp", "start"];
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "file edits are consumed by staged and terminal setup"
+    )
+)]
+pub(super) mod file;
+#[cfg(test)]
+mod file_tests;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by file edits before public setup wiring")
+)]
+mod json;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by file edits before public setup wiring")
+)]
+mod toml_edit;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by file edits before public setup wiring")
+)]
+mod yaml_edit;
+
+pub(super) const INVOCATION: [&str; 5] = ["npx", "-y", "githits@latest", "mcp", "start"];
 const URL_KEYS: [&str; 3] = ["url", "serverUrl", "httpUrl"];
 
 impl Shape {
@@ -32,45 +58,48 @@ impl Shape {
     }
 }
 
+const JSON_OPTIONS: jsonc_parser::ParseOptions = jsonc_parser::ParseOptions {
+    allow_comments: true,
+    allow_trailing_commas: true,
+    allow_loose_object_property_names: false,
+    allow_missing_commas: false,
+    allow_single_quoted_strings: false,
+    allow_hexadecimal_numbers: false,
+    allow_unary_plus_numbers: false,
+    allow_bare_decimal_point_numbers: false,
+    allow_non_finite_numbers: false,
+    allow_extended_string_escapes: false,
+};
+
+// Discovery and read-only absence checks treat null YAML as empty. File
+// changes require a mapping, even for a comment-only document.
 fn parse(format: ConfigFormat, text: &str) -> Option<Value> {
+    match parse_document(format, text)? {
+        Value::Null if format == ConfigFormat::Yaml => Some(json!({})),
+        value => Some(value),
+    }
+}
+
+fn parse_document(format: ConfigFormat, text: &str) -> Option<Value> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.trim().is_empty() {
         return Some(json!({}));
     }
     match format {
-        ConfigFormat::Json => serde_json::from_str(text).ok().or_else(|| {
-            jsonc_parser::parse_to_serde_value(
-                text,
-                &jsonc_parser::ParseOptions {
-                    allow_comments: true,
-                    allow_trailing_commas: true,
-                    allow_loose_object_property_names: false,
-                    allow_missing_commas: false,
-                    allow_single_quoted_strings: false,
-                    allow_hexadecimal_numbers: false,
-                    allow_unary_plus_numbers: false,
-                    allow_bare_decimal_point_numbers: false,
-                    allow_non_finite_numbers: false,
-                    allow_extended_string_escapes: false,
-                },
-            )
+        ConfigFormat::Json => serde_json::from_str(text)
             .ok()
-        }),
+            .or_else(|| jsonc_parser::parse_to_serde_value(text, &JSON_OPTIONS).ok()),
         ConfigFormat::Toml => toml::from_str::<toml::Table>(text)
             .ok()
             .and_then(|table| serde_json::to_value(table).ok()),
-        ConfigFormat::Yaml => match serde_saphyr::from_str_with_options::<Value>(
+        ConfigFormat::Yaml => serde_saphyr::from_str_with_options::<Value>(
             text,
             serde_saphyr::options! {
                 strict_booleans: true,
                 merge_keys: serde_saphyr::MergeKeyPolicy::AsOrdinary,
             },
         )
-        .ok()?
-        {
-            Value::Null => Some(json!({})),
-            value => Some(value),
-        },
+        .ok(),
     }
 }
 
@@ -238,6 +267,10 @@ pub(super) fn classify(id: &str, route: &Route<'_>, text: &str) -> Check {
     let Some(Value::Object(root)) = parse(route.format, text) else {
         return Check::ProbeFailed;
     };
+    classify_root(&root, route)
+}
+
+fn classify_root(root: &serde_json::Map<String, Value>, route: &Route<'_>) -> Check {
     root.get(route.key).map_or(Check::NotConfigured, |servers| {
         classify_servers(servers, route)
     })

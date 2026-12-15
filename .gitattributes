@@ -1,1 +1,3 @@
 /crates/githits/src/auth/callback-pages/* text eol=lf
+/skills/**/*.md text eol=lf
+/plugins/claude/skills/**/*.md text eol=lf

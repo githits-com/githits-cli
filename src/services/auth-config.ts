@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AppConfigError, readAppConfig } from "./app-config.js";
 import { getAuthConfigPath } from "./app-config-paths.js";
+import { formatSettingsPath } from "./config-diagnostics.js";
 import type { FileSystemService } from "./filesystem-service.js";
 
 export const AUTH_STORAGE_MODES = ["keychain", "file"] as const;
@@ -37,13 +38,16 @@ export interface AuthConfig {
   configPath: string;
 }
 
-export function parseAuthStorageMode(value: string): AuthStorageMode {
+export function parseAuthStorageMode(
+  value: string,
+  setting = "The storage mode",
+): AuthStorageMode {
   const normalized = value.trim().toLowerCase();
   if (AUTH_STORAGE_MODE_VALUES.has(normalized)) {
     return normalized as AuthStorageMode;
   }
   throw new AuthConfigError(
-    `Invalid auth storage mode "${value}". Use "keychain" or "file". File mode stores OAuth credentials unencrypted on disk.`,
+    `${setting} must be "keychain" or "file". With "file", your GitHits sign-in is stored unencrypted on disk.`,
   );
 }
 
@@ -63,19 +67,10 @@ export async function loadAuthConfig(
 ): Promise<AuthConfig> {
   const envMode = process.env.GITHITS_AUTH_STORAGE;
   if (envMode !== undefined && envMode.trim() !== "") {
-    try {
-      return {
-        storage: parseAuthStorageMode(envMode),
-        configPath: getAuthConfigPath(fs),
-      };
-    } catch (error) {
-      if (error instanceof AuthConfigError) {
-        throw new AuthConfigError(
-          `Invalid GITHITS_AUTH_STORAGE: ${error.message}`,
-        );
-      }
-      throw error;
-    }
+    return {
+      storage: parseAuthStorageMode(envMode, "`GITHITS_AUTH_STORAGE`"),
+      configPath: getAuthConfigPath(fs),
+    };
   }
 
   let document: Awaited<ReturnType<typeof readAppConfig>>;
@@ -88,14 +83,9 @@ export async function loadAuthConfig(
     throw error;
   }
 
+  let configuredMode: string | undefined;
   try {
-    const configuredMode = parseAuthConfigStorage(document.data);
-    return {
-      storage: configuredMode?.trim()
-        ? parseAuthStorageMode(configuredMode)
-        : "keychain",
-      configPath: document.configPath,
-    };
+    configuredMode = parseAuthConfigStorage(document.data);
   } catch (error) {
     if (error instanceof AuthConfigError) {
       throw new AuthConfigError(
@@ -104,4 +94,13 @@ export async function loadAuthConfig(
     }
     throw error;
   }
+  return {
+    storage: configuredMode?.trim()
+      ? parseAuthStorageMode(
+          configuredMode,
+          `\`auth.storage\` in \`${formatSettingsPath(document.configPath, fs)}\``,
+        )
+      : "keychain",
+    configPath: document.configPath,
+  };
 }

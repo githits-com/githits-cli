@@ -105,5 +105,8 @@ describe("vulns CLI contract smoke", () => {
         isolated.cleanup();
       }
     },
+    // Like the session smoke, allow a full CLI process to start and finish.
+    // On Windows a successful two-page lookup can take nearly five seconds.
+    15_000,
   );
 });

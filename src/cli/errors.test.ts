@@ -577,8 +577,10 @@ describe("handleCliError", () => {
     );
     mkdirSync(join(xdgConfigHome, "githits"), { recursive: true });
     const configPath = join(xdgConfigHome, "githits", "config.toml");
-    writeFileSync(configPath, "[auth\n");
+    writeFileSync(configPath, "value = SENTINEL_PRIVATE_VALUE\n");
     const env = { ...process.env };
+    env.HOME = xdgConfigHome;
+    env.USERPROFILE = xdgConfigHome;
     delete env.GITHITS_API_TOKEN;
     env.GITHITS_AUTH_STORAGE = "";
     env.GITHITS_API_URL = "https://api-malformed-auth.invalid";
@@ -608,13 +610,14 @@ describe("handleCliError", () => {
 
       expect(exitCode).toBe(1);
       expect(stdout).toBe("");
+      expect(stderr).not.toContain("SENTINEL_PRIVATE_VALUE");
       const payload = JSON.parse(stderr);
       expect(payload).toMatchObject({
         code: "INVALID_ARGUMENT",
         retryable: false,
       });
       expect(payload.error).toContain(
-        `Cannot parse GitHits config at ${configPath}:`,
+        `Your GitHits settings file \`${join("~", "githits", "config.toml")}\` is not valid TOML`,
       );
     } finally {
       rmSync(xdgConfigHome, { recursive: true, force: true });

@@ -164,6 +164,6 @@ export function connectionFailureCode(error: TypeError): string | undefined {
 export class OAuthTimeoutError extends FetchTimeoutError {}
 export class OAuthNetworkError extends TypeError {
   constructor() {
-    super("Could not reach GitHits OAuth. Check your connection.");
+    super("Could not reach the GitHits sign-in service.");
   }
 }

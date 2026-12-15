@@ -176,6 +176,8 @@ export async function runAuthLifecycleSmoke(
     await seed(true);
     deepStrictEqual(await runAuthSmokeCommand(native, env), baseline);
 
+    const incomplete =
+      "The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n";
     for (const [response, expected, discovery] of [
       [
         () => new Response(null, { status: 503 }),
@@ -195,15 +197,51 @@ export async function runAuthLifecycleSmoke(
           new Response(null, { status: 429, headers: { "Retry-After": "7" } }),
         "Too many GitHits sign-in requests. Try again in 7 seconds.\n",
       ],
+      ...[
+        ["not-a-url", "an invalid URL"],
+        ["http://example.test", "an insecure URL"],
+        ["https://fixture@example.test", "a URL with a user name or password"],
+      ].map(
+        ([url, reason]) =>
+          [
+            () =>
+              Response.json({
+                authorization_endpoint: url,
+                registration_endpoint: url,
+                token_endpoint: url,
+              }),
+            `The GitHits sign-in service returned ${reason}.\n\nIf this keeps happening, contact support@githits.com.\n`,
+            true,
+          ] as const,
+      ),
+      // JSON.parse keeps the last value when discovery repeats an endpoint.
       [
-        () => Response.json({}),
-        "The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n",
+        () =>
+          new Response(
+            '{"authorization_endpoint":"https://example.test","authorization_endpoint":"not-a-url","registration_endpoint":"https://example.test","token_endpoint":"https://example.test"}',
+          ),
+        "The GitHits sign-in service returned an invalid URL.\n\nIf this keeps happening, contact support@githits.com.\n",
         true,
       ],
+      [() => new Response("invalid JSON"), incomplete, true],
+      [() => new Response("invalid JSON"), incomplete],
+      [() => Response.json({ access_token: "invalidéheader" }), incomplete],
       [
-        () => Response.json({}),
-        "The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n",
+        () =>
+          new Response(
+            new Uint8Array([
+              ...new TextEncoder().encode(
+                '{"access_token":"fixture","refresh_token":"',
+              ),
+              0xff,
+              0x22,
+              0x7d,
+            ]),
+          ),
+        incomplete,
       ],
+      [() => Response.json({}), incomplete, true],
+      [() => Response.json({}), incomplete],
     ] as const) {
       discoveryFailure = discovery ? response : undefined;
       failure = discovery ? undefined : response;

@@ -100,8 +100,8 @@ pub use githits_api::{
 };
 pub use list::{ListInput, ListQuery, ListSyntax, ListTextOptions, format_list_error};
 pub use vulnerabilities::{
-    VulnerabilityInput, VulnerabilityOutcome, VulnerabilityQuery, VulnerabilitySyntax,
-    VulnerabilityTextOptions,
+    VulnerabilityBatchOutcome, VulnerabilityBatchQuery, VulnerabilityInput, VulnerabilityOutcome,
+    VulnerabilityQuery, VulnerabilitySyntax, VulnerabilityTextOptions,
 };
 
 pub use githits_api::{

@@ -201,7 +201,9 @@ JSON overview and update output remains the canonical settings object.
 value. Every mutation sends exactly one selective PATCH. JSON batch input is
 intentionally omitted until an atomic multi-setting workflow is required.
 
-Terms acceptance prompts unless `--yes` is supplied. OAuth sessions are
+Terms acceptance prompts unless `--yes` is supplied. In the TypeScript CLI,
+No and Ctrl-D return `{"accepted":false}` in JSON mode. Ctrl-C interrupts
+the command without emitting an answer. OAuth sessions are
 force-refreshed after the write so subsequent requests receive the updated JWT
 claim. Static `GITHITS_API_TOKEN` credentials are not refreshed; their terms
 state is re-evaluated server-side without token refresh. If acceptance succeeds but
@@ -821,6 +823,38 @@ field selection, partial-envelope handling and continuation.
 
 ### `githits pkg vulns`
 
+#### Check multiple releases with the native Rust CLI
+
+The experimental [Rust CLI](rust-workspace.md#cli-and-authentication)
+accepts 2 to 30 exact `registry:name@version` arguments. The published npm
+CLI and MCP tool take one package at a time. Batch checks require a GitHits
+API that supports `POST /v1/packages/vulnerabilities/batch`.
+
+Build and run the native CLI from the repository root.
+
+```sh
+cargo build --locked --workspace --release
+target/release/githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
+target/release/githits pkg vulns 'vcpkg:openssl@3.6.1#0' npm:undici@6.29.2 --json
+```
+
+Each position costs one lookup, including duplicates. Results follow input
+order. Batches check direct findings only. Use `--verbose` for aliases and
+coverage details or `--json` for the full results. Run a single package
+separately for filters, bundled evidence or `--transitive`.
+
+Text shows the inspected version when it differs from your request.
+In JSON, `results[].target` keeps your input and `assessment.version` identifies
+the inspected release, including any port revision. A null version means
+the release is unconfirmed. An incomplete assessment with zero findings
+does not establish that the release is unaffected. A failed lookup returns
+an error in its position and sets exit status 1. Other results stay on stdout.
+When a missing version has published alternatives, `details.availablePackageVersions`
+lists them in service order. The suggested command retries only that package
+so you avoid paying for successful lookups again.
+
+#### Check a single package with the published npm CLI
+
 Full current OSV source Markdown is available with
 `githits pkg vulns <spec> --details` for selected direct rows, or
 `githits vulns <advisory-id> --verbose` for one advisory report and original
@@ -1334,7 +1368,9 @@ For complex commands with multiple submodules, a subdirectory (`src/commands/xxx
 - **Validation errors** — Checked before service call (e.g., mutually exclusive target selectors), printed to stderr, `process.exit(1)`
 - **Unexpected errors** — All asynchronous startup, registration, pre-action, and action failures terminate through the root CLI boundary. The default output is a normalized single-line message plus doctor/issue guidance, never a Node stack trace.
 - **Debug stacks** — Set `GITHITS_DEBUG=cli` or `GITHITS_DEBUG=*` to include the original stack for terminal diagnostics. The root JSON error envelope never appends a stack.
-- **JSON errors** — Under `--json`, command failures and root startup/registration/action failures emit `{error, code, retryable, details?}` on stderr. Commander parsing errors (missing arguments/option values, unknown options/commands, and excess arguments) use `INVALID_ARGUMENT`. Existing configuration argument errors keep that code; root auth failures reuse `AUTH_REQUIRED`, while unclassified root failures, including storage failures, use `UNKNOWN`. These root failures exit 1 and set `retryable: false`; command-specific mapped codes and retryability remain unchanged. Do not infer retry safety from `UNKNOWN`.
+- **JSON errors** — Under `--json`, command failures and root startup/registration/action failures emit `{error, code, retryable, details?}` on stderr. Both CLI hosts report parser failures (missing arguments or option values, unknown options or commands, and excess arguments) as `INVALID_ARGUMENT`. Before parsing succeeds, the presence of a standalone `--json` token selects the error envelope even when the command is unknown. After parsing succeeds, the parsed options determine the output mode. Existing configuration argument errors keep that code; root auth failures reuse `AUTH_REQUIRED`, while unclassified root failures, including storage failures, use `UNKNOWN`. These root failures exit 1 and set `retryable: false`; command-specific mapped codes and retryability remain unchanged. Do not infer retry safety from `UNKNOWN`.
+
+When several arguments are invalid, each host may report a different error first while keeping the same JSON envelope, `INVALID_ARGUMENT` code and exit status 1. For `login --bogus --port 0 --json`, native reports the unknown option and TypeScript reports the invalid port, and for `login -- --json`, native reports an unsupported option and TypeScript reports an extra operand.
 
 The root CLI configures Commander's JSON error interception before constructing
 child commands, including the lazily registered command groups. Commander does

@@ -7,6 +7,8 @@ import {
   FetchTimeoutError,
   type GitHitsService,
   GitHitsServiceImpl,
+  OAuthNetworkError,
+  OAuthResponseError,
   RefreshingGitHitsService,
   TokenRefreshError,
 } from "@githits/core-internal";
@@ -139,6 +141,58 @@ describe("get_example parity", () => {
     expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 
+  it("reports a sign-in connection failure before submitting an example", async () => {
+    const service = createMockGitHitsService({
+      search: mock(async () => {
+        throw new OAuthNetworkError();
+      }),
+    });
+    const expected = {
+      error: "Could not reach the GitHits sign-in service.",
+      code: "NETWORK",
+      retryable: true,
+    };
+    expect(await cliJsonError(service)).toEqual(expected);
+    expect(await mcpJsonError(service)).toEqual(expected);
+  });
+
+  it("preserves the recovery action when refresh after a 401 is malformed", async () => {
+    const message =
+      "The GitHits sign-in service returned an incomplete response.";
+    const service = new RefreshingGitHitsService(
+      "https://api.githits.com",
+      {
+        getToken: async () => "fixture-token",
+        forceRefresh: async () => {
+          throw new OAuthResponseError(message);
+        },
+      },
+      () =>
+        createMockGitHitsService({
+          search: mock(async () => {
+            throw new AuthenticationError(undefined, "server");
+          }),
+        }),
+    );
+    const expected = {
+      error: message,
+      code: "PROTOCOL_ERROR",
+      retryable: false,
+      details: {
+        action: "If this keeps happening, contact support@githits.com.",
+      },
+    };
+    expect(await cliJsonError(service)).toEqual(expected);
+    expect(await mcpJsonError(service)).toEqual(expected);
+    const tool = createParityMcpTool("get_example", {
+      githitsService: service,
+    });
+    const result = await tool.handler({ query: "router" }, {});
+    expect(result.content[0]?.text).toBe(
+      `${message}\n\n${expected.details.action}`,
+    );
+  });
+
   it.each([
     ["proactive", "client deadline"],
     ["forced", "client deadline"],
@@ -167,9 +221,7 @@ describe("get_example parity", () => {
         () => createMockGitHitsService({ search }),
       );
       const expected = {
-        error: gatewayTimeout
-          ? "GitHits OAuth request timed out."
-          : "Failed to get example: Request timed out after 1234ms.",
+        error: "The GitHits sign-in service did not respond in time.",
         code: "TIMEOUT",
         retryable: true,
         ...(gatewayTimeout ? {} : { details: { timeoutMs: 1_234 } }),

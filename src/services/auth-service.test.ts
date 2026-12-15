@@ -200,7 +200,9 @@ describe("AuthServiceImpl", () => {
 
       await expect(
         injectedService.discoverEndpoints("https://mcp.example.com"),
-      ).rejects.toThrow("OAuth token endpoint");
+      ).rejects.toThrow(
+        "The GitHits sign-in service returned an insecure URL.",
+      );
     });
   });
 
@@ -287,7 +289,9 @@ describe("AuthServiceImpl", () => {
           registrationEndpoint: "https://auth.example.com/register",
           redirectUris: ["http://127.0.0.1:8080/callback"],
         }),
-      ).rejects.toThrow("missing required fields");
+      ).rejects.toThrow(
+        "The GitHits sign-in service returned an incomplete response.",
+      );
 
       const unusedFetch = mock(() => Promise.resolve(jsonResponse({})));
       await expect(
@@ -419,6 +423,15 @@ describe("AuthServiceImpl", () => {
           expires_in: "not-a-number",
         },
         { access_token: 123, refresh_token: "refresh-token" },
+        { access_token: "invalid\nheader", refresh_token: "refresh-token" },
+        { access_token: "invalid\u0001header", refresh_token: "refresh-token" },
+        { access_token: "invalidéheader", refresh_token: "refresh-token" },
+        { access_token: "invalidπheader", refresh_token: "refresh-token" },
+        {
+          access_token: "access-token",
+          refresh_token: "refresh-token",
+          expires_in: 1e30,
+        },
       ]) {
         const malformedFetch = mock(() =>
           Promise.resolve(jsonResponse(payload)),
@@ -427,7 +440,9 @@ describe("AuthServiceImpl", () => {
           new AuthServiceImpl(asFetchFn(malformedFetch)).exchangeCodeForTokens(
             params,
           ),
-        ).rejects.toThrow("Token response missing required fields");
+        ).rejects.toThrow(
+          "The GitHits sign-in service returned an incomplete response.",
+        );
       }
     });
 

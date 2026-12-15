@@ -24,7 +24,10 @@ interface CliErrorPayload {
 }
 
 export function formatMappedErrorForTerminal(mapped: MappedError): string {
-  if (mapped.code === "REAUTH_REQUIRED") {
+  if (
+    mapped.code === "REAUTH_REQUIRED" ||
+    (mapped.code === "PROTOCOL_ERROR" && mapped.details?.action)
+  ) {
     return formatMappedErrorText(mapped, { width: process.stderr.columns });
   }
   if (mapped.code === "VERSION_NOT_FOUND" || mapped.code === "REF_NOT_FOUND") {

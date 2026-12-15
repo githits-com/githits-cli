@@ -26,6 +26,20 @@ async function withTempDirectory<T>(
   }
 }
 
+it.skipIf(process.platform === "win32")(
+  "keeps an unresolved parent step in the reported link target",
+  async () => {
+    await withTempDirectory(async (root) => {
+      const link = join(root, "link");
+      await symlink("./missing/../link", link);
+      expect(await new FileSystemServiceImpl().danglingLink(link)).toEqual({
+        link,
+        target: `${root}/missing/../link`,
+      });
+    });
+  },
+);
+
 describe("FileSystemServiceImpl.atomicWriteFile", () => {
   const tempDirs: string[] = [];
 
@@ -77,6 +91,15 @@ describe("FileSystemServiceImpl.atomicWriteFile", () => {
     expect(await readFile(path, "utf8")).toBe("updated");
     await expectMode(path, 0o644);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "preserves group write access under a restrictive umask",
+    async () => {
+      const path = await createExistingFile(0o664);
+      await new FileSystemServiceImpl().atomicWriteFile(path, "updated");
+      await expectMode(path, 0o664);
+    },
+  );
 
   async function createTempDir(): Promise<string> {
     const dir = await mkdtemp(join(tmpdir(), "githits-filesystem-"));

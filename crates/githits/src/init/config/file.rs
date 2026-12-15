@@ -1,0 +1,191 @@
+//! One file step. Callers own selection, command sequencing and user-facing errors.
+
+use super::{
+    Check, ConfigFormat, Method, Route, Value, classify_root, json, parse, parse_document,
+    toml_edit, yaml_edit,
+};
+use crate::init::Action;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Created,
+    Updated,
+    Unchanged,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Unsupported,
+    Read(io::Error),
+    InvalidUtf8,
+    InvalidConfig,
+    Disabled,
+    Dangling { link: PathBuf, target: PathBuf },
+    Preservation,
+    Write(io::Error),
+    Verification(Change),
+}
+
+/// Resolve only existing targets. Before creating a new file, distinguish a
+/// missing component from a dangling link anywhere along the missing path.
+fn destination(path: &Path) -> Result<PathBuf, Error> {
+    match fs::canonicalize(path) {
+        Ok(target) => return Ok(target),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(Error::Write(e)),
+    }
+    for component in path.ancestors() {
+        match fs::symlink_metadata(component) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(Error::Write(e)),
+            Ok(meta) if meta.is_symlink() && !component.try_exists().map_err(Error::Write)? => {
+                let mut target = component.to_owned();
+                loop {
+                    let next = fs::read_link(&target).map_err(Error::Write)?;
+                    target = target.parent().unwrap_or(Path::new("")).join(next);
+                    if !target.is_symlink() {
+                        return Err(Error::Dangling {
+                            link: component.to_owned(),
+                            target,
+                        });
+                    }
+                }
+            }
+            Ok(_) => break,
+        }
+    }
+    Ok(path.to_owned())
+}
+
+pub(super) fn write(path: &Path, content: &str, existed: bool) -> Result<(), Error> {
+    replace(&destination(path)?, content, existed).map_err(Error::Write)
+}
+
+fn replace(target: &Path, content: &str, existed: bool) -> io::Result<()> {
+    let parent = target
+        .parent()
+        .expect("catalog config has parent directory");
+    if !existed {
+        fs::create_dir_all(parent)?;
+    }
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(content.as_bytes())?;
+    temporary.flush()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if existed {
+            fs::metadata(target)?.permissions().mode() & 0o777
+        } else {
+            0o600
+        };
+        temporary
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(mode))?;
+    }
+    if existed {
+        temporary.persist(target).map_err(|e| e.error)?;
+    } else {
+        temporary.persist_noclobber(target).map_err(|e| e.error)?;
+    }
+    Ok(())
+}
+
+pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
+    let installing = action == Action::Install;
+    if route.method == Method::Cli || (installing && route.directory_url.is_some()) {
+        return Err(Error::Unsupported);
+    }
+    let edit = match route.format {
+        ConfigFormat::Json => json::edit,
+        ConfigFormat::Toml => toml_edit::edit,
+        ConfigFormat::Yaml => yaml_edit::edit,
+    };
+    let (source, existed) = match fs::read(&route.path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => (text, true),
+            Err(error) => {
+                // Replacement characters may establish absence. Never pass
+                // the lossy view to an editor or write it back.
+                if !installing
+                    && let Some(Value::Object(root)) =
+                        parse(route.format, &String::from_utf8_lossy(error.as_bytes()))
+                    && ((route.format != ConfigFormat::Toml
+                        && root.get(route.key) == Some(&Value::Null))
+                        || classify_root(&root, route) == Check::NotConfigured)
+                {
+                    return Ok(Change::Unchanged);
+                }
+                return Err(Error::InvalidUtf8);
+            }
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (String::new(), false),
+        Err(e) => return Err(Error::Read(e)),
+    };
+    let Some(Value::Object(mut root)) = parse_document(route.format, &source) else {
+        return Err(Error::InvalidConfig);
+    };
+    // The TypeScript YAML editor treats a null server section as absent,
+    // even though discovery rejects it as a non-mapping.
+    if route.format == ConfigFormat::Yaml && root.get(route.key) == Some(&Value::Null) {
+        root.remove(route.key);
+    }
+    if installing {
+        match classify_root(&root, route) {
+            Check::ProbeFailed => return Err(Error::InvalidConfig),
+            Check::Disabled => return Err(Error::Disabled),
+            Check::Configured => return Ok(Change::Unchanged),
+            _ => {}
+        }
+    }
+    let servers = root
+        .entry(route.key)
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or(Error::InvalidConfig)?;
+    // Removal owns matching keys, even when the entry itself is malformed.
+    // The surrounding document and server map must still be valid.
+    let before = servers.len();
+    servers.retain(|name, _| !name.eq_ignore_ascii_case(route.server_name));
+    if installing {
+        servers.insert(route.server_name.to_owned(), route.shape.entry());
+    } else if servers.len() == before {
+        return Ok(Change::Unchanged);
+    }
+    let content = edit(
+        &source,
+        route.key,
+        route.server_name,
+        servers.get(route.server_name),
+    )
+    .ok_or(Error::Preservation)?;
+    if parse_document(route.format, &content) != Some(Value::Object(root)) {
+        return Err(Error::Preservation);
+    }
+
+    write(&route.path, &content, existed)?;
+    let change = if existed {
+        Change::Updated
+    } else {
+        Change::Created
+    };
+    let expected = if installing {
+        Check::Configured
+    } else {
+        Check::NotConfigured
+    };
+    let verified = fs::read_to_string(&route.path)
+        .ok()
+        .and_then(|text| parse_document(route.format, &text))
+        .is_some_and(|doc| {
+            doc.as_object()
+                .is_some_and(|root| classify_root(root, route) == expected)
+        });
+    if !verified {
+        return Err(Error::Verification(change));
+    }
+    Ok(change)
+}

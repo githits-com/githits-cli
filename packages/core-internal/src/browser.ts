@@ -1,4 +1,7 @@
-export { isTokenRefreshTimeout } from "./auth/token-refresh-error.js";
+export {
+  isTokenRefreshTimeout,
+  OAuthResponseError,
+} from "./auth/token-refresh-error.js";
 export {
   AgenticAskConnectionError,
   AgenticAskHttpError,

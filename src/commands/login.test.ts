@@ -248,6 +248,32 @@ describe("loginAction", () => {
     consoleSpy.mockRestore();
   });
 
+  it("reports an invalid environment before probing storage", async () => {
+    const previous = process.env.GITHITS_ENV;
+    const authStorage = createMockAuthStorage({
+      saveAuthSession: mock(() => Promise.reject(new Error("keychain locked"))),
+    });
+    try {
+      process.env.GITHITS_ENV = "invalid";
+      await expect(
+        loginFlow(
+          {},
+          {
+            authService: createMockAuthService(),
+            authStorage,
+            browserService: createMockBrowserService(),
+            mcpUrl,
+          },
+          silentLoginOutput,
+        ),
+      ).rejects.toThrow("Invalid GITHITS_ENV");
+      expect(authStorage.saveAuthSession).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.GITHITS_ENV;
+      else process.env.GITHITS_ENV = previous;
+    }
+  });
+
   it("fails before remote registration when storage preflight fails", async () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
     const authStorage = createMockAuthStorage({

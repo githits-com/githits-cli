@@ -23,7 +23,7 @@ describe("shared app config", () => {
         data: {},
       });
     });
-    expect(fs.readFile).not.toHaveBeenCalled();
+    expect(fs.readFile).toHaveBeenCalledTimes(1);
   });
 
   it("reads and parses the canonical config path", async () => {
@@ -72,10 +72,11 @@ describe("shared app config", () => {
 
   it("falls back to an existing legacy macOS config path", async () => {
     const fs = createMockFileSystemService({
-      exists: mock((path: string) =>
-        Promise.resolve(path.includes("Library/Application Support")),
-      ),
-      readFile: mock(() => Promise.resolve('[auth]\nstorage = "file"\n')),
+      readFile: mock(async (path: string) => {
+        if (!path.includes("Library/Application Support"))
+          throw Object.assign(new Error("missing"), { code: "ENOENT" });
+        return '[auth]\nstorage = "file"\n';
+      }),
     });
 
     await withTestPlatform("darwin", async () => {
@@ -87,6 +88,25 @@ describe("shared app config", () => {
     });
   });
 
+  it.each(["EACCES", "EISDIR", "ENOTDIR"])(
+    "does not fall back on %s or repeat file details",
+    async (code) => {
+      const fs = createMockFileSystemService({
+        readFile: mock(async () => {
+          throw Object.assign(new Error("SENTINEL_PRIVATE_VALUE"), { code });
+        }),
+      });
+      await withTestPlatform("darwin", () =>
+        withTestEnvVar("XDG_CONFIG_HOME", undefined, async () => {
+          await expect(readAppConfig(fs)).rejects.toThrow(
+            /^Could not read your GitHits settings file `~\/\.config\/githits\/config\.toml`\. Check that the path points to a file you can read, then run the command again\.$/,
+          );
+        }),
+      );
+      expect(fs.readFile).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("rejects invalid TOML with the selected path", async () => {
     const fs = createMockFileSystemService({
       exists: mock(() => Promise.resolve(true)),
@@ -95,7 +115,7 @@ describe("shared app config", () => {
 
     await withDefaultLinuxConfigPath(async () => {
       await expect(readAppConfig(fs)).rejects.toThrow(
-        /Cannot parse GitHits config at \/home\/test\/\.config\/githits\/config\.toml/,
+        "Your GitHits settings file `~/.config/githits/config.toml` is not valid TOML",
       );
       await expect(readAppConfig(fs)).rejects.toBeInstanceOf(AppConfigError);
     });

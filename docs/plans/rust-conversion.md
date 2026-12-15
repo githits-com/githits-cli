@@ -497,27 +497,209 @@ out of the transport-neutral tool library.
    JSON/JSONC, Codex TOML and Hermes YAML individually. Preserve unrelated
    data and match formatting, comments, symlinks and atomic replacement
    behavior for each format. Reuse classification for preflight and recheck.
-   Before native writes, land two separate TypeScript fixes from main,
-   each with a change fragment and commented round-trip regression tests.
-   JSONC currently loses comments through whole-object serialization and
-   Hermes YAML reflows unrelated text through document rendering. Use the
-   existing JSONC edit and YAML source-range APIs to patch only the target.
-   Document the insertion rules in `docs/implementation/` with each fix.
-   Derive indentation and line endings from the file, align with siblings,
-   and specify comma placement and what remains after the last removal.
-   Verify untouched bytes and exact inserted text for add, replacement and
-   removal, including compact, multiline, CRLF and commented fixtures. These fixes
-   do not block bare MCP, the comparison harness or shared host data.
-   Before implementing native edits, prove localized preservation with Rust
-   libraries for each format, including TOML, against the same whole-file
-   expectations. If coverage is missing, report
-   the evidence and propose a minimal editor before proceeding. Never fall
-   back to whole-file serialization. Render from scratch only for missing
-   or empty files.
+   The merged TypeScript editors and their whole-file fixtures define
+   the byte contract. Direct library edits changed compact JSON layout,
+   TOML line endings and YAML indentation. Use source ranges from parsers
+   already in the lockfile. Never regenerate an existing nonblank document.
+   Keep each format's edits inside the CLI host's `init::config` module.
+   Share only the file transaction. Public setup and recovery output belong
+   to the later staged and terminal callers.
+
+   - **File transaction and JSON/JSONC.** Accept a resolved file route,
+     including the file step of a composite. Use the catalog key, spelling
+     and ordered shape. Exclude command routes and directory installs.
+     Read UTF-8, treating only a missing file as absent. Reuse classification
+     on the current text for install. Reject failed probes and disabled installs.
+     Removal checks the server map for matching names, including disabled
+     or malformed entries. Skip writes for equivalent installs
+     and absent removals. Compute the intended object by changing just the
+     matching keys. Reparse and compare before committing, then recheck the
+     persisted file. Preserve the observed change on a verification failure.
+     Resolve existing links and replace their targets via a temporary file
+     in the same directory, retaining existing Unix permissions and using
+     mode 0600 for new files. Invalid UTF-8 prevents editing. Removal can
+     use replacement decoding only to confirm absence. On a
+     missing setup path distinguish a new file from a dangling file or
+     ancestor link before creating directories. Check nested paths such
+     as a missing `~/.config` target above Zed. Refuse a dangling link,
+     reporting the link and missing target. Removal with no target is an
+     unchanged result that creates neither a file nor a directory.
+     Use `jsonc-parser` property and punctuation spans for inline and
+     multiline insertion, replacement of the first matching key and value,
+     and removal of variants, gaps and commas. Follow the documented rules
+     in `init-guidance-and-expanded-agent-support.md`. Render fresh JSON
+     only for missing or whitespace-only files.
+   - **Codex TOML.** Declare the locked `toml_parser` version directly.
+     Use parser event spans for quoted and dotted paths, tables, descendants and
+     inline members. Match statement deletion, retained comments, empty
+     parent and appended table behavior in `toml-server-edit.ts`.
+   - **Hermes YAML.** Declare the locked `granit-parser` version directly.
+     Use mapping and scalar event spans for block and flow edits. Read
+     comments and separators in the source gaps between those spans.
+     Match explicit keys, implicit nulls, footer comments and empty sections
+     in `yaml-server-edit.ts`. Reject edits that change unrelated aliases.
+
+   Check the captured inputs into Rust test data. Exercise the current
+   TypeScript handlers under isolated homes from `compare_init_hosts_*`
+   tests selected by the existing Linux and Windows CI steps.
+   Compare every captured operation
+   byte-for-byte, covering compact and commented files, CRLF, BOM, trailing
+   separators and last removal. Exercise add, migration, rerun, removal,
+   malformed input, links, modes and failed writes with isolated fixtures.
+   Compare the actual catalog shapes for user and project routes against
+   the TypeScript handlers. The assumption is that these operations edit
+   one file at a time. Atomic replacement does not serialize concurrent
+   writers or roll back earlier successful actions.
 5. **Command and composite changes.** Match ordered Claude/Gemini legacy
    cleanup, scoped replacement, Pi adapter, Q and Codex native command
    behavior. Verify state after mutations, including shared Claude/Pi
    project files, failed steps and reruns. Hosted Codex edits TOML directly.
+
+   Start the user-level command executor independently of the file editors.
+   The host's init module resolves a selected CLI route from the catalog,
+   scan and requested operation. Use that single ordered list for previews,
+   execution and per-command outcomes. Preserve the resolved Q executable,
+   Claude's just-in-time user entry check, and legacy cleanup order for
+   Claude and Gemini in both profiles. Match local Codex and local Q. Stop
+   on setup failure and retain earlier changes. After a successful removal,
+   keep subsequent cleanup failures as warnings. Rescan to verify completed
+   setups and removals. Keep selection, recovery copy and public command
+   wiring with the staged and terminal callers.
+
+   Keep runtime argv construction in a separate init executor module,
+   using catalog identities, the existing launch invocation and hosted URL.
+   Scope dead-code allowances to unwired code as detection lands. Refuse
+   failed scans and disabled installs before launching anything. Allow
+   explicit removal of disabled entries. Reuse the Claude classifier for
+   presence so the pending JSONC and disabled-entry changes apply there too.
+   Run mutations without a probe timeout. Match the TypeScript Windows
+   shim escaping and missing-command handling, including Q's JSON argument.
+
+   Prove the executor against the TypeScript factories and CLI handlers
+   using isolated stub commands. Compare exact arguments, call order,
+   changes, warnings, failures and post-check state for fresh installs,
+   replacement, reruns, missing legacy entries, partial failures and removal.
+   Exercise absent, present and invalid Claude preconditions, disabled
+   settings, already-present and already-absent output, removal order and
+   verification after successful or unchanged setup and actual removal.
+   Use the existing compare_init_hosts CI step including Windows shims.
+   Confirm that file routes cannot execute commands. This assumes only the
+   four current CLI adapters and user scope, checked against the shared
+   catalog.
+
+   **Complete selected MCP routes after the file editors.** Extend the
+   existing init executor's ordered plan to represent a command or a file
+   step. The caller supplies scope. Install uses the scanned profile,
+   user removal always uses local definitions. Use the
+   same steps for preview, execution, changes and partial failure. The
+   executor owns order and overall verification. The file transaction owns
+   preflight, exact bytes and persisted-file verification. Preserve typed
+   file errors for later recovery output. No second catalog or public
+   command wiring in this increment.
+
+   - Hosted Amazon Q and Codex use their user files. Project routes use
+     project files, never user command replacements. Check unsupported,
+     manual and blocked installs without mutating. The file transaction
+     decides removal by key even for malformed entries and legacy Claude
+     Desktop files. A failed command probe blocks command removal. Check
+     Pi's adapter separately for removal since a failed composite scan
+     cannot distinguish a malformed entry from an adapter probe failure.
+     With Pi present, a failed adapter probe blocks the entire user
+     removal before any file edit. Test this separately from missing Pi.
+   - Pi uses the discovered executable, including absolute paths. On setup
+     check the adapter immediately before installation, skip an installed
+     adapter and check the file independently. As in TypeScript only a
+     positive just-in-time check skips installation, even if the second
+     probe fails. Initial failed setup checks still block. Match user Pi
+     fields and standard project shapes. Stop at a failed step, retaining
+     earlier changes. A rerun repairs the remaining step.
+   - User Pi removal edits the file first, then removes the adapter as a
+     required step. A missing Pi executable permits stale user file cleanup
+     only. Project removal deduplicates by path, server map and folded server
+     name across the catalog, including Claude Code and Pi. It needs no
+     installed agent and never removes the global adapter. Selection,
+     reporting and obsolete project marker cleanup belong to uninstall.
+     File-only removals rely on persisted verification without a host
+     rescan. Correct inherited Pi defects in native immediately:
+     an absent adapter can exit 1 with “No matching package found for
+     npm:pi-mcp-adapter”, and the post-removal composite scan accepts a
+     still-listed adapter when the file entry is gone. Match that absence
+     message and verify the adapter separately even after unchanged
+     steps. A failed list without an adapter match cannot prove absence.
+     User checks exclude Pi's trailing project package list and project
+     warnings. A warning for a relevant scope cannot prove absence. Pair
+     setup and removal probes in TypeScript with colored no-match output.
+     Record interim differences until the paired TypeScript fix. When
+     integrating the pending probe recovery change, align the failed
+     second setup probe and partial file cleanup with its new policy.
+   - Compare both profiles and scopes with TypeScript factories and real
+     handlers under isolated homes and stubs. Check ordered calls, file
+     bytes, unchanged rows, stale scans, missing executables, adapter-only
+     and file-only states, disabled and failed checks, failed second steps
+     and reruns. Exercise both orders of Claude and Pi setup on the same
+     project and a single removal. Verify installed state and document any
+     inherited TypeScript verification gaps before correcting them in a
+     paired change. Keep the existing Linux and Windows comparison entry
+     points.
+
+   **Keep configuration diagnostics private.** Fix the published CLI
+   independently of native setup. JSON, JSONC, YAML and TOML parser
+   messages can include input text. The parser boundary owns safe errors
+   shared by validation and mutation. Return format and structured numeric
+   position where available. Derive line and column from the JSONC
+   offset. Omit location when absent, including unresolved aliases. Keep
+   the path and recovery advice at the caller. Never interpolate parser
+   messages or input values. Silence source-bearing YAML warnings during
+   reads and edit verification with logLevel "error" on parseYaml,
+   parseDocument and roundtrip parse, retaining rejection of bad input.
+   Apply the same rule to the GitHits TOML loader used by auth status and
+   to invalid storage values. Preserve read failures separately, without
+   exposing file contents. Leave already generic Claude, host status and
+   doctor syntax checks alone after verifying them.
+
+   Compare synthetic sentinel inputs in isolated homes and projects across
+   detection, staged setup and uninstall. Check stdout, stderr, text and
+   supported JSON modes, exit codes, byte preservation and safe locations.
+   Include direct setup and uninstall handlers and shared settings errors.
+   Hermes supports user scope only. Codex project TOML and hosted user
+   TOML are files, local user Codex uses a command. Exercise actual supported
+   routes and both parsers for malformed or warning-producing documents,
+   including collection keys and unresolved aliases. A failed local
+   Codex check blocks changes without forwarding the host diagnostic.
+   Direct agent command failures keep their existing diagnostics.
+   Before cutover, match safe numeric locations in native setup wherever
+   available. Separately correct native auth storage mode text and wire
+   tests, TOML errors and config read failures in the native auth loader.
+
+   **Pair Pi checks and removal in TypeScript.** Keep Pi list parsing in
+   the agent definition, where the user or project scope is known. Pi
+   lists user packages before the project section. A user operation
+   ignores that section and project diagnostics. A matching package on
+   stdout proves presence even if another scope failed. Without a match,
+   a warning about a relevant scope or unsuccessful listing is inconclusive.
+   Keep the existing successful plain and versioned output checks.
+
+   An absent adapter can exit 1 with “No matching package found for
+   npm:pi-mcp-adapter”. Recognize plain and colored output. A setup
+   composite needs both parts, but successful removal requires neither
+   part to remain. Recheck the resolved user adapter after completed
+   composite removal even when both steps reported unchanged. The
+   uninstall caller and comparison script must use one exported check
+   that inspects the individual steps for anything remaining. Preserve
+   completed rows on failure. Name a retained pi-mcp-adapter and tell
+   the user to check pi list in the rendered failure. Keep the missing
+   executable and project paths file-only. This assumes Pi is the only composite MCP host,
+   verified against the catalog. Keep the pending recovery policy for a
+   failed inspection or second setup check separate. Until it lands,
+   failed list checks and global settings warnings block user removal
+   before either edit. Keep the scope-aware evaluator on integration
+   with partial file cleanup.
+
+   Replace the comparison exceptions with exact agreement. Exercise the
+   public uninstall flow including an already-absent adapter, a retained
+   adapter, project-only packages, failed listings and global settings
+   warnings. Render outcomes from an isolated home.
+
 6. **Guidance lifecycle.** Install and verify the requested skill files and
    managed blocks, union shared targets by path, and clean historical
    Cline/Junie files only after successful verification. Reuse native marker
@@ -559,9 +741,9 @@ and stub-only agent PATH. Use a pseudo-terminal for prompts, redirected
 streams for staged runs, fake login dependencies for auth branches and no
 live sign-in or credential access. Check stdout, stderr, status, parsed JSON,
 ordered stub calls, and before/after trees including bytes and link targets.
-Normalize temporary paths and terminal control noise. For parse failures,
-exclude only runtime parser wording. Compare authored text, codes, paths,
-locations where available and unchanged file bytes. Check narrow
+Normalize temporary paths and terminal control noise. Compare safe parse
+diagnostics, authored text, codes, paths, locations where available and
+unchanged file bytes. Check narrow
 no-color prose and copyable commands. Cover every host and supported scope
 in both profiles plus unsupported scopes, default/preserve, explicit migration,
 repeat runs, broken files, partial failures and repair. Exercise executors

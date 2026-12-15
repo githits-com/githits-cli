@@ -40,6 +40,32 @@ fixtures.bom = `\uFEFF${fixtures.standard}`;
 const remote = { url: "https://mcp.githits.com" };
 
 describe("TOML source preservation", () => {
+  it("keeps the previous inline server comment on final removal", () => {
+    const source =
+      "mcp_servers={\n  other={url='x'}, # keep this server\n  githits={url='y'}\n}\n";
+    expect(
+      removeServerConfig(source, "mcp_servers", "githits", "toml"),
+    ).toEqual({
+      status: "removed",
+      content: "mcp_servers={\n  other={url='x'} # keep this server\n  \n}\n",
+    });
+  });
+  it("keeps comments after a retained comma while cleaning duplicate variants", () => {
+    const source =
+      "mcp_servers={GitHits={url='old'},other={url='x'}, # keep this server\r\n githits={url='z'},}";
+    const result = mergeServerConfig(
+      source,
+      "mcp_servers",
+      "githits",
+      remote,
+      "toml",
+    );
+    expect(result.status).toBe("updated");
+    if (result.status !== "updated") throw new Error("expected an update");
+    expect(result.content).toBe(
+      'mcp_servers={"githits" = { "url" = "https://mcp.githits.com" },other={url=\'x\'} # keep this server\r\n }',
+    );
+  });
   it.each([
     ["LF", "", "\n"],
     ["CRLF with BOM", "\uFEFF", "\r\n"],

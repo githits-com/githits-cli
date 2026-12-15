@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const CLI: &str = env!("CARGO_BIN_EXE_githits");
 const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
@@ -68,6 +68,201 @@ fn kernel_org_target_guidance_precedes_client_configuration() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn parser_errors_match_the_typescript_json_envelope_across_commands() {
+    for (args, message) in [
+        (
+            "unknown-command --json",
+            "error: unknown command 'unknown-command'",
+        ),
+        ("pkg nope --json", "error: unknown command 'nope'"),
+        ("pkg in🦀🦀 --json", "error: unknown command 'in🦀🦀'"),
+        (
+            "pkg info --versoin --json",
+            "error: unknown option '--versoin'\n(Did you mean --version?)",
+        ),
+        (
+            "pkg info npm:x --bad --json --package",
+            "error: option '--package <spec>' argument missing",
+        ),
+        (
+            "resolve a --json --bad -n",
+            "error: option '-n, --limit <n>' argument missing",
+        ),
+        ("login foo --json", "error: unknown option '--json'"),
+        ("login --json --bogus", "error: unknown option '--json'"),
+        ("login --bogus --json", "error: unknown option '--bogus'"),
+        ("grep pat -zq --json", "error: unknown option '-zq'"),
+        ("pkg info foo -vzq --json", "error: unknown option '-zq'"),
+        (
+            "pkg info🦀 --json",
+            "error: unknown command 'info🦀'\n(Did you mean info?)",
+        ),
+        (
+            "pkg info npm:express --json --bad --bad=abc",
+            "error: unknown option '--bad'",
+        ),
+        ("mcp strat --bad --json", "error: unknown option '--bad'"),
+        (
+            "resolve --json express -- --verbose",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "resolve --json express -",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "resolve --json -vq context first extra",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "resolve --json express react --query",
+            "error: option '-q, --query <text>' argument missing",
+        ),
+        (
+            "login --json --port --",
+            "error: option '--port <port>' argument '--' is invalid. Port must be an integer between 1 and 65535.",
+        ),
+        (
+            "pkg inof --json",
+            "error: unknown command 'inof'\n(Did you mean info?)",
+        ),
+        ("auth nope --json", "error: unknown command 'nope'"),
+        ("--json pkg info", "error: unknown option '--json'"),
+        ("--bad --json", "error: unknown option '--bad'"),
+        (
+            "code diff --unknown-option --json",
+            "error: unknown option '--unknown-option'",
+        ),
+        (
+            "auth status --zzzz --json",
+            "error: unknown option '--zzzz'",
+        ),
+        (
+            "pkg info --verbse --json",
+            "error: unknown option '--verbse'\n(Did you mean --verbose?)",
+        ),
+        (
+            "pkg info --json --invalid=abc",
+            "error: unknown option '--invalid=abc'",
+        ),
+        ("pkg deps --json", "error: missing required argument 'spec'"),
+        (
+            "pkg vulns --json",
+            "error: missing required argument 'spec'",
+        ),
+        (
+            "pkg changelog --json",
+            "error: missing required argument 'spec'",
+        ),
+        ("resolve --json", "error: missing required argument 'name'"),
+        (
+            "resolve --query q a b --json",
+            "error: too many arguments for 'resolve'. Expected 1 argument but got 2.",
+        ),
+        (
+            "pkg info foo bar --json",
+            "error: too many arguments for 'info'. Expected 1 argument but got 2.",
+        ),
+        (
+            "doctor foo --json",
+            "error: too many arguments for 'doctor'. Expected 0 arguments but got 1.",
+        ),
+        (
+            "pkg info --json --package",
+            "error: option '--package <spec>' argument missing",
+        ),
+        (
+            "resolve a --json -n",
+            "error: option '-n, --limit <n>' argument missing",
+        ),
+        (
+            "research --json --source-format",
+            "error: option '--source-format <format>' argument missing",
+        ),
+        (
+            "login --json --port bad",
+            "error: option '--port <port>' argument 'bad' is invalid. Port must be an integer between 1 and 65535.",
+        ),
+        (
+            "login --json --port",
+            "error: option '--port <port>' argument missing",
+        ),
+        (
+            "login --port --json",
+            "error: option '--port <port>' argument '--json' is invalid. Port must be an integer between 1 and 65535.",
+        ),
+        (
+            "search q --in npm:x --source bad --json",
+            "Unsupported source 'bad'.",
+        ),
+        (
+            "search q --in npm:x --category bad --json",
+            "error: option '--category <category>' argument 'bad' is invalid. Allowed choices are callable, type, module, data, documentation.",
+        ),
+    ] {
+        let output = without_npm_update_check()
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args}");
+        assert!(output.stdout.is_empty(), "{args}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&stderr).unwrap_or_else(|_| panic!("{args}: {stderr}")),
+            serde_json::json!({"error":message,"code":"INVALID_ARGUMENT","retryable":false}),
+            "{args}"
+        );
+    }
+}
+
+#[test]
+fn missing_option_values_before_a_flag_use_public_labels() {
+    // Clap treats --json as a flag here, even when Commander consumes it as a value.
+    for (args, label) in [
+        ("resolve a -n --json", "-n, --limit <n>"),
+        (
+            "search q --in npm:x --category --json",
+            "--category <category>",
+        ),
+    ] {
+        let output = without_npm_update_check()
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr).unwrap()["error"],
+            format!("error: option '{label}' argument missing")
+        );
+    }
+}
+
+#[test]
+fn json_parser_errors_exit_one_even_with_closed_stderr() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = without_npm_update_check()
+        .args(["unknown-command", "--json"])
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn unknown_commands_without_json_keep_native_usage() {
+    let output = without_npm_update_check()
+        .arg("unknown-command")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("unrecognized subcommand 'unknown-command'"));
+    assert!(stderr.contains("Usage: githits"));
 }
 
 #[test]
@@ -225,71 +420,68 @@ fn grep_cli_accepts_hyphen_values_and_checks_arguments_before_auth() {
 }
 
 #[test]
-fn auth_storage_errors_identify_the_source_and_invalid_setting() {
-    struct ConfigFixture(PathBuf);
-    impl Drop for ConfigFixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    let config_root = std::env::temp_dir().join(format!(
-        "githits-cli-{}-{}-auth-config",
-        std::process::id(),
-        timestamp.as_nanos(),
-    ));
-    std::fs::create_dir(&config_root).unwrap();
-    let fixture = ConfigFixture(config_root);
-    let config_root = &fixture.0;
-    let config_dir = config_root.join("githits");
-    std::fs::create_dir(&config_dir).unwrap();
-    let config_file = config_dir.join("config.toml");
-    let invalid = " invalid-storage-fixture ";
-    let mode_error = format!(
-        "Invalid auth storage mode \"{invalid}\". Use \"keychain\" or \"file\". File mode stores OAuth credentials unencrypted on disk."
-    );
-    let path = config_file.display();
+fn auth_storage_errors_identify_the_setting_without_quoting_input() {
+    let home = tempfile::tempdir().unwrap();
+    let config_file = home.path().join("githits").join("config.toml");
+    std::fs::create_dir(config_file.parent().unwrap()).unwrap();
+    let invalid = "SENTINEL_PRIVATE_VALUE";
+    let mode_error = r#"must be "keychain" or "file". With "file", your GitHits sign-in is stored unencrypted on disk."#;
+    let path = PathBuf::from("~").join("githits").join("config.toml");
+    let path = path.display();
     let cases = [
         (
             invalid,
-            String::new(),
-            format!("Invalid GITHITS_AUTH_STORAGE: {mode_error}"),
+            Some(Vec::new()),
+            format!("`GITHITS_AUTH_STORAGE` {mode_error}"),
         ),
         (
             "",
-            format!("[auth]\nstorage = \"{invalid}\""),
-            format!("Invalid GitHits config at {path}: {mode_error}"),
+            Some(format!("[auth]\nstorage = \"{invalid}\"").into_bytes()),
+            format!("`auth.storage` in `{path}` {mode_error}"),
         ),
         (
             "",
-            "[auth]\nstorage = malformed-fixture".into(),
+            Some(format!("[auth]\r\n\"🌿\" = {invalid}").into_bytes()),
             format!(
-                "Cannot parse GitHits config at {path}: string values must be quoted, expected literal string at line 2, column 11"
+                "Your GitHits settings file `{path}` is not valid TOML (line 2, column 8). Fix the file, then run the command again."
+            ),
+        ),
+        (
+            "",
+            Some(vec![0xff, 0xfe, b'[', 0]),
+            format!(
+                "Your GitHits settings file `{path}` is not valid UTF-8 text. Save it as UTF-8, then run the command again."
+            ),
+        ),
+        (
+            "",
+            None,
+            format!(
+                "Could not read your GitHits settings file `{path}`. Check that the path points to a file you can read, then run the command again."
             ),
         ),
     ];
-    let outputs = cases.map(|(mode, raw_toml, expected)| {
-        std::fs::write(&config_file, raw_toml).unwrap();
-        let output = without_npm_update_check()
+    for (mode, raw_toml, expected) in cases {
+        if let Some(contents) = raw_toml {
+            std::fs::write(&config_file, contents).unwrap();
+        } else {
+            std::fs::remove_file(&config_file).unwrap();
+            std::fs::create_dir(&config_file).unwrap();
+        }
+        let mut cli = file_auth_cli(home.path(), "http://127.0.0.1:1");
+        cli.env("npm_lifecycle_event", "npx")
+            .env("GITHITS_AUTH_STORAGE", mode);
+        let output = cli
             .args(["pkg", "info", "npm:express", "--json"])
-            .env("GITHITS_ENV", "prod")
-            .env_remove("GITHITS_PUBLIC_API_URL")
-            .env_remove("GITHITS_API_TOKEN")
-            .env("GITHITS_AUTH_STORAGE", mode)
-            .env("XDG_CONFIG_HOME", config_root)
-            .env("APPDATA", config_root)
             .output()
             .unwrap();
-        (output, expected)
-    });
-    for (output, expected) in outputs {
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["code"], "INVALID_ARGUMENT");
         assert_eq!(error["error"], expected);
         assert_eq!(error["retryable"], false);
+        assert!(!error.to_string().contains(invalid));
     }
 }
 
@@ -2150,6 +2342,7 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
             "forced-rejection",
             "forced-gateway",
             "forced-network",
+            "forced-malformed",
             "generation",
         ] {
             let home = tempfile::tempdir().unwrap();
@@ -2157,7 +2350,8 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                 let refresh_timeout = (GATEWAY_TIMEOUT, "{}".into());
                 match stage {
                     "proactive" => vec![oauth_metadata(url), refresh_timeout],
-                    "forced-rejection" | "forced-gateway" | "forced-network" => {
+                    "forced-rejection" | "forced-gateway" | "forced-network"
+                    | "forced-malformed" => {
                         let mut responses = vec![
                             (
                                 "401 Unauthorized",
@@ -2169,6 +2363,7 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                             "forced-rejection" => responses
                                 .push(("400 Bad Request", r#"{"error":"invalid_grant"}"#.into())),
                             "forced-gateway" => responses.push(refresh_timeout),
+                            "forced-malformed" => responses.push(("200 OK", "{".into())),
                             // Closing the listener after discovery makes /token unreachable.
                             _ => {}
                         }
@@ -2225,7 +2420,7 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                         "The GitHits sign-in service did not respond in time."
                     );
                 }
-                "forced-rejection" | "forced-gateway" | "forced-network" => {
+                "forced-rejection" | "forced-gateway" | "forced-network" | "forced-malformed" => {
                     let mut expected_routes = vec![
                         "POST /v1/examples/search HTTP/1.1",
                         "GET /.well-known/oauth-authorization-server HTTP/1.1",
@@ -2234,7 +2429,18 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                         expected_routes.push("POST /token HTTP/1.1");
                     }
                     assert_eq!(routes, expected_routes);
-                    if stage == "forced-rejection" {
+                    if stage == "forced-malformed" {
+                        assert_eq!(error["code"], "PROTOCOL_ERROR");
+                        assert_eq!(error["retryable"], false);
+                        assert_eq!(
+                            error["details"]["action"],
+                            "If this keeps happening, contact support@githits.com."
+                        );
+                        assert_eq!(
+                            message,
+                            "The GitHits sign-in service returned an incomplete response."
+                        );
+                    } else if stage == "forced-rejection" {
                         assert_eq!(error["code"], "AUTH_REQUIRED");
                         assert_eq!(error["details"]["authSource"], "server");
                         assert!(!message.contains("may already have been saved"));
@@ -2334,12 +2540,10 @@ fn login_explains_invalid_service_urls_without_echoing_them() {
         assert!(result.stdout.is_empty(), "unexpected login recovery");
         assert_eq!(result.status.code(), Some(1));
         let text = String::from_utf8(result.stderr).unwrap();
-        assert!(!text.ends_with("\n\n"));
-        assert!(text.lines().all(|line| line.len() <= 80));
         assert_eq!(
-            text.lines().collect::<Vec<_>>().join(" "),
+            text,
             format!(
-                "Could not start sign-in: the sign-in service returned {reason}. Contact support@githits.com."
+                "Could not start sign-in: The GitHits sign-in service returned {reason}.\n\nIf this keeps happening, contact support@githits.com.\n"
             )
         );
         assert_eq!(server.join().unwrap().len(), 1);
@@ -2360,13 +2564,10 @@ fn login_rejects_incomplete_registration_without_opening_a_browser() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(1));
-    assert_eq!(
-        result.stdout,
-        b"Recovery steps:\n  githits auth status\n  githits login --force\n"
-    );
+    assert!(result.stdout.is_empty());
     assert_eq!(
         result.stderr,
-        b"Could not start sign-in: Client registration response missing required fields\n\n"
+        b"Could not start sign-in: The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n"
     );
     let requests = server.join().unwrap();
     assert_eq!(requests.len(), 2);
@@ -3568,7 +3769,7 @@ mod research {
                     error["error"]
                         .as_str()
                         .unwrap()
-                        .matches("Do not resubmit automatically.")
+                        .matches("Running it again may use more credits.")
                         .count(),
                     1
                 );
@@ -3905,10 +4106,37 @@ mod research {
                     serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
                 assert_eq!(error["retryable"], safe, "{code} {retry:?} stream={stream}");
                 let message = error["error"].as_str().unwrap();
-                assert_eq!(message.contains("Do not resubmit automatically."), !safe);
+                assert_eq!(
+                    message.contains("Running it again may use more credits."),
+                    !safe
+                );
                 assert_eq!(message.contains("Agent sessions"), !safe);
                 assert_eq!(error["thread_id"].as_str(), (!safe).then_some(THREAD));
             }
+        }
+    }
+
+    #[test]
+    fn research_denied_suggests_checking_terms_and_project_access() {
+        for body in [
+            r#"{"code":"FORBIDDEN","detail":"Access denied."}"#,
+            r#"{"code":"UNFAMILIAR","detail":"Access denied."}"#,
+            "",
+        ] {
+            let (url, server) = super::api_fixture_server("403 Forbidden", body);
+            let output = command(&url)
+                .args(["research", "Why?", "--json"])
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "ACCESS_DENIED");
+            assert_eq!(error["retryable"], false);
+            assert_eq!(error["details"]["status"], 403);
+            let message = error["error"].as_str().unwrap();
+            assert!(message.ends_with("\n\n  githits settings terms"));
+            assert!(message.contains("personal token"));
+            assert!(message.contains("project has Research access"));
         }
     }
 
@@ -3927,7 +4155,9 @@ mod research {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        assert!(message.contains("Agent sessions at https://app.githits.com/"));
+        assert!(message.contains(
+            "If your project saves sessions, open Agent sessions at https://app.githits.com/"
+        ));
         assert!(!message.contains("Try again"));
     }
 
@@ -4171,6 +4401,19 @@ mod research {
     }
 
     #[test]
+    fn mcp_research_denial_keeps_the_terms_command_copyable() {
+        let (url, server) = super::api_fixture_server("403 Forbidden", "");
+        let result = call_mcp_tool(&mut command(&url), "research", json!({"question":"Why?"}));
+        server.join().unwrap();
+        assert!(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("\n\n  githits settings terms")
+        );
+    }
+
+    #[test]
     fn mcp_interrupted_follow_up_keeps_the_thread_and_dev_destination() {
         let (url, listener) = listen();
         let server = std::thread::spawn(move || {
@@ -4193,12 +4436,9 @@ mod research {
             serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(error["thread_id"], THREAD);
         assert_eq!(error["retryable"], false);
-        assert!(
-            error["error"]
-                .as_str()
-                .unwrap()
-                .contains("Agent sessions at https://dev.githits.com/")
-        );
+        assert!(error["error"].as_str().unwrap().contains(
+            "If your project saves sessions, open Agent sessions at https://dev.githits.com/"
+        ));
     }
 
     #[test]
@@ -4441,4 +4681,420 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
         }
     }
     assert_eq!(reports[0], reports[1]);
+}
+
+mod vulnerability_batch {
+    use super::*;
+    use serde_json::json;
+
+    const SPECS: [&str; 7] = [
+        "npm:form-data@4.0.6",
+        "pypi:demo@1.2",
+        "npm:form-data@4.0.7",
+        "npm:form-data@4.0.6",
+        "npm:undici@6.19.7",
+        "npm:undici@6.29.2",
+        "zig:demo@1.0.0",
+    ];
+
+    fn command(url: &str) -> Command {
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .args(["pkg", "vulns"]);
+        command
+    }
+
+    fn result(index: usize, status: &str, version: Option<&str>) -> Value {
+        let complete = matches!(status, "affected" | "non_affecting");
+        let mut assessment = json!({
+            "version":version,"assessment_status":status,"assessment_complete":complete,
+            "assessment_reasons":[],"coverage_gaps":[],
+            "affected_vulnerability_count":u8::from(status=="affected"),
+            "unknown_vulnerability_count":u8::from(status=="unknown"),
+            "non_affecting_vulnerability_count":0,"upgrade_paths":[],"findings":[]
+        });
+        if matches!(status, "affected" | "unknown") {
+            assessment["findings"] = json!([{
+                "osv_id":"GHSA-example", "source_url":"https://example.org/source", "aliases":["CVE-example"], "severity_score":null,
+                "severity_type":null, "is_malicious":false, "assessment_status":status,
+                "assessment_complete":complete, "advisory_publications":[{
+                    "original_id":"example",
+                    "source_publisher":"github","url":"https://example.org/advisory"
+                }]
+            }]);
+        }
+        if status == "unknown" {
+            assessment["coverage_gaps"] = json!([{"check":"range","reason":"unresolved",
+                "message":"Uncertain range","advisory_id":"GHSA-example",
+                "next_step":"Check upstream","retry_at":null}]);
+        }
+        json!({"index":index,"assessment":assessment})
+    }
+
+    #[test]
+    fn one_post_preserves_versions_duplicates_and_failures() {
+        let mut first = result(0, "affected", Some("4.0.6"));
+        first["assessment"]["upgrade_paths"] = json!(["4.0.7"]);
+        let body = json!({"results":[first,result(1, "unknown", Some("1.2")),result(2, "non_affecting", Some("4.0.7")),
+            {"index":3,"assessment":first["assessment"]},
+            {"index":4,"error":{"status":502,"code":"UPSTREAM_ERROR","detail":"Lookup failed","retryable":true}},
+            result(5, "non_affecting", Some("6.29.2")),result(6, "unsupported", Some("1.0.0"))]});
+        for json in [true, false] {
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let mut cmd = command(&url);
+            cmd.args(SPECS);
+            if json {
+                cmd.arg("--json");
+            }
+            let output = cmd.output().unwrap();
+            assert!(
+                output.stderr.is_empty(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(output.status.code(), Some(1));
+            let request = server.join().unwrap();
+            assert!(request.starts_with("POST /v1/packages/vulnerabilities/batch HTTP/1.1"));
+            let targets: Vec<_> = SPECS
+                .iter()
+                .map(|spec| {
+                    let (registry, rest) = spec.split_once(':').unwrap();
+                    let (name, version) = rest.rsplit_once('@').unwrap();
+                    json!({"registry":registry,"name":name,"version":version})
+                })
+                .collect();
+            assert_eq!(
+                serde_json::from_str::<Value>(request.split_once("\r\n\r\n").unwrap().1).unwrap(),
+                json!({"targets":targets})
+            );
+            if json {
+                let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+                let rows = report["results"].as_array().unwrap();
+                assert_eq!(rows.len(), SPECS.len());
+                for (i, spec) in SPECS.iter().enumerate() {
+                    assert_eq!(rows[i]["target"], *spec);
+                }
+                assert_eq!(rows[0], rows[3]);
+                assert_eq!(rows[0]["assessment"]["upgradePaths"], json!(["4.0.7"]));
+                assert_eq!(
+                    rows[1]["assessment"]["coverageGaps"][0]["nextStep"],
+                    "Check upstream"
+                );
+                assert_eq!(
+                    rows[1]["assessment"]["findings"][0]["advisoryPublications"][0],
+                    json!({"originalId":"example","sourcePublisher":"github","url":"https://example.org/advisory"})
+                );
+                assert_eq!(
+                    rows[1]["assessment"]["findings"][0]["osvId"],
+                    "GHSA-example"
+                );
+                assert_eq!(
+                    rows[1]["assessment"]["coverageGaps"][0]["advisoryId"],
+                    "GHSA-example"
+                );
+                assert_eq!(rows[4]["code"], "UPSTREAM_ERROR");
+                assert_eq!(rows[4]["error"], "Lookup failed");
+                assert_eq!(rows[4]["retryable"], true);
+                assert!(rows[4].get("assessment").is_none());
+            } else {
+                let text = String::from_utf8(output.stdout).unwrap();
+                for expected in [
+                    "GHSA-example",
+                    "4.0.7",
+                    "unknown",
+                    "unsupported",
+                    "Lookup failed",
+                    "Try again.",
+                    "Check upstream",
+                    "https://example.org/source",
+                    "https://example.org/advisory",
+                    "4/7 complete, 2 incomplete, 1 failed",
+                ] {
+                    assert!(text.contains(expected), "{text}");
+                }
+                assert_eq!(text.matches("No known").count(), 2, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn validates_before_authentication() {
+        for specs in [
+            vec![SPECS[0]; 31],
+            vec![SPECS[0], "npm:foo"],
+            vec![SPECS[0], "npm:foo@"],
+            vec![SPECS[0], SPECS[1], "--scope", "all"],
+            vec![SPECS[0], SPECS[1], "--transitive"],
+        ] {
+            let output = command("invalid")
+                .args(specs)
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stderr).unwrap()["code"],
+                "INVALID_ARGUMENT"
+            );
+        }
+    }
+
+    #[test]
+    fn trailing_separator_requires_a_version_and_never_suggests_omitting_it() {
+        let output = command("invalid")
+            .args([SPECS[0], "npm:foo@", "--json"])
+            .output()
+            .unwrap();
+        let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
+        let message = problem["error"].as_str().unwrap();
+        assert!(message.contains("exact version"), "{message}");
+        assert!(!message.contains("Omit"), "{message}");
+    }
+
+    #[test]
+    fn exact_lookup_rejects_selectors_per_position_without_losing_valid_siblings() {
+        let rows = json!([result(0, "affected", Some("4.0.6")), {"index":1, "error":{
+            "code":"VALIDATION_ERROR", "detail":"Invalid exact published version.", "status":400
+        }}]);
+        let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
+        let output = command(&url)
+            .args([SPECS[0], "npm:form-data@^4.0.6", "--json"])
+            .output()
+            .unwrap();
+        let request = server.join().unwrap();
+        let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["targets"][1]["version"], "^4.0.6");
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["results"][0]["assessment"]["affectedVulnerabilityCount"],
+            1
+        );
+        assert_eq!(report["results"][1]["code"], "VALIDATION_ERROR");
+        assert_eq!(report["results"][1]["details"]["status"], 400);
+    }
+
+    #[test]
+    fn version_recovery_preserves_alternatives_and_only_retries_the_failed_target() {
+        let alternatives = json!([
+            "7.20.0",
+            "6.19.2",
+            "5.16.0",
+            "4.0.0-rc.8",
+            "6.21.3",
+            "6.19.5"
+        ]);
+        let body = json!({"results":[result(0,"affected",Some("4.0.6")),
+            {"index":1,"error":{"status":404,"code":"VERSION_NOT_FOUND",
+                "detail":"No release found.","package":"npm:undici","requested_version":"9999.0.0",
+                "available_package_versions":alternatives}},
+            {"index":2,"error":{"status":404,"code":"VERSION_NOT_FOUND",
+                "detail":"Missing revision.","package":"vcpkg:openssl","requested_version":"1.1.1n#2",
+                "available_package_versions":[]}}]});
+        for json in [true, false] {
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let mut cmd = command(&url);
+            cmd.args([
+                SPECS[0],
+                "npm:undici@9999.0.0",
+                "vcpkg:openssl@1.1.1n#2",
+                "--verbose",
+            ]);
+            if json {
+                cmd.arg("--json");
+            }
+            let output = cmd.output().unwrap();
+            server.join().unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            if json {
+                let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+                let rows = &report["results"];
+                assert_eq!(rows[1]["error"], "No release found.");
+                let details = &rows[1]["details"];
+                assert_eq!(details["status"], 404);
+                assert_eq!(details["requestedVersion"], "9999.0.0");
+                assert_eq!(details["availablePackageVersions"], alternatives);
+                assert!(details.get("requested_version").is_none());
+                assert!(details.get("available_package_versions").is_none());
+                assert_eq!(
+                    details["action"],
+                    "githits pkg vulns npm:undici@7.20.0 --verbose --json"
+                );
+                let empty = &rows[2]["details"];
+                assert_eq!(empty["requestedVersion"], "1.1.1n#2");
+                assert!(empty.get("availablePackageVersions").is_none());
+                assert!(empty.get("action").is_none());
+            } else {
+                let text = String::from_utf8(output.stdout).unwrap();
+                assert!(text.contains("6.21.3 (+1 more)"), "{text}");
+                assert!(
+                    text.lines()
+                        .any(|line| line == "githits pkg vulns npm:undici@7.20.0 --verbose")
+                );
+                assert!(text.contains("Missing revision."));
+            }
+        }
+    }
+
+    #[test]
+    fn all_failed_is_explicit_and_never_looks_clean() {
+        let rows: Vec<_> = (0..2)
+            .map(|index| {
+                json!({"index":index, "error":{
+                    "code":"VERSION_NOT_FOUND","detail":"No release found."
+                }})
+            })
+            .collect();
+        let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
+        let output = command(&url).args(&SPECS[..2]).output().unwrap();
+        server.join().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("incomplete: all 2 lookups failed"), "{text}");
+        assert_eq!(text.matches("VERSION_NOT_FOUND").count(), 2);
+        assert!(!text.contains("No known"));
+    }
+
+    #[test]
+    fn thirty_submitted_scoped_targets_preserve_distinct_sources() {
+        let mut rows: Vec<_> = (0..30)
+            .map(|index| result(index, "affected", Some("1.2.3")))
+            .collect();
+        rows[0]["assessment"]["findings"][0]["advisory_publications"] = json!([]);
+        rows[1]["assessment"]["findings"][0]["advisory_publications"][0]["url"] =
+            json!("https://example.org/source");
+        let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
+        let output = command(&url)
+            .args(["npm:@scope/demo@1.2.3"; 30])
+            .arg("--verbose")
+            .output()
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["targets"].as_array().unwrap().len(), 30);
+        assert_eq!(body["targets"][0]["name"], "@scope/demo");
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(text.matches("https://example.org/source").count(), 30);
+        assert_eq!(text.matches("https://example.org/advisory").count(), 28);
+        assert!(text.contains("Aliases: CVE-example"));
+    }
+
+    #[test]
+    fn rejects_missing_misaligned_or_inconsistent_results() {
+        let first = result(0, "non_affecting", Some("4.0.6"));
+        let mut both = result(1, "affected", Some("1.2"));
+        both["error"] = json!({"code":"UPSTREAM_ERROR","detail":"Failure"});
+        let mut missing_finding = result(1, "unknown", Some("1.2"));
+        missing_finding["assessment"]["findings"] = json!([]);
+        let mut missing_version = result(1, "non_affecting", None);
+        missing_version["assessment"]
+            .as_object_mut()
+            .unwrap()
+            .remove("version");
+        for results in [
+            json!([first, missing_version]),
+            json!([first]),
+            json!([first, first]),
+            json!([first, both]),
+            json!([first,{"index":1,"assessment":null}]),
+            json!([first, missing_finding]),
+        ] {
+            let (url, server) =
+                api_fixture_server("200 OK", json!({"results":results}).to_string());
+            let output = command(&url)
+                .args(&SPECS[..2])
+                .arg("--json")
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stderr).unwrap()["code"],
+                "PROTOCOL_ERROR"
+            );
+        }
+    }
+
+    #[test]
+    fn incomplete_zero_counts_never_claim_no_known_vulnerabilities() {
+        let mut partial = result(0, "non_affecting", Some("v1.0.0"));
+        partial["assessment"]["assessment_complete"] = json!(false);
+        partial["assessment"]["assessment_reasons"] = json!(["source_unavailable"]);
+        let body = json!({"results":[partial,result(1, "not_assessed", Some("1.2"))]});
+        let (url, server) = api_fixture_server("200 OK", body.to_string());
+        let output = command(&url)
+            .args(["packagist:vendor/lib@v1.0.0", "pypi:demo@1.2"])
+            .output()
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.contains(r#""version":"v1.0.0""#));
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("0/2 complete, 2 incomplete"), "{text}");
+        assert!(text.contains("Some advisory data is unavailable"));
+        assert!(!text.contains("No known"));
+    }
+
+    #[test]
+    fn distinguishes_requested_and_inspected_versions_and_marks_unconfirmed() {
+        let specs = [
+            "pypi:demo@1.2",
+            "vcpkg:openssl@1.1.1n",
+            "npm:demo@1.0.0",
+            "npm:other@1.0.0",
+        ];
+        let body = json!({"results":[
+            result(0, "non_affecting", Some("1.2.0")),
+            result(1, "non_affecting", Some("1.1.1n#2")),
+            result(2, "not_assessed", None),
+            result(3, "non_affecting", Some("1.0.0"))
+        ]});
+        for json in [true, false] {
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let mut cmd = command(&url);
+            cmd.args(specs);
+            if json {
+                cmd.arg("--json");
+            }
+            let output = cmd.output().unwrap();
+            let request = server.join().unwrap();
+            let submitted: Value =
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(submitted["targets"][1]["version"], "1.1.1n");
+            assert!(output.status.success());
+            if json {
+                let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+                for (i, spec) in specs.iter().enumerate() {
+                    let row = &report["results"][i];
+                    assert_eq!(row["target"], *spec);
+                    assert_eq!(
+                        row["assessment"].get("version"),
+                        Some(&body["results"][i]["assessment"]["version"])
+                    );
+                }
+                assert_eq!(
+                    report["results"][2]["assessment"]["assessmentComplete"],
+                    false
+                );
+            } else {
+                let text = String::from_utf8(output.stdout).unwrap();
+                assert!(text.contains("3/4 complete, 1 incomplete"), "{text}");
+                assert!(text.contains("pypi:demo@1.2\nInspected version: 1.2.0"));
+                assert!(text.contains("vcpkg:openssl@1.1.1n\nInspected version: 1.1.1n#2"));
+                assert!(text.contains("Inspected version unconfirmed"));
+                assert_eq!(text.matches("Inspected version:").count(), 2);
+                assert_eq!(text.matches("No known").count(), 3);
+            }
+        }
+    }
 }
