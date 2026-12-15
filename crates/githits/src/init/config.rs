@@ -205,12 +205,12 @@ pub(super) enum Selection {
     Migrate,
 }
 
-/// A key-only mismatch selects the hosted route but still needs a write.
+/// An alias requires a write. Only an exact hosted value preserves HTTP.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Inspection {
     Duplicates(Vec<String>),
     Status(Check),
-    KeyRepair,
+    Alias { key: String, exact_hosted: bool },
 }
 
 impl Inspection {
@@ -218,12 +218,12 @@ impl Inspection {
         match self {
             Self::Status(check) => *check,
             Self::Duplicates(_) => Check::ProbeFailed,
-            Self::KeyRepair => Check::NonCanonical,
+            Self::Alias { .. } => Check::NonCanonical,
         }
     }
 }
 
-use Inspection::{KeyRepair, Status};
+use Inspection::{Alias, Status};
 
 fn classify_servers(servers: &Value, route: &Route<'_>) -> Inspection {
     let Some(servers) = servers.as_object() else {
@@ -250,10 +250,11 @@ fn classify_servers(servers: &Value, route: &Route<'_>) -> Inspection {
         } else if key != route.server_name {
             // Alias repair requires an exact value, not the broader
             // equivalence accepted for an already canonical key.
-            if route.http && route.method != Method::Cli && *entry == route.shape.entry() {
-                KeyRepair
-            } else {
-                Status(Check::NonCanonical)
+            Alias {
+                key: key.clone(),
+                exact_hosted: route.http
+                    && route.method != Method::Cli
+                    && *entry == route.shape.entry(),
             }
         } else if equivalent(entry, route.shape)
             || (route.method == Method::Cli

@@ -105,7 +105,7 @@ export type CliCheckCommand = CommandSetupCheckFields;
 interface ServerSelection {
   preserve: boolean;
   onDuplicates: (problem: FileProblem) => void;
-  onKeyRepair?: () => void;
+  onAlias?: (key: string, exact: boolean) => void;
 }
 
 /** A read-only file setup check with a pure content evaluator. */
@@ -1153,8 +1153,7 @@ export function classifyConfigSetupContent(
   if (keys.length !== 1 || !key) return "non_canonical";
   if (key !== config.serverName) {
     // Only an exact value permits inferring transport from a case variant.
-    if (deepEqual(servers[key], config.serverConfig))
-      selection?.onKeyRepair?.();
+    selection?.onAlias?.(key, deepEqual(servers[key], config.serverConfig));
     return "non_canonical";
   }
   return isEquivalentConfiguredValue(servers[key], config.serverConfig)
@@ -2190,6 +2189,8 @@ export async function executeConfigFileSetup(
           kind: "config-file",
           path: setup.configPath,
           change: fileExisted ? "updated" : "created",
+          ...(fileExisted &&
+            setup.replacedKey && { replacedKey: setup.replacedKey }),
         },
       ],
     };

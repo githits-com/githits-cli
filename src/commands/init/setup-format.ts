@@ -109,6 +109,7 @@ function wrapInitProseLine(
 export type SetupChange =
   | {
       kind: "config-file";
+      replacedKey?: string;
       path: string;
       change: "created" | "updated" | "unchanged";
     }

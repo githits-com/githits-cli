@@ -171,7 +171,7 @@ fn parses_non_json_formats_and_preserves_distinct_failure_states() {
 
 #[test]
 fn only_single_exact_hosted_values_qualify_for_key_repair() {
-    use config::Inspection::{KeyRepair, Status};
+    use config::Inspection::{Alias, Status};
     let catalog = Catalog::load();
     let paths = Paths {
         home: Path::new("home"),
@@ -196,7 +196,14 @@ fn only_single_exact_hosted_values_qualify_for_key_repair() {
                 };
                 config::inspect(false, &route, &text, Some(config::Selection::Migrate)).unwrap()
             };
-            assert_eq!(inspect(json!({(alias.clone()):entry})), KeyRepair, "{id}");
+            assert_eq!(
+                inspect(json!({(alias.clone()):entry})),
+                Alias {
+                    key: alias.clone(),
+                    exact_hosted: true
+                },
+                "{id}"
+            );
             assert_eq!(
                 inspect(json!({(alias.clone()):entry, (route.server_name):entry})),
                 Status(NonCanonical),
@@ -206,7 +213,10 @@ fn only_single_exact_hosted_values_qualify_for_key_repair() {
             custom["headers"] = json!({});
             assert_eq!(
                 inspect(json!({(alias.clone()):custom})),
-                Status(NonCanonical),
+                Alias {
+                    key: alias.clone(),
+                    exact_hosted: false
+                },
                 "{id}"
             );
             custom["disabled"] = json!(true);

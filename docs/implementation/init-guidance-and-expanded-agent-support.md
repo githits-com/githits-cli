@@ -89,7 +89,11 @@ canonical local or hosted transport. On file routes a single matching
 server name with different capitalization and an exact hosted value
 also keeps hosted transport. Setup repairs the name before reporting
 the connection as configured. Extra fields, including Amazon Q defaults,
-do not qualify for this exception. Repeated JSON or JSONC members count
+do not qualify for this exception. When a single valid, enabled alias
+needs local setup, Codex and Amazon Q use their existing user file
+editors to replace it. The exact-name add commands would create a second
+entry. The update row names the old key and the JSON change includes
+`replacedKey`. Repeated JSON or JSONC members count
 separately. Setup leaves repeated identical names alone in every mode.
 Distinct case variants require an explicit migration or manual cleanup.
 The file writer repeats the duplicate check on the source it edits so a

@@ -181,7 +181,16 @@ pub fn execute(route: &Route<'_>, action: Action, mode: super::Selection) -> Res
             Check::ProbeFailed => return Err(Error::InvalidConfig(None)),
             Check::Disabled => return Err(Error::Disabled),
             Check::Configured => return Ok(Change::Unchanged),
-            _ => route.format == ConfigFormat::Yaml && inspection == super::Inspection::KeyRepair,
+            _ => {
+                route.format == ConfigFormat::Yaml
+                    && matches!(
+                        inspection,
+                        super::Inspection::Alias {
+                            exact_hosted: true,
+                            ..
+                        }
+                    )
+            }
         }
     } else {
         false

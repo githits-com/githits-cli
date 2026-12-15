@@ -647,6 +647,7 @@ async fn plans_cover_supported_routes() {
                 let route = catalog.route(host, &paths, scope, profile);
                 for check in [Check::NotConfigured, Check::Disabled, Check::ProbeFailed] {
                     let scan = Scan {
+                        local_alias: None,
                         failed_check: None,
                         file_error: None,
                         config_path: route.as_ref().map(|route| route.path.clone()),

@@ -971,7 +971,10 @@ out of the transport-neutral tool library.
        Group summaries by the catalog server key for the active scope.
      - Codex user scope probes the canonical name through its CLI.
        In preserve mode check TOML for duplicates even on a successful
-       exact lookup. On a clean miss accept an exact key repair too.
+       exact lookup. On a clean miss accept an exact hosted key repair.
+       For a single valid, enabled alias needing local setup, Codex and
+       Amazon Q replace the entry through the existing file editor and
+       report its old key. Their exact-name adds can create a duplicate.
        Discard unrelated diagnostics from this extra file check. Never
        override a failing command probe. Have the stub read the current
        TOML so it sees the repaired key on rerun.

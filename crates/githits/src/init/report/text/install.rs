@@ -86,11 +86,19 @@ fn agent_rows<'a>(agent: &'a Agent<'_>, paths: &Paths<'_>) -> Vec<Row<'a>> {
     let mut ran = false;
     for change in changes {
         match change {
-            Change::File { path, change, .. } => rows.push(Row {
+            Change::File {
+                path,
+                change,
+                replaced_key,
+                ..
+            } => rows.push(Row {
                 retry: None,
                 label: agent.name.into(),
                 verb: change,
-                detail: paths.display(path),
+                detail: match replaced_key {
+                    Some(key) => format!("{} (replaced `{key}`)", paths.display(path)),
+                    None => paths.display(path),
+                },
             }),
             Change::Command {
                 command,
@@ -146,7 +154,10 @@ pub(in crate::init) fn sections(
     let mut skills = Vec::new();
     let mut blocks = Vec::new();
     for change in g.changes.iter().flatten() {
-        if let Change::File { kind, path, change } = change {
+        if let Change::File {
+            kind, path, change, ..
+        } = change
+        {
             let skill = *kind == "skill";
             let label = match owners.get(path).map(Vec::as_slice) {
                 Some([id]) => format!(

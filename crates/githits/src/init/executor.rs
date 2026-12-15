@@ -121,7 +121,10 @@ impl Catalog {
         } else {
             scan.profile
         };
-        let route = self.route(&self.hosts[id], paths, scope, profile)?;
+        let mut route = self.route(&self.hosts[id], paths, scope, profile)?;
+        if !removing && scan.local_alias.is_some() {
+            route.method = Method::ConfigFile;
+        }
         let checked = matches!(scan.state, State::Checked(check) if check != Check::ProbeFailed && (removing || check != Check::Disabled));
         if !checked && (!removing || route.method == Method::Cli) {
             return None;

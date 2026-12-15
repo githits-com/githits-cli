@@ -154,6 +154,8 @@ pub(super) enum Status {
 #[serde(untagged)]
 pub(super) enum Change {
     File {
+        #[serde(rename = "replacedKey", skip_serializing_if = "Option::is_none")]
+        replaced_key: Option<String>,
         kind: &'static str,
         #[serde(serialize_with = "report_path")]
         path: PathBuf,
@@ -180,8 +182,11 @@ impl Change {
             change: if ran { "ran" } else { "unchanged" },
         }
     }
-    fn config(path: PathBuf, change: file::Change) -> Self {
+    fn config(path: PathBuf, change: file::Change, alias: Option<&str>) -> Self {
         Self::File {
+            replaced_key: alias
+                .filter(|_| change == file::Change::Updated)
+                .map(str::to_owned),
             kind: "config-file",
             path,
             change: match change {
@@ -462,7 +467,7 @@ async fn install_agent<'a>(
         agent.message = Some(format!("{problem} Retry with `{retry}{suffix}`."));
         return agent;
     };
-    if route.method != Method::ConfigFile {
+    if route.method != Method::ConfigFile && scan.local_alias.is_none() {
         let detail = match id {
             "codex-cli" => "codex mcp get githits --json".into(),
             "pi" => format!(
@@ -483,7 +488,9 @@ async fn install_agent<'a>(
         agent.changes = Some(
             plan.preview()
                 .map(|step| match step {
-                    Preview::File(path) => Change::config(path.into(), file::Change::Unchanged),
+                    Preview::File(path) => {
+                        Change::config(path.into(), file::Change::Unchanged, None)
+                    }
                     Preview::Command(command) => Change::command(command, false),
                 })
                 .collect(),
@@ -501,7 +508,9 @@ async fn install_agent<'a>(
             .changes
             .into_iter()
             .map(|change| match change {
-                executor::Change::File { path, change } => Change::config(path, change),
+                executor::Change::File { path, change } => {
+                    Change::config(path, change, scan.local_alias.as_deref())
+                }
                 executor::Change::Command { command, ran } => Change::command(command, ran),
             })
             .collect(),
@@ -569,6 +578,7 @@ fn guidance(
         .changes
         .into_iter()
         .map(|item| Change::File {
+            replaced_key: None,
             kind: if item.skill { "skill" } else { "managed-block" },
             path: item.path,
             change: match item.effect {
@@ -681,7 +691,18 @@ pub(super) async fn run(
         .collect();
     if options.guidance {
         let mut guidance = guidance(&targets, paths, options, result.base(paths), json);
-        if guidance.status == Status::Skipped && result.agents.iter().any(|a| a.conflict) {
+        if guidance.status == Status::Skipped
+            && result.agents.iter().any(|a| {
+                a.conflict
+                    && guidance::Plan::new(
+                        &[(a.id, scans[a.id].profile)],
+                        options.scope,
+                        result.base(paths),
+                        false,
+                    )
+                    .has_targets()
+            })
+        {
             guidance.message = report::CONFLICT_GUIDANCE.into();
         }
         result.guidance = Some(guidance);
@@ -812,6 +833,6 @@ mod tests {
 fn report_non_utf8_project_path_after_a_write() {
     use std::os::unix::ffi::OsStrExt;
     let path = Path::new(std::ffi::OsStr::from_bytes(b"project\xff/mcp.json"));
-    let change = Change::config(path.to_owned(), file::Change::Created);
+    let change = Change::config(path.to_owned(), file::Change::Created, None);
     assert_eq!(json!(change)["path"], "project\u{fffd}/mcp.json");
 }

@@ -572,6 +572,34 @@ exit 0
                 config.write_text('// retained\n{"mcpServers":{"' + first + '":{"command":"custom"},"githits":{"url":"https://mcp.githits.com"}}}')
                 if scenario == "masked":
                     config.write_text('{"mcpServers":{"githits":{},"githits":{}},"mcpServers":null}')
+            if scenario in ("local-alias", "custom-alias", "q-conflict"):
+                codex = ids == "codex-cli"
+                config = home / (".codex/config.toml" if codex else ".aws/amazonq/mcp.json")
+                config.parent.mkdir(parents=True)
+                if codex:
+                    entry = ('command = "npx"\nargs = ["-y", "githits@latest", "mcp", "start"]\n'
+                             if scenario == "local-alias" else 'url = "https://mcp.githits.com"\ntimeout = 5\n')
+                    config.write_text("[mcp_servers.GitHits]\n" + entry)
+                else:
+                    servers = {"GitHits": {"type": "http", "url": "https://mcp.githits.com", "timeout": 60000}}
+                    if scenario == "q-conflict":
+                        servers["githits"] = {}
+                    config.write_text(json.dumps({"mcpServers": servers}))
+                stub = binaries / ("codex" if codex else "q")
+                stub.write_text("""#!/bin/sh
+if [ "$2" = add ]; then echo unexpected > "$HOME/added"; exit 1; fi
+if [ "$2" = get ]; then
+    read -r table < "$HOME/.codex/config.toml"
+    if [ "$table" = '[mcp_servers.githits]' ]; then
+        echo '{"name":"githits","transport":{"type":"stdio"}}'
+        exit 0
+    fi
+    echo "Error: No MCP server named 'githits' found." >&2
+    exit 1
+fi
+exit 0
+""")
+                stub.chmod(0o755)
             if scenario == "mixed-keys":
                 stub = binaries / "codex"
                 stub.write_text("#!/bin/sh\nexit 0\n")
@@ -703,7 +731,7 @@ exit 0
                         p.read_bytes() if p.is_file() else None
                         for tree in (home, cwd) for p in tree.rglob("*")}
             results = []
-            runs = {"guidance": 3, "migrate": 3, "codex": 3, "adapter": 2, "key": 2, "adapter-key": 2}
+            runs = {"guidance": 3, "migrate": 3, "codex": 3, "adapter": 2, "key": 2, "adapter-key": 2, "local-alias": 2, "custom-alias": 2}
             for run in range(runs.get(scenario, 1)):
                 if run == 2 and scenario == "guidance":
                     (selected / "AGENTS.md").write_bytes(b"Keep this\n")
@@ -743,6 +771,26 @@ exit 0
                     assert proc.returncode == 1 and not (home / "installed").exists()
                     assert not (home / ".pi/agent/mcp.json").exists()
                     assert "pi list" in proc.stdout.decode()
+                if scenario == "q-conflict":
+                    assert proc.returncode == 1 and before == after
+                    if structured:
+                        assert json.loads(proc.stdout)["guidance"]["message"] == "no selected tools need guidance"
+                if scenario in ("local-alias", "custom-alias"):
+                    assert proc.returncode == 0 and not (home / "added").exists()
+                    data = config.read_text()
+                    if codex:
+                        assert data.count("[mcp_servers.") == 1 and '[mcp_servers.githits]' in data and 'command = "npx"' in data
+                    else:
+                        servers = json.loads(data)["mcpServers"]
+                        assert list(servers) == ["githits"] and servers["githits"]["command"] == "npx"
+                    if run:
+                        assert before == after
+                    if structured:
+                        outcome = json.loads(proc.stdout)["outcomes"][0]
+                        assert outcome["status"] == ("already_configured" if run else "success")
+                        assert outcome["changes"][0].get("replacedKey") == (None if run else "GitHits")
+                    else:
+                        assert (b"(replaced `GitHits`)" in proc.stdout) == (run == 0)
                 if scenario == "mixed-keys" and not structured:
                     assert proc.returncode == 0
                     lines = " ".join(proc.stdout.decode().split())
@@ -861,6 +909,12 @@ exit 0
                       ("pi,claude-code", "--project --no-guidance", "adapter-key"),
                       ("pi", "--no-guidance", "adapter-key"),
                       ("codex-cli", "--no-guidance", "key"),
+                      ("codex-cli", "--no-guidance", "local-alias"),
+                      ("codex-cli", "--no-guidance", "custom-alias"),
+                      ("codex-cli", "--local --no-guidance", "custom-alias"),
+                      ("amazon-q-cli", "--no-guidance", "custom-alias"),
+                      ("amazon-q-cli", "--local --no-guidance", "custom-alias"),
+                      ("amazon-q-cli", "", "q-conflict"),
                       ("cursor,codex-cli", "--remote --no-guidance", "mixed-keys"),
                       ("gemini-cli,claude-code", "--no-guidance", "verify"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "command"),

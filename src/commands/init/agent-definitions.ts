@@ -79,6 +79,7 @@ export type InitSetupMode = InitSetupProfile | "preserve";
  * Setup configuration for agents that need config file editing.
  */
 export interface ConfigFileSetup {
+  replacedKey?: string;
   method: "config-file";
   /** Absolute path to the config file */
   configPath: string;
@@ -1270,11 +1271,18 @@ async function scanSingleAgent(
       ? { ...setup, steps: setup.steps.filter((step) => step.method !== "cli") }
       : setup;
   // Raw definitions also serve uninstall. Only setup chooses a transport.
+  let alias: string | undefined;
   const selection =
     agent.preserveTransport === undefined ||
     (config.method === "cli" && agent.id !== "amazon-q-cli")
       ? undefined
-      : { preserve: agent.preserveTransport, onDuplicates: onProblem };
+      : {
+          preserve: agent.preserveTransport,
+          onDuplicates: onProblem,
+          onAlias: (name: string) => {
+            alias = name;
+          },
+        };
   let checkStatus = await getSetupCheckStatus(
     transport(config),
     fs,
@@ -1289,10 +1297,13 @@ async function scanSingleAgent(
     agent.id === "codex-cli" &&
     scope === "user" &&
     (checkStatus === "not_configured" || checkStatus === "configured");
+  const codexMiss = codexLookup && checkStatus === "not_configured";
   if (
-    agent.preserveTransport &&
+    agent.preserveTransport !== undefined &&
     agent.mcpTransport !== "http" &&
-    (checkStatus === "non_canonical" || codexLookup)
+    (codexMiss ||
+      (agent.preserveTransport &&
+        (checkStatus === "non_canonical" || codexLookup)))
   ) {
     const remote = resolveInitAgent(
       agentDefinitions.find((candidate) => candidate.id === agent.id)!,
@@ -1310,17 +1321,20 @@ async function scanSingleAgent(
         remoteConfig.method === "cli"
           ? undefined
           : {
-              preserve: true,
+              preserve: agent.preserveTransport,
               onDuplicates: onProblem,
-              onKeyRepair: () => {
-                repairKey = true;
+              onAlias: (key, exact) => {
+                alias = key;
+                repairKey = exact;
               },
             },
       );
       if (scannedAgent.resolvedFileError?.kind === "duplicates")
         checkStatus = "probe_failed";
       else if (
-        (repairKey && checkStatus !== "configured") ||
+        (agent.preserveTransport &&
+          repairKey &&
+          checkStatus !== "configured") ||
         (!codexLookup && remoteStatus === "configured")
       ) {
         Object.assign(scannedAgent, remote, {
@@ -1336,6 +1350,20 @@ async function scanSingleAgent(
         checkStatus = remoteStatus;
       }
     }
+  }
+  // The host add commands address exact names. Use the same user file as
+  // hosted setup to replace a single alias instead of adding a second server.
+  if (
+    alias &&
+    scannedAgent.resolvedSetupConfig?.method === "cli" &&
+    ((agent.id === "codex-cli" && codexMiss) || agent.id === "amazon-q-cli") &&
+    (checkStatus === "non_canonical" || checkStatus === "not_configured")
+  ) {
+    scannedAgent.resolvedSetupConfig = {
+      ...fileConfig(fs, hosts[agent.id], "user"),
+      replacedKey: alias,
+    };
+    checkStatus = "non_canonical";
   }
   if (adapterStatus)
     checkStatus = combineSetupStatuses([adapterStatus, checkStatus]);

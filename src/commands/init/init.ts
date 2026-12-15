@@ -2700,7 +2700,14 @@ async function runInstallAgentsMode(
         setupProfile,
       )
     : null;
-  if (guidance?.status === "skipped" && agents.some(hasDuplicateServers))
+  if (
+    guidance?.status === "skipped" &&
+    getGuidanceTargetAgents(
+      agents.filter(hasDuplicateServers),
+      fileSystemService,
+      scope,
+    ).length > 0
+  )
     guidance.message = CONFLICT_GUIDANCE;
   const usableIds = new Set(
     outcomes
@@ -4388,7 +4395,11 @@ function changeToRow(
         tone: "ok",
         label: name,
         verb: change.change,
-        detail: formatConfigPath(change.path, fileSystemService),
+        detail:
+          formatConfigPath(change.path, fileSystemService) +
+          (change.kind === "config-file" && change.replacedKey
+            ? ` (replaced \`${change.replacedKey}\`)`
+            : ""),
       };
     case "command":
       return {
@@ -5917,7 +5928,11 @@ export async function initAction(
       : null;
   if (
     guidanceOutcome?.status === "skipped" &&
-    selection.mcpAgents.some(hasDuplicateServers)
+    getGuidanceTargetAgents(
+      selection.mcpAgents.filter(hasDuplicateServers),
+      fileSystemService,
+      setupScope,
+    ).length > 0
   )
     guidanceOutcome.message = CONFLICT_GUIDANCE;
   printInstallOutcomeSections(

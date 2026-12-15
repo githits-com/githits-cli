@@ -40,6 +40,7 @@ pub enum FailedCheck {
 }
 
 pub struct Scan {
+    pub local_alias: Option<String>,
     pub failed_check: Option<FailedCheck>,
     pub state: State,
     pub profile: Profile,
@@ -67,6 +68,7 @@ impl Catalog {
         let profile = requested.unwrap_or(Profile::Local);
         let available = self.availability(id, paths).await;
         let mut scan = Scan {
+            local_alias: None,
             failed_check: None,
             state: State::NotDetected,
             profile,
@@ -118,17 +120,30 @@ impl Catalog {
         let codex_lookup = id == "codex-cli"
             && scope == Scope::User
             && matches!(initial, Check::NotConfigured | Check::Configured);
-        if requested.is_none() && !route.http && (initial == Check::NonCanonical || codex_lookup) {
+        let codex_miss = codex_lookup && initial == Check::NotConfigured;
+        if !route.http
+            && (codex_miss
+                || (requested.is_none() && (initial == Check::NonCanonical || codex_lookup)))
+        {
             let remote = self
                 .route(host, paths, scope, Profile::Remote)
                 .expect("same scope as local route");
             let alternate = probe(id, host, paths, &remote, mode).await;
-            if (initial != Check::Configured && alternate.inspection == Inspection::KeyRepair)
+            if (requested.is_none()
+                && initial != Check::Configured
+                && matches!(
+                    alternate.inspection,
+                    Inspection::Alias {
+                        exact_hosted: true,
+                        ..
+                    }
+                ))
                 || (!codex_lookup && alternate.inspection == Status(Check::Configured))
             {
                 scan.profile = Profile::Remote;
                 result = alternate;
-            } else if matches!(alternate.issue, Some(FileError::Duplicates(_)))
+            } else if (codex_miss && matches!(alternate.inspection, Inspection::Alias { .. }))
+                || matches!(alternate.issue, Some(FileError::Duplicates(_)))
                 || !codex_lookup
                     && matches!(
                         alternate.inspection.check(),
@@ -139,6 +154,14 @@ impl Catalog {
             }
         }
 
+        // A case-sensitive add would leave the old entry in place.
+        if scan.profile == Profile::Local
+            && route.method == Method::Cli
+            && (codex_miss || id == "amazon-q-cli")
+            && let Inspection::Alias { key, .. } = &result.inspection
+        {
+            scan.local_alias = Some(key.clone());
+        }
         scan.failed_check = if adapter == Some(Check::ProbeFailed) {
             Some(FailedCheck::Pi(
                 available.command.clone().expect("detected Pi command"),
