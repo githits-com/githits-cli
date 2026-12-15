@@ -66,6 +66,16 @@ export function mapGitHitsServiceError(
     };
   }
 
+  if (error instanceof OAuthTimeoutError || isTokenRefreshTimeout(error)) {
+    return {
+      code: "TIMEOUT",
+      message: "The GitHits sign-in service did not respond in time.",
+      retryable: true,
+      ...(error instanceof OAuthTimeoutError && {
+        details: { timeoutMs: error.timeoutMs },
+      }),
+    };
+  }
   if (error instanceof OAuthNetworkError)
     return { code: "NETWORK", message: error.message, retryable: true };
   if (
@@ -77,9 +87,7 @@ export function mapGitHitsServiceError(
     error instanceof ExampleRequestError ||
     error instanceof ExampleResponseTimeoutError ||
     error instanceof GitHitsRequestTimeoutError ||
-    (operation === "get example" &&
-      error instanceof FetchTimeoutError &&
-      !(error instanceof OAuthTimeoutError))
+    (operation === "get example" && error instanceof FetchTimeoutError)
   ) {
     const location =
       "appUrl" in error && error.appUrl
@@ -108,14 +116,6 @@ export function mapGitHitsServiceError(
       message: operationFailureMessage(operation, error.message),
       retryable: true,
       details: { timeoutMs: error.timeoutMs },
-    };
-  }
-
-  if (isTokenRefreshTimeout(error)) {
-    return {
-      code: "TIMEOUT",
-      message: "GitHits OAuth request timed out.",
-      retryable: true,
     };
   }
 
