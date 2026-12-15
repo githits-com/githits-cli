@@ -401,47 +401,37 @@ Port the current TypeScript `githits vulns <ids...>` command. It looks up
 advisory IDs, distinct from assessing an installed version with `pkg vulns`.
 Keep the exact root help inventory check. There is no new MCP tool.
 
-1. **Typed public client.** In `githits-api`, implement one authenticated
-   `GET /v1/vulnerabilities/{id}` page with the existing transport, refresh,
-   attribution, deadlines and diagnostics. Validate the trimmed, case-sensitive
-   ID and encode it as one path segment. Reject `.` and `..` locally per ID
-   because URL normalization drops these segments. Preserve wire values and
-   opaque cursors unchanged.
-   Retain independent source and imported evidence, package-less affected
-   entries, withdrawal, display bounds, coverage, pagination and diagnostics
-   including error responses. Test the wire contract on loopback with
-   reserved characters, malformed data, ambiguous IDs and failed continuations.
-   Assume only the verified fixed response. Before the host lands, verify and
-   add GitHub project records and original OSV schema version, related IDs,
-   upstream IDs and credits against the public API extension. Require project
-   records alone to count as evidence. A failed project read must preserve
-   other evidence and include a project diagnostic. Verify lookup problems retain available
-   coverage and page counts for empty results, including unknown IDs,
-   ambiguity and typed provider failures. Do not invent
-   fields, fill gaps with defaults or route around the public API.
-2. **CLI reports.** The CLI owns this command's orchestration and presentation.
-   Reuse shared sanitization, wrapping and registry support checks through
-   narrow exports. Validate IDs before sign-in, keep order and duplicates, follow all
-   whole-group pages per ID and retain earlier evidence on continuation
-   failure, including a missing continuation cursor. Keep first-page source
-   and coverage, skip repeated acquisition diagnostics, and rebase display
-   error pointers onto accumulated package indexes. Match TypeScript message
-   text and map known status, registry and section names, including imported
-   coverage to local coverage. Preserve unfamiliar tokens. Stop on auth,
-   access denial or Terms failures and mark remaining valid IDs `notAttempted`.
-   Keep the native update check outside the lookup. Compare
-   native stdout, stderr and exit status with the TypeScript command using
-   equivalent loopback fixtures for compact and verbose text and JSON.
-   Include GHSA project-only evidence, project read failures, an invalid
-   `GITHITS_SESSION_ID` reported per valid ID, aliases, unknown and ambiguous IDs,
-   partial coverage, failed later pages, source attribution, original affected
-   indexes, fix provenance, Git ranges and narrow terminals. Require full
-   parity before exposing the command, and cover root help and parsing.
-   Compare release CLI latency, request time, count and response bytes against
-   TypeScript for a compact single-page ID and one with many package pages.
-   Check the cost of repeated source detail. Compare five and eight groups
-   per page before changing the default of five, preserving visible page
-   counts and partial-result semantics.
+Use the [typed advisory client](../implementation/rust-workspace.md)
+for each page. Match TypeScript by requesting project records only for
+`GHSA-` IDs and source metadata only for verbose reports, both on the
+first page. Keep all project constraints and patch strings independent
+of imported data. Preserve available coverage and page counts on lookup
+problems. Compare with TypeScript on development first, then on production
+after both selectors are deployed there.
+
+**CLI reports.** The CLI owns this command's orchestration and presentation.
+Reuse shared sanitization, wrapping and registry support checks through
+narrow exports. Validate IDs before sign-in, keep order and duplicates, follow all
+whole-group pages per ID and retain earlier evidence on continuation
+failure, including a missing continuation cursor. Keep first-page source
+and coverage, skip repeated acquisition diagnostics, and rebase display
+error pointers onto accumulated package indexes. Match TypeScript message
+text and map known status, registry and section names, including imported
+coverage to local coverage. Preserve unfamiliar tokens. Stop on auth,
+access denial or Terms failures and mark remaining valid IDs `notAttempted`.
+Keep the native update check outside the lookup. Compare
+native stdout, stderr and exit status with the TypeScript command using
+equivalent loopback fixtures for compact and verbose text and JSON.
+Include GHSA project-only evidence, project read failures, an invalid
+`GITHITS_SESSION_ID` reported per valid ID, aliases, unknown and ambiguous IDs,
+partial coverage, failed later pages, source attribution, original affected
+indexes, fix provenance, Git ranges and narrow terminals. Require full
+parity before exposing the command, and cover root help and parsing.
+Compare release CLI latency, request time, count and response bytes against
+TypeScript for a compact single-page ID and one with many package pages.
+Check the cost of repeated source detail. Compare five and seven groups
+per page before changing the default of five, preserving visible page
+counts and partial-result semantics.
 
 ## Phase 5: Host features
 

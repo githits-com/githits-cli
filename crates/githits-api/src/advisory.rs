@@ -16,6 +16,8 @@ pub trait AdvisoryApi: Send + Sync {
 #[derive(Debug)]
 pub struct AdvisoryRequest<'a> {
     id: &'a str,
+    /// Request original source metadata on the first page of a verbose report.
+    pub detailed: bool,
     pub limit: Option<u8>,
     pub after: Option<&'a str>,
 }
@@ -46,6 +48,7 @@ impl<'a> AdvisoryRequest<'a> {
         }
         Ok(Self {
             id,
+            detailed: false,
             limit: None,
             after: None,
         })
@@ -69,6 +72,7 @@ pub enum AdvisoryError {
 pub struct AdvisoryProblem {
     #[serde(flatten)]
     pub common: PublicProblem,
+    pub affected_packages: Option<Connection>,
     pub candidate_ids: Option<Vec<String>>,
     pub candidate_ids_truncated: Option<bool>,
     #[serde(default)]
@@ -80,10 +84,14 @@ impl AdvisoryApi for ApiClient {
         &self,
         request: AdvisoryRequest<'_>,
     ) -> Result<AdvisoryReport, AdvisoryError> {
-        if request.limit.is_some_and(|n| !(1..=8).contains(&n)) {
+        let first = request.after.is_none();
+        let projects = first && request.id.starts_with("GHSA-");
+        let metadata = first && request.detailed;
+        let max = if projects { 7 } else { 8 };
+        if request.limit.is_some_and(|n| !(1..=max).contains(&n)) {
             return Err(ApiError::InvalidRequest {
                 code: Some("VALIDATION_ERROR".into()),
-                detail: Some("limit must be in the range 1-8.".into()),
+                detail: Some(format!("limit must be in the range 1-{max}.")),
             }
             .into());
         }
@@ -96,6 +104,15 @@ impl AdvisoryApi for ApiClient {
         }
         let url = self.url(["v1", "vulnerabilities", request.id])?;
         let mut call = self.http.get(url.clone());
+        let fields = match (metadata, projects) {
+            (true, true) => Some("advisory.source_metadata,github_project_records"),
+            (true, false) => Some("advisory.source_metadata"),
+            (false, true) => Some("github_project_records"),
+            (false, false) => None,
+        };
+        if let Some(fields) = fields {
+            call = call.query(&[("fields", fields)]);
+        }
         if let Some(limit) = request.limit {
             call = call.query(&[("limit", limit)]);
         }
@@ -113,6 +130,26 @@ impl AdvisoryApi for ApiClient {
         if report.requested_id != request.id {
             return Err(ApiError::MalformedResponse.into());
         }
+        if metadata
+            && report
+                .advisory
+                .as_ref()
+                .is_some_and(|source| source.source_metadata.is_none())
+        {
+            return Err(ApiError::MalformedResponse.into());
+        }
+        if let Some(records) = &report.github_project_records {
+            if records.iter().any(|record| record.osv_id != request.id) {
+                return Err(ApiError::MalformedResponse.into());
+            }
+        } else if projects
+            && !report
+                .diagnostics
+                .iter()
+                .any(|d| d.section == "github_project")
+        {
+            return Err(ApiError::MalformedResponse.into());
+        }
         Ok(report)
     }
 }
@@ -123,6 +160,8 @@ impl AdvisoryApi for ApiClient {
 #[derive(Debug, Deserialize)]
 pub struct AdvisoryReport {
     pub requested_id: String,
+    /// A selected empty array is a checked result. A failed read has a project diagnostic.
+    pub github_project_records: Option<Vec<ProjectRecord>>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub advisory: Option<SourceAdvisory>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -132,6 +171,7 @@ pub struct AdvisoryReport {
 
 #[derive(Debug, Deserialize)]
 pub struct SourceAdvisory {
+    pub source_metadata: Option<SourceMetadata>,
     pub osv_id: String,
     pub aliases: Vec<String>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -148,6 +188,50 @@ pub struct SourceAdvisory {
     pub references: Vec<Reference>,
     pub affected: Vec<Affected>,
     pub content_safety: ContentSafety,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SourceMetadata {
+    pub schema_version: String,
+    pub related_ids: Vec<String>,
+    pub upstream_ids: Vec<String>,
+    pub credits: Vec<Credit>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Credit {
+    pub name: String,
+    pub contact: Vec<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub r#type: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProjectRecord {
+    pub osv_id: String,
+    pub source_url: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub summary: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub withdrawn_at: Option<String>,
+    pub affected: Vec<ProjectAffected>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProjectAffected {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub package: Option<ProjectPackage>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub vulnerable_version_range: Option<String>,
+    /// An empty string explicitly declares no listed patch.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub patched_versions: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProjectPackage {
+    pub ecosystem: String,
+    pub name: String,
 }
 
 #[derive(Debug, Deserialize)]

@@ -18,6 +18,7 @@ const REPORT: &str = r#"{
       {"type":"GIT","repo":"https://example.test/repo","events":[{"introduced":"0","fixed":null,"limit":null,"last_affected":null},{"introduced":null,"last_affected":"abcd","fixed":null,"limit":null}]}]}],
     "content_safety":{"filtered":false,"modifications":[]}
   },
+  "github_project_records":[],
   "affected_packages":{
     "entries":[{"package":{"name":"lib","registry":"npm","ecosystem":"npm"},
       "source_evidence":{"osv_id":"GHSA-source","source_url":"https://example.test/source","modified_at":"2025-01-01",
@@ -48,10 +49,11 @@ async fn fetches_one_whole_page_and_preserves_independent_evidence() {
     let received = wire.await.unwrap();
     assert_eq!(
         received.lines().next().unwrap(),
-        "GET /v1/vulnerabilities/GHSA-%CE%B1%2Fpart%3Fx%231%252F HTTP/1.1"
+        "GET /v1/vulnerabilities/GHSA-%CE%B1%2Fpart%3Fx%231%252F?fields=github_project_records HTTP/1.1"
     );
     assert!(received.contains(&format!("authorization: Bearer {LOCAL_TOKEN}")));
     let original = report.advisory.unwrap();
+    assert!(report.github_project_records.unwrap().is_empty());
     assert_eq!(original.osv_id, "GHSA-source");
     assert!(original.withdrawn_at.is_some());
     assert!(original.affected[0].package.is_none());
@@ -132,7 +134,7 @@ async fn validates_page_parameters_before_loading_credentials() {
 #[tokio::test]
 async fn continuation_diagnostics_and_opaque_cursor_survive_a_stale_page() {
     let (url, wire) = server(400, r#"{"code":"VALIDATION_ERROR","detail":"Stale page","retryable":false,"diagnostics":[{"section":"affected_packages","code":"STALE","message":"Restart","retryable":false,"candidate_ids":null,"candidate_ids_truncated":null,"path":null}]}"#).await;
-    let mut request = AdvisoryRequest::new("id").unwrap();
+    let mut request = AdvisoryRequest::new("GHSA-id").unwrap();
     request.after = Some(" +/=?& ");
     request.limit = Some(8);
     let Err(AdvisoryError::Problem(problem)) = client(url).advisory(request).await else {
@@ -157,7 +159,7 @@ async fn retains_ambiguity_candidates_and_retry_headers() {
     for (status, body) in [
         (
             422,
-            r#"{"code":"AMBIGUOUS_VULNERABILITY_ID","detail":"Choose","candidate_ids":["A","B"],"candidate_ids_truncated":true}"#,
+            r#"{"code":"AMBIGUOUS_VULNERABILITY_ID","detail":"Choose","candidate_ids":["A","B"],"candidate_ids_truncated":true,"affected_packages":{"entries":[],"page_info":{"total_count":0,"has_next_page":false,"end_cursor":null},"coverage":{"source_status":"ambiguous","imported_status":"available"}}}"#,
         ),
         (
             429,
@@ -173,6 +175,9 @@ async fn retains_ambiguity_candidates_and_retry_headers() {
         };
         wire.await.unwrap();
         if status == 422 {
+            let connection = problem.affected_packages.unwrap();
+            assert_eq!(connection.page_info.total_count, 0);
+            assert_eq!(connection.coverage.source_status, "ambiguous");
             assert_eq!(problem.candidate_ids.unwrap(), ["A", "B"]);
             assert_eq!(problem.candidate_ids_truncated, Some(true));
         } else {
@@ -219,4 +224,137 @@ fn explicit_nulls_are_distinct_from_missing_evidence() {
             "{pointer}/{key}"
         );
     }
+}
+
+#[tokio::test]
+async fn selected_projects_limit_the_first_page_before_credentials() {
+    let api = ApiClient::new(
+        Url::parse("http://127.0.0.1:1").unwrap(),
+        || panic!("unexpected credential read"),
+        |_| {},
+    )
+    .unwrap();
+    let mut request = AdvisoryRequest::new("GHSA-example").unwrap();
+    request.limit = Some(8);
+    assert!(matches!(api.advisory(request).await,
+        Err(AdvisoryError::Transport(ApiError::InvalidRequest {detail: Some(reason), ..})) if reason.contains("1-7")));
+}
+
+#[tokio::test]
+async fn verbose_first_page_preserves_metadata_and_project_evidence() {
+    let (url, wire) = server(200,r#"{
+      "requested_id":"GHSA-example","affected_packages":null,"diagnostics":[],
+      "advisory":{"osv_id":"GHSA-example","aliases":[],"summary":null,"details":null,
+        "source_url":"https://example.test/source","published_at":null,"modified_at":"2025-01-02","withdrawn_at":null,
+        "severity":[],"references":[],"affected":[],"content_safety":{"filtered":false,"modifications":[]},
+        "source_metadata":{"schema_version":"1.7.0","related_ids":["B","A"],"upstream_ids":["Z"],
+        "credits":[{"name":"Author","contact":["https://example.test/contact"],"type":null}]}},
+      "github_project_records":[{"osv_id":"GHSA-example","source_url":"https://example.test/project",
+        "summary":null,"withdrawn_at":null,"affected":[{"package":{"ecosystem":"npm","name":"lib"},
+        "vulnerable_version_range":"< 2","patched_versions":""},{"package":null,"vulnerable_version_range":null,"patched_versions":null}]}]
+    }"#).await;
+    let mut request = AdvisoryRequest::new("GHSA-example").unwrap();
+    request.detailed = true;
+    request.limit = Some(7);
+    let response = client(url).advisory(request).await.unwrap();
+    assert_eq!(
+        wire.await.unwrap().lines().next().unwrap(),
+        "GET /v1/vulnerabilities/GHSA-example?fields=advisory.source_metadata%2Cgithub_project_records&limit=7 HTTP/1.1"
+    );
+    let metadata = response.advisory.unwrap().source_metadata.unwrap();
+    assert_eq!(metadata.schema_version, "1.7.0");
+    assert_eq!(metadata.related_ids, ["B", "A"]);
+    assert_eq!(metadata.upstream_ids, ["Z"]);
+    assert_eq!(
+        metadata.credits[0].contact,
+        ["https://example.test/contact"]
+    );
+    let project = &response.github_project_records.unwrap()[0];
+    assert_eq!(project.affected[0].patched_versions.as_deref(), Some(""));
+    assert_eq!(project.affected[0].package.as_ref().unwrap().name, "lib");
+    assert!(project.affected[1].patched_versions.is_none());
+}
+
+#[tokio::test]
+async fn first_page_fields_depend_on_id_and_detail_and_are_never_repeated() {
+    for (id, detailed, after, suffix) in [
+        ("CVE-id", false, None, ""),
+        ("ghsa-id", true, None, "?fields=advisory.source_metadata"),
+        ("GHSA-id", true, Some("cursor"), "?after=cursor"),
+    ] {
+        let (url, wire) = server(404, r#"{"code":"NOT_FOUND","detail":"unknown"}"#).await;
+        let mut request = AdvisoryRequest::new(id).unwrap();
+        request.detailed = detailed;
+        request.after = after;
+        assert!(matches!(
+            client(url).advisory(request).await,
+            Err(AdvisoryError::Problem(_))
+        ));
+        assert_eq!(
+            wire.await.unwrap().lines().next().unwrap(),
+            format!("GET /v1/vulnerabilities/{id}{suffix} HTTP/1.1")
+        );
+    }
+}
+
+#[tokio::test]
+async fn preserves_project_only_results_and_diagnosed_failures() {
+    let (url, wire) = server(200, r#"{"requested_id":"GHSA-id","advisory":null,"affected_packages":null,"diagnostics":[],
+        "github_project_records":[{"osv_id":"GHSA-id","source_url":"https://example.test/project","summary":null,"withdrawn_at":null,"affected":[]}]}"#).await;
+    let report = client(url)
+        .advisory(AdvisoryRequest::new("GHSA-id").unwrap())
+        .await
+        .unwrap();
+    wire.await.unwrap();
+    assert_eq!(report.github_project_records.unwrap()[0].osv_id, "GHSA-id");
+    let (url, wire) = server(200, r#"{"requested_id":"GHSA-id","advisory":null,"affected_packages":{"entries":[],"coverage":{"source_status":"not_found","imported_status":"available"},"page_info":{"total_count":0,"end_cursor":null,"has_next_page":false}},
+      "github_project_records":null,"diagnostics":[{"section":"github_project","code":"UPSTREAM_ERROR","message":"Unavailable","retryable":true,"candidate_ids":null,"candidate_ids_truncated":null,"path":"/github_project_records"}]}"#).await;
+    let report = client(url)
+        .advisory(AdvisoryRequest::new("GHSA-id").unwrap())
+        .await
+        .unwrap();
+    wire.await.unwrap();
+    assert!(report.github_project_records.is_none());
+    assert_eq!(report.diagnostics[0].section, "github_project");
+    assert_eq!(report.affected_packages.unwrap().page_info.total_count, 0);
+}
+
+#[tokio::test]
+async fn missing_selected_evidence_is_not_a_valid_success() {
+    for (id, detailed, body) in [
+        (
+            "GHSA-id",
+            false,
+            r#"{"requested_id":"GHSA-id","advisory":null,"affected_packages":null,"diagnostics":[]}"#,
+        ),
+        ("GHSA-α/part?x#1%2F", true, REPORT),
+    ] {
+        let (url, wire) = server(200, body).await;
+        let mut request = AdvisoryRequest::new(id).unwrap();
+        request.detailed = detailed;
+        assert!(matches!(
+            client(url).advisory(request).await,
+            Err(AdvisoryError::Transport(ApiError::MalformedResponse))
+        ));
+        wire.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn rejects_project_evidence_for_a_different_id_even_when_the_request_id_matches() {
+    let (url, wire) = server(
+        200,
+        r#"{"requested_id":"GHSA-A","advisory":null,"affected_packages":null,"diagnostics":[],
+            "github_project_records":[{"osv_id":"GHSA-a","source_url":"https://example.test/other",
+            "summary":null,"withdrawn_at":null,"affected":[]}]}"#,
+    )
+    .await;
+    let result = client(url)
+        .advisory(AdvisoryRequest::new("GHSA-A").unwrap())
+        .await;
+    wire.await.unwrap();
+    assert!(matches!(
+        result,
+        Err(AdvisoryError::Transport(ApiError::MalformedResponse))
+    ));
 }

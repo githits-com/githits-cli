@@ -113,11 +113,17 @@ The `githits_api::advisory` module reads source advisory IDs independently
 of package-version assessments. `AdvisoryRequest::new` trims and validates
 one case-sensitive ID before authentication. `AdvisoryApi::advisory` returns
 one page of whole package groups from `GET /v1/vulnerabilities/{id}`.
-The caller supplies an optional group limit (1–8, default 5) and the original
-opaque cursor. Preserve source evidence, imported associations and coverage
-separately. An empty page does not establish safety. Lookup problems carry
-public diagnostics and any ambiguity candidates alongside the common
-problem fields.
+The client requires an API with both advisory selectors. The first page
+selects `github_project_records` for case-sensitive `GHSA-`
+IDs and `advisory.source_metadata` for detailed reports. Continuations
+pass the original opaque cursor and omit both additions. The default is
+five package groups. The API accepts up to seven with project records
+and eight otherwise. Keep project declarations, source evidence and
+imported associations separate. Project records alone can establish a
+match. An empty project array means no exact matches, while a failed
+project read has a `github_project` diagnostic. An empty package page
+does not establish safety. Lookup problems retain available package
+counts and coverage, public diagnostics and ambiguity candidates.
 
 The binary supplies API client attribution when it opens a client. For MCP
 tools, it scopes the agent identity supplied by `rmcp` to the current tool
