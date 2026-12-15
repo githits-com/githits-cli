@@ -158,8 +158,9 @@ a complete response, that becomes a product decision before any limit is added.
   without a child selection, which keeps backend memory bounded. `TEXT` matches
   today's text projection (positions, heading, source, URL, bounded text and
   context, classification tier, kind and ambiguity). `FULL` adds commits,
-  `sourcePosition`, full statement and context text, confidences, model and
-  formulation. Clients always pass `detail` explicitly and validate every item
+  `sourcePosition`, full statement and context text, confidences, model,
+  formulation, and nullable classification `fix` and `security` flags (additive
+  keys kept in parity fixtures; no rendering change). Clients always pass `detail` explicitly and validate every item
   with the existing statement schema; unknown keys are ignored, and missing
   required keys, wrong types or unknown enum values are protocol errors. The
   backend documents the keys in the schema and covers them with a contract test.
