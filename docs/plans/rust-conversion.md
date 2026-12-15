@@ -1167,13 +1167,25 @@ out of the transport-neutral tool library.
          including mixed and failed setup and TypeScript guided and
          CLI skills success and failure. Update the setup output contract
          and add a CLI patch fragment with no MCP package change.
-     - **Two small TypeScript corrections after sign-in.** Exclude
-       guidance failures from the number of failed MCP tools while
-       retaining failure status and the guidance row. Compose only
-       the dependencies needed by init in the container. Share credential
-       resolution without constructing search or source clients. Verify
-       malformed URLs for those unused clients cannot stop setup and
-       direct commands still validate before automatic sign-in.
+     - **TypeScript terminal sign-in dependencies.** Setup can fail on
+       unused search or source URLs before writing a local MCP entry.
+       In `src/container.ts` give init its own composition from the same
+       local dependencies and credential provider. Share the existing
+       token lookup and missing-session metadata cleanup with direct CLI
+       requests. Keep the setup refresh policy and save warning. Skip
+       the search and source factories. Keep direct requests validating
+       both endpoints before token resolution and automatic sign-in.
+       Preserve proxy, environment and MCP namespace checks for terminal
+       sign-in and the existing bypass for skipped or hosted-only setup.
+       Test each unused malformed URL independently in the container and
+       built CLI with isolated home, synthetic override and repeated
+       Cline setup. Verify the MCP URL still matters, direct requests
+       still reject invalid endpoints, and local MCP and staged setup
+       keep their existing validation order. Update the configuration
+       contract and add a CLI patch fragment.
+     - **TypeScript failure count.** Exclude guidance failures from
+       the number of failed MCP tools while retaining failure status
+       and the guidance row.
      - Compare the built TypeScript CLI and release binary in isolated
        Unix PTYs at narrow and standard widths. Check stable text, streams,
        exit status, stub commands and file snapshots on first and repeat
