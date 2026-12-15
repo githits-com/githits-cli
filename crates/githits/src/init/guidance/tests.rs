@@ -19,8 +19,8 @@ fn link_dir(target: &Path, link: &Path) {
     assert!(
         Command::new("cmd.exe")
             .args(["/d", "/c", "mklink", "/J"])
-            .arg(link)
-            .arg(target)
+            .arg(link.components().collect::<PathBuf>())
+            .arg(target.components().collect::<PathBuf>())
             .output()
             .unwrap()
             .status
@@ -511,4 +511,20 @@ fn historical_cleanup_keeps_intermediate_links_needed_by_active_skill() {
     success(plan.install());
     assert!(active.exists());
     assert_eq!(status("junie", User, Remote, base), "already_configured");
+}
+
+#[test]
+fn parent_file_means_no_skill_to_remove() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    write(&base.join(".junie"), "unrelated");
+    assert!(
+        success(Plan::uninstall(&["junie"], &[], User, base))
+            .iter()
+            .all(|effect| *effect == Effect::Unchanged)
+    );
+    assert_eq!(
+        fs::read_to_string(base.join(".junie")).unwrap(),
+        "unrelated"
+    );
 }

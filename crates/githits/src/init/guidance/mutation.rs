@@ -257,7 +257,14 @@ fn remove_skill(path: &Path, files: super::Files, removed: &mut Vec<PathBuf>) ->
         let parent = file.parent().unwrap();
         match links::unlink(&file) {
             Ok(()) => removed.push(file.clone()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
             Err(err) => return Err(err),
         }
         if parent != dir && !links::linked(parent) {
