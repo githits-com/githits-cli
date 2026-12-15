@@ -981,9 +981,22 @@ out of the transport-neutral tool library.
    - **Paired command-backed user key repair.** Immediately after the
      file routes, prevent Claude Code and Gemini user setup from adding
      a second server when an exact hosted value has a different key
-     spelling. Keep host-owned writes and legacy cleanup. Verify the
-     single entry, actual command order, failure recovery and repeat
-     setup with isolated stubs in both hosts.
+     spelling. Accept exact `{type:"http",url}` and, for Gemini, the
+     older `{httpUrl}`. Preserve hosted by default. Explicit local or
+     remote replaces the old key with the requested transport. Leave
+     handling of duplicates, disabled, malformed and custom entries
+     unchanged. Assume host commands address exact names. Verify this
+     with stubs without relying on command exit alone.
+     - Keep legacy cleanup, then recheck the original key and value.
+       Remove the actual spelling with the host's user command and
+       confirm absence before adding canonical `githits`. Never add a
+       second server, even temporarily. Verify one canonical entry.
+     - If add fails after removal, say the hosted entry was removed,
+       show the exact command to restore it and give the scoped retry.
+       Test failed removal, failed add, misleading already-exists
+       responses, both Gemini forms, all profiles, custom homes, repeat
+       setup and command order in both hosts. Render for audit, update
+       the setup contract and include a CLI patch fragment.
    - Expose the install and JSON flags in native help, document the
      staged command in the Rust workspace guide and add a native-only
      changes fragment with no npm impact.
