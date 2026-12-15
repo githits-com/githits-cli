@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { withCleanup } from "./verify.ts";
+import { withCleanup } from "./smoke-cleanup.ts";
 
 it("keeps the original rehearsal failure first when cleanup also fails", async () => {
   const launch = new Error("empty PowerShell output");

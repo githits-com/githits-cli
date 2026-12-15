@@ -13,6 +13,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { withMcpClient } from "../mcp-call.ts";
+import { withCleanup } from "../smoke-cleanup.ts";
 import { digest, type Target } from "./collect.ts";
 import { createInstall, type Install } from "./launch.ts";
 import { startRegistry } from "./registry.ts";
@@ -48,24 +49,6 @@ async function modules(install: Install, kind: string): Promise<string> {
   assert.equal(keys.length, 1);
   assert(keys[0]);
   return join(cache, keys[0], "node_modules");
-}
-
-/** A locked rehearsal directory must not hide a launch failure on Windows. */
-export async function withCleanup(
-  run: () => Promise<void>,
-  cleanup: () => Promise<void>,
-): Promise<void> {
-  const failures: unknown[] = [];
-  for (const step of [run, cleanup]) {
-    try {
-      await step();
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1)
-    throw new AggregateError(failures, "Rehearsal and cleanup failed");
 }
 
 export async function verify(

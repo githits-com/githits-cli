@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { shellQuote } from "../packages/mcp/src/shared/shell-quote.ts";
 import { withMcpClient } from "./mcp-call.ts";
+import { withCleanup } from "./smoke-cleanup.ts";
 import { createIsolatedSmokeEnvironment } from "./smoke-environment.ts";
 import {
   appendCliArgs,
@@ -39,6 +40,16 @@ const targets = npm
       native,
     ];
 
+const registry = process.env.npm_config_registry;
+const proxy = process.env.HTTPS_PROXY;
+if (npm) {
+  const local = /^http:\/\/127\.0\.0\.1:\d+$/;
+  ok(
+    registry && local.test(registry) && proxy && local.test(proxy),
+    "The npm rehearsal requires a loopback registry and proxy",
+  );
+}
+
 const isolated = createIsolatedSmokeEnvironment("githits-session-smoke-", {
   PATH: process.env.PATH,
   SystemRoot: process.env.SystemRoot,
@@ -59,31 +70,10 @@ const api = Bun.serve({
     return new Response(null, { status: 401 });
   },
 });
-// An isolated npm prefix and cache come from the parent rehearsal. Observe
+// Only the npm cache comes from the parent rehearsal. Observe
 // the parent at the JS entry itself so npm's own wrapper processes count.
 const caller = join(isolated.root, "caller");
 const observer = join(isolated.root, "observe.cjs");
-if (npm)
-  writeFileSync(
-    observer,
-    `
-  const fs = require("node:fs");
-  if (process.argv[1] && require("node:path").basename(fs.realpathSync(process.argv[1]))==="cli.js")
-    fs.writeFileSync(${JSON.stringify(caller)},String(process.ppid));
-`,
-  );
-const registry = process.env.npm_config_registry;
-const proxy = process.env.HTTPS_PROXY;
-if (npm) {
-  const local = /^http:\/\/127\.0\.0\.1:\d+$/;
-  ok(
-    registry && local.test(registry) && proxy && local.test(proxy),
-    "The npm rehearsal requires a loopback registry and proxy",
-  );
-  // npm 10 scans this isolated global library before resolving npx.
-  if (process.platform !== "win32")
-    mkdirSync(join(isolated.root, "prefix", "lib"), { recursive: true });
-}
 const env = {
   ...isolated.env,
   ...(npm
@@ -283,11 +273,28 @@ async function checkPosixTerminals(): Promise<void> {
   await terminalSession("posix-explicit-override");
 }
 
-try {
+await withCleanup(checkSession, async () => {
+  await api.stop(true);
+  isolated.cleanup();
+});
+
+async function checkSession(): Promise<void> {
+  if (npm) {
+    // npm 10 scans this isolated global library before resolving npx.
+    const prefix = join(isolated.root, "prefix");
+    mkdirSync(process.platform === "win32" ? prefix : join(prefix, "lib"), {
+      recursive: true,
+    });
+    writeFileSync(
+      observer,
+      `
+  const fs = require("node:fs");
+  if (process.argv[1] && require("node:path").basename(fs.realpathSync(process.argv[1]))==="cli.js")
+    fs.writeFileSync(${JSON.stringify(caller)},String(process.ppid));
+`,
+    );
+  }
   if (posix) await checkPosixTerminals();
   else await checkParentAndMarkers();
   console.log("Session attribution CLI and MCP wire checks passed");
-} finally {
-  await api.stop(true);
-  isolated.cleanup();
 }
