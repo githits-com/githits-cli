@@ -154,7 +154,9 @@ async fn execute<'a>(
     }
     report::sections(catalog, paths, &result, &selection.guidance);
     let shared = shared_guidance(&result, paths, &entries, scans);
-    ui.complete(&result, &selection, auth.as_ref(), shared);
+    ui.summary(&result, shared);
+    let hosts = super::host_auth::Hosted::selected(catalog, &result, &selection);
+    ui.complete(&result, hosts, auth.as_ref());
     if result.failed() {
         ExitCode::FAILURE
     } else {

@@ -1,0 +1,168 @@
+[
+  [
+    "codex",
+    "[{\"name\": \"other\"}, {\"name\": \"githits\", \"enabled\": true, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"not_logged_in\"}]",
+    "required"
+  ],
+  [
+    "codex",
+    "[{\"name\": \"other\"}, {\"name\": \"githits\", \"enabled\": true, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"bearer_token\"}]",
+    "authenticated"
+  ],
+  [
+    "codex",
+    "[{\"name\": \"other\"}, {\"name\": \"githits\", \"enabled\": true, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"o_auth\"}]",
+    "authenticated"
+  ],
+  [
+    "codex",
+    "[{\"name\": \"other\"}, {\"name\": \"githits\", \"enabled\": true, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"unsupported\"}]",
+    "unknown"
+  ],
+  [
+    "codex",
+    "[{\"name\": \"other\"}, {\"name\": \"githits\", \"enabled\": true, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"unknown\"}]",
+    "unknown"
+  ],
+  [
+    "codex",
+    "[{\"name\": \"githits\", \"enabled\": true, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"o_auth\"}, {\"name\": \"githits\", \"enabled\": true, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"o_auth\"}]",
+    "unknown"
+  ],
+  [
+    "codex",
+    "{\"name\": \"githits\", \"enabled\": true, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"o_auth\"}",
+    "unknown"
+  ],
+  [
+    "codex",
+    "[{\"name\": \"GitHits\", \"enabled\": true, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"o_auth\"}]",
+    "unknown"
+  ],
+  [
+    "codex",
+    "[{\"name\": \"githits\", \"enabled\": false, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"o_auth\"}]",
+    "unknown"
+  ],
+  [
+    "codex",
+    "[{\"name\": \"githits\", \"enabled\": 1, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"o_auth\"}]",
+    "unknown"
+  ],
+  [
+    "codex",
+    "[{\"name\": \"githits\", \"enabled\": true, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com/\"}, \"auth_status\": \"o_auth\"}]",
+    "unknown"
+  ],
+  [
+    "codex",
+    "[{\"name\": \"githits\", \"enabled\": true, \"transport\": {\"type\": \"stdio\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"o_auth\"}]",
+    "unknown"
+  ],
+  [
+    "codex",
+    "\u001b[34m[{\"name\": \"githits\", \"enabled\": true, \"transport\": {\"type\": \"streamable_http\", \"url\": \"https://mcp.githits.com\"}, \"auth_status\": \"o_auth\"}]\u001b[0m",
+    "authenticated"
+  ],
+  ["codex", "invalid", "unknown"],
+  [
+    "claude",
+    "githits:\r\n Scope: User config (all projects)\r\n Status: Connected\r\n Type: http\r\n URL: https://mcp.githits.com\r\nother:\n Status: Failed",
+    "authenticated"
+  ],
+  [
+    "claude",
+    "githits:\r\n Scope: User config (all projects)\r\n Status: ✓ Connected\r\n Type: http\r\n URL: https://mcp.githits.com\r\nother:\n Status: Failed",
+    "authenticated"
+  ],
+  [
+    "claude",
+    "githits:\r\n Scope: User config (all projects)\r\n Status: ! Needs authentication\r\n Type: http\r\n URL: https://mcp.githits.com\r\nother:\n Status: Failed",
+    "required"
+  ],
+  [
+    "claude",
+    "githits:\r\n Scope: User config (all projects)\r\n Status: ⚠ Needs authentication\r\n Type: http\r\n URL: https://mcp.githits.com\r\nother:\n Status: Failed",
+    "required"
+  ],
+  [
+    "claude",
+    "githits:\r\n Scope: User config (all projects)\r\n Status: Disconnected\r\n Type: http\r\n URL: https://mcp.githits.com\r\nother:\n Status: Failed",
+    "unknown"
+  ],
+  [
+    "claude",
+    "githits:\r\n Scope: User config (all projects)\r\n Status: ✔ Connected\r\n Type: http\r\n URL: https://mcp.githits.com\r\ngithits:\r\n Scope: User config (all projects)\r\n Status: ✔ Connected\r\n Type: http\r\n URL: https://mcp.githits.com\r\n",
+    "unknown"
+  ],
+  [
+    "claude",
+    "githits:\r\n Scope: Project config (all projects)\r\n Status: ✔ Connected\r\n Type: http\r\n URL: https://mcp.githits.com\r\n",
+    "unknown"
+  ],
+  [
+    "claude",
+    "githits:\r\n Scope: User config (all projects)\r\n Status: ✔ Connected\r\n Type: http\r\n URL: https://mcp.githits.com/\r\n",
+    "unknown"
+  ],
+  [
+    "claude",
+    "githits:\r\n Scope: User config (all projects)\r\n Status: ✔ Connected\r\n Type: http\r\n URL: https://mcp.githits.com\r\n Status: Connected",
+    "unknown"
+  ],
+  [
+    "claude",
+    "githits:\r\n Scope: User config (all projects)\r\n Status: ✔ Connected\r\n Type: sse\r\n URL: https://mcp.githits.com\r\n",
+    "unknown"
+  ],
+  [
+    "claude",
+    "GitHits:\r\n Scope: User config (all projects)\r\n Status: ✔ Connected\r\n Type: http\r\n URL: https://mcp.GitHits.com\r\n",
+    "unknown"
+  ],
+  [
+    "claude",
+    "githits:\r\n Scope: User config (all projects)\r\n Status: ✔ Connected\r\n other:\n Type: http\r\n URL: https://mcp.githits.com\r\n",
+    "unknown"
+  ],
+  [
+    "named",
+    "│ ● \u001b[31m✗ GitHits not authenticated\u001b[0m\n\n│ https://mcp.githits.com\n",
+    "required"
+  ],
+  [
+    "named",
+    "│ ● \u001b[31m✗ GitHits expired\u001b[0m\n\n│ https://mcp.githits.com\n",
+    "required"
+  ],
+  [
+    "named",
+    "│ ● \u001b[31m✗ GitHits authenticated\u001b[0m\n\n│ https://mcp.githits.com\n",
+    "authenticated"
+  ],
+  [
+    "named",
+    "│ ● \u001b[31m✗ GitHits unknown\u001b[0m\n\n│ https://mcp.githits.com\n",
+    "unknown"
+  ],
+  [
+    "named",
+    "│ ● \u001b[31m✗ GitHits not authenticated\u001b[0m\n\n│ https://mcp.githits.com\n│ ● \u001b[31m✗ GitHits not authenticated\u001b[0m\n\n│ https://mcp.githits.com\n",
+    "unknown"
+  ],
+  [
+    "named",
+    "│ ● \u001b[31m✗ GitHits not authenticated\u001b[0m\n\n│ https://mcp.githits.com/\n",
+    "unknown"
+  ],
+  [
+    "named",
+    "│ ● \u001b[31m✗ githits not authenticated\u001b[0m\n\n│ https://mcp.githits.com\n",
+    "unknown"
+  ],
+  [
+    "named",
+    "│ ● \u001b[31m✗ GitHits not authenticated\u001b[0m\n\nother\nhttps://mcp.githits.com\n",
+    "unknown"
+  ]
+]

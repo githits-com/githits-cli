@@ -25,6 +25,14 @@ mod executor;
 #[cfg(test)]
 mod executor_tests;
 mod guidance;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "guided prompts supply hosted sign-in consent in the next increment"
+    )
+)]
+mod host_auth;
 mod install;
 mod report;
 mod status;

@@ -1,6 +1,7 @@
 use super::*;
 use crate::auth::setup::Outcome;
 use crate::init::{
+    host_auth::Hosted,
     status::{Check, Scan, State},
     terminal::Selection,
 };
@@ -411,13 +412,21 @@ impl<'a> Terminal<'a> {
         }
     }
 
-    pub fn complete(
-        &self,
-        result: &Install<'_>,
-        selected: &Selection<'_>,
-        auth: Option<&Outcome>,
-        shared: bool,
-    ) {
+    pub fn host_heading(&self, label: &str) {
+        println!("\n  {}", self.p.style(label, 1));
+    }
+
+    pub fn host_cancelled(&self) {
+        println!();
+        self.p
+            .prose("  Sign-in cancelled. Your GitHits configuration is saved.");
+    }
+
+    pub fn host_line(&self, name: &str, message: &str) {
+        self.p.prose(&format!("  {name}: {message}"));
+    }
+
+    pub fn summary(&self, result: &Install<'_>, shared: bool) {
         let p = &self.p;
         let count = |status| result.agents.iter().filter(|a| a.status == status).count();
         let configured = count(Status::Success);
@@ -445,15 +454,17 @@ impl<'a> Terminal<'a> {
         } else if !result.agents.is_empty() {
             install::summary(p, self.catalog, result, configured > 0);
         }
-        let mut remote: IndexSet<_> = result.remote().map(|a| (a.id, a.name)).collect();
-        for &(id, profile) in &selected.guidance {
-            let host = &self.catalog.hosts[id];
-            if !selected.mcp.contains(&id) && host.http(profile) {
-                remote.insert((id, &host.name));
-            }
-        }
+    }
+
+    pub fn complete(&self, result: &Install<'_>, hosts: Hosted<'_>, auth: Option<&Outcome>) {
+        let p = &self.p;
+        let failed = result.failed();
+        let project = self.options.scope == Scope::Project;
+        let remote = hosts.remaining;
         let local = result.agents.iter().any(|a| !a.hosted);
-        let ready = matches!(auth, Some(Outcome::AlreadySignedIn | Outcome::SignedIn));
+        let hosted_ready = !hosts.authenticated.is_empty() && remote.is_empty() && !local;
+        let ready =
+            hosted_ready || matches!(auth, Some(Outcome::AlreadySignedIn | Outcome::SignedIn));
         let correction = auth.filter(|outcome| {
             matches!(
                 outcome,
@@ -482,7 +493,10 @@ impl<'a> Terminal<'a> {
             }
         }
         let login_failed = matches!(auth, Some(Outcome::Failed(_)));
-        let hosted = p.remote(remote.into_iter());
+        let hosted = p.remote_with_login(
+            remote.into_iter().map(|(id, h)| (id, h.name.as_str())),
+            hosts.claude_login.as_deref(),
+        );
         if let Some(outcome) = correction {
             let prefix = if failed || hosted {
                 ""
@@ -539,7 +553,10 @@ impl<'a> Terminal<'a> {
             p.troubleshooting();
         } else if !failed && correction.is_none() {
             let location = if project { " for this project" } else { "" };
-            if !local {
+            if hosted_ready {
+                p.prose("  GitHits sign-in is complete for the checked tools.");
+                p.troubleshooting();
+            } else if !local {
                 p.prose(&format!(
                     "  GitHits MCP was unchanged{location}; supporting guidance was repaired."
                 ));

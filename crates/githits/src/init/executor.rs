@@ -720,14 +720,14 @@ static ABSENT: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 #[cfg(not(windows))]
-fn command(binary: &str, args: &[String]) -> Command {
+pub(super) fn command(binary: &str, args: &[String]) -> Command {
     let mut cmd = Command::new(binary);
     cmd.args(args);
     cmd
 }
 
 #[cfg(windows)]
-fn command(binary: &str, args: &[String]) -> Command {
+pub(super) fn command(binary: &str, args: &[String]) -> Command {
     // Match normalizeSpawnCommand for npm .cmd shims. The catalog supplies bare names.
     let mut cmd = Command::new(std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()));
     cmd.args(["/d", "/s", "/c"])
