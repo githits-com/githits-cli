@@ -48,7 +48,7 @@ tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["poll", "signal"] }
+nix = { version = "0.31", features = ["poll", "signal", "term"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 linux-keyutils-keyring-store = "1"

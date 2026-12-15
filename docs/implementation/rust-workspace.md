@@ -712,6 +712,20 @@ failure saving a completed login allow installation to proceed. Setup
 reports whether the next process can use the sign-in, including a
 refresh held only in memory.
 
+The native `init::host_auth` adapter implements the
+[guided hosted sign-in contract](init-setup-output.md#guided-hosted-sign-in)
+with injected consent. The public `--yes` and staged routes use manual
+instructions and never invoke its checks. Setup owns the eligible host list,
+the capability and status probes and the order of login commands. The
+agent owns its credentials. Only the interactive child inherits the terminal.
+The adapter restores terminal modes after each command and leaves the
+borrowed Windows stdin handle open. Tokio keeps Ctrl-C handling installed
+after the first foreground command. The child determines cancellation during
+that command, and a new interrupt cancels a recheck. Subsequent input must
+handle interruption explicitly. Confirmed connections are removed
+from the remaining instructions. A fully confirmed hosted-only selection can report sign-in
+complete for the checked tools.
+
 Both hosts read the marker, block, instruction destinations and historical
 skill roots from `crates/githits/data/init-guidance.json`. Active roots and
 the MCP checksum verifier are shared with installed skill upkeep. Both

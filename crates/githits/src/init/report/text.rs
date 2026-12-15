@@ -139,6 +139,14 @@ impl Printer {
     }
 
     fn remote<'a>(&self, entries: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
+        self.remote_with_login(entries, None)
+    }
+
+    fn remote_with_login<'a>(
+        &self,
+        entries: impl Iterator<Item = (&'a str, &'a str)>,
+        claude_login: Option<&str>,
+    ) -> bool {
         let mut found = false;
         for (id, name) in entries {
             if !found {
@@ -154,6 +162,10 @@ impl Printer {
                 self.prose(&format!("    {CURSOR_UI}"));
                 self.prose("    Or, if you use Cursor CLI:");
                 println!("      {}", self.command(CURSOR_LOGIN));
+            } else if id == "claude-code"
+                && let Some(cmd) = claude_login
+            {
+                println!("    {}", self.command(cmd));
             } else {
                 let instruction = action(id, name);
                 if let Some(cmd) = instruction
