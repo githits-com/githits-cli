@@ -126,7 +126,15 @@ fn inline_edits(
             i += 1;
         }
         let start = if first > 0 && i + 1 == members.len() {
-            members[first - 1].comma.as_ref()?.start
+            let comma = members[first - 1].comma.clone()?;
+            if source[comma.end..members[first].span.start].contains('#') {
+                // A comment after the separator can belong to the retained
+                // server. Remove its comma separately to leave the gap intact.
+                patches.push((comma, String::new()));
+                members[first].span.start
+            } else {
+                comma.start
+            }
         } else {
             members[first].span.start
         };

@@ -41,6 +41,23 @@ fn toml_whole_files() {
 }
 
 #[test]
+fn toml_preserves_comments_between_inline_entries() {
+    // Interim difference: TypeScript drops comments between a retained
+    // server’s comma and a removed final entry. The paired editor change follows.
+    for source in [
+        "mcp_servers={\n  other={url='x'}, # keep this server\n  githits={url='y'}\n}\n",
+        "mcp_servers={other={url='x'},\r\n # keep this server\r\n GitHits={url='y'},githits={url='z'},}",
+    ] {
+        let result = toml_edit::edit(source, "mcp_servers", "githits", None).unwrap();
+        assert!(result.contains("# keep this server"));
+        assert_eq!(
+            parse(ConfigFormat::Toml, &result),
+            Some(json!({"mcp_servers":{"other":{"url":"x"}}}))
+        );
+    }
+}
+
+#[test]
 fn codex_profile_migration_and_recovery() {
     let dir = tempfile::tempdir().unwrap();
     let route = Route {
