@@ -1,6 +1,6 @@
 //! One file step. Callers own selection, command sequencing and user-facing errors.
 
-use super::{Check, ConfigFormat, Method, Route, Value, classify_root, json, parse};
+use super::{Check, ConfigFormat, Method, Route, Value, classify_root, json, parse, toml_edit};
 use crate::init::Action;
 use std::fs;
 use std::io::{self, Write};
@@ -83,12 +83,14 @@ pub(super) fn replace(target: &Path, content: &str, existed: bool) -> io::Result
 
 pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     let installing = action == Action::Install;
-    if route.method == Method::Cli
-        || (installing && route.directory_url.is_some())
-        || route.format != ConfigFormat::Json
-    {
+    if route.method == Method::Cli || (installing && route.directory_url.is_some()) {
         return Err(Error::Unsupported);
     }
+    let edit = match route.format {
+        ConfigFormat::Json => json::edit,
+        ConfigFormat::Toml => toml_edit::edit,
+        ConfigFormat::Yaml => return Err(Error::Unsupported),
+    };
     let (source, existed) = match fs::read_to_string(&route.path) {
         Ok(text) => (text, true),
         Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(Error::InvalidUtf8),
@@ -114,7 +116,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     if installing {
         servers.insert(route.server_name.to_owned(), route.shape.entry());
     }
-    let content = json::edit(
+    let content = edit(
         &source,
         route.key,
         route.server_name,

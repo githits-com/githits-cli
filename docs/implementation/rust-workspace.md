@@ -556,6 +556,14 @@ files start with a fresh document. Reparse and compare the entire intended
 object before writing, then verify the persisted entry with the classifier.
 A verification failure retains the change already made.
 
+For Codex TOML, `init::config::toml_edit` uses `toml_parser` event spans
+to distinguish table headers, dotted keys and inline members from strings
+and comments. Delete matching statements and descendants, retaining trailing
+comments. Replace the first matching inline member in place and remove its
+variants. For ordinary tables append the canonical server table using the
+original newline style. Removal keeps an empty server table if the last entry
+was removed. Both formats use the same semantic checks and file transaction.
+
 Follow existing symlinks to their targets. A dangling file or ancestor
 link blocks creation and carries both paths for the caller. Missing targets
 are already absent for removal. A same-directory temporary file preserves
@@ -566,7 +574,7 @@ rename is atomic for one file. It provides no coordination across writers.
 
 With Bun and workspace dependencies installed, run
 `cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
-to compare discovery, command execution and JSON file edits against TypeScript. The
+to compare discovery, command execution and JSON, JSONC and TOML file edits against TypeScript. The
 command comparisons launch both implementations with separate temporary
 homes and stub-only agent paths. They check argument order, Windows shell
 quoting, file contents, verification, warnings and repeated operations.
