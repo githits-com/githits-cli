@@ -615,6 +615,8 @@ out of the transport-neutral tool library.
      Desktop files. A failed command probe blocks command removal. Check
      Pi's adapter separately for removal since a failed composite scan
      cannot distinguish a malformed entry from an adapter probe failure.
+     With Pi present, a failed adapter probe blocks the entire user
+     removal before any file edit. Test this separately from missing Pi.
    - Pi uses the discovered executable, including absolute paths. On setup
      check the adapter immediately before installation, skip an installed
      adapter and check the file independently. As in TypeScript only a
