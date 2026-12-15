@@ -7,6 +7,7 @@ import {
   GitHitsRequestTimeoutError,
   isTokenRefreshTimeout,
   KeychainReadTimeoutError,
+  MissingSignInDetailsError,
   OAuthNetworkError,
   OAuthResponseError,
   OAuthTimeoutError,
@@ -21,6 +22,28 @@ import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
  * by CLI and MCP callers.
  */
 export function mapCredentialError(error: unknown): MappedError | undefined {
+  if (error instanceof OAuthNetworkError)
+    return { code: "NETWORK", message: error.message, retryable: true };
+  if (error instanceof OAuthTimeoutError || isTokenRefreshTimeout(error)) {
+    return {
+      code: "TIMEOUT",
+      message: "The GitHits sign-in service did not respond in time.",
+      retryable: true,
+      ...(error instanceof OAuthTimeoutError && {
+        details: { timeoutMs: error.timeoutMs },
+      }),
+    };
+  }
+  if (error instanceof MissingSignInDetailsError)
+    return {
+      code: "AUTH_REQUIRED",
+      message: error.message,
+      retryable: false,
+      details: {
+        authSource: error.source,
+        action: `${error.environmentReminder}Sign in again:\n  githits login --force`,
+      },
+    };
   if (error instanceof OAuthResponseError && error.code === "PROTOCOL_ERROR")
     return {
       code: error.code,
@@ -74,18 +97,6 @@ export function mapGitHitsServiceError(
     };
   }
 
-  if (error instanceof OAuthTimeoutError || isTokenRefreshTimeout(error)) {
-    return {
-      code: "TIMEOUT",
-      message: "The GitHits sign-in service did not respond in time.",
-      retryable: true,
-      ...(error instanceof OAuthTimeoutError && {
-        details: { timeoutMs: error.timeoutMs },
-      }),
-    };
-  }
-  if (error instanceof OAuthNetworkError)
-    return { code: "NETWORK", message: error.message, retryable: true };
   if (
     error instanceof ExampleRequestError &&
     (error.code === "INVALID_ARGUMENT" || error.code === "ACCESS_DENIED")

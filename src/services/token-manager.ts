@@ -1,7 +1,9 @@
 import {
   AuthenticationError,
+  MissingSignInDetailsError,
   type TokenProvider,
 } from "@githits/core-internal";
+import { authEnvironmentReminder } from "../shared/auth-namespace.js";
 import { withTelemetrySpan } from "../shared/telemetry.js";
 import type { AuthDiagnosticsStore } from "./auth-diagnostics-storage.js";
 import {
@@ -290,9 +292,8 @@ export class TokenManager implements TokenProvider {
           if (this.refreshFailureMode !== "throw") {
             return refreshResult(undefined, false);
           }
-          throw new AuthenticationError(
-            "Stored GitHits credentials cannot be refreshed because the OAuth client registration is missing or unreadable.",
-            "local",
+          throw new MissingSignInDetailsError(
+            authEnvironmentReminder(this.mcpUrl),
           );
         }
 

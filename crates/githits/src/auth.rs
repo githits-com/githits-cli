@@ -235,10 +235,16 @@ impl Credential {
                         });
                     }
                     Err(ref error)
-                        if error.code == "PROTOCOL_ERROR"
+                        if matches!(error.code, "PROTOCOL_ERROR" | "AUTH_REQUIRED")
                             && let Some(action) =
                                 error.details.as_ref().and_then(|d| d["action"].as_str()) =>
                     {
+                        if error.code == "AUTH_REQUIRED" {
+                            return Err(ApiError::MissingSignInDetails {
+                                message: error.message.clone(),
+                                action: action.to_owned(),
+                            });
+                        }
                         return Err(ApiError::AuthenticationRefreshProtocol {
                             message: error.message.clone(),
                             action: action.to_owned(),

@@ -7,6 +7,7 @@ import {
   FetchTimeoutError,
   type GitHitsService,
   GitHitsServiceImpl,
+  MissingSignInDetailsError,
   OAuthNetworkError,
   OAuthResponseError,
   RefreshingGitHitsService,
@@ -190,6 +191,21 @@ describe("get_example parity", () => {
     const result = await tool.handler({ query: "router" }, {});
     expect(result.content[0]?.text).toBe(
       `${message}\n\n${expected.details.action}`,
+    );
+  });
+
+  it("shows how to replace missing sign-in details", async () => {
+    const service = createMockGitHitsService({
+      search: mock(async () => {
+        throw new MissingSignInDetailsError();
+      }),
+    });
+    const tool = createParityMcpTool("get_example", {
+      githitsService: service,
+    });
+    const result = await tool.handler({ query: "router" }, {});
+    expect(result.content[0]?.text).toEndWith(
+      "\n\nSign in again:\n  githits login --force",
     );
   });
 

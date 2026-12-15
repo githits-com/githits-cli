@@ -91,7 +91,7 @@ class Fixture(BaseHTTPRequestHandler):
                 pass  # The interrupted process can reset a partially read response.
             return
 
-        if self.server.mode == "bad-refresh" and path in (*EXAMPLE_PATHS, "/ask", RESEARCH_STREAM):
+        if self.server.mode in ("bad-refresh", "missing-client") and path in (*EXAMPLE_PATHS, "/ask", RESEARCH_STREAM):
             self.reply({"code": "AUTHENTICATION_REQUIRED", "detail": "Sign in."}, 401)
         elif self.server.mode == "bad-refresh" and path == "/token":
             self.reply_bytes(b"{", 200, "application/json")
@@ -280,6 +280,8 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
                         "expiresAt": expires.isoformat(),
                     }},
                 }))
+        if mode == "missing-client":
+            (auth / "client.json").unlink()
         if seed == "proactive":
             auth.chmod(0o500)
         try:
@@ -677,6 +679,20 @@ def check(server, entry, research_path):
 
     eligible = ["pkg", "info", "npm:express", "--json"]
     action = "If this keeps happening, contact support@githits.com."
+    recovery = (f"  Environment: {server.base}\n  You're using a custom environment.\n\n"
+                "Sign in again:\n  githits login --force")
+    for seed, command in [("expired", eligible[:-1]), ("stored", ["example", "why"])]:
+        for flags in ([], ["--json"]):
+            code, stdout, stderr, calls = run(
+                server, entry, [*command, *flags], mode="missing-client", seed=seed, tty=(False, False),
+            )
+            assert code == 1 and not stdout and len(calls) == (1 if seed == "stored" else 0)
+            if flags:
+                payload = json.loads(stderr)
+                assert payload["code"] == "AUTH_REQUIRED"
+                assert payload["details"] == {"authSource": "local", "action": recovery}
+            else:
+                assert stderr.endswith(f"\n\n{recovery}\n")
     for command in (["example", "why"], RESEARCH_ARGS):
         for flags in ([], ["--json"]):
             code, stdout, stderr, calls = run(
