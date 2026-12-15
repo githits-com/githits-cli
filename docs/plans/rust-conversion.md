@@ -1132,6 +1132,16 @@ out of the transport-neutral tool library.
        correction and no login command. Both continue installation without
        claiming readiness. Record both interim differences until the
        TypeScript correction and render both hosts for copy review.
+       Apply the same one-time forced-login recovery if a completed
+       browser sign-in could not be saved, including mixed or failed
+       installs and the TypeScript CLI skills route.
+     - **Two small TypeScript corrections after sign-in.** Exclude
+       guidance failures from the number of failed MCP tools while
+       retaining failure status and the guidance row. Compose only
+       the dependencies needed by init in the container. Share credential
+       resolution without constructing search or source clients. Verify
+       malformed URLs for those unused clients cannot stop setup and
+       direct commands still validate before automatic sign-in.
      - Compare the built TypeScript CLI and release binary in isolated
        Unix PTYs at narrow and standard widths. Check stable text, streams,
        exit status, stub commands and file snapshots on first and repeat

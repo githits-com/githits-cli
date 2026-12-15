@@ -12,6 +12,7 @@ pub(crate) enum Outcome {
     SignedIn,
     Failed(Failure),
     Unsaved(&'static str),
+    LoginNotSaved(String),
     InvalidOverride(&'static str),
 }
 
@@ -70,6 +71,7 @@ fn classify(
             if !matches!(
                 error.code,
                 "AUTH_REQUIRED"
+                    | "REAUTH_REQUIRED"
                     | "NETWORK"
                     | "BACKEND_ERROR"
                     | "TIMEOUT"
@@ -104,13 +106,15 @@ fn finish(result: Result<LoginOutcome, Failure>) -> Result<Outcome, Failure> {
     match result {
         Ok(LoginOutcome::SignedIn) => Ok(Outcome::SignedIn),
         Ok(LoginOutcome::AlreadySignedIn) => Ok(Outcome::AlreadySignedIn),
-        Err(error)
-            if error.code == keychain::READ_TIMEOUT_CODE
-                && !super::login::failed_final_save(&error.message) =>
-        {
-            Err(error)
+        Err(error) => {
+            if let Some(reason) = super::login::final_save_reason(&error.message) {
+                Ok(Outcome::LoginNotSaved(reason.into()))
+            } else if matches!(error.code, keychain::READ_TIMEOUT_CODE | "INVALID_ARGUMENT") {
+                Err(error)
+            } else {
+                Ok(Outcome::Failed(error))
+            }
         }
-        Err(error) => Ok(Outcome::Failed(error)),
     }
 }
 
@@ -124,6 +128,7 @@ mod tests {
         let (_home, store) = session_fixture();
         for status in [
             Ok(StagedStatus::Required),
+            Err(super::super::expired_credential()),
             Err(super::super::oauth_failure("missing client")),
             Err(Failure::new("NETWORK", "fixture offline", true)),
         ] {
@@ -155,6 +160,7 @@ mod tests {
             Ok(Check::Done(Outcome::Failed(_)))
         ));
         assert!(classify(Err(crate::configuration("HTTPS_PROXY")), store).is_err());
+        assert!(finish(Err(crate::configuration("no trusted roots"))).is_err());
     }
 
     #[test]
@@ -164,7 +170,7 @@ mod tests {
         assert!(finish(Err(timeout())).is_err());
         assert!(matches!(
             finish(Err(super::super::login::final_save_failure(timeout()))),
-            Ok(Outcome::Failed(_))
+            Ok(Outcome::LoginNotSaved(reason)) if reason == "fixture"
         ));
         assert!(matches!(
             finish(Err(Failure::new("NETWORK", "fixture", true))),

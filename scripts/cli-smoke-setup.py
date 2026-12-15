@@ -1265,7 +1265,7 @@ def compare_terminal_yes(commands):
                 cursor = folder(".cursor") / "mcp.json"
                 if case == "alias":
                     cursor.write_text('{"mcpServers":{"githits":{"url":"https://mcp.githits.com"}}}')
-            if case in ("mixed", "partial", "disabled", "local", "color", "migrate", "token", "invalid-token", "invalid-env", "invalid-storage", "proxy"):
+            if case in ("mixed", "partial", "disabled", "local", "color", "migrate", "guidance-failure", "token", "invalid-token", "invalid-env", "invalid-storage", "proxy"):
                 cline = folder(".cline/data/settings") / "cline_mcp_settings.json"
                 if case == "color":
                     del env["NO_COLOR"]
@@ -1316,6 +1316,9 @@ fi
 
             results = []
             for run_number in range(2):
+                if case == "guidance-failure" and run_number:
+                    (home / ".agents").symlink_to("missing-skills")
+                    args.remove("--no-guidance")
                 if case == "guidance" and run_number:
                     (home / ".agents/skills/githits-mcp/SKILL.md").unlink()
                 with ExitStack() as stack:
@@ -1348,6 +1351,7 @@ fi
         ("partial", 80, "--no-guidance"), ("disabled", 80, "--no-guidance"),
         ("command", 80, "--no-guidance"), ("failed", 80, "--no-guidance"),
         ("probe", 80, "--no-guidance"), ("verify", 80, "--no-guidance"),
+        ("guidance-failure", 80, "--no-guidance"),
         ("invalid-token", 80, "--no-guidance"),
         ("token", 80, "--no-guidance"), ("invalid-env", 80, "--no-guidance"),
         ("invalid-storage", 80, "--no-guidance"), ("proxy", 80, "--no-guidance"),
@@ -1366,6 +1370,11 @@ fi
                 assert "Already signed in" in left[1] and "Ready" in left[1], label
             if case == "manual-mixed" and i:
                 assert "Claude Desktop" in left[1] and "Open a new coding agent session" not in left[1], label
+            if case == "guidance-failure" and i:
+                # The paired TS correction will exclude guidance from the MCP count.
+                assert left[0] == 1 and "Setup completed with errors." in right[1], label
+                assert "tool failed to configure" not in right[1], label
+                left = (left[0], left[1].replace("  1 tool failed to configure.\n", ""), *left[2:])
             if case == "invalid-token" and not i:
                 # Interim until the paired TS correction. TS treats an invalid
                 # override and a refresh held only in memory as ready. The latter

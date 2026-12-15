@@ -95,7 +95,7 @@ async fn execute<'a>(
     if !ui.detected(&entries) {
         return ExitCode::SUCCESS;
     }
-    let selection = Selection::all(&entries, scans);
+    let mut selection = Selection::all(&entries, scans);
     ui.chosen(&entries, &selection);
     if selection.no_actions() && selection.unchanged.is_empty() {
         return ExitCode::SUCCESS;
@@ -145,6 +145,10 @@ async fn execute<'a>(
             .await,
         );
     }
+    // The existing file editor can discover a new conflict after sign-in.
+    selection
+        .guidance
+        .retain(|(id, _)| !result.agents.iter().any(|a| a.id == *id && a.conflict));
     if options.guidance && !selection.no_actions() {
         install::apply_guidance(&mut result, &selection.guidance, paths, scans, false);
     }
@@ -210,7 +214,10 @@ mod tests {
     use crate::init::{Action, Scope};
     use std::fs;
 
-    async fn with_login(outcome: Result<Outcome, crate::Failure>, succeeds: bool) {
+    async fn cline_setup(
+        guidance: bool,
+        login: impl FnOnce(&std::path::Path) -> Result<Outcome, crate::Failure>,
+    ) -> (tempfile::TempDir, ExitCode) {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path();
         let project = base.join("project");
@@ -227,7 +234,7 @@ mod tests {
         let options = Options {
             scope: Scope::User,
             profile: None,
-            guidance: false,
+            guidance,
             no_color: true,
         };
         let ui = Terminal::new(&catalog, options);
@@ -239,11 +246,21 @@ mod tests {
         let sign_in = async {
             assert!(!path.exists());
             called = true;
-            outcome
+            login(&path)
         };
         let code = execute(&catalog, &paths, options, &ui, &scans, Some(sign_in)).await;
         assert!(called);
-        assert_eq!(path.is_file(), succeeds);
+        (dir, code)
+    }
+
+    async fn with_login(outcome: Result<Outcome, crate::Failure>, succeeds: bool) {
+        let (dir, code) = cline_setup(false, |_| outcome).await;
+        assert_eq!(
+            dir.path()
+                .join(".cline/data/settings/cline_mcp_settings.json")
+                .is_file(),
+            succeeds
+        );
         assert_eq!(
             code,
             if succeeds {
@@ -252,6 +269,26 @@ mod tests {
                 ExitCode::FAILURE
             }
         );
+    }
+
+    #[tokio::test]
+    async fn conflict_added_during_sign_in_prevents_guidance_writes() {
+        let conflict = r#"{"mcpServers":{"GitHits":{},"githits":{}}}"#;
+        let (dir, code) = cline_setup(true, |file| {
+            fs::write(file, conflict).unwrap();
+            Ok(Outcome::SignedIn)
+        })
+        .await;
+        assert_eq!(code, ExitCode::FAILURE);
+        assert_eq!(
+            fs::read_to_string(
+                dir.path()
+                    .join(".cline/data/settings/cline_mcp_settings.json")
+            )
+            .unwrap(),
+            conflict
+        );
+        assert!(!dir.path().join(".agents/skills").exists());
     }
 
     #[tokio::test]
@@ -284,6 +321,17 @@ mod tests {
         with_login(
             Ok(Outcome::Unsaved(
                 crate::auth::StorageMode::Keychain.save_failure(),
+            )),
+            true,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn unsaved_browser_sign_in_keeps_installing() {
+        with_login(
+            Ok(Outcome::LoginNotSaved(
+                "The system keychain is unavailable.".into(),
             )),
             true,
         )

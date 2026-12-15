@@ -399,12 +399,14 @@ pub(super) fn needs_login_recovery(error: &Failure) -> bool {
     )
 }
 
-pub(super) fn failed_final_save(message: &str) -> bool {
-    message.starts_with(FINAL_SAVE_FAILURE_MESSAGE)
+pub(super) fn final_save_reason(message: &str) -> Option<&str> {
+    message
+        .strip_prefix(FINAL_SAVE_FAILURE_MESSAGE)
+        .map(str::trim)
 }
 
 fn recovery(message: &str) {
-    if failed_final_save(message) {
+    if final_save_reason(message).is_some() {
         return;
     }
     println!("Recovery steps:");
@@ -423,7 +425,7 @@ fn recovery(message: &str) {
 }
 
 pub(super) fn auto_login_recovery(message: &str) {
-    if failed_final_save(message) {
+    if final_save_reason(message).is_some() {
         return;
     }
     if message == TIMEOUT_MESSAGE {
@@ -462,7 +464,10 @@ mod tests {
     #[test]
     fn final_save_preserves_the_keychain_timeout_and_recovery() {
         let error = final_save_failure(Failure::new(READ_TIMEOUT_CODE, READ_TIMEOUT_MESSAGE, true));
-        assert!(failed_final_save(&error.message));
+        assert_eq!(
+            final_save_reason(&error.message),
+            Some(READ_TIMEOUT_MESSAGE)
+        );
         assert_eq!(error.code, READ_TIMEOUT_CODE);
         assert!(error.retryable);
         assert!(error.message.starts_with(FINAL_SAVE_FAILURE_MESSAGE));

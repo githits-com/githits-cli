@@ -356,6 +356,11 @@ impl<'a> Terminal<'a> {
                 &format!("Could not save your refreshed GitHits sign-in: {reason}."),
                 "",
             ),
+            Outcome::LoginNotSaved(reason) => self.task(
+                "⚠",
+                &format!("Sign-in completed, but GitHits could not save it. {reason}"),
+                "",
+            ),
             Outcome::Failed(error) => {
                 let message = &error.message;
                 let warning = if message.starts_with("Could not start sign-in: ")
@@ -398,13 +403,8 @@ impl<'a> Terminal<'a> {
         let count = |status| result.agents.iter().filter(|a| a.status == status).count();
         let configured = count(Status::Success);
         let already = count(Status::AlreadyConfigured);
-        let failed = count(Status::Failed)
-            + usize::from(
-                result
-                    .guidance
-                    .as_ref()
-                    .is_some_and(|g| g.status == Status::Failed),
-            );
+        let failed_tools = count(Status::Failed);
+        let failed = result.failed();
         if configured > 0 {
             println!("  {configured} tool{} configured.", plural(configured));
         }
@@ -415,11 +415,14 @@ impl<'a> Terminal<'a> {
         if shared {
             p.shared_skills(project);
         }
-        if failed > 0 {
-            println!(
-                "  {failed} tool{} failed to configure.\n  Setup completed with errors.",
-                plural(failed)
-            );
+        if failed {
+            if failed_tools > 0 {
+                println!(
+                    "  {failed_tools} tool{} failed to configure.",
+                    plural(failed_tools)
+                );
+            }
+            println!("  Setup completed with errors.");
         } else if !result.agents.is_empty() {
             install::summary(p, self.catalog, result, configured > 0);
         }
@@ -437,14 +440,14 @@ impl<'a> Terminal<'a> {
                 "Fix GITHITS_API_TOKEN as shown above, then check your sign-in:",
                 CHECK_SIGN_IN,
             )),
-            Some(Outcome::Unsaved(_)) => Some((
+            Some(Outcome::Unsaved(_) | Outcome::LoginNotSaved(_)) => Some((
                 "Once credential storage works, sign in again:",
                 "npx -y githits@latest login --force",
             )),
             _ => None,
         };
-        if failed == 0 || result.changed() || !remote.is_empty() || correction.is_some() {
-            self.heading(if failed == 0 && ready && remote.is_empty() {
+        if !failed || result.changed() || !remote.is_empty() || correction.is_some() {
+            self.heading(if !failed && ready && remote.is_empty() {
                 "Ready"
             } else {
                 "Next Steps"
@@ -456,23 +459,23 @@ impl<'a> Terminal<'a> {
             } else {
                 p.prose(&format!("  {}", reload(self.options.scope)));
             }
-            if remote.is_empty() && failed == 0 {
+            if remote.is_empty() && (!failed || correction.is_some()) {
                 println!();
             }
         }
         let login_failed = matches!(auth, Some(Outcome::Failed(_)));
         let hosted = p.remote(remote.into_iter());
         if let Some((action, command)) = correction {
-            let prefix =
-                if failed == 0 && !hosted && matches!(auth, Some(Outcome::InvalidOverride(_))) {
-                    if project {
-                        "GitHits MCP is configured for this project. "
-                    } else {
-                        "GitHits MCP is configured. "
-                    }
+            let prefix = if !failed && !hosted && matches!(auth, Some(Outcome::InvalidOverride(_)))
+            {
+                if project {
+                    "GitHits MCP is configured for this project. "
                 } else {
-                    ""
-                };
+                    "GitHits MCP is configured. "
+                }
+            } else {
+                ""
+            };
             p.prose(&format!("  {prefix}{action}"));
             println!("\n    {}", p.command(command));
             if hosted {
@@ -480,7 +483,7 @@ impl<'a> Terminal<'a> {
             }
         }
         if hosted {
-            if failed == 0 && local && correction.is_none() {
+            if !failed && local && correction.is_none() {
                 println!("  {}", p.style("GitHits CLI (local integrations)", 1));
                 if ready {
                     p.prose("    Already signed in.");
@@ -495,7 +498,7 @@ impl<'a> Terminal<'a> {
                 println!();
             }
             p.troubleshooting();
-        } else if failed == 0 && correction.is_none() {
+        } else if !failed && correction.is_none() {
             let location = if project { " for this project" } else { "" };
             if !local {
                 p.prose(&format!(
