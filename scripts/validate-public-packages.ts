@@ -916,11 +916,27 @@ void new GrepServiceImpl("https://example.invalid", createStaticTokenProvider("t
           "grep-service-check.ts",
           "read-service-check.ts",
           "tools-check.ts",
+          "lifecycle-check.ts",
         ],
       },
       null,
       2,
     ),
+  );
+  await writeFile(
+    join(appDirectory, "lifecycle-check.ts"),
+    `import type { McpToolServices } from "@githits/mcp";
+import type { PackageIntelligenceServiceImpl, ReportLifecycle, UpstreamSupport } from "@githits/mcp/client";
+type ClientReport = Awaited<ReturnType<PackageIntelligenceServiceImpl["packageVulnerabilities"]>>;
+type ToolReport = Awaited<ReturnType<NonNullable<McpToolServices["packageIntelligenceService"]>["packageVulnerabilities"]>>;
+declare const clientReport: ClientReport;
+declare const toolReport: ToolReport;
+const lifecycle: ReportLifecycle | undefined = clientReport.lifecycle;
+const support: UpstreamSupport | null | undefined = lifecycle?.upstreamSupport;
+const status: string | undefined = toolReport.lifecycle?.upstreamSupport?.status;
+void support;
+void status;
+`,
   );
   await writeFile(
     join(appDirectory, "vulnerability-batch-check.ts"),

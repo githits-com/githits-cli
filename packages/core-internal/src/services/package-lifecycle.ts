@@ -124,6 +124,15 @@ export const packageLifecycleSchema = z.object({
 }) satisfies z.ZodType<PackageLifecycle>;
 
 /** Compact vulnerability reports omit native provenance until verbose mode. */
+export interface ReportLifecycle extends Omit<PackageLifecycle, "findings"> {
+  findings: Array<
+    Omit<PackageLifecycleFinding, "source" | "reasonCodes"> & {
+      source?: string;
+      reasonCodes?: string[];
+    }
+  >;
+}
+
 export const reportLifecycleSchema = packageLifecycleSchema.extend({
   findings: z.array(
     packageLifecycleSchema.shape.findings.element.partial({
@@ -131,5 +140,4 @@ export const reportLifecycleSchema = packageLifecycleSchema.extend({
       reasonCodes: true,
     }),
   ),
-});
-export type ReportLifecycle = z.infer<typeof reportLifecycleSchema>;
+}) satisfies z.ZodType<ReportLifecycle>;

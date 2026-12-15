@@ -1432,7 +1432,6 @@ export function formatPackageVulnerabilitiesTerminal(
     }
     if (directBlock) lines.push("", directBlock);
     if (relatedBlock) lines.push("", relatedBlock);
-
     if (transitiveBlock) lines.push("", transitiveBlock);
     if (publicationsBlock) lines.push("", publicationsBlock);
     if (sourceBlock) lines.push("", sourceBlock);
@@ -1489,7 +1488,6 @@ export function formatPackageVulnerabilitiesTerminal(
     if (actions.length) blocks.push(actions.join("\n"));
   }
   if (relatedBlock) blocks.push(relatedBlock);
-
   if (transitiveBlock) blocks.push(transitiveBlock);
   if (publicationsBlock) blocks.push(publicationsBlock);
   if (sourceBlock) blocks.push(sourceBlock);
