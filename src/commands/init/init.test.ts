@@ -6399,6 +6399,47 @@ describe("initAction", () => {
       expect(output).toContain("remove this directory and retry.");
       expect(output).toContain("npx -y githits@latest login --force");
     });
+    it.each(["cancel", "continue_without_auth"])(
+      "keeps keychain recovery after confirming browser sign-in (%s)",
+      async (choice) => {
+        const fs = createFsWithDetection(["/home/test/.cline"]);
+        const deps = await createUnauthLoginDeps()();
+        deps.authStorage.loadTokens = mock(async () => {
+          throw new AuthStoragePolicyError(
+            "unavailable",
+            "/home/test/.config/githits/config.toml",
+          );
+        });
+        const promptService = createLocalFirstPromptService({
+          select: mock((message, choices, defaultValue) => {
+            if (String(message).includes("Authentication failed")) {
+              expect(JSON.stringify(choices)).not.toContain(
+                "githits@latest login",
+              );
+              return Promise.resolve(choice);
+            }
+            return Promise.resolve(defaultValue ?? choices[0]?.value);
+          }),
+        });
+        await initAction(
+          { guidance: false },
+          {
+            fileSystemService: fs,
+            promptService,
+            execService: createMockExecService(),
+            createLoginDeps: async () => deps,
+          },
+        );
+        const output = normalizeHumanOutput();
+        expect(output).toContain("Could not read your saved GitHits sign-in");
+        expect(deps.browserService.open).not.toHaveBeenCalled();
+        expect(output).not.toContain("npx githits@latest login");
+        if (choice === "cancel") {
+          expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+          expect(output).not.toContain("Next Steps");
+        } else expect(output).toContain("Unlock or fix your system keychain");
+      },
+    );
     it("runs login flow and proceeds when already authenticated", async () => {
       const fs = createFsWithDetection([
         "/home/test/.cursor",
@@ -6802,6 +6843,9 @@ describe("initAction", () => {
       const promptService = createLocalFirstPromptService({
         select: mock((message, choices, defaultValue) => {
           if (String(message).includes("Authentication failed")) {
+            expect(JSON.stringify(choices)).not.toContain(
+              "githits@latest login",
+            );
             return Promise.resolve("continue_without_auth");
           }
           return Promise.resolve(defaultValue ?? choices[0]?.value);

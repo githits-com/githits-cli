@@ -47,7 +47,10 @@ export interface LoginFlowResult {
   status: "success" | "already_authenticated" | "failed";
   message: string;
   code?: "KEYCHAIN_TIMEOUT";
-  recovery?: { kind: "expired" } | { kind: "unsaved"; reason: string };
+  recovery?:
+    | { kind: "expired" }
+    | { kind: "unsaved"; reason: string }
+    | { kind: "keychain"; path: string };
   action?: string;
   retryable?: boolean;
 }
@@ -142,7 +145,10 @@ export async function loginFlow(
   try {
     existing = await authStorage.loadTokens(mcpUrl);
   } catch (error) {
-    return storageFailure(error);
+    const failure = storageFailure(error);
+    if (error instanceof AuthStoragePolicyError && error.keychainSettingsPath)
+      failure.recovery = { kind: "keychain", path: error.keychainSettingsPath };
+    return failure;
   }
 
   // Check if already logged in

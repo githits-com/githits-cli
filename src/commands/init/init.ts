@@ -2992,19 +2992,13 @@ async function runInitAuthentication(
         error instanceof ServiceUrlConfigError
       )
         throw error;
-      if (
-        error instanceof AuthStoragePolicyError &&
-        error.keychainSettingsPath
-      ) {
-        correction = {
+      const message = error instanceof Error ? error.message : String(error);
+      loginResult = { status: "failed", message };
+      if (error instanceof AuthStoragePolicyError && error.keychainSettingsPath)
+        loginResult.recovery = {
           kind: "keychain",
-          path: process.env.GITHITS_AUTH_STORAGE?.trim()
-            ? undefined
-            : formatSettingsPath(error.keychainSettingsPath, fs),
+          path: error.keychainSettingsPath,
         };
-      }
-      const msg = error instanceof Error ? error.message : String(error);
-      loginResult = { status: "failed", message: msg };
     }
 
     if (loginResult.status === "already_authenticated") {
@@ -3050,7 +3044,13 @@ async function runInitAuthentication(
         undefined,
         useColors,
       );
-    } else if (correction?.kind === "keychain") {
+    } else if (loginResult.recovery?.kind === "keychain") {
+      correction = {
+        kind: "keychain",
+        path: process.env.GITHITS_AUTH_STORAGE?.trim()
+          ? undefined
+          : formatSettingsPath(loginResult.recovery.path, fs),
+      };
       printTask(
         "warning",
         "Could not read your saved GitHits sign-in: the system keychain is unavailable.",
@@ -3077,7 +3077,9 @@ async function runInitAuthentication(
     try {
       choice = await promptService.select(
         "  Authentication failed. What would you like to do?",
-        AUTH_RECOVERY_CHOICES,
+        correction
+          ? AUTH_RECOVERY_CHOICES.map(({ name, value }) => ({ name, value }))
+          : AUTH_RECOVERY_CHOICES,
         loginResult.action && !loginResult.retryable
           ? "continue_without_auth"
           : "retry",
@@ -3096,7 +3098,9 @@ async function runInitAuthentication(
     }
     if (choice === "cancel") {
       printInitProse(
-        `\n  Setup cancelled. No changes made to your tools.\n  Run \`${AGENT_LOGIN_COMMAND}\` to authenticate.\n`,
+        correction
+          ? "\n  Setup cancelled. No changes made to your tools.\n"
+          : `\n  Setup cancelled. No changes made to your tools.\n  Run \`${AGENT_LOGIN_COMMAND}\` to authenticate.\n`,
       );
       return "cancelled";
     }

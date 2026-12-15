@@ -2961,10 +2961,14 @@ fn non_unicode_environment_token_never_selects_stored_oauth() {
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(
-            stderr.contains("GITHITS_API_TOKEN must be valid UTF-8."),
-            "{args:?}"
-        );
+        if args.contains(&"status") {
+            assert!(stderr.split_whitespace().collect::<Vec<_>>().join(" ").contains("GITHITS_API_TOKEN is not valid UTF-8 text. Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."));
+        } else {
+            assert!(
+                stderr.contains("GITHITS_API_TOKEN must be valid UTF-8."),
+                "{args:?}"
+            );
+        }
         if args.contains(&"--json") {
             assert_eq!(
                 serde_json::from_str::<serde_json::Value>(&stderr).unwrap()["code"],
