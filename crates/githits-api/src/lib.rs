@@ -16,6 +16,7 @@ mod resolve_target;
 mod search;
 mod upgrade_review;
 mod vulnerabilities;
+mod vulnerability_batch;
 
 pub use changelog::*;
 pub use code_diff::*;
@@ -31,6 +32,7 @@ pub use resolve_target::*;
 pub use search::*;
 pub use upgrade_review::*;
 pub use vulnerabilities::*;
+pub use vulnerability_batch::*;
 
 use reqwest::{RequestBuilder, StatusCode, header};
 use serde::{Deserialize, de::DeserializeOwned};

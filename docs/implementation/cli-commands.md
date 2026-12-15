@@ -823,6 +823,38 @@ field selection, partial-envelope handling and continuation.
 
 ### `githits pkg vulns`
 
+#### Check multiple releases with the native Rust CLI
+
+The experimental [Rust CLI](rust-workspace.md#cli-and-authentication)
+accepts 2 to 30 exact `registry:name@version` arguments. The published npm
+CLI and MCP tool take one package at a time. Batch checks require a GitHits
+API that supports `POST /v1/packages/vulnerabilities/batch`.
+
+Build and run the native CLI from the repository root.
+
+```sh
+cargo build --locked --workspace --release
+target/release/githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
+target/release/githits pkg vulns 'vcpkg:openssl@3.6.1#0' npm:undici@6.29.2 --json
+```
+
+Each position costs one lookup, including duplicates. Results follow input
+order. Batches check direct findings only. Use `--verbose` for aliases and
+coverage details or `--json` for the full results. Run a single package
+separately for filters, bundled evidence or `--transitive`.
+
+Text shows the inspected version when it differs from your request.
+In JSON, `results[].target` keeps your input and `assessment.version` identifies
+the inspected release, including any port revision. A null version means
+the release is unconfirmed. An incomplete assessment with zero findings
+does not establish that the release is unaffected. A failed lookup returns
+an error in its position and sets exit status 1. Other results stay on stdout.
+When a missing version has published alternatives, `details.availablePackageVersions`
+lists them in service order. The suggested command retries only that package
+so you avoid paying for successful lookups again.
+
+#### Check a single package with the published npm CLI
+
 Full current OSV source Markdown is available with
 `githits pkg vulns <spec> --details` for selected direct rows, or
 `githits vulns <advisory-id> --verbose` for one advisory report and original

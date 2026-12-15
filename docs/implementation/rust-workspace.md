@@ -174,6 +174,31 @@ suggestion array when the API supplies it and keeps API prose for display.
 MCP follow-up wording from its text options. Compact text reports hidden group
 names without expanding all group rows.
 
+With two to 30 positional coordinates, the native CLI runs one direct
+vulnerability check per submitted position in a single
+`POST /v1/packages/vulnerabilities/batch` request. For example:
+
+```sh
+githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
+```
+
+Every coordinate requires an exact version. Duplicates count toward the limit
+and cost one lookup per position. The API owns exact release matching and
+verified upgrade paths. The CLI requires a version before sign-in. The service
+rejects selectors such as ranges at their submitted positions so other results
+survive. The CLI accepts `--verbose` for aliases and gap details
+and `--json` for the full ordered `results` array. Each row identifies the input
+`target` and contains an `assessment` or the error, code, retryability and problem
+details. The required `assessment.version` is the release actually inspected,
+including any vcpkg revision, or null when unconfirmed. A finding owns its
+`osvId` and `sourceUrl`. Each publication retains its `originalId`,
+`sourcePublisher` and `url`. Coverage gaps keep their own advisory IDs.
+Failed lookups preserve successful siblings on stdout and set exit
+status 1. Unknown or unsupported assessments remain evidence with explicit
+incomplete coverage. Missing or misindexed rows fail the whole call.
+A single positional coordinate and the native MCP tool retain the single
+release report below.
+
 `VulnerabilityApi` reads package advisories through
 `GET /v1/packages/{registry}/{name}/vulnerabilities`. The shared tool requests
 the regular-only page and bundled component groups for every supported registry.
