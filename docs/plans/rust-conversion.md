@@ -944,11 +944,33 @@ out of the transport-neutral tool library.
      fragment.
    - **Paired hosted key repair.** Both hosts currently choose local
      transport when only the case of the hosted server key differs.
-     After the Pi adapter fix, preserve hosted transport for one exact
-     hosted value with a differently cased key on every file route,
-     including Claude Code project setup. Still classify it as needing
-     repair and write the canonical key. Keep duplicate, disabled,
-     custom-value and explicit migration behavior unchanged.
+     In preserve mode, select hosted transport when one matching key
+     differs only in case and its value equals the full hosted shape
+     for that scope. Keep the public check noncanonical so detection
+     requests setup and the normal file editor writes the canonical
+     key. Do not treat a key repair as an installed connection.
+     - The file classifier owns the distinction between an exact value
+       and the broader equivalence allowed for canonical entries. Derive
+       it during the existing parsed check using the catalog shape.
+       Keep the distinction internal to alternate profile selection.
+       Do not add a separate parser or a third file read.
+     - Apply to every hosted file route, including both Pi scopes,
+       Claude Code project setup, Amazon Q and Codex. Keep the Pi
+       adapter check independent. Leave command-only targets, Claude
+       Desktop, duplicates, disabled or malformed entries, custom
+       values, explicit migrations, verification and removal unchanged.
+     - Codex user scope probes the canonical name through its CLI.
+       Assume a missing name can coexist with a differently cased
+       TOML key. On a clean absence in preserve mode only, inspect
+       the hosted file for that exact key repair. Keep the command
+       result for all other cases. Never override a failing probe.
+     - Compare isolated TypeScript and native detection, staged text,
+       JSON, file bytes and a second run. Exercise JSON/JSONC, TOML
+       and YAML, user and project routes, both Claude/Pi orders and
+       the missing-name Codex fixture. Verify disabled, duplicate,
+       custom, explicit local and remote controls, plus terminal
+       TypeScript `--yes --skip-login`. Render before and after, update
+       the durable setup contract and include a CLI patch fragment.
    - Expose the install and JSON flags in native help, document the
      staged command in the Rust workspace guide and add a native-only
      changes fragment with no npm impact.
