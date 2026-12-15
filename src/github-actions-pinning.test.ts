@@ -24,12 +24,6 @@ interface WorkflowFile {
   permissions?: Record<string, string>;
 }
 
-function permissionKeys(
-  permissions: Record<string, string> | undefined,
-): string[] {
-  return Object.keys(permissions ?? {}).sort();
-}
-
 describe("GitHub Actions supply-chain pins", () => {
   it("pins third-party actions and Bun 1.4.4 without widening token permissions", async () => {
     const workflowDirectory = join(
@@ -48,6 +42,7 @@ describe("GitHub Actions supply-chain pins", () => {
       "gitleaks.yml",
       "main.yml",
       "mcp-release.yml",
+      "native-rehearsal.yml",
       "pr.yml",
       "release.yml",
     ]);
@@ -57,7 +52,7 @@ describe("GitHub Actions supply-chain pins", () => {
         join(workflowDirectory, workflowName),
         "utf8",
       );
-      const uses = [...source.matchAll(/^[ \t]*uses:[ \t]*(.+)$/gm)].map(
+      const uses = [...source.matchAll(/^[ \t]*(?:- )?uses:[ \t]*(.+)$/gm)].map(
         (match) => match[1] ?? "",
       );
       expect(uses.length).toBeGreaterThan(0);
@@ -89,11 +84,12 @@ describe("GitHub Actions supply-chain pins", () => {
 
       const workflow = parseYaml(source) as WorkflowFile;
       const workflowPermissions = workflow.permissions ?? {};
-      expect(permissionKeys(workflowPermissions)).toEqual(
-        workflowName === "agent-evals.yml" ? ["contents"] : [],
-      );
-      if (workflowName === "agent-evals.yml") {
-        expect(workflowPermissions.contents).toBe("read");
+      const readOnly =
+        workflowName === "agent-evals.yml" ||
+        workflowName === "native-rehearsal.yml";
+      expect(workflowPermissions).toEqual(readOnly ? { contents: "read" } : {});
+      if (workflowName === "native-rehearsal.yml") {
+        expect(Object.keys(workflow.on ?? {})).toEqual(["workflow_dispatch"]);
       }
 
       const jobs = workflow.jobs ?? {};
