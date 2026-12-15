@@ -1344,10 +1344,19 @@ async function scanSingleAgent(
         });
         checkStatus = remoteStatus;
       } else if (
-        !codexLookup &&
+        (!codexLookup || (codexMiss && alias)) &&
         (remoteStatus === "disabled" || remoteStatus === "probe_failed")
       ) {
         checkStatus = remoteStatus;
+        if (
+          codexMiss &&
+          remoteStatus === "probe_failed" &&
+          remoteConfig.method === "config-file"
+        )
+          scannedAgent.failedCheck = {
+            kind: "file",
+            path: remoteConfig.configPath,
+          };
       }
     }
   }

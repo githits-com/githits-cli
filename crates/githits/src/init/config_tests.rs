@@ -220,7 +220,7 @@ fn only_single_exact_hosted_values_qualify_for_key_repair() {
                 "{id}"
             );
             custom["disabled"] = json!(true);
-            assert_eq!(inspect(json!({(alias):custom})), Status(Disabled), "{id}");
+            assert_eq!(inspect(json!({(alias):custom})).check(), Disabled, "{id}");
         }
     }
 }

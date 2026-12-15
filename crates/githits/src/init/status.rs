@@ -142,7 +142,11 @@ impl Catalog {
             {
                 scan.profile = Profile::Remote;
                 result = alternate;
-            } else if (codex_miss && matches!(alternate.inspection, Inspection::Alias { .. }))
+            } else if (codex_miss
+                && matches!(
+                    alternate.inspection,
+                    Inspection::Alias { .. } | Inspection::BlockedAlias(_)
+                ))
                 || matches!(alternate.issue, Some(FileError::Duplicates(_)))
                 || !codex_lookup
                     && matches!(

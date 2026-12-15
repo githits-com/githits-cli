@@ -565,7 +565,8 @@ keys block setup. Distinct case variants block preserve mode. Codex user
 setup checks TOML for competing names after an exact local lookup and
 for a possible key repair on a clean miss. Both Codex and Amazon Q
 replace a single valid local-target alias through their existing file
-editors to avoid a second server. Codex ignores unrelated errors
+editors to avoid a second server. A disabled or malformed alias blocks
+the add even if the exact name was absent. Codex ignores unrelated errors
 from that extra check. The shared host comparison
 exercises both scopes and all three modes against the TypeScript factories.
 

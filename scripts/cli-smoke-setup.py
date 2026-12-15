@@ -572,13 +572,17 @@ exit 0
                 config.write_text('// retained\n{"mcpServers":{"' + first + '":{"command":"custom"},"githits":{"url":"https://mcp.githits.com"}}}')
                 if scenario == "masked":
                     config.write_text('{"mcpServers":{"githits":{},"githits":{}},"mcpServers":null}')
-            if scenario in ("local-alias", "custom-alias", "q-conflict"):
+            if scenario in ("local-alias", "custom-alias", "q-conflict", "disabled-alias", "invalid-alias"):
                 codex = ids == "codex-cli"
                 config = home / (".codex/config.toml" if codex else ".aws/amazonq/mcp.json")
                 config.parent.mkdir(parents=True)
                 if codex:
                     entry = ('command = "npx"\nargs = ["-y", "githits@latest", "mcp", "start"]\n'
                              if scenario == "local-alias" else 'url = "https://mcp.githits.com"\ntimeout = 5\n')
+                    if scenario == "disabled-alias":
+                        entry = "enabled = false\n"
+                    if scenario == "invalid-alias":
+                        entry = "url = 42\n"
                     config.write_text("[mcp_servers.GitHits]\n" + entry)
                 else:
                     servers = {"GitHits": {"type": "http", "url": "https://mcp.githits.com", "timeout": 60000}}
@@ -771,6 +775,10 @@ exit 0
                     assert proc.returncode == 1 and not (home / "installed").exists()
                     assert not (home / ".pi/agent/mcp.json").exists()
                     assert "pi list" in proc.stdout.decode()
+                if scenario in ("disabled-alias", "invalid-alias"):
+                    assert proc.returncode == 1 and before == after
+                    expected = b"Re-enable" if scenario == "disabled-alias" else b"Could not check Codex CLI"
+                    assert expected in proc.stdout and b"config.toml" in proc.stdout
                 if scenario == "q-conflict":
                     assert proc.returncode == 1 and before == after
                     if structured:
@@ -910,6 +918,10 @@ exit 0
                       ("pi", "--no-guidance", "adapter-key"),
                       ("codex-cli", "--no-guidance", "key"),
                       ("codex-cli", "--no-guidance", "local-alias"),
+                      ("codex-cli", "--no-guidance", "disabled-alias"),
+                      ("codex-cli", "--local --no-guidance", "disabled-alias"),
+                      ("codex-cli", "--no-guidance", "invalid-alias"),
+                      ("codex-cli", "--local --no-guidance", "invalid-alias"),
                       ("codex-cli", "--no-guidance", "custom-alias"),
                       ("codex-cli", "--local --no-guidance", "custom-alias"),
                       ("amazon-q-cli", "--no-guidance", "custom-alias"),

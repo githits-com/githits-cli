@@ -209,6 +209,7 @@ pub(super) enum Selection {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Inspection {
     Duplicates(Vec<String>),
+    BlockedAlias(Check),
     Status(Check),
     Alias { key: String, exact_hosted: bool },
 }
@@ -216,7 +217,7 @@ pub(super) enum Inspection {
 impl Inspection {
     pub(super) fn check(&self) -> Check {
         match self {
-            Self::Status(check) => *check,
+            Self::Status(check) | Self::BlockedAlias(check) => *check,
             Self::Duplicates(_) => Check::ProbeFailed,
             Self::Alias { .. } => Check::NonCanonical,
         }
@@ -234,8 +235,19 @@ fn classify_servers(servers: &Value, route: &Route<'_>) -> Inspection {
         .iter()
         .filter(|(k, _)| k.eq_ignore_ascii_case(route.server_name))
     {
-        if let Some(blocked) = entry_blocker(entry) {
-            return Status(blocked);
+        let blocked = |check| {
+            if key != route.server_name
+                && !servers
+                    .keys()
+                    .any(|other| other != key && other.eq_ignore_ascii_case(key))
+            {
+                Inspection::BlockedAlias(check)
+            } else {
+                Status(check)
+            }
+        };
+        if let Some(check) = entry_blocker(entry) {
+            return blocked(check);
         }
         if ["url", "serverUrl", "httpUrl", "type"]
             .iter()
@@ -243,7 +255,7 @@ fn classify_servers(servers: &Value, route: &Route<'_>) -> Inspection {
             || entry.get("command").is_some_and(|v| !valid_command(v))
             || entry.get("args").is_some_and(|v| !strings(v))
         {
-            return Status(Check::ProbeFailed);
+            return blocked(Check::ProbeFailed);
         }
         matched = Some(if matched.is_some() {
             Status(Check::NonCanonical)

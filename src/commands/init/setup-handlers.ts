@@ -1126,6 +1126,10 @@ export function classifyConfigSetupContent(
   if (servers === undefined) return "not_configured";
   if (!isPlainObject(servers)) return "probe_failed";
   const keys = getMatchingServerKeys(servers, config.serverName);
+  // An exact-name CLI miss must still respect a disabled or malformed alias.
+  const [key] = keys;
+  if (keys.length === 1 && key && key !== config.serverName)
+    selection?.onAlias?.(key, deepEqual(servers[key], config.serverConfig));
   if (keys.length === 0) return "not_configured";
   for (const key of keys) {
     const entry = servers[key];
@@ -1149,13 +1153,7 @@ export function classifyConfigSetupContent(
     if (entry.args !== undefined && !isStringArray(entry.args))
       return "probe_failed";
   }
-  const [key] = keys;
-  if (keys.length !== 1 || !key) return "non_canonical";
-  if (key !== config.serverName) {
-    // Only an exact value permits inferring transport from a case variant.
-    selection?.onAlias?.(key, deepEqual(servers[key], config.serverConfig));
-    return "non_canonical";
-  }
+  if (keys.length !== 1 || key !== config.serverName) return "non_canonical";
   return isEquivalentConfiguredValue(servers[key], config.serverConfig)
     ? "configured"
     : "non_canonical";
