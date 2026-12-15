@@ -179,7 +179,7 @@ vulnerability check per submitted position in a single
 `POST /v1/packages/vulnerabilities/batch` request. For example:
 
 ```sh
-githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
+githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21
 ```
 
 Every coordinate requires an exact version. Duplicates count toward the limit

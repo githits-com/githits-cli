@@ -170,8 +170,8 @@ Inspect package health and upgrade evidence:
 ```sh
 npx githits@latest pkg info npm:express
 npx githits@latest pkg vulns npm:lodash@4.17.20 --severity high
-# Compare direct findings for exact releases (one lookup per position)
-npx githits@latest pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7
+# Check direct findings for two packages at exact releases (one lookup per position)
+npx githits@latest pkg vulns npm:express@4.18.2 npm:lodash@4.17.21
 
 # Look up advisory IDs across affected packages
 npx githits@latest vulns CVE-2026-26996 GHSA-3ppc-4f35-3m26

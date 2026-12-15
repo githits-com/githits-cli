@@ -504,7 +504,7 @@ call for the exact selected release and `advisory_scope: "unknown"`.
 
 ### `pkg_vulns` response shape
 
-Pass `{"targets":["npm:form-data@4.0.6","npm:form-data@4.0.7"]}` to check
+Pass `{"targets":["npm:express@4.18.2","npm:lodash@4.17.21"]}` to check
 direct findings in one call. Each position costs one lookup. Only `format`
 and `verbose` apply. JSON returns ordered `results` even for one pin.
 See [batch evidence](package-vulnerability-assessments.md#exact-release-batches)

@@ -6401,7 +6401,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "pkg vulns filtered terminal missing filter echo",
   );
 
-  const pins = ["npm:form-data@4.0.6", "npm:form-data@4.0.7"];
+  const pins = ["npm:express@4.18.2", "npm:lodash@4.17.21"];
   const batchVulns = assertJsonOutput(
     await runCli(["pkg", "vulns", ...pins, "--json"]),
     "pkg vulns batch",

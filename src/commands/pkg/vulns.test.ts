@@ -57,6 +57,13 @@ function transitiveVulnerabilityReport() {
 }
 
 describe("pkg vulns help", () => {
+  it("shows a batch with two different pinned packages", () => {
+    const command = registerPkgVulnsCommand(new Command().command("pkg"));
+    expect(command.helpInformation().replace(/\s+/g, " ")).toContain(
+      "Example: githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21",
+    );
+  });
+
   it("describes row-complete CLI text and additive verbose detail", () => {
     const command = registerPkgVulnsCommand(new Command().command("pkg"));
     const description = command.description();

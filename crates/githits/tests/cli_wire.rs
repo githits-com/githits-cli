@@ -4748,6 +4748,20 @@ mod vulnerability_batch {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn help_shows_two_different_pinned_packages() {
+        let output = without_npm_update_check()
+            .args(["pkg", "vulns", "--help"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .contains("Example: githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21")
+        );
+    }
+
     const SPECS: [&str; 7] = [
         "npm:form-data@4.0.6",
         "pypi:demo@1.2",
