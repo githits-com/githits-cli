@@ -89,11 +89,9 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     {
         return Err(Error::Unsupported);
     }
-    let (source, existed) = match fs::read(&route.path) {
-        Ok(bytes) => (
-            String::from_utf8(bytes).map_err(|_| Error::InvalidUtf8)?,
-            true,
-        ),
+    let (source, existed) = match fs::read_to_string(&route.path) {
+        Ok(text) => (text, true),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(Error::InvalidUtf8),
         Err(e) if e.kind() == io::ErrorKind::NotFound => (String::new(), false),
         Err(e) => return Err(Error::Read(e)),
     };

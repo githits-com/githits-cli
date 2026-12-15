@@ -116,6 +116,10 @@ fn invalid_bytes_are_never_rewritten() {
     let route = fixture(&dir.path().join("settings"));
     let source = b"{\"keep\":\"\xff\",\"mcpServers\":{\"GitHits\":{}}}";
     fs::write(&route.path, source).unwrap();
+    assert_eq!(
+        crate::init::status::file("cursor", &route),
+        Check::ProbeFailed
+    );
     for action in [Install, Remove] {
         assert!(matches!(execute(&route, action), Err(Error::InvalidUtf8)));
         assert_eq!(fs::read(&route.path).unwrap(), source);

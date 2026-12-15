@@ -87,8 +87,8 @@ impl Catalog {
 }
 
 pub(super) fn file(id: &str, route: &Route<'_>) -> Check {
-    match std::fs::read(&route.path) {
-        Ok(bytes) => config::classify(id, route, &String::from_utf8_lossy(&bytes)),
+    match std::fs::read_to_string(&route.path) {
+        Ok(text) => config::classify(id, route, &text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Check::NotConfigured,
         Err(_) => Check::ProbeFailed,
     }
