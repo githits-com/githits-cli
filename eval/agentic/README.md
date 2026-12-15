@@ -143,6 +143,11 @@ it may accumulate managed state across runs. Workload evals reject a missing or
 relative `CODEX_HOME`, a root-level `AGENTS.override.md`/`AGENTS.md`, and every
 direct `$CODEX_HOME/skills` entry other than `.system`, before invoking the
 agent. The workload preflight does not read auth material or guidance contents.
+On Windows, Codex still discovers the real profile's `~/.agents/skills`
+despite the isolated `HOME` and `USERPROFILE`. Descriptor-profile Codex runs
+therefore pass `-c skills.config=[...]` to disable the canonical GitHits
+skills by name; full-guidance and skills-surface runs keep their workspace
+installs. Other host-installed skills stay visible.
 Codex-managed
 `config.toml`, bundled system skills, plugin caches, logs, and other nested
 runtime files are allowed for non-interactive workload execution. Interactive

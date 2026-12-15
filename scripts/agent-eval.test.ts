@@ -1620,6 +1620,33 @@ describe("agent eval harness", () => {
     expect(command).toContain('mcp_servers.githits.command="bun"');
   });
 
+  it("hides host-installed GitHits skills from descriptor-only Codex runs", () => {
+    const options = {
+      server: "local",
+      surface: "mcp",
+      repoRoot: "/repo/githits-cli",
+      publishedPackage: "githits@latest",
+    } as const;
+    const disabled =
+      'skills.config=[{name="githits-code",enabled=false},{name="githits-mcp",enabled=false},{name="githits-onboarding",enabled=false},{name="githits-package",enabled=false}]';
+    const build = (
+      extra: Partial<Parameters<typeof buildCodexCommand>[4]>,
+    ): string[] =>
+      buildCodexCommand(
+        "prompt",
+        "/tmp/work",
+        "/tmp/final.txt",
+        "/tmp/schema.json",
+        { ...options, ...extra },
+      );
+
+    const descriptors = build({});
+    expect(descriptors[descriptors.indexOf(disabled) - 1]).toBe("-c");
+    expect(build({ guidanceProfile: "descriptors" })).toContain(disabled);
+    expect(build({ guidanceProfile: "full" })).not.toContain(disabled);
+    expect(build({ surface: "skills" })).not.toContain(disabled);
+  });
+
   it("builds agent commands without GitHits MCP config in skills mode", () => {
     const claude = buildClaudeCommand(
       "prompt",
