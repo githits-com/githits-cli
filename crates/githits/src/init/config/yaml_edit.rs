@@ -305,8 +305,11 @@ fn key_comments(s: &str, pair: &Pair, nl: &str) -> String {
     s[colon + 1..pair.value.span.start]
         .lines()
         .filter_map(|line| {
-            let line = line.trim_start();
-            line.starts_with('#').then_some(line)
+            // An anchor or tag can precede the comment and contain its own '#'.
+            line.match_indices('#')
+                .map(|(i, _)| i)
+                .find(|&i| i == 0 || line[..i].ends_with([' ', '\t']))
+                .map(|i| &line[i..])
         })
         .collect::<Vec<_>>()
         .join(&format!("{nl}{}", indent(s, pair.start)))
@@ -472,6 +475,7 @@ pub(super) fn edit(
         append(s, &root, &fields, &section, unit, nl, &mut edits);
     }
     let mut result = s.to_owned();
+    // Stable order puts the comma before the new member at a shared offset.
     edits.sort_by_key(|(span, _)| span.start);
     let mut boundary = result.len();
     for (span, text) in edits.into_iter().rev() {

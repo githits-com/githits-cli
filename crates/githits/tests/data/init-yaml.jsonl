@@ -50,3 +50,6 @@
 {"source":"mcp_servers:\n  ?\n    GitHits\n  : {url: old}\n  other: {}\n","entry":null,"expected":"mcp_servers:\n  other: {}\n","key":"mcp_servers","name":"GitHits"}
 {"source":"mcp_servers:\n  other: {} # ?\n  GitHits: {}\n","entry":null,"expected":"mcp_servers:\n  other: {} # ?\n","key":"mcp_servers","name":"GitHits"}
 {"source":"mcp_servers:\n  other: {}\n  ?\n    GitHits\n  : {url: old}\n","entry":null,"expected":"mcp_servers:\n  other: {}\n","key":"mcp_servers","name":"GitHits"}
+{"source":"mcp_servers:\n  GitHits: &g # note\n    url: o\n  z: 1\n","entry":null,"expected":"mcp_servers:\n  # note\n  z: 1\n","key":"mcp_servers","name":"GitHits"}
+{"source":"mcp_servers:\n  GitHits: !!map # note\n    url: o\n  z: 1\n","entry":null,"expected":"mcp_servers:\n  # note\n  z: 1\n","key":"mcp_servers","name":"GitHits"}
+{"source":"mcp_servers:\n  GitHits: &g#anchor # note\n    url: o\n  z: 1\n","entry":null,"expected":"mcp_servers:\n  # note\n  z: 1\n","key":"mcp_servers","name":"GitHits"}
