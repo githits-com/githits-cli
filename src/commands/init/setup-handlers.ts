@@ -38,9 +38,22 @@ import type {
 } from "./agent-definitions.js";
 import {
   GITHITS_MCP_SKILL_NAME,
-  getSkillFilePaths,
   readSkillSourceFiles,
 } from "./guidance-assets.js";
+import {
+  hasManagedBlock,
+  mergeManagedBlock,
+  removeManagedBlock,
+} from "./guidance-block.js";
+
+export {
+  type ManagedBlockMergeResult,
+  type ManagedBlockRemoveResult,
+  mergeManagedBlock,
+  removeManagedBlock,
+} from "./guidance-block.js";
+
+import { removableSkillFiles } from "./guidance-paths.js";
 import { traceProbeEnd, traceProbeStart } from "./init-trace.js";
 import { editJsonServer } from "./json-server-edit.js";
 import {
@@ -119,16 +132,6 @@ export type RemoveResult =
   | { status: "not_configured" }
   | { status: "parse_error"; error: string };
 
-/** Result of inserting or replacing a managed text block. */
-export type ManagedBlockMergeResult =
-  | { status: "added" | "updated"; content: string }
-  | { status: "already_configured" };
-
-/** Result of removing a managed text block. */
-export type ManagedBlockRemoveResult =
-  | { status: "removed"; content: string }
-  | { status: "not_configured" };
-
 /** Result of checking whether a config file has a removable server entry. */
 export type ConfigUninstallCheckResult =
   | { status: "configured" }
@@ -184,12 +187,6 @@ function normalizeConfigContent(content: string): string {
     return content.slice(1);
   }
   return content;
-}
-
-function ensureTrailingNewline(content: string): string {
-  return content.length === 0 || content.endsWith("\n")
-    ? content
-    : `${content}\n`;
 }
 
 function configParseFailure(
@@ -926,85 +923,6 @@ export function removeServerConfig(
   };
 }
 
-function buildManagedBlock(marker: string, blockContent: string): string {
-  return `${marker}\n${blockContent.trim()}\n${marker}`;
-}
-
-function normalizeManagedFileHeader(fileHeader: string | undefined): string {
-  return fileHeader?.trim().length ? fileHeader.trim() : "";
-}
-
-function getManagedBlockRegex(marker: string): RegExp {
-  const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(
-    `(?:^|\\r?\\n)${escaped}\\r?\\n[\\s\\S]*?\\r?\\n${escaped}(?=\\r?\\n|$)`,
-  );
-}
-
-/**
- * Insert or replace a small managed block in an instruction file.
- * Only content between identical marker lines is owned by GitHits.
- */
-export function mergeManagedBlock(
-  existingContent: string,
-  marker: string,
-  blockContent: string,
-  fileHeader?: string,
-): ManagedBlockMergeResult {
-  const block = buildManagedBlock(marker, blockContent);
-  const normalizedExisting = normalizeConfigContent(existingContent);
-  const header = normalizeManagedFileHeader(fileHeader);
-  const regex = getManagedBlockRegex(marker);
-  const match = normalizedExisting.match(regex);
-
-  if (match) {
-    const matchedBlock = match[0].replace(/^\r?\n/, "");
-    if (matchedBlock === block) {
-      return { status: "already_configured" };
-    }
-    const prefix =
-      match[0].startsWith("\n") || match[0].startsWith("\r\n") ? "\n" : "";
-    return {
-      status: "updated",
-      content: normalizedExisting.replace(regex, `${prefix}${block}`),
-    };
-  }
-
-  const base =
-    normalizedExisting.trim().length === 0 && header
-      ? ensureTrailingNewline(header)
-      : ensureTrailingNewline(normalizedExisting);
-  return {
-    status: "added",
-    content: `${base}${base.trim().length > 0 ? "\n" : ""}${block}\n`,
-  };
-}
-
-/** Remove a GitHits-managed instruction block if present. */
-export function removeManagedBlock(
-  existingContent: string,
-  marker: string,
-  fileHeader?: string,
-): ManagedBlockRemoveResult {
-  const normalizedExisting = normalizeConfigContent(existingContent);
-  const header = normalizeManagedFileHeader(fileHeader);
-  const regex = getManagedBlockRegex(marker);
-  if (!regex.test(normalizedExisting)) {
-    return { status: "not_configured" };
-  }
-  const content = normalizedExisting
-    .replace(regex, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trimEnd();
-  if (header && content.trim() === header) {
-    return { status: "removed", content: "" };
-  }
-  return {
-    status: "removed",
-    content: content.length > 0 ? `${content}\n` : "",
-  };
-}
-
 /**
  * Check whether config content contains any case-insensitive GitHits server key.
  * Used by uninstall so legacy or non-current GitHits entries can be removed.
@@ -1169,9 +1087,7 @@ export async function absentForRemoval(
       // UTF-16 adds NULs between ASCII marker bytes and its BOM decodes
       // as replacement characters. Strip these only for the absence check.
       const probe = text.replaceAll("\0", "").replace(/^\uFFFD+/, "");
-      return !getManagedBlockRegex(check.marker).test(
-        normalizeConfigContent(probe),
-      );
+      return !hasManagedBlock(probe, check.marker);
     }
     return inspectRemovalContent(check, text, fs).status === "not_configured";
   } catch {
@@ -2089,6 +2005,7 @@ export async function executeSkillSetup(
   setup: SkillSetup,
   fs: FileSystemService,
 ): Promise<SetupResult> {
+  const changes: SetupChange[] = [];
   try {
     const files = await readSkillSourceFiles(setup, fs);
     const pending: { path: string; content: string }[] = [];
@@ -2115,6 +2032,13 @@ export async function executeSkillSetup(
         ) {
           throw err;
         }
+        const problem = await linkProblem(
+          path,
+          fs,
+          "This file was left unchanged.",
+        );
+        if (problem)
+          return { status: "failed", retrySetup: true, message: problem };
         if (file.relativePath === "SKILL.md") fileExisted = false;
       }
       if (!current) {
@@ -2137,22 +2061,23 @@ export async function executeSkillSetup(
     }
     for (const file of pending) {
       await fs.ensureDir(fs.getDirname(file.path));
-      await fs.atomicWriteFile(file.path, file.content);
+      await writeAgentFile(file.path, file.content, fs);
+      if (!changes.length)
+        changes.push({
+          kind: "skill",
+          path: setup.targetPath,
+          change: fileExisted ? "updated" : "created",
+        });
     }
     return {
       status: "success",
       message: "Skill installed successfully",
-      changes: [
-        {
-          kind: "skill",
-          path: setup.targetPath,
-          change: fileExisted ? "updated" : "created",
-        },
-      ],
+      changes,
     };
   } catch (err) {
     return {
       status: "failed",
+      ...(changes.length ? { changes } : {}),
       message: `Failed to install ${setup.skillName} skill: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
@@ -2395,22 +2320,22 @@ export async function executeSkillUninstall(
   setup: SkillSetup,
   fs: FileSystemService,
 ): Promise<UninstallResult> {
+  const removed: UninstallChange[] = [];
   try {
-    let removed = false;
     const root = fs.getDirname(setup.targetPath);
-    // Remove references before the entrypoint so a failed removal stays visible.
-    for (const relativePath of [
-      ...getSkillFilePaths(setup.skillName),
-    ].reverse()) {
-      const path = fs.joinPath(root, ...relativePath.split("/"));
-      if (!(await fs.exists(path))) continue;
+    const paths = await removableSkillFiles(setup, fs);
+    for (const path of paths) {
       await fs.deleteFile(path);
-      if (fs.getDirname(path) !== root) {
-        await fs.deleteDirIfEmpty(fs.getDirname(path));
-      }
-      removed = true;
+      removed.push({ kind: "skill", path, change: "removed" });
+      const parent = fs.getDirname(path);
+      if (
+        path !== root &&
+        parent !== root &&
+        !(await fs.isSymbolicLink(parent))
+      )
+        await fs.deleteDirIfEmpty(parent);
     }
-    if (!removed) {
+    if (!removed.length) {
       return {
         status: "not_configured",
         message: `${setup.skillName} skill not installed`,
@@ -2419,15 +2344,22 @@ export async function executeSkillUninstall(
         ],
       };
     }
-    await fs.deleteDirIfEmpty(root);
+    if (!paths.includes(root)) await fs.deleteDirIfEmpty(root);
     return {
       status: "removed",
       message: "Skill removed successfully",
-      changes: [{ kind: "skill", path: setup.targetPath, change: "removed" }],
+      changes: [
+        {
+          kind: "skill",
+          path: paths.includes(root) ? root : setup.targetPath,
+          change: "removed",
+        },
+      ],
     };
   } catch (err) {
     return {
       status: "failed",
+      ...(removed.length ? { changes: removed } : {}),
       message: `Failed to remove ${setup.skillName} skill: ${err instanceof Error ? err.message : String(err)}`,
     };
   }

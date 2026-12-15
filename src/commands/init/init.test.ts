@@ -1766,10 +1766,11 @@ describe("initAction", () => {
 
   it("scopes broken config recovery when guidance is written", async () => {
     const fs = createFsWithDetection(["/home/test/.cursor"]);
-    fs.danglingLink = mock(async (link: string) => ({
-      link,
-      target: "/missing",
-    }));
+    fs.danglingLink = mock(async (link: string) =>
+      link === "/home/test/.cursor/mcp.json"
+        ? { link, target: "/missing" }
+        : undefined,
+    );
     await initAction(
       { installAgents: "cursor", json: true, remote: true },
       {
@@ -6641,6 +6642,67 @@ describe("initUninstallAction", () => {
     expect(fs.deleteFile).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(0);
   });
+
+  it("unlinks a dangling skill directory even when no other project work remains", async () => {
+    const link = "/repo/.kiro/skills/githits-mcp";
+    const fs = createFsWithDetection(["/repo"]);
+    fs.getCwd = () => "/repo";
+    fs.isSymbolicLink = mock(async (path) => path === link);
+    await initUninstallAction(
+      { project: true, yes: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    expect(fs.deleteFile).toHaveBeenCalledWith(link);
+    expect(normalizeHumanOutput()).toContain(
+      "removed ./.kiro/skills/githits-mcp",
+    );
+    expect(normalizeHumanOutput()).not.toContain(
+      "./.kiro/skills/githits-mcp/SKILL.md",
+    );
+  });
+
+  it.each([false, true])(
+    "reports a broken skill link after MCP setup (project=%s)",
+    async (project) => {
+      const files: Record<string, string> = {};
+      const fs = createFsWithDetection(["/repo", "/home/test/.cursor"], files);
+      fs.getCwd = () => "/repo";
+      const base = project ? "/repo" : "/home/test";
+      const link = base + "/.agents/skills/githits-mcp/SKILL.md";
+      fs.danglingLink = mock(async (path) =>
+        path === link ? { link, target: base + "/missing" } : undefined,
+      );
+      await initAction(
+        {
+          project,
+          installAgents: "cursor",
+          skipLogin: true,
+          json: true,
+          remote: true,
+        },
+        {
+          fileSystemService: fs,
+          execService: createMockExecService(),
+          promptService: createMockPromptService(),
+        },
+      );
+      const result = JSON.parse(getLogOutput()[0] ?? "{}");
+      expect(result.guidance.status).toBe("failed");
+      expect(result.guidance.message).toContain(
+        "This file was left unchanged.",
+      );
+      expect(result.guidance.message).toContain(
+        `\nnpx -y githits@latest init${project ? " --project" : ""} --install-agents cursor --remote --json`,
+      );
+      expect(result.outcomes[0].changes[0].change).toBe("created");
+      expect(files[base + "/.cursor/mcp.json"]).toBeDefined();
+      expect(process.exitCode).toBe(1);
+    },
+  );
 
   it("removes project guidance when no MCP config exists", async () => {
     const configFiles = createProjectGuidanceOnlyFiles();

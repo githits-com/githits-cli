@@ -1,0 +1,78 @@
+import { basename } from "node:path";
+import type { FileSystemService } from "../../services/filesystem-service.js";
+import type { ManagedBlockSetup, SkillSetup } from "./agent-definitions.js";
+import { getSkillFilePaths } from "./guidance-assets.js";
+
+type Target = SkillSetup | ManagedBlockSetup;
+
+function files(step: Target, fs: FileSystemService): string[] {
+  if (step.method === "managed-block") return [step.targetPath];
+  const root = fs.getDirname(step.targetPath);
+  return getSkillFilePaths(step.skillName).map((relative) =>
+    fs.joinPath(root, ...relative.split("/")),
+  );
+}
+
+/** A broken link is removable even when another step already removed its target. */
+export async function removableSkillFiles(
+  step: SkillSetup,
+  fs: FileSystemService,
+): Promise<string[]> {
+  const dir = fs.getDirname(step.targetPath);
+  const linked = await fs.isSymbolicLink(dir);
+  if (linked && !(await fs.exists(dir))) return [dir];
+  const paths: string[] = [];
+  for (const path of files(step, fs).reverse()) {
+    if ((await fs.exists(path)) || (await fs.isSymbolicLink(path))) {
+      if (linked) return [dir];
+      paths.push(path);
+    }
+  }
+  return paths;
+}
+
+/** Preserve every alias needed to reach retained files. Resolve only the
+ * parent when comparing entries we would unlink, including a directory link. */
+export async function unprotectedGuidance<T extends Target>(
+  selected: T[],
+  retained: Target[],
+  fs: FileSystemService,
+): Promise<T[]> {
+  if (!selected.length || !retained.length) return selected;
+  const kept = new Set<string>();
+  const resolve = async (path: string): Promise<string> =>
+    fs.realpath(path).catch(() => path);
+  const entry = async (path: string): Promise<string> =>
+    fs.joinPath(await resolve(fs.getDirname(path)), basename(path));
+  async function keep(path: string): Promise<void> {
+    for (let at = path; fs.getDirname(at) !== at; at = fs.getDirname(at)) {
+      const name = await entry(at);
+      if (kept.has(name)) continue;
+      kept.add(name);
+      const target = await fs.linkTarget(name);
+      if (target) await keep(target);
+    }
+  }
+  for (const step of retained)
+    for (const path of files(step, fs)) await keep(path);
+  const result: T[] = [];
+  for (const step of selected) {
+    if (step.method === "managed-block") {
+      if (
+        !kept.has(await entry(step.targetPath)) &&
+        !kept.has(await resolve(step.targetPath))
+      )
+        result.push(step);
+      continue;
+    }
+    const dir = fs.getDirname(step.targetPath);
+    if (kept.has(await entry(dir))) continue;
+    if (await fs.isSymbolicLink(dir)) {
+      result.push(step);
+      continue;
+    }
+    const names = await Promise.all(files(step, fs).map(entry));
+    if (!names.some((name) => kept.has(name))) result.push(step);
+  }
+  return result;
+}

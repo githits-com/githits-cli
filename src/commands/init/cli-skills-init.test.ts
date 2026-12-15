@@ -181,6 +181,29 @@ function assertNoMcpCalls(f: ReturnType<typeof fixture>): void {
 }
 
 describe("direct CLI setup", () => {
+  it.each([false, true])(
+    "retries a broken skill link without switching to MCP (project=%s)",
+    async (project) => {
+      const f = fixture();
+      const root = project ? "/repo" : HOME;
+      const link = `${root}/.agents/skills/githits-package/SKILL.md`;
+      f.fs.danglingLink = mock(async (path) =>
+        path === link ? { link, target: `${root}/missing` } : undefined,
+      );
+      const output = await f.run({ project, skipLogin: true });
+      expect(process.exitCode).toBe(1);
+      expect(output).toContain("This file was left unchanged.");
+      expect(output).toContain(
+        `then run setup again: npx githits@latest init${project ? " --project" : ""} --skip-login`,
+      );
+      expect(output).not.toContain("--install-agents");
+      expect(
+        f.files[`${root}/.agents/skills/githits-code/SKILL.md`],
+      ).toBeDefined();
+      expect(f.files[link]).toBeUndefined();
+      assertNoMcpCalls(f);
+    },
+  );
   it("does not claim authentication is missing when login was skipped", async () => {
     const f = fixture();
     const output = await f.run({ skipLogin: true });

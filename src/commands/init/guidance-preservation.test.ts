@@ -1,0 +1,290 @@
+import { describe, expect, it } from "bun:test";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FileSystemServiceImpl } from "../../services/filesystem-service.js";
+import type { SkillSetup } from "./agent-definitions.js";
+import {
+  GITHITS_GUIDANCE_BLOCK as body,
+  GITHITS_SKILL_SOURCE_PATHS,
+  GITHITS_GUIDANCE_MARKER as marker,
+} from "./guidance-assets.js";
+import { unprotectedGuidance } from "./guidance-paths.js";
+import {
+  executeSkillSetup,
+  executeSkillUninstall,
+  mergeManagedBlock,
+  removeManagedBlock,
+} from "./setup-handlers.js";
+
+describe("instruction preservation", () => {
+  for (const eol of ["\n", "\r\n"]) {
+    it(`round-trips an orphan and hard breaks with ${JSON.stringify(eol)}`, () => {
+      const original = [
+        "\uFEFFBefore  ",
+        "",
+        "",
+        marker,
+        "Keep me  ",
+        "\t",
+      ].join(eol);
+      const installed = mergeManagedBlock(original, marker, body);
+      if (installed.status !== "added") throw new Error(installed.status);
+      expect(installed.content).toBe(
+        original.replace(marker, [marker, body, marker, marker].join(eol)),
+      );
+      expect(mergeManagedBlock(installed.content, marker, body).status).toBe(
+        "already_configured",
+      );
+      expect(removeManagedBlock(installed.content, marker)).toEqual({
+        status: "removed",
+        content: original,
+      });
+    });
+    it(`updates only the pair with ${JSON.stringify(eol)}`, () => {
+      const original = [
+        "\uFEFFBefore  ",
+        "",
+        "",
+        "Paragraph",
+        "",
+        marker,
+        "old",
+        marker,
+        "---",
+        "End  ",
+        "\t",
+      ].join(eol);
+      const result = mergeManagedBlock(original, marker, body);
+      if (result.status !== "updated") throw new Error(result.status);
+      expect(result.content).toBe(original.replace("old", body));
+      expect(mergeManagedBlock(result.content, marker, body).status).toBe(
+        "already_configured",
+      );
+      expect(removeManagedBlock(result.content, marker)).toEqual({
+        status: "removed",
+        content: original.replace([marker, "old", marker, ""].join(eol), ""),
+      });
+    });
+  }
+  it("recognizes the shipped pair after an old installer appended to an orphan", () => {
+    const original = `Before\n${marker}\nUser text\n`;
+    const historical =
+      "GitHits is installed for public OSS/package evidence. Prefer the `githits-mcp` skill when available; otherwise call GitHits `quick_start` once before choosing tools.";
+    for (const text of [body, historical]) {
+      const old = `${original}\n${marker}\n${text}\n${marker}\n`;
+      expect(removeManagedBlock(old, marker)).toEqual({
+        status: "removed",
+        content: original,
+      });
+      const result = mergeManagedBlock(old, marker, body);
+      if (text === body) expect(result.status).toBe("already_configured");
+      else
+        expect(result).toEqual({
+          status: "updated",
+          content: old.replace(text, body),
+        });
+    }
+  });
+  it("keeps first-pair ownership when neither body shipped", () => {
+    const original = `${marker}\none\n${marker}\nmy githits-mcp notes\n${marker}\n`;
+    expect(mergeManagedBlock(original, marker, body)).toEqual({
+      status: "updated",
+      content: original.replace("one", body),
+    });
+  });
+});
+
+const fs = new FileSystemServiceImpl();
+function skill(
+  root: string,
+  skillName: "githits-mcp" | "githits-code" = "githits-mcp",
+): SkillSetup {
+  return {
+    method: "skill",
+    skillName,
+    targetPath: join(root, skillName, "SKILL.md"),
+    ...GITHITS_SKILL_SOURCE_PATHS[skillName],
+  };
+}
+async function fixture(test: (root: string) => Promise<void>): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "guidance-links-"));
+  try {
+    await test(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+it("unlinks a skill directory junction without deleting its target", async () =>
+  fixture(async (root) => {
+    const setup = skill(root);
+    const target = join(root, "dotfiles");
+    await mkdir(target);
+    await writeFile(join(target, "SKILL.md"), "keep");
+    const link = join(root, setup.skillName);
+    await symlink(target, link, "junction");
+    expect((await executeSkillUninstall(setup, fs)).status).toBe("removed");
+    expect(await fs.isSymbolicLink(link)).toBe(false);
+    expect(await readFile(join(target, "SKILL.md"), "utf8")).toBe("keep");
+  }));
+
+it("removes dangling directory links left after bulk uninstall and supports reinstall", async () =>
+  fixture(async (root) => {
+    const setup = skill(root);
+    const target = join(root, "shared");
+    await mkdir(target);
+    const link = join(root, setup.skillName);
+    await symlink(target, link, "junction");
+    await rm(target, { recursive: true });
+    expect((await executeSkillUninstall(setup, fs)).status).toBe("removed");
+    expect(await fs.isSymbolicLink(link)).toBe(false);
+    expect((await executeSkillSetup(setup, fs)).status).toBe("success");
+  }));
+
+it.skipIf(process.platform === "win32")(
+  "writes through skill links and preflights dangling references",
+  async () =>
+    fixture(async (root) => {
+      const setup = skill(root, "githits-code");
+      const target = join(root, "dotfile");
+      const ref = join(root, setup.skillName, "references", "code-and-docs.md");
+      await mkdir(fs.getDirname(ref), { recursive: true });
+      await writeFile(target, "initial");
+      await symlink(target, setup.targetPath);
+      await symlink(join(root, "missing"), ref);
+      const failure = await executeSkillSetup(setup, fs);
+      expect(failure.status).toBe("failed");
+      expect(failure.retrySetup).toBe(true);
+      expect(await readFile(target, "utf8")).toBe("initial");
+      expect((await lstat(ref)).isSymbolicLink()).toBe(true);
+      await rm(ref);
+      expect((await executeSkillSetup(setup, fs)).status).toBe("success");
+      expect((await lstat(setup.targetPath)).isSymbolicLink()).toBe(true);
+      expect(await readFile(target, "utf8")).toBe(
+        await readFile(setup.sourcePath, "utf8"),
+      );
+      expect((await executeSkillUninstall(setup, fs)).status).toBe("removed");
+      expect(await fs.exists(target)).toBe(true);
+    }),
+);
+
+it("protects the retained skill through a directory alias in either direction", async () =>
+  fixture(async (root) => {
+    const shared = skill(join(root, ".agents", "skills"));
+    const linked = skill(join(root, ".claude", "skills"));
+    await mkdir(fs.getDirname(shared.targetPath), { recursive: true });
+    await writeFile(shared.targetPath, "kept");
+    await mkdir(join(root, ".claude", "skills"), { recursive: true });
+    await symlink(
+      fs.getDirname(shared.targetPath),
+      fs.getDirname(linked.targetPath),
+      "junction",
+    );
+    expect(await unprotectedGuidance([shared], [linked], fs)).toEqual([]);
+    expect(await unprotectedGuidance([linked], [shared], fs)).toEqual([linked]);
+    const legacy = skill(join(root, ".junie", "skills"));
+    await mkdir(join(root, ".junie"));
+    await symlink(
+      join(root, ".agents", "skills"),
+      join(root, ".junie", "skills"),
+      "junction",
+    );
+    expect(await unprotectedGuidance([legacy], [shared], fs)).toEqual([]);
+  }));
+
+it.skipIf(process.platform === "win32")(
+  "retains a directory referenced through an intermediate link",
+  async () =>
+    fixture(async (root) => {
+      const active = skill(join(root, "active"));
+      const legacy = skill(join(root, "legacy"));
+      await mkdir(fs.getDirname(active.targetPath), { recursive: true });
+      await mkdir(join(root, "legacy"));
+      await mkdir(join(root, "real"));
+      await writeFile(join(root, "real", "SKILL.md"), "kept");
+      await symlink(join(root, "real"), fs.getDirname(legacy.targetPath));
+      await symlink(legacy.targetPath, join(root, "intermediate"));
+      await symlink(join(root, "intermediate"), active.targetPath);
+      expect(await unprotectedGuidance([legacy], [active], fs)).toEqual([]);
+    }),
+);
+
+it("treats a regular file in place of a skill parent as absence", async () =>
+  fixture(async (root) => {
+    const parent = join(root, "junie");
+    await writeFile(parent, "mine");
+    expect((await executeSkillUninstall(skill(parent), fs)).status).toBe(
+      "not_configured",
+    );
+    expect(await readFile(parent, "utf8")).toBe("mine");
+  }));
+
+it("records reference removal before an entrypoint failure", async () =>
+  fixture(async (root) => {
+    const setup = skill(root, "githits-code");
+    const file = join(root, setup.skillName, "references", "code-and-docs.md");
+    await mkdir(fs.getDirname(file), { recursive: true });
+    await writeFile(file, "owned");
+    await mkdir(setup.targetPath);
+    const out = await executeSkillUninstall(setup, fs);
+    expect(out.status).toBe("failed");
+    expect(out.changes).toEqual([
+      { kind: "skill", path: file, change: "removed" },
+    ]);
+    expect(await fs.exists(file)).toBe(false);
+  }));
+
+it("reports an installed skill entrypoint if a later reference write fails", async () =>
+  fixture(async (root) => {
+    const setup = skill(root, "githits-code");
+    const writer = new FileSystemServiceImpl();
+    writer.atomicWriteFile = async (path, text) => {
+      if (path !== setup.targetPath) throw new Error("reference unavailable");
+      await fs.atomicWriteFile(path, text);
+    };
+    const failed = await executeSkillSetup(setup, writer);
+    expect(failed.status).toBe("failed");
+    expect(failed.changes).toEqual([
+      { kind: "skill", path: setup.targetPath, change: "created" },
+    ]);
+    expect(await fs.exists(setup.targetPath)).toBe(true);
+    expect((await executeSkillSetup(setup, fs)).status).toBe("success");
+  }));
+
+it("keeps a linked references directory and unrelated files", async () =>
+  fixture(async (root) => {
+    const setup = skill(root, "githits-code");
+    const refs = join(root, "refs");
+    const link = join(fs.getDirname(setup.targetPath), "references");
+    await mkdir(fs.getDirname(setup.targetPath));
+    await mkdir(refs);
+    await writeFile(join(refs, "notes"), "mine");
+    await symlink(refs, link, "junction");
+    expect((await executeSkillSetup(setup, fs)).status).toBe("success");
+    expect((await executeSkillUninstall(setup, fs)).status).toBe("removed");
+    expect(await fs.isSymbolicLink(link)).toBe(true);
+    expect(await fs.exists(join(refs, "code-and-docs.md"))).toBe(false);
+    expect(await readFile(join(refs, "notes"), "utf8")).toBe("mine");
+  }));
+
+it("leaves a linked folder containing no owned files intact", async () =>
+  fixture(async (root) => {
+    const setup = skill(root);
+    const target = join(root, "other");
+    await mkdir(target);
+    await writeFile(join(target, "notes"), "mine");
+    await symlink(target, fs.getDirname(setup.targetPath), "junction");
+    expect((await executeSkillUninstall(setup, fs)).status).toBe(
+      "not_configured",
+    );
+    expect(await fs.isSymbolicLink(fs.getDirname(setup.targetPath))).toBe(true);
+  }));

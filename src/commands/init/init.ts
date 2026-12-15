@@ -75,6 +75,7 @@ import {
   HISTORICAL_GUIDANCE_SKILL_TARGETS,
   SHARED_AGENTS_SKILL_ROOT,
 } from "./guidance-assets.js";
+import { removableSkillFiles, unprotectedGuidance } from "./guidance-paths.js";
 import { runHostAuthentication } from "./host-auth.js";
 import {
   CHANGE_VERB_WIDTH,
@@ -1056,18 +1057,31 @@ function getHistoricalGuidanceSkillSetups(
   return setups;
 }
 
+function historicalCleanupTargets(
+  agents: AgentDefinition[],
+  fs: FileSystemService,
+  scope: InitSetupScope,
+): Promise<SkillSetup[]> {
+  return unprotectedGuidance(
+    getHistoricalGuidanceSkillSetups(agents, fs, scope),
+    getGuidanceSkillSetups(agents, fs, scope),
+    fs,
+  );
+}
+
 async function hasHistoricalGuidanceSkills(
   agents: AgentDefinition[],
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
 ): Promise<boolean> {
-  for (const setup of getHistoricalGuidanceSkillSetups(
+  for (const setup of await historicalCleanupTargets(
     agents,
     fileSystemService,
     scope,
   )) {
     try {
-      if (await fileSystemService.exists(setup.targetPath)) return true;
+      if ((await removableSkillFiles(setup, fileSystemService)).length)
+        return true;
     } catch {
       // A failed probe is actionable so the selected cleanup can report it.
       return true;
@@ -1088,13 +1102,8 @@ async function hasGuidanceToUninstall(
   )) {
     try {
       if (step.method === "skill") {
-        for (const relativePath of getSkillFilePaths(step.skillName)) {
-          const path = fileSystemService.joinPath(
-            fileSystemService.getDirname(step.targetPath),
-            ...relativePath.split("/"),
-          );
-          if (await fileSystemService.exists(path)) return true;
-        }
+        if ((await removableSkillFiles(step, fileSystemService)).length)
+          return true;
         continue;
       }
       if (!(await fileSystemService.exists(step.targetPath))) continue;
@@ -4753,21 +4762,16 @@ async function removeHistoricalGuidanceSkills(
 ): Promise<{ changes: SetupChange[]; failures: string[] }> {
   const changes: SetupChange[] = [];
   const failures: string[] = [];
-  for (const setup of getHistoricalGuidanceSkillSetups(
+  for (const setup of await historicalCleanupTargets(
     agents,
     fileSystemService,
     scope,
   )) {
     const result = await executeSkillUninstall(setup, fileSystemService);
-    if (result.status === "failed") {
+    for (const row of result.changes ?? [])
+      if (row.kind === "skill") changes.push(row);
+    if (result.status === "failed")
       failures.push(`${setup.targetPath}: guidance cleanup failed`);
-      continue;
-    }
-    changes.push({
-      kind: "skill",
-      path: setup.targetPath,
-      change: result.status === "removed" ? "removed" : "unchanged",
-    });
   }
   return { changes, failures };
 }
@@ -4784,22 +4788,17 @@ async function uninstallGuidance(
   yes: boolean | undefined,
   protectedAgents: AgentDefinition[] = [],
 ): Promise<GuidanceUninstallOutcome> {
-  const protectedPaths = new Set(
-    getGuidanceUninstallSteps(protectedAgents, fileSystemService, scope).map(
-      (step) => step.targetPath,
-    ),
-  );
   const selectedSteps = getGuidanceUninstallSteps(
     agents,
     fileSystemService,
     scope,
   );
-  const protectedCount = selectedSteps.filter((step) =>
-    protectedPaths.has(step.targetPath),
-  ).length;
-  const steps = selectedSteps.filter(
-    (step) => !protectedPaths.has(step.targetPath),
+  const steps = await unprotectedGuidance(
+    selectedSteps,
+    getGuidanceUninstallSteps(protectedAgents, fileSystemService, scope),
+    fileSystemService,
   );
+  const protectedCount = selectedSteps.length - steps.length;
   if (steps.length === 0) {
     return {
       status: "skipped",
@@ -5205,6 +5204,10 @@ async function runCliSkillsSetup(
         : "CLI skill verification failed.",
     changes: result.changes,
   };
+  if (result.retrySetup) {
+    guidance.message += ", then run setup again:";
+    guidance.retryCommand = `${INTERACTIVE_CLI} init${scope === "project" ? " --project" : ""}${options.skipLogin ? " --skip-login" : ""}`;
+  }
   printInstallOutcomeSections([], [], guidance, fs, useColors, scope, selected);
   if (!verified) {
     process.exitCode = 1;
