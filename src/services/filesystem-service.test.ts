@@ -31,7 +31,7 @@ it.skipIf(process.platform === "win32")(
   async () => {
     await withTempDirectory(async (root) => {
       const link = join(root, "link");
-      await symlink("missing/../link", link);
+      await symlink("./missing/../link", link);
       expect(await new FileSystemServiceImpl().danglingLink(link)).toEqual({
         link,
         target: `${root}/missing/../link`,

@@ -136,9 +136,13 @@ export class FileSystemServiceImpl implements FileSystemService {
           if (isAbsolute(value)) target = value;
           else {
             let base = dirname(target);
-            while (value.startsWith(`..${sep}`)) {
-              base = dirname(await realpathPath(base));
-              value = value.slice(3);
+            while (
+              value.startsWith(`..${sep}`) ||
+              value.startsWith(`.${sep}`)
+            ) {
+              if (value.startsWith(`..${sep}`))
+                base = dirname(await realpathPath(base));
+              value = value.slice(value.indexOf(sep) + 1);
             }
             target = `${base}${sep}${value}`;
           }

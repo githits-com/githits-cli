@@ -105,7 +105,6 @@ import {
   getConfigUninstallCheckStatus,
   isSetupAlreadyConfigured,
   linkProblem,
-  mergeManagedBlock,
   type SetupResult,
 } from "./setup-handlers.js";
 
@@ -1107,31 +1106,11 @@ async function hasGuidanceToUninstall(
     } catch {
       return true;
     }
-    if (await hasManagedBlockToUninstall(step, fileSystemService)) {
+    if (!(await absentForRemoval(fileSystemService, step))) {
       return true;
     }
   }
   return false;
-}
-
-async function hasManagedBlockToUninstall(
-  setup: ManagedBlockSetup,
-  fileSystemService: FileSystemService,
-): Promise<boolean> {
-  try {
-    const content = await fileSystemService.readFile(setup.targetPath);
-    const status = mergeManagedBlock(
-      content,
-      setup.marker,
-      setup.blockContent,
-      setup.fileHeader,
-    ).status;
-    return status === "already_configured" || status === "updated";
-  } catch {
-    // A target that cannot be inspected is actionable so uninstall can report
-    // the failed path instead of silently declaring a clean project.
-    return true;
-  }
 }
 
 function getInstructionTargetPath(
@@ -2552,7 +2531,13 @@ async function runInstallAgentsMode(
           fileSystemService,
         ).catch(() => undefined);
         if (!problem) continue;
-        const retry = formatInstallCommand([agent.id], scope, commandOptions);
+        const retry = formatInstallCommand(
+          requestedIds.filter(
+            (id) => id === agent.id || validation.detectedIds.includes(id),
+          ),
+          scope,
+          commandOptions,
+        );
         const detail = `${problem}, then run setup again:`;
         validation.message += options.json
           ? `\n${detail}\n${retry} --json`

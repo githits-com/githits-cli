@@ -1661,6 +1661,12 @@ describe("managed guidance blocks", () => {
         expect(result.message).toContain("UTF-8");
         expect(await readFile(targetPath)).toEqual(bytes);
       }
+      const utf16 = Buffer.from(`\ufeff${marker}\nold\n${marker}\n`, "utf16le");
+      await writeFile(targetPath, utf16);
+      expect((await executeManagedBlockUninstall(setup, fs)).status).toBe(
+        "failed",
+      );
+      expect(await readFile(targetPath)).toEqual(utf16);
       const unrelated = Buffer.of(0x61, 0xe9);
       await writeFile(targetPath, unrelated);
       expect((await executeManagedBlockUninstall(setup, fs)).status).toBe(

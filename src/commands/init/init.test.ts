@@ -1737,14 +1737,14 @@ describe("initAction", () => {
   }
 
   it("explains an undetected broken Cursor directory without claiming detection", async () => {
-    const fs = createFsWithDetection([]);
+    const fs = createFsWithDetection(["/home/test/.kiro"]);
     fs.danglingLink = mock(async () => ({
       link: "/home/test/.cursor",
       target: "/missing",
     }));
     await initAction(
       {
-        installAgents: "cursor,typo",
+        installAgents: "kiro,cursor,typo",
         json: true,
         remote: true,
         guidance: false,
@@ -1758,8 +1758,8 @@ describe("initAction", () => {
     );
     expect(process.exitCode).toBe(1);
     expect(getErrorOutput().join("\n")).toContain("/missing");
-    expect(getErrorOutput().join("\n")).not.toContain(
-      "--install-agents cursor,typo",
+    expect(getErrorOutput().join("\n")).toContain(
+      "--install-agents kiro,cursor --remote",
     );
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
