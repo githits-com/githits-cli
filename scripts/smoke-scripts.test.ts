@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,9 +49,34 @@ import {
   parseCliSmokeArgs,
   parseRootHelpCommands,
 } from "./cli-smoke.ts";
+import { FAKE_BROWSER_SCRIPT } from "./cli-smoke-login.ts";
 import { parseMcpCallArgs } from "./mcp-call.ts";
 import { parseMcpSmokeArgs, STABLE_MCP_SMOKE_CONFIG } from "./mcp-smoke.ts";
 import { toStdioLaunch } from "./smoke-launch-target.ts";
+
+it.skipIf(process.platform === "win32")(
+  "publishes the fake browser log only after writing the URL",
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), "fake browser "));
+    const log = join(dir, "opened.txt");
+    const url = "https://example.test/authorize?x=1&y=2";
+    try {
+      // The shell opens redirects before calling printf. Observe that exact race window.
+      const probe =
+        'printf() { test ! -e "$FAKE_BROWSER_LOG" || exit 1; command printf "$@"; }';
+      execFileSync(
+        "/bin/sh",
+        ["-c", `${probe}\n${FAKE_BROWSER_SCRIPT}`, "browser", url],
+        {
+          env: { PATH: process.env.PATH, FAKE_BROWSER_LOG: log },
+        },
+      );
+      expect(readFileSync(log, "utf8")).toBe(url);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 it("reports upgrade review gaps without deleting supported JSON fields", () => {
   expect(parseCliSmokeArgs(["--case", "pkg_upgrade_review"]).caseName).toBe(
