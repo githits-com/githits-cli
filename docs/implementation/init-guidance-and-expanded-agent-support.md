@@ -284,7 +284,8 @@ footer comments. Block mappings use the first nested block's indentation
 (default two spaces). Flow mappings keep their trailing comma convention.
 When replacing a quoted key in compact JSON-style YAML, separate its new
 plain key and flow value with a colon and space. A block ending in an empty
-field stops at that field’s line, before any sibling comments or indentation.
+field stops at that field's line, before any sibling comments or indentation.
+On insertion, comments indented under the preceding server stay with it.
 Removing the last server leaves an explicit empty mapping. Block mappings
 become `{}` and flow mappings keep the spacing inside their braces.
 The editor parses the result and compares it with the requested change before

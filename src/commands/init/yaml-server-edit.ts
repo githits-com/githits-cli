@@ -83,10 +83,24 @@ function valueEnd(node: Member["key"]): number {
     if (!last?.value) {
       // An explicit key may span lines before its colon. Empty sequence
       // items store the dash and line ending together in the start tokens.
+      // Trailing comments can form their own item without a key or dash.
+      if (
+        last &&
+        !last.key &&
+        !last.sep &&
+        last.start[0] &&
+        !last.start.some((part) => part.type === "seq-item-ind")
+      ) {
+        return last.start[0].offset;
+      }
       const parts = token.type === "block-map" ? last?.sep : last?.start;
       if (!parts) break;
-      const marker = parts.findIndex(
-        (part) => part.type === "map-value-ind" || part.type === "seq-item-ind",
+      const marker = parts.findLastIndex(
+        (part) =>
+          part.type === "map-value-ind" ||
+          part.type === "seq-item-ind" ||
+          part.type === "tag" ||
+          part.type === "anchor",
       );
       const newline = parts.find(
         (part, index) => index > marker && part.type === "newline",
@@ -107,9 +121,18 @@ function append(
   newline: string,
 ): Edit[] {
   const start = map.range[0];
-  const end = valueEnd(map);
+  let end = valueEnd(map);
   const padding = indent(source, start);
   if (!map.flow) {
+    // Keep indented comments with the previous server, before the new one.
+    while (
+      source[end - 1] === "\n" &&
+      source.startsWith(padding + " ", end) &&
+      /^ +#/.test(source.slice(end))
+    ) {
+      const next = source.indexOf("\n", end);
+      end = next < 0 ? source.length : next + 1;
+    }
     const terminated = source[end - 1] === "\n";
     const text = padding + block(entry, padding, unit, newline);
     return [insert(end, terminated ? text + newline : newline + text)];

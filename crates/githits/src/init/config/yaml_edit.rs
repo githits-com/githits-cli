@@ -241,6 +241,15 @@ fn append(
     let end = map.span.end;
     if map.block {
         let pad = indent(s, start);
+        // Keep indented comments with the previous server, before the new one.
+        let mut end = end;
+        while s[..end].ends_with('\n')
+            && s[end..].strip_prefix(pad).is_some_and(|tail| {
+                tail.starts_with(' ') && tail.trim_start_matches(' ').starts_with('#')
+            })
+        {
+            end = after_line(s, end);
+        }
         let text = format!("{pad}{}", block(entry, pad, unit, nl));
         edits.push((
             end..end,

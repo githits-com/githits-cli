@@ -123,6 +123,36 @@ describe("Hermes YAML source edits", () => {
       });
     });
   }
+  it("keeps commented-out fields and the next server's comment", () => {
+    const prefix = "mcp_servers:\n";
+    const tail = "      # C: d\n  # keep\n  other: {}\n";
+    const source =
+      prefix + "  GitHits:\n    command: npx\n    env:\n      A: b\n" + tail;
+    expect(add(source)).toEqual({
+      status: "updated",
+      content: prefix + "  GitHits:\n    url: fixture\n" + tail,
+    });
+    expect(remove(source)).toEqual({
+      status: "removed",
+      content: prefix + tail,
+    });
+  });
+  it("appends after commented-out arguments without splitting them", () => {
+    const prefix =
+      "mcp_servers:\n  other:\n    args:\n      - a\n      # - b\n      # - c\n";
+    expect(add(prefix + "next: 1\n")).toEqual({
+      status: "added",
+      content: prefix + "  GitHits:\n    url: fixture\nnext: 1\n",
+    });
+  });
+  it("removes the empty field's tag on a separate line", () => {
+    const source =
+      "mcp_servers:\n  GitHits:\n    env:\n      !!null # old\n  # keep\n  other: {}\n";
+    expect(remove(source)).toEqual({
+      status: "removed",
+      content: "mcp_servers:\n  # keep\n  other: {}\n",
+    });
+  });
   it("appends before a footer after an empty field in a neighboring server", () => {
     const prefix = "mcp_servers:\n  other:\n    key:\n";
     expect(add(prefix + "# footer\n")).toEqual({
