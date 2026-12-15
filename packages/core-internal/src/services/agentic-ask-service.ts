@@ -70,7 +70,7 @@ export interface AgenticAskResponse {
 }
 
 export interface AgenticAskService {
-  /** App that owns this account's Agent sessions, when known to the host. */
+  /** GitHits app URL, when provided by the host. Research recovery does not use it. */
   readonly appUrl?: string;
   ask(
     request: AgenticAskRequest,

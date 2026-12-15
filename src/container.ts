@@ -482,7 +482,6 @@ function networkClients(
         clientHeaders,
         tokenProvider,
         agenticAskService: {
-          appUrl: ask.appUrl,
           ask: (...args) => ask.ask(...args).catch(recoverProvider),
         },
         githitsService: {
@@ -535,11 +534,6 @@ export async function createLocalMcpClients(
       search: async (...args) => getApi().githitsService.search(...args),
     },
     agenticAskService: {
-      // Error formatting can only use an app URL from a successfully bound
-      // client. Never retry failed configuration while reporting that failure.
-      get appUrl() {
-        return api?.agenticAskService.appUrl;
-      },
       ask: async (...args) => getApi().agenticAskService.ask(...args),
     },
     codeNavigationService: {
