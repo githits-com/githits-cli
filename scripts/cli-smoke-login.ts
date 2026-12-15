@@ -15,6 +15,11 @@ import { join } from "node:path";
 import { createIsolatedSmokeEnvironment } from "./smoke-environment.ts";
 import { appendCliArgs, type CliLaunchTarget } from "./smoke-launch-target.ts";
 
+// The reader treats existence as readiness. Publish the complete URL in one rename.
+export const FAKE_BROWSER_SCRIPT = `#!/bin/sh
+printf "%s" "$1" > "$FAKE_BROWSER_LOG.tmp" && command -p mv "$FAKE_BROWSER_LOG.tmp" "$FAKE_BROWSER_LOG"
+`;
+
 const TIMEOUT = 8_000;
 const CREATED_AT = "2025-01-02T03:04:05.000Z";
 const ATTRIBUTION =
@@ -321,11 +326,7 @@ async function runLogin(
     const browser = process.platform === "darwin" ? "open" : "xdg-open";
     // The Node launcher can use its bundled xdg-open instead of searching PATH.
     env.BROWSER = join(isolated.root, browser);
-    writeFileSync(
-      env.BROWSER,
-      '#!/bin/sh\nprintf "%s" "$1" > "$FAKE_BROWSER_LOG"\n',
-      { mode: 0o700 },
-    );
+    writeFileSync(env.BROWSER, FAKE_BROWSER_SCRIPT, { mode: 0o700 });
   }
   if (outcome === "browser-failure") {
     // A version-manager shim may depend on the HOME and PATH we are isolating.
