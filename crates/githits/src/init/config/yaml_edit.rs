@@ -11,6 +11,7 @@ struct Node {
     scalar: Option<String>,
     mapping: bool,
     block: bool,
+    keeps_newlines: bool,
     children: Vec<Node>,
 }
 
@@ -46,6 +47,7 @@ fn document(s: &str) -> Option<Node> {
             scalar: None,
             mapping: false,
             block: false,
+            keeps_newlines: false,
             children: Vec::new(),
         };
         match e {
@@ -58,7 +60,17 @@ fn document(s: &str) -> Option<Node> {
             Event::MappingEnd { .. } | Event::SequenceEnd { .. } => {
                 node = stack.pop()?;
                 node.span.end = if node.block {
-                    let end = node.children.last()?.span.end;
+                    let last = node.children.last()?;
+                    node.keeps_newlines = last.keeps_newlines;
+                    let mut end = last.span.end;
+                    // For a colonless explicit key the parser emits its implicit
+                    // null at the next sibling, past any intervening comments.
+                    if node.mapping && last.span.is_empty() && !s[end..].starts_with(':') {
+                        let key = node.children.iter().rev().nth(1)?;
+                        if punctuation(s, key.span.end, end, ':').is_none() {
+                            end = key.span.end;
+                        }
+                    }
                     if s[..end].ends_with('\n') {
                         end
                     } else {
@@ -76,8 +88,19 @@ fn document(s: &str) -> Option<Node> {
                     style,
                     ScalarStyle::Literal { .. } | ScalarStyle::Folded { .. }
                 ) {
+                    // A |+ or >+ scalar absorbs blank lines after a removed sibling.
+                    // Its header precedes the parser's content span.
+                    let header = s[..line(s, node.span.start)].trim_end();
+                    node.keeps_newlines = header
+                        .lines()
+                        .next_back()
+                        .and_then(|row| row.split('#').next())
+                        .and_then(|row| row.split_whitespace().next_back())
+                        .is_some_and(|indicator| {
+                            indicator.starts_with(['|', '>']) && indicator.contains('+')
+                        });
                     let text = &s[..finish];
-                    node.span.end = if value.ends_with("\n\n") {
+                    node.span.end = if value.is_empty() || value.ends_with("\n\n") {
                         text.trim_end_matches([' ', '\t']).len()
                     } else {
                         text.trim_end_matches([' ', '\t', '\r', '\n']).len()
@@ -206,13 +229,14 @@ fn pairs<'a>(s: &str, node: &'a Node) -> Option<Vec<Pair<'a>>> {
 }
 
 fn set_value(s: &str, pair: &Pair, value: &Value, unit: usize, nl: &str) -> Patch {
-    let span = pair.value.span.clone();
+    let mut span = pair.value.span.clone();
     if span.is_empty() {
         let at = pair.end;
         let sep = if pair.colon.is_some() { " " } else { ": " };
         return (at..at, format!("{sep}{}", flow(value)));
     }
     let text = if pair.value.block {
+        span.end = after_comments(s, span.end, indent(s, pair.start));
         let mut text = block(value, indent(s, span.start), unit, nl);
         if s[..span.end].ends_with('\n') {
             text.push_str(nl);
@@ -228,6 +252,26 @@ fn set_value(s: &str, pair: &Pair, value: &Value, unit: usize, nl: &str) -> Patc
     (span, text)
 }
 
+// Comments deeper than the key belong to this field. Stop at a sibling comment.
+fn after_comments(s: &str, mut end: usize, pad: &str) -> usize {
+    let mut cursor = end;
+    while s[..cursor].ends_with('\n') && cursor < s.len() {
+        let next = after_line(s, cursor);
+        let row = &s[cursor..next];
+        cursor = next;
+        if row.trim().is_empty() {
+            continue;
+        }
+        if !row.strip_prefix(pad).is_some_and(|tail| {
+            tail.starts_with(' ') && tail.trim_start_matches(' ').starts_with('#')
+        }) {
+            break;
+        }
+        end = cursor;
+    }
+    end
+}
+
 fn append(
     s: &str,
     map: &Node,
@@ -241,23 +285,7 @@ fn append(
     let end = map.span.end;
     if map.block {
         let pad = indent(s, start);
-        // Keep indented comments with the previous server, before the new one.
-        let mut end = end;
-        let mut cursor = end;
-        while s[..cursor].ends_with('\n') && cursor < s.len() {
-            let next = after_line(s, cursor);
-            let row = &s[cursor..next];
-            cursor = next;
-            if row.trim().is_empty() {
-                continue;
-            }
-            if !row.strip_prefix(pad).is_some_and(|tail| {
-                tail.starts_with(' ') && tail.trim_start_matches(' ').starts_with('#')
-            }) {
-                break;
-            }
-            end = cursor;
-        }
+        let end = after_comments(s, end, pad);
         let text = format!("{pad}{}", block(entry, pad, unit, nl));
         edits.push((
             end..end,
@@ -332,8 +360,8 @@ fn key_comments(s: &str, pair: &Pair, nl: &str) -> String {
         .join(&format!("{nl}{}", indent(s, pair.start)))
 }
 
-fn remove_block(s: &str, p: &Pair, empty: bool, nl: &str) -> Patch {
-    let mut end = p.end;
+fn remove_block(s: &str, p: &Pair, empty: bool, nl: &str, previous: Option<&Pair>) -> Patch {
+    let mut end = after_comments(s, p.end, indent(s, p.start));
     if s[..end].ends_with('\n') {
         end -= 1;
         if s[..end].ends_with('\r') {
@@ -350,7 +378,13 @@ fn remove_block(s: &str, p: &Pair, empty: bool, nl: &str) -> Patch {
     }
     let suffix = gap(s, end);
     if suffix == s.len() || s[suffix..].starts_with(['\r', '\n']) {
-        (line(s, p.start)..after_line(s, suffix), String::new())
+        let mut stop = after_line(s, suffix);
+        if previous.is_some_and(|prev| prev.value.keeps_newlines && prev.end == line(s, p.start)) {
+            while stop < s.len() && s[gap(s, stop)..].starts_with(['\r', '\n']) {
+                stop = after_line(s, stop);
+            }
+        }
+        (line(s, p.start)..stop, String::new())
     } else {
         (p.start..comment_start(s, end), String::new())
     }
@@ -476,7 +510,7 @@ pub(super) fn edit(
                     let empty = selected.iter().all(|b| *b);
                     for (i, p) in items.iter().enumerate() {
                         if selected[i] {
-                            edits.push(remove_block(s, p, empty && i == 0, nl));
+                            edits.push(remove_block(s, p, empty && i == 0, nl, items[..i].last()));
                         }
                     }
                 } else {

@@ -3,4 +3,4 @@
 "@githits/mcp": none
 ---
 
-- **Hermes setup** - Keep comments and indentation after empty YAML fields during setup and uninstall. Write compact server entries with a space after the key separator so YAML readers can parse them.
+- **Hermes setup** - Keep comments with their servers during setup and uninstall, including after empty YAML fields. Write compact server entries with a space after the key separator so YAML readers can parse them.

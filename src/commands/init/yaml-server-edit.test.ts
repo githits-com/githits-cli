@@ -123,11 +123,13 @@ describe("Hermes YAML source edits", () => {
       });
     });
   }
-  it("keeps commented-out fields and the next server's comment", () => {
+  it("removes nested comments and keeps the next server's comment", () => {
     const prefix = "mcp_servers:\n";
-    const tail = "      # C: d\n  # keep\n  other: {}\n";
+    const tail = "  # keep\n  other: {}\n";
     const source =
-      prefix + "  GitHits:\n    command: npx\n    env:\n      A: b\n" + tail;
+      prefix +
+      "  GitHits:\n    command: npx\n    env:\n      A: b\n      # C: d\n" +
+      tail;
     expect(add(source)).toEqual({
       status: "updated",
       content: prefix + "  GitHits:\n    url: fixture\n" + tail,
@@ -153,15 +155,15 @@ describe("Hermes YAML source edits", () => {
       content: "mcp_servers:\n  # keep\n  other: {}\n",
     });
   });
-  it("keeps indented comments after a scalar during replacement and removal", () => {
+  it("drops nested comments after a scalar during replacement and removal", () => {
     const source = "mcp_servers:\n  GitHits:\n    url: old\n      # keep\n";
     expect(add(source)).toEqual({
       status: "updated",
-      content: source.replace("old", "fixture"),
+      content: "mcp_servers:\n  GitHits:\n    url: fixture\n",
     });
     expect(remove(source)).toEqual({
       status: "removed",
-      content: "mcp_servers:\n  {}\n      # keep\n",
+      content: "mcp_servers:\n  {}\n",
     });
   });
   it("keeps blank lines before commented-out settings with the previous server", () => {
@@ -171,10 +173,21 @@ describe("Hermes YAML source edits", () => {
       content: prefix + "  GitHits:\n    url: fixture\nnext: 1\n",
     });
   });
-  it("refuses to turn a comment into part of another server's text", () => {
+  it("keeps a previous server's multiline text unchanged", () => {
     const source =
       "mcp_servers:\n  other:\n    text: |\n      preserved\n  GitHits:\n    url: old\n      # comment\n";
-    expect(() => remove(source)).toThrow("preserving other settings");
+    expect(remove(source)).toEqual({
+      status: "removed",
+      content: "mcp_servers:\n  other:\n    text: |\n      preserved\n",
+    });
+  });
+  it("does not add blank lines to a preceding keep-chomp scalar", () => {
+    const before = "mcp_servers:\n  other:\n    text: |+\n      preserved\n\n";
+    const source = before + "  GitHits:\n    url: old\n\n  # keep\n";
+    expect(remove(source)).toEqual({
+      status: "removed",
+      content: before + "  # keep\n",
+    });
   });
   it("appends before a footer after an empty field in a neighboring server", () => {
     const prefix = "mcp_servers:\n  other:\n    key:\n";

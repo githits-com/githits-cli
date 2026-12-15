@@ -171,8 +171,11 @@ fn hermes_removal_cannot_turn_a_comment_into_another_servers_text() {
     };
     let source = "mcp_servers:\n  other:\n    text: |\n      preserved\n  GitHits:\n    url: old\n      # comment\n";
     fs::write(&route.path, source).unwrap();
-    assert!(matches!(execute(&route, Remove), Err(Error::Preservation)));
-    assert_eq!(fs::read_to_string(&route.path).unwrap(), source);
+    assert_eq!(execute(&route, Remove).unwrap(), Change::Updated);
+    assert_eq!(
+        fs::read_to_string(&route.path).unwrap(),
+        "mcp_servers:\n  other:\n    text: |\n      preserved\n"
+    );
 }
 
 #[test]
