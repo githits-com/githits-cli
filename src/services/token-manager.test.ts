@@ -1,5 +1,8 @@
 import { describe, expect, it, mock, setSystemTime, spyOn } from "bun:test";
-import { FetchTimeoutError } from "@githits/core-internal";
+import {
+  FetchTimeoutError,
+  ServiceUrlConfigError,
+} from "@githits/core-internal";
 import { TokenRefreshError } from "./auth-service.js";
 import type { TokenData } from "./auth-storage.js";
 import {
@@ -318,6 +321,27 @@ describe("TokenManager", () => {
       expect(result).toBe(defaultTokenResponse.accessToken);
       expect(authService.refreshAccessToken).toHaveBeenCalledTimes(1);
       expect(authStorage.saveTokens).toHaveBeenCalledTimes(1);
+    });
+
+    it("explains a blocked proactive refresh to setup while requests can still use the bearer", async () => {
+      const token = createValidTokenData({
+        createdAt: new Date(Date.now() - 58 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 2 * 60_000).toISOString(),
+      });
+      const failure = new ServiceUrlConfigError("Invalid HTTPS_PROXY");
+      const { manager } = createTokenManager({
+        authService: createMockAuthService({
+          discoverEndpoints: mock(async () => {
+            throw failure;
+          }),
+        }),
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(async () => token),
+          loadClient: mock(async () => defaultClientRegistration),
+        }),
+      });
+      await expect(manager.savedSignInStatus()).rejects.toBe(failure);
+      expect(await manager.getToken()).toBe(token.accessToken);
     });
 
     it("returns current token when proactive refresh fails", async () => {

@@ -214,7 +214,9 @@ describe("configuration diagnostics", () => {
       expect(readFileSync(yaml, "utf8")).toContain("githits");
       const settings = join(home, ".config/githits/config.toml");
       write(settings, invalid[2][1]);
-      expect(run(["auth", "status"], 1)).toContain(invalid[2][2]);
+      expect(run(["auth", "status"], 1).replace(/\s+/g, " ")).toContain(
+        invalid[2][2],
+      );
       write(settings, `[auth]\nstorage="${sentinel}"`);
       expect(run(["auth", "status"], 1)).toContain("`auth.storage` in");
     } finally {

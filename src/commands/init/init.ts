@@ -17,6 +17,7 @@ import {
   readStagedSignIn,
   type StagedSignIn,
 } from "../../container.js";
+import { AuthConfigError } from "../../services/auth-config.js";
 import type { ExecService } from "../../services/exec-service.js";
 import { ExecServiceImpl } from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
@@ -345,7 +346,10 @@ type InitAuthStatus =
   | "failed_continue"
   | "cancelled";
 
-type StagedInstallAuthStatus = StagedSignIn | "not_checked";
+type StagedInstallAuthStatus =
+  | StagedSignIn
+  | "not_checked"
+  | { configuration: string };
 
 const INSTALL_REVIEW_ITEMS = [
   "GitHits queries and public package, repository, and documentation targets are sent to GitHits services for processing.",
@@ -578,7 +582,18 @@ function loginCommands(status: StagedInstallAuthStatus): {
   return { command, noBrowserCommand: `${command} --no-browser` };
 }
 
-function overrideProblem(status: StagedInstallAuthStatus): string | undefined {
+const CHECK_SIGN_IN = "npx -y githits@latest auth status";
+
+function configurationAdvice(reason: string): string {
+  const suffix = ", then run the command again.";
+  return reason.endsWith(suffix)
+    ? `${reason.slice(0, -suffix.length)}, then check your sign-in:`
+    : `${reason} After fixing it, check your sign-in:`;
+}
+
+function signInProblem(status: StagedInstallAuthStatus): string | undefined {
+  if (typeof status === "object")
+    return `${configurationAdvice(status.configuration)}\n${CHECK_SIGN_IN}`;
   if (status !== "empty_override" && status !== "invalid_override") return;
   const reason =
     status === "empty_override"
@@ -2343,6 +2358,11 @@ async function getStagedInstallAuthStatus(
     return await read();
   } catch (error) {
     if (error instanceof KeychainReadTimeoutError) return error;
+    if (
+      error instanceof ServiceUrlConfigError ||
+      error instanceof AuthConfigError
+    )
+      return { configuration: error.message };
     return "not_checked";
   }
 }
@@ -2362,7 +2382,7 @@ function buildAgenticInstallAuthPayload(
   if (authStatus === "authenticated") {
     return { required: false, status: "authenticated" };
   }
-  const reason = overrideProblem(authStatus);
+  const reason = signInProblem(authStatus);
   if (reason) return { required: null, status: "not_checked", reason };
   const required = authStatus === "required" || authStatus === "unsaved";
   return {
@@ -2392,7 +2412,7 @@ function buildAgenticInstallInstructions(
   const cursorInstructions = cursorConfigured
     ? [...CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS]
     : [];
-  const reason = overrideProblem(authStatus);
+  const reason = signInProblem(authStatus);
   const signIn =
     authStatus === "authenticated"
       ? []
@@ -2746,7 +2766,8 @@ async function runInstallAgentsMode(
     mcpSetupRequested && targets.length && !hostManagedOnly
       ? await getStagedInstallAuthStatus(readSignIn)
       : "not_checked";
-  const authStatus = typeof authCheck === "string" ? authCheck : "not_checked";
+  const authStatus =
+    authCheck instanceof KeychainReadTimeoutError ? "not_checked" : authCheck;
   if (failed.length > 0) {
     process.exitCode = 1;
   }
@@ -2807,8 +2828,11 @@ async function runInstallAgentsMode(
     if (outcomes.some((o) => o.unconfirmed))
       printInitProse(failedSignInAdvice(outcomes.filter((o) => o.unconfirmed)));
     if (mcpSetupRequested && !hostManagedOnly) {
-      const reason = overrideProblem(authStatus);
-      if (reason) printInitProse(`  ${reason}`);
+      const reason = signInProblem(authStatus);
+      if (typeof authStatus === "object") {
+        printInitProse(`  ${configurationAdvice(authStatus.configuration)}`);
+        console.log(`\n    ${formatCommand(CHECK_SIGN_IN, useColors)}\n`);
+      } else if (reason) printInitProse(`  ${reason}`);
       else if (authStatus === "authenticated") {
         printInitProse(
           `  GitHits MCP is installed${scope === "project" ? " for this project" : ""}. Local GitHits CLI authentication is active.`,

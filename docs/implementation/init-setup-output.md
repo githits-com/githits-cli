@@ -96,7 +96,16 @@ If all requested changes failed, `auth` is `not_applicable`. Unchanged hosted
 connections still get their own sign-in steps. Manual Claude Desktop handoff
 appears as an external action without a successful install row.
 The verification command is printed on its own line. Invalid token overrides
-return `not_checked` with a reason and no login command. A refreshed session
+return `not_checked` with a reason and no login command. Configuration errors
+while checking a saved sign-in also return `not_checked` and `required: null`.
+The reason and instructions identify the correction and give the command to
+check sign-in. This checks the current session in the installed host. It
+only retries refresh after expiry. A still-valid session can therefore
+show as authenticated after an early refresh failed. A native Linux
+certificate error describes the setup process. The npm command uses
+Node's trust settings. Installation results and hosted instructions remain intact.
+Proxy and endpoint validation waits for a refresh, including when a new
+MCP URL selects an empty store. A refreshed session
 that could not be saved requires `login --force` because plain login can
 still see the previous session. An unchanged
 local target selected alongside remote setup does not trigger local sign-in;

@@ -2306,6 +2306,48 @@ fn proxy_tunnels_https_api_with_http_fallback_and_redacts_failures() {
     assert!(!request.contains("fake-token"));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn staged_refresh_preserves_trust_store_recovery() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let url = "http://127.0.0.1:1";
+    save_auth_fixture(
+        &root.join("githits/auth"),
+        url,
+        Some("2025-01-01T01:00:00Z"),
+    );
+    std::fs::create_dir_all(root.join(".cline/data/settings")).unwrap();
+    let output = Command::new(CLI)
+        .env_clear()
+        .current_dir(root)
+        .env("HOME", root)
+        .env("PATH", "/usr/bin:/bin")
+        .env("XDG_CONFIG_HOME", root)
+        .env("GITHITS_AUTH_STORAGE", "file")
+        .env("GITHITS_MCP_URL", url)
+        .env("SSL_CERT_FILE", root.join("missing.pem"))
+        .env("SSL_CERT_DIR", ":")
+        .env("npm_lifecycle_event", "npx")
+        .args([
+            "init",
+            "--install-agents",
+            "cline",
+            "--no-guidance",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let auth = &report["auth"];
+    assert_eq!(auth["status"], "not_checked");
+    assert!(auth.get("command").is_none());
+    let reason = auth["reason"].as_str().unwrap();
+    assert!(reason.contains("SSL_CERT_FILE") && reason.contains("unset"));
+    assert!(reason.ends_with("githits@latest auth status"));
+}
+
 #[test]
 fn proxy_errors_precede_sign_in_and_expired_status() {
     let home = tempfile::tempdir().unwrap();
