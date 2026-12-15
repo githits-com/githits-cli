@@ -958,9 +958,11 @@ describe("Research answer guidance", () => {
 });
 
 describe("Research interrupt before the response body", () => {
-  it("uses the app name when an embedded service provides no URL", () => {
+  it("omits the support prompt when there are no IDs", () => {
     const { mapped } = new ResearchInterrupt(new Response(null)).failure();
-    expect(mapped.message).toContain("open Agent sessions in the GitHits app");
+    expect(mapped.message).toBe(
+      "Research stopped. GitHits received your request, so it may still use credits. Running it again may use more credits.",
+    );
   });
 
   it.each([400, 401, 403])(
@@ -994,7 +996,8 @@ describe("Research interrupt before the response body", () => {
         details: { status: 429, retryAfterSeconds: 37 },
       });
       expect(mapped.message).toContain("Wait at least 37 seconds");
-      expect(mapped.message.includes("Agent sessions")).toBe(received);
+      expect(mapped.message).not.toContain("Agent sessions");
+      expect(mapped.message.includes("support@githits.com")).toBe(received);
       expect(mapped.message).not.toContain("more credits");
       expect(toolCallId).toBe(received ? "run" : undefined);
       expect(threadId).toBe("existing");

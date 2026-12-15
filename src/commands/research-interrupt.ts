@@ -10,10 +10,7 @@ export class ResearchInterrupt extends Error {
     super("Research interrupted");
   }
 
-  failure(
-    submittedThread?: string,
-    appUrl?: string,
-  ): ReturnType<typeof mapAgenticAskError> {
+  failure(submittedThread?: string): ReturnType<typeof mapAgenticAskError> {
     const headers = this.response?.headers;
     const toolCallId = readAgenticAskResponseId(
       headers?.get("X-GitHits-Tool-Call-Id") ?? null,
@@ -40,12 +37,10 @@ export class ResearchInterrupt extends Error {
         },
       };
     }
-    const receipt =
-      this.response?.ok || knownRun
-        ? "GitHits received your Research request."
-        : "GitHits may have received your Research request.";
-    const location = appUrl ? `at ${appUrl}` : "in the GitHits app";
-    const recovery = `${receipt} Running it again may use more credits. If your project saves sessions, open Agent sessions ${location} and select the Research call for your question.`;
+    const support =
+      ids.toolCallId || ids.threadId
+        ? " If you contact support@githits.com about this run, include:"
+        : "";
     if (status === 429) {
       // The response body distinguishes short-term limits from a daily quota.
       const delay = parseRetryAfterSeconds(
@@ -60,13 +55,16 @@ export class ResearchInterrupt extends Error {
         mapped: {
           code: "RATE_LIMITED",
           message: knownRun
-            ? `GitHits received your Research request but hit the Research rate limit. ${advice} If your project saves sessions, open Agent sessions ${location} to check whether it finished.`
+            ? `GitHits received your Research request but hit the Research rate limit. ${advice}${support}`
             : `Research rate limit reached. ${advice}`,
           retryable: false,
           details: { status, retryAfterSeconds: delay },
         },
       };
     }
+    const receipt =
+      this.response?.ok || knownRun ? "received" : "may have received";
+    const recovery = `Research stopped. GitHits ${receipt} your request, so it may still use credits. Running it again may use more credits.${support}`;
     return {
       ...ids,
       mapped: { code: "NETWORK", message: recovery, retryable: false },

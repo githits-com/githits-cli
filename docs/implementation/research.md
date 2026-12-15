@@ -85,13 +85,13 @@ authentication and delivery of the recovery message. MCP clients with a
 short default request timeout need a longer per-tool timeout for research.
 
 After dispatch, Ctrl-C stops the TypeScript CLI with exit status 130 and
-prints Agent sessions guidance on stderr. JSON reports `CANCELLED` with
+warns on stderr that the request may still use credits. JSON reports `CANCELLED` with
 `retryable: false` for a pending answer and preserves known rejection codes.
 Receipt is uncertain until the
 client receives successful response headers or run IDs. Text and JSON keep
 known run and thread IDs, falling back to the submitted thread ID. Initial
 sign-in and refresh after a rejected sign-in remain silent on Ctrl-C.
-The recovery link applies only when the project saves sessions. HTTP 429
+Include the available IDs when contacting support@githits.com. HTTP 429
 reports the rate limit and any Retry-After delay. Until the body identifies
 the quota scope, the CLI does not mark the failure retryable.
 

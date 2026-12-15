@@ -445,7 +445,7 @@ def check_research_interrupt(server, entry, research_path):
         body = json.loads(stderr)
         assert body["tool_call_id"] == "01900000-0000-7000-8000-000000000002", body
         assert body["thread_id"] == "01900000-0000-7000-8000-000000000001", body
-        assert "GitHits received your Research request." in body["error"], body
+        assert "Research stopped. GitHits received your request, so it may still use credits." in body["error"], body
     thread = "018f47a6-7b32-7b1e-8f45-6a2d39c81720"
     for json_mode in (False, True):
         args = ["research", "--thread", thread, "Continue?"]
@@ -463,9 +463,9 @@ def check_research_interrupt(server, entry, research_path):
         else:
             assert f"Thread ID: {thread}" in stderr, stderr
             message = " ".join(stderr.split())
-        assert "GitHits may have received your Research request." in message
+        assert "Research stopped. GitHits may have received your request, so it may still use credits." in message
         assert "Running it again may use more credits." in message
-        assert "If your project saves sessions, open Agent sessions at https://app.githits.com/" in message
+        assert "If you contact support@githits.com about this run, include:" in message
 
 
 def check_research_terminal(server, entry, research_path):

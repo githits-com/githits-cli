@@ -112,7 +112,7 @@ export async function researchAction(
     if (!interrupted && isCallerCancellation(error, deps.signal)) throw error;
     const threadId = "threadId" in subject ? subject.threadId : undefined;
     const failure = interrupted
-      ? error.failure(threadId, deps.agenticAskService.appUrl)
+      ? error.failure(threadId)
       : mapAgenticAskError(error, threadId, deps.agenticAskService.appUrl);
     const example = buildResearchDiscoveryExample(
       failure.mapped,
