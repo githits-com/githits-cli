@@ -8,7 +8,10 @@ import {
   OAuthResponseError,
   OAuthTimeoutError,
 } from "@githits/core-internal";
-import { mapAgenticAskError } from "./agentic-ask-error-map.js";
+import {
+  mapAgenticAskError,
+  researchSupport,
+} from "./agentic-ask-error-map.js";
 
 it.each([
   { code: "TARGET_RESOLUTION_FAILED", reason: "missing_best" },
@@ -98,7 +101,7 @@ it.each([
     expect(failure.threadId).toBe("submitted");
     expect(failure.mapped).toEqual({
       code: "PROTOCOL_ERROR",
-      message: `${message} The run may have completed, so it may still use credits. Running it again may use more credits. If you contact support@githits.com about this run, include:`,
+      message: `${message} The run may have completed, so it may still use credits. Running it again may use more credits.`,
       retryable: false,
     });
   },
@@ -159,9 +162,9 @@ it.each([
     );
     const failure = mapAgenticAskError(error, "submitted");
     expect(failure.mapped.retryable).toBe(retryable);
-    expect(failure.mapped.message.includes("support@githits.com")).toBe(
-      uncertain,
-    );
+    expect(
+      researchSupport(failure, false).includes("support@githits.com"),
+    ).toBe(uncertain);
     expect(failure.threadId).toBe(uncertain ? "submitted" : undefined);
     expect(failure.toolCallId).toBe("run");
   },
@@ -179,3 +182,30 @@ it("suggests checking terms and project access for denied Research", () => {
   expect(mapped.message).toContain("githits settings terms");
   expect(mapped.message).toContain("project has Research access");
 });
+
+it.each([
+  [undefined, undefined, ""],
+  ["run", undefined, "tool_call_id"],
+  [undefined, "thread", "thread_id"],
+  ["run", "thread", "tool_call_id and thread_id"],
+] as const)(
+  "names only available JSON fields for %s and %s",
+  (run, thread, fields) => {
+    const failure = mapAgenticAskError(
+      new AgenticAskHttpError(
+        "TIMEOUT",
+        "Research timed out.",
+        504,
+        run,
+        undefined,
+        false,
+        thread,
+      ),
+    );
+    expect(researchSupport(failure, true)).toBe(
+      fields
+        ? ` If you contact support@githits.com about this run, include ${fields}.`
+        : "",
+    );
+  },
+);

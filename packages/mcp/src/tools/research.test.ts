@@ -651,8 +651,8 @@ describe("Backend-owned Research display", () => {
     const text = (await invoke(tool, { question: "How?" })).content[0]?.text;
     expect(text).toContain(THREAD_ID);
     expect(text).toContain(TOOL_CALL_ID);
-    expect(text?.replace(/\s+/g, " ")).toContain(
-      "If you contact support@githits.com about this run, include:",
+    expect(text).toEndWith(
+      `include:\n\n  Thread: ${THREAD_ID}\n  Tool call: ${TOOL_CALL_ID}`,
     );
   });
 

@@ -91,7 +91,7 @@ class Fixture(BaseHTTPRequestHandler):
                 pass  # The interrupted process can reset a partially read response.
             return
 
-        if self.server.mode == "bad-refresh" and path in (*EXAMPLE_PATHS, "/ask", RESEARCH_STREAM):
+        if self.server.mode in ("bad-refresh", "missing-client") and path in (*EXAMPLE_PATHS, "/ask", RESEARCH_STREAM):
             self.reply({"code": "AUTHENTICATION_REQUIRED", "detail": "Sign in."}, 401)
         elif self.server.mode == "bad-refresh" and path == "/token":
             self.reply_bytes(b"{", 200, "application/json")
@@ -280,6 +280,8 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
                         "expiresAt": expires.isoformat(),
                     }},
                 }))
+        if mode == "missing-client":
+            (auth / "client.json").unlink()
         if seed == "proactive":
             auth.chmod(0o500)
         try:
@@ -445,6 +447,7 @@ def check_research_interrupt(server, entry, research_path):
         body = json.loads(stderr)
         assert body["tool_call_id"] == "01900000-0000-7000-8000-000000000002", body
         assert body["thread_id"] == "01900000-0000-7000-8000-000000000001", body
+        assert body["error"].endswith("include tool_call_id and thread_id."), body
         assert "Research stopped. GitHits received your request, so it may still use credits." in body["error"], body
     thread = "018f47a6-7b32-7b1e-8f45-6a2d39c81720"
     for json_mode in (False, True):
@@ -465,7 +468,10 @@ def check_research_interrupt(server, entry, research_path):
             message = " ".join(stderr.split())
         assert "Research stopped. GitHits may have received your request, so it may still use credits." in message
         assert "Running it again may use more credits." in message
-        assert "If you contact support@githits.com about this run, include:" in message
+        if json_mode:
+            assert message.endswith("include thread_id."), message
+        else:
+            assert f"include:\n\n  Thread ID: {thread}" in stderr, stderr
 
 
 def check_research_terminal(server, entry, research_path):
@@ -677,6 +683,20 @@ def check(server, entry, research_path):
 
     eligible = ["pkg", "info", "npm:express", "--json"]
     action = "If this keeps happening, contact support@githits.com."
+    recovery = (f"  Environment: {server.base}\n  You're using a custom environment.\n\n"
+                "Sign in again:\n  githits login --force")
+    for seed, command in [("expired", eligible[:-1]), ("stored", ["example", "why"])]:
+        for flags in ([], ["--json"]):
+            code, stdout, stderr, calls = run(
+                server, entry, [*command, *flags], mode="missing-client", seed=seed, tty=(False, False),
+            )
+            assert code == 1 and not stdout and len(calls) == (1 if seed == "stored" else 0)
+            if flags:
+                payload = json.loads(stderr)
+                assert payload["code"] == "AUTH_REQUIRED"
+                assert payload["details"] == {"authSource": "local", "action": recovery}
+            else:
+                assert stderr.endswith(f"\n\n{recovery}\n")
     for command in (["example", "why"], RESEARCH_ARGS):
         for flags in ([], ["--json"]):
             code, stdout, stderr, calls = run(

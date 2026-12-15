@@ -1,7 +1,10 @@
 import type { AgenticAskService } from "@githits/core-internal";
 import { normalizeAgenticAskThreadId } from "@githits/core-internal/browser";
 import { z } from "zod";
-import { mapAgenticAskError } from "../shared/agentic-ask-error-map.js";
+import {
+  mapAgenticAskError,
+  researchSupport,
+} from "../shared/agentic-ask-error-map.js";
 import { extractAgenticAskDisplay } from "../shared/agentic-ask-response.js";
 import {
   isRepositoryTargetSpec,
@@ -135,6 +138,8 @@ export function createResearchTool(
           error,
           "threadId" in subject ? subject.threadId : undefined,
         );
+        const support = researchSupport(failure, !isTextFormat(args.format));
+        if (support) failure.mapped.message += support;
         if (isTextFormat(args.format)) {
           const result = mcpMappedErrorResult(
             failure.mapped,
@@ -151,7 +156,7 @@ export function createResearchTool(
           ].filter(Boolean);
           const content = result.content[0];
           if (content?.type === "text" && locators.length)
-            content.text += `\n\n${locators.join("\n")}`;
+            content.text += `\n\n${locators.map((id) => (support ? `  ${id}` : id)).join("\n")}`;
           return result;
         }
         return errorResult(

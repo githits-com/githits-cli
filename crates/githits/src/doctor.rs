@@ -877,7 +877,7 @@ fn recommendations(environment: &Environment, auth: &Auth) -> Vec<String> {
     }
     if environment.env_api_token.status == "present" {
         recommendations.push(
-            "GITHITS_API_TOKEN is set and takes precedence over stored OAuth credentials.".into(),
+            "GITHITS_API_TOKEN is set and takes precedence over your saved GitHits sign-in.".into(),
         );
     }
     recommendations

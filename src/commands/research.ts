@@ -17,6 +17,7 @@ import {
   parseUnifiedSearchTargetSpec,
   RESEARCH_VERIFIED_ANSWER_GUIDANCE,
   requireAuth,
+  researchSupport,
   sanitizeTerminalText,
   shellQuoteExact,
 } from "@githits/mcp/internal";
@@ -114,6 +115,8 @@ export async function researchAction(
     const failure = interrupted
       ? error.failure(threadId)
       : mapAgenticAskError(error, threadId);
+    const support = researchSupport(failure, Boolean(options.json));
+    if (support) failure.mapped.message += support;
     const example = buildResearchDiscoveryExample(
       failure.mapped,
       "target" in subject ? subject.target : undefined,
@@ -166,7 +169,9 @@ export async function researchAction(
       output = [
         diagnostic,
         ...(example ? [`Example: ${example}`] : []),
-        ...identifiers,
+        ...(support
+          ? ["", ...identifiers.map((id) => `  ${id}`)]
+          : identifiers),
       ].join("\n");
     }
     if (interrupted) {

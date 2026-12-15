@@ -5,7 +5,6 @@ import {
 import {
   type mapAgenticAskError,
   RESEARCH_ACCESS_GUIDANCE,
-  researchSupport,
 } from "@githits/mcp/internal";
 
 /** Report only the facts known before the pending Research body was interrupted. */
@@ -41,7 +40,6 @@ export class ResearchInterrupt extends Error {
         },
       };
     }
-    const support = researchSupport(ids);
     if (status === 429) {
       // The response body distinguishes short-term limits from a daily quota.
       const delay = parseRetryAfterSeconds(
@@ -53,10 +51,11 @@ export class ResearchInterrupt extends Error {
         : "Check your limits before trying again.";
       return {
         ...ids,
+        support: Boolean(knownRun),
         mapped: {
           code: "RATE_LIMITED",
           message: knownRun
-            ? `GitHits received your Research request but hit the Research rate limit. ${advice}${support}`
+            ? `GitHits received your Research request but hit the Research rate limit. ${advice}`
             : `Research rate limit reached. ${advice}`,
           retryable: false,
           details: { status, retryAfterSeconds: delay },
@@ -65,9 +64,10 @@ export class ResearchInterrupt extends Error {
     }
     const receipt =
       this.response?.ok || knownRun ? "received" : "may have received";
-    const recovery = `Research stopped. GitHits ${receipt} your request, so it may still use credits. Running it again may use more credits.${support}`;
+    const recovery = `Research stopped. GitHits ${receipt} your request, so it may still use credits. Running it again may use more credits.`;
     return {
       ...ids,
+      support: Boolean(ids.toolCallId || ids.threadId),
       mapped: { code: "NETWORK", message: recovery, retryable: false },
     };
   }

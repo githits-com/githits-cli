@@ -59,10 +59,8 @@ enum Command {
     /// Remove stored credentials.
     #[command(long_about = "Remove stored credentials.
 
-Clears all locally stored authentication data including tokens and
-client registrations. OAuth tokens expire naturally; this
-removes local copies from the keychain, explicit file storage, and
-legacy auth file storage.")]
+Removes saved GitHits sign-in details from the system keychain, file
+storage and older local files. Tokens already issued stay valid until they expire.")]
     Logout,
     Example(example::ExampleArgs),
     /// Find regex or literal matches across source and documentation.
@@ -562,34 +560,8 @@ fn auth_failure(code: &'static str, message: &str, source: &str) -> Failure {
     }
 }
 
-fn error_text(error: &Failure, width: usize) -> String {
-    let action = match error.code {
-        "AUTH_REQUIRED"
-            if error
-                .details
-                .as_ref()
-                .and_then(|details| details.get("authSource"))
-                .and_then(serde_json::Value::as_str)
-                == Some("server") =>
-        {
-            return error.text(width, Some(
-                "Re-authenticate with:\n  githits login\n\nOr update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.",
-            ));
-        }
-        "AUTH_REQUIRED" => "githits login",
-        "REAUTH_REQUIRED" => {
-            if let Some(action) = error
-                .details
-                .as_ref()
-                .and_then(|details| details["action"].as_str())
-            {
-                return error.text(width, Some(action));
-            }
-            "npx githits@latest login"
-        }
-        _ => return error.text(width, None),
-    };
-    let namespace = githits_tools::Url::parse(&auth::auth_scope())
+fn auth_environment_reminder(scope: &str) -> String {
+    githits_tools::Url::parse(scope)
         .ok()
         .and_then(|mut url| {
             let environment = if env::var("GITHITS_MCP_URL").is_ok() {
@@ -608,7 +580,45 @@ fn error_text(error: &Failure, width: usize) -> String {
                 "  Environment: {namespace}\n  You're using {environment} environment.\n\n"
             ))
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn error_text(error: &Failure, width: usize) -> String {
+    let action = match error.code {
+        "AUTH_REQUIRED"
+            if error
+                .details
+                .as_ref()
+                .and_then(|details| details.get("authSource"))
+                .and_then(serde_json::Value::as_str)
+                == Some("server") =>
+        {
+            return error.text(width, Some(
+                "Re-authenticate with:\n  githits login\n\nOr update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.",
+            ));
+        }
+        "AUTH_REQUIRED"
+            if error
+                .details
+                .as_ref()
+                .is_some_and(|d| d["action"].is_string()) =>
+        {
+            return error.text(width, None);
+        }
+        "AUTH_REQUIRED" => "githits login",
+        "REAUTH_REQUIRED" => {
+            if let Some(action) = error
+                .details
+                .as_ref()
+                .and_then(|details| details["action"].as_str())
+            {
+                return error.text(width, Some(action));
+            }
+            "npx githits@latest login"
+        }
+        _ => return error.text(width, None),
+    };
+    let namespace = auth_environment_reminder(&auth::auth_scope());
     let recovery = format!(
         "{namespace}To authenticate:\n  {action}\n\nOr set GITHITS_API_TOKEN environment variable.\n\nNeed help? support@githits.com"
     );
