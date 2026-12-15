@@ -464,7 +464,12 @@ existing TypeScript CLI credential in that MCP URL's namespace. Use
 `target/release/githits login` to sign in through the browser and save a session,
 or set `GITHITS_ENV=dev` with that command to sign in to development. The native
 host owns the storage adapter and refresh lifecycle. `GITHITS_AUTH_STORAGE`
-takes precedence over `[auth].storage` in `config.toml`. Keychain mode uses
+takes precedence over `[auth].storage` in `config.toml`. Storage diagnostics
+identify the setting without quoting its value. Syntax errors report the
+settings path and available one-based TOML location, omitting parser messages.
+Only a missing file permits fallback to legacy settings or defaults.
+
+Keychain mode uses
 macOS Keychain, Windows Credential Manager, or Linux Secret Service by
 default. A locally rebuilt macOS binary may prompt for Keychain access. On
 Windows, the host reads and writes the TypeScript chunk format and removes
