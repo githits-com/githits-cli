@@ -80,12 +80,17 @@ impl AdvisoryApi for ApiClient {
         &self,
         request: AdvisoryRequest<'_>,
     ) -> Result<AdvisoryReport, AdvisoryError> {
-        if request.limit.is_some_and(|n| !(1..=8).contains(&n))
-            || request.after.is_some_and(|cursor| cursor.trim().is_empty())
-        {
+        if request.limit.is_some_and(|n| !(1..=8).contains(&n)) {
             return Err(ApiError::InvalidRequest {
-                code: None,
-                detail: None,
+                code: Some("VALIDATION_ERROR".into()),
+                detail: Some("limit must be in the range 1-8.".into()),
+            }
+            .into());
+        }
+        if request.after.is_some_and(|cursor| cursor.trim().is_empty()) {
+            return Err(ApiError::InvalidRequest {
+                code: Some("VALIDATION_ERROR".into()),
+                detail: Some("after must be a nonblank cursor from a prior page.".into()),
             }
             .into());
         }
@@ -112,11 +117,15 @@ impl AdvisoryApi for ApiClient {
     }
 }
 
+// The public response requires nullable fields to be present. Explicit
+// deserialization keeps missing evidence distinct from a reported null.
 /// A source advisory and the independently acquired package associations.
 #[derive(Debug, Deserialize)]
 pub struct AdvisoryReport {
     pub requested_id: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub advisory: Option<SourceAdvisory>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub affected_packages: Option<Connection>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -125,11 +134,15 @@ pub struct AdvisoryReport {
 pub struct SourceAdvisory {
     pub osv_id: String,
     pub aliases: Vec<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub summary: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub details: Option<String>,
     pub source_url: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub published_at: Option<String>,
     pub modified_at: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub withdrawn_at: Option<String>,
     pub severity: Vec<Severity>,
     pub references: Vec<Reference>,
@@ -141,18 +154,21 @@ pub struct SourceAdvisory {
 pub struct Severity {
     pub r#type: String,
     pub score: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub source: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Reference {
     pub r#type: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub url: Option<String>,
 }
 
 /// Original source entries can describe a Git range without a package.
 #[derive(Debug, Deserialize)]
 pub struct Affected {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub package: Option<Package>,
     pub severity: Vec<Severity>,
     pub ranges: Vec<Range>,
@@ -163,21 +179,27 @@ pub struct Affected {
 pub struct Package {
     pub name: String,
     pub ecosystem: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub purl: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct Range {
     pub r#type: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub repo: Option<String>,
     pub events: Vec<RangeEvent>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct RangeEvent {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub introduced: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub fixed: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub last_affected: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub limit: Option<String>,
 }
 
@@ -197,6 +219,7 @@ pub struct Connection {
 #[derive(Debug, Deserialize)]
 pub struct PackageGroup {
     pub package: Identity,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub source_evidence: Option<SourceEvidence>,
     pub advisories: Vec<LocalAdvisory>,
 }
@@ -204,7 +227,9 @@ pub struct PackageGroup {
 #[derive(Debug, Deserialize)]
 pub struct Identity {
     pub name: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub registry: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub ecosystem: Option<String>,
 }
 
@@ -213,30 +238,46 @@ pub struct SourceEvidence {
     pub osv_id: String,
     pub source_url: String,
     pub modified_at: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub withdrawn_at: Option<String>,
     pub affected: Vec<Affected>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub affected_version_ranges: Option<Vec<String>>,
     pub fixed_in_versions: Vec<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub affected_version_display: Option<Display>,
     pub content_safety: ContentSafety,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct LocalAdvisory {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub osv_id: Option<String>,
     pub source_url: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub registry: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub package_name: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub summary: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub severity_score: Option<f64>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub severity_type: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub affected_version_ranges: Option<Vec<String>>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub fixed_in_versions: Option<Vec<String>>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub published_at: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub modified_at: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub withdrawn_at: Option<String>,
     pub aliases: Vec<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub is_malicious: Option<bool>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub affected_version_display: Option<Display>,
     pub content_safety: ContentSafety,
 }
@@ -252,6 +293,7 @@ pub struct Display {
 pub struct PageInfo {
     pub total_count: u32,
     pub has_next_page: bool,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub end_cursor: Option<String>,
 }
 
@@ -267,7 +309,10 @@ pub struct Diagnostic {
     pub code: String,
     pub message: String,
     pub retryable: bool,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub candidate_ids: Option<Vec<String>>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub candidate_ids_truncated: Option<bool>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub path: Option<String>,
 }

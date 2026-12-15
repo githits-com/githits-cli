@@ -3,7 +3,7 @@ mod common;
 use common::{LOCAL_TOKEN, server};
 use githits_api::{
     ApiClient, ApiError, BearerToken, Url,
-    advisory::{AdvisoryApi, AdvisoryError, AdvisoryRequest},
+    advisory::{AdvisoryApi, AdvisoryError, AdvisoryReport, AdvisoryRequest},
 };
 
 const REPORT: &str = r#"{
@@ -15,15 +15,17 @@ const REPORT: &str = r#"{
     "severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N","source":null}],
     "references":[{"type":"WEB","url":null}],
     "affected":[{"package":null,"severity":[],"versions":[],"ranges":[
-      {"type":"GIT","repo":"https://example.test/repo","events":[{"introduced":"0"},{"last_affected":"abcd"}]}]}],
+      {"type":"GIT","repo":"https://example.test/repo","events":[{"introduced":"0","fixed":null,"limit":null,"last_affected":null},{"introduced":null,"last_affected":"abcd","fixed":null,"limit":null}]}]}],
     "content_safety":{"filtered":false,"modifications":[]}
   },
   "affected_packages":{
     "entries":[{"package":{"name":"lib","registry":"npm","ecosystem":"npm"},
       "source_evidence":{"osv_id":"GHSA-source","source_url":"https://example.test/source","modified_at":"2025-01-01",
-        "affected":[],"affected_version_ranges":null,"fixed_in_versions":[],"affected_version_display":null,
+        "withdrawn_at":null,"affected":[],"affected_version_ranges":null,"fixed_in_versions":[],"affected_version_display":null,
         "content_safety":{"filtered":false,"modifications":[]}},
       "advisories":[{"osv_id":"GHSA-local","source_url":"https://example.test/local",
+        "registry":null,"package_name":null,"summary":null,"severity_type":null,"is_malicious":null,
+        "published_at":null,"modified_at":null,"withdrawn_at":null,
         "aliases":[],"severity_score":7.5,"affected_version_ranges":[],"fixed_in_versions":["1.1"],
         "affected_version_display":{"ranges":["<1.1"],"total_count":11,"truncated":true},
         "content_safety":{"filtered":true,"modifications":["FUTURE"]}}]}],
@@ -31,7 +33,7 @@ const REPORT: &str = r#"{
     "coverage":{"source_status":"available","imported_status":"FUTURE"}
   },
   "diagnostics":[{"section":"affected_packages","code":"UPSTREAM_ERROR","message":"Display failed",
-    "retryable":true,"path":"/affected_packages/entries/0/source_evidence/affected_version_display"}]
+    "retryable":true,"candidate_ids":null,"candidate_ids_truncated":null,"path":"/affected_packages/entries/0/source_evidence/affected_version_display"}]
 }"#;
 
 fn client(url: Url) -> ApiClient {
@@ -112,16 +114,24 @@ async fn validates_page_parameters_before_loading_credentials() {
         let mut request = AdvisoryRequest::new("alias").unwrap();
         request.limit = limit;
         request.after = after;
-        assert!(matches!(
-            api.advisory(request).await,
-            Err(AdvisoryError::Transport(ApiError::InvalidRequest { .. }))
-        ));
+        let Err(AdvisoryError::Transport(ApiError::InvalidRequest { code, detail })) =
+            api.advisory(request).await
+        else {
+            panic!()
+        };
+        assert_eq!(code.as_deref(), Some("VALIDATION_ERROR"));
+        let detail = detail.unwrap();
+        if limit.is_some() {
+            assert!(detail.contains("limit") && detail.contains("1-8"));
+        } else {
+            assert!(detail.contains("after") && detail.contains("nonblank"));
+        }
     }
 }
 
 #[tokio::test]
 async fn continuation_diagnostics_and_opaque_cursor_survive_a_stale_page() {
-    let (url, wire) = server(400, r#"{"code":"VALIDATION_ERROR","detail":"Stale page","retryable":false,"diagnostics":[{"section":"affected_packages","code":"STALE","message":"Restart","retryable":false}]}"#).await;
+    let (url, wire) = server(400, r#"{"code":"VALIDATION_ERROR","detail":"Stale page","retryable":false,"diagnostics":[{"section":"affected_packages","code":"STALE","message":"Restart","retryable":false,"candidate_ids":null,"candidate_ids_truncated":null,"path":null}]}"#).await;
     let mut request = AdvisoryRequest::new("id").unwrap();
     request.after = Some(" +/=?& ");
     request.limit = Some(8);
@@ -184,5 +194,29 @@ async fn refuses_malformed_or_misattributed_success() {
             err,
             AdvisoryError::Transport(ApiError::MalformedResponse)
         ));
+    }
+}
+
+#[test]
+fn explicit_nulls_are_distinct_from_missing_evidence() {
+    let report: serde_json::Value = serde_json::from_str(REPORT).unwrap();
+    for (pointer, key) in [
+        ("", "affected_packages"),
+        ("/advisory", "withdrawn_at"),
+        ("/affected_packages/entries/0/advisories/0", "withdrawn_at"),
+    ] {
+        let mut body = report.clone();
+        let fields = body.pointer_mut(pointer).unwrap().as_object_mut().unwrap();
+        fields.insert(key.into(), serde_json::Value::Null);
+        assert!(serde_json::from_value::<AdvisoryReport>(body.clone()).is_ok());
+        body.pointer_mut(pointer)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        assert!(
+            serde_json::from_value::<AdvisoryReport>(body).is_err(),
+            "{pointer}/{key}"
+        );
     }
 }
