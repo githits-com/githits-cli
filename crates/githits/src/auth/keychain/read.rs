@@ -334,7 +334,8 @@ mod tests {
         let other = tokio::task::spawn_blocking(move || {
             gate.read(
                 "second",
-                SOON,
+                // Only the wait on the first account should use the one-shot notice.
+                LIMIT,
                 LIMIT,
                 Some(notice_for(other_notice)),
                 |key| {
