@@ -384,3 +384,50 @@ it("identifies the link that could not be removed", async () =>
     expect(result.failedPath).toBe(link);
     expect(result.status).toBe("failed");
   }));
+
+it.skipIf(process.platform === "win32")(
+  "protects different spellings of the same skill and its intermediate link",
+  async () =>
+    fixture(async (root) => {
+      const shared = skill(join(root, "shared"));
+      const retained = skill(join(root, "retained"));
+      const linked = skill(join(root, "linked"));
+      await mkdir(fs.getDirname(shared.targetPath), { recursive: true });
+      await writeFile(shared.targetPath, "mine");
+      await mkdir(fs.getDirname(retained.targetPath), { recursive: true });
+      await mkdir(join(root, "linked"));
+      await symlink(
+        fs.getDirname(shared.targetPath),
+        fs.getDirname(linked.targetPath),
+      );
+      const alternative = join(root, "linked", "GITHITS-MCP", "skill.md");
+      await symlink(alternative, retained.targetPath);
+      const insensitive = await fs.exists(alternative);
+      expect(
+        await unprotectedGuidance([shared, linked], [retained], fs),
+      ).toEqual(insensitive ? [] : [shared, linked]);
+    }),
+);
+
+it("identifies an inaccessible reference during the removal check", async () =>
+  fixture(async (root) => {
+    const setup = skill(root, "githits-code");
+    const reader = new FileSystemServiceImpl();
+    const reference = join(
+      root,
+      setup.skillName,
+      "references",
+      "code-and-docs.md",
+    );
+    reader.isSymbolicLink = async (path) => {
+      if (path === reference)
+        throw Object.assign(new Error("not searchable"), {
+          code: "EACCES",
+          path,
+        });
+      return false;
+    };
+    const failed = await executeSkillUninstall(setup, reader);
+    expect(failed.status).toBe("failed");
+    expect(failed.failedPath).toBe(reference);
+  }));

@@ -339,7 +339,8 @@ older managed block. Local MCP startup refreshes eligible installed skill
 content, but does not update agent instruction files.
 
 Detection, setup and removal match whole marker lines with LF or CRLF.
-The first complete pair owns its text. Setup inserts before a lone marker,
+An exact standalone `<!-- githits -->` line is reserved even inside a
+Markdown code fence. The first complete pair owns its text. Setup inserts before a lone marker,
 leaving that marker untouched. Older setup could append a block after an
 orphan. For exactly three markers, prefer the last pair if only it contains
 a shipped block. Keep the SHA-256 digest of each outgoing block body in

@@ -44,6 +44,19 @@ export async function unprotectedGuidance<T extends Target>(
     fs.realpath(path).catch(() => path);
   const entry = async (path: string): Promise<string> =>
     fs.joinPath(await resolve(fs.getDirname(path)), basename(path));
+  async function protectedEntry(path: string): Promise<boolean> {
+    const name = await entry(path);
+    if (kept.has(name)) return true;
+    // Do not infer the volume's case sensitivity from the platform.
+    for (const other of kept) {
+      if (
+        other.toLowerCase() === name.toLowerCase() &&
+        (await resolve(other)) === (await resolve(name))
+      )
+        return true;
+    }
+    return false;
+  }
   async function keep(path: string): Promise<void> {
     for (let at = path; fs.getDirname(at) !== at; at = fs.getDirname(at)) {
       const name = await entry(at);
@@ -61,20 +74,22 @@ export async function unprotectedGuidance<T extends Target>(
   for (const step of selected) {
     if (step.method === "managed-block") {
       if (
-        !kept.has(await entry(step.targetPath)) &&
+        !(await protectedEntry(step.targetPath)) &&
         !kept.has(await resolve(step.targetPath))
       )
         result.push(step);
       continue;
     }
     const dir = fs.getDirname(step.targetPath);
-    if (kept.has(await entry(dir))) continue;
+    if (await protectedEntry(dir)) continue;
     if (await fs.isSymbolicLink(dir).catch(() => false)) {
       result.push(step);
       continue;
     }
-    const names = await Promise.all(files(step, fs).map(entry));
-    if (!names.some((name) => kept.has(name))) result.push(step);
+    const protectedFiles = await Promise.all(
+      files(step, fs).map(protectedEntry),
+    );
+    if (!protectedFiles.includes(true)) result.push(step);
   }
   return result;
 }

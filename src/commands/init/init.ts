@@ -5210,7 +5210,12 @@ async function runCliSkillsSetup(
   };
   if (result.retrySetup) {
     guidance.message += ", then run setup again:";
-    guidance.retryCommand = `${INTERACTIVE_CLI} init${scope === "project" ? " --project" : ""}${options.skipLogin ? " --skip-login" : ""}`;
+    const retry = [INTERACTIVE_CLI, "init"];
+    if (scope === "project") retry.push("--project");
+    if (options.skipLogin) retry.push("--skip-login");
+    if (options.browser === false) retry.push("--no-browser");
+    if (options.port !== undefined) retry.push("--port", String(options.port));
+    guidance.retryCommand = retry.join(" ");
   }
   printInstallOutcomeSections([], [], guidance, fs, useColors, scope, selected);
   if (!verified) {

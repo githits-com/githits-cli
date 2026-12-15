@@ -2363,7 +2363,10 @@ export async function executeSkillUninstall(
   } catch (err) {
     return {
       status: "failed",
-      failedPath,
+      failedPath:
+        err instanceof Error && "path" in err && typeof err.path === "string"
+          ? err.path
+          : failedPath,
       ...(removed.length ? { changes: removed } : {}),
       message: `Failed to remove ${setup.skillName} skill: ${err instanceof Error ? err.message : String(err)}`,
     };

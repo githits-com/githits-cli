@@ -204,6 +204,20 @@ describe("direct CLI setup", () => {
       assertNoMcpCalls(f);
     },
   );
+  it("preserves the interactive browser and callback choices for skill recovery", async () => {
+    const f = fixture();
+    f.fs.danglingLink = mock(async (link) => ({
+      link,
+      target: HOME + "/missing",
+    }));
+    const output = await f.run({ browser: false, port: 8765 });
+    expect(output).toContain(
+      "npx githits@latest init --no-browser --port 8765",
+    );
+    expect(output).not.toContain("--install-agents");
+    assertNoMcpCalls(f);
+  });
+
   it("does not claim authentication is missing when login was skipped", async () => {
     const f = fixture();
     const output = await f.run({ skipLogin: true });
