@@ -653,6 +653,27 @@ out of the transport-neutral tool library.
      paired change. Keep the existing Linux and Windows comparison entry
      points.
 
+   **Keep configuration diagnostics private.** Fix the published CLI
+   independently of native setup. JSON, JSONC, YAML and TOML parser
+   messages can include input text. The parser boundary owns safe errors
+   shared by validation and mutation. Return format and structured numeric
+   position only, using the JSONC offset on the final parse failure. Keep
+   the path and recovery advice at the caller. Never interpolate parser
+   messages or input values. Silence source-bearing YAML warnings during
+   reads and edit verification without changing which documents are valid.
+   Apply the same rule to the GitHits TOML loader used by auth status and
+   to invalid storage values. Preserve read failures separately, without
+   exposing file contents. Leave already generic Claude, host status and
+   doctor syntax checks alone after verifying them.
+
+   Compare synthetic sentinel inputs in isolated homes and projects across
+   detection, staged setup and uninstall. Check stdout, stderr, text and
+   supported JSON modes, exit codes, byte preservation and safe locations.
+   Include direct setup and uninstall handlers and shared settings errors.
+   Hermes supports user scope only. Codex project TOML and hosted user
+   TOML are files, local user Codex uses a command. Exercise actual supported
+   routes and both parsers for malformed or warning-producing documents.
+
 6. **Guidance lifecycle.** Install and verify the requested skill files and
    managed blocks, union shared targets by path, and clean historical
    Cline/Junie files only after successful verification. Reuse native marker
