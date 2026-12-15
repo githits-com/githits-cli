@@ -105,6 +105,7 @@ import {
   isSetupAlreadyConfigured,
   mergeManagedBlock,
   type SetupResult,
+  uninstallEncodingMessage,
 } from "./setup-handlers.js";
 
 /** Options for the init command */
@@ -181,6 +182,7 @@ export interface InitDependencies {
 
 /** Tracks per-agent setup outcome for the summary */
 interface AgentOutcome {
+  retryCommand?: string;
   id: string;
   name: string;
   status:
@@ -2553,15 +2555,9 @@ async function runInstallAgentsMode(
     useColors,
     false,
     scope,
+    commandOptions,
+    options.json ? "json" : "text",
   );
-  for (const agent of mcpTargets) {
-    if (!isSetupBlocked(agent)) continue;
-    const outcome = outcomes.find((item) => item.id === agent.id);
-    if (outcome) {
-      const retry = formatInstallCommand([agent.id], scope, commandOptions);
-      outcome.message += ` Retry with \`${retry}${options.json ? " --json" : ""}\`.`;
-    }
-  }
   outcomes.push(...manualAgents.map(manualOutcome));
   const guidance = guidanceRequested
     ? await installGuidance(agents, fileSystemService, execService, scope)
@@ -4061,7 +4057,10 @@ async function executeAgentSetupWithVerification(
     const location = paths.length ? ` for ${paths.join(", ")}` : "";
     return {
       status: "failed",
-      message: `Configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry. The existing configuration was left unchanged.`,
+      retrySetup: !!agent.resolvedFileError,
+      message:
+        agent.resolvedFileError ??
+        `Configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry. The existing configuration was left unchanged.`,
       changes: [],
     };
   }
@@ -4248,6 +4247,7 @@ function agentOutcomeRows(
       label: outcome.name,
       verb: "failed",
       detail: outcome.message ?? "verification failed",
+      retryCommand: outcome.retryCommand,
     });
   } else if (rows.length === 0) {
     rows.push({
@@ -4294,7 +4294,9 @@ async function installSelectedAgents(
   execService: ExecService,
   useColors: boolean,
   printResults: boolean,
-  scope: InitSetupScope = "user",
+  scope: InitSetupScope,
+  commandOptions: StagedCommandOptions,
+  stagedOutput?: "json" | "text",
 ): Promise<AgentOutcome[]> {
   const alreadyConfiguredIds = new Set(
     scan.alreadyConfigured.map((agent) => agent.id),
@@ -4361,6 +4363,15 @@ async function installSelectedAgents(
       message: result.status === "failed" ? result.message : undefined,
       changes: result.changes,
     };
+    if (result.retrySetup) {
+      const retry = formatInstallCommand([agent.id], scope, commandOptions);
+      outcome.message += ", then run setup again:";
+      if (stagedOutput === "json") outcome.message += `\n${retry} --json`;
+      else outcome.retryCommand = retry;
+    } else if (stagedOutput && isSetupBlocked(agent)) {
+      const retry = formatInstallCommand([agent.id], scope, commandOptions);
+      outcome.message += ` Retry with \`${retry}${stagedOutput === "json" ? " --json" : ""}\`.`;
+    }
     outcomes.push(outcome);
     printRows(outcome, getSetupCheckDetail(config, fileSystemService));
   }
@@ -4882,7 +4893,9 @@ async function scanAgentsForUninstall(
             ? "not_configured"
             : {
                 status: "failed",
-                message: `Cannot inspect ${agent.name}: its configuration probe failed.`,
+                message: agent.resolvedFileError
+                  ? uninstallEncodingMessage(agent.resolvedFileError)
+                  : `Cannot inspect ${agent.name}: its configuration probe failed.`,
               }
         : await inspectSetupForUninstall(
             agent,
@@ -5456,6 +5469,7 @@ export async function initAction(
         useColors,
         false,
         setupScope,
+        { setupProfile, guidanceRequested: installSupportingGuidance },
       );
   const reportingOutcomes = describeAlreadyConfiguredAgents(
     selection.unchangedAgents,

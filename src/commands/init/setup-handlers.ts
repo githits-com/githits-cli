@@ -15,7 +15,10 @@ import {
   invalidToml,
 } from "../../services/config-diagnostics.js";
 import type { ExecResult, ExecService } from "../../services/exec-service.js";
-import type { FileSystemService } from "../../services/filesystem-service.js";
+import {
+  type FileSystemService,
+  InvalidUtf8Error,
+} from "../../services/filesystem-service.js";
 import {
   isManagedSkillCurrent,
   renderManagedSkillContent,
@@ -731,6 +734,7 @@ export function getMatchingServerKeys(
 
 /** Result of executing a setup operation */
 export interface SetupResult {
+  retrySetup?: boolean;
   status: "success" | "already_configured" | "failed";
   /** Human-readable message describing the outcome */
   message: string;
@@ -1039,7 +1043,7 @@ export async function isAlreadyConfigured(
   fs: FileSystemService,
 ): Promise<boolean> {
   try {
-    const content = await fs.readFile(config.configPath);
+    const content = await fs.readFile(config.configPath, "strict");
     const parsedConfig = parseConfigObjectForFormat(content, config.format);
     if ("error" in parsedConfig) {
       return false;
@@ -1074,11 +1078,14 @@ export async function isAlreadyConfigured(
 export async function getConfigSetupCheckStatus(
   config: ConfigFileSetup,
   fs: FileSystemService,
+  onFileError?: (message: string) => void,
 ): Promise<SetupCheckStatus> {
   let content: string;
   try {
-    content = await fs.readFile(config.configPath);
+    content = await fs.readFile(config.configPath, "strict");
   } catch (error) {
+    if (error instanceof InvalidUtf8Error)
+      onFileError?.(encodingMessage(error.path, fs));
     return error &&
       typeof error === "object" &&
       "code" in error &&
@@ -1158,7 +1165,7 @@ export async function getConfigUninstallCheckStatus(
   fs: FileSystemService,
 ): Promise<ConfigUninstallCheckResult> {
   try {
-    const content = await fs.readFile(config.configPath);
+    const content = await fs.readFile(config.configPath, "strict");
     const parsedConfig = parseConfigObjectForFormat(content, config.format);
     if ("error" in parsedConfig) {
       return {
@@ -1204,7 +1211,10 @@ export async function getConfigUninstallCheckStatus(
     }
     return {
       status: "failed",
-      message: `Cannot read ${config.configPath}: ${err instanceof Error ? err.message : String(err)}`,
+      message:
+        err instanceof InvalidUtf8Error
+          ? uninstallEncodingMessage(encodingMessage(err.path, fs))
+          : `Cannot read ${config.configPath}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
 }
@@ -1233,9 +1243,10 @@ export async function getSetupCheckStatus(
   fs: FileSystemService,
   execService: ExecService,
   trace?: { agentId: string; phase: string },
+  onFileError?: (message: string) => void,
 ): Promise<SetupCheckStatus> {
   if (config.method === "config-file") {
-    return getConfigSetupCheckStatus(config, fs);
+    return getConfigSetupCheckStatus(config, fs, onFileError);
   }
 
   if (config.method === "skill") {
@@ -1254,12 +1265,20 @@ export async function getSetupCheckStatus(
     if (!config.check) {
       return "not_configured";
     }
-    return dispatchSetupCheck(config.check, fs, execService, trace);
+    return dispatchSetupCheck(
+      config.check,
+      fs,
+      execService,
+      trace,
+      onFileError,
+    );
   }
 
   const statuses: SetupCheckStatus[] = [];
   for (const step of config.steps) {
-    statuses.push(await getSetupCheckStatus(step, fs, execService, trace));
+    statuses.push(
+      await getSetupCheckStatus(step, fs, execService, trace, onFileError),
+    );
   }
   if (statuses.some((status) => status === "probe_failed")) {
     return "probe_failed";
@@ -1427,6 +1446,7 @@ export async function dispatchSetupCheck(
   fileSystem: FileSystemService,
   execService: ExecService,
   trace?: { agentId: string; phase: string },
+  onFileError?: (message: string) => void,
 ): Promise<SetupCheckStatus> {
   if (check.kind === "command") {
     return getCliCheckStatus(check, execService, fileSystem, trace);
@@ -1443,8 +1463,10 @@ export async function dispatchSetupCheck(
 
   let content: string;
   try {
-    content = await fileSystem.readFile(check.path);
+    content = await fileSystem.readFile(check.path, "strict");
   } catch (error) {
+    if (error instanceof InvalidUtf8Error)
+      onFileError?.(encodingMessage(error.path, fileSystem));
     const status = getFileCheckReadStatus(error);
     if (trace) {
       traceProbeEnd({
@@ -1848,6 +1870,30 @@ async function executeUninstallStep(
   return executeManagedBlockUninstall(step, fs);
 }
 
+function encodingMessage(path: string, fs: FileSystemService): string {
+  return `\`${formatConfigPath(path, fs)}\` is not valid UTF-8 text. Nothing was changed. Save it as UTF-8`;
+}
+
+export function uninstallEncodingMessage(message: string): string {
+  return `${message}, then run \`githits uninstall\` again.`;
+}
+
+async function linkProblem(
+  path: string,
+  fs: FileSystemService,
+): Promise<string | undefined> {
+  const missing = await fs.danglingLink(path);
+  if (!missing) return;
+  const config = formatConfigPath(path, fs);
+  const target = formatConfigPath(missing.target, fs);
+  const link = formatConfigPath(missing.link, fs);
+  const context =
+    path === missing.link ? "" : `Cannot configure \`${config}\`. `;
+  const restore =
+    path === missing.link ? `\`${target}\`` : `the \`${target}\` folder`;
+  return `${context}The link \`${link}\` points to \`${target}\`, which is missing. Nothing was changed. Restore ${restore} or remove the link`;
+}
+
 /** Preserve linked agent config/instruction documents; credential writes are separate. */
 async function writeAgentFile(
   path: string,
@@ -1877,16 +1923,18 @@ export async function executeConfigFileSetup(
   fs: FileSystemService,
 ): Promise<SetupResult> {
   try {
-    // Ensure parent directory exists
-    const parentDir = fs.getDirname(setup.configPath);
-    await fs.ensureDir(parentDir);
-
     // Read existing content or start fresh
     let existingContent = "";
     let fileExisted = true;
     try {
-      existingContent = await fs.readFile(setup.configPath);
+      existingContent = await fs.readFile(setup.configPath, "strict");
     } catch (err) {
+      if (err instanceof InvalidUtf8Error)
+        return {
+          status: "failed",
+          message: encodingMessage(err.path, fs),
+          retrySetup: true,
+        };
       // ENOENT is expected for new files
       if (
         !(err instanceof Error) ||
@@ -1898,6 +1946,10 @@ export async function executeConfigFileSetup(
           message: `Cannot read ${setup.configPath}: ${err instanceof Error ? err.message : String(err)}`,
         };
       }
+      const problem = await linkProblem(setup.configPath, fs);
+      if (problem)
+        return { status: "failed", retrySetup: true, message: problem };
+      await fs.ensureDir(fs.getDirname(setup.configPath));
       fileExisted = false;
     }
 
@@ -2113,6 +2165,27 @@ export async function executeCompositeSetup(
   let changedAny = false;
   const changes: SetupChange[] = [];
 
+  // Do not install an adapter before discovering that its file cannot be created.
+  for (const step of setup.steps) {
+    if (step.method !== "config-file") continue;
+    try {
+      const problem = await linkProblem(step.configPath, fs);
+      if (problem)
+        return {
+          status: "failed",
+          retrySetup: true,
+          message: problem,
+          changes,
+        };
+    } catch (error) {
+      return {
+        status: "failed",
+        message: `Cannot inspect ${step.configPath}: ${error instanceof Error ? error.message : String(error)}`,
+        changes,
+      };
+    }
+  }
+
   for (const step of setup.steps) {
     if (await isSetupAlreadyConfigured(step, fs, execService)) {
       // Skipped steps still contribute an "unchanged" row so a partially
@@ -2166,8 +2239,13 @@ export async function executeConfigFileUninstall(
   try {
     let existingContent = "";
     try {
-      existingContent = await fs.readFile(setup.configPath);
+      existingContent = await fs.readFile(setup.configPath, "strict");
     } catch (err) {
+      if (err instanceof InvalidUtf8Error)
+        return {
+          status: "failed",
+          message: uninstallEncodingMessage(encodingMessage(err.path, fs)),
+        };
       if (err instanceof Error && "code" in err && err.code === "ENOENT") {
         return {
           status: "not_configured",

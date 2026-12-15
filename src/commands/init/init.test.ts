@@ -18,6 +18,7 @@ import type {
   ExecResult,
   ExecService,
 } from "../../services/exec-service.js";
+import { InvalidUtf8Error } from "../../services/filesystem-service.js";
 import { KeychainReadTimeoutError } from "../../services/keyring-service.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
 import type {
@@ -2203,6 +2204,56 @@ describe("initAction", () => {
       ),
     ).toBe(true);
   });
+
+  for (const json of [true, false]) {
+    for (const reason of ["link", "encoding"]) {
+      it(`keeps the ${reason} retry command intact in ${json ? "JSON" : "text"}`, async () => {
+        const fs = createFsWithDetection(["/home/test/.cursor"]);
+        const path = "/home/test/.cursor/mcp.json";
+        if (reason === "link") {
+          fs.danglingLink = mock(async () => ({
+            link: path,
+            target: "/home/test/dotfiles/cursor.json",
+          }));
+        } else {
+          const read = fs.readFile;
+          fs.readFile = mock(async (file: string) => {
+            if (file === path) throw new InvalidUtf8Error(file);
+            return read(file);
+          });
+        }
+        await initAction(
+          {
+            installAgents: "cursor",
+            json,
+            guidance: false,
+            remote: true,
+            skipLogin: true,
+          },
+          {
+            fileSystemService: fs,
+            promptService: createMockPromptService(),
+            execService: createMockExecService(),
+            createLoginDeps: createAlreadyAuthLoginDeps(),
+          },
+        );
+        expect(process.exitCode).toBe(1);
+        expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+        const output = getLogOutput().join("\n");
+        const message = json ? JSON.parse(output).outcomes[0].message : output;
+        const command =
+          "npx -y githits@latest init --install-agents cursor --remote --no-guidance";
+        expect(message).toContain(
+          json ? `:\n${command} --json` : `:\n\n  ${command}`,
+        );
+        expect(message.replace(/\s+/g, " ")).toContain(
+          reason === "link"
+            ? "Restore `~/dotfiles/cursor.json` or remove the link, then run setup again:"
+            : "Save it as UTF-8, then run setup again:",
+        );
+      });
+    }
+  }
 
   it.each([
     { name: "prose", json: false },

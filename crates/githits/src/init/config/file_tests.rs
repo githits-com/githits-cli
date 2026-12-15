@@ -339,8 +339,6 @@ fn file_steps_cannot_replace_commands_or_install_directory_hosts() {
     assert_eq!(execute(&route, Remove).unwrap(), Change::Updated);
 }
 
-// Interim differences from the TypeScript file handlers: strict UTF-8,
-// preserved modes, and actionable refusal for dangling file and ancestor links.
 #[test]
 fn removal_ignores_invalid_text_only_when_githits_is_absent() {
     let dir = tempfile::tempdir().unwrap();

@@ -285,6 +285,8 @@ export interface AgentDefinition {
   resolvedSetupConfig?: SetupConfig;
   /** Non-collapsed setup status captured by the scan's single config probe. */
   resolvedSetupCheckStatus?: SetupCheckStatus;
+  /** File-specific recovery guidance captured during the same probe. */
+  resolvedFileError?: string;
   /** Returns CLI uninstall config when the agent cannot be removed via config editing. */
   getUninstallConfig?: (
     fs: FileSystemService,
@@ -1192,10 +1194,19 @@ async function scanSingleAgent(
     resolvedSetupConfig: config,
     resolvedSetupContext: setupContext,
   };
-  let checkStatus = await getSetupCheckStatus(config, fs, execService, {
-    agentId: agent.id,
-    phase: "check",
-  });
+  const onFileError = (message: string): void => {
+    scannedAgent.resolvedFileError = message;
+  };
+  let checkStatus = await getSetupCheckStatus(
+    config,
+    fs,
+    execService,
+    {
+      agentId: agent.id,
+      phase: "check",
+    },
+    onFileError,
+  );
   if (agent.preserveTransport && checkStatus === "non_canonical") {
     const remote = resolveInitAgent(
       agentDefinitions.find((candidate) => candidate.id === agent.id)!,
@@ -1207,6 +1218,8 @@ async function scanSingleAgent(
         remoteConfig,
         fs,
         execService,
+        undefined,
+        onFileError,
       );
       if (remoteStatus === "configured")
         Object.assign(scannedAgent, remote, {

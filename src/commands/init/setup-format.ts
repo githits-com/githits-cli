@@ -134,6 +134,7 @@ export type UninstallChange =
 
 /** A single rendered output row: glyph tone + three aligned columns. */
 export interface ChangeRow {
+  retryCommand?: string;
   /** Glyph + emphasis: ok (✓), warn (⚠), error (✗). */
   tone: "ok" | "warn" | "error";
   /** Left column — usually the agent/client name. */
@@ -210,12 +211,13 @@ export function renderChangeRows(
     const label = row.label.padEnd(labelWidth);
     const verb = colorize(row.verb.padEnd(verbWidth), "dim", useColors);
     const heading = `    ${coloredGlyph} ${label}  ${verb}`;
-    if (stacked) {
+    if (stacked || row.retryCommand) {
       return [
         heading.trimEnd(),
         ...(row.tone === "error"
           ? wrapInitProse(`      ${row.detail}`, options.columns, [row.label])
           : [`      ${row.detail}`]),
+        ...(row.retryCommand ? ["", `  ${row.retryCommand}`] : []),
       ];
     }
     return `${heading}  ${row.detail}`.trimEnd();

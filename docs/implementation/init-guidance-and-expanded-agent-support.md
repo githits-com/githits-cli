@@ -158,6 +158,13 @@ a linked instruction target when only the GitHits block remains; it retains the
 user-managed link. Ordinary empty instruction files are removed. Setup executors
 own this policy; credential storage keeps its own write semantics.
 
+Setup and removal require valid UTF-8 in agent configuration files. Setup
+reports a dangling file or ancestor link and its missing target before creating
+directories. Removal treats a missing target as unconfigured. Both operations
+leave invalid text and dangling links untouched. File recovery messages give
+the repair step and a retry command. Atomic writes retain existing Unix
+permission bits even under a restrictive umask. New configs use mode 0600.
+
 Pi keeps its adapter installation and user `lifecycle: eager` / `directTools:
 true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
 the same project GitHits entry; review/detection disclose that changing it

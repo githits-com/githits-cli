@@ -78,6 +78,15 @@ describe("FileSystemServiceImpl.atomicWriteFile", () => {
     await expectMode(path, 0o644);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "preserves group write access under a restrictive umask",
+    async () => {
+      const path = await createExistingFile(0o664);
+      await new FileSystemServiceImpl().atomicWriteFile(path, "updated");
+      await expectMode(path, 0o664);
+    },
+  );
+
   async function createTempDir(): Promise<string> {
     const dir = await mkdtemp(join(tmpdir(), "githits-filesystem-"));
     tempDirs.push(dir);

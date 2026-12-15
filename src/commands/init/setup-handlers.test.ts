@@ -4148,3 +4148,101 @@ describe("config symlink preservation", () => {
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
 });
+
+describe("configuration file recovery", () => {
+  for (const format of ["json", "toml", "yaml"] as const) {
+    it(`refuses invalid UTF-8 in ${format} on setup and removal`, async () => {
+      const { mkdtemp, readFile, writeFile, rm } = await import(
+        "node:fs/promises"
+      );
+      const { join } = await import("node:path");
+      const { tmpdir } = await import("node:os");
+      const { FileSystemServiceImpl } = await import(
+        "../../services/filesystem-service.js"
+      );
+      const root = await mkdtemp(join(tmpdir(), "githits-encoding-"));
+      try {
+        const path = join(root, "config");
+        const setup: ConfigFileSetup = {
+          method: "config-file",
+          format,
+          configPath: path,
+          serversKey: "mcp_servers",
+          serverName: "githits",
+          serverConfig: { url: "fixture" },
+        };
+        const source =
+          format === "toml"
+            ? '# VALUE\n[mcp_servers.githits]\nurl="old"\n'
+            : format === "yaml"
+              ? "# VALUE\nmcp_servers: {githits: {url: old}}\n"
+              : '// VALUE\n{"mcp_servers":{"githits":{"url":"old"}}}';
+        const bytes = Buffer.from(source);
+        bytes[source.indexOf("VALUE")] = 0xff;
+        await writeFile(path, bytes);
+        const fs = new FileSystemServiceImpl();
+        for (const run of [
+          executeConfigFileSetup,
+          executeConfigFileUninstall,
+        ]) {
+          const result = await run(setup, fs);
+          expect(result.status).toBe("failed");
+          expect(result.message).toContain("UTF-8");
+          expect(await readFile(path)).toEqual(bytes);
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
+  for (const kind of ["file", "parent", "ancestor"] as const) {
+    it(`protects a dangling ${kind} link`, async () => {
+      const { mkdtemp, symlink, readlink, rm, readdir } = await import(
+        "node:fs/promises"
+      );
+      const { join } = await import("node:path");
+      const { tmpdir } = await import("node:os");
+      const { FileSystemServiceImpl } = await import(
+        "../../services/filesystem-service.js"
+      );
+      const root = await mkdtemp(join(tmpdir(), "githits-dangling-"));
+      try {
+        const link = join(root, "link");
+        const path =
+          kind === "file"
+            ? link
+            : kind === "parent"
+              ? join(link, "config.json")
+              : join(link, "nested", "config.json");
+        const target = join(root, "missing");
+        await symlink(target, link, kind === "file" ? "file" : "dir");
+        const before = await readlink(link);
+        const fs = new FileSystemServiceImpl();
+        const setup: ConfigFileSetup = {
+          method: "config-file",
+          configPath: path,
+          serversKey: "mcpServers",
+          serverName: "GitHits",
+          serverConfig: { url: "fixture" },
+        };
+        const result = await executeConfigFileSetup(setup, fs);
+        expect(result.status).toBe("failed");
+        expect(result.message).toContain(
+          kind === "file" ? "link" : "config.json",
+        );
+        expect(result.message).toContain("missing`");
+        expect(result.message).toContain(
+          kind === "file" ? "Restore `" : "folder or remove the link",
+        );
+        expect(result.message).toContain("Nothing was changed");
+        expect((await executeConfigFileUninstall(setup, fs)).status).toBe(
+          "not_configured",
+        );
+        expect(await readlink(link)).toBe(before);
+        expect(await readdir(root)).toEqual(["link"]);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
