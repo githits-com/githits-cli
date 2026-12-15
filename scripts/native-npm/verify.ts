@@ -218,15 +218,36 @@ export async function verify(
             };
             await probe(direct, version);
             if (process.platform === "win32") {
-              const ps = await install.invoke([
-                "powershell.exe",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                join(install.cwd, "prefix/githits.ps1"),
-                "--version",
-              ]);
+              const start = performance.now();
+              const ps = await install.invoke(
+                [
+                  "powershell.exe",
+                  "-NoProfile",
+                  "-ExecutionPolicy",
+                  "Bypass",
+                  "-File",
+                  join(install.cwd, "prefix/githits.ps1"),
+                  "--version",
+                ],
+                Object.fromEntries(
+                  [
+                    "ComSpec",
+                    "SystemDrive",
+                    "WINDIR",
+                    "PSModulePath",
+                    "ProgramFiles",
+                    "ProgramData",
+                    "OS",
+                    "PROCESSOR_ARCHITECTURE",
+                  ].map((k) => [k, process.env[k]]),
+                ),
+              );
+              console.log(
+                JSON.stringify({
+                  powershellMs: performance.now() - start,
+                  code: ps.code,
+                }),
+              );
               assert.equal(ps.code, 0, ps.stderr);
               assert.equal(ps.stdout.trim(), result.stdout.trim());
             }
