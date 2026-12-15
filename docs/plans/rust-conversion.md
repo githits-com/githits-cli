@@ -637,9 +637,9 @@ out of the transport-neutral tool library.
      still-listed adapter when the file entry is gone. Match that absence
      message and verify the adapter separately even after unchanged
      steps. A failed list without an adapter match cannot prove absence.
-     User checks exclude Pi's trailing project package list. Settings
-     warnings cannot prove absence. Pair these probe changes for setup
-     and removal in TypeScript along with colored no-match output.
+     User checks exclude Pi's trailing project package list and project
+     warnings. A warning for a relevant scope cannot prove absence. Pair
+     setup and removal probes in TypeScript with colored no-match output.
      Record interim differences until the paired TypeScript fix. When
      integrating the pending probe recovery change, align the failed
      second setup probe and partial file cleanup with its new policy.

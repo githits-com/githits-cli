@@ -216,9 +216,6 @@ fn pi_status(output: &Output, windows: bool, scope: Scope) -> Check {
     }
     static ADAPTER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)(?:^|\s|:)(?:npm:)?pi-mcp-adapter(?:[\s@:]|$)").unwrap());
-    static SETTINGS_WARNING: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"Warning \(package command, (?:global|project) settings\):").unwrap()
-    });
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     // Pi lists user packages first. A project install cannot satisfy a user operation.
@@ -229,11 +226,13 @@ fn pi_status(output: &Output, windows: bool, scope: Scope) -> Check {
     } else {
         stdout.as_ref()
     };
+    let global_error = stderr.contains("Warning (package command, global settings):");
+    let project_error = stderr.contains("Warning (package command, project settings):");
     if ADAPTER.is_match(packages) {
         Check::Configured
-    } else if SETTINGS_WARNING.is_match(&stderr) {
+    } else if global_error || (scope == Scope::Project && project_error) {
         Check::ProbeFailed
-    } else if ADAPTER.is_match(&stderr) {
+    } else if !project_error && ADAPTER.is_match(&stderr) {
         Check::Configured
     } else if output.status.success() {
         Check::NotConfigured
@@ -251,6 +250,22 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
     #[cfg(windows)]
     use std::os::windows::process::ExitStatusExt;
+
+    #[test]
+    fn project_settings_error_does_not_hide_the_user_list() {
+        let mut output = Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: b"No packages installed.".to_vec(),
+            stderr: b"Warning (package command, project settings): bad npm:pi-mcp-adapter entry"
+                .to_vec(),
+        };
+        assert_eq!(pi_status(&output, false, Scope::User), NotConfigured);
+        assert_eq!(pi_status(&output, false, Scope::Project), ProbeFailed);
+        output
+            .stderr
+            .extend_from_slice(b"\nWarning (package command, global settings): unreadable");
+        assert_eq!(pi_status(&output, false, Scope::User), ProbeFailed);
+    }
 
     #[test]
     fn windows_shell_lookup_failure_is_not_an_absent_pi_adapter() {

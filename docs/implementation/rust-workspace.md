@@ -537,8 +537,9 @@ the catalog without discovery, deduplicating by path, server map and
 case-insensitive server name so Pi and Claude Code share one removal.
 
 Pi lists user packages before project packages. Only project setup may
-count either section as evidence of installation. A settings warning
-without a positive list entry leaves the check inconclusive. Setup checks
+count either section as evidence of installation. A warning about a
+required scope without a positive list entry leaves the check inconclusive.
+User checks ignore project settings diagnostics. Setup checks
 the adapter again before installing it and then edits the file.
 User removal checks the adapter before any edit, removes the file entry
 first, then removes the adapter and verifies it independently. An absent
