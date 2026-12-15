@@ -13,10 +13,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use time::OffsetDateTime;
 
+const KEYCHAIN_UNAVAILABLE: &str = "System keychain is unavailable.";
+
 pub(super) struct LocalAuth {
     pub(super) scope: String,
     namespace: String,
-    mode: StorageMode,
+    pub(super) mode: StorageMode,
     canonical: PathBuf,
     config_path: PathBuf,
     state_dir: PathBuf,
@@ -128,6 +130,15 @@ impl LocalAuth {
         })
     }
 
+    pub(super) fn unavailable_keychain_settings(&self, error: &Failure) -> Option<String> {
+        (self.mode == StorageMode::Keychain && error.message.starts_with(KEYCHAIN_UNAVAILABLE))
+            .then(|| {
+                super::settings_path(&self.config_path)
+                    .display()
+                    .to_string()
+            })
+    }
+
     fn keychain_error(&self, error: keyring_core::Error) -> Failure {
         if keychain::is_read_timeout(&error) {
             return Failure::new(
@@ -139,7 +150,7 @@ impl LocalAuth {
         Failure::new(
             "UNKNOWN",
             format!(
-                "System keychain is unavailable. GitHits did not save your sign-in details to an unencrypted file.\n\nOptions:\n  1. Unlock or fix your system keychain.\n  2. Use GITHITS_API_TOKEN for CI/automation.\n  3. If you accept storing your GitHits sign-in details unencrypted on disk, set:\n\n     [auth]\n     storage = \"file\"\n\n     in {}, or run with GITHITS_AUTH_STORAGE=file.\n\nWarning: file storage is plaintext. Use it only on machines where local file access is trusted.",
+                "{KEYCHAIN_UNAVAILABLE} GitHits did not save your sign-in details to an unencrypted file.\n\nOptions:\n  1. Unlock or fix your system keychain.\n  2. Use GITHITS_API_TOKEN for CI/automation.\n  3. If you accept storing your GitHits sign-in details unencrypted on disk, set:\n\n     [auth]\n     storage = \"file\"\n\n     in {}, or run with GITHITS_AUTH_STORAGE=file.\n\nWarning: file storage is plaintext. Use it only on machines where local file access is trusted.",
                 self.config_path.display(),
             ),
             false,
@@ -398,12 +409,10 @@ impl LockedAuth {
     }
 }
 
-fn file_error(error: io::Error) -> Failure {
-    Failure::new(
-        "UNKNOWN",
-        format!("Could not access file auth: {error}"),
-        false,
-    )
+pub(super) const FILE_ERROR_PREFIX: &str = "Could not access file auth: ";
+
+pub(super) fn file_error(error: io::Error) -> Failure {
+    Failure::new("UNKNOWN", format!("{FILE_ERROR_PREFIX}{error}"), false)
 }
 
 #[cfg(test)]

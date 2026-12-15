@@ -15,14 +15,17 @@ pub(crate) struct InitArgs {
     actions: Vec<String>,
     #[arg(long, hide = true)]
     no_color: bool,
-    #[arg(short = 'y', long, hide = true)]
+    /// Skip prompts and configure all detected tools in a terminal.
+    #[arg(short = 'y', long)]
     yes: bool,
     /// Skip authentication.
     #[arg(long)]
     skip_login: bool,
-    #[arg(long, hide = true)]
+    /// Print the sign-in URL instead of opening a browser.
+    #[arg(long)]
     no_browser: bool,
-    #[arg(long,value_name="port",value_parser=auth::parse_port,allow_hyphen_values=true,hide=true)]
+    /// Port for the local sign-in callback.
+    #[arg(long,value_name="port",value_parser=auth::parse_port,allow_hyphen_values=true)]
     port: Option<u16>,
     /// Set up GitHits for the current project.
     #[arg(long)]
@@ -150,14 +153,16 @@ impl Entry<'_> {
     }
 }
 
-async fn scan<'a>(
+pub(super) async fn scan<'a>(
     catalog: &'a Catalog,
     paths: &Paths<'_>,
     options: Options,
+    progress: impl Fn(&str),
 ) -> IndexMap<&'a str, Scan> {
     let started = std::time::Instant::now();
     let scope = options.scope.label();
     trace!("scan:start scope={scope} total={}", catalog.hosts.len());
+    let progress = &progress;
     let checks = catalog.hosts.keys().map(|id| async move {
         let start = std::time::Instant::now();
         trace!("agent:start agent={id} scope={scope}");
@@ -176,6 +181,7 @@ async fn scan<'a>(
             status,
             start.elapsed().as_millis()
         );
+        progress(&catalog.hosts[id].name);
         (id.as_str(), scan)
     });
     let entries = join_all(checks).await;
@@ -196,10 +202,10 @@ fn status(scan: &Scan) -> &'static str {
     }
 }
 
-fn entry<'a>(
+pub(super) fn entry<'a>(
     id: &'a str,
     host: &'a super::Host,
-    scan: super::status::Scan,
+    scan: &Scan,
     options: Options,
     paths: &Paths<'_>,
 ) -> Entry<'a> {
@@ -208,7 +214,7 @@ fn entry<'a>(
     } else {
         paths.home
     };
-    let status = status(&scan);
+    let status = status(scan);
     let conflict = matches!(
         scan.file_error,
         Some(
@@ -339,13 +345,15 @@ impl InitArgs {
         let catalog = Catalog::load();
         if !staged {
             use std::io::IsTerminal;
-            if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                return report::plain(&catalog, options, self.yes);
+            }
+            if !self.yes {
                 eprintln!(
                     "Interactive setup is unavailable in this native build. Run `githits init --detect-agents` to inspect installed tools."
                 );
                 return ExitCode::FAILURE;
             }
-            return report::plain(&catalog, options, self.yes);
         }
         let fail = |message| {
             let error = crate::Failure::new("UNKNOWN", message, false);
@@ -367,13 +375,24 @@ impl InitArgs {
             cwd: &cwd,
             variable: &|key| env::var(key).ok(),
         };
-        let scans = scan(&catalog, &paths, options).await;
+        if !staged {
+            return super::terminal::run(
+                &catalog,
+                &paths,
+                options,
+                self.skip_login,
+                self.no_browser,
+                self.port,
+            )
+            .await;
+        }
+        let scans = scan(&catalog, &paths, options, |_| {}).await;
         if let Some(ids) = self.install_agents {
             return super::install::run(&catalog, &paths, options, &scans, &ids, self.json).await;
         }
         let entries: Vec<_> = scans
             .into_iter()
-            .map(|(id, scan)| entry(id, &catalog.hosts[id], scan, options, &paths))
+            .map(|(id, scan)| entry(id, &catalog.hosts[id], &scan, options, &paths))
             .collect();
         if self.json {
             report::json(&entries, options);

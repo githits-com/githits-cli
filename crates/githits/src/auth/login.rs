@@ -69,6 +69,14 @@ pub(crate) fn parse_port(raw: &str) -> Result<u16, &'static str> {
 }
 
 impl LoginArgs {
+    pub(super) fn for_setup(no_browser: bool, port: Option<u16>) -> Self {
+        Self {
+            no_browser,
+            port,
+            force: false,
+        }
+    }
+
     pub(crate) async fn run(self) -> ExitCode {
         let store = match blocking(|| {
             crate::proxy::scheme_proxies()?;
@@ -305,7 +313,7 @@ fn random_port() -> Result<u16, Failure> {
     Ok(8000 + u16::from_ne_bytes(random()?) % 2000)
 }
 
-fn final_save_failure(error: Failure) -> Failure {
+pub(super) fn final_save_failure(error: Failure) -> Failure {
     let message = format!(
         "{FINAL_SAVE_FAILURE_MESSAGE}\n{}",
         bounded_line(&error.message)
@@ -391,8 +399,14 @@ pub(super) fn needs_login_recovery(error: &Failure) -> bool {
     )
 }
 
+pub(super) fn final_save_reason(message: &str) -> Option<&str> {
+    message
+        .strip_prefix(FINAL_SAVE_FAILURE_MESSAGE)
+        .map(str::trim)
+}
+
 fn recovery(message: &str) {
-    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE) {
+    if final_save_reason(message).is_some() {
         return;
     }
     println!("Recovery steps:");
@@ -411,7 +425,7 @@ fn recovery(message: &str) {
 }
 
 pub(super) fn auto_login_recovery(message: &str) {
-    if message.starts_with(FINAL_SAVE_FAILURE_MESSAGE) {
+    if final_save_reason(message).is_some() {
         return;
     }
     if message == TIMEOUT_MESSAGE {
@@ -440,8 +454,20 @@ mod tests {
     use crate::auth::keychain::{READ_TIMEOUT_CODE, READ_TIMEOUT_MESSAGE};
 
     #[test]
+    fn setup_forwards_browser_and_callback_options_without_forcing_login() {
+        let options = LoginArgs::for_setup(true, Some(49152));
+        assert!(options.no_browser);
+        assert_eq!(options.port, Some(49152));
+        assert!(!options.force);
+    }
+
+    #[test]
     fn final_save_preserves_the_keychain_timeout_and_recovery() {
         let error = final_save_failure(Failure::new(READ_TIMEOUT_CODE, READ_TIMEOUT_MESSAGE, true));
+        assert_eq!(
+            final_save_reason(&error.message),
+            Some(READ_TIMEOUT_MESSAGE)
+        );
         assert_eq!(error.code, READ_TIMEOUT_CODE);
         assert!(error.retryable);
         assert!(error.message.starts_with(FINAL_SAVE_FAILURE_MESSAGE));

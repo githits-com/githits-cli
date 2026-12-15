@@ -1087,17 +1087,92 @@ out of the transport-neutral tool library.
      macOS locally and Linux and Windows via existing CI. Terminal prompts,
      browser login and uninstall remain separate delivery units.
 
-8. **Terminal setup.** Share staged decisions with terminal `--yes` and
-   interactive profile, scope, agent, guidance and review prompts. Cover
-   cancellation, empty selection, direct CLI skills without MCP probes,
-   explicit guidance flags, login callback options and readiness reporting.
-   Keep the reload reminder after any command ran or file changed, even
-   for hosted connections and partial failures. In direct CLI skills
-   setup, put the login command after a blank line, two spaces deeper
-   than the warning row. Leave a blank line before the reload reminder.
-   Compare hosted status, per-command consent, sequential sign-in and
-   rechecks using stubs only. Split hosted sign-in interaction into its own
-   review if needed.
+8. **Terminal setup.** Deliver these three reviews in order.
+   - **A. Terminal `--yes` end to end.** Enable `-y` and `--yes` only
+     with terminal stdin and stdout. Keep the existing redirected refusal,
+     mixed-stream handling, staged validation and plain interactive route
+     until the guided flow is complete. Show the applicable flags in help.
+     Use the staged catalog scan once in the chosen scope. Default to user,
+     preserve existing transport, respect explicit migration and default
+     to guidance unless disabled. Preserve unsupported and absent counts,
+     manual handoffs, project notices and the no-tools and no-change exits.
+     - Derive a terminal selection from the scan and guidance status.
+       Keep MCP changes, guidance targets and unchanged reporting separate.
+       Include disabled and failed checks as scoped failures for `--yes`.
+       Skip conflicting guidance targets. Show the selected changes,
+       replacements, transport and scope before login or writes.
+     - Terminal setup owns selection and ordering. Share the existing
+       install executor, guidance plan, verified outcomes, rows and
+       transport summaries with staged setup. Do not call the staged
+       command as a shortcut. It checks sign-in after changes and takes
+       explicit IDs. Terminal setup signs in first, installs only selected
+       changes and reports unchanged agents when there are no selectable
+       targets. A manual Claude Desktop handoff counts as a selection.
+       On a repeat with Desktop and an unchanged Cursor, show only the
+       directory handoff as TypeScript does.
+     - Only for actionable, unblocked local MCP changes without
+       `--skip-login`, use the existing native session and browser login
+       in auth with the callback port and browser choice. Keep credential
+       handling there. Give setup a typed outcome for already signed in
+       (including a valid environment token), newly signed in, failed
+       but continue, and fatal errors. An expired session with a failed
+       refresh or missing client goes on to browser sign-in. Service
+       configuration errors and keychain read timeouts before login
+       abort before agent writes. Invalid storage settings, ordinary
+       login failures and a final save timeout after login warn and
+       continue. Distinguish the stage of failure because error codes
+       alone cannot separate these cases. Never launch a hosted login command
+       in this path. Preserve manual instructions and the restart reminder
+       after a command or file change, including partial success.
+     - **Paired correction immediately after A.** A session held only by
+       this process and an invalid environment token both make TypeScript
+       report Ready today. In native setup from the start, retain the
+       storage warning and recommend `login --force` for an unsaved refresh
+       without another exchange. For an invalid override show the staged
+       correction and no login command. Both continue installation without
+       claiming readiness. Record both interim differences until the
+       TypeScript correction and render both hosts for copy review.
+       Apply the same one-time forced-login recovery if a completed
+       browser sign-in could not be saved, including mixed or failed
+       installs and the TypeScript CLI skills route. If the keychain
+       cannot be read, report the failure once and give keychain,
+       automation and file storage choices in Next Steps.
+     - **Two small TypeScript corrections after sign-in.** Exclude
+       guidance failures from the number of failed MCP tools while
+       retaining failure status and the guidance row. Compose only
+       the dependencies needed by init in the container. Share credential
+       resolution without constructing search or source clients. Verify
+       malformed URLs for those unused clients cannot stop setup and
+       direct commands still validate before automatic sign-in.
+     - Compare the built TypeScript CLI and release binary in isolated
+       Unix PTYs at narrow and standard widths. Check stable text, streams,
+       exit status, stub commands and file snapshots on first and repeat
+       runs. Account for transient scan and installation progress separately.
+       Cover both scopes, profiles and guidance flags, mixed local and remote,
+       no tools, manual only, guidance repair, failed probes, disabled and
+       conflicting entries, command failures and verification. Use
+       `--skip-login` for local process fixtures and fake auth outcomes
+       for login ordering, success, failed refresh, final save failure,
+       unsaved rotation and callback options. Verify no mutations on
+       service configuration or read timeout failures. Exercise synthetic
+       token overrides and a manual-plus-unchanged rerun. Check ordinary
+       login failure and invalid storage settings continuing. Malformed
+       proxy or environment settings must not block `--skip-login` or
+       hosted-only installs. No live
+       credentials or sign-in. Keep Windows redirected checks. Update
+       the native setup contract and add a native-only fragment.
+   - **C. Hosted sign-in.** Compare hosted status, per-command consent,
+     sequential sign-in and rechecks with stub agents. Prepare these
+     interactions before exposing guided setup. Inject consent choices
+     for tests. The guided flow supplies the terminal input in B.
+   - **B. Guided setup.** Compare a terminal input crate and line-based
+     prompts for accessibility, release size and dependency cost before
+     choosing the input layer. Add interactive profile, scope, agent,
+     guidance and review prompts. Cover cancellation, empty selection,
+     direct CLI skills without MCP probes, login consent and hosted checks.
+     In direct CLI skills setup, put the login command after a blank line,
+     two spaces deeper than the warning row. Leave a blank line before the
+     reload reminder.
 9. **Uninstall.** Wire both `uninstall` and `init uninstall` to the same
    removal path. Match selection, `--keep-guidance`, project and bulk cleanup,
    shared-root protection, failed removals and CLI-only installs. Exercise

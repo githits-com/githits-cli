@@ -58,7 +58,13 @@ async fn refresh_unusable(
     store: Arc<LocalAuth>,
     refresh_errors: RefreshErrors,
 ) -> Result<Option<session::Refreshed>, Failure> {
-    match session::refresh(store, RefreshWhen::Unusable).await {
+    match session::refresh(
+        store,
+        RefreshWhen::Unusable,
+        session::SaveWarning::Immediate,
+    )
+    .await
+    {
         Err(error) if error.code == "AUTH_REQUIRED" => Ok(None),
         Err(error)
             if matches!(

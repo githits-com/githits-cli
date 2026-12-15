@@ -170,6 +170,14 @@ impl Printer {
         found
     }
 
+    fn shared_skills(&self, project: bool) {
+        let root = if project { "" } else { "~/" };
+        self.prose(&format!(
+            "  GitHits skills in {root}.agents/skills/ are discovered by every compatible agent that reads that directory."
+        ));
+        println!();
+    }
+
     fn troubleshooting(&self) {
         self.prose("  Troubleshooting: https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md");
     }
@@ -473,4 +481,6 @@ pub(in crate::init) fn pi_unchecked(
 }
 
 mod install;
+mod setup;
 pub(in crate::init) use install::{completion, sections};
+pub(in crate::init) use setup::Terminal;

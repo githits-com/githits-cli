@@ -694,6 +694,24 @@ the hosts handle sign-in. When Cursor is
 the only success, the JSON result includes Cursor verification commands.
 A partial failure exits with status 1.
 
+With terminal stdin and stdout, native `init --yes` (or `-y`) selects
+detected targets from the same scan. The terminal flow owns selection,
+review, sign-in ordering and next steps. It passes the selected changes
+to the same MCP and guidance executors as staged install. Unsupported
+project targets are listed and skipped. A disabled or unreadable target
+produces a scoped failure. Claude Desktop gets a manual directory handoff.
+An unchanged target can still need guidance. When nothing needs work,
+setup reports already configured targets without checking sign-in.
+
+The auth module checks local sign-in before setup writes, only for
+actionable local MCP changes without `--skip-login`. Only it sees the
+session and can start the existing browser flow. Hosted sign-in stays
+manual. A service configuration error or early keychain read timeout
+stops setup. Invalid storage settings, ordinary login failures and a
+failure saving a completed login allow installation to proceed. Setup
+reports whether the next process can use the sign-in, including a
+refresh held only in memory.
+
 Both hosts read the marker, block, instruction destinations and historical
 skill roots from `crates/githits/data/init-guidance.json`. Active roots and
 the MCP checksum verifier are shared with installed skill upkeep. Both

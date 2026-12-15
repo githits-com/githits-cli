@@ -28,6 +28,7 @@ mod guidance;
 mod install;
 mod report;
 mod status;
+mod terminal;
 #[cfg(test)]
 mod tests;
 

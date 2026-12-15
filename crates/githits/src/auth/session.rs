@@ -9,6 +9,14 @@ use githits_tools::BearerToken;
 use std::sync::Arc;
 use time::OffsetDateTime;
 
+/// Terminal setup reports a failed save together with its other setup steps.
+/// Ordinary requests must warn even if the caller stops awaiting the exchange.
+#[derive(Clone, Copy)]
+pub(super) enum SaveWarning {
+    Immediate,
+    InSetupSummary,
+}
+
 pub(super) enum RefreshWhen {
     Proactive,
     Unusable,
@@ -66,6 +74,7 @@ impl Refreshed {
 pub(super) async fn refresh(
     store: Arc<LocalAuth>,
     when: RefreshWhen,
+    warning: SaveWarning,
 ) -> Result<Option<Refreshed>, Failure> {
     let scope = store.scope.clone();
     let (transaction, before) = blocking(move || {
@@ -107,7 +116,7 @@ pub(super) async fn refresh(
     let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
     tokio::spawn(KEYCHAIN_WAIT_NOTICE.scope(notice, async move {
         let response = oauth::refresh(&scope, &client, &refresh_token).await;
-        blocking(move || settle(transaction, before, response)).await
+        blocking(move || settle(transaction, before, response, warning)).await
     }))
     .await
     .map_err(|_| {
@@ -123,6 +132,7 @@ fn settle(
     transaction: LockedAuth,
     before: StoredToken,
     response: Result<oauth::RefreshedToken, oauth::RefreshError>,
+    warning: SaveWarning,
 ) -> Result<Option<Refreshed>, Failure> {
     let error = match response {
         Ok(response) => {
@@ -143,7 +153,9 @@ fn settle(
             // here, and a failed or timed-out read must not discard them.
             let save = transaction.save_tokens(&tokens).map_err(|_| {
                 let mode = transaction.mode();
-                report_unsaved(mode);
+                if matches!(warning, SaveWarning::Immediate) {
+                    report_unsaved(mode);
+                }
                 mode
             });
             // Also after a failed save: the access token is valid, so this
@@ -199,7 +211,7 @@ fn usable_bearer_at(
 }
 
 pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Credential>, Failure> {
-    let Some((tokens, refresh)) = resolve_session(store).await? else {
+    let Some((tokens, refresh)) = resolve_session(store, SaveWarning::Immediate).await? else {
         return Ok(None);
     };
     Ok(Some(super::Credential {
@@ -212,6 +224,7 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Crede
 /// requests require a bearer that is still usable.
 pub(super) async fn resolve_session(
     store: Arc<LocalAuth>,
+    warning: SaveWarning,
 ) -> Result<Option<(StoredToken, super::RefreshSource)>, Failure> {
     use super::RefreshSource;
     let reader = store.clone();
@@ -219,7 +232,7 @@ pub(super) async fn resolve_session(
         return Ok(None);
     };
     let (tokens, source) = if proactive_due(&loaded, OffsetDateTime::now_utc()) {
-        match refresh(store.clone(), RefreshWhen::Proactive).await {
+        match refresh(store.clone(), RefreshWhen::Proactive, warning).await {
             Ok(Some(Refreshed {
                 tokens,
                 save: Err(mode),
@@ -288,7 +301,9 @@ mod tests {
         let before = transaction.tokens().unwrap().unwrap();
         let mut response = renewed().ok().unwrap();
         response.lifetime = time::Duration::ZERO;
-        let fresh = settle(transaction, before, Ok(response)).unwrap().unwrap();
+        let fresh = settle(transaction, before, Ok(response), SaveWarning::Immediate)
+            .unwrap()
+            .unwrap();
         assert!(fresh.save.is_ok());
         assert!(usable_bearer(&fresh.tokens).unwrap().is_none());
         assert_eq!(fresh.terms_refresh_status(), None);
@@ -301,7 +316,9 @@ mod tests {
         let before = transaction.tokens().unwrap().unwrap();
         faults.stall_reads(true);
 
-        let fresh = settle(transaction, before, renewed()).unwrap().unwrap();
+        let fresh = settle(transaction, before, renewed(), SaveWarning::Immediate)
+            .unwrap()
+            .unwrap();
 
         assert!(fresh.save.is_ok());
         let saved = fresh.tokens;
@@ -326,7 +343,12 @@ mod tests {
 
         let fresh = KEYCHAIN_WAIT_NOTICE
             .sync_scope(Some(notice), || {
-                let result = settle(transaction, before.clone(), renewed());
+                let result = settle(
+                    transaction,
+                    before.clone(),
+                    renewed(),
+                    SaveWarning::Immediate,
+                );
                 report_unsaved(StorageMode::Keychain);
                 result
             })
@@ -342,6 +364,22 @@ mod tests {
             "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. This session continues. Once credential storage is writable, sign in again:\n  githits login --force"
         );
         assert!(store.load_tokens().unwrap() == Some(before));
+    }
+
+    #[test]
+    fn setup_returns_the_storage_warning_for_its_summary() {
+        let (_home, store, faults) = session_fixture_with_keychain_faults();
+        let transaction = store.clone().acquire().unwrap();
+        let before = transaction.tokens().unwrap().unwrap();
+        faults.refuse_writes();
+        let notice = super::super::WaitNotice::new(|_| panic!("duplicate storage warning"));
+        let refreshed = KEYCHAIN_WAIT_NOTICE
+            .sync_scope(Some(notice), || {
+                settle(transaction, before, renewed(), SaveWarning::InSetupSummary)
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(refreshed.save, Err(StorageMode::Keychain));
     }
 
     #[test]
@@ -362,7 +400,11 @@ mod tests {
             Err(mpsc::RecvTimeoutError::Timeout)
         ));
 
-        assert!(settle(transaction, before, renewed()).unwrap().is_some());
+        assert!(
+            settle(transaction, before, renewed(), SaveWarning::Immediate)
+                .unwrap()
+                .is_some()
+        );
         logout.join().unwrap();
 
         assert!(store.load_tokens().unwrap().is_none());
@@ -391,6 +433,7 @@ mod tests {
                 Err(oauth::RefreshError::Rejected(
                     Rejection::InvalidRefreshToken,
                 )),
+                SaveWarning::Immediate,
             )
             .unwrap();
 
