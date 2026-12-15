@@ -421,10 +421,13 @@ fn compare(
                 {
                     assert_eq!(result["outcome"], "failed", "{result}");
                     assert_eq!(result["changes"].as_array().unwrap().len(), 1);
-                    assert_eq!(
-                        result["error"],
-                        "Cannot inspect Pi: pi list failed. Adapter removal skipped."
-                    );
+                    let summary = result["error"].as_str().unwrap();
+                    assert!(summary.ends_with("\n\n  githits uninstall --yes"));
+                    if scenario == "settings-warning" {
+                        assert!(summary.contains("settings.json`"));
+                    } else {
+                        assert!(summary.contains("`pi list` failed."));
+                    }
                     assert!(!fs::read_to_string(&target).unwrap().contains("old"));
                     assert!(!fs::read_to_string(&calls).unwrap().contains("remove"));
                 }
@@ -551,12 +554,24 @@ async fn isolated_commands() {
             Preview::Command(command) => command,
         });
         let result = plan.execute().await;
+        let summary;
         let (outcome, error) = match &result.outcome {
             Outcome::Success => ("success", None),
             Outcome::Unchanged => ("already_configured", None),
             Outcome::Removed => ("removed", None),
             Outcome::Absent => ("not_configured", None),
             Outcome::VerificationFailed(_) => ("verification_failed", None),
+            Outcome::PiUnchecked { binary, settings } => {
+                let row;
+                (row, summary) = report::text::pi_unchecked(
+                    &catalog,
+                    binary,
+                    settings.as_deref(),
+                    "githits uninstall --yes",
+                );
+                assert_eq!(row, "pi-mcp-adapter left unchanged");
+                ("failed", Some(summary.as_str()))
+            }
             Outcome::Failed(message) => ("failed", Some(message.as_str())),
             Outcome::FileFailed(file::Error::InvalidConfig) => ("failed", Some("invalid_config")),
             Outcome::FileFailed(error) => panic!("{error:?}"),

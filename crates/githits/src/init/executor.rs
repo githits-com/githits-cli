@@ -18,6 +18,10 @@ pub(super) enum Outcome {
     Removed,
     Absent,
     Failed(String),
+    PiUnchecked {
+        binary: String,
+        settings: Option<String>,
+    },
     FileFailed(file::Error),
     VerificationFailed(State),
 }
@@ -35,7 +39,7 @@ pub(super) enum Change {
 
 enum Step<'a> {
     File,
-    FileWithoutAdapter(&'a str),
+    FileWithoutAdapter(&'a str, status::PiListFailure),
     Command(&'a str, Invocation),
 }
 
@@ -128,11 +132,11 @@ impl Catalog {
                 let binary = binary?;
                 // The aggregate scan cannot distinguish a malformed entry from a failed adapter probe.
                 let name = binary.to_str()?;
-                if removing && status::pi_adapter(binary, scope).await == Check::ProbeFailed {
+                if removing && let Err(failure) = status::inspect_pi(binary, scope).await {
                     if !file::has_entry(&route) {
                         return None;
                     }
-                    vec![Step::FileWithoutAdapter(name)]
+                    vec![Step::FileWithoutAdapter(name, failure)]
                 } else {
                     let verb = if removing { "remove" } else { "install" };
                     let adapter =
@@ -266,7 +270,7 @@ fn cli_commands(id: &str, route: &Route<'_>, action: Action) -> Option<Vec<Invoc
 impl Plan<'_> {
     pub(super) fn preview(&self) -> impl Iterator<Item = Preview<'_>> + '_ {
         self.steps.iter().map(|step| match step {
-            Step::File | Step::FileWithoutAdapter(_) => Preview::File(&self.route.path),
+            Step::File | Step::FileWithoutAdapter(..) => Preview::File(&self.route.path),
             Step::Command(binary, cmd) => Preview::Command(cmd.display(binary)),
         })
     }
@@ -276,7 +280,7 @@ impl Plan<'_> {
         self.steps
             .iter()
             .filter_map(|step| match step {
-                Step::File | Step::FileWithoutAdapter(_) => None,
+                Step::File | Step::FileWithoutAdapter(..) => None,
                 Step::Command(binary, cmd) => Some(windows_line(binary, &cmd.args)),
             })
             .collect()
@@ -294,7 +298,7 @@ impl Plan<'_> {
         };
         for step in &self.steps {
             let changed = match step {
-                Step::File | Step::FileWithoutAdapter(_) => {
+                Step::File | Step::FileWithoutAdapter(..) => {
                     let path = &self.route.path;
                     let change = match file::execute(&self.route, self.action) {
                         Ok(change) => change,
@@ -314,10 +318,12 @@ impl Plan<'_> {
                         path: path.to_owned(),
                         change,
                     });
-                    if let Step::FileWithoutAdapter(binary) = step {
-                        result.outcome = Outcome::Failed(format!(
-                            "Cannot inspect Pi: {binary} list failed. Adapter removal skipped."
-                        ));
+                    if let Step::FileWithoutAdapter(binary, failure) = step {
+                        result.outcome = Outcome::PiUnchecked {
+                            binary: (*binary).to_owned(),
+                            settings: matches!(failure, status::PiListFailure::Settings)
+                                .then(|| self.paths.display(&path.with_file_name("settings.json"))),
+                        };
                         return result;
                     }
                     changed

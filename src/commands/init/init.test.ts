@@ -1832,6 +1832,35 @@ describe("initAction", () => {
       "Run `pi list` to see the error, then retry.",
     );
   });
+  it("marks a broken link unreadable in both the scan and picker", async () => {
+    const fs = createFsWithDetection(["/home/test/.cursor"]);
+    fs.danglingLink = mock(async (link: string) =>
+      link === "/home/test/.cursor/mcp.json"
+        ? { link, target: "/missing" }
+        : undefined,
+    );
+    const checkbox = mock(async () => []);
+    await initAction(
+      { guidance: false, skipLogin: true, local: true },
+      {
+        fileSystemService: fs,
+        promptService: createLocalFirstPromptService({ checkbox }),
+        execService: createMockExecService(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    expect(checkbox).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.arrayContaining([
+        expect.objectContaining({
+          value: "cursor",
+          checked: false,
+          name: "Cursor (settings unreadable)",
+        }),
+      ]),
+    );
+    expect(normalizeHumanOutput()).toMatch(/Cursor\s+unreadable/);
+  });
   it("does not preselect Pi on a failed package probe", async () => {
     const checkbox = mock(async () => []);
     await initAction(
@@ -8844,7 +8873,7 @@ describe("initUninstallAction", () => {
         }),
       });
       await initUninstallAction(
-        { yes: true },
+        { yes: true, keepGuidance: scenario === "global warning" },
         {
           fileSystemService: fs,
           promptService: createMockPromptService(),
@@ -8876,8 +8905,27 @@ describe("initUninstallAction", () => {
       }
       if (scenario === "failed verification")
         expect(output).toContain("after uninstall");
-      if (scenario === "failed list" || scenario === "global warning")
-        expect(output).toContain("Adapter removal skipped.");
+      if (scenario === "failed list" || scenario === "global warning") {
+        expect(output).toContain("pi-mcp-adapter left unchanged");
+        const lines = output.slice(output.indexOf("    - Pi:")).split("\n");
+        expect(lines.every((line) => line.length <= 80)).toBe(true);
+        const summary = lines.join(" ").replace(/\s+/g, " ");
+        if (scenario === "failed list") {
+          expect(summary).toContain(
+            "Could not check the pi-mcp-adapter package because `pi list` failed.",
+          );
+          expect(output).toContain(
+            "\n\nRun `pi list` to see the error, then run this again:\n\n  githits uninstall --yes",
+          );
+        } else {
+          expect(summary).toContain(
+            "Pi could not read `~/.pi/agent/settings.json`. GitHits left the pi-mcp-adapter package unchanged.",
+          );
+          expect(output).toContain(
+            "\n\n  githits uninstall --yes --keep-guidance",
+          );
+        }
+      }
       if (scenario !== "invalid encoding" && scenario !== "false absence")
         expect(output).toContain("updated");
     });
