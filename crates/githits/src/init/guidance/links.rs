@@ -9,7 +9,8 @@ pub(super) fn linked(path: &Path) -> bool {
 }
 
 pub(super) fn present(path: &Path) -> bool {
-    path.symlink_metadata().is_ok() || linked(path.parent().unwrap())
+    let dir = path.parent().unwrap();
+    path.symlink_metadata().is_ok() || (linked(dir) && !dir.exists())
 }
 
 fn entry(path: &Path) -> PathBuf {
@@ -17,6 +18,18 @@ fn entry(path: &Path) -> PathBuf {
     dir.canonicalize()
         .unwrap_or_else(|_| dir.to_owned())
         .join(path.file_name().unwrap())
+}
+
+// Canonicalization loses intermediate links. A retained file may be
+// linked through the very directory alias selected for removal.
+fn depends_on(link: &Path, candidate: &Path) -> bool {
+    let Ok(target) = fs::read_link(link) else {
+        return false;
+    };
+    let path = link.parent().unwrap().join(target);
+    path.ancestors()
+        .take_while(|path| path.file_name().is_some())
+        .any(|part| entry(part) == entry(candidate))
 }
 
 // A directory link owned by the selected agent can be unlinked even
@@ -47,13 +60,17 @@ pub(super) fn protected(target: &Target, kept: &[Target]) -> bool {
                 return true;
             }
             if linked(dir) {
-                return false;
+                return depends_on(other_dir, dir)
+                    || other_files
+                        .iter()
+                        .any(|(relative, _)| depends_on(&other_dir.join(relative), dir));
             }
             files.iter().any(|(relative, _)| {
                 let file = dir.join(relative);
-                other_files
-                    .iter()
-                    .any(|(kept, _)| check(&file, &other_dir.join(kept)))
+                other_files.iter().any(|(kept, _)| {
+                    let retained = other_dir.join(kept);
+                    check(&file, &retained) || (linked(&file) && depends_on(&retained, &file))
+                })
             })
         }
         _ => false,

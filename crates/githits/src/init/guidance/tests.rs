@@ -369,3 +369,98 @@ fn compare_init_hosts_guidance() {
         }
     }
 }
+
+#[test]
+fn utf16_markers_are_not_absence_and_blank_files_are_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let file = base.join("AGENTS.md");
+    let text = block::install("", false).unwrap();
+    let utf16: Vec<_> = format!("\u{feff}{text}")
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    write(&file, &utf16);
+    let uninstall = || Plan::uninstall(&["cursor"], &[], Project, base);
+    assert!(matches!(
+        uninstall().failures.as_slice(),
+        [Failure::Cleanup(_, Error::InvalidUtf8)]
+    ));
+    assert_eq!(fs::read(&file).unwrap(), utf16);
+    write(&file, format!("  \n{text}"));
+    success(uninstall());
+    assert!(!file.exists());
+}
+
+#[test]
+fn empty_linked_historical_directory_is_not_an_installed_skill() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let plan = Plan::new(&[("junie", Remote)], User, base, false);
+    success(plan.install());
+    let link = base.join(".junie/skills/githits-mcp");
+    let unrelated = base.join("other");
+    write(&unrelated.join("notes"), "untouched");
+    link_dir(&unrelated, &link);
+    assert_eq!(status("junie", User, Remote, base), "already_configured");
+    success(plan.install());
+    assert!(link.is_symlink());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_protected_file_can_depend_on_another_agents_directory_link() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let claude = base.join(".claude/skills/githits-mcp");
+    let codex = base.join(".agents/skills/githits-mcp/SKILL.md");
+    write(&base.join("dotfiles/SKILL.md"), "kept");
+    link_dir(&base.join("dotfiles"), &claude);
+    fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    symlink(claude.join("SKILL.md"), &codex).unwrap();
+    success(Plan::uninstall(
+        &["claude-code"],
+        &["codex-cli"],
+        User,
+        base,
+    ));
+    assert_eq!(fs::read_to_string(codex).unwrap(), "kept");
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_reference_directory_keeps_unrelated_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let refs = base.join("refs");
+    write(&refs.join("notes"), "keep");
+    link_dir(&refs, &base.join(".agents/skills/githits-code/references"));
+    success(Plan::new(&[("cursor", Local)], User, base, false).install());
+    assert!(refs.join("code-and-docs.md").exists());
+    success(Plan::uninstall(&["cursor"], &[], User, base));
+    assert!(!refs.join("code-and-docs.md").exists());
+    assert!(refs.join("notes").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_reference_refuses_before_changing_entrypoint() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let skill = base.join(".agents/skills/githits-code");
+    fs::create_dir_all(skill.join("references")).unwrap();
+    symlink(
+        base.join("missing"),
+        skill.join("references/code-and-docs.md"),
+    )
+    .unwrap();
+    let out = Plan::new(&[("cursor", Local)], User, base, false).install();
+    assert!(matches!(
+        out.failures.as_slice(),
+        [Failure::Install(_, Error::Dangling { .. })]
+    ));
+    assert!(!skill.join("SKILL.md").exists());
+    assert!(out.changes.is_empty());
+}

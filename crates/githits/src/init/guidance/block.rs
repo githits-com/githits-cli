@@ -135,7 +135,7 @@ pub(super) fn remove(source: &str, vscode: bool) -> Option<String> {
         before = without_eol(before);
     }
     let remaining = format!("{before}{after}");
-    if remaining.is_empty()
+    if remaining.trim().is_empty()
         || (vscode && remaining.replace("\r\n", "\n").trim() == GUIDANCE.vscode_header.trim())
     {
         return Some(String::new());

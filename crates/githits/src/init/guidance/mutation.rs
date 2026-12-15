@@ -64,7 +64,7 @@ impl Plan {
     pub(crate) fn install(&self) -> Outcome {
         let mut result = Outcome::default();
         for target in &self.active {
-            match target.install() {
+            match target.install(&mut result) {
                 Ok(effect) => result.record(target, effect),
                 Err(error) => {
                     result
@@ -117,7 +117,7 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, file::Error> {
 }
 
 impl Target {
-    fn install(&self) -> Result<Effect, file::Error> {
+    fn install(&self, result: &mut Outcome) -> Result<Effect, file::Error> {
         let existed = match self.kind {
             Kind::Block { vscode } => {
                 let bytes = read(&self.path)?;
@@ -135,6 +135,10 @@ impl Target {
                 for &(relative, content) in files {
                     let path = self.path.with_file_name(relative);
                     let old = read(&path)?;
+                    if old.is_none() {
+                        // Reject a dangling reference before enrolling its entrypoint.
+                        file::destination(&path)?;
+                    }
                     if relative == "SKILL.md" {
                         existed = old.is_some();
                     }
@@ -156,8 +160,20 @@ impl Target {
                 if pending.is_empty() {
                     return Ok(Effect::Unchanged);
                 }
-                for (path, content, exists) in pending {
-                    file::write(&path, &content, exists)?;
+                for (index, (path, content, exists)) in pending.into_iter().enumerate() {
+                    if let Err(error) = file::write(&path, &content, exists) {
+                        if index > 0 {
+                            result.record(
+                                self,
+                                if existed {
+                                    Effect::Updated
+                                } else {
+                                    Effect::Created
+                                },
+                            );
+                        }
+                        return Err(error);
+                    }
                 }
                 existed
             }
@@ -176,13 +192,18 @@ impl Target {
                 let Some(bytes) = read(&self.path)? else {
                     return Ok(false);
                 };
-                let text = String::from_utf8_lossy(&bytes);
-                let Some(content) = block::remove(&text, vscode) else {
+                let Ok(text) = std::str::from_utf8(&bytes) else {
+                    // A UTF-16 BOM and interleaved NULs can hide ASCII markers.
+                    // This view can establish absence only, never supply a write.
+                    let probe = String::from_utf8_lossy(&bytes).replace('\0', "");
+                    if block::remove(probe.trim_start_matches('\u{fffd}'), vscode).is_some() {
+                        return Err(file::Error::InvalidUtf8);
+                    }
                     return Ok(false);
                 };
-                if matches!(text, std::borrow::Cow::Owned(_)) {
-                    return Err(file::Error::InvalidUtf8);
-                }
+                let Some(content) = block::remove(text, vscode) else {
+                    return Ok(false);
+                };
                 if content.is_empty() && !links::linked(&self.path) {
                     fs::remove_file(&self.path).map_err(file::Error::Write)?;
                 } else {
@@ -211,6 +232,13 @@ fn prune(dir: &Path) -> io::Result<()> {
 fn remove_skill(path: &Path, files: super::Files) -> io::Result<bool> {
     let dir = path.parent().unwrap();
     if links::linked(dir) {
+        if dir.exists()
+            && !files
+                .iter()
+                .any(|(name, _)| dir.join(name).symlink_metadata().is_ok())
+        {
+            return Ok(false);
+        }
         links::unlink(dir)?;
         return Ok(true);
     }
@@ -218,15 +246,12 @@ fn remove_skill(path: &Path, files: super::Files) -> io::Result<bool> {
     for &(relative, _) in files.iter().rev() {
         let file = dir.join(relative);
         let parent = file.parent().unwrap();
-        if parent != dir && links::linked(parent) {
-            continue;
-        }
         match links::unlink(&file) {
             Ok(()) => removed = true,
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
             Err(err) => return Err(err),
         }
-        if parent != dir {
+        if parent != dir && !links::linked(parent) {
             prune(parent)?;
         }
     }

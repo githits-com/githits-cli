@@ -31,7 +31,7 @@ pub enum Error {
 
 /// Resolve only existing targets. Before creating a new file, distinguish a
 /// missing component from a dangling link anywhere along the missing path.
-fn destination(path: &Path) -> Result<PathBuf, Error> {
+pub(in crate::init) fn destination(path: &Path) -> Result<PathBuf, Error> {
     match fs::canonicalize(path) {
         Ok(target) => return Ok(target),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
