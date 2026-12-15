@@ -3076,7 +3076,9 @@ async function runInitAuthentication(
     let choice: InitAuthRecoveryChoice;
     try {
       choice = await promptService.select(
-        "  Authentication failed. What would you like to do?",
+        correction
+          ? "  What would you like to do?"
+          : "  Authentication failed. What would you like to do?",
         correction
           ? AUTH_RECOVERY_CHOICES.map(({ name, value }) => ({ name, value }))
           : AUTH_RECOVERY_CHOICES,

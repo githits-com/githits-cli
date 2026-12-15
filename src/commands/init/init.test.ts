@@ -6233,7 +6233,7 @@ describe("initAction", () => {
         const promptService = createLocalFirstPromptService({
           select: mock((message, choices, defaultValue) =>
             Promise.resolve(
-              String(message).includes("Authentication failed")
+              String(message).trim() === "What would you like to do?"
                 ? choice
                 : (defaultValue ?? choices[0]?.value),
             ),
@@ -6412,7 +6412,7 @@ describe("initAction", () => {
         });
         const promptService = createLocalFirstPromptService({
           select: mock((message, choices, defaultValue) => {
-            if (String(message).includes("Authentication failed")) {
+            if (String(message).trim() === "What would you like to do?") {
               expect(JSON.stringify(choices)).not.toContain(
                 "githits@latest login",
               );
@@ -6842,7 +6842,7 @@ describe("initAction", () => {
       ]);
       const promptService = createLocalFirstPromptService({
         select: mock((message, choices, defaultValue) => {
-          if (String(message).includes("Authentication failed")) {
+          if (String(message).trim() === "What would you like to do?") {
             expect(JSON.stringify(choices)).not.toContain(
               "githits@latest login",
             );
