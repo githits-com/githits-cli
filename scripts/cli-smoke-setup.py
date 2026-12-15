@@ -325,7 +325,7 @@ def compare_init(commands):
                       "--json", "--remote --local --json", "--yes --detect-agents",
                       "--detect-agents --install-agents cursor --json", "--install-agents",
                       "--detect-agents --port x --json", "--bad --json", "bad",
-                      "bad extra --json", "--detect-agents --remot", "--detect-agents --remote=1 --json",
+                      "bad --detect-agents --json", "bad --json", "bad extra --json", "--detect-agents --remot", "--detect-agents --remote=1 --json",
                       "--detect-agents --foo=bar", "--detect-agents --port --json",
                       "--bad -- --json", "--bad --port", "--bad --json --port",
                       "--detect-agents --bad --install-agents", "--verison", "-yxz",
@@ -341,11 +341,38 @@ def compare_init(commands):
             compare("", tty=True)
         app = home if os.name == "nt" else (home / "Library/Application Support"
                                             if sys.platform == "darwin" else home / ".config")
+        cursor = home / ".cursor/mcp.json"
+        write(cursor, '{"mcpServers":{"GitHits":{"disabled":true}}}')
+        detect()
+        detect("--no-guidance")
+        cursor.write_bytes(b'{"keep":"\xff"}')
+        detect("--remote")
+        if os.name != "nt":
+            cursor.unlink()
+            for target in ("../dotfiles/cursor.json", "./shared.json"):
+                cursor.symlink_to(target)
+                detect("--remote")
+                cursor.unlink()
+            folder = home / ".cline/data"
+            folder.parent.mkdir()
+            folder.symlink_to("../dotfiles/cline")
+            detect()
+            folder.unlink()
+            folder.parent.rmdir()
+        write(cursor, "{invalid")
+        detect("--remote")
+        write(project / ".cursor/mcp.json", "{invalid")
+        detect("--project")
+        cursor.unlink()
+        cursor.parent.rmdir()
         desktop = app / "Claude/claude_desktop_config.json"
         write(desktop, '{"mcpServers":{"GitHits":{"disabled":true}}}')
         detect()
         detect("--project")
-        cursor = home / ".cursor/mcp.json"
+        cursor.parent.mkdir()
+        detect("--project")
+        write(cursor, "{invalid")
+        detect()
         write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
         detect("--no-guidance")
         detect("--remote")
@@ -374,6 +401,9 @@ def compare_init(commands):
         data = json.loads(Path("crates/githits/data/init-guidance.json").read_text())
         write(home / ".claude/CLAUDE.md", "\n".join(("user text", data["marker"], data["block"], data["marker"], "")))
         detect()
+        write(cursor, "{invalid")
+        detect("--remote")
+        detect("--no-guidance")
         instructions = home / ".claude/CLAUDE.md"
         original = instructions.read_bytes()
         instructions.write_bytes(b"\xef\xbb\xbf" + original)
@@ -403,7 +433,7 @@ def compare_init(commands):
             assert json.loads(result.stdout)["mode"] == "detect-agents"
             for event in (b"scan:start scope=user", b"agent:start agent=codex-cli",
                           b"probe:start agent=codex-cli phase=check", b"exitCode=0",
-                          b"agent:end agent=codex-cli", b"scan:end elapsedMs="):
+                          b"agent:end agent=codex-cli status=probe_failed", b"scan:end elapsedMs="):
                 assert event in result.stderr, event
             assert b"never-log-this" not in result.stderr
         print(f"PASS native init comparisons ({count} cases)")

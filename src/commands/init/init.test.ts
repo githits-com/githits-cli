@@ -2620,7 +2620,7 @@ describe("initAction", () => {
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
-    expect(payload.outcomes[0].message).toContain("disabled githits entry");
+    expect(payload.outcomes[0].message).toContain("disabled `githits` entry");
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(
         ([cmd, args]) =>
@@ -2666,7 +2666,9 @@ describe("initAction", () => {
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
-    expect(payload.outcomes[0].message).toContain("Configuration probe failed");
+    expect(payload.outcomes[0].message).toContain(
+      "Could not read the Codex CLI settings.",
+    );
     expect(JSON.stringify(payload)).not.toContain(probeError);
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(
@@ -10355,6 +10357,15 @@ describe("registerInitCommand", () => {
         msg.includes("Remove GitHits from this project's MCP config"),
       ),
     ).toBe(true);
+  });
+
+  it("returns an argument error as JSON for an unknown action", async () => {
+    await parseRegisteredInit(["init", "foo", "--detect-agents", "--json"]);
+    expect(process.exitCode).toBe(1);
+    expect(JSON.parse(getErrorOutput().join(""))).toMatchObject({
+      code: "INVALID_ARGUMENT",
+      error: expect.stringContaining("Unknown init action: foo"),
+    });
   });
 
   it("rejects unknown init action with generic guidance", async () => {

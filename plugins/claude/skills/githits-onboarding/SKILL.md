@@ -102,7 +102,7 @@ Check each selected agent's `setupProfile` and `transport`. Keep
 `manual_action_required` entries in the review even when no automatic
 setup is available. Exclude `manualActionIds` from installation.
 
-Use the JSON fields to summarize detected tools. For automatic setup, `agents[].status` describes MCP state and can be `needs_setup`, `already_configured`, `unsupported_project_config`, or `not_detected`. `agents[].guidanceStatus` describes supporting guidance. `installableIds` remains MCP-only; use `actionableIds` for tools needing either MCP setup or requested guidance repair.
+Use the JSON fields to summarize detected tools. `agents[].status` describes MCP state and can be `needs_setup`, `already_configured`, `disabled`, `probe_failed`, `manual_action_required`, `unsupported_project_config`, or `not_detected`. `agents[].guidanceStatus` describes supporting guidance. `installableIds` remains MCP-only; use `actionableIds` for tools needing either MCP setup or requested guidance repair.
 
 If `actionableIds` is absent because the installed CLI predates guidance-aware detection, use `installableIds` for MCP setup and do not infer guidance-only repair from missing fields.
 
@@ -111,7 +111,8 @@ For project-level setup, do not offer tools with `unsupported_project_config`. E
 Before showing the review, classify the detection result:
 
 - If every agent is `not_detected`, explain that no supported coding tool was found and stop before review, installation, or authentication. Tell the user to install or open a supported tool, then rerun detection.
-- In project scope, if no agent is `needs_setup` or `already_configured` and at least one is `unsupported_project_config`, explain that project-level setup is unavailable, offer user-level detection, and stop the project flow before review or authentication.
+- For `disabled` or `probe_failed`, explain the reported reason and skip that tool until the user resolves it and detection succeeds. For `manual_action_required`, show the directory handoff. If only these tools were detected, stop before installation or CLI authentication.
+- In project scope, if only unsupported or blocked tools remain, explain recovery for blocked tools, offer user-level detection for `unsupported_project_config` tools, and stop before review or authentication.
 - If supported agents are mixed with `unsupported_project_config`, explain the unsupported tools but continue only with supported agents.
 - If no effective actionable IDs remain but at least one supported agent is `already_configured`, continue to the review, skip installation after acknowledgment, and then check authentication.
 

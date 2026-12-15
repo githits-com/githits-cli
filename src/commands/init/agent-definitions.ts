@@ -11,6 +11,7 @@ import {
 import { traceInit, traceProbeEnd, traceProbeStart } from "./init-trace.js";
 import {
   classifyConfigSetupContent,
+  type FileProblem,
   type FileSetupCheck,
   getSetupCheckStatus,
   type SetupCheck,
@@ -287,7 +288,7 @@ export interface AgentDefinition {
   /** Non-collapsed setup status captured by the scan's single config probe. */
   resolvedSetupCheckStatus?: SetupCheckStatus;
   /** File-specific recovery guidance captured during the same probe. */
-  resolvedFileError?: string;
+  resolvedFileError?: FileProblem;
   /** Returns CLI uninstall config when the agent cannot be removed via config editing. */
   getUninstallConfig?: (
     fs: FileSystemService,
@@ -1220,8 +1221,8 @@ async function scanSingleAgent(
     resolvedSetupConfig: config,
     resolvedSetupContext: setupContext,
   };
-  const onFileError = (message: string): void => {
-    scannedAgent.resolvedFileError = message;
+  const onFileError = (problem: FileProblem): void => {
+    scannedAgent.resolvedFileError = problem;
   };
   let checkStatus = await getSetupCheckStatus(
     config,
@@ -1267,8 +1268,13 @@ async function scanSingleAgent(
     );
     return { status: "already_configured", agent: scannedAgent };
   }
+  const status = scannedAgent.resolvedFileError
+    ? "probe_failed"
+    : checkStatus === "disabled" || checkStatus === "probe_failed"
+      ? checkStatus
+      : "needs_setup";
   traceInit(
-    `agent:end agent=${agent.id} status=needs_setup elapsedMs=${Date.now() - scanStartedAt}`,
+    `agent:end agent=${agent.id} status=${status} elapsedMs=${Date.now() - scanStartedAt}`,
   );
   return { status: "needs_setup", agent: scannedAgent };
 }

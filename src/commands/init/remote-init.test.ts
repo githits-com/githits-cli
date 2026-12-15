@@ -13,6 +13,7 @@ import { stripVTControlCharacters } from "node:util";
 import { ExitPromptError } from "@inquirer/core";
 import { parse as parseToml } from "smol-toml";
 import { version } from "../../../package.json";
+import { InvalidUtf8Error } from "../../services/filesystem-service.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
 import {
   createMockExecService,
@@ -209,6 +210,96 @@ describe("disabled project setup", () => {
   const options = { project: true, remote: true, guidance: false };
   const ids = ["claude-code", "codex-cli", "zed"];
 
+  for (const [status, contents, recovery] of [
+    ["disabled", seed, "disabled `githits` entry"],
+    ["probe_failed", "[invalid", "Could not read the Codex CLI settings."],
+  ] as const) {
+    it(`excludes ${status} tools even when guidance needs repair`, async () => {
+      const f = fixture(["codex-cli"], { [path]: contents });
+      const detect = { project: true, remote: true, detectAgents: true };
+      await f.run({ ...detect, json: true });
+      const result = f.json();
+      expect(
+        result.agents.find((entry: { id: string }) => entry.id === "codex-cli"),
+      ).toMatchObject({
+        status,
+        reason: expect.stringContaining(recovery),
+        guidanceStatus: "needs_setup",
+      });
+      expect(result.installableIds).toEqual([]);
+      expect(result.actionableIds).toEqual([]);
+      expect(result.suggestedCommand).toBeNull();
+      expect(result.instructions.join(" ")).toContain(recovery);
+      expect(result.instructions.join(" ")).toContain("./.codex/config.toml");
+      const text = await f.run(detect);
+      expect(text.replace(/\s+/g, " ")).toContain(recovery);
+      expect(text).toContain(
+        status === "probe_failed" ? "unreadable" : "disabled",
+      );
+      expect(text).not.toContain("--install-agents");
+      expect(text).not.toContain("already configured");
+      expect(f.files[path]).toBe(contents);
+      expect(f.createLoginDeps).not.toHaveBeenCalled();
+    });
+  }
+
+  for (const problem of ["broken link", "invalid encoding"]) {
+    it(`excludes a project file with ${problem} and gives the specific recovery`, async () => {
+      const f = fixture(["codex-cli"]);
+      const read = f.fs.readFile;
+      const target = "/repo/settings/codex.toml";
+      if (problem === "broken link") {
+        f.fs.danglingLink = mock(async (link: string) =>
+          link === path ? { link, target } : undefined,
+        );
+      } else {
+        f.fs.readFile = mock(async (file: string, mode?: "strict") => {
+          if (file === path && mode) throw new InvalidUtf8Error(file);
+          return read(file, mode);
+        });
+      }
+      const detect = { project: true, remote: true, detectAgents: true };
+      await f.run({ ...detect, json: true });
+      const result = f.json();
+      const entry = result.agents.find(
+        (row: { id: string }) => row.id === "codex-cli",
+      );
+      const recovery =
+        problem === "broken link"
+          ? "Restore `./settings/codex.toml` or remove the link"
+          : "Save it as UTF-8";
+      expect(entry.status).toBe("probe_failed");
+      expect(entry.reason).toContain(recovery);
+      expect(entry.verificationInstructions).toBeUndefined();
+      expect(result.installableIds).toEqual([]);
+      expect(result.actionableIds).toEqual([]);
+      expect(result.suggestedCommand).toBeNull();
+      expect((await f.run(detect)).replace(/\s+/g, " ")).toContain(recovery);
+      expect(f.createLoginDeps).not.toHaveBeenCalled();
+    });
+  }
+
+  it("separates a blocked project from an unsupported project tool", async () => {
+    const f = fixture(["codex-cli", "claude-desktop"], { [path]: "[invalid" });
+    const text = await f.run({ ...options, detectAgents: true });
+    expect(text).toMatch(/permissions,\s+syntax/);
+    expect(text).toContain("unsupported project config");
+    expect(text).not.toContain("No detected tools can be installed");
+    expect(text).not.toContain("--install-agents");
+  });
+
+  it("recommends only unblocked tools in a mixed scan", async () => {
+    const f = fixture(ids, { [path]: seed });
+    await f.run({ ...options, detectAgents: true, json: true });
+    const result = f.json();
+    expect(result.installableIds).toEqual(["claude-code", "zed"]);
+    expect(result.actionableIds).toEqual(result.installableIds);
+    expect(result.suggestedCommand).toContain(
+      "--install-agents claude-code,zed",
+    );
+    expect(result.instructions.join(" ")).toContain("Re-enable");
+  });
+
   it("leaves disabled hosts unchecked and explains recovery", async () => {
     const f = fixture(ids, { [path]: seed });
     const output = await f.run(options);
@@ -404,9 +495,7 @@ describe("remote init profile", () => {
     expect(output).toContain("Setup completed with errors");
     expect(output).toContain("codex mcp login githits");
     expect(output).toContain("~/.cline/data/settings/cline_mcp_settings.json");
-    expect(output.replace(/\s+/g, " ")).toContain(
-      "Check file permissions, syntax",
-    );
+    expect(output.replace(/\s+/g, " ")).toContain("Check permissions, syntax");
     expect(f.files[CLINE]).toBe("{ malformed");
     expect(process.exitCode).toBe(1);
     expect(f.createLoginDeps).not.toHaveBeenCalled();
@@ -876,6 +965,15 @@ describe("Desktop directory handoff", () => {
     expect(f.createLoginDeps).not.toHaveBeenCalled();
     return payload;
   }
+
+  it("ends Desktop-only text detection at the manual handoff", async () => {
+    const f = fixture(["claude-desktop"]);
+    const text = await f.run({ detectAgents: true });
+    expect(text).toContain(CLAUDE_DIRECTORY_URL);
+    expect(text).not.toContain("already configured");
+    expect(text).not.toContain("No detected tools need");
+    expect(text).not.toContain("--install-agents");
+  });
 
   it("reports the directory handoff in explicit remote detect JSON", async () => {
     const f = fixture(["claude-desktop"]);
