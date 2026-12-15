@@ -11,7 +11,7 @@ are historical records and change only to correct blatant factual errors.
 
 - **Batch vulnerability checks** - Pass 2 to 30 exact releases together, for example `githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21`. Only `--verbose` and `--json` apply. Failed lookups set exit status 1 and retain the other results. Direct checks preserve order, duplicates and coverage gaps. Each position costs one lookup.
 - **Package vulnerability reports** - Show registry warnings and upstream security support for each selected release in single and batch reports, including end-of-life warnings when no advisories match. Preserve support evidence in JSON and distinguish registry withdrawal from an ordinary missing package.
-- **Package info and upgrade reviews** - Package info shows when upstream security support ends for the selected release and cites the source. Upgrade reviews compare support for the current and target releases.
+- **Package info and upgrade reviews** - Package info shows when upstream security support ends for the selected release and cites the source. Upgrade reviews warn when support has ended for either release. Use verbose or JSON output to compare available dates.
 
 ### Changed
 
@@ -57,7 +57,7 @@ are historical records and change only to correct blatant factual errors.
 
 - **Batch vulnerability checks** - Pass 1 to 30 exact releases in `pkg_vulns` with `targets`. Only `verbose` and `format` apply. Use `target` for filters, details or transitive checks. Custom service providers can implement `packageVulnerabilitiesBatch` to enable batches. Direct checks preserve order, duplicates and coverage gaps. Each position costs one lookup.
 - **Package vulnerability reports** - Show registry warnings and upstream security support for each selected release in single and batch reports, including end-of-life warnings when no advisories match. Preserve support evidence in JSON and distinguish registry withdrawal from an ordinary missing package.
-- **Package info and upgrade reviews** - Package info shows when upstream security support ends for the selected release and cites the source. Upgrade reviews compare support for the current and target releases.
+- **Package info and upgrade reviews** - Package info shows when upstream security support ends for the selected release and cites the source. Upgrade reviews warn when support has ended for either release. Use verbose or JSON output to compare available dates.
 - **Client types** - `@githits/mcp/client` exports `ReportLifecycle`, `UpstreamSupport`, `VulnerabilityBatchParams`, `VulnerabilityBatchItem` and `VulnerabilityBatchAssessment`.
 
 ### Changed

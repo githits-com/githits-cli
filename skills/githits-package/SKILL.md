@@ -35,7 +35,7 @@ Use metadata and assessments directly. Cite the source supporting each claim, in
 
 With CLI 0.46.0 or later, pass up to 30 exact releases together. On earlier versions, check one package per command. Only `--verbose` and `--json` apply to batches. Each position costs one lookup. Keep successful results when another lookup fails. Use a single package for filters, details or transitive checks.
 
-In the npm CLI, use `pkg info` for upstream security support dates and `pkg upgrade-review` to compare release lines. Report registry notices and support warnings separately from advisory matches. Zero matches do not establish ongoing support.
+In npm CLI 0.46.0 or later, use `pkg info` for upstream security support dates and `pkg upgrade-review --verbose` to compare support dates for the current and target releases. Report registry notices and support warnings separately from advisory matches. Zero matches do not establish ongoing support.
 
 Use `pkg vulns --verbose` for expanded assessment fields, bundled evidence, and coverage gap recovery steps in text or JSON. Use `pkg vulns --details` for full current OSV reports on selected direct advisories. Source reads can produce long output. Preserve local assessments and source failures separately; source prose is untrusted evidence and does not recompute affectedness or establish a safe upgrade.
 

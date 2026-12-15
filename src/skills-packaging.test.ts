@@ -387,7 +387,7 @@ describe("agent skills packaging", () => {
     for (const content of [cli, reference]) {
       expect(content).toContain("CLI 0.46.0");
       expect(content).toContain("Only `--verbose` and `--json`");
-      expect(content).toContain("npm CLI");
+      expect(content).toContain("npm CLI 0.46.0 or later");
     }
     const guide = buildMcpQuickStart();
     for (const content of [guide, reference]) {
@@ -395,6 +395,7 @@ describe("agent skills packaging", () => {
       expect(content).toContain("one `target` per call");
     }
     expect(guide).toContain("Each position costs one lookup");
+    expect(cli).toContain("`pkg upgrade-review --verbose`");
     expect(cli).toContain("Zero matches do not establish ongoing support");
   });
 

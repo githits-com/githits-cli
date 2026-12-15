@@ -95,7 +95,7 @@ including duplicates. JSON preserves input order in `results`. Read each
 `target` and its `assessment` or `error`. A failed lookup sets exit status 1
 while retaining the other results.
 
-In the npm CLI, check `lifecycle.upstreamSupport` on the single report or each batch assessment.
+In npm CLI 0.46.0 or later, check `lifecycle.upstreamSupport` on the single report or each batch assessment.
 Use `--verbose` for support dates and sources. Missing evidence leaves support
 unknown. An end-of-life warning can accompany zero matching advisories.
 
@@ -188,7 +188,7 @@ Generated statements are not publisher-written notes. They follow original notes
 
 Batch form: `githits pkg upgrade-review --package <registry:name@current>..<target> --package <registry:name@current>..<target>`.
 
-In the npm CLI, compare upstream security support under `reviews[].lifecycle.current` and `reviews[].lifecycle.target`. Keep gaps and disputed dates explicit.
+In npm CLI 0.46.0 or later, compare upstream security support under `reviews[].lifecycle.current` and `reviews[].lifecycle.target`. Keep gaps and disputed dates explicit.
 
 Evidence includes current and target direct vulnerabilities, changelog range evidence, target deprecation metadata, peer dependency changes, dependency changes, and transitive security by default. Dependency-issue diffs are opt-in with `--dependency-issues`.
 
