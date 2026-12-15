@@ -1,5 +1,5 @@
 //! Protect each file and directory needed to reach retained guidance.
-use super::{Kind, Target};
+use super::{GUIDANCE, Kind, Scope, Target};
 use std::collections::HashSet;
 use std::fs;
 use std::io;
@@ -9,9 +9,22 @@ pub(super) fn linked(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_symlink())
 }
 
+// A link may belong to a tool omitted from this uninstall. Its target
+// must remain usable even when the last managed block goes away.
+pub(super) fn instruction_targets(scope: Scope, base: &Path) -> HashSet<PathBuf> {
+    GUIDANCE
+        .instructions
+        .values()
+        .filter_map(|paths| paths.get(scope.label()))
+        .map(|path| base.join(path))
+        .filter(|path| linked(path))
+        .filter_map(|path| path.canonicalize().ok())
+        .collect()
+}
+
 pub(super) fn present(path: &Path) -> bool {
     let dir = path.parent().unwrap();
-    path.symlink_metadata().is_ok() || (linked(dir) && !dir.exists())
+    path.symlink_metadata().is_ok() || (linked(dir) && dir.try_exists().is_ok_and(|exists| !exists))
 }
 
 // Resolve the parent only. A selected skill link is unlinked at its own
@@ -45,7 +58,7 @@ impl Protected {
     // Canonicalization alone loses intermediate aliases. Follow each link
     // from its physical parent and stop at already visited entries.
     fn keep(&mut self, path: &Path) {
-        for part in path.ancestors().take_while(|p| p.file_name().is_some()) {
+        for part in path.ancestors().filter(|p| p.file_name().is_some()) {
             let name = entry(part);
             if self.0.insert(name.clone())
                 && let Ok(dest) = fs::read_link(&name)
@@ -55,6 +68,18 @@ impl Protected {
         }
     }
 
+    // A case variant is an alias only if this volume resolves both names
+    // to the same entry. Do not infer this from the operating system.
+    fn has_entry(&self, name: &Path) -> bool {
+        self.0.contains(name)
+            || self.0.iter().any(|other| {
+                other.as_os_str().eq_ignore_ascii_case(name.as_os_str())
+                    && name.canonicalize().is_ok_and(|resolved| {
+                        other.canonicalize().is_ok_and(|path| path == resolved)
+                    })
+            })
+    }
+
     pub(super) fn contains(&self, target: &Target) -> bool {
         if self.0.is_empty() {
             return false;
@@ -62,16 +87,16 @@ impl Protected {
         let path = &target.path;
         match target.kind {
             Kind::Block { .. } => {
-                self.0.contains(&entry(path))
-                    || path.canonicalize().is_ok_and(|full| self.0.contains(&full))
+                self.has_entry(&entry(path))
+                    || path.canonicalize().is_ok_and(|full| self.has_entry(&full))
             }
             Kind::Skill(_, files) => {
                 let dir = path.parent().unwrap();
-                self.0.contains(&entry(dir))
+                self.has_entry(&entry(dir))
                     || (!linked(dir)
                         && files
                             .iter()
-                            .any(|(name, _)| self.0.contains(&entry(&dir.join(name)))))
+                            .any(|(name, _)| self.has_entry(&entry(&dir.join(name)))))
             }
         }
     }

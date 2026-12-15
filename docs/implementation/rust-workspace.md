@@ -635,9 +635,13 @@ paths that run through a shared parent folder.
 
 Instruction edits use the same atomic replacement as configuration edits.
 Keep valid links, refuse dangling destinations on write and preserve a
-linked instruction file even when removal leaves it empty. Use strict
+linked instruction file even when removal leaves it empty. Keep empty
+targets of all catalogued instruction links in the same scope, even when
+the linking agent was omitted. A reference-only repair or removal reports
+the changed reference. Full installs report the entrypoint once. Use strict
 UTF-8 for setup. Removal may establish absence from a lossy read but must
 never write those decoded bytes. Match whole marker lines with LF or CRLF.
+A standalone marker is reserved even inside a code fence.
 Insert before a single orphan marker. With exactly three markers an older
 installer may have appended a complete block after an orphan. Prefer
 the last pair only if its body is a shipped block and the first is not.
