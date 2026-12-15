@@ -117,6 +117,9 @@ def stop(method):
         entry = observed(args)
         if method == "terminal":
             if windows:
+                # Ignore the broadcast in the driver only after spawning the
+                # command, so the wrapper and its children receive Ctrl-C.
+                assert kernel.SetConsoleCtrlHandler(None, True)
                 assert kernel.GenerateConsoleCtrlEvent(0, 0)
             else:
                 os.write(master, b"\x03")
@@ -134,6 +137,8 @@ def stop(method):
         assert not proc.stdout.read()
         return code
     finally:
+        if method == "terminal" and windows:
+            assert kernel.SetConsoleCtrlHandler(None, False)
         if method == "terminal" and not windows:
             os.close(slave)
             os.close(master)
@@ -191,7 +196,8 @@ if windows:
     # Own the console before generating Ctrl-C so the runner cannot receive it.
     kernel.FreeConsole()
     assert kernel.AllocConsole()
-    signal.signal(signal.SIGINT, lambda *_: None)
+    # The runner can pass down an ignore-Ctrl-C flag. Clear it for children.
+    assert kernel.SetConsoleCtrlHandler(None, False)
     if kind == "npx":
         command[0] = shutil.which("npx.cmd")
 args = ["--version", "two words", "café", "a;b", "literal!"]
