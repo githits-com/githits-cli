@@ -499,23 +499,55 @@ out of the transport-neutral tool library.
    JSON/JSONC, Codex TOML and Hermes YAML individually. Preserve unrelated
    data and match formatting, comments, symlinks and atomic replacement
    behavior for each format. Reuse classification for preflight and recheck.
-   Before native writes, land two separate TypeScript fixes from main,
-   each with a change fragment and commented round-trip regression tests.
-   JSONC currently loses comments through whole-object serialization and
-   Hermes YAML reflows unrelated text through document rendering. Use the
-   existing JSONC edit and YAML source-range APIs to patch only the target.
-   Document the insertion rules in `docs/implementation/` with each fix.
-   Derive indentation and line endings from the file, align with siblings,
-   and specify comma placement and what remains after the last removal.
-   Verify untouched bytes and exact inserted text for add, replacement and
-   removal, including compact, multiline, CRLF and commented fixtures. These fixes
-   do not block bare MCP, the comparison harness or shared host data.
-   Before implementing native edits, prove localized preservation with Rust
-   libraries for each format, including TOML, against the same whole-file
-   expectations. If coverage is missing, report
-   the evidence and propose a minimal editor before proceeding. Never fall
-   back to whole-file serialization. Render from scratch only for missing
-   or empty files.
+   The merged TypeScript editors and their whole-file fixtures define
+   the byte contract. Direct library edits changed compact JSON layout,
+   TOML line endings and YAML indentation. Use source ranges from parsers
+   already in the lockfile. Never regenerate an existing nonblank document.
+   Keep each format's edits inside the CLI host's `init::config` module.
+   Share only the file transaction. Public setup and recovery output belong
+   to the later staged and terminal callers.
+
+   - **File transaction and JSON/JSONC.** Accept a resolved file route,
+     including the file step of a composite. Use the catalog key, spelling
+     and ordered shape. Exclude command routes and directory installs.
+     Read UTF-8, treating only a missing file as absent. Reuse classification
+     on the current text. Reject failed probes and disabled installs,
+     allow explicit disabled removal, and skip writes for equivalent installs
+     and absent removals. Compute the intended object by changing just the
+     matching keys. Reparse and compare before committing, then recheck the
+     persisted file. Preserve the observed change on a verification failure.
+     Resolve existing links and replace their targets via a temporary file
+     in the same directory, retaining existing Unix permissions and using
+     mode 0600 for new files. Match the TypeScript missing-path behavior.
+     Use `jsonc-parser` property and punctuation spans for inline and
+     multiline insertion, replacement of the first matching key and value,
+     and removal of variants, gaps and commas. Follow the documented rules
+     in `init-guidance-and-expanded-agent-support.md`. Render fresh JSON
+     only for missing or whitespace-only files.
+   - **Paired dangling link correction immediately after JSON.** The current
+     TypeScript missing-path branch replaces a dangling symlink on setup,
+     breaking managed dotfiles. In both hosts refuse that write, leave the
+     link and target untouched and report both paths and how to restore the
+     target or remove the link. Verify text and JSON in isolated homes.
+     Removal already leaves the link alone when no target exists. Keep that
+     no-op and verify it creates neither a file nor a directory.
+   - **Codex TOML.** Declare the locked `toml_parser` version directly.
+     Use lexer spans for quoted and dotted paths, tables, descendants and
+     inline members. Match statement deletion, retained comments, empty
+     parent and appended table behavior in `toml-server-edit.ts`.
+   - **Hermes YAML.** Declare the locked `granit-parser` version directly.
+     Use mapping, scalar and comment event spans for block and flow edits.
+     Match explicit keys, implicit nulls, footer comments and empty sections
+     in `yaml-server-edit.ts`. Reject edits that change unrelated aliases.
+
+   For each format compare every captured TypeScript editor operation
+   byte-for-byte, covering compact and commented files, CRLF, BOM, trailing
+   separators and last removal. Exercise add, migration, rerun, removal,
+   malformed input, links, modes and failed writes with isolated fixtures.
+   Compare the actual catalog shapes for user and project routes against
+   the TypeScript handlers. The assumption is that these operations edit
+   one file at a time. Atomic replacement does not serialize concurrent
+   writers or roll back earlier successful actions.
 5. **Command and composite changes.** Match ordered Claude/Gemini legacy
    cleanup, scoped replacement, Pi adapter, Q and Codex native command
    behavior. Verify state after mutations, including shared Claude/Pi
