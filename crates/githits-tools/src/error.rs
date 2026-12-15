@@ -265,7 +265,7 @@ impl ToolError {
                         .unwrap_or(message),
                 )
             },
-            ApiError::InvalidConfiguration => Self::argument(message),
+            ApiError::InvalidConfiguration | ApiError::ClientBuild(_) => Self::argument(message),
             ApiError::AuthenticationRefreshRateLimited {
                 retry_after_seconds,
                 ..

@@ -35,6 +35,23 @@ fn fallback() -> Option<Url> {
     }
 }
 
+pub(crate) fn client_error(error: &reqwest::Error, context: &str) -> Failure {
+    // The Linux platform verifier reports an empty trust store through
+    // rustls's General error. reqwest has no typed predicate for this cause.
+    if cfg!(target_os = "linux")
+        && std::error::Error::source(error).is_some_and(|cause| {
+            cause
+                .to_string()
+                .ends_with("No CA certificates were loaded from the system")
+        })
+    {
+        return configuration(
+            "GitHits could not load any trusted root certificates. Install the ca-certificates package or set SSL_CERT_FILE to the path of a trusted PEM certificate bundle.",
+        );
+    }
+    configuration(context)
+}
+
 pub(crate) fn client_builder() -> Result<ClientBuilder, Failure> {
     let builder = Client::builder().no_proxy();
     let (http, https) = scheme_proxies()?;

@@ -88,8 +88,11 @@ pub(super) fn transport() -> Result<Client, Failure> {
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .build()
-        .map_err(|_| {
-            configuration("Could not configure the connection to the GitHits sign-in service.")
+        .map_err(|error| {
+            crate::proxy::client_error(
+                &error,
+                "Could not configure the connection to the GitHits sign-in service.",
+            )
         })
 }
 

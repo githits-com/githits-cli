@@ -463,7 +463,7 @@ impl<'a> Accounts<'a> {
             .timeout(Duration::from_secs(120))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| configuration(CONNECTION_ERROR))?;
+            .map_err(|error| crate::proxy::client_error(&error, CONNECTION_ERROR))?;
         Ok(Self {
             client,
             base,
