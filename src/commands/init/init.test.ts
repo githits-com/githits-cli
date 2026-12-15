@@ -6800,6 +6800,45 @@ describe("initUninstallAction", () => {
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
 
+  it("keeps the successful config and scoped retry when project instructions are invalid", async () => {
+    const fs = createFsWithDetection(["/repo", "/home/test/.cursor"]);
+    fs.getCwd = mock(() => "/repo");
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string) => {
+      if (path === "/repo/AGENTS.md") throw new InvalidUtf8Error(path);
+      return read(path);
+    });
+    const deps = {
+      fileSystemService: fs,
+      promptService: createMockPromptService(),
+      execService: createMockExecService(),
+      createLoginDeps: createAlreadyAuthLoginDeps(),
+    };
+    await initAction(
+      {
+        project: true,
+        installAgents: "cursor",
+        remote: true,
+        json: true,
+        skipLogin: true,
+      },
+      deps,
+    );
+    const payload = JSON.parse(getLogOutput()[0] ?? "{}");
+    expect(payload.outcomes[0].changes[0]).toMatchObject({
+      path: "/repo/.cursor/mcp.json",
+      change: "created",
+    });
+    expect(payload.guidance.status).toBe("failed");
+    expect(payload.guidance.message).toEndWith(
+      "init --project --install-agents cursor --remote --json",
+    );
+    await initUninstallAction({ project: true, yes: true }, deps);
+    expect(getLogOutput().join("\n")).toContain(
+      "githits uninstall --project --yes",
+    );
+  });
+
   it("leaves malformed project .mcp.json unchanged during uninstall", async () => {
     const fs = createFsWithDetection(["/repo"], {
       "/repo/.mcp.json": "{bad json",

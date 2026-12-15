@@ -158,7 +158,8 @@ a linked instruction target when only the GitHits block remains; it retains the
 user-managed link. Ordinary empty instruction files are removed. Setup executors
 own this policy; credential storage keeps its own write semantics.
 
-Setup and removal require valid UTF-8 in agent configuration files. Setup
+Setup and removal require valid UTF-8 in agent configuration files and
+managed instruction files such as AGENTS.md. Setup
 reports a dangling file or ancestor link and its missing target before creating
 directories. Removal treats a missing target as unconfigured. Both operations
 leave invalid text and dangling links untouched. File recovery messages give

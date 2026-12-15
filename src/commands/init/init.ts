@@ -199,6 +199,7 @@ interface AgentOutcome {
 }
 
 interface GuidanceOutcome {
+  retryCommand?: string;
   status: "success" | "already_configured" | "failed" | "skipped";
   message?: string;
   changes?: SetupChange[];
@@ -1117,7 +1118,10 @@ async function hasManagedBlockToUninstall(
   fileSystemService: FileSystemService,
 ): Promise<boolean> {
   try {
-    const content = await fileSystemService.readFile(setup.targetPath);
+    const content = await fileSystemService.readFile(
+      setup.targetPath,
+      "strict",
+    );
     const status = mergeManagedBlock(
       content,
       setup.marker,
@@ -2360,6 +2364,8 @@ function buildAgenticGuidanceInstruction(
     case "skipped":
       return `No verified guidance target exists for the selected tools${guidance.message ? `: ${guidance.message}` : ""}. Rerunning the same command will not install supporting instructions.`;
     case "failed":
+      if (guidance.retryCommand)
+        return `Supporting instruction installation failed: ${guidance.message}\n${guidance.retryCommand} --json`;
       return `Supporting instruction installation failed${guidance.message ? `: ${guidance.message}` : ""}. Resolve the reported guidance failure before retrying.`;
   }
 }
@@ -2463,7 +2469,13 @@ function printAgenticInstallJson(
         scope,
         setupProfile,
         outcomes,
-        guidance,
+        guidance: guidance?.retryCommand
+          ? {
+              status: guidance.status,
+              changes: guidance.changes,
+              message: `${guidance.message}\n${guidance.retryCommand} --json`,
+            }
+          : guidance,
         auth,
         remoteAuth: usableRemoteAgents.map((agent) => ({
           id: agent.id,
@@ -2579,7 +2591,13 @@ async function runInstallAgentsMode(
   );
   outcomes.push(...manualAgents.map(manualOutcome));
   const guidance = guidanceRequested
-    ? await installGuidance(agents, fileSystemService, execService, scope)
+    ? await installGuidance(
+        agents,
+        fileSystemService,
+        execService,
+        scope,
+        setupProfile,
+      )
     : null;
   const mcpOutcomes = outcomes.filter((outcome) =>
     mcpTargetIds.has(outcome.id),
@@ -3478,7 +3496,12 @@ async function runProjectMcpUninstall(
 
   const guidanceOutcome = options.keepGuidance
     ? null
-    : await uninstallGuidance(agentDefinitions, fileSystemService, "project");
+    : await uninstallGuidance(
+        agentDefinitions,
+        fileSystemService,
+        "project",
+        options.yes,
+      );
   if (guidanceOutcome) {
     printGuidanceUninstallOutcome(
       guidanceOutcome,
@@ -3916,6 +3939,7 @@ async function runUserMcpUninstall(
         cleanupAllGuidance ? agentDefinitions : toRemove,
         fileSystemService,
         "user",
+        options.yes,
         cleanupAllGuidance
           ? []
           : agentDefinitions.filter((agent) =>
@@ -4453,6 +4477,7 @@ function guidanceStatusRows(
         label: "GitHits guidance",
         verb: "failed",
         detail: outcome.message ?? "guidance setup failed",
+        retryCommand: outcome.retryCommand,
       },
     ];
   }
@@ -4628,6 +4653,7 @@ async function installGuidance(
   fileSystemService: FileSystemService,
   execService: ExecService,
   scope: InitSetupScope,
+  setupProfile: InitSetupMode,
 ): Promise<GuidanceOutcome> {
   const config = buildGuidanceSetupConfig(agents, fileSystemService, scope);
   if (!config) {
@@ -4642,11 +4668,21 @@ async function installGuidance(
     execService,
   );
   if (result.status === "failed") {
-    return {
+    const outcome: GuidanceOutcome = {
       status: "failed",
       message: result.message,
       changes: result.changes,
     };
+    if (result.retrySetup) {
+      const command = formatInstallCommand(
+        agents.map((agent) => agent.id),
+        scope,
+        { setupProfile, guidanceRequested: true },
+      );
+      outcome.message += ", then run setup again:";
+      outcome.retryCommand = command;
+    }
+    return outcome;
   }
   if (
     !(await isSetupAlreadyConfigured(config, fileSystemService, execService))
@@ -4717,6 +4753,7 @@ async function uninstallGuidance(
   agents: AgentDefinition[],
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
+  yes: boolean | undefined,
   protectedAgents: AgentDefinition[] = [],
 ): Promise<GuidanceUninstallOutcome> {
   const protectedPaths = new Set(
@@ -4758,7 +4795,9 @@ async function uninstallGuidance(
     if (result.status === "failed") {
       failures.push({
         path: step.targetPath,
-        reason: "guidance cleanup failed",
+        reason: result.invalidUtf8
+          ? `This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8, then run \`githits uninstall${scope === "project" ? " --project" : ""}${yes ? " --yes" : ""}\` again.`
+          : "guidance cleanup failed",
       });
       continue;
     }
@@ -5522,6 +5561,7 @@ export async function initAction(
           fileSystemService,
           execService,
           setupScope,
+          setupProfile,
         )
       : null;
   printInstallOutcomeSections(

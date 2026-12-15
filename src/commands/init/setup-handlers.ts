@@ -748,6 +748,7 @@ export interface SetupResult {
 
 /** Result of executing an uninstall operation */
 export interface UninstallResult {
+  invalidUtf8?: boolean;
   status: "removed" | "not_configured" | "failed";
   /** Human-readable message describing the outcome */
   message: string;
@@ -1319,7 +1320,7 @@ async function isManagedBlockAlreadyConfigured(
   fs: FileSystemService,
 ): Promise<boolean> {
   try {
-    const content = await fs.readFile(setup.targetPath);
+    const content = await fs.readFile(setup.targetPath, "strict");
     return (
       mergeManagedBlock(
         content,
@@ -1883,8 +1884,12 @@ async function executeUninstallStep(
   return executeManagedBlockUninstall(step, fs);
 }
 
-function encodingMessage(path: string, fs: FileSystemService): string {
-  return `\`${formatConfigPath(path, fs)}\` is not valid UTF-8 text. Nothing was changed. Save it as UTF-8`;
+function encodingMessage(
+  path: string,
+  fs: FileSystemService,
+  unchanged = "Nothing was changed.",
+): string {
+  return `\`${formatConfigPath(path, fs)}\` is not valid UTF-8 text. ${unchanged} Save it as UTF-8`;
 }
 
 export function uninstallEncodingMessage(message: string): string {
@@ -1905,6 +1910,7 @@ function removalEncodingMessage(
 export async function linkProblem(
   path: string,
   fs: FileSystemService,
+  unchanged = "Nothing was changed.",
 ): Promise<string | undefined> {
   const missing = await fs.danglingLink(path);
   if (!missing) return;
@@ -1915,7 +1921,7 @@ export async function linkProblem(
     path === missing.link ? "" : `Cannot configure \`${config}\`. `;
   const restore =
     path === missing.link ? `\`${target}\`` : `the \`${target}\` folder`;
-  return `${context}The link \`${link}\` points to \`${target}\`, which is missing. Nothing was changed. Restore ${restore} or remove the link`;
+  return `${context}The link \`${link}\` points to \`${target}\`, which is missing. ${unchanged} Restore ${restore} or remove the link`;
 }
 
 /** Preserve linked agent config/instruction documents; credential writes are separate. */
@@ -2117,13 +2123,21 @@ export async function executeManagedBlockSetup(
   fs: FileSystemService,
 ): Promise<SetupResult> {
   try {
-    await fs.ensureDir(fs.getDirname(setup.targetPath));
-
     let existingContent = "";
     let fileExisted = true;
     try {
-      existingContent = await fs.readFile(setup.targetPath);
+      existingContent = await fs.readFile(setup.targetPath, "strict");
     } catch (err) {
+      if (err instanceof InvalidUtf8Error)
+        return {
+          status: "failed",
+          retrySetup: true,
+          message: encodingMessage(
+            err.path,
+            fs,
+            "This file was left unchanged.",
+          ),
+        };
       if (
         !(err instanceof Error) ||
         !("code" in err) ||
@@ -2134,6 +2148,14 @@ export async function executeManagedBlockSetup(
           message: `Cannot read ${setup.targetPath}: ${err instanceof Error ? err.message : String(err)}`,
         };
       }
+      const problem = await linkProblem(
+        setup.targetPath,
+        fs,
+        "This file was left unchanged.",
+      );
+      if (problem)
+        return { status: "failed", retrySetup: true, message: problem };
+      await fs.ensureDir(fs.getDirname(setup.targetPath));
       fileExisted = false;
     }
 
@@ -2188,27 +2210,6 @@ export async function executeCompositeSetup(
 ): Promise<SetupResult> {
   let changedAny = false;
   const changes: SetupChange[] = [];
-
-  // Do not install an adapter before discovering that its file cannot be created.
-  for (const step of setup.steps) {
-    if (step.method !== "config-file") continue;
-    try {
-      const problem = await linkProblem(step.configPath, fs);
-      if (problem)
-        return {
-          status: "failed",
-          retrySetup: true,
-          message: problem,
-          changes,
-        };
-    } catch (error) {
-      return {
-        status: "failed",
-        message: `Cannot inspect ${step.configPath}: ${error instanceof Error ? error.message : String(error)}`,
-        changes,
-      };
-    }
-  }
 
   for (const step of setup.steps) {
     if (await isSetupAlreadyConfigured(step, fs, execService)) {
@@ -2395,8 +2396,16 @@ export async function executeManagedBlockUninstall(
   try {
     let existingContent = "";
     try {
-      existingContent = await fs.readFile(setup.targetPath);
+      existingContent = await fs.readFile(setup.targetPath, "strict");
     } catch (err) {
+      if (err instanceof InvalidUtf8Error)
+        return {
+          status: "failed",
+          invalidUtf8: true,
+          message:
+            encodingMessage(err.path, fs, "This file was left unchanged.") +
+            ".",
+        };
       if (err instanceof Error && "code" in err && err.code === "ENOENT") {
         return {
           status: "not_configured",

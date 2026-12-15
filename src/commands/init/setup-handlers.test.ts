@@ -1629,6 +1629,51 @@ describe("managed guidance blocks", () => {
     expect(removed.content).toBe("");
   });
 
+  it("leaves an invalid instruction file and a dangling instruction link intact", async () => {
+    const { mkdtemp, writeFile, readFile, symlink, readlink, rm, unlink } =
+      await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { FileSystemServiceImpl } = await import(
+      "../../services/filesystem-service.js"
+    );
+    const root = await mkdtemp(join(tmpdir(), "githits-instructions-"));
+    const fs = new FileSystemServiceImpl();
+    const targetPath = join(root, "AGENTS.md");
+    const setup: ManagedBlockSetup = {
+      method: "managed-block",
+      targetPath,
+      marker,
+      blockContent: body,
+    };
+    try {
+      const bytes = Buffer.concat([
+        Buffer.of(0xe9),
+        Buffer.from(`\n${marker}\nold\n${marker}\n`),
+      ]);
+      await writeFile(targetPath, bytes);
+      for (const run of [
+        executeManagedBlockSetup,
+        executeManagedBlockUninstall,
+      ]) {
+        const result = await run(setup, fs);
+        expect(result.status).toBe("failed");
+        expect(result.message).toContain("UTF-8");
+        expect(await readFile(targetPath)).toEqual(bytes);
+      }
+      await unlink(targetPath);
+      await symlink("missing.md", targetPath, "file");
+      const before = await readlink(targetPath);
+      expect((await executeManagedBlockSetup(setup, fs)).status).toBe("failed");
+      expect((await executeManagedBlockUninstall(setup, fs)).status).toBe(
+        "not_configured",
+      );
+      expect(await readlink(targetPath)).toBe(before);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it("installs and removes managed instruction files", async () => {
     let content = "";
     const setup: ManagedBlockSetup = {
