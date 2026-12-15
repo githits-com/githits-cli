@@ -1185,26 +1185,44 @@ out of the transport-neutral tool library.
        Never print captured data or read a host credential file.
      - Use one temporary user-scope working directory, removing it only
        when empty. Keep the project working directory for project scope.
-       Resolve relative host homes and config paths against the original
+       Release the temporary directory from recursive cleanup before
+       use, then use nonrecursive removal. Resolve relative host homes
+       and config paths against the original
        directory in the child environment only. Preserve Windows shims.
      - Show statuses, offer the overall choice and show each required
        command before individual consent. Run sequentially with inherited
-       streams and preserve terminal modes using existing platform crates.
-       On signal or exit 130 stop and retain unresolved instructions.
+       streams and preserve terminal modes with nix and winsafe. Detach
+       the borrowed Windows stdin handle from its owning guard with
+       `leak()` before taking the snapshot so cleanup never closes stdin.
+       Tokio keeps its Ctrl-C handler installed. During command execution
+       let the child decide cancellation by signal or exit 130. Do not
+       replay a consumed interrupt. During recheck, race the probe against
+       a new interrupt and cancel promptly. Use explicit cancelled input
+       for either prompt. Cancellation stops the sequence, retains all
+       unresolved instructions and still runs directory cleanup.
        Otherwise recheck even after failure. Only already confirmed hosts
        or successful commands followed by authenticated status lose their
        instructions. Optional failures leave setup success intact. Carry
        Claude's supported login command into unresolved instructions.
+       Return remaining hosts, authenticated IDs and cancellation. When
+       all hosted tools are confirmed and there are no local tools or
+       setup failures, show Ready and the checked-tools sign-in message.
+       Mixed completion still requires applicable local sign-in.
      - Exercise shared synthetic fixtures in both hosts. Check capability
        and status parsing, duplicate and noisy output, scope isolation,
        managed Claude, child environment, command order, skip, cancellation,
        failure and recheck, unresolved instructions and terminal restoration
-       with stubs and isolated PTYs. Preserve the existing public comparisons.
+       with stubs and isolated PTYs. Test interrupts during login and
+       recheck, Windows stdin usability after snapshot and restore,
+       all authenticated, mixed and unresolved completion. Preserve the
+       existing public comparisons.
        Document the adapter contract. No live sign-in. B supplies the input
        implementation and the end-to-end interactive CLI comparison.
    - **B. Guided setup.** Compare a terminal input crate and line-based
      prompts for accessibility, release size and dependency cost before
-     choosing the input layer. Add interactive profile, scope, agent,
+     choosing the input layer. Handle Ctrl-C explicitly during input
+     even after Tokio has installed its persistent signal handler.
+     Add interactive profile, scope, agent,
      guidance and review prompts. Cover cancellation, empty selection,
      direct CLI skills without MCP probes, login consent and hosted checks.
      In direct CLI skills setup, put the login command after a blank line,
