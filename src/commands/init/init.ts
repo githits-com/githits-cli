@@ -107,7 +107,6 @@ import {
   linkProblem,
   mergeManagedBlock,
   type SetupResult,
-  uninstallEncodingMessage,
 } from "./setup-handlers.js";
 
 /** Options for the init command */
@@ -244,6 +243,7 @@ interface StagedDetection {
 
 /** Tracks per-agent uninstall outcome for the summary */
 interface AgentUninstallOutcome {
+  invalidUtf8?: boolean;
   id: string;
   name: string;
   status: "removed" | "not_configured" | "failed";
@@ -270,12 +270,12 @@ interface GuidanceUninstallFailure {
 type UninstallInspectionResult =
   | "configured"
   | "not_configured"
-  | { status: "failed"; message: string };
+  | { status: "failed"; message: string; invalidUtf8?: boolean };
 
 interface CompositeInspectionAccumulator {
   configured: boolean;
   notConfigured: boolean;
-  failure?: { status: "failed"; message: string };
+  failure?: { status: "failed"; message: string; invalidUtf8?: boolean };
 }
 
 interface UninstallScanResult {
@@ -2552,7 +2552,7 @@ async function runInstallAgentsMode(
           fileSystemService,
         ).catch(() => undefined);
         if (!problem) continue;
-        const retry = formatInstallCommand(requestedIds, scope, commandOptions);
+        const retry = formatInstallCommand([agent.id], scope, commandOptions);
         const detail = `${problem}, then run setup again:`;
         validation.message += options.json
           ? `\n${detail}\n${retry} --json`
@@ -3791,6 +3791,7 @@ async function uninstallSelectedAgents(
       name: agent.name,
       status: result.status,
       message: result.status === "failed" ? result.message : undefined,
+      invalidUtf8: result.invalidUtf8,
       warnings: result.warnings,
       changes: result.changes,
     };
@@ -3991,8 +3992,11 @@ async function runUserMcpUninstall(
       `  ${failed} agent${failed !== 1 ? "s" : ""} failed to uninstall.`,
     );
     for (const outcome of outcomes.filter((o) => o.status === "failed")) {
+      const recovery = outcome.invalidUtf8
+        ? `, then run \`githits uninstall${options.yes ? " --yes" : ""}${options.keepGuidance ? " --keep-guidance" : ""}\` again.`
+        : "";
       console.log(
-        `    - ${outcome.name}: ${outcome.message ?? "Unknown error"}`,
+        `    - ${outcome.name}: ${outcome.message ?? "Unknown error"}${recovery}`,
       );
       for (const warn of outcome.warnings ?? []) {
         console.log(`      Warning: ${warn}`);
@@ -4794,7 +4798,9 @@ async function uninstallGuidance(
       failures.push({
         path: step.targetPath,
         reason: result.invalidUtf8
-          ? `This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8, then run \`githits uninstall${scope === "project" ? " --project" : ""}${yes ? " --yes" : ""}\` again.`
+          ? scope === "user" && !yes && protectedAgents.length > 0
+            ? `This file is not valid UTF-8 text. It was left unchanged. To finish removing GitHits, remove the block between the two \`${GITHITS_GUIDANCE_MARKER}\` lines, including both lines.`
+            : `This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8, then run \`githits uninstall${scope === "project" ? " --project" : ""}${yes ? " --yes" : ""}\` again.`
           : "guidance cleanup failed",
       });
       continue;
@@ -4876,7 +4882,7 @@ async function inspectSetupForUninstall(
     );
     if (check.status === "configured") return "configured";
     if (check.status === "not_configured") return "not_configured";
-    return { status: "failed", message: check.message };
+    return check;
   }
 
   if (config.method === "cli") {
@@ -4977,9 +4983,10 @@ async function scanAgentsForUninstall(
             ? "not_configured"
             : {
                 status: "failed",
-                message: agent.resolvedFileError
-                  ? uninstallEncodingMessage(agent.resolvedFileError)
-                  : `Cannot inspect ${agent.name}: its configuration probe failed.`,
+                invalidUtf8: !!agent.resolvedFileError,
+                message:
+                  agent.resolvedFileError ??
+                  `Cannot inspect ${agent.name}: its configuration probe failed.`,
               }
         : await inspectSetupForUninstall(
             agent,
@@ -4997,6 +5004,7 @@ async function scanAgentsForUninstall(
         name: agent.name,
         status: "failed",
         message: check.message,
+        invalidUtf8: check.invalidUtf8,
       });
     }
   }
@@ -5026,6 +5034,7 @@ async function scanAgentsForUninstall(
         name: agent.name,
         status: "failed",
         message: check.message,
+        invalidUtf8: check.invalidUtf8,
       });
     }
   }

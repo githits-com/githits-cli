@@ -26,6 +26,20 @@ async function withTempDirectory<T>(
   }
 }
 
+it.skipIf(process.platform === "win32")(
+  "keeps an unresolved parent step in the reported link target",
+  async () => {
+    await withTempDirectory(async (root) => {
+      const link = join(root, "link");
+      await symlink("missing/../link", link);
+      expect(await new FileSystemServiceImpl().danglingLink(link)).toEqual({
+        link,
+        target: `${root}/missing/../link`,
+      });
+    });
+  },
+);
+
 describe("FileSystemServiceImpl.atomicWriteFile", () => {
   const tempDirs: string[] = [];
 

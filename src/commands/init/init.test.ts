@@ -1743,7 +1743,12 @@ describe("initAction", () => {
       target: "/missing",
     }));
     await initAction(
-      { installAgents: "cursor", json: true, remote: true, guidance: false },
+      {
+        installAgents: "cursor,typo",
+        json: true,
+        remote: true,
+        guidance: false,
+      },
       {
         fileSystemService: fs,
         execService: createMockExecService(),
@@ -1753,6 +1758,9 @@ describe("initAction", () => {
     );
     expect(process.exitCode).toBe(1);
     expect(getErrorOutput().join("\n")).toContain("/missing");
+    expect(getErrorOutput().join("\n")).not.toContain(
+      "--install-agents cursor,typo",
+    );
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
 
@@ -8133,6 +8141,69 @@ describe("initUninstallAction", () => {
     for (const path of Object.keys(guidanceFiles)) {
       expect(configFiles[path]).toBeUndefined();
     }
+  });
+
+  it("keeps uninstall flags and skips unrelated invalid files", async () => {
+    const fs = createFsWithDetection([
+      "/home/test/.cursor",
+      "/home/test/.kiro",
+    ]);
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, mode?: "strict") => {
+      if (path.endsWith("/mcp.json")) {
+        if (mode) throw new InvalidUtf8Error(path);
+        return path.includes(".cursor")
+          ? '{"keep":"�","mcpServers":{"GitHits":{}}}'
+          : '{"keep":"�"}';
+      }
+      return read(path);
+    });
+    await initUninstallAction(
+      { yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    const output = getLogOutput().join("\n");
+    expect(output).toContain("githits uninstall --yes --keep-guidance");
+    expect(output).toContain("Kiro — not configured");
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+  });
+
+  it("explains how to finish partial guidance removal without disturbing retained agents", async () => {
+    const path = "/home/test/.kiro/steering/AGENTS.md";
+    const files: Record<string, string> = {
+      "/home/test/.kiro/settings/mcp.json":
+        '{"mcpServers":{"GitHits":{"command":"old"}}}',
+      "/home/test/.cursor/mcp.json":
+        '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}',
+      [path]: "caf�\n<!-- githits -->\nexisting\n<!-- githits -->\n",
+    };
+    const fs = createFsWithDetection(
+      ["/home/test/.cursor", "/home/test/.kiro"],
+      files,
+    );
+    const read = fs.readFile;
+    fs.readFile = mock(async (file: string, mode?: "strict") => {
+      if (file === path && mode) throw new InvalidUtf8Error(file);
+      return read(file);
+    });
+    await initUninstallAction(
+      {},
+      {
+        fileSystemService: fs,
+        promptService: createAgentSelectionPromptService("kiro"),
+        execService: createMockExecService(),
+      },
+    );
+    const output = getLogOutput().join("\n");
+    expect(output).toContain("including both lines");
+    expect(files["/home/test/.cursor/mcp.json"]).toContain("GitHits");
+    expect(files["/home/test/.kiro/settings/mcp.json"]).not.toContain(
+      "GitHits",
+    );
   });
 
   it("preserves selected tool guidance when its MCP uninstall fails", async () => {

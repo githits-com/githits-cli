@@ -133,7 +133,7 @@ export type ManagedBlockRemoveResult =
 export type ConfigUninstallCheckResult =
   | { status: "configured" }
   | { status: "not_configured" }
-  | { status: "failed"; message: string };
+  | { status: "failed"; message: string; invalidUtf8?: boolean };
 
 export type ConfigFormat = "json" | "jsonc" | "invalid";
 
@@ -1195,6 +1195,7 @@ export async function getConfigUninstallCheckStatus(
     }
     return {
       status: "failed",
+      invalidUtf8: err instanceof InvalidUtf8Error,
       message:
         err instanceof InvalidUtf8Error
           ? removalEncodingMessage(err.path, fs, retryCommand)
@@ -1927,10 +1928,6 @@ function encodingMessage(
   return `\`${formatConfigPath(path, fs)}\` is not valid UTF-8 text. ${unchanged} Save it as UTF-8`;
 }
 
-export function uninstallEncodingMessage(message: string): string {
-  return `${message}, then run \`githits uninstall\` again.`;
-}
-
 function removalEncodingMessage(
   path: string,
   fs: FileSystemService,
@@ -1939,7 +1936,7 @@ function removalEncodingMessage(
   // Project summaries already prefix each failure with its path.
   if (projectRetry)
     return `This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8, then run \`${projectRetry}\` again.`;
-  return uninstallEncodingMessage(encodingMessage(path, fs));
+  return encodingMessage(path, fs);
 }
 
 export async function linkProblem(
@@ -2321,6 +2318,7 @@ export async function executeConfigFileUninstall(
       if (err instanceof InvalidUtf8Error)
         return {
           status: "failed",
+          invalidUtf8: true,
           message: removalEncodingMessage(err.path, fs, retryCommand),
         };
       return {
