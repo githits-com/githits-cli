@@ -182,7 +182,8 @@ Obtain explicit tagging approval naming the SHA and applicable packages.
 Use the full 40-character merge SHA. Fetch first and stop if fetching fails.
 Check for existing tags before creating any. The read-only preparation command
 verifies ancestry, the successful Main run and the package manifest at that
-SHA. It prints a tag name only if the npm version lookup returns HTTP 404.
+SHA. It stops if the remote tag already exists and prints a tag name for creation
+only if the npm version lookup returns HTTP 404.
 A 404 alone cannot rule out a staged upload. Resolve any prior publication
 attempt before tagging.
 

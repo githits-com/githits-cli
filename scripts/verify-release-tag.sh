@@ -19,7 +19,7 @@ version=$(git show "$commit:$manifest" | jq -er --arg name "$1" 'select(.name ==
 tag="$prefix$version"
 if [[ ${2:-} != --prepare ]]; then
   if [[ $GITHUB_REF != "refs/tags/$tag" ]]; then
-    echo "Dispatch from $tag for $1@$version" >&2
+    echo "Release ref does not match $1. Dispatch from the separately approved ${prefix}X.Y.Z tag." >&2
     exit 1
   fi
   tag_commit=$(git rev-parse --verify "refs/tags/$tag^{commit}")
@@ -33,15 +33,25 @@ git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
   echo "$tag is not on main" >&2
   exit 1
 }
-gh api "repos/${GITHUB_REPOSITORY:-githits-com/githits-cli}/actions/workflows/main.yml/runs?branch=main&event=push&head_sha=$commit&status=success" |
-  jq -e --arg sha "$commit" 'any(.workflow_runs[]; .head_sha == $sha and .conclusion == "success" and .event == "push" and .head_branch == "main")' >/dev/null || {
-    echo "Expected a successful Main push run for $commit" >&2
-    exit 1
-  }
+runs=$(gh api "repos/${GITHUB_REPOSITORY:-githits-com/githits-cli}/actions/workflows/main.yml/runs?branch=main&event=push&head_sha=$commit&status=success")
+passed=$(jq -r --arg sha "$commit" 'any(.workflow_runs[]; .head_sha == $sha and .conclusion == "success" and .event == "push" and .head_branch == "main")' <<<"$runs")
+if [[ $passed != true ]]; then
+  echo "Expected a successful Main push run for $commit" >&2
+  exit 1
+fi
 
 # Only a confirmed absence on npm permits creating a new immutable tag.
 if [[ ${2:-} == --prepare ]]; then
-  status=$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${1//\//%2F}/$version")
+  remote=$(git ls-remote --refs origin "refs/tags/$tag")
+  if [[ -n $remote ]]; then
+    if [[ ${remote%%[[:space:]]*} == "$commit" ]]; then
+      echo "$tag already exists at $commit. Verify it and request publication approval." >&2
+    else
+      echo "$tag already exists at a different object. Stop and verify its commit." >&2
+    fi
+    exit 1
+  fi
+  status=$(curl --max-time 15 -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${1//\//%2F}/$version")
   if [[ $status != 404 ]]; then
     echo "Cannot create $tag: npm returned $status for $1@$version. Check publication and provenance." >&2
     exit 1

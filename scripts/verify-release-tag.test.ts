@@ -12,6 +12,7 @@ it.skipIf(process.platform === "win32")(
       const git = (...args: string[]): string =>
         execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
       git("init", "--quiet", "-b", "main");
+      git("remote", "add", "origin", ".");
       await mkdir(join(cwd, "packages/mcp"), { recursive: true });
       for (const [path, name] of [
         ["package.json", "githits"],
@@ -43,9 +44,13 @@ echo "$RUNS"
 `,
         { mode: 0o755 },
       );
-      await writeFile(join(cwd, "curl"), '#!/bin/bash\necho "$HTTP_CODE"\n', {
-        mode: 0o755,
-      });
+      await writeFile(
+        join(cwd, "curl"),
+        '#!/bin/bash\n[[ $1 == --max-time && $2 == 15 ]] || exit 1\necho "$HTTP_CODE"\n',
+        {
+          mode: 0o755,
+        },
+      );
       const verify = async (
         name: string,
         dispatch = sha,
@@ -97,6 +102,7 @@ echo "$RUNS"
       expect(await verify("githits")).not.toBe(0);
       git("update-ref", "refs/tags/v1.2.3", sha);
       expect(await verify("githits")).toBe(0);
+      expect(await prepare("404")).not.toBe(0);
       expect(await verify("@githits/mcp")).not.toBe(0);
       git("update-ref", "refs/tags/mcp-v1.2.3", sha);
       expect(await verify("@githits/mcp")).toBe(0);

@@ -210,7 +210,12 @@ describe("package release boundaries", () => {
         expect(workflow.on.workflow_dispatch.inputs.dry_run.default).toBe(true);
         expect(publish.if).toContain("inputs.dry_run == false");
         expect(publish.needs).toBe("validate");
-        const check = workflow.jobs.validate.steps[1];
+        const [reject, checkout, check] = workflow.jobs.validate.steps;
+        expect(reject.if).toContain(
+          "!startsWith(github.ref, 'refs/tags/mcp-v')",
+        );
+        expect(reject.run).toContain("exit 1");
+        expect(checkout.uses).toStartWith("actions/checkout@");
         expect(check.run).toBe(
           "bash scripts/verify-release-tag.sh @githits/mcp",
         );
