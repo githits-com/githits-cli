@@ -8596,8 +8596,9 @@ describe("initUninstallAction", () => {
       expect(process.exitCode).toBe(removed ? 0 : 1);
       const output = getLogOutput().join("\n");
       if (scenario === "retained" || scenario === "false absence") {
-        expect(output).toContain("Pi still lists pi-mcp-adapter after removal");
-        expect(output).toContain("User packages");
+        expect(output).toContain(
+          "Pi still lists pi-mcp-adapter under User packages after removal",
+        );
         expect(output).toContain("pi list");
         expect(output).toContain("\n\n  pi remove npm:pi-mcp-adapter");
       }
