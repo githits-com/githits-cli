@@ -560,9 +560,11 @@ alternative. Select hosted when already configured or when a single
 matching file key differs only in case and its full value equals the
 hosted shape. In the latter case the status stays noncanonical until
 the editor repairs the key. A disabled entry or failed probe on that
-second check takes precedence over the original mismatch. A clean
-Codex user command miss also checks TOML for this exact key repair,
-ignoring all other results of that extra check. The shared host comparison
+second check takes precedence over the original mismatch. Repeated JSON
+keys block setup. Distinct case variants block preserve mode. Codex user
+setup checks TOML for competing names after an exact local lookup and
+for a possible key repair on a clean miss. It ignores unrelated errors
+from that extra check. The shared host comparison
 exercises both scopes and all three modes against the TypeScript factories.
 
 The native init executor orders command and file changes. It builds

@@ -198,17 +198,26 @@ fn entry_blocker(entry: &Value) -> Option<Check> {
     None
 }
 
+/// Only an explicit migration can choose a transport for distinct case variants.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Selection {
+    Preserve,
+    Migrate,
+}
+
 /// A key-only mismatch selects the hosted route but still needs a write.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum Inspection {
+    Duplicates(Vec<String>),
     Status(Check),
     KeyRepair,
 }
 
 impl Inspection {
-    pub(super) fn check(self) -> Check {
+    pub(super) fn check(&self) -> Check {
         match self {
-            Self::Status(check) => check,
+            Self::Status(check) => *check,
+            Self::Duplicates(_) => Check::ProbeFailed,
             Self::KeyRepair => Check::NonCanonical,
         }
     }
@@ -305,14 +314,16 @@ pub(super) fn classify(id: &str, route: &Route<'_>, text: &str) -> Check {
         id == "claude-code" && route.method == Method::Cli,
         route,
         text,
+        None,
     )
-    .map_or(Check::ProbeFailed, Inspection::check)
+    .map_or(Check::ProbeFailed, |i| i.check())
 }
 
 pub(super) fn inspect(
     user_claude: bool,
     route: &Route<'_>,
     text: &str,
+    selection: Option<Selection>,
 ) -> Result<Inspection, String> {
     if user_claude && text.trim_start_matches('\u{feff}').trim().is_empty() {
         return Ok(Status(Check::ProbeFailed));
@@ -321,14 +332,26 @@ pub(super) fn inspect(
     match value {
         Value::Object(root) if user_claude => Ok(Status(claude_user(&root, route))),
         Value::Object(root) => {
-            let inspection = classify_root(&root, route);
-            if inspection == KeyRepair
-                && route.format == ConfigFormat::Json
-                && !json::single_server(text, route.key, route.server_name)
-            {
-                return Ok(Status(Check::NonCanonical));
+            if let Some(mode) = selection {
+                let mut keys = match route.format {
+                    ConfigFormat::Json => json::server_names(text, route.key, route.server_name),
+                    _ => root
+                        .get(route.key)
+                        .and_then(Value::as_object)
+                        .into_iter()
+                        .flat_map(|m| m.keys())
+                        .filter(|k| k.eq_ignore_ascii_case(route.server_name))
+                        .cloned()
+                        .collect(),
+                };
+                if keys.len() > 1 {
+                    keys.sort();
+                    if mode == Selection::Preserve || keys.windows(2).any(|w| w[0] == w[1]) {
+                        return Ok(Inspection::Duplicates(keys));
+                    }
+                }
             }
-            Ok(inspection)
+            Ok(classify_root(&root, route))
         }
         Value::Null if route.format == ConfigFormat::Yaml => Ok(Status(Check::NotConfigured)),
         _ => Err(invalid_root(route.format)),

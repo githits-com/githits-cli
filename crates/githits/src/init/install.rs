@@ -419,7 +419,10 @@ async fn install_agent<'a>(
     agent.requested = scan.state != State::Checked(Check::Configured);
     let retry = options.command(Some(id));
     let path = paths.display(&route.path);
-    let unchanged = if options.guidance || multiple {
+    let unchanged = if (options.guidance
+        && !matches!(scan.file_error, Some(file::Error::Duplicates(_))))
+        || multiple
+    {
         "The MCP configuration was left unchanged."
     } else {
         "Nothing was changed."
@@ -650,21 +653,14 @@ pub(super) async fn run(
     }
     let targets: Vec<_> = automatic
         .iter()
+        .filter(|&&id| !matches!(scans[id].file_error, Some(file::Error::Duplicates(_))))
         .map(|&id| (id, scans[id].profile))
         .collect();
+    let multiple = automatic.len() > 1;
     for id in automatic.into_iter().chain(manual) {
-        result.agents.push(
-            install_agent(
-                catalog,
-                paths,
-                options,
-                id,
-                &scans[id],
-                targets.len() > 1,
-                json,
-            )
-            .await,
-        );
+        result
+            .agents
+            .push(install_agent(catalog, paths, options, id, &scans[id], multiple, json).await);
     }
     if options.guidance {
         result.guidance = Some(guidance(&targets, paths, options, result.base(paths), json));

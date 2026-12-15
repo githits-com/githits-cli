@@ -194,7 +194,7 @@ fn only_single_exact_hosted_values_qualify_for_key_repair() {
                     ConfigFormat::Toml => toml::to_string(&root).unwrap(),
                     _ => root.to_string(),
                 };
-                config::inspect(false, &route, &text).unwrap()
+                config::inspect(false, &route, &text, Some(config::Selection::Migrate)).unwrap()
             };
             assert_eq!(inspect(json!({(alias.clone()):entry})), KeyRepair, "{id}");
             assert_eq!(

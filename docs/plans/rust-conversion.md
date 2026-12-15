@@ -960,17 +960,21 @@ out of the transport-neutral tool library.
        rerun with guidance enabled. Cover both Pi scopes,
        Claude Code project setup, Amazon Q and Codex. Keep the Pi
        adapter check independent. Leave command-only targets, Claude
-       Desktop, duplicates, disabled or malformed entries, custom
+       Desktop, disabled or malformed entries, custom
        values, explicit migrations, verification and removal unchanged.
        In particular, Amazon Q entries with extra serialized default
        fields are not exact matches. Test that control separately.
+     - Count matching JSON/JSONC source members before selecting a
+       transport. Block repeated identical names in all setup modes
+       and distinct case variants in preserve mode. Skip guidance for
+       blocked hosts. Show the path, conflicting names and scoped retry.
+       Group summaries by the catalog server key for the active scope.
      - Codex user scope probes the canonical name through its CLI.
-       An exact lookup can miss a differently cased TOML key. On a
-       clean absence in preserve mode only, inspect
-       the hosted file for that exact key repair. Keep the command
-       result for all other cases, discarding the extra file check's
-       diagnostics. Never override a failing command probe. Have the
-       stub read the current TOML so it sees the repaired key on rerun.
+       In preserve mode check TOML for duplicates even on a successful
+       exact lookup. On a clean miss accept an exact key repair too.
+       Discard unrelated diagnostics from this extra file check. Never
+       override a failing command probe. Have the stub read the current
+       TOML so it sees the repaired key on rerun.
      - Compare isolated TypeScript and native detection, staged text,
        JSON, file bytes and a second run. Exercise JSON/JSONC, TOML
        and YAML, user and project routes, both Claude/Pi orders and

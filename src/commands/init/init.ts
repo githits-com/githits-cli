@@ -44,6 +44,7 @@ import {
 import {
   type AgentDefinition,
   agentDefinitions,
+  agentServerName,
   type CompositeSetup,
   type ConfigFileSetup,
   CURSOR_MCP_LOGIN_COMMAND,
@@ -1489,7 +1490,11 @@ function getInteractiveInitSelection(
     .map((entry) => findAgent(entry.id))
     .filter((agent): agent is AgentDefinition => Boolean(agent));
   const guidanceAgents = installSupportingGuidance
-    ? getGuidanceTargetAgents(selectedAgents, fileSystemService, scope)
+    ? getGuidanceTargetAgents(
+        selectedAgents.filter(allowGuidance),
+        fileSystemService,
+        scope,
+      )
     : [];
   const guidanceAgentIds = new Set(guidanceAgents.map((agent) => agent.id));
   // With no selectable changes, the no-op report covers the detected setup.
@@ -2677,7 +2682,7 @@ async function runInstallAgentsMode(
   outcomes.push(...manualAgents.map(manualOutcome));
   const guidance = guidanceRequested
     ? await installGuidance(
-        agents,
+        agents.filter(allowGuidance),
         fileSystemService,
         execService,
         scope,
@@ -2757,7 +2762,8 @@ async function runInstallAgentsMode(
         : "GitHits MCP was already configured.",
     );
     console.log();
-    if (targets.length) printMcpServerSummary(useColors, installedAny, targets);
+    if (targets.length)
+      printMcpServerSummary(useColors, installedAny, targets, scope);
   } else {
     console.log("GitHits MCP installation completed with errors.");
   }
@@ -4519,17 +4525,31 @@ function printMcpServerSummary(
   useColors: boolean,
   installed: boolean,
   agents: AgentDefinition[],
+  scope: InitSetupScope,
 ): void {
-  const verb = installed
-    ? 'Configured MCP server "githits"'
-    : 'MCP server "githits" already configured';
-  const transport = describeMcpTransport(agents);
-  const columns = process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH;
-  // Reserve two columns for the success prefix while keeping continuations
-  // aligned under the first line's text.
-  const lines = wrapInitProse(`    ${verb}: ${transport}`, columns, hostNames);
-  for (const [lineIndex, line] of lines.entries()) {
-    console.log(lineIndex === 0 ? success(line.slice(2), useColors) : line);
+  const groups = new Map<string, AgentDefinition[]>();
+  for (const agent of agents) {
+    const key = agentServerName(agent.id, scope);
+    const group = groups.get(key) ?? [];
+    group.push(agent);
+    groups.set(key, group);
+  }
+  for (const [key, group] of groups) {
+    const verb = installed
+      ? `Configured MCP server "${key}"`
+      : `MCP server "${key}" already configured`;
+    const transport = describeMcpTransport(group);
+    const columns = process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH;
+    // Reserve two columns for the success prefix while keeping continuations
+    // aligned under the first line's text.
+    const lines = wrapInitProse(
+      `    ${verb}: ${transport}`,
+      columns,
+      hostNames,
+    );
+    for (const [lineIndex, line] of lines.entries()) {
+      console.log(lineIndex === 0 ? success(line.slice(2), useColors) : line);
+    }
   }
   console.log();
 }
@@ -4612,7 +4632,10 @@ async function installSelectedAgents(
       unconfirmed: result.unconfirmed,
     };
     if (result.retrySetup) {
-      if (commandOptions.guidanceRequested || agents.length > 1) {
+      if (
+        (commandOptions.guidanceRequested && allowGuidance(agent)) ||
+        agents.length > 1
+      ) {
         outcome.message = result.message.replace(
           "Nothing was changed.",
           "The MCP configuration was left unchanged.",
@@ -4841,6 +4864,10 @@ function printGuidanceUninstallOutcome(
   })) {
     console.log(line);
   }
+}
+
+function allowGuidance(agent: AgentDefinition): boolean {
+  return agent.resolvedFileError?.kind !== "duplicates";
 }
 
 async function installGuidance(
@@ -5942,7 +5969,12 @@ export async function initAction(
     console.log("  Setup completed with errors.");
   }
   if (failed === 0 && summaryMcpAgents.length > 0) {
-    printMcpServerSummary(useColors, configured > 0, summaryMcpAgents);
+    printMcpServerSummary(
+      useColors,
+      configured > 0,
+      summaryMcpAgents,
+      setupScope,
+    );
   }
   const hostedAuth =
     !options.skipLogin && !options.yes

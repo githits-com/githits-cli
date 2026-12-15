@@ -2420,6 +2420,36 @@ describe("scanAgents", () => {
     });
   }
 
+  it("detects duplicate Codex user keys even when the exact lookup succeeds", async () => {
+    const { fs, execService } = createScanMocks({
+      execResults: {
+        [`${lookupCommandFor()} codex`]: {
+          exitCode: 0,
+          stdout: "codex",
+          stderr: "",
+        },
+        "codex mcp get githits --json": {
+          exitCode: 0,
+          stdout: '{"name":"githits","transport":{"type":"stdio"}}',
+          stderr: "",
+        },
+      },
+    });
+    fs.readFile = mock(
+      async () =>
+        '[mcp_servers.githits]\ncommand="npx"\n[mcp_servers.GitHits]\nurl="https://mcp.githits.com"\n',
+    );
+    const result = await scanAgents(
+      [getAgentDefinition(getInitAgentDefinitions("preserve"), "codex-cli")],
+      fs,
+      execService,
+    );
+    expect(result.needsSetup[0]).toMatchObject({
+      resolvedFileError: { kind: "duplicates", keys: ["GitHits", "githits"] },
+      resolvedSetupCheckStatus: "probe_failed",
+    });
+  });
+
   it("keeps Codex command failure and clean absence independent of unrelated file errors", async () => {
     for (const missing of [true, false]) {
       const { fs, execService } = createScanMocks({
@@ -2472,7 +2502,7 @@ describe("scanAgents", () => {
         },
         "non_canonical",
       ],
-      [{ GitHits: exact, GITHITS: exact }, "non_canonical"],
+      [{ GitHits: exact, GITHITS: exact }, "probe_failed"],
       [{ GitHits: { ...exact, disabled: true } }, "disabled"],
       [{ GitHits: { ...exact, url: 42 } }, "probe_failed"],
     ] as const) {

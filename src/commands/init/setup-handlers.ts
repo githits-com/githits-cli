@@ -55,7 +55,7 @@ export {
 
 import { hasInstructionLink, removableSkillFiles } from "./guidance-paths.js";
 import { traceProbeEnd, traceProbeStart } from "./init-trace.js";
-import { editJsonServer, hasSingleJsonServer } from "./json-server-edit.js";
+import { editJsonServer, jsonServerNames } from "./json-server-edit.js";
 import {
   describeConfigAsUnchanged,
   formatCliCommand,
@@ -102,6 +102,12 @@ export type CommandSetupCheck = CommandSetupCheckFields & {
 /** Compatibility shape for existing command-check callers. */
 export type CliCheckCommand = CommandSetupCheckFields;
 
+interface ServerSelection {
+  preserve: boolean;
+  onDuplicates: (problem: FileProblem) => void;
+  onKeyRepair?: () => void;
+}
+
 /** A read-only file setup check with a pure content evaluator. */
 export interface FileSetupCheck {
   kind: "file";
@@ -109,6 +115,7 @@ export interface FileSetupCheck {
   evaluateContent: (
     content: string,
     onInvalid?: (detail: string) => void,
+    selection?: ServerSelection,
   ) => SetupCheckStatus;
 }
 
@@ -1009,21 +1016,19 @@ export function configFileCheck(
   config: ConfigFileSetup,
   {
     alternate,
-    onKeyRepair,
   }: {
     alternate?: Record<string, unknown>;
-    onKeyRepair?: () => void;
   } = {},
 ): FileSetupCheck {
   return {
     kind: "file",
     path: config.configPath,
-    evaluateContent: (content, onInvalid) => {
+    evaluateContent: (content, onInvalid, selection) => {
       const status = classifyConfigSetupContent(
         config,
         content,
         onInvalid,
-        onKeyRepair,
+        selection,
       );
       return status === "non_canonical" && alternate
         ? classifyConfigSetupContent(
@@ -1053,7 +1058,7 @@ export function classifyConfigSetupContent(
   config: ConfigFileSetup,
   content: string,
   onInvalid?: (detail: string) => void,
-  onKeyRepair?: () => void,
+  selection?: ServerSelection,
 ): SetupCheckStatus {
   const parsed = parseConfigObjectForFormat(content, config.format);
   if ("error" in parsed) {
@@ -1064,6 +1069,23 @@ export function classifyConfigSetupContent(
   if (servers === undefined) return "not_configured";
   if (!isPlainObject(servers)) return "probe_failed";
   const keys = getMatchingServerKeys(servers, config.serverName);
+  if (selection) {
+    const names =
+      config.format === "yaml" || config.format === "toml"
+        ? keys
+        : jsonServerNames(content, config.serversKey, config.serverName);
+    if (
+      names.length > 1 &&
+      (selection.preserve || new Set(names).size !== names.length)
+    ) {
+      selection.onDuplicates({
+        kind: "duplicates",
+        path: config.configPath,
+        keys: names.sort(),
+      });
+      return "probe_failed";
+    }
+  }
   if (keys.length === 0) return "not_configured";
   for (const key of keys) {
     const entry = servers[key];
@@ -1091,14 +1113,8 @@ export function classifyConfigSetupContent(
   if (keys.length !== 1 || !key) return "non_canonical";
   if (key !== config.serverName) {
     // Only an exact value permits inferring transport from a case variant.
-    if (
-      onKeyRepair &&
-      deepEqual(servers[key], config.serverConfig) &&
-      (config.format === "yaml" ||
-        config.format === "toml" ||
-        hasSingleJsonServer(content, config.serversKey, config.serverName))
-    )
-      onKeyRepair();
+    if (deepEqual(servers[key], config.serverConfig))
+      selection?.onKeyRepair?.();
     return "non_canonical";
   }
   return isEquivalentConfiguredValue(servers[key], config.serverConfig)
@@ -1244,20 +1260,28 @@ export async function getSetupCheckStatus(
   execService: ExecService,
   trace?: { agentId: string; phase: string },
   onProblem?: ReportProblem,
-  onKeyRepair?: () => void,
+  selection?: ServerSelection,
 ): Promise<SetupCheckStatus> {
   if (config.method === "config-file") {
     return dispatchSetupCheck(
-      configFileCheck(config, { onKeyRepair }),
+      configFileCheck(config),
       fs,
       execService,
       trace,
       onProblem,
+      selection,
     );
   }
   if (config.method === "cli") {
     return config.check
-      ? dispatchSetupCheck(config.check, fs, execService, trace, onProblem)
+      ? dispatchSetupCheck(
+          config.check,
+          fs,
+          execService,
+          trace,
+          onProblem,
+          selection,
+        )
       : "not_configured";
   }
 
@@ -1282,7 +1306,7 @@ export async function getSetupCheckStatus(
         execService,
         trace,
         onProblem,
-        onKeyRepair,
+        selection,
       ),
     );
   }
@@ -1460,6 +1484,7 @@ export async function dispatchSetupCheck(
   execService: ExecService,
   trace?: { agentId: string; phase: string },
   onProblem?: ReportProblem,
+  selection?: ServerSelection,
 ): Promise<SetupCheckStatus> {
   if (check.kind === "command") {
     const status = await getCliCheckStatus(
@@ -1506,9 +1531,13 @@ export async function dispatchSetupCheck(
 
   try {
     let detail: string | undefined;
-    const status = check.evaluateContent(content, (reason) => {
-      detail = reason;
-    });
+    const status = check.evaluateContent(
+      content,
+      (reason) => {
+        detail = reason;
+      },
+      selection,
+    );
     if (status === "probe_failed")
       onProblem?.({ kind: "file", path: check.path, detail });
     if (trace) {
@@ -1929,6 +1958,7 @@ async function executeUninstallStep(
 
 /** Keep the probe result separate from the recovery text for each command. */
 export type FileProblem =
+  | { path: string; kind: "duplicates"; keys: string[] }
   | { path: string; kind: "encoding" }
   | { path: string; kind: "link"; missing: { link: string; target: string } };
 
@@ -1941,6 +1971,16 @@ export function fileProblemMessage(
   const { path } = problem;
   const config = formatConfigPath(path, fs);
   const detail = action === "configure" ? `${unchanged} ` : "";
+  if (problem.kind === "duplicates") {
+    const [first, second] = problem.keys;
+    if (problem.keys.length > 2)
+      return `\`${config}\` lists multiple GitHits entries (${problem.keys.map((key) => `\`${key}\``).join(", ")}). ${detail}Keep only one GitHits entry`;
+    const conflict =
+      first === second
+        ? `lists \`${first}\` twice`
+        : `contains both \`${first}\` and \`${second}\``;
+    return `\`${config}\` ${conflict}. ${detail}Remove one GitHits entry`;
+  }
   if (problem.kind === "encoding")
     return `\`${config}\` is not valid UTF-8 text. ${detail}Save it as UTF-8`;
   const { missing } = problem;
@@ -2300,7 +2340,7 @@ export async function executeCompositeSetup(
         problem ??= value;
       },
     );
-    if (problem?.kind === "encoding" || problem?.kind === "link") {
+    if (problem && problem.kind !== "file" && problem.kind !== "command") {
       return {
         status: "failed",
         message: fileProblemMessage(

@@ -19,20 +19,20 @@ function properties(object: Node): Property[] {
 }
 
 /** Parsed objects hide duplicate members with identical spelling. */
-export function hasSingleJsonServer(
+export function jsonServerNames(
   source: string,
   section: string,
   name: string,
-): boolean {
+): string[] {
   const root = parseTree(source.replace(/^\uFEFF/, ""), [], options);
-  if (root?.type !== "object") return false;
+  if (root?.type !== "object") return [];
   const matches = properties(root)
     .filter(
       (p) => p.children[0].value === section && p.children[1].type === "object",
     )
     .flatMap((p) => properties(p.children[1]))
     .filter((p) => p.children[0].value.toLowerCase() === name.toLowerCase());
-  return matches.length === 1;
+  return matches.map((p) => p.children[0].value);
 }
 
 function end(node: Node): number {

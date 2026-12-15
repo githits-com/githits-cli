@@ -422,7 +422,8 @@ def compare_init(commands):
         result = detect("--project --no-guidance")
         for agent_id in ("pi", "claude-code"):
             entry = next(agent for agent in result["agents"] if agent["id"] == agent_id)
-            assert entry["status"] == "needs_setup" and entry["setupProfile"] == "local", entry
+            assert entry["status"] == "probe_failed" and "lists `githits` twice" in entry["reason"], entry
+            assert agent_id not in result["actionableIds"]
         shared.unlink()
         # A failed settings read omits one scope from an otherwise successful list.
         pi = binaries / ("pi.cmd" if os.name == "nt" else "pi")
@@ -562,6 +563,15 @@ exit 0
 """)
                 if scenario == "pi-late-encoding":
                     stub.write_text(stub.read_text().replace("echo '{private-sentinel'", "printf '\\377'"))
+                stub.chmod(0o755)
+            if scenario in ("repeated", "variants"):
+                config = selected / ".kiro/settings/mcp.json"
+                config.parent.mkdir(parents=True)
+                first = "GitHits" if scenario == "variants" else "githits"
+                config.write_text('// retained\n{"mcpServers":{"' + first + '":{"command":"custom"},"githits":{"url":"https://mcp.githits.com"}}}')
+            if scenario == "mixed-keys":
+                stub = binaries / "codex"
+                stub.write_text("#!/bin/sh\nexit 0\n")
                 stub.chmod(0o755)
             if scenario == "key":
                 if ids == "cursor":
@@ -730,6 +740,21 @@ exit 0
                     assert proc.returncode == 1 and not (home / "installed").exists()
                     assert not (home / ".pi/agent/mcp.json").exists()
                     assert "pi list" in proc.stdout.decode()
+                if scenario == "mixed-keys" and not structured:
+                    assert proc.returncode == 0
+                    lines = " ".join(proc.stdout.decode().split())
+                    for key, agent in [("GitHits", "Cursor"), ("githits", "Codex CLI")]:
+                        assert f'Configured MCP server "{key}": remote MCP at https://mcp.githits.com for {agent}' in lines, lines
+                if scenario in ("repeated", "variants"):
+                    if scenario == "variants" and ("--remote" in flags or "--local" in flags):
+                        assert proc.returncode == 0 and list(json.loads(config.read_text().splitlines()[1])["mcpServers"]) == ["GitHits"]
+                    else:
+                        assert proc.returncode == 1 and before == after
+                        message = json.loads(proc.stdout)["outcomes"][0]["message"] if structured else proc.stdout.decode()
+                        reason = "lists `githits` twice" if scenario == "repeated" else "contains both `GitHits` and `githits`"
+                        assert reason in " ".join(message.split()) and "Nothing was changed." in " ".join(message.split())
+                        retry = "npx -y githits@latest init --project --install-agents kiro" + flags.replace("--project", "") + (" --json" if structured else "")
+                        assert retry in [line.strip() for line in message.splitlines()], message
                 if scenario in ("key", "adapter-key"):
                     assert proc.returncode == 0 and not (home / "added").exists(), (ids, run)
                     data = config.read_text()
@@ -796,6 +821,11 @@ exit 0
         ("cursor,junie", "", "invalid"), ("cursor", "--no-guidance", ""),
         ("cursor", "--guidance", "key"), ("hermes-agent", "--no-guidance", "key"),
         ("kiro", "--project --no-guidance", "key"),
+        ("kiro", "--project", "repeated"),
+        ("kiro", "--project --remote --no-guidance", "repeated"),
+        ("kiro", "--project --no-guidance", "variants"),
+        ("kiro", "--project --local --no-guidance", "variants"),
+        ("kiro", "--project --remote --no-guidance", "variants"),
         ("kiro", "--project --local --no-guidance", "key"),
         ("kiro", "--project --remote --no-guidance", "key"),
         ("cursor", "--project --guidance", "guidance"),
@@ -822,6 +852,7 @@ exit 0
                       ("pi,claude-code", "--project --no-guidance", "adapter-key"),
                       ("pi", "--no-guidance", "adapter-key"),
                       ("codex-cli", "--no-guidance", "key"),
+                      ("cursor,codex-cli", "--remote --no-guidance", "mixed-keys"),
                       ("gemini-cli,claude-code", "--no-guidance", "verify"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "command"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "multiline"),

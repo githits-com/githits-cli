@@ -27,6 +27,7 @@ pub enum Error {
     Unsupported,
     Read(io::Error),
     InvalidUtf8,
+    Duplicates(Vec<String>),
     InvalidConfig(Option<String>),
     Disabled,
     Dangling { link: PathBuf, target: PathBuf },
@@ -227,7 +228,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
 
 pub(super) fn verify(route: &Route<'_>, change: Change, expected: Check) -> Result<Change, Error> {
     let (observed, detail) = match fs::read_to_string(&route.path) {
-        Ok(text) => match super::inspect(false, route, &text) {
+        Ok(text) => match super::inspect(false, route, &text, None) {
             Ok(result) => (result.check(), None),
             Err(reason) => (Check::ProbeFailed, Some(Diagnostic::Syntax(reason))),
         },

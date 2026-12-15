@@ -420,6 +420,25 @@ pub(super) fn file_issue(
     };
     let detail = unchanged.map(|msg| format!("{msg} ")).unwrap_or_default();
     Some(match error {
+        file::Error::Duplicates(keys) => {
+            if let [first, second] = keys.as_slice() {
+                let conflict = if first == second {
+                    format!("lists `{first}` twice")
+                } else {
+                    format!("contains both `{first}` and `{second}`")
+                };
+                format!("`{name}` {conflict}. {detail}Remove one GitHits entry")
+            } else {
+                let names = keys
+                    .iter()
+                    .map(|k| format!("`{k}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "`{name}` lists multiple GitHits entries ({names}). {detail}Keep only one GitHits entry"
+                )
+            }
+        }
         file::Error::InvalidUtf8 => {
             format!("`{name}` is not valid UTF-8 text. {detail}Save it as UTF-8")
         }

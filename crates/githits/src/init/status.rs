@@ -1,6 +1,7 @@
 //! Read-only MCP probes and per-host transport selection.
 
 use super::config::Inspection::{self, Status};
+use super::config::Selection;
 use super::config::file::Error as FileError;
 use super::{Available, Catalog, Host, Method, Paths, Profile, Route, Scope, config};
 use regex::Regex;
@@ -96,7 +97,12 @@ impl Catalog {
         } else {
             None
         };
-        let mut result = probe(id, host, paths, &route).await;
+        let mode = if requested.is_none() {
+            Selection::Preserve
+        } else {
+            Selection::Migrate
+        };
+        let mut result = probe(id, host, paths, &route, mode).await;
         let initial = result.inspection.check();
         if route.directory_url.is_some() {
             scan.state = State::Manual {
@@ -107,25 +113,27 @@ impl Catalog {
             };
             return scan;
         }
-        // A missing exact Codex user key may hide a differently cased
-        // TOML entry. Ignore the extra file probe unless it proves a repair.
-        let codex_miss =
-            id == "codex-cli" && scope == Scope::User && initial == Check::NotConfigured;
-        if requested.is_none() && !route.http && (initial == Check::NonCanonical || codex_miss) {
+        // An exact Codex lookup cannot see another spelling in TOML.
+        // Check for duplicates and, on absence, a repairable hosted entry.
+        let codex_lookup = id == "codex-cli"
+            && scope == Scope::User
+            && matches!(initial, Check::NotConfigured | Check::Configured);
+        if requested.is_none() && !route.http && (initial == Check::NonCanonical || codex_lookup) {
             let remote = self
                 .route(host, paths, scope, Profile::Remote)
                 .expect("same scope as local route");
-            let alternate = probe(id, host, paths, &remote).await;
-            if alternate.inspection == Inspection::KeyRepair
-                || (!codex_miss && alternate.inspection == Status(Check::Configured))
+            let alternate = probe(id, host, paths, &remote, mode).await;
+            if (initial != Check::Configured && alternate.inspection == Inspection::KeyRepair)
+                || (!codex_lookup && alternate.inspection == Status(Check::Configured))
             {
                 scan.profile = Profile::Remote;
                 result = alternate;
-            } else if !codex_miss
-                && matches!(
-                    alternate.inspection.check(),
-                    Check::Disabled | Check::ProbeFailed
-                )
+            } else if matches!(alternate.issue, Some(FileError::Duplicates(_)))
+                || !codex_lookup
+                    && matches!(
+                        alternate.inspection.check(),
+                        Check::Disabled | Check::ProbeFailed
+                    )
             {
                 result = alternate;
             }
@@ -151,11 +159,11 @@ impl Catalog {
 }
 
 pub(super) fn file(id: &str, route: &Route<'_>) -> Check {
-    inspect_file(id, route).inspection.check()
+    inspect_file(id, route, None).inspection.check()
 }
 
 // A dangling link has no entry to remove, but setup cannot write through it.
-fn inspect_file(id: &str, route: &Route<'_>) -> ProbeResult {
+fn inspect_file(id: &str, route: &Route<'_>, selection: Option<Selection>) -> ProbeResult {
     let start = std::time::Instant::now();
     trace!(
         "probe:start agent={id} phase=check path={}",
@@ -168,6 +176,7 @@ fn inspect_file(id: &str, route: &Route<'_>) -> ProbeResult {
                 id == "claude-code" && route.method == Method::Cli,
                 route,
                 &text,
+                selection,
             )
             .unwrap_or_else(|error| {
                 detail = Some(config::file::Diagnostic::Syntax(error));
@@ -187,6 +196,13 @@ fn inspect_file(id: &str, route: &Route<'_>) -> ProbeResult {
             (Status(Check::ProbeFailed), Some(FileError::InvalidUtf8))
         }
         Err(_) => (Status(Check::ProbeFailed), None),
+    };
+    let (inspection, issue) = match inspection {
+        Inspection::Duplicates(keys) => (
+            Status(Check::ProbeFailed),
+            Some(FileError::Duplicates(keys)),
+        ),
+        other => (other, issue),
     };
     let result = inspection.check();
     trace!(
@@ -211,7 +227,13 @@ fn inspect_file(id: &str, route: &Route<'_>) -> ProbeResult {
     }
 }
 
-async fn probe(id: &str, host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> ProbeResult {
+async fn probe(
+    id: &str,
+    host: &Host,
+    paths: &Paths<'_>,
+    route: &Route<'_>,
+    mode: Selection,
+) -> ProbeResult {
     if id == "codex-cli" && route.method == Method::Cli {
         let check = codex(host, paths, route)
             .await
@@ -222,7 +244,12 @@ async fn probe(id: &str, host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> P
             failure: (check == Check::ProbeFailed).then_some(FailedCheck::Codex),
         };
     }
-    inspect_file(id, route)
+    let file_route = route.method != Method::Cli || id == "amazon-q-cli";
+    inspect_file(
+        id,
+        route,
+        (file_route && route.directory_url.is_none()).then_some(mode),
+    )
 }
 
 async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Check> {

@@ -519,6 +519,18 @@ function serverValue(shape: string): Record<string, unknown> {
   }
 }
 
+function serverName(host: HostSpec, scope: InitSetupScope): string {
+  return (
+    (scope === "user" ? host.userServerName : undefined) ??
+    host.serverName ??
+    GITHITS_SERVER_NAME
+  );
+}
+
+export function agentServerName(id: string, scope: InitSetupScope): string {
+  return serverName(hosts[id as keyof typeof hosts], scope);
+}
+
 function fileConfig(
   fs: FileSystemService,
   host: HostSpec,
@@ -541,10 +553,7 @@ function fileConfig(
     ...(host.format && { format: host.format }),
     configPath,
     serversKey: host.key ?? "mcpServers",
-    serverName:
-      (!project ? host.userServerName : undefined) ??
-      host.serverName ??
-      GITHITS_SERVER_NAME,
+    serverName: serverName(host, scope),
     serverConfig: serverValue(shape),
   };
 }
@@ -1260,23 +1269,30 @@ async function scanSingleAgent(
     adapter && setup.method === "composite"
       ? { ...setup, steps: setup.steps.filter((step) => step.method !== "cli") }
       : setup;
+  // Raw definitions also serve uninstall. Only setup chooses a transport.
+  const selection =
+    agent.preserveTransport === undefined ||
+    (config.method === "cli" && agent.id !== "amazon-q-cli")
+      ? undefined
+      : { preserve: agent.preserveTransport, onDuplicates: onProblem };
   let checkStatus = await getSetupCheckStatus(
     transport(config),
     fs,
     execService,
     trace,
     onProblem,
+    selection,
   );
-  // Codex looks up the exact user key. A miss can still hide a case
-  // variant in TOML. Only a verified key repair overrides that absence.
-  const codexMiss =
+  // Codex only checks the exact user key. A successful lookup can hide
+  // a duplicate, and an absent key can hide a repairable hosted entry.
+  const codexLookup =
     agent.id === "codex-cli" &&
     scope === "user" &&
-    checkStatus === "not_configured";
+    (checkStatus === "not_configured" || checkStatus === "configured");
   if (
     agent.preserveTransport &&
     agent.mcpTransport !== "http" &&
-    (checkStatus === "non_canonical" || codexMiss)
+    (checkStatus === "non_canonical" || codexLookup)
   ) {
     const remote = resolveInitAgent(
       agentDefinitions.find((candidate) => candidate.id === agent.id)!,
@@ -1290,19 +1306,30 @@ async function scanSingleAgent(
         fs,
         execService,
         trace,
-        codexMiss ? undefined : onProblem,
-        () => {
-          repairKey = true;
-        },
+        codexLookup ? undefined : onProblem,
+        remoteConfig.method === "cli"
+          ? undefined
+          : {
+              preserve: true,
+              onDuplicates: onProblem,
+              onKeyRepair: () => {
+                repairKey = true;
+              },
+            },
       );
-      if (repairKey || (!codexMiss && remoteStatus === "configured")) {
+      if (scannedAgent.resolvedFileError?.kind === "duplicates")
+        checkStatus = "probe_failed";
+      else if (
+        (repairKey && checkStatus !== "configured") ||
+        (!codexLookup && remoteStatus === "configured")
+      ) {
         Object.assign(scannedAgent, remote, {
           resolvedSetupConfig: remoteConfig,
           resolvedSetupContext: setupContext,
         });
         checkStatus = remoteStatus;
       } else if (
-        !codexMiss &&
+        !codexLookup &&
         (remoteStatus === "disabled" || remoteStatus === "probe_failed")
       ) {
         checkStatus = remoteStatus;

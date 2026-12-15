@@ -186,52 +186,57 @@ pub(in crate::init) fn sections(
     }
 }
 
-fn summary(p: &Printer, result: &Install<'_>, installed: bool) {
-    let mut local = Vec::new();
-    let mut remote = Vec::new();
+fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, installed: bool) {
+    let mut groups = indexmap::IndexMap::new();
     let requested = result.requested();
     for a in result
         .agents
         .iter()
         .filter(|a| a.usable() && a.requested == requested)
     {
+        let key = catalog.hosts[a.id].server_name(result.options.scope);
+        let (local, remote) = groups
+            .entry(key)
+            .or_insert_with(|| (Vec::new(), Vec::new()));
         if a.hosted {
             remote.push(a.name);
         } else {
             local.push(a.name);
         }
     }
-    let mut parts = Vec::new();
-    if !local.is_empty() {
-        parts.push(format!(
-            "local stdio MCP command `{}` for {}",
-            INVOCATION.join(" "),
-            names(local)
-        ));
-    }
-    if !remote.is_empty() {
-        parts.push(format!(
-            "remote MCP at {DEFAULT_MCP_URL} for {}",
-            names(remote)
-        ));
-    }
-    if parts.is_empty() {
+    if groups.is_empty() {
         return;
     }
-    let verb = if installed {
-        "Configured MCP server \"githits\""
-    } else {
-        "MCP server \"githits\" already configured"
-    };
-    for (n, line) in p
-        .wrap(&format!("    {verb}: {}", parts.join("; ")))
-        .iter()
-        .enumerate()
-    {
-        if n == 0 {
-            println!("{} {}", p.style("✓", 32), &line[2..]);
+    for (key, (local, remote)) in groups {
+        let mut parts = Vec::new();
+        if !local.is_empty() {
+            parts.push(format!(
+                "local stdio MCP command `{}` for {}",
+                INVOCATION.join(" "),
+                names(local)
+            ));
+        }
+        if !remote.is_empty() {
+            parts.push(format!(
+                "remote MCP at {DEFAULT_MCP_URL} for {}",
+                names(remote)
+            ));
+        }
+        let verb = if installed {
+            format!("Configured MCP server \"{key}\"")
         } else {
-            println!("{line}");
+            format!("MCP server \"{key}\" already configured")
+        };
+        for (n, line) in p
+            .wrap(&format!("    {verb}: {}", parts.join("; ")))
+            .iter()
+            .enumerate()
+        {
+            if n == 0 {
+                println!("{} {}", p.style("✓", 32), &line[2..]);
+            } else {
+                println!("{line}");
+            }
         }
     }
     println!();
@@ -269,7 +274,7 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
                 "GitHits MCP was already configured."
             }
         );
-        summary(&p, result, installed);
+        summary(&p, catalog, result, installed);
     }
     println!();
     let project = result.options.scope == Scope::Project;
