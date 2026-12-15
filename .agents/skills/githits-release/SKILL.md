@@ -24,9 +24,20 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
 - Earlier requests for an end-to-end release do not satisfy the merge gate.
   After opening the PR, report its URL and check status, then stop and ask for
   merge approval. Do not enable auto-merge as a substitute for approval.
-- After the separate approval, merge only the approved PR. The successful
-  `Main` workflow will trigger publication, which may then be monitored to
-  completion.
+- Immediately before merging, fetch `origin/main` and tags again. Compare the
+  PR head and base with the reviewed commits. If main advanced, review every
+  intervening change and reconcile new fragments against the last published
+  versions. Update the PR and recheck affected surfaces before merging. Never
+  apply the bump a second time to an already prepared version.
+- After approval, merge only the approved PR. Record its merge SHA. Wait for
+  the `Main` push run on that exact SHA to pass and verify that the merged
+  tree contains the reviewed release. A green run on a different commit
+  cannot authorize a tag. Ask separately for approval to tag the named
+  packages at this SHA. Never move or replace a release tag.
+- Verify each pushed tag against that SHA. Obtain separate publication
+  approval for each package before dispatching its workflow from that tag.
+  Verify the run SHA and public npm `gitHead`. Use the commands
+  in `docs/implementation/release-process.md`. Record results on the PR.
 
 ## Release Checklist
 
@@ -34,7 +45,7 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
 - For root `githits` releases, bump `package.json` and `server.json`, then run `bun run plugins:generate` to update the native CLI version in `crates/githits/Cargo.toml` and `Cargo.lock` alongside `.plugin/plugin.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `gemini-extension.json`, the versioned portable/Antigravity `plugin.json`, and the versionless `mcp_config.json` adapter together.
 - For `@githits/mcp` releases, bump `packages/mcp/package.json` and its workspace version in `bun.lock` only when MCP package API, tool behavior, instructions, schemas, MCP auth/error behavior, or remote-server-facing public types changed.
 - For coordinated CLI and MCP releases, keep the MCP minor aligned with the CLI minor for discoverability. Start the first MCP release for a CLI minor at `X.Y.0`, then bump MCP patch for later MCP-package-visible changes in that CLI minor. Do not bump MCP for CLI-only changes.
-- After merge, the root release workflow and MCP release workflow both run from the successful `Main` workflow on `main`. The MCP workflow publishes only when `@githits/mcp@<version>` is not already on npm; use its manual `workflow_dispatch` path only for recovery or explicit dry runs.
+- Neither merge nor tag push publishes packages. The two workflows publish only by manual dispatch. The MCP workflow also validates PRs and defaults to a dry run on manual dispatch.
 - The root release workflow also publishes `server.json` to the official MCP registry as `com.githits/githits` after npm publishes `githits@<version>`. Treat the MCP registry entry as part of the root `githits` release, not the `@githits/mcp` package release.
 - Keep `server.json.version`, the npm package entry version in `server.json`, and root `package.json.version` aligned. The release workflow rewrites a temporary registry manifest from `package.json`, but the committed `server.json` should still reflect the intended next root release for review and local validation.
 - Keep root `package.json#mcpName` equal to `com.githits/githits`; npm registry ownership validation depends on the published package manifest matching `server.json.name`.

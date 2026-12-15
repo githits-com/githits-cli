@@ -2,10 +2,6 @@ name: MCP Package Release
 
 on:
   # checkov:skip=CKV_GHA_7: Boolean dry_run controls publication only; it does not change build inputs or commands.
-  workflow_run:
-    workflows: ["Main"]
-    types: [completed]
-    branches: [main]
   pull_request:
     branches: [main]
     paths:
@@ -17,6 +13,7 @@ on:
       - "packages/mcp/**"
       - "scripts/validate-public-packages.ts"
       - "scripts/publish-npm*"
+      - "scripts/verify-release-tag*"
       - "src/package-release-boundaries.test.ts"
       - "tsconfig.json"
   workflow_dispatch:
@@ -36,7 +33,6 @@ concurrency:
 jobs:
   validate:
     name: MCP package validation
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -73,20 +69,19 @@ jobs:
       - name: Validate public package artifacts and MCP publish dry-run
         run: bun run validate:packages:mcp-publish
 
-      - name: Reject non-main publish dispatch
-        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == false && github.ref != 'refs/heads/main'
+      - name: Reject a publish dispatch outside MCP release tags
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == false && !startsWith(github.ref, 'refs/tags/mcp-v')
         run: |
-          echo "::error::Publish dispatches must run from refs/heads/main"
+          echo "::error::Publish dispatches require an mcp-vX.Y.Z tag"
           exit 1
 
   publish:
     name: Publish MCP package
-    if: |
-      (github.event_name == 'workflow_dispatch' && inputs.dry_run == false && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run == false && startsWith(github.ref, 'refs/tags/mcp-v')
     needs: validate
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
       id-token: write
     steps:
@@ -94,6 +89,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Verify release tag and Main run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verify-release-tag.sh @githits/mcp
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -133,26 +133,9 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
           if npm view "@githits/mcp@$VERSION" version >/dev/null 2>&1; then
-            NPM_PUBLISHED=true
             echo "npm_published=true" >> "$GITHUB_OUTPUT"
           else
-            NPM_PUBLISHED=false
             echo "npm_published=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          TAG_EXISTS=false
-          TAG_REF="refs/tags/$TAG"
-          if git rev-parse --verify "$TAG_REF^{commit}" >/dev/null 2>&1; then
-            TAG_EXISTS=true
-            TAG_COMMIT=$(git rev-parse "$TAG_REF^{commit}")
-            HEAD_COMMIT=$(git rev-parse HEAD)
-            if [ "$NPM_PUBLISHED" != "true" ] && [ "$TAG_COMMIT" != "$HEAD_COMMIT" ]; then
-              echo "::error::Existing tag $TAG points to $TAG_COMMIT, not HEAD $HEAD_COMMIT"
-              exit 1
-            fi
-            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
           fi
 
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -160,20 +143,6 @@ jobs:
           else
             echo "release_exists=false" >> "$GITHUB_OUTPUT"
           fi
-
-          if [ "$NPM_PUBLISHED" = "true" ]; then
-            if [ "$TAG_EXISTS" != "true" ]; then
-              echo "::error::@githits/mcp@$VERSION is already published, but $TAG is missing. Refusing to mint an unverifiable release tag."
-              exit 1
-            fi
-          fi
-
-      - name: Create MCP git tag
-        if: steps.mcp_version.outputs.tag_exists == 'false'
-        run: |
-          TAG="${{ steps.mcp_version.outputs.tag }}"
-          git tag "$TAG" HEAD
-          git push origin "refs/tags/$TAG"
 
       # Authentication via npm Trusted Publishing (OIDC).
       # Configure npm trusted publishing for package @githits/mcp with:

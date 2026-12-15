@@ -32,7 +32,7 @@ interface WorkflowFile {
 }
 
 describe("GitHub Actions supply-chain pins", () => {
-  it("pins third-party actions and Bun 1.4.4 without widening token permissions", async () => {
+  it("pins third-party actions, Bun 1.4.4 and per-job token permissions", async () => {
     const workflowDirectory = join(
       import.meta.dir,
       "..",
@@ -109,6 +109,7 @@ describe("GitHub Actions supply-chain pins", () => {
         );
       } else if (privilegedJob !== undefined) {
         expect(jobs[privilegedJob]?.permissions).toEqual({
+          actions: "read",
           contents: "write",
           "id-token": "write",
         });
@@ -124,7 +125,7 @@ describe("GitHub Actions supply-chain pins", () => {
       }
 
       if (workflowName === "release.yml") {
-        expect(Object.keys(workflow.on ?? {}).sort()).toEqual(["workflow_run"]);
+        expect(Object.keys(workflow.on ?? {})).toEqual(["workflow_dispatch"]);
       }
     }
   });
