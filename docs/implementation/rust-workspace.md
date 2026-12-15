@@ -107,6 +107,16 @@ exports to register, execute and format `pkg_info` with a mock API.
 API problems use typed codes and recovery fields. Validation errors include
 the public problem reason when present and its code in `details.apiCode`.
 
+The `githits_api::advisory` module reads source advisory IDs independently
+of package-version assessments. `AdvisoryRequest::new` trims and validates
+one case-sensitive ID before authentication. `AdvisoryApi::advisory` returns
+one page of whole package groups from `GET /v1/vulnerabilities/{id}`.
+The caller supplies an optional group limit (1–8, default 5) and the original
+opaque cursor. Preserve source evidence, imported associations and coverage
+separately. An empty page does not establish safety. Lookup problems carry
+public diagnostics and any ambiguity candidates alongside the common
+problem fields.
+
 The binary supplies API client attribution when it opens a client. For MCP
 tools, it scopes the agent identity supplied by `rmcp` to the current tool
 future. Modern clients provide it per request and legacy clients provide it
