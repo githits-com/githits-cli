@@ -1172,14 +1172,20 @@ out of the transport-neutral tool library.
        In `src/container.ts` give init its own composition from the same
        local dependencies and credential provider. Share the existing
        token lookup and missing-session metadata cleanup with direct CLI
-       requests. Keep the setup refresh policy and save warning. Skip
+       requests. Move the setup-only refresh policy and save warning
+       options to the new factory and its tests. Skip
        the search and source factories. Keep direct requests validating
        both endpoints before token resolution and automatic sign-in.
        Preserve proxy, environment and MCP namespace checks for terminal
        sign-in and the existing bypass for skipped or hosted-only setup.
        Test each unused malformed URL independently in the container and
        built CLI with isolated home, synthetic override and repeated
-       Cline setup. Verify the MCP URL still matters, direct requests
+       Cline setup. With file storage and each bad endpoint, check
+       setup with an expired session missing its client returns no
+       usable session and clears stale metadata without fetching. With
+       a session due for refresh and a client present, direct requests
+       must report each URL error without fetching or touching session
+       files or metadata. Verify the MCP URL still matters, direct requests
        still reject invalid endpoints, and local MCP and staged setup
        keep their existing validation order. Update the configuration
        contract and add a CLI patch fragment.
