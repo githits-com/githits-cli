@@ -103,6 +103,7 @@ import {
   executeSkillUninstall,
   getConfigUninstallCheckStatus,
   isSetupAlreadyConfigured,
+  linkProblem,
   mergeManagedBlock,
   type SetupResult,
   uninstallEncodingMessage,
@@ -2530,6 +2531,24 @@ async function runInstallAgentsMode(
   );
   const validation = validateInstallAgentIds(scan, requestedIds);
   if (!validation.ok) {
+    // A broken config directory can itself be the missing availability signal.
+    for (const agent of scan.notDetected) {
+      if (!requestedIds.includes(agent.id)) continue;
+      const config = getAgentSetupConfig(agent, fileSystemService, scope);
+      if (!config || agent.directoryUrl) continue;
+      for (const file of getConfigFileSetups(config)) {
+        const problem = await linkProblem(
+          file.configPath,
+          fileSystemService,
+        ).catch(() => undefined);
+        if (!problem) continue;
+        const retry = formatInstallCommand(requestedIds, scope, commandOptions);
+        const detail = `${problem}, then run setup again:`;
+        validation.message += options.json
+          ? `\n${detail}\n${retry} --json`
+          : `\n${wrapInitProse(detail).join("\n")}\n\n  ${retry}`;
+      }
+    }
     printInstallValidationFailure(validation, options.json);
     return;
   }
@@ -3242,10 +3261,15 @@ async function runProjectMcpUninstall(
   }
   console.log();
 
+  const retryCommand = `githits uninstall --project${options.yes ? " --yes" : ""}${options.keepGuidance ? " --keep-guidance" : ""}`;
   const checks = await Promise.all(
     projectPlan.configRemovals.map(async (setup) => ({
       setup,
-      check: await getConfigUninstallCheckStatus(setup, fileSystemService),
+      check: await getConfigUninstallCheckStatus(
+        setup,
+        fileSystemService,
+        retryCommand,
+      ),
     })),
   );
   const configured = checks.filter(
@@ -3382,7 +3406,11 @@ async function runProjectMcpUninstall(
   };
 
   for (const { setup } of configured) {
-    const result = await executeConfigFileUninstall(setup, fileSystemService);
+    const result = await executeConfigFileUninstall(
+      setup,
+      fileSystemService,
+      retryCommand,
+    );
     if (result.status === "removed") {
       summary.removed.push(setup.configPath);
       printProjectUninstallRow(
@@ -4012,6 +4040,7 @@ async function verifyAgentConfigured(
 /** These probe outcomes stop setup before any MCP writes. */
 function isSetupBlocked(agent: AgentDefinition): boolean {
   return (
+    !!agent.resolvedFileError ||
     agent.resolvedSetupCheckStatus === "disabled" ||
     agent.resolvedSetupCheckStatus === "probe_failed"
   );
@@ -4052,7 +4081,10 @@ async function executeAgentSetupWithVerification(
       changes: [],
     };
   }
-  if (agent.resolvedSetupCheckStatus === "probe_failed") {
+  if (
+    agent.resolvedFileError ||
+    agent.resolvedSetupCheckStatus === "probe_failed"
+  ) {
     const paths = setupConfigPaths(config, fileSystemService);
     const location = paths.length ? ` for ${paths.join(", ")}` : "";
     return {
@@ -4061,7 +4093,8 @@ async function executeAgentSetupWithVerification(
       message:
         agent.resolvedFileError ??
         `Configuration probe failed${location}. Check file permissions, syntax and the GitHits MCP entry. The existing configuration was left unchanged.`,
-      changes: [],
+      changes:
+        agent.resolvedSetupCheckStatus === "probe_failed" ? [] : undefined,
     };
   }
   let result =
@@ -4364,6 +4397,12 @@ async function installSelectedAgents(
       changes: result.changes,
     };
     if (result.retrySetup) {
+      if (commandOptions.guidanceRequested || agents.length > 1) {
+        outcome.message = result.message.replace(
+          "Nothing was changed.",
+          "The MCP configuration was left unchanged.",
+        );
+      }
       const retry = formatInstallCommand([agent.id], scope, commandOptions);
       outcome.message += ", then run setup again:";
       if (stagedOutput === "json") outcome.message += `\n${retry} --json`;

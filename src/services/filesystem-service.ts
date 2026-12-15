@@ -16,7 +16,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 /**
  * Service interface for file system operations.
@@ -128,7 +128,16 @@ export class FileSystemServiceImpl implements FileSystemService {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
       if (await this.isSymbolicLink(link)) {
-        return { link, target: resolve(dirname(link), await readlink(link)) };
+        // Follow intermediate links before normalizing for display. Collapsing
+        // a missing directory followed by ".." can point back at the link.
+        let target = link;
+        do {
+          const value = await readlink(target);
+          target = isAbsolute(value)
+            ? value
+            : `${dirname(target)}${sep}${value}`;
+        } while (await this.isSymbolicLink(target));
+        return { link, target: resolve(target) };
       }
       if (dirname(link) === link) return undefined;
     }

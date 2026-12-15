@@ -4215,7 +4215,10 @@ describe("configuration file recovery", () => {
               ? join(link, "config.json")
               : join(link, "nested", "config.json");
         const target = join(root, "missing");
-        await symlink(target, link, kind === "file" ? "file" : "dir");
+        if (kind === "file") {
+          await symlink(target, join(root, "middle"), "file");
+          await symlink(join(root, "middle"), link, "file");
+        } else await symlink(target, link, "dir");
         const before = await readlink(link);
         const fs = new FileSystemServiceImpl();
         const setup: ConfigFileSetup = {
@@ -4239,7 +4242,9 @@ describe("configuration file recovery", () => {
           "not_configured",
         );
         expect(await readlink(link)).toBe(before);
-        expect(await readdir(root)).toEqual(["link"]);
+        expect((await readdir(root)).sort()).toEqual(
+          kind === "file" ? ["link", "middle"] : ["link"],
+        );
       } finally {
         await rm(root, { recursive: true, force: true });
       }

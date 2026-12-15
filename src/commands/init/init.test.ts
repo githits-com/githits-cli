@@ -1687,6 +1687,97 @@ describe("initAction", () => {
     );
   });
 
+  for (const host of ["pi", "gemini"]) {
+    it(`stops before auth or native writes for a broken ${host} link`, async () => {
+      const fs = createFsWithDetection(["/repo"]);
+      fs.getCwd = mock(() => "/repo");
+      fs.danglingLink = mock(async (link: string) => ({
+        link,
+        target: "/missing",
+      }));
+      const execService = createMockExecService({
+        exec: mock(async (command: string, args: string[]) => {
+          const key = `${command} ${args.join(" ")}`;
+          if (key === `${lookupCommandFor()} ${host}`)
+            return { stdout: `/usr/bin/${host}\n`, stderr: "", exitCode: 0 };
+          return {
+            stdout: "",
+            stderr: "",
+            exitCode: key === "pi list" ? 0 : 1,
+          };
+        }),
+      });
+      const createLoginDeps = mock(createUnauthLoginDeps());
+      await initAction(
+        host === "pi"
+          ? { local: true, project: true, guidance: false, yes: true }
+          : {
+              remote: true,
+              installAgents: "gemini-cli",
+              guidance: false,
+              json: true,
+            },
+        {
+          fileSystemService: fs,
+          execService,
+          promptService: createMockPromptService(),
+          createLoginDeps,
+        },
+      );
+      expect(process.exitCode).toBe(1);
+      expect(getLogOutput().join("\n")).toContain("/missing");
+      expect(createLoginDeps).not.toHaveBeenCalled();
+      expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+      expect(
+        (execService.exec as ReturnType<typeof mock>).mock.calls.some(
+          ([cmd, args]) => cmd === host && args[0] !== "list",
+        ),
+      ).toBe(false);
+    });
+  }
+
+  it("explains an undetected broken Cursor directory without claiming detection", async () => {
+    const fs = createFsWithDetection([]);
+    fs.danglingLink = mock(async () => ({
+      link: "/home/test/.cursor",
+      target: "/missing",
+    }));
+    await initAction(
+      { installAgents: "cursor", json: true, remote: true, guidance: false },
+      {
+        fileSystemService: fs,
+        execService: createMockExecService(),
+        promptService: createMockPromptService(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(getErrorOutput().join("\n")).toContain("/missing");
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+  });
+
+  it("scopes broken config recovery when guidance is written", async () => {
+    const fs = createFsWithDetection(["/home/test/.cursor"]);
+    fs.danglingLink = mock(async (link: string) => ({
+      link,
+      target: "/missing",
+    }));
+    await initAction(
+      { installAgents: "cursor", json: true, remote: true },
+      {
+        fileSystemService: fs,
+        execService: createMockExecService(),
+        promptService: createMockPromptService(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    const result = JSON.parse(getLogOutput()[0] ?? "{}");
+    expect(result.guidance.status).toBe("success");
+    expect(result.outcomes[0].message).toContain(
+      "The MCP configuration was left unchanged.",
+    );
+  });
+
   it("sets up Pi project config through adapter and shared .mcp.json", async () => {
     const configFiles: Record<string, string> = {};
     const fs = createFsWithDetection(["/repo"], configFiles);
@@ -6684,6 +6775,29 @@ describe("initUninstallAction", () => {
     expect(normalizeHumanOutput()).toContain(
       "Done! GitHits guidance was removed from this project.",
     );
+  });
+
+  it("keeps project uninstall scope when retrying invalid text", async () => {
+    const fs = createFsWithDetection(["/repo"]);
+    fs.getCwd = mock(() => "/repo");
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string) => {
+      if (path === "/repo/.mcp.json") throw new InvalidUtf8Error(path);
+      return read(path);
+    });
+    await initUninstallAction(
+      { project: true, yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(getLogOutput().join("\n")).toContain(
+      "githits uninstall --project --yes --keep-guidance",
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
 
   it("leaves malformed project .mcp.json unchanged during uninstall", async () => {

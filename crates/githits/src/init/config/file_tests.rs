@@ -424,7 +424,8 @@ fn dangling_file_and_ancestor_links_are_not_overwritten() {
     let dir = tempfile::tempdir().unwrap();
     let link = dir.path().join(".config");
     let missing = dir.path().join("missing");
-    symlink("missing", &link).unwrap();
+    symlink("missing", dir.path().join("middle")).unwrap();
+    symlink("middle", &link).unwrap();
     for path in [
         link.clone(),
         link.join("config.json"),
