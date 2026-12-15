@@ -1794,7 +1794,7 @@ describe("authentication block context", () => {
     ]) as typeof f.deps.promptService.checkbox;
     const output = await f.run({ remote: true, guidance: true });
     expect(output).toContain(
-      "Setup completed with errors.\n\n  Open a new coding agent session",
+      "Setup completed with errors.\n\n  Next Steps\n  ----------\n  Open a new coding agent session",
     );
     expect(output).toContain(
       "\n\n  Complete sign-in in each tool:\n\n  Cursor\n",

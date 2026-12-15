@@ -194,6 +194,9 @@ describe("direct CLI setup", () => {
       expect(process.exitCode).toBe(1);
       expect(output).toContain("This file was left unchanged.");
       expect(output).toContain(
+        "Next Steps ---------- Open a new coding agent session to load the CLI skills.",
+      );
+      expect(output).toContain(
         `then run setup again: npx githits@latest init${project ? " --project" : ""} --skip-login`,
       );
       expect(output).not.toContain("--install-agents");
@@ -303,6 +306,7 @@ describe("direct CLI setup", () => {
     expect(f.fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(f.prompts.confirm).not.toHaveBeenCalled();
     expect(output).toContain("sign-in is still required");
+    expect(output).not.toContain("Open a new coding agent session");
     expect(output).not.toContain("CLI is ready");
     assertNoMcpCalls(f);
   });

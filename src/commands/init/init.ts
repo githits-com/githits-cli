@@ -5438,8 +5438,15 @@ async function runCliSkillsSetup(
     guidance.retryCommand = retry.join(" ");
   }
   printInstallOutcomeSections([], [], guidance, fs, useColors, scope, selected);
+  const reload = setupChanged([], guidance);
+  const reminder =
+    "  Open a new coding agent session to load the CLI skills.\n";
   if (!verified) {
     process.exitCode = 1;
+    if (reload) {
+      printSection("Next Steps", useColors);
+      printInitProse(reminder);
+    }
     return;
   }
   if (hasSharedGuidanceOutcome(guidance, fs, scope))
@@ -5457,7 +5464,7 @@ async function runCliSkillsSetup(
     );
     console.log(`    ${formatCommand(INTERACTIVE_LOGIN_COMMAND, useColors)}`);
   }
-  printInitProse("  Open a new coding agent session to load the CLI skills.\n");
+  if (reload) printInitProse(reminder);
 }
 
 /**
@@ -5948,10 +5955,9 @@ export async function initAction(
 
   const changesMade = setupChanged(outcomes, guidanceOutcome);
   if (failed > 0) {
-    if (changesMade) {
-      console.log();
-      printTerminalReload(setupScope);
-    }
+    if (changesMade || hostedAuth.remaining.length)
+      printSection("Next Steps", useColors);
+    if (changesMade) printTerminalReload(setupScope);
     if (printRemoteInstructions(hostedAuth.remaining))
       printTroubleshootingLink();
   } else if (
