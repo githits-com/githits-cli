@@ -5,6 +5,72 @@ changes use independent files under [`changes/`](changes/README.md) and are
 consolidated here only during release preparation. Dated, versioned sections
 are historical records and change only to correct blatant factual errors.
 
+## [githits 0.46.0] - 2026-12-15
+
+### Added
+
+- **Batch vulnerability checks** - Pass 2 to 30 exact releases together, for example `githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21`. Only `--verbose` and `--json` apply. Failed lookups set exit status 1 and retain the other results. Direct checks preserve order, duplicates and coverage gaps. Each position costs one lookup.
+- **Package vulnerability reports** - Show registry warnings and upstream security support for each selected release in single and batch reports, including end-of-life warnings when no advisories match. Preserve support evidence in JSON and distinguish registry withdrawal from an ordinary missing package.
+- **Package info and upgrade reviews** - Package info shows when upstream security support ends for the selected release and cites the source. Upgrade reviews warn when support has ended for either release. Use verbose or JSON output to compare available dates.
+
+### Changed
+
+- **Agent guidance** - The CLI and MCP guides explain when to batch exact versions and when to check each release separately.
+
+### Fixed
+
+- **Sign-in failures** - Errors identify the sign-in service when it times out or cannot be reached. Package tools return retryable `TIMEOUT` and `NETWORK` errors, with `details.timeoutMs` for local deadlines. Malformed refresh responses after a rejected token return `PROTOCOL_ERROR` with support guidance in `details.action`.
+- **Configuration errors** - Invalid proxy and service URLs return `INVALID_ARGUMENT`. Research preserves the requested JSON error format when progress setup fails.
+- **Research** - Timeouts explain that a request may still use credits and identify any IDs to include when contacting support. Access denials explain how to check project access and personal terms.
+- **Unsaved sign-ins** - When a refreshed sign-in cannot be saved, `settings terms accept --json` reports `token_refreshed: false` with the cause and sign-in guidance. Local MCP logs a `githits.auth` warning independently of keychain wait progress. On MCP 2026-07-28, clients must request logs to receive either notice as a log.
+- **Sign-in recovery** - The CLI validates arguments and session IDs before starting sign-in or refreshing credentials. It replaces an unusable callback only after sign-in succeeds. Missing saved client details return `AUTH_REQUIRED` with recovery instructions. Help and diagnostics use plain language.
+- **Setup detection** - Guided setup leaves disabled or unreadable tools unchecked and explains recovery. Explicit selection and `--yes` still report failures. Claude Code detection recognizes comments and disabled servers. Claude Desktop gets a manual directory step. Unknown init actions return structured JSON errors.
+- **Configuration edits** - Setup and uninstall preserve unrelated JSON, JSONC and Hermes YAML settings, formatting, comments and line endings. Codex cleanup keeps comments on other inline TOML servers. Hermes writes valid compact entries.
+- **Pi setup** - Adapter installation preserves hosted connections unless local setup is requested. User checks distinguish project packages. Incomplete checks no longer imply installation or removal succeeded. Uninstall leaves an unchecked adapter alone and explains recovery. Open a new agent session after changes.
+- **Sign-in after staged setup** - `init --install-agents` keeps sign-in steps for working hosted connections when another tool fails. It checks GitHits CLI sign-in only for usable local MCP changes, explains invalid token overrides and recommends `login --force` if a refreshed session could not be saved. Claude Desktop setup shows the required directory action without claiming installation succeeded.
+- **MCP setup** - When only the server name's capitalization differs from the expected hosted entry, setup repairs the name in your configuration file and keeps the hosted connection. Codex and Amazon Q replace a differently capitalized local setup entry instead of adding a second server. Setup tells you which duplicate entries to resolve before writing and shows the actual server name for each host.
+- **Setup and removal checks** - When GitHits cannot check an agent, it names the command or file to check and shows how to retry. Staged setup distinguishes a failed installation from a change it could not confirm.
+- **Agent setup commands** - Make the Amazon Q setup command safe to paste by passing each launch argument separately. Report an already absent Codex MCP server as unchanged during uninstall.
+- **Agent setup** - Setup and uninstall preserve permissions on agent configuration and instruction files and leave broken links and invalid UTF-8 untouched. Setup explains how to repair the file and retry.
+- **Agent guidance** - Setup and uninstall preserve unrelated Markdown, line endings and shared skills. Setup keeps skill links intact and explains how to repair a missing target. Uninstall keeps linked instruction files usable and removes selected skill links without deleting the linked copy.
+- **Setup detection** - Wrap the list of undetected tools to the terminal width and ask for confirmation when only one tool needs setup.
+- **Research** - Pressing Ctrl-C after submitting a question now warns that the request may still use credits and shows available IDs for support. The CLI still exits with status 130. JSON now reports `CANCELLED` with `retryable: false` for an interrupted pending answer.
+- **Token refresh errors** - `githits auth token` now reports OAuth outages and rate limits with retry guidance instead of asking you to sign in again.
+- **Authentication** - When `auth status` or `auth token` clears a rejected session, `doctor` can explain why.
+- **Doctor** - Explain why a keychain session was cleared even if an old file token remains. Recommendations wrap to the terminal width and keep commands together.
+- **Keychain cleanup** - Linux file-mode logout warns when duplicate credentials need manual removal. On Windows, sign-in stops if it cannot locate old credential chunks before a timeout, keeping them reachable for logout.
+- **Sign-in diagnostics** - If GitHits returns an incomplete sign-in response, the CLI now explains when to contact support. An invalid `GITHITS_ENV` tells you how to fix the setting without suggesting another login.
+- **Local MCP** - Discover tools and read `quick_start` even with invalid proxy or service URL settings. The affected tool reports the configuration error when it needs the network.
+- **Interactive prompts** - Ctrl-C exits with shell status 130 without a stack trace. Declining a confirmation or pressing Ctrl-D still exits successfully.
+- **Interactive confirmation** - Ctrl-D declines Terms acceptance and cancels interactive setup without a Node warning or configuration changes.
+- **CLI progress** - Keep progress animations on one terminal row, including when a Research label contains wide characters or the pane resizes.
+- **Startup errors** - Timeout messages wrap to the stderr width. CLI debug mode includes stack traces in text output while JSON remains machine-readable.
+- **TypeScript version import** - NodeNext projects can import `version` from `githits` without JSON module errors.
+
+### Security
+
+- **Configuration privacy** - Keep configuration snippets and rejected storage values out of GitHits error messages. Setup, uninstall and GitHits settings errors show the file and available syntax locations without quoting its contents. An unreadable settings file no longer silently selects a different sign-in store.
+
+## [@githits/mcp 0.46.0] - 2026-12-15
+
+### Added
+
+- **Batch vulnerability checks** - Pass 1 to 30 exact releases in `pkg_vulns` with `targets`. Only `verbose` and `format` apply. Use `target` for filters, details or transitive checks. Custom service providers can implement `packageVulnerabilitiesBatch` to enable batches. Direct checks preserve order, duplicates and coverage gaps. Each position costs one lookup.
+- **Package vulnerability reports** - Show registry warnings and upstream security support for each selected release in single and batch reports, including end-of-life warnings when no advisories match. Preserve support evidence in JSON and distinguish registry withdrawal from an ordinary missing package.
+- **Package info and upgrade reviews** - Package info shows when upstream security support ends for the selected release and cites the source. Upgrade reviews warn when support has ended for either release. Use verbose or JSON output to compare available dates.
+- **Client types** - `@githits/mcp/client` exports `ReportLifecycle`, `UpstreamSupport`, `VulnerabilityBatchParams`, `VulnerabilityBatchItem` and `VulnerabilityBatchAssessment`.
+
+### Changed
+
+- **Agent guidance** - The CLI and MCP guides explain when to batch exact versions and when to check each release separately.
+
+### Fixed
+
+- **Sign-in failures** - Errors identify the sign-in service when it times out or cannot be reached. Package tools return retryable `TIMEOUT` and `NETWORK` errors, with `details.timeoutMs` for local deadlines. Malformed refresh responses after a rejected token return `PROTOCOL_ERROR` with support guidance in `details.action`.
+- **Configuration errors** - Invalid proxy and service URLs return `INVALID_ARGUMENT`. Research preserves the requested JSON error format when progress setup fails.
+- **Research** - Timeouts explain that a request may still use credits and identify any IDs to include when contacting support. Access denials explain how to check project access and personal terms.
+- **Unsaved sign-ins** - Local MCP can log a `githits.auth` warning independently of keychain wait progress. On MCP 2026-07-28, clients must request logs to receive these notices.
+
 ## [githits 0.45.0] - 2026-12-14
 
 ### Added

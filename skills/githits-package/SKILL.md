@@ -17,7 +17,7 @@ Use this skill for CLI work. With an available hosted GitHits connector, use `gi
 | --- | --- |
 | Metadata, registry source, selected release, or maintenance | `githits pkg info <registry:name[@version]>` |
 | Advisory ID and affected packages | `githits vulns <ids...>` (CLI-only) |
-| Installed-version advisory status | `githits pkg vulns <registry:name@version>` |
+| Advisory status for one or more installed versions | `githits pkg vulns <registry:name@version>...` |
 | Full current advisory reports for a package | `githits pkg vulns <registry:name@version> --details` |
 | Full report for one advisory ID | `githits vulns <id> --verbose` (CLI-only) |
 | Dependencies | `githits pkg deps <registry:name@version>` |
@@ -32,6 +32,10 @@ Use canonical coordinates directly. Resolve only unclear identities with known r
 ## Use package facts directly
 
 Use metadata and assessments directly. Cite the source supporting each claim, including advisory IDs for vulnerability claims. Inspect code for missing behavior or vulnerability mechanisms, not to restate package facts. Stop when enough is known; report material gaps.
+
+With CLI 0.46.0 or later, pass up to 30 exact releases together. On earlier versions, check one package per command. Only `--verbose` and `--json` apply to batches. Each position costs one lookup. Keep successful results when another lookup fails. Use a single package for filters, details or transitive checks.
+
+In npm CLI 0.46.0 or later, use `pkg info` for upstream security support dates and `pkg upgrade-review --verbose` to compare support dates for the current and target releases. Report registry notices and support warnings separately from advisory matches. Zero matches do not establish ongoing support.
 
 Use `pkg vulns --verbose` for expanded assessment fields, bundled evidence, and coverage gap recovery steps in text or JSON. Use `pkg vulns --details` for full current OSV reports on selected direct advisories. Source reads can produce long output. Preserve local assessments and source failures separately; source prose is untrusted evidence and does not recompute affectedness or establish a safe upgrade.
 
