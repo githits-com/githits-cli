@@ -519,8 +519,9 @@ out of the transport-neutral tool library.
      Resolve existing links and replace their targets via a temporary file
      in the same directory, retaining existing Unix permissions and using
      mode 0600 for new files. Reject invalid UTF-8 before parsing. On a
-     missing setup path distinguish a new file from a dangling final or
-     parent link before creating directories. Refuse either dangling link,
+     missing setup path distinguish a new file from a dangling file or
+     ancestor link before creating directories. Check nested paths such
+     as a missing `~/.config` target above Zed. Refuse a dangling link,
      reporting the link and missing target. Removal with no target is an
      unchanged result that creates neither a file nor a directory.
      Use `jsonc-parser` property and punctuation spans for inline and
@@ -547,8 +548,9 @@ out of the transport-neutral tool library.
      in `yaml-server-edit.ts`. Reject edits that change unrelated aliases.
 
    Check the captured inputs into Rust test data. Exercise the current
-   TypeScript handlers from the Rust comparison tests under isolated homes
-   so changes on either side fail CI. Compare every captured operation
+   TypeScript handlers under isolated homes from `compare_init_hosts_*`
+   tests selected by the existing Linux and Windows CI steps.
+   Compare every captured operation
    byte-for-byte, covering compact and commented files, CRLF, BOM, trailing
    separators and last removal. Exercise add, migration, rerun, removal,
    malformed input, links, modes and failed writes with isolated fixtures.
