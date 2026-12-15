@@ -629,11 +629,12 @@ out of the transport-neutral tool library.
      installed agent and never removes the global adapter. Selection,
      reporting and obsolete project marker cleanup belong to uninstall.
      File-only removals rely on persisted verification without a host
-     rescan. Reproduce two inherited Pi defects before a paired fix:
+     rescan. Correct two inherited Pi defects in native immediately:
      an absent adapter can exit 1 with “No matching package found for
      npm:pi-mcp-adapter”, and the post-removal composite scan accepts a
      still-listed adapter when the file entry is gone. Match that absence
-     message and verify the adapter separately in the paired change.
+     message and verify the adapter separately. Record both interim
+     differences in the comparisons until the paired TypeScript fix.
    - Compare both profiles and scopes with TypeScript factories and real
      handlers under isolated homes and stubs. Check ordered calls, file
      bytes, unchanged rows, stale scans, missing executables, adapter-only
