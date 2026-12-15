@@ -463,6 +463,7 @@ def compare_init(commands):
             compare("", tty=True)
         stub("codex")
         write(home / ".claude.json", '{"private":"never-log-this"}')
+        write(home / ".pi/agent/mcp.json", '{"private":"never-log-this","mcpServers":{"GitHits":{"url":"https://mcp.githits.com","lifecycle":"eager","directTools":true}}}')
         for cli in commands:
             result = subprocess.run([*cli, "init", "--detect-agents", "--json"], cwd=project,
                                     env={**env, "GITHITS_INIT_TRACE": "1"}, capture_output=True,
@@ -472,7 +473,11 @@ def compare_init(commands):
                           b"probe:start agent=codex-cli phase=check", b"exitCode=0",
                           b"agent:end agent=codex-cli status=probe_failed", b"scan:end elapsedMs="):
                 assert event in result.stderr, event
-            assert b"never-log-this" not in result.stderr
+            assert b"never-log-this" not in result.stderr + result.stdout
+            assert result.stderr.count(b"probe:start agent=pi phase=check path=") == 2
+            checks = [line for line in result.stderr.splitlines() if b"probe:end agent=pi phase=check" in line]
+            for status in (b"non_canonical", b"configured"):
+                assert any(b"result=" + status in line for line in checks), status
         print(f"PASS native init comparisons ({count} cases)")
 
 
@@ -671,6 +676,7 @@ exit 0
                     return text.replace(str(base), "<root>")
                 after = snapshot()
                 if scenario.startswith("post-encoding"):
+                    assert b"Open a new coding agent session" in proc.stdout
                     removed = "mcp remove" in (home / "calls").read_text()
                     assert removed == (scenario == "post-encoding-existing")
                     assert proc.returncode == 1 and b"Save it as UTF-8" in proc.stdout.replace(b"\n      ", b" ")
@@ -685,6 +691,7 @@ exit 0
                     assert "pi list" in proc.stdout.decode()
                 if scenario == "adapter":
                     assert proc.returncode == 0 and (home / "installed").read_text().splitlines() == ["install npm:pi-mcp-adapter"]
+                    assert proc.stdout.count(b"Open a new coding agent session") == (1 if run == 0 else 0)
                     path = str(config.relative_to(base))
                     assert before[path] == after[path]
                 if scenario in ("invalid", "empty", "encoding", "dangling", "folder"):

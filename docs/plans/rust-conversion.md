@@ -942,6 +942,13 @@ out of the transport-neutral tool library.
      explicit hosted substitution in the comparison harness and compare
      directly with native. Document the contract and add a CLI patch
      fragment.
+   - **Paired hosted key repair.** Both hosts currently choose local
+     transport when only the case of the hosted server key differs.
+     After the Pi adapter fix, preserve hosted transport for one exact
+     hosted value with a differently cased key on every file route,
+     including Claude Code project setup. Still classify it as needing
+     repair and write the canonical key. Keep duplicate, disabled,
+     custom-value and explicit migration behavior unchanged.
    - Expose the install and JSON flags in native help, document the
      staged command in the Rust workspace guide and add a native-only
      changes fragment with no npm impact.
@@ -962,6 +969,8 @@ out of the transport-neutral tool library.
    interactive profile, scope, agent, guidance and review prompts. Cover
    cancellation, empty selection, direct CLI skills without MCP probes,
    explicit guidance flags, login callback options and readiness reporting.
+   Keep the reload reminder after any command ran or file changed, even
+   for hosted connections and partial failures.
    Compare hosted status, per-command consent, sequential sign-in and
    rechecks using stubs only. Split hosted sign-in interaction into its own
    review if needed.

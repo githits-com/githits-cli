@@ -10,8 +10,8 @@ import {
 } from "./claude-user-config.js";
 import { traceInit, traceProbeEnd, traceProbeStart } from "./init-trace.js";
 import {
-  classifyConfigSetupContent,
   combineSetupStatuses,
+  configFileCheck,
   type FailedCheck,
   type FileProblem,
   type FileSetupCheck,
@@ -1278,7 +1278,7 @@ async function scanSingleAgent(
         transport(remoteConfig),
         fs,
         execService,
-        undefined,
+        trace,
         onProblem,
       );
       if (remoteStatus === "configured")
@@ -1403,25 +1403,6 @@ function getGeminiConfig(
   remote = false,
 ): ConfigFileSetup {
   return fileConfig(fs, hosts["gemini-cli"], "user", remote);
-}
-
-function configFileCheck(
-  config: ConfigFileSetup,
-  alternate?: Record<string, unknown>,
-): FileSetupCheck {
-  return {
-    kind: "file",
-    path: config.configPath,
-    evaluateContent: (content, onInvalid) => {
-      const status = classifyConfigSetupContent(config, content, onInvalid);
-      return status === "non_canonical" && alternate
-        ? classifyConfigSetupContent(
-            { ...config, serverConfig: alternate },
-            content,
-          )
-        : status;
-    },
-  };
 }
 
 function remoteSetup(

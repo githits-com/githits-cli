@@ -2457,6 +2457,18 @@ function failedSignInAdvice(outcomes: AgentOutcome[]): string {
   return advice.join(" ");
 }
 
+// Verification can fail after a command ran or a file was written.
+function setupChanged(
+  outcomes: AgentOutcome[],
+  guidance: GuidanceOutcome | null,
+): boolean {
+  return [...outcomes, guidance].some(
+    (outcome) =>
+      outcome?.changes?.some(({ change }) => change !== "unchanged") ??
+      outcome?.status === "success",
+  );
+}
+
 function printAgenticInstallJson(
   outcomes: AgentOutcome[],
   guidance: GuidanceOutcome | null,
@@ -2476,9 +2488,7 @@ function printAgenticInstallJson(
     targets.length > 0 && (mcpSetupRequested || hostManagedOnly);
   const usableRemoteAgents = usable.filter(usesHostedMcp);
 
-  const changesMade =
-    outcomes.some((outcome) => outcome.status === "success") ||
-    guidance?.status === "success";
+  const changesMade = setupChanged(outcomes, guidance);
   const cursorOnly = targets.length === 1 && targets[0]?.id === "cursor";
   const cursorConfigured = usable.some((agent) => agent.id === "cursor");
   let auth: Record<string, unknown> = {
@@ -2738,7 +2748,7 @@ async function runInstallAgentsMode(
   printManualActions(manualAgents, agents.length > 0);
   if (agents.length === 0) return;
   const installedAny = outcomes.some((outcome) => outcome.status === "success");
-  const changesMade = installedAny || guidance?.status === "success";
+  const changesMade = setupChanged(outcomes, guidance);
   console.log();
   if (failed.length === 0) {
     console.log(
@@ -3078,58 +3088,12 @@ function printSharedGuidanceRemovalVisibility(scope: InitSetupScope): void {
   console.log();
 }
 
-function printPostSetupNextSteps(
-  authStatus: InitAuthStatus,
-  useColors: boolean,
-  changesMade: boolean,
-  localAuthApplicable: boolean,
-): void {
-  const ready = shouldPrintReady(authStatus);
-  printSection(ready ? "Ready" : "Next Steps", useColors);
-  if (changesMade) {
-    printInitProse(
-      "  Open a new coding agent session so it reloads MCP configuration and any supporting instructions.",
-    );
-    console.log();
-  }
-  if (!localAuthApplicable) {
-    printInitProse(
-      "  GitHits MCP was unchanged; supporting guidance was repaired.",
-    );
-  } else if (ready) {
-    printReadyNextSteps();
-  } else if (authStatus === "failed_continue") {
-    printAuthRequiredNextSteps(useColors);
-  } else {
-    printAuthNotCheckedNextSteps(useColors);
-  }
-}
-
-function printProjectNextSteps(
-  authStatus: InitAuthStatus,
-  useColors: boolean,
-  changesMade: boolean,
-  localAuthApplicable: boolean,
-): void {
-  const ready = shouldPrintReady(authStatus);
-  printSection(ready ? "Ready" : "Next Steps", useColors);
-  if (changesMade) {
-    printInitProse(
-      "  Open a new coding agent session in this project so it loads the project config and any supporting instructions.",
-    );
-    console.log();
-  }
-  if (!localAuthApplicable) {
-    printInitProse(
-      "  GitHits MCP was unchanged for this project; supporting guidance was repaired.",
-    );
-  } else if (ready) {
-    printReadyNextSteps();
-  } else if (authStatus === "failed_continue") {
-    printProjectAuthRequiredNextSteps(useColors);
-  } else {
-    printProjectAuthNotCheckedNextSteps(useColors);
-  }
+function printTerminalReload(scope: InitSetupScope): void {
+  printInitProse(
+    scope === "project"
+      ? "  Open a new coding agent session in this project so it loads the project config and any supporting instructions."
+      : `  ${getAgenticReloadInstruction(scope)}`,
+  );
 }
 
 function printScopedNextSteps(
@@ -3141,14 +3105,23 @@ function printScopedNextSteps(
   remoteAgents: AgentDefinition[] = [],
   hostedAuthCompleted = false,
 ): void {
-  if (hostedAuthCompleted && !remoteAgents.length && !localAuthApplicable) {
-    printSection("Ready", useColors);
+  const hostedReady =
+    hostedAuthCompleted && !remoteAgents.length && !localAuthApplicable;
+  const ready = shouldPrintReady(authStatus);
+  printSection(
+    hostedReady || (!remoteAgents.length && ready) ? "Ready" : "Next Steps",
+    useColors,
+  );
+  if (changesMade) {
+    printTerminalReload(scope);
+    if (!remoteAgents.length) console.log();
+  }
+  if (hostedReady) {
     printInitProse("  GitHits sign-in is complete for the checked tools.");
     printTroubleshootingLink();
     return;
   }
   if (remoteAgents.length > 0) {
-    printSection("Next Steps", useColors);
     printRemoteInstructions(remoteAgents);
     if (localAuthApplicable) {
       console.log(
@@ -3171,20 +3144,21 @@ function printScopedNextSteps(
     printTroubleshootingLink();
     return;
   }
-  if (scope === "project") {
-    printProjectNextSteps(
-      authStatus,
-      useColors,
-      changesMade,
-      localAuthApplicable,
+  if (!localAuthApplicable) {
+    printInitProse(
+      scope === "project"
+        ? "  GitHits MCP was unchanged for this project; supporting guidance was repaired."
+        : "  GitHits MCP was unchanged; supporting guidance was repaired.",
     );
+  } else if (ready) {
+    printReadyNextSteps();
+  } else if (authStatus === "failed_continue") {
+    if (scope === "project") printProjectAuthRequiredNextSteps(useColors);
+    else printAuthRequiredNextSteps(useColors);
+  } else if (scope === "project") {
+    printProjectAuthNotCheckedNextSteps(useColors);
   } else {
-    printPostSetupNextSteps(
-      authStatus,
-      useColors,
-      changesMade,
-      localAuthApplicable,
-    );
+    printAuthNotCheckedNextSteps(useColors);
   }
 }
 
@@ -5972,7 +5946,12 @@ export async function initAction(
           cancelled: false,
         };
 
+  const changesMade = setupChanged(outcomes, guidanceOutcome);
   if (failed > 0) {
+    if (changesMade) {
+      console.log();
+      printTerminalReload(setupScope);
+    }
     if (printRemoteInstructions(hostedAuth.remaining))
       printTroubleshootingLink();
   } else if (
@@ -5986,7 +5965,7 @@ export async function initAction(
       setupScope,
       authStatus,
       useColors,
-      configured > 0 || guidanceOutcome?.status === "success",
+      changesMade,
       localAuthApplicable,
       hostedAuth.remaining,
       hostedAuth.authenticatedIds.length > 0,
@@ -6191,7 +6170,7 @@ function remoteInstructions(agents: AgentDefinition[]): string[] {
     agent.id === "cursor"
       ? [...CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS]
       : [
-          `${agent.name} uses ${CURSOR_REMOTE_MCP_URL}; authentication is managed by the host.`,
+          `${agent.name} connects to ${CURSOR_REMOTE_MCP_URL} and handles GitHits sign-in itself.`,
           ...(agent.remoteInstructions ?? []),
         ],
   );

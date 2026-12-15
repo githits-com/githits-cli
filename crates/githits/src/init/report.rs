@@ -64,7 +64,7 @@ pub(super) fn verification(id: &str, name: &str) -> Vec<String> {
         ];
     }
     vec![
-        format!("{name} uses {DEFAULT_MCP_URL}; authentication is managed by the host."),
+        format!("{name} connects to {DEFAULT_MCP_URL} and handles GitHits sign-in itself."),
         action(id, name),
         "Open a new agent session and verify that GitHits tools are available.".into(),
     ]

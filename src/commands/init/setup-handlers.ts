@@ -1005,25 +1005,23 @@ export async function isAlreadyConfigured(
   }
 }
 
-/** Classify native configuration without treating read/parse failure as absence. */
-export async function getConfigSetupCheckStatus(
+export function configFileCheck(
   config: ConfigFileSetup,
-  fs: FileSystemService,
-  onProblem?: ReportProblem,
-): Promise<SetupCheckStatus> {
-  let content: string;
-  try {
-    content = await fs.readFile(config.configPath, "strict");
-  } catch (error) {
-    return fileReadStatus(error, config.configPath, fs, onProblem);
-  }
-  let detail: string | undefined;
-  const status = classifyConfigSetupContent(config, content, (reason) => {
-    detail = reason;
-  });
-  if (status === "probe_failed")
-    onProblem?.({ kind: "file", path: config.configPath, detail });
-  return status;
+  alternate?: Record<string, unknown>,
+): FileSetupCheck {
+  return {
+    kind: "file",
+    path: config.configPath,
+    evaluateContent: (content, onInvalid) => {
+      const status = classifyConfigSetupContent(config, content, onInvalid);
+      return status === "non_canonical" && alternate
+        ? classifyConfigSetupContent(
+            { ...config, serverConfig: alternate },
+            content,
+          )
+        : status;
+    },
+  };
 }
 
 /** File and Claude user probes check enablement before comparing transports. */
@@ -1224,7 +1222,13 @@ export async function getSetupCheckStatus(
   onProblem?: ReportProblem,
 ): Promise<SetupCheckStatus> {
   if (config.method === "config-file") {
-    return getConfigSetupCheckStatus(config, fs, onProblem);
+    return dispatchSetupCheck(
+      configFileCheck(config),
+      fs,
+      execService,
+      trace,
+      onProblem,
+    );
   }
   if (config.method === "cli") {
     return config.check
