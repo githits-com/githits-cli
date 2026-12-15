@@ -1137,8 +1137,10 @@ out of the transport-neutral tool library.
        per attempt. Carry typed outcomes for an unavailable
        keychain, expired callback and unsaved browser sign-in from storage
        and login. For these three and ordinary failures keep guided Retry,
-       Continue and Cancel. Show recovery only after Continue and discard
-       it on a successful retry. An invalid override or unsaved refresh
+       Continue and Cancel. Ordinary failures keep recovery before the
+       prompt. For the three specific failures, show Next Steps only after
+       Continue and discard recovery on successful retry. An invalid
+       override or unsaved refresh
        goes straight to installation without retry or browser login.
        Preserve standalone login and staged output.
        - Show one warning in Sign in and one action in Next Steps, including
