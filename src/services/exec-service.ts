@@ -257,6 +257,9 @@ export class ExecServiceImpl implements ExecService {
       child.on("error", (error) => {
         if (options.signal?.aborted && error.name === "AbortError") {
           abortError = error;
+          // A launcher can leave a descendant holding the capture pipes.
+          child.stdout.destroy();
+          child.stderr.destroy();
           return;
         }
         settle(() => reject(error));

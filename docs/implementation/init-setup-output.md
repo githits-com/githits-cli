@@ -144,8 +144,12 @@ Ctrl-C during the native command stops the sequence on signal termination,
 exit 130 or Windows STATUS_CONTROL_C_EXIT (0xC000013A). A new interrupt
 during the post-login status check cancels that check and the sequence.
 TypeScript passes an AbortSignal to that probe and removes its SIGINT listener
-in a finally block. Both hosts keep installed configuration and print the
-remaining sign-in instructions.
+in a finally block. On abort it kills the captured process, closes its output
+pipes and waits for the process to close within the existing deadline. Neither
+host manages the full process tree. A detached descendant may keep the temporary
+working directory open on Windows, so directory cleanup is best effort.
+Both hosts keep installed configuration and print the remaining sign-in
+instructions.
 A host that consumes Ctrl-C itself and exits with another failure code remains
 unresolved and proceeds to the next explicit command selector. On Windows a
 `.cmd` shim may ask **Terminate batch job (Y/N)?**. The process service restores

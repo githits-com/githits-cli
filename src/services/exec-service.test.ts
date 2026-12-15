@@ -49,11 +49,15 @@ describe("ExecServiceImpl", () => {
             `
         process.on("SIGTERM", () => {});
         const write = require("node:fs").writeFileSync;
+        // A launcher may pass its pipes to a longer-lived native command.
+        require("node:child_process").spawn(process.execPath, [
+          "-e", "setTimeout(() => {}, 2000)"
+        ], { stdio: "inherit" });
         write("ready-" + process.pid, "");
         setTimeout(() => write("survived", ""), 2000);
       `,
           ],
-          { cwd, signal: controller.signal },
+          { cwd, signal: controller.signal, timeoutMs: 1500 },
         );
         await expect(probe).rejects.toMatchObject({ name: "AbortError" });
         const childPid = pid;
