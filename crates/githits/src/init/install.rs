@@ -154,6 +154,8 @@ pub(super) enum Status {
 #[serde(untagged)]
 pub(super) enum Change {
     File {
+        #[serde(rename = "replacedKey", skip_serializing_if = "Option::is_none")]
+        replaced_key: Option<String>,
         kind: &'static str,
         #[serde(serialize_with = "report_path")]
         path: PathBuf,
@@ -180,8 +182,11 @@ impl Change {
             change: if ran { "ran" } else { "unchanged" },
         }
     }
-    fn config(path: PathBuf, change: file::Change) -> Self {
+    fn config(path: PathBuf, change: file::Change, alias: Option<&str>) -> Self {
         Self::File {
+            replaced_key: alias
+                .filter(|_| change == file::Change::Updated)
+                .map(str::to_owned),
             kind: "config-file",
             path,
             change: match change {
@@ -207,6 +212,8 @@ pub(super) struct Agent<'a> {
     pub changes: Option<Vec<Change>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manual_action: Option<Manual<'a>>,
+    #[serde(skip)]
+    pub conflict: bool,
     #[serde(skip)]
     pub hosted: bool,
     #[serde(skip)]
@@ -394,6 +401,7 @@ async fn install_agent<'a>(
     let mut agent = Agent {
         id,
         name: &host.name,
+        conflict: matches!(scan.file_error, Some(file::Error::Duplicates(_))),
         hosted: host.http(scan.profile),
         requested: false,
         unconfirmed: false,
@@ -419,17 +427,26 @@ async fn install_agent<'a>(
     agent.requested = scan.state != State::Checked(Check::Configured);
     let retry = options.command(Some(id));
     let path = paths.display(&route.path);
-    let unchanged = if options.guidance || multiple {
-        "The MCP configuration was left unchanged."
-    } else {
-        "Nothing was changed."
+    let unchanged = |conflict: bool| {
+        if (options.guidance && !conflict) || multiple {
+            "The MCP configuration was left unchanged."
+        } else {
+            "Nothing was changed."
+        }
     };
     if let Some(error) = &scan.file_error {
         agent.status = Status::Failed;
         if scan.state == State::Checked(Check::ProbeFailed) {
             agent.changes = Some(vec![]);
         }
-        let (message, command) = file_failure(&route.path, error, paths, retry, unchanged, json);
+        let (message, command) = file_failure(
+            &route.path,
+            error,
+            paths,
+            retry,
+            unchanged(agent.conflict),
+            json,
+        );
         agent.message = Some(message);
         agent.retry = command;
         return agent;
@@ -450,7 +467,7 @@ async fn install_agent<'a>(
         agent.message = Some(format!("{problem} Retry with `{retry}{suffix}`."));
         return agent;
     };
-    if route.method != Method::ConfigFile {
+    if route.method != Method::ConfigFile && scan.local_alias.is_none() {
         let detail = match id {
             "codex-cli" => "codex mcp get githits --json".into(),
             "pi" => format!(
@@ -471,20 +488,29 @@ async fn install_agent<'a>(
         agent.changes = Some(
             plan.preview()
                 .map(|step| match step {
-                    Preview::File(path) => Change::config(path.into(), file::Change::Unchanged),
+                    Preview::File(path) => {
+                        Change::config(path.into(), file::Change::Unchanged, None)
+                    }
                     Preview::Command(command) => Change::command(command, false),
                 })
                 .collect(),
         );
         return agent;
     }
-    let result = plan.execute().await;
+    let mode = if options.profile.is_none() {
+        super::config::Selection::Preserve
+    } else {
+        super::config::Selection::Migrate
+    };
+    let result = plan.execute(mode).await;
     agent.changes = Some(
         result
             .changes
             .into_iter()
             .map(|change| match change {
-                executor::Change::File { path, change } => Change::config(path, change),
+                executor::Change::File { path, change } => {
+                    Change::config(path, change, scan.local_alias.as_deref())
+                }
                 executor::Change::Command { command, ran } => Change::command(command, ran),
             })
             .collect(),
@@ -502,7 +528,9 @@ async fn install_agent<'a>(
         }
         Outcome::VerificationFailed(state) => Some(verification(agent.name, state)),
         Outcome::FileFailed(error) => {
-            if route.method == Method::ConfigFile
+            agent.conflict = matches!(error, file::Error::Duplicates(_));
+            if !agent.conflict
+                && route.method == Method::ConfigFile
                 && agent.changes.as_ref().is_some_and(Vec::is_empty)
             {
                 agent.changes = None;
@@ -515,7 +543,7 @@ async fn install_agent<'a>(
             {
                 "The MCP configuration was left unchanged."
             } else {
-                unchanged
+                unchanged(agent.conflict)
             };
             let (message, command) =
                 file_failure(&route.path, &error, paths, retry, unchanged, json);
@@ -550,6 +578,7 @@ fn guidance(
         .changes
         .into_iter()
         .map(|item| Change::File {
+            replaced_key: None,
             kind: if item.skill { "skill" } else { "managed-block" },
             path: item.path,
             change: match item.effect {
@@ -648,26 +677,35 @@ pub(super) async fn run(
     if !json && !automatic.is_empty() {
         println!("Installing GitHits MCP:\n");
     }
-    let targets: Vec<_> = automatic
-        .iter()
-        .map(|&id| (id, scans[id].profile))
-        .collect();
+    let multiple = automatic.len() > 1;
     for id in automatic.into_iter().chain(manual) {
-        result.agents.push(
-            install_agent(
-                catalog,
-                paths,
-                options,
-                id,
-                &scans[id],
-                targets.len() > 1,
-                json,
-            )
-            .await,
-        );
+        result
+            .agents
+            .push(install_agent(catalog, paths, options, id, &scans[id], multiple, json).await);
     }
+    let targets: Vec<_> = result
+        .agents
+        .iter()
+        .filter(|a| a.manual_action.is_none() && !a.conflict)
+        .map(|a| (a.id, scans[a.id].profile))
+        .collect();
     if options.guidance {
-        result.guidance = Some(guidance(&targets, paths, options, result.base(paths), json));
+        let mut guidance = guidance(&targets, paths, options, result.base(paths), json);
+        if guidance.status == Status::Skipped
+            && result.agents.iter().any(|a| {
+                a.conflict
+                    && guidance::Plan::new(
+                        &[(a.id, scans[a.id].profile)],
+                        options.scope,
+                        result.base(paths),
+                        false,
+                    )
+                    .has_targets()
+            })
+        {
+            guidance.message = report::CONFLICT_GUIDANCE.into();
+        }
+        result.guidance = Some(guidance);
     }
     if !json {
         report::sections(catalog, paths, &result, &targets);
@@ -707,6 +745,7 @@ mod tests {
         Agent {
             id,
             name: id,
+            conflict: false,
             hosted,
             requested: status != Status::AlreadyConfigured,
             unconfirmed: false,
@@ -794,6 +833,6 @@ mod tests {
 fn report_non_utf8_project_path_after_a_write() {
     use std::os::unix::ffi::OsStrExt;
     let path = Path::new(std::ffi::OsStr::from_bytes(b"project\xff/mcp.json"));
-    let change = Change::config(path.to_owned(), file::Change::Created);
+    let change = Change::config(path.to_owned(), file::Change::Created, None);
     assert_eq!(json!(change)["path"], "project\u{fffd}/mcp.json");
 }

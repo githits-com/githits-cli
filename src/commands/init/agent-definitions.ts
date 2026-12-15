@@ -79,6 +79,7 @@ export type InitSetupMode = InitSetupProfile | "preserve";
  * Setup configuration for agents that need config file editing.
  */
 export interface ConfigFileSetup {
+  replacedKey?: string;
   method: "config-file";
   /** Absolute path to the config file */
   configPath: string;
@@ -519,6 +520,18 @@ function serverValue(shape: string): Record<string, unknown> {
   }
 }
 
+function serverName(host: HostSpec, scope: InitSetupScope): string {
+  return (
+    (scope === "user" ? host.userServerName : undefined) ??
+    host.serverName ??
+    GITHITS_SERVER_NAME
+  );
+}
+
+export function agentServerName(id: string, scope: InitSetupScope): string {
+  return serverName(hosts[id as keyof typeof hosts], scope);
+}
+
 function fileConfig(
   fs: FileSystemService,
   host: HostSpec,
@@ -541,10 +554,7 @@ function fileConfig(
     ...(host.format && { format: host.format }),
     configPath,
     serversKey: host.key ?? "mcpServers",
-    serverName:
-      (!project ? host.userServerName : undefined) ??
-      host.serverName ??
-      GITHITS_SERVER_NAME,
+    serverName: serverName(host, scope),
     serverConfig: serverValue(shape),
   };
 }
@@ -1260,39 +1270,109 @@ async function scanSingleAgent(
     adapter && setup.method === "composite"
       ? { ...setup, steps: setup.steps.filter((step) => step.method !== "cli") }
       : setup;
+  // Raw definitions also serve uninstall. Only setup chooses a transport.
+  let alias: string | undefined;
+  const selection =
+    agent.preserveTransport === undefined ||
+    (config.method === "cli" && agent.id !== "amazon-q-cli")
+      ? undefined
+      : {
+          preserve: agent.preserveTransport,
+          onDuplicates: onProblem,
+          onAlias: (name: string) => {
+            alias = name;
+          },
+        };
   let checkStatus = await getSetupCheckStatus(
     transport(config),
     fs,
     execService,
     trace,
     onProblem,
+    selection,
   );
-  if (agent.preserveTransport && checkStatus === "non_canonical") {
+  // Codex only checks the exact user key. A successful lookup can hide
+  // a duplicate, and an absent key can hide a repairable hosted entry.
+  const codexLookup =
+    agent.id === "codex-cli" &&
+    scope === "user" &&
+    (checkStatus === "not_configured" || checkStatus === "configured");
+  const codexMiss = codexLookup && checkStatus === "not_configured";
+  if (
+    agent.preserveTransport !== undefined &&
+    agent.mcpTransport !== "http" &&
+    (codexMiss ||
+      (agent.preserveTransport &&
+        (checkStatus === "non_canonical" || codexLookup)))
+  ) {
     const remote = resolveInitAgent(
       agentDefinitions.find((candidate) => candidate.id === agent.id)!,
       "remote",
     );
     const remoteConfig = getAgentSetupConfig(remote, fs, scope, setupContext);
     if (remoteConfig) {
+      let repairKey = false;
       const remoteStatus = await getSetupCheckStatus(
         transport(remoteConfig),
         fs,
         execService,
         trace,
-        onProblem,
+        codexLookup ? undefined : onProblem,
+        remoteConfig.method === "cli"
+          ? undefined
+          : {
+              preserve: agent.preserveTransport,
+              onDuplicates: onProblem,
+              onAlias: (key, exact) => {
+                alias = key;
+                repairKey = exact;
+              },
+            },
       );
-      if (remoteStatus === "configured")
+      if (scannedAgent.resolvedFileError?.kind === "duplicates")
+        checkStatus = "probe_failed";
+      else if (
+        (agent.preserveTransport &&
+          repairKey &&
+          checkStatus !== "configured") ||
+        (!codexLookup && remoteStatus === "configured")
+      ) {
         Object.assign(scannedAgent, remote, {
+          preserveTransport: true,
           resolvedSetupConfig: remoteConfig,
           resolvedSetupContext: setupContext,
         });
-      if (
-        remoteStatus === "configured" ||
-        remoteStatus === "disabled" ||
-        remoteStatus === "probe_failed"
-      )
         checkStatus = remoteStatus;
+      } else if (
+        (!codexLookup || (codexMiss && alias)) &&
+        (remoteStatus === "disabled" || remoteStatus === "probe_failed")
+      ) {
+        checkStatus = remoteStatus;
+        if (
+          codexMiss &&
+          remoteStatus === "probe_failed" &&
+          remoteConfig.method === "config-file"
+        )
+          scannedAgent.failedCheck = {
+            kind: "file",
+            path: remoteConfig.configPath,
+          };
+      }
     }
+  }
+  // The host add commands address exact names. Use the same user file as
+  // hosted setup to replace a single alias instead of adding a second server.
+  if (
+    alias &&
+    scannedAgent.resolvedSetupConfig?.method === "cli" &&
+    ((agent.id === "codex-cli" && codexMiss) || agent.id === "amazon-q-cli") &&
+    (checkStatus === "non_canonical" || checkStatus === "not_configured")
+  ) {
+    scannedAgent.resolvedSetupConfig = {
+      ...fileConfig(fs, hosts[agent.id], "user"),
+      replacedKey: alias,
+    };
+    checkStatus = "non_canonical";
   }
   if (adapterStatus)
     checkStatus = combineSetupStatuses([adapterStatus, checkStatus]);
@@ -1463,8 +1543,7 @@ function remoteSetup(
             ).status,
         }
       : configFileCheck(getGeminiConfig(fs, true), {
-          type: "http",
-          url: DEFAULT_MCP_URL,
+          alternate: { type: "http", url: DEFAULT_MCP_URL },
         });
   return { ...local, commands, check };
 }

@@ -55,7 +55,7 @@ export {
 
 import { hasInstructionLink, removableSkillFiles } from "./guidance-paths.js";
 import { traceProbeEnd, traceProbeStart } from "./init-trace.js";
-import { editJsonServer } from "./json-server-edit.js";
+import { editJsonServer, jsonServerNames } from "./json-server-edit.js";
 import {
   describeConfigAsUnchanged,
   formatCliCommand,
@@ -102,6 +102,12 @@ export type CommandSetupCheck = CommandSetupCheckFields & {
 /** Compatibility shape for existing command-check callers. */
 export type CliCheckCommand = CommandSetupCheckFields;
 
+interface ServerSelection {
+  preserve: boolean;
+  onDuplicates: (problem: FileProblem) => void;
+  onAlias?: (key: string, exact: boolean) => void;
+}
+
 /** A read-only file setup check with a pure content evaluator. */
 export interface FileSetupCheck {
   kind: "file";
@@ -109,6 +115,7 @@ export interface FileSetupCheck {
   evaluateContent: (
     content: string,
     onInvalid?: (detail: string) => void,
+    selection?: ServerSelection,
   ) => SetupCheckStatus;
 }
 
@@ -131,6 +138,7 @@ export type CliCheckStatus = SetupCheckStatus;
 
 /** Result of merging server config into an existing config file */
 export type MergeResult =
+  | { status: "duplicates"; keys: string[] }
   | { status: "added" | "updated"; content: string }
   | { status: "already_configured" }
   | { status: "parse_error"; error: string };
@@ -418,11 +426,16 @@ function getYamlServersMap(
   };
 }
 
+function conflictingNames(names: string[], preserve: boolean): boolean {
+  return names.length > 1 && (preserve || new Set(names).size !== names.length);
+}
+
 function mergeYamlServerConfig(
   existingContent: string,
   serversKey: string,
   serverName: string,
   serverConfig: Record<string, unknown>,
+  preserve: boolean,
 ): MergeResult {
   const parsed = parseYamlConfigDocument(existingContent);
   if (parsed.status === "error") {
@@ -437,6 +450,8 @@ function mergeYamlServerConfig(
   const matchingKeys = serversMap
     ? getYamlMatchingServerKeys(serversMap, serverName)
     : [];
+  if (conflictingNames(matchingKeys, preserve))
+    return { status: "duplicates", keys: matchingKeys.sort() };
   if (
     serversMap &&
     matchingKeys.length === 1 &&
@@ -808,6 +823,7 @@ export function mergeServerConfig(
   serverName: string,
   serverConfig: Record<string, unknown>,
   format: ConfigFileFormat = "json",
+  preserve = false,
 ): MergeResult {
   if (format === "yaml") {
     return mergeYamlServerConfig(
@@ -815,6 +831,7 @@ export function mergeServerConfig(
       serversKey,
       serverName,
       serverConfig,
+      preserve,
     );
   }
 
@@ -826,6 +843,16 @@ export function mergeServerConfig(
     };
   }
   const config = parsedConfig.value;
+
+  const conflict = duplicateServers(
+    existingContent,
+    format,
+    serversKey,
+    serverName,
+    config[serversKey],
+    preserve,
+  );
+  if (conflict) return { status: "duplicates", keys: conflict };
 
   // Get or create the servers section
   if (!(serversKey in config)) {
@@ -1007,13 +1034,22 @@ export async function isAlreadyConfigured(
 
 export function configFileCheck(
   config: ConfigFileSetup,
-  alternate?: Record<string, unknown>,
+  {
+    alternate,
+  }: {
+    alternate?: Record<string, unknown>;
+  } = {},
 ): FileSetupCheck {
   return {
     kind: "file",
     path: config.configPath,
-    evaluateContent: (content, onInvalid) => {
-      const status = classifyConfigSetupContent(config, content, onInvalid);
+    evaluateContent: (content, onInvalid, selection) => {
+      const status = classifyConfigSetupContent(
+        config,
+        content,
+        onInvalid,
+        selection,
+      );
       return status === "non_canonical" && alternate
         ? classifyConfigSetupContent(
             { ...config, serverConfig: alternate },
@@ -1037,11 +1073,31 @@ export function entryBlocker(
     : undefined;
 }
 
+// Use the original JSON members even when a later section masks them.
+// Setup checks both the initial scan and the bytes about to be edited.
+function duplicateServers(
+  content: string,
+  format: ConfigFileFormat | undefined,
+  section: string,
+  name: string,
+  servers: unknown,
+  preserve: boolean,
+): string[] | undefined {
+  const keys =
+    format === "yaml" || format === "toml"
+      ? isPlainObject(servers)
+        ? getMatchingServerKeys(servers, name)
+        : []
+      : jsonServerNames(content, section, name);
+  return conflictingNames(keys, preserve) ? keys.sort() : undefined;
+}
+
 /** Shared pure probe for config-file installs and native CLI configuration checks. */
 export function classifyConfigSetupContent(
   config: ConfigFileSetup,
   content: string,
   onInvalid?: (detail: string) => void,
+  selection?: ServerSelection,
 ): SetupCheckStatus {
   const parsed = parseConfigObjectForFormat(content, config.format);
   if ("error" in parsed) {
@@ -1049,9 +1105,31 @@ export function classifyConfigSetupContent(
     return "probe_failed";
   }
   const servers = parsed.value[config.serversKey];
+  if (selection) {
+    const conflict = duplicateServers(
+      content,
+      config.format,
+      config.serversKey,
+      config.serverName,
+      servers,
+      selection.preserve,
+    );
+    if (conflict) {
+      selection.onDuplicates({
+        kind: "duplicates",
+        path: config.configPath,
+        keys: conflict,
+      });
+      return "probe_failed";
+    }
+  }
   if (servers === undefined) return "not_configured";
   if (!isPlainObject(servers)) return "probe_failed";
   const keys = getMatchingServerKeys(servers, config.serverName);
+  // An exact-name CLI miss must still respect a disabled or malformed alias.
+  const [key] = keys;
+  if (keys.length === 1 && key && key !== config.serverName)
+    selection?.onAlias?.(key, deepEqual(servers[key], config.serverConfig));
   if (keys.length === 0) return "not_configured";
   for (const key of keys) {
     const entry = servers[key];
@@ -1075,9 +1153,8 @@ export function classifyConfigSetupContent(
     if (entry.args !== undefined && !isStringArray(entry.args))
       return "probe_failed";
   }
-  return keys.length === 1 &&
-    keys[0] === config.serverName &&
-    isEquivalentConfiguredValue(servers[config.serverName], config.serverConfig)
+  if (keys.length !== 1 || key !== config.serverName) return "non_canonical";
+  return isEquivalentConfiguredValue(servers[key], config.serverConfig)
     ? "configured"
     : "non_canonical";
 }
@@ -1220,6 +1297,7 @@ export async function getSetupCheckStatus(
   execService: ExecService,
   trace?: { agentId: string; phase: string },
   onProblem?: ReportProblem,
+  selection?: ServerSelection,
 ): Promise<SetupCheckStatus> {
   if (config.method === "config-file") {
     return dispatchSetupCheck(
@@ -1228,11 +1306,19 @@ export async function getSetupCheckStatus(
       execService,
       trace,
       onProblem,
+      selection,
     );
   }
   if (config.method === "cli") {
     return config.check
-      ? dispatchSetupCheck(config.check, fs, execService, trace, onProblem)
+      ? dispatchSetupCheck(
+          config.check,
+          fs,
+          execService,
+          trace,
+          onProblem,
+          selection,
+        )
       : "not_configured";
   }
 
@@ -1251,7 +1337,14 @@ export async function getSetupCheckStatus(
   const statuses: SetupCheckStatus[] = [];
   for (const step of config.steps) {
     statuses.push(
-      await getSetupCheckStatus(step, fs, execService, trace, onProblem),
+      await getSetupCheckStatus(
+        step,
+        fs,
+        execService,
+        trace,
+        onProblem,
+        selection,
+      ),
     );
   }
   return combineSetupStatuses(statuses);
@@ -1428,6 +1521,7 @@ export async function dispatchSetupCheck(
   execService: ExecService,
   trace?: { agentId: string; phase: string },
   onProblem?: ReportProblem,
+  selection?: ServerSelection,
 ): Promise<SetupCheckStatus> {
   if (check.kind === "command") {
     const status = await getCliCheckStatus(
@@ -1474,9 +1568,13 @@ export async function dispatchSetupCheck(
 
   try {
     let detail: string | undefined;
-    const status = check.evaluateContent(content, (reason) => {
-      detail = reason;
-    });
+    const status = check.evaluateContent(
+      content,
+      (reason) => {
+        detail = reason;
+      },
+      selection,
+    );
     if (status === "probe_failed")
       onProblem?.({ kind: "file", path: check.path, detail });
     if (trace) {
@@ -1897,6 +1995,7 @@ async function executeUninstallStep(
 
 /** Keep the probe result separate from the recovery text for each command. */
 export type FileProblem =
+  | { path: string; kind: "duplicates"; keys: string[] }
   | { path: string; kind: "encoding" }
   | { path: string; kind: "link"; missing: { link: string; target: string } };
 
@@ -1909,6 +2008,16 @@ export function fileProblemMessage(
   const { path } = problem;
   const config = formatConfigPath(path, fs);
   const detail = action === "configure" ? `${unchanged} ` : "";
+  if (problem.kind === "duplicates") {
+    const [first, second] = problem.keys;
+    if (problem.keys.length > 2)
+      return `\`${config}\` lists multiple GitHits entries (${problem.keys.map((key) => `\`${key}\``).join(", ")}). ${detail}Keep only one GitHits entry`;
+    const conflict =
+      first === second
+        ? `lists \`${first}\` twice`
+        : `contains both \`${first}\` and \`${second}\``;
+    return `\`${config}\` ${conflict}. ${detail}Remove one GitHits entry`;
+  }
   if (problem.kind === "encoding")
     return `\`${config}\` is not valid UTF-8 text. ${detail}Save it as UTF-8`;
   const { missing } = problem;
@@ -1987,6 +2096,7 @@ async function writeAgentFile(
 export async function executeConfigFileSetup(
   setup: ConfigFileSetup,
   fs: FileSystemService,
+  selection?: ServerSelection,
 ): Promise<SetupResult> {
   try {
     // Read existing content or start fresh
@@ -2026,7 +2136,22 @@ export async function executeConfigFileSetup(
       setup.serverName,
       setup.serverConfig,
       setup.format,
+      selection?.preserve,
     );
+    if (result.status === "duplicates") {
+      const problem: FileProblem = {
+        kind: "duplicates",
+        path: setup.configPath,
+        keys: result.keys,
+      };
+      selection?.onDuplicates(problem);
+      return {
+        status: "failed",
+        message: fileProblemMessage(problem, fs),
+        retrySetup: true,
+        changes: [],
+      };
+    }
 
     if (result.status === "already_configured") {
       return {
@@ -2062,6 +2187,8 @@ export async function executeConfigFileSetup(
           kind: "config-file",
           path: setup.configPath,
           change: fileExisted ? "updated" : "created",
+          ...(fileExisted &&
+            setup.replacedKey && { replacedKey: setup.replacedKey }),
         },
       ],
     };
@@ -2253,6 +2380,7 @@ export async function executeCompositeSetup(
   setup: CompositeSetup,
   fs: FileSystemService,
   execService: ExecService,
+  selection?: ServerSelection,
 ): Promise<SetupResult> {
   let changedAny = false;
   const changes: SetupChange[] = [];
@@ -2267,8 +2395,15 @@ export async function executeCompositeSetup(
       (value) => {
         problem ??= value;
       },
+      selection && {
+        ...selection,
+        onDuplicates: (issue) => {
+          problem = issue;
+          selection.onDuplicates(issue);
+        },
+      },
     );
-    if (problem?.kind === "encoding" || problem?.kind === "link") {
+    if (problem && problem.kind !== "file" && problem.kind !== "command") {
       return {
         status: "failed",
         message: fileProblemMessage(
@@ -2303,7 +2438,7 @@ export async function executeCompositeSetup(
       step.method === "cli"
         ? await executeCliSetup(step, fs, execService)
         : step.method === "config-file"
-          ? await executeConfigFileSetup(step, fs)
+          ? await executeConfigFileSetup(step, fs, selection)
           : step.method === "skill"
             ? await executeSkillSetup(step, fs)
             : await executeManagedBlockSetup(step, fs);

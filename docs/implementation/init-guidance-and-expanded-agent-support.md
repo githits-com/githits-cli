@@ -85,7 +85,24 @@ is disclosed, and a new agent session loads the installed skills.
 that profile prompt. `--remote --no-guidance` configures hosted MCP without
 writing guidance. An interactive profile choice requests migration. Fresh
 no-selector staged/`--yes` setup remains local-first; reruns preserve a valid
-canonical local or hosted transport. Preserve mode does not infer installation
+canonical local or hosted transport. On file routes a single matching
+server name with different capitalization and an exact hosted value
+also keeps hosted transport. Setup repairs the name before reporting
+the connection as configured. Extra fields, including Amazon Q defaults,
+do not qualify for this exception. When a single valid, enabled alias
+needs local setup, Codex and Amazon Q use their existing user file
+editors to replace it. The exact-name add commands would create a second
+entry. The update row names the old key and the JSON change includes
+`replacedKey`. Repeated JSON or JSONC members count
+separately. Setup leaves repeated identical names alone in every mode.
+Distinct case variants require an explicit migration or manual cleanup.
+The file writer repeats the duplicate check on the source it edits so a
+change during confirmation cannot silently merge entries. A blocked host
+gets no guidance writes. The completion summary groups
+hosts by the actual server name for the selected scope.
+For an exact hosted Hermes
+entry, rename only the YAML key so sibling aliases retain their anchors.
+Preserve mode does not infer installation
 history. Cursor has the same hosted config in both profiles, so no-selector
 setup retains its existing four-skill policy; explicit remote requests the
 MCP-only subset. There is no fallback to another transport after a failure.

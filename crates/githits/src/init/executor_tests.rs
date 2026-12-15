@@ -553,7 +553,7 @@ async fn isolated_commands() {
             Preview::File(path) => path.to_string_lossy().into_owned(),
             Preview::Command(command) => command,
         });
-        let result = plan.execute().await;
+        let result = plan.execute(super::config::Selection::Migrate).await;
         let summary;
         let (outcome, error) = match &result.outcome {
             Outcome::Success => ("success", None),
@@ -647,6 +647,7 @@ async fn plans_cover_supported_routes() {
                 let route = catalog.route(host, &paths, scope, profile);
                 for check in [Check::NotConfigured, Check::Disabled, Check::ProbeFailed] {
                     let scan = Scan {
+                        local_alias: None,
                         failed_check: None,
                         file_error: None,
                         config_path: route.as_ref().map(|route| route.path.clone()),
@@ -713,7 +714,10 @@ async fn shared_project_entry_has_one_removal() {
     assert_eq!(entries.len(), 1);
     fs::write(&project, r#"{"mcpServers":{"GitHits":"x","other":{}}}"#).unwrap();
     assert!(matches!(
-        entries[0].execute().await.outcome,
+        entries[0]
+            .execute(super::config::Selection::Migrate)
+            .await
+            .outcome,
         Outcome::Removed
     ));
     assert_eq!(

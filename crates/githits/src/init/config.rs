@@ -198,17 +198,56 @@ fn entry_blocker(entry: &Value) -> Option<Check> {
     None
 }
 
-fn classify_servers(servers: &Value, route: &Route<'_>) -> Check {
+/// Only an explicit migration can choose a transport for distinct case variants.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Selection {
+    Preserve,
+    Migrate,
+}
+
+/// An alias requires a write. Only an exact hosted value preserves HTTP.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Inspection {
+    Duplicates(Vec<String>),
+    BlockedAlias(Check),
+    Status(Check),
+    Alias { key: String, exact_hosted: bool },
+}
+
+impl Inspection {
+    pub(super) fn check(&self) -> Check {
+        match self {
+            Self::Status(check) | Self::BlockedAlias(check) => *check,
+            Self::Duplicates(_) => Check::ProbeFailed,
+            Self::Alias { .. } => Check::NonCanonical,
+        }
+    }
+}
+
+use Inspection::{Alias, Status};
+
+fn classify_servers(servers: &Value, route: &Route<'_>) -> Inspection {
     let Some(servers) = servers.as_object() else {
-        return Check::ProbeFailed;
+        return Status(Check::ProbeFailed);
     };
     let mut matched = None;
     for (key, entry) in servers
         .iter()
         .filter(|(k, _)| k.eq_ignore_ascii_case(route.server_name))
     {
-        if let Some(blocked) = entry_blocker(entry) {
-            return blocked;
+        let blocked = |check| {
+            if key != route.server_name
+                && !servers
+                    .keys()
+                    .any(|other| other != key && other.eq_ignore_ascii_case(key))
+            {
+                Inspection::BlockedAlias(check)
+            } else {
+                Status(check)
+            }
+        };
+        if let Some(check) = entry_blocker(entry) {
+            return blocked(check);
         }
         if ["url", "serverUrl", "httpUrl", "type"]
             .iter()
@@ -216,23 +255,30 @@ fn classify_servers(servers: &Value, route: &Route<'_>) -> Check {
             || entry.get("command").is_some_and(|v| !valid_command(v))
             || entry.get("args").is_some_and(|v| !strings(v))
         {
-            return Check::ProbeFailed;
+            return blocked(Check::ProbeFailed);
         }
-        matched = Some(
-            if matched.is_none()
-                && key == route.server_name
-                && (equivalent(entry, route.shape)
-                    || (route.method == Method::Cli
-                        && route.shape == Shape::HttpUrl
-                        && equivalent(entry, Shape::Http)))
-            {
-                Check::Configured
-            } else {
-                Check::NonCanonical
-            },
-        );
+        matched = Some(if matched.is_some() {
+            Status(Check::NonCanonical)
+        } else if key != route.server_name {
+            // Alias repair requires an exact value, not the broader
+            // equivalence accepted for an already canonical key.
+            Alias {
+                key: key.clone(),
+                exact_hosted: route.http
+                    && route.method != Method::Cli
+                    && *entry == route.shape.entry(),
+            }
+        } else if equivalent(entry, route.shape)
+            || (route.method == Method::Cli
+                && route.shape == Shape::HttpUrl
+                && equivalent(entry, Shape::Http))
+        {
+            Status(Check::Configured)
+        } else {
+            Status(Check::NonCanonical)
+        });
     }
-    matched.unwrap_or(Check::NotConfigured)
+    matched.unwrap_or(Status(Check::NotConfigured))
 }
 
 // Claude's user CLI probe checks a case-sensitive key and exact invocation.
@@ -281,21 +327,60 @@ pub(super) fn classify(id: &str, route: &Route<'_>, text: &str) -> Check {
         id == "claude-code" && route.method == Method::Cli,
         route,
         text,
+        None,
     )
-    .unwrap_or(Check::ProbeFailed)
+    .map_or(Check::ProbeFailed, |i| i.check())
 }
 
-pub(super) fn inspect(user_claude: bool, route: &Route<'_>, text: &str) -> Result<Check, String> {
+pub(super) fn inspect(
+    user_claude: bool,
+    route: &Route<'_>,
+    text: &str,
+    selection: Option<Selection>,
+) -> Result<Inspection, String> {
     if user_claude && text.trim_start_matches('\u{feff}').trim().is_empty() {
-        return Ok(Check::ProbeFailed);
+        return Ok(Status(Check::ProbeFailed));
     }
     let value = parse_checked(route.format, text)?;
     match value {
-        Value::Object(root) if user_claude => Ok(claude_user(&root, route)),
-        Value::Object(root) => Ok(classify_root(&root, route)),
-        Value::Null if route.format == ConfigFormat::Yaml => Ok(Check::NotConfigured),
+        Value::Object(root) if user_claude => Ok(Status(claude_user(&root, route))),
+        Value::Object(root) => {
+            if let Some(mode) = selection
+                && let Some(keys) = duplicates(&root, route, text, mode)
+            {
+                return Ok(Inspection::Duplicates(keys));
+            }
+            Ok(classify_root(&root, route))
+        }
+        Value::Null if route.format == ConfigFormat::Yaml => Ok(Status(Check::NotConfigured)),
         _ => Err(invalid_root(route.format)),
     }
+}
+
+fn duplicates(
+    root: &serde_json::Map<String, Value>,
+    route: &Route<'_>,
+    text: &str,
+    mode: Selection,
+) -> Option<Vec<String>> {
+    let mut keys = match route.format {
+        ConfigFormat::Json => json::server_names(text, route.key, route.server_name),
+        _ => root
+            .get(route.key)
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|m| m.keys())
+            .filter(|k| k.eq_ignore_ascii_case(route.server_name))
+            .cloned()
+            .collect(),
+    };
+    if keys.len() > 1 {
+        keys.sort();
+        if mode == Selection::Preserve || keys.windows(2).any(|w| w[0] == w[1]) {
+            return Some(keys);
+        }
+    }
+    None
 }
 
 fn invalid_root(format: ConfigFormat) -> String {
@@ -307,8 +392,9 @@ fn invalid_root(format: ConfigFormat) -> String {
     .into()
 }
 
-fn classify_root(root: &serde_json::Map<String, Value>, route: &Route<'_>) -> Check {
-    root.get(route.key).map_or(Check::NotConfigured, |servers| {
-        classify_servers(servers, route)
-    })
+fn classify_root(root: &serde_json::Map<String, Value>, route: &Route<'_>) -> Inspection {
+    root.get(route.key)
+        .map_or(Status(Check::NotConfigured), |servers| {
+            classify_servers(servers, route)
+        })
 }

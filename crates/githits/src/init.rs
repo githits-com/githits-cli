@@ -272,6 +272,15 @@ impl Paths<'_> {
 }
 
 impl Host {
+    fn server_name(&self, scope: Scope) -> &str {
+        match scope {
+            Scope::User => self.user_server_name.as_deref(),
+            Scope::Project => None,
+        }
+        .or(self.server_name.as_deref())
+        .unwrap_or("GitHits")
+    }
+
     fn http(&self, profile: Profile) -> bool {
         profile == Profile::Remote || self.local == Shape::Url
     }
@@ -293,7 +302,7 @@ impl Catalog {
         let project = scope == Scope::Project;
         let remote = profile == Profile::Remote;
         let method = host.method.unwrap_or(Method::ConfigFile);
-        let (path, method, shape, name) = if project {
+        let (path, method, shape) = if project {
             (
                 join(paths.cwd, host.project.as_deref()?),
                 if method == Method::Composite {
@@ -306,7 +315,6 @@ impl Catalog {
                 } else {
                     host.project_local
                 },
-                None,
             )
         } else {
             (
@@ -317,7 +325,6 @@ impl Catalog {
                     method
                 },
                 None,
-                host.user_server_name.as_deref(),
             )
         };
         Some(Route {
@@ -325,7 +332,7 @@ impl Catalog {
             method,
             key: host.key.as_deref().unwrap_or("mcpServers"),
             format: host.format,
-            server_name: name.or(host.server_name.as_deref()).unwrap_or("GitHits"),
+            server_name: host.server_name(scope),
             shape: shape.unwrap_or(if remote { host.remote } else { host.local }),
             http: host.http(profile),
             directory_url: host.directory_url.as_deref(),

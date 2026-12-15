@@ -1,4 +1,4 @@
-use super::file::{Change, Error, execute};
+use super::file::{Change, Error};
 use super::*;
 use crate::init::{
     Action::{Install, Remove},
@@ -7,6 +7,28 @@ use crate::init::{
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+
+fn execute(route: &Route<'_>, action: crate::init::Action) -> Result<Change, Error> {
+    file::execute(route, action, Selection::Migrate)
+}
+
+#[test]
+fn transaction_rechecks_the_current_server_names_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = fixture(&dir.path().join("mcp.json"));
+    for (mode, first) in [
+        (Selection::Preserve, "GitHits"),
+        (Selection::Migrate, "githits"),
+    ] {
+        let text = r#"{"mcpServers":{"first":{},"githits":{}}}"#.replace("first", first);
+        fs::write(&route.path, &text).unwrap();
+        assert!(matches!(
+            file::execute(&route, Install, mode),
+            Err(Error::Duplicates(_))
+        ));
+        assert_eq!(fs::read_to_string(&route.path).unwrap(), text);
+    }
+}
 
 #[derive(serde::Deserialize)]
 struct Case {
@@ -119,6 +141,30 @@ fn hermes_null_section_is_empty_only_for_file_edits() {
         assert_eq!(
             fs::read_to_string(&route.path).unwrap(),
             format!("mcp_servers: {{ GitHits: {{ url: {URL}, auth: oauth }} }}")
+        );
+    }
+}
+
+#[test]
+fn hermes_key_repair_preserves_anchors_and_compact_quoted_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = Route {
+        format: ConfigFormat::Yaml,
+        key: "mcp_servers",
+        shape: Shape::Oauth,
+        http: true,
+        ..fixture(&dir.path().join("config.yaml"))
+    };
+    for source in [
+        "mcp_servers:\n  ? |-\n    githits\n  : {url: https://mcp.githits.com, auth: oauth}\n",
+        "mcp_servers:\n  githits:\n    url: &shared https://mcp.githits.com # keep\n    auth: oauth\n  other: {url: *shared}\n",
+        "\u{feff}mcp_servers: {\"githits\":{\"url\":\"https://mcp.githits.com\",\"auth\":\"oauth\"}}\r\n",
+    ] {
+        fs::write(&route.path, source).unwrap();
+        assert_eq!(execute(&route, Install).unwrap(), Change::Updated);
+        assert_eq!(
+            fs::read_to_string(&route.path).unwrap(),
+            source.replacen("githits", "GitHits", 1)
         );
     }
 }

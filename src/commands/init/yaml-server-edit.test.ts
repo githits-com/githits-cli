@@ -229,6 +229,19 @@ describe("Hermes YAML source edits", () => {
       content: "mcp_servers: # keep\n  # comment\n  {}\n# footer\n",
     });
   });
+  it("renames only an exact hosted key and keeps aliases usable", () => {
+    for (const source of [
+      "mcp_servers:\n  ? |-\n    githits\n  : {url: fixture}\n",
+      "mcp_servers:\n  githits:\n    url: &shared fixture # keep\n  other: {url: *shared}\n",
+      '\uFEFFmcp_servers: {"githits":{"url":"fixture"}}\r\n',
+    ]) {
+      expect(add(source)).toEqual({
+        status: "updated",
+        content: source.replace("githits", "GitHits"),
+      });
+    }
+  });
+
   it("preserves unrelated anchors and scalar layout", () => {
     const before =
       "defaults: &a {x: 1.00}\ncopy: *a\ntext: |-\n  verbatim\n  here\n";

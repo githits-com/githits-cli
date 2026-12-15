@@ -121,7 +121,10 @@ impl Catalog {
         } else {
             scan.profile
         };
-        let route = self.route(&self.hosts[id], paths, scope, profile)?;
+        let mut route = self.route(&self.hosts[id], paths, scope, profile)?;
+        if !removing && scan.local_alias.is_some() {
+            route.method = Method::ConfigFile;
+        }
         let checked = matches!(scan.state, State::Checked(check) if check != Check::ProbeFailed && (removing || check != Check::Disabled));
         if !checked && (!removing || route.method == Method::Cli) {
             return None;
@@ -301,7 +304,7 @@ impl Plan<'_> {
             .collect()
     }
 
-    pub(super) async fn execute(&self) -> Execution {
+    pub(super) async fn execute(&self, mode: super::config::Selection) -> Execution {
         let mut result = Execution {
             outcome: if self.action == Action::Install {
                 Outcome::Unchanged
@@ -315,7 +318,7 @@ impl Plan<'_> {
             let changed = match step {
                 Step::File | Step::FileWithoutAdapter(..) => {
                     let path = &self.route.path;
-                    let change = match file::execute(&self.route, self.action) {
+                    let change = match file::execute(&self.route, self.action, mode) {
                         Ok(change) => change,
                         Err(err) => {
                             let failure = |detail, after| Outcome::CheckFailed {

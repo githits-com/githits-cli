@@ -44,6 +44,7 @@ import {
 import {
   type AgentDefinition,
   agentDefinitions,
+  agentServerName,
   type CompositeSetup,
   type ConfigFileSetup,
   CURSOR_MCP_LOGIN_COMMAND,
@@ -115,6 +116,7 @@ import {
   executeSkillSetup,
   executeSkillUninstall,
   type FailedCheck,
+  type FileProblem,
   fileProblemMessage,
   getConfigUninstallCheckStatus,
   isSetupAlreadyConfigured,
@@ -1423,7 +1425,9 @@ function buildInitAgentChoices(
         const label =
           blocked?.resolvedSetupCheckStatus === "disabled"
             ? "disabled"
-            : "settings unreadable";
+            : blocked?.resolvedFileError?.kind === "duplicates"
+              ? "conflict"
+              : "settings unreadable";
         return {
           name: blocked ? `${entry.name} (${label})` : entry.name,
           value: entry.id,
@@ -1489,7 +1493,11 @@ function getInteractiveInitSelection(
     .map((entry) => findAgent(entry.id))
     .filter((agent): agent is AgentDefinition => Boolean(agent));
   const guidanceAgents = installSupportingGuidance
-    ? getGuidanceTargetAgents(selectedAgents, fileSystemService, scope)
+    ? getGuidanceTargetAgents(
+        selectedAgents.filter((agent) => !hasDuplicateServers(agent)),
+        fileSystemService,
+        scope,
+      )
     : [];
   const guidanceAgentIds = new Set(guidanceAgents.map((agent) => agent.id));
   // With no selectable changes, the no-op report covers the detected setup.
@@ -1534,10 +1542,12 @@ function printScanSummary(
       agent.name,
       agent.resolvedSetupCheckStatus === "disabled"
         ? "disabled"
-        : agent.resolvedSetupCheckStatus === "probe_failed" ||
-            agent.resolvedFileError
-          ? "unreadable"
-          : "needs setup",
+        : hasDuplicateServers(agent)
+          ? "conflict"
+          : agent.resolvedSetupCheckStatus === "probe_failed" ||
+              agent.resolvedFileError
+            ? "unreadable"
+            : "needs setup",
       useColors,
     );
   }
@@ -1622,9 +1632,11 @@ async function buildStagedDetection(
       statuses.set(agent.id, {
         status: purpose === "detect" ? status : "needs_setup",
         reason:
-          purpose === "detect"
-            ? `${recovery} Rerun detection after resolving it.`
-            : recovery,
+          purpose !== "detect"
+            ? recovery
+            : hasDuplicateServers(agent)
+              ? `${recovery.slice(0, -1)}, then run detection again.`
+              : `${recovery} Rerun detection after resolving it.`,
       });
     } else {
       statuses.set(agent.id, { status: "needs_setup" });
@@ -1829,8 +1841,9 @@ function printAgenticDetectSummary(
   detection: StagedDetection,
   useColors: boolean,
   scope: InitSetupScope,
-  configuredAgents: AgentDefinition[],
+  scan: ScanResult,
 ): void {
+  const configuredAgents = scan.alreadyConfigured;
   const { entries, actionableIds, guidanceRequested, setupProfile } = detection;
   const commandOptions = { guidanceRequested, setupProfile };
   const detected = entries.filter((entry) => entry.status !== "not_detected");
@@ -1869,7 +1882,11 @@ function printAgenticDetectSummary(
     for (const entry of detected) {
       const status =
         entry.status === "probe_failed"
-          ? "unreadable"
+          ? scan.needsSetup.some(
+              (agent) => agent.id === entry.id && hasDuplicateServers(agent),
+            )
+            ? "conflict"
+            : "unreadable"
           : entry.status.replaceAll("_", " ");
       console.log(
         `  ${entry.id.padEnd(18)} ${entry.name.padEnd(21)} ${status.padEnd(19)} ${entry.guidanceStatus.replaceAll("_", " ")}`,
@@ -2406,6 +2423,9 @@ function getAgenticReloadInstruction(scope: InitSetupScope): string {
     : "Open a new coding agent session so it reloads MCP configuration and any supporting instructions.";
 }
 
+const CONFLICT_GUIDANCE =
+  "Skipped until the duplicate GitHits entry above is fixed. Running setup again installs it.";
+
 function buildAgenticGuidanceInstruction(
   guidanceRequested: boolean,
   guidance: GuidanceOutcome | null,
@@ -2422,6 +2442,7 @@ function buildAgenticGuidanceInstruction(
     case "already_configured":
       return "GitHits supporting instructions were already configured.";
     case "skipped":
+      if (guidance.message === CONFLICT_GUIDANCE) return guidance.message;
       return `No verified guidance target exists for the selected tools${guidance.message ? `: ${guidance.message}` : ""}. Rerunning the same command will not install supporting instructions.`;
     case "failed":
       if (guidance.retryCommand)
@@ -2594,12 +2615,7 @@ async function runDetectAgentsMode(
     return;
   }
 
-  printAgenticDetectSummary(
-    detection,
-    useColors,
-    scope,
-    scan.alreadyConfigured,
-  );
+  printAgenticDetectSummary(detection, useColors, scope, scan);
 }
 
 async function runInstallAgentsMode(
@@ -2677,13 +2693,22 @@ async function runInstallAgentsMode(
   outcomes.push(...manualAgents.map(manualOutcome));
   const guidance = guidanceRequested
     ? await installGuidance(
-        agents,
+        agents.filter((agent) => !hasDuplicateServers(agent)),
         fileSystemService,
         execService,
         scope,
         setupProfile,
       )
     : null;
+  if (
+    guidance?.status === "skipped" &&
+    getGuidanceTargetAgents(
+      agents.filter(hasDuplicateServers),
+      fileSystemService,
+      scope,
+    ).length > 0
+  )
+    guidance.message = CONFLICT_GUIDANCE;
   const usableIds = new Set(
     outcomes
       .filter(
@@ -2757,7 +2782,8 @@ async function runInstallAgentsMode(
         : "GitHits MCP was already configured.",
     );
     console.log();
-    if (targets.length) printMcpServerSummary(useColors, installedAny, targets);
+    if (targets.length)
+      printMcpServerSummary(useColors, installedAny, targets, scope);
   } else {
     console.log("GitHits MCP installation completed with errors.");
   }
@@ -4297,11 +4323,17 @@ async function executeAgentSetupWithVerification(
       changes: [],
     };
   }
+  const selection = {
+    preserve: agent.preserveTransport === true,
+    onDuplicates: (problem: FileProblem) => {
+      agent.resolvedFileError = problem;
+    },
+  };
   let result =
     config.method === "cli"
       ? await executeCliSetup(config, fileSystemService, execService)
       : config.method === "config-file"
-        ? await executeConfigFileSetup(config, fileSystemService)
+        ? await executeConfigFileSetup(config, fileSystemService, selection)
         : config.method === "skill"
           ? await executeSkillSetup(config, fileSystemService)
           : config.method === "managed-block"
@@ -4310,6 +4342,7 @@ async function executeAgentSetupWithVerification(
                 config,
                 fileSystemService,
                 execService,
+                selection,
               );
 
   if (result.failedCheck) {
@@ -4362,7 +4395,11 @@ function changeToRow(
         tone: "ok",
         label: name,
         verb: change.change,
-        detail: formatConfigPath(change.path, fileSystemService),
+        detail:
+          formatConfigPath(change.path, fileSystemService) +
+          (change.kind === "config-file" && change.replacedKey
+            ? ` (replaced \`${change.replacedKey}\`)`
+            : ""),
       };
     case "command":
       return {
@@ -4519,17 +4556,31 @@ function printMcpServerSummary(
   useColors: boolean,
   installed: boolean,
   agents: AgentDefinition[],
+  scope: InitSetupScope,
 ): void {
-  const verb = installed
-    ? 'Configured MCP server "githits"'
-    : 'MCP server "githits" already configured';
-  const transport = describeMcpTransport(agents);
-  const columns = process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH;
-  // Reserve two columns for the success prefix while keeping continuations
-  // aligned under the first line's text.
-  const lines = wrapInitProse(`    ${verb}: ${transport}`, columns, hostNames);
-  for (const [lineIndex, line] of lines.entries()) {
-    console.log(lineIndex === 0 ? success(line.slice(2), useColors) : line);
+  const groups = new Map<string, AgentDefinition[]>();
+  for (const agent of agents) {
+    const key = agentServerName(agent.id, scope);
+    const group = groups.get(key) ?? [];
+    group.push(agent);
+    groups.set(key, group);
+  }
+  for (const [key, group] of groups) {
+    const verb = installed
+      ? `Configured MCP server "${key}"`
+      : `MCP server "${key}" already configured`;
+    const transport = describeMcpTransport(group);
+    const columns = process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH;
+    // Reserve two columns for the success prefix while keeping continuations
+    // aligned under the first line's text.
+    const lines = wrapInitProse(
+      `    ${verb}: ${transport}`,
+      columns,
+      hostNames,
+    );
+    for (const [lineIndex, line] of lines.entries()) {
+      console.log(lineIndex === 0 ? success(line.slice(2), useColors) : line);
+    }
   }
   console.log();
 }
@@ -4612,7 +4663,11 @@ async function installSelectedAgents(
       unconfirmed: result.unconfirmed,
     };
     if (result.retrySetup) {
-      if (commandOptions.guidanceRequested || agents.length > 1) {
+      if (
+        result.changes?.some((change) => change.change === "ran") ||
+        (commandOptions.guidanceRequested && !hasDuplicateServers(agent)) ||
+        agents.length > 1
+      ) {
         outcome.message = result.message.replace(
           "Nothing was changed.",
           "The MCP configuration was left unchanged.",
@@ -4841,6 +4896,10 @@ function printGuidanceUninstallOutcome(
   })) {
     console.log(line);
   }
+}
+
+function hasDuplicateServers(agent: AgentDefinition): boolean {
+  return agent.resolvedFileError?.kind === "duplicates";
 }
 
 async function installGuidance(
@@ -5858,13 +5917,24 @@ export async function initAction(
   const guidanceOutcome =
     !noActions && installSupportingGuidance
       ? await installGuidance(
-          selection.guidanceAgents,
+          selection.guidanceAgents.filter(
+            (agent) => !hasDuplicateServers(agent),
+          ),
           fileSystemService,
           execService,
           setupScope,
           setupProfile,
         )
       : null;
+  if (
+    guidanceOutcome?.status === "skipped" &&
+    getGuidanceTargetAgents(
+      selection.mcpAgents.filter(hasDuplicateServers),
+      fileSystemService,
+      setupScope,
+    ).length > 0
+  )
+    guidanceOutcome.message = CONFLICT_GUIDANCE;
   printInstallOutcomeSections(
     outcomes,
     [...selection.mcpAgents, ...selection.unchangedAgents],
@@ -5942,7 +6012,12 @@ export async function initAction(
     console.log("  Setup completed with errors.");
   }
   if (failed === 0 && summaryMcpAgents.length > 0) {
-    printMcpServerSummary(useColors, configured > 0, summaryMcpAgents);
+    printMcpServerSummary(
+      useColors,
+      configured > 0,
+      summaryMcpAgents,
+      setupScope,
+    );
   }
   const hostedAuth =
     !options.skipLogin && !options.yes

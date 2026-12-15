@@ -573,11 +573,20 @@ Claude Desktop reports a manual directory action and tracks legacy config
 separately. Project support is checked after availability.
 
 Explicit profiles inspect the requested route. Preserve mode begins with
-the local-first route and checks the hosted alternative only for a
-noncanonical entry. Only a configured alternate changes the profile.
-A disabled entry or failed probe on that second check takes precedence
-over the original mismatch. The shared host comparison exercises both
-scopes and all three modes against the TypeScript factories.
+the local-first route. For a stdio mismatch it checks the hosted
+alternative. Select hosted when already configured or when a single
+matching file key differs only in case and its full value equals the
+hosted shape. In the latter case the status stays noncanonical until
+the editor repairs the key. A disabled entry or failed probe on that
+second check takes precedence over the original mismatch. Repeated JSON
+keys block setup. Distinct case variants block preserve mode. Codex user
+setup checks TOML for competing names after an exact local lookup and
+for a possible key repair on a clean miss. Both Codex and Amazon Q
+replace a single valid local-target alias through their existing file
+editors to avoid a second server. A disabled or malformed alias blocks
+the add even if the exact name was absent. Codex ignores unrelated errors
+from that extra check. The shared host comparison
+exercises both scopes and all three modes against the TypeScript factories.
 
 The native init executor orders command and file changes. It builds
 the preview and change list from the same steps. Claude Code and Gemini

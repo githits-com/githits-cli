@@ -289,6 +289,9 @@ fn reload(scope: Scope) -> &'static str {
     }
 }
 
+pub(super) const CONFLICT_GUIDANCE: &str =
+    "Skipped until the duplicate GitHits entry above is fixed. Running setup again installs it.";
+
 fn guidance_instruction(result: &Install<'_>) -> String {
     let Some(g) = &result.guidance else {
         return "Supporting instructions were intentionally not installed. If the user later asks for them, rerun staged install without --no-guidance.".into();
@@ -298,6 +301,7 @@ fn guidance_instruction(result: &Install<'_>) -> String {
         Status::AlreadyConfigured => {
             "GitHits supporting instructions were already configured.".into()
         }
+        Status::Skipped if g.message == CONFLICT_GUIDANCE => g.message.clone(),
         Status::Skipped => format!(
             "No verified guidance target exists for the selected tools: {}. Rerunning the same command will not install supporting instructions.",
             g.message
@@ -420,6 +424,25 @@ pub(super) fn file_issue(
     };
     let detail = unchanged.map(|msg| format!("{msg} ")).unwrap_or_default();
     Some(match error {
+        file::Error::Duplicates(keys) => {
+            if let [first, second] = keys.as_slice() {
+                let conflict = if first == second {
+                    format!("lists `{first}` twice")
+                } else {
+                    format!("contains both `{first}` and `{second}`")
+                };
+                format!("`{name}` {conflict}. {detail}Remove one GitHits entry")
+            } else {
+                let names = keys
+                    .iter()
+                    .map(|k| format!("`{k}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "`{name}` lists multiple GitHits entries ({names}). {detail}Keep only one GitHits entry"
+                )
+            }
+        }
         file::Error::InvalidUtf8 => {
             format!("`{name}` is not valid UTF-8 text. {detail}Save it as UTF-8")
         }

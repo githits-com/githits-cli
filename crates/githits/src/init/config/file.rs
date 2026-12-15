@@ -27,6 +27,7 @@ pub enum Error {
     Unsupported,
     Read(io::Error),
     InvalidUtf8,
+    Duplicates(Vec<String>),
     InvalidConfig(Option<String>),
     Disabled,
     Dangling { link: PathBuf, target: PathBuf },
@@ -128,7 +129,7 @@ pub fn has_entry(route: &Route<'_>) -> bool {
         })
 }
 
-pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
+pub fn execute(route: &Route<'_>, action: Action, mode: super::Selection) -> Result<Change, Error> {
     let installing = action == Action::Install;
     if route.method == Method::Cli || (installing && route.directory_url.is_some()) {
         return Err(Error::Unsupported);
@@ -149,7 +150,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
                         parse(route.format, &String::from_utf8_lossy(error.as_bytes()))
                     && ((route.format != ConfigFormat::Toml
                         && root.get(route.key) == Some(&Value::Null))
-                        || classify_root(&root, route) == Check::NotConfigured)
+                        || classify_root(&root, route).check() == Check::NotConfigured)
                 {
                     return Ok(Change::Unchanged);
                 }
@@ -171,14 +172,29 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     if route.format == ConfigFormat::Yaml && root.get(route.key) == Some(&Value::Null) {
         root.remove(route.key);
     }
-    if installing {
-        match classify_root(&root, route) {
+    let rename_yaml_key = if installing {
+        if let Some(keys) = super::duplicates(&root, route, &source, mode) {
+            return Err(Error::Duplicates(keys));
+        }
+        let inspection = classify_root(&root, route);
+        match inspection.check() {
             Check::ProbeFailed => return Err(Error::InvalidConfig(None)),
             Check::Disabled => return Err(Error::Disabled),
             Check::Configured => return Ok(Change::Unchanged),
-            _ => {}
+            _ => {
+                route.format == ConfigFormat::Yaml
+                    && matches!(
+                        inspection,
+                        super::Inspection::Alias {
+                            exact_hosted: true,
+                            ..
+                        }
+                    )
+            }
         }
-    }
+    } else {
+        false
+    };
     let servers = root
         .entry(route.key)
         .or_insert_with(|| serde_json::json!({}))
@@ -193,12 +209,16 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     } else if servers.len() == before {
         return Ok(Change::Unchanged);
     }
-    let content = edit(
-        &source,
-        route.key,
-        route.server_name,
-        servers.get(route.server_name),
-    )
+    let content = if rename_yaml_key {
+        yaml_edit::rename(&source, route.key, route.server_name)
+    } else {
+        edit(
+            &source,
+            route.key,
+            route.server_name,
+            servers.get(route.server_name),
+        )
+    }
     .ok_or(Error::Preservation)?;
     if parse_document(route.format, &content) != Some(Value::Object(root)) {
         return Err(Error::Preservation);
@@ -220,8 +240,8 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
 
 pub(super) fn verify(route: &Route<'_>, change: Change, expected: Check) -> Result<Change, Error> {
     let (observed, detail) = match fs::read_to_string(&route.path) {
-        Ok(text) => match super::inspect(false, route, &text) {
-            Ok(status) => (status, None),
+        Ok(text) => match super::inspect(false, route, &text, None) {
+            Ok(result) => (result.check(), None),
             Err(reason) => (Check::ProbeFailed, Some(Diagnostic::Syntax(reason))),
         },
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {

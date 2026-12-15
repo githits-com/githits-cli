@@ -61,6 +61,10 @@ Use the sign-in action in the selected agent. Recent Claude Code uses
 `/mcp-auth GitHits`; Kilo Code uses `kilo mcp auth GitHits`. Other supported
 editors expose GitHits authentication in their MCP settings.
 
+Codex saves sign-in under the server name. If setup changes `GitHits` to
+`githits`, the earlier sign-in stays under the old name. Sign in again with
+`codex mcp login githits`.
+
 After sign-in, open a new agent session and check that GitHits tools are
 available. If sign-in was skipped during setup, you can complete it in the
 agent without reinstalling GitHits. A failed status check means sign-in could

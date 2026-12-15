@@ -212,6 +212,26 @@ impl Document<'_> {
     }
 }
 
+// A parsed map collapses repeated keys. Count the source properties
+// before treating a differently cased server as a single exact entry.
+pub(super) fn server_names(source: &str, section: &str, name: &str) -> Vec<String> {
+    let text = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let Ok(parsed) = jsonc_parser::parse_to_ast(text, &Default::default(), &JSON_OPTIONS) else {
+        return Vec::new();
+    };
+    let Some(root) = parsed.value.as_ref().and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    root.properties
+        .iter()
+        .filter(|p| p.name.as_str() == section)
+        .filter_map(|p| p.value.as_object())
+        .flat_map(|map| &map.properties)
+        .filter(|p| p.name.as_str().eq_ignore_ascii_case(name))
+        .map(|p| p.name.as_str().to_owned())
+        .collect()
+}
+
 pub(super) fn edit(
     original: &str,
     section: &str,

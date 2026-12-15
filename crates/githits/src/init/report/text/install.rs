@@ -48,7 +48,7 @@ impl Printer {
                 overflows(row) || row.retry.is_some()
             } {
                 println!("{}", heading.trim_end());
-                if row.verb == "failed" {
+                if matches!(row.verb, "failed" | "skipped") {
                     let detail = format!("      {}", row.detail);
                     for line in detail.split('\n') {
                         self.prose(line.trim_end_matches('\r'));
@@ -86,11 +86,19 @@ fn agent_rows<'a>(agent: &'a Agent<'_>, paths: &Paths<'_>) -> Vec<Row<'a>> {
     let mut ran = false;
     for change in changes {
         match change {
-            Change::File { path, change, .. } => rows.push(Row {
+            Change::File {
+                path,
+                change,
+                replaced_key,
+                ..
+            } => rows.push(Row {
                 retry: None,
                 label: agent.name.into(),
                 verb: change,
-                detail: paths.display(path),
+                detail: match replaced_key {
+                    Some(key) => format!("{} (replaced `{key}`)", paths.display(path)),
+                    None => paths.display(path),
+                },
             }),
             Change::Command {
                 command,
@@ -146,7 +154,10 @@ pub(in crate::init) fn sections(
     let mut skills = Vec::new();
     let mut blocks = Vec::new();
     for change in g.changes.iter().flatten() {
-        if let Change::File { kind, path, change } = change {
+        if let Change::File {
+            kind, path, change, ..
+        } = change
+        {
             let skill = *kind == "skill";
             let label = match owners.get(path).map(Vec::as_slice) {
                 Some([id]) => format!(
@@ -186,52 +197,57 @@ pub(in crate::init) fn sections(
     }
 }
 
-fn summary(p: &Printer, result: &Install<'_>, installed: bool) {
-    let mut local = Vec::new();
-    let mut remote = Vec::new();
+fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, installed: bool) {
+    let mut groups = indexmap::IndexMap::new();
     let requested = result.requested();
     for a in result
         .agents
         .iter()
         .filter(|a| a.usable() && a.requested == requested)
     {
+        let key = catalog.hosts[a.id].server_name(result.options.scope);
+        let (local, remote) = groups
+            .entry(key)
+            .or_insert_with(|| (Vec::new(), Vec::new()));
         if a.hosted {
             remote.push(a.name);
         } else {
             local.push(a.name);
         }
     }
-    let mut parts = Vec::new();
-    if !local.is_empty() {
-        parts.push(format!(
-            "local stdio MCP command `{}` for {}",
-            INVOCATION.join(" "),
-            names(local)
-        ));
-    }
-    if !remote.is_empty() {
-        parts.push(format!(
-            "remote MCP at {DEFAULT_MCP_URL} for {}",
-            names(remote)
-        ));
-    }
-    if parts.is_empty() {
+    if groups.is_empty() {
         return;
     }
-    let verb = if installed {
-        "Configured MCP server \"githits\""
-    } else {
-        "MCP server \"githits\" already configured"
-    };
-    for (n, line) in p
-        .wrap(&format!("    {verb}: {}", parts.join("; ")))
-        .iter()
-        .enumerate()
-    {
-        if n == 0 {
-            println!("{} {}", p.style("✓", 32), &line[2..]);
+    for (key, (local, remote)) in groups {
+        let mut parts = Vec::new();
+        if !local.is_empty() {
+            parts.push(format!(
+                "local stdio MCP command `{}` for {}",
+                INVOCATION.join(" "),
+                names(local)
+            ));
+        }
+        if !remote.is_empty() {
+            parts.push(format!(
+                "remote MCP at {DEFAULT_MCP_URL} for {}",
+                names(remote)
+            ));
+        }
+        let verb = if installed {
+            format!("Configured MCP server \"{key}\"")
         } else {
-            println!("{line}");
+            format!("MCP server \"{key}\" already configured")
+        };
+        for (n, line) in p
+            .wrap(&format!("    {verb}: {}", parts.join("; ")))
+            .iter()
+            .enumerate()
+        {
+            if n == 0 {
+                println!("{} {}", p.style("✓", 32), &line[2..]);
+            } else {
+                println!("{line}");
+            }
         }
     }
     println!();
@@ -269,7 +285,7 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
                 "GitHits MCP was already configured."
             }
         );
-        summary(&p, result, installed);
+        summary(&p, catalog, result, installed);
     }
     println!();
     let project = result.options.scope == Scope::Project;

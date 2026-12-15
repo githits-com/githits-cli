@@ -121,6 +121,10 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    pub(super) fn has_targets(&self) -> bool {
+        !self.active.is_empty()
+    }
+
     pub(super) fn new(agents: &[(&str, Profile)], scope: Scope, base: &Path, direct: bool) -> Self {
         let mut active = vec![];
         let mut blocks = vec![];
@@ -185,7 +189,7 @@ impl Plan {
 
 pub(super) fn status(id: &str, scope: Scope, profile: Profile, base: &Path) -> &'static str {
     let plan = Plan::new(&[(id, profile)], scope, base, false);
-    if plan.active.is_empty() {
+    if !plan.has_targets() {
         "not_supported"
     } else if plan.active.iter().all(Target::current)
         && plan.historical.iter().all(|target| {

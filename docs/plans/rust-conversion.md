@@ -984,13 +984,71 @@ out of the transport-neutral tool library.
      explicit hosted substitution in the comparison harness and compare
      directly with native. Document the contract and add a CLI patch
      fragment.
-   - **Paired hosted key repair.** Both hosts currently choose local
-     transport when only the case of the hosted server key differs.
-     After the Pi adapter fix, preserve hosted transport for one exact
-     hosted value with a differently cased key on every file route,
-     including Claude Code project setup. Still classify it as needing
-     repair and write the canonical key. Keep duplicate, disabled,
-     custom-value and explicit migration behavior unchanged.
+   - **Paired hosted key repair.** Both hosts can choose local
+     transport on file routes when only the server key case differs.
+     In preserve mode, select hosted transport when one matching key
+     differs only in case and its value equals the full hosted shape
+     for that scope. Keep the public check noncanonical so detection
+     requests setup and the normal file editor writes the canonical
+     key. Do not treat a key repair as an installed connection.
+     - The file classifier owns the distinction between an exact value
+       and the broader equivalence allowed for canonical entries. Derive
+       it during the existing parsed check using the catalog shape.
+       Keep the distinction internal to alternate profile selection.
+       Do not add a separate parser or a third file read.
+     - Consider alternate file routes only when the default transport
+       is local stdio. Cursor already repairs its hosted key in the
+       local-first profile. Retain all four skills and verify a no-op
+       rerun with guidance enabled. Cover both Pi scopes,
+       Claude Code project setup, Amazon Q and Codex. Keep the Pi
+       adapter check independent. Leave command-only targets, Claude
+       Desktop, disabled or malformed entries, custom
+       values, explicit migrations, verification and removal unchanged.
+       In particular, Amazon Q entries with extra serialized default
+       fields are not exact matches. Test that control separately.
+     - Count matching JSON/JSONC source members before selecting a
+       transport. Block repeated identical names in all setup modes
+       and distinct case variants in preserve mode. Skip guidance for
+       blocked hosts. Show the path, conflicting names and scoped retry.
+       Group summaries by the catalog server key for the active scope.
+     - Codex user scope probes the canonical name through its CLI.
+       In preserve mode check TOML for duplicates even on a successful
+       exact lookup. On a clean miss accept an exact hosted key repair.
+       For a single valid, enabled alias needing local setup, Codex and
+       Amazon Q replace the entry through the existing file editor and
+       report its old key. Their exact-name adds can create a duplicate.
+       Discard unrelated diagnostics from this extra file check. Never
+       override a failing command probe. Have the stub read the current
+       TOML so it sees the repaired key on rerun.
+     - Compare isolated TypeScript and native detection, staged text,
+       JSON, file bytes and a second run. Exercise JSON/JSONC, TOML
+       and YAML, user and project routes, both Claude/Pi orders and
+       the missing-name Codex fixture. Verify disabled, duplicate,
+       custom, explicit local and remote controls, plus terminal
+       TypeScript `--yes --skip-login`. Render before and after, update
+       the durable setup contract and include a CLI patch fragment.
+   - **Paired command-backed user key repair.** Immediately after the
+     file routes, prevent Claude Code and Gemini user setup from adding
+     a second server when an exact hosted value has a different key
+     spelling. Accept exact `{type:"http",url}` and, for Gemini, the
+     older `{httpUrl}`. Preserve hosted by default. Explicit local or
+     remote replaces the old key with the requested transport. Leave
+     handling of duplicates, disabled, malformed and custom entries
+     unchanged. Assume host commands address exact names. Verify this
+     with stubs without relying on command exit alone.
+     - Keep legacy cleanup, then recheck the original key and value.
+       Remove the actual spelling with the host's user command and
+       confirm absence before adding canonical `githits`. Never add a
+       second server, even temporarily. Verify one canonical entry.
+     - If add fails after removal, say the hosted entry was removed,
+       show the exact command to restore it and give the scoped retry.
+       Pin that retry to the selected transport (`--remote` for a
+       preserved hosted entry). Run it without first restoring and
+       check for one canonical entry in text and JSON in both hosts.
+       Test failed removal, failed add, misleading already-exists
+       responses, both Gemini forms, all profiles, custom homes, repeat
+       setup and command order in both hosts. Render for audit, update
+       the setup contract and include a CLI patch fragment.
    - Expose the install and JSON flags in native help, document the
      staged command in the Rust workspace guide and add a native-only
      changes fragment with no npm impact.

@@ -2301,11 +2301,11 @@ describe("initAction", () => {
     ).toBe(true);
     // Nothing was installed this run, so we must not claim we configured it now.
     expect(
-      logCalls.some((msg) => msg.includes('Configured MCP server "githits"')),
+      logCalls.some((msg) => msg.includes('Configured MCP server "GitHits"')),
     ).toBe(false);
     expect(
       logCalls.some((msg) =>
-        msg.includes('MCP server "githits" already configured'),
+        msg.includes('MCP server "GitHits" already configured'),
       ),
     ).toBe(true);
     expect(
@@ -2613,7 +2613,7 @@ describe("initAction", () => {
     // Trailing MCP server confirmation on the human text path names Cursor's
     // remote transport rather than the local stdio command.
     expect(normalizeHumanOutput(logCalls)).toContain(
-      'Configured MCP server "githits": remote MCP at https://mcp.githits.com for Cursor',
+      'Configured MCP server "GitHits": remote MCP at https://mcp.githits.com for Cursor',
     );
     expect(normalizeHumanOutput(logCalls)).toContain(
       "open Customize > MCPs, select GitHits and follow the sign-in prompts",
@@ -2995,7 +2995,7 @@ describe("initAction", () => {
       "GitHits skills in ~/.agents/skills/ are discovered by every compatible agent",
     );
     expect(normalizeHumanOutput()).toContain(
-      'Configured MCP server "githits": local stdio MCP command `npx -y githits@latest mcp start` for Cline',
+      'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline',
     );
   });
 
@@ -3021,7 +3021,7 @@ describe("initAction", () => {
 
     const output = normalizeHumanOutput();
     expect(output).toContain(
-      'Configured MCP server "githits": local stdio MCP command `npx -y githits@latest mcp start` for Cline; remote MCP at https://mcp.githits.com for Cursor',
+      'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline; remote MCP at https://mcp.githits.com for Cursor',
     );
     expect(output).toContain("Local GitHits CLI authentication is active.");
     expect(output).not.toContain("you are already signed in");
@@ -3924,7 +3924,7 @@ describe("initAction", () => {
         "    npx -y githits@latest init --detect-agents --no-guidance --json",
       );
       const summaryStart = stagedLines.findIndex((line) =>
-        line.includes('Configured MCP server "githits"'),
+        line.includes('Configured MCP server "GitHits"'),
       );
       expect(summaryStart).toBeGreaterThanOrEqual(0);
       const summaryEnd = stagedLines.findIndex(
@@ -3937,7 +3937,7 @@ describe("initAction", () => {
         summaryLines.slice(1).every((line) => line.startsWith("    ")),
       ).toBe(true);
       expect(normalizeHumanOutput(summaryLines)).toContain(
-        'Configured MCP server "githits": local stdio MCP command `npx -y githits@latest mcp start` for Cline',
+        'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline',
       );
 
       logSpy.mockClear();
@@ -5658,7 +5658,7 @@ describe("initAction", () => {
     // The MCP server is still confirmed, with already-configured wording.
     expect(
       logCalls.some((msg) =>
-        msg.includes('MCP server "githits" already configured'),
+        msg.includes('MCP server "GitHits" already configured'),
       ),
     ).toBe(true);
     expect(logCalls.some((msg) => msg.includes("Configured MCP server"))).toBe(
@@ -5733,7 +5733,59 @@ describe("initAction", () => {
     });
   });
 
-  it("cleans duplicate lowercase githits entry during setup", async () => {
+  it("rechecks a hosted repair when a duplicate appears after the scan", async () => {
+    const path = "/home/test/.cline/data/settings/cline_mcp_settings.json";
+    const fs = createFsWithDetection(["/home/test/.cline"], {
+      [path]: '{"mcpServers":{"githits":{"url":"https://mcp.githits.com"}}}',
+    });
+    const read = fs.readFile;
+    let reads = 0;
+    fs.readFile = mock(async (file: string) =>
+      file === path && ++reads > 2
+        ? '{"mcpServers":{"githits":{"url":"https://mcp.githits.com"},"GitHits":{"command":"custom"}}}'
+        : read(file),
+    );
+    await initAction(
+      { installAgents: "cline", guidance: true, json: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    const result = JSON.parse(getLogOutput().join(""));
+    expect(result.outcomes[0].message).toContain(
+      "contains both `GitHits` and `githits`",
+    );
+    expect(result.guidance.status).toBe("skipped");
+  });
+
+  it("leaves ambiguous server names and guidance untouched in preserve mode", async () => {
+    const fs = createFsWithDetection(["/home/test/.cline"], {
+      "/home/test/.cline/data/settings/cline_mcp_settings.json":
+        '{"mcpServers":{"GitHits":{"command":"first"},"githits":{"command":"second"}}}',
+    });
+    await initAction(
+      { yes: true, guidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    const text = getLogOutput().join(" ").replace(/\s+/g, " ");
+    expect(text).toContain("contains both `GitHits` and `githits`");
+    expect(text).toContain(
+      "Skipped until the duplicate GitHits entry above is fixed. Running setup again installs it.",
+    );
+    expect(text).toContain("Nothing was changed.");
+  });
+
+  it("cleans duplicate lowercase githits entry during explicit local setup", async () => {
     const fs = createFsWithDetection(["/home/test/.cline"], {
       "/home/test/.cline/data/settings/cline_mcp_settings.json": JSON.stringify(
         {
@@ -5752,7 +5804,7 @@ describe("initAction", () => {
     });
 
     await initAction(
-      { yes: true, guidance: false },
+      { yes: true, local: true, guidance: false },
       {
         fileSystemService: fs,
         promptService: createMockPromptService(),

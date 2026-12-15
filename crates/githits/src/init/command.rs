@@ -123,6 +123,8 @@ pub(super) struct Entry<'a> {
     pub id: &'a str,
     pub name: &'a str,
     pub status: &'static str,
+    #[serde(skip)]
+    pub conflict: bool,
     pub guidance_status: &'static str,
     pub setup_profile: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -201,6 +203,10 @@ fn entry<'a>(
         paths.home
     };
     let status = status(&scan);
+    let conflict = matches!(
+        scan.file_error,
+        Some(super::config::file::Error::Duplicates(_))
+    );
     let guidance_status = match scan.state {
         State::Checked(_) if options.guidance => {
             guidance::status(id, options.scope, scan.profile, base)
@@ -227,6 +233,7 @@ fn entry<'a>(
         id,
         name: &host.name,
         status,
+        conflict,
         guidance_status,
         setup_profile: scan.profile.label(),
         shared_config_notice: shared.then_some(SHARED),
@@ -248,15 +255,20 @@ fn entry<'a>(
                     .as_ref()
                     .and_then(|error| report::file_issue(path, error, paths, None))
                 {
-                    format!("{issue}.")
+                    if conflict {
+                        format!("{issue}, then run detection again.")
+                    } else {
+                        format!("{issue}. Rerun detection after resolving it.")
+                    }
                 } else {
-                    if let Some(check) = &scan.failed_check {
+                    let reason = if let Some(check) = &scan.failed_check {
                         format!("{}.", report::check_failure(&host.name, paths, check, None))
                     } else {
                         report::disabled(&name)
-                    }
+                    };
+                    format!("{reason} Rerun detection after resolving it.")
                 };
-                Some(format!("{recovery} Rerun detection after resolving it."))
+                Some(recovery)
             }
             _ => None,
         },
