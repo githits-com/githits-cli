@@ -714,11 +714,87 @@ out of the transport-neutral tool library.
    both hosts. Exercise the exact response, compare rendered output and
    include a githits patch fragment.
 
-6. **Guidance lifecycle.** Install and verify the requested skill files and
-   managed blocks, union shared targets by path, and clean historical
-   Cline/Junie files only after successful verification. Reuse native marker
-   and checksum code with explicit enrollment semantics distinct from
-   startup refresh. Test removal and preservation of unrelated content.
+6. **Guidance lifecycle.** Keep target selection, explicit installation,
+   verification and removal in native init guidance alongside detection.
+   Public selection, opt-out, prompts and result formatting stay with the
+   commands below. Reuse the canonical guidance data, packaged files and
+   MCP marker renderer and verifier. Startup refresh still owns its more
+   restrictive eligibility rules. Explicit setup can enroll or repair an
+   existing copy without changing the automatic update policy.
+
+   - Build an ordered list from the selected agents and their resolved
+     profiles under home or project. Deduplicate by destination path in
+     first-request order. Remote needs the MCP skill, local needs the
+     entire catalog including references, direct CLI skills need only code
+     and package. Apply instructions after skills, including the VS Code
+     user header. Direct CLI skills skip blocks and historical cleanup.
+   - Report one change per skill or instruction including unchanged
+     targets. Stop installation at a failed step, retaining earlier
+     changes. Recheck all active targets before removing historical Cline
+     or Junie MCP copies. Continue independent cleanup after a failure.
+     Removal and protection always include all four skills plus historical
+     copies, regardless of profile. Exclude protected paths, count them,
+     remove only known files (references first), prune only empty skill
+     directories and retain independent changes and failures. Keep a
+     symlink to an empty instruction file and its target intact.
+   - Unlink a selected skill file or skill directory symlink itself,
+     never its target. Inspect links without following them so bulk
+     removal also unlinks dangling entries after their targets disappear.
+     Test removal and reinstallation with a linked Kiro directory,
+     including a Windows junction. Protect named and resolved destinations
+     so removing a physical copy cannot break a retained agent. Never
+     remove a verified active file through a historical parent folder
+     alias. Detection ignores that alias too. Test Junie migration and
+     Claude and Codex protection in both directions.
+   - Share the existing atomic file transaction with configuration edits
+     for writes, following valid links and refusing dangling links. Reject
+     invalid UTF-8 on instruction checks and setup as in the paired file
+     recovery change. Uninstall can establish absence without writing.
+   - Edit the first complete marker pair. Insert directly before a lone
+     marker without a separator, preserving the orphan on removal. An
+     older installer could append after an orphan. With exactly three
+     markers, prefer the last pair only if it contains a shipped block
+     and the first pair does not. Check exact current text and shared
+     SHA-256 digests of shipped historical blocks. Use this same choice
+     for detection, setup and removal. Test the old three-marker shape
+     and a full orphan install, rerun and uninstall. Use the file's
+     line ending (LF for new files) and recognize LF and CRLF
+     blocks on recheck. Keep the BOM, unrelated blank lines, Markdown
+     hard breaks and final whitespace. Ignore a leading BOM for emptiness
+     and VS Code user header checks. Remove the generated header only
+     from an otherwise empty file. Remove the block's own closing line
+     ending. Assume one preceding blank line is the setup separator only
+     at EOF or when followed by a blank line. Keep it when followed by
+     text or a lone marker. A prior missing final newline cannot be
+     inferred on removal.
+   - Compare ordered results and whole-file bytes with TypeScript handlers
+     under isolated homes and projects on both platforms. Cover mixed
+     shared roots and protected paths, local and remote profiles, direct
+     skills, changed or missing references, repeated repair and removal,
+     stale and malformed markers, verification failure before migration,
+     partial cleanup, BOM, CRLF and links where supported. Assert the
+     approved interim differences explicitly. TypeScript currently
+     normalizes unrelated instruction bytes, rewrites CRLF blocks, can
+     capture text after a lone marker, replaces skill symlinks and can
+     delete shared files through directory aliases. Pair the preservation
+     fixes immediately after this increment.
+   - Pair these corrections in TypeScript. Keep the guidance source and
+     historical hashes shared. Use one block locator for detection,
+     installation, absence checks and removal. Reuse the strict reads,
+     link diagnostics and retry commands from file recovery. Check all
+     missing skill destinations before writing the first pending file.
+     Resolve writes through existing links. Report earlier file changes
+     if a later write or unlink fails.
+   - Use a shared guidance path check for detection, historical cleanup
+     and selective uninstall. Protect intermediate links as well as final
+     destinations. A valid linked directory with no owned files is a
+     no-op. Remove a known reference inside a linked references directory
+     without pruning the link or touching unrelated files. File operations
+     stay in the filesystem service. Exercise user and project calls with
+     fake homes, directory junctions on Windows, dangling link recovery
+     in text and JSON, skipped guidance and repeated setup and uninstall.
+     When both changes meet, remove the interim smoke differences and
+     compare the same files and result rows directly against native.
 7. **Staged installation.** Wire `--install-agents` text and JSON to the
    same scan and executors. Match ID validation, selected-only changes,
    partial results, no-ops, guidance repair, `--skip-login` and recovery.
