@@ -346,6 +346,35 @@ and the [compact text follow-up](https://github.com/githits-com/githits-cli/pull
 The bundled projection is available in both public API environments.
 See the [production comparison](https://github.com/githits-com/githits-cli/pull/625#issuecomment-7560064807).
 
+#### Native advisory lookup by ID
+
+Port the current TypeScript `githits vulns <ids...>` command. It looks up
+advisory IDs, distinct from assessing an installed version with `pkg vulns`.
+Keep the exact root help inventory check. There is no new MCP tool.
+
+1. **Typed public client.** In `githits-api`, implement one authenticated
+   `GET /v1/vulnerabilities/{id}` page with the existing transport, refresh,
+   attribution, deadlines and diagnostics. Validate the trimmed, case-sensitive
+   ID and encode it as one path segment. Pass an opaque cursor unchanged.
+   Retain independent source and imported evidence, package-less affected
+   entries, withdrawal, display bounds, coverage, pagination and diagnostics
+   including error responses. Test the wire contract on loopback with
+   reserved characters, malformed data, ambiguous IDs and failed continuations.
+   Assume only the verified fixed response. Before the host lands, verify and
+   add GitHub project records and original OSV schema version, related IDs,
+   upstream IDs and credits against the public API extension. Do not invent
+   fields, fill gaps with defaults or route around the public API.
+2. **CLI reports.** The CLI owns this command's orchestration and presentation.
+   Validate IDs before sign-in, keep input order and duplicates, follow all
+   whole-group pages per ID and retain earlier evidence on continuation
+   failure. Stop admitting work on auth, Terms or update failures. Compare
+   native stdout, stderr and exit status with the TypeScript command using
+   equivalent loopback fixtures for compact and verbose text and JSON.
+   Include GHSA project-only evidence, aliases, unknown and ambiguous IDs,
+   partial coverage, failed later pages, source attribution, original affected
+   indexes, fix provenance, Git ranges and narrow terminals. Require full
+   parity before exposing the command, and cover root help and parsing.
+
 Rust `pkg changelog` shows latest and range timelines, exact release notes,
 and verified statement evidence through the CLI and MCP. Both hosts offer
 typed version recovery. See the [public client and field contract](https://github.com/githits-com/githits-cli/pull/627),
