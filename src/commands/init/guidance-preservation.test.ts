@@ -431,3 +431,20 @@ it("identifies an inaccessible reference during the removal check", async () =>
     expect(failed.status).toBe("failed");
     expect(failed.failedPath).toBe(reference);
   }));
+
+it("protects the resolved instruction file across case variants", async () =>
+  fixture(async (root) => {
+    const disk = join(root, "claude.md");
+    const retained = {
+      method: "managed-block" as const,
+      targetPath: join(root, "CLAUDE.md"),
+      marker,
+      blockContent: body,
+    };
+    const selected = { ...retained, targetPath: join(root, "AGENTS.md") };
+    await writeFile(disk, "mine");
+    await symlink(disk, selected.targetPath);
+    expect(await unprotectedGuidance([selected], [retained], fs)).toEqual(
+      (await fs.exists(retained.targetPath)) ? [] : [selected],
+    );
+  }));

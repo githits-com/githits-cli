@@ -75,7 +75,7 @@ export async function unprotectedGuidance<T extends Target>(
     if (step.method === "managed-block") {
       if (
         !(await protectedEntry(step.targetPath)) &&
-        !kept.has(await resolve(step.targetPath))
+        !(await protectedEntry(await resolve(step.targetPath)))
       )
         result.push(step);
       continue;
