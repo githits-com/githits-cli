@@ -113,7 +113,8 @@ The `githits_api::advisory` module reads source advisory IDs independently
 of package-version assessments. `AdvisoryRequest::new` trims and validates
 one case-sensitive ID before authentication. `AdvisoryApi::advisory` returns
 one page of whole package groups from `GET /v1/vulnerabilities/{id}`.
-The first page selects `github_project_records` for case-sensitive `GHSA-`
+The client requires an API with both advisory selectors. The first page
+selects `github_project_records` for case-sensitive `GHSA-`
 IDs and `advisory.source_metadata` for detailed reports. Continuations
 pass the original opaque cursor and omit both additions. The default is
 five package groups. The API accepts up to seven with project records

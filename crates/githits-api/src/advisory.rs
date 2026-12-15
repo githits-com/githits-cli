@@ -127,18 +127,26 @@ impl AdvisoryApi for ApiClient {
         }
         let report: AdvisoryReport =
             serde_json::from_slice(&response.bytes).map_err(|_| ApiError::MalformedResponse)?;
-        if report.requested_id != request.id
-            || (metadata
-                && report
-                    .advisory
-                    .as_ref()
-                    .is_some_and(|source| source.source_metadata.is_none()))
-            || (projects
-                && report.github_project_records.is_none()
-                && !report
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.section == "github_project"))
+        if report.requested_id != request.id {
+            return Err(ApiError::MalformedResponse.into());
+        }
+        if metadata
+            && report
+                .advisory
+                .as_ref()
+                .is_some_and(|source| source.source_metadata.is_none())
+        {
+            return Err(ApiError::MalformedResponse.into());
+        }
+        if let Some(records) = &report.github_project_records {
+            if records.iter().any(|record| record.osv_id != request.id) {
+                return Err(ApiError::MalformedResponse.into());
+            }
+        } else if projects
+            && !report
+                .diagnostics
+                .iter()
+                .any(|d| d.section == "github_project")
         {
             return Err(ApiError::MalformedResponse.into());
         }

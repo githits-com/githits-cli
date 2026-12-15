@@ -339,3 +339,22 @@ async fn missing_selected_evidence_is_not_a_valid_success() {
         wire.await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn rejects_project_evidence_for_a_different_id_even_when_the_request_id_matches() {
+    let (url, wire) = server(
+        200,
+        r#"{"requested_id":"GHSA-A","advisory":null,"affected_packages":null,"diagnostics":[],
+            "github_project_records":[{"osv_id":"GHSA-a","source_url":"https://example.test/other",
+            "summary":null,"withdrawn_at":null,"affected":[]}]}"#,
+    )
+    .await;
+    let result = client(url)
+        .advisory(AdvisoryRequest::new("GHSA-A").unwrap())
+        .await;
+    wire.await.unwrap();
+    assert!(matches!(
+        result,
+        Err(AdvisoryError::Transport(ApiError::MalformedResponse))
+    ));
+}
