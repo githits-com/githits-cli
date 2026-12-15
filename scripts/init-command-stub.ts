@@ -21,7 +21,23 @@ function fail(message: string): never {
 }
 const [verb, op] = args;
 if (verb === "--version") process.exit(0);
-if (op === "get") {
+if (binary === "pi") {
+  const installed = "adapter";
+  if (verb === "list") {
+    if (existsSync(installed)) console.log("npm:pi-mcp-adapter");
+  } else if (verb === "install") {
+    if (scenario === "install-failure") fail("install failed");
+    writeFileSync(installed, "");
+    if (scenario === "file-failure") writeFileSync(target, "{");
+  } else if (verb === "remove") {
+    if (scenario === "remove-failure") fail("removal failed");
+    if (!existsSync(installed)) {
+      console.error("No matching package found for npm:pi-mcp-adapter");
+      process.exit(1);
+    }
+    if (scenario !== "still-installed") unlinkSync(installed);
+  } else fail("unexpected Pi command");
+} else if (op === "get") {
   if (!existsSync(target)) fail("Error: No MCP server named 'githits' found.");
   console.log(readFileSync(target, "utf8"));
 } else if (verb === "plugin" || verb === "extensions") {

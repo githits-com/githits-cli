@@ -181,14 +181,18 @@ fn codex_status(output: &Output) -> Check {
     }
 }
 
-async fn pi_adapter(command: &Path) -> Check {
+pub(super) fn pi_command(command: &Path) -> Command {
     // Global discovery may return an absolute path containing shell metacharacters.
     // Only the catalog's bare name uses Windows shell lookup.
-    let mut cmd = if command.is_absolute() || command.components().count() > 1 {
+    if command.is_absolute() || command.components().count() > 1 {
         Command::new(command)
     } else {
         super::probe_command(command.to_str().expect("catalog command"))
-    };
+    }
+}
+
+pub(super) async fn pi_adapter(command: &Path) -> Check {
+    let mut cmd = pi_command(command);
     cmd.arg("list");
     let Some(output) = super::output(cmd, 5_000).await else {
         return Check::ProbeFailed;

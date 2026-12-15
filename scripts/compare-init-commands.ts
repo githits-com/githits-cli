@@ -2,12 +2,21 @@
 import { renameSync, writeFileSync } from "node:fs";
 import {
   type AgentDefinition,
+  type CliCommand,
+  getAgentSetupConfig,
   getInitAgentDefinitions,
   scanAgents,
 } from "../src/commands/init/agent-definitions.js";
 import {
   executeCliSetup,
   executeCliUninstall,
+  executeCompositeSetup,
+  executeCompositeUninstall,
+  executeConfigFileSetup,
+  executeConfigFileUninstall,
+  getSetupCheckStatus,
+  type SetupResult,
+  type UninstallResult,
 } from "../src/commands/init/setup-handlers.js";
 import {
   ExecServiceImpl,
@@ -20,36 +29,92 @@ if (!process.env.INIT_FIXTURE || (profile !== "local" && profile !== "remote"))
   throw new Error("Missing isolated fixture");
 const fs = new FileSystemServiceImpl();
 const exec = new ExecServiceImpl();
-const definition = getInitAgentDefinitions(profile).find((a) => a.id === id);
+const scope = process.env.INIT_SCOPE === "project" ? "project" : "user";
+const definition = getInitAgentDefinitions(
+  action === "remove" ? "local" : profile,
+).find((a) => a.id === id);
 
 async function scan(): Promise<AgentDefinition> {
   if (!definition) throw new Error(id);
-  const result = await scanAgents([definition], fs, exec);
-  const agent = result.needsSetup[0] ?? result.alreadyConfigured[0];
+  const result = await scanAgents([definition], fs, exec, { scope });
+  const agent =
+    result.needsSetup[0] ??
+    result.alreadyConfigured[0] ??
+    result.notDetected[0];
   if (!agent) throw new Error("Stub unavailable");
   return agent;
 }
 async function run(): Promise<unknown> {
-  const agent = await scan();
+  const projectRemoval = scope === "project" && action === "remove";
+  const agent = projectRemoval ? definition : await scan();
+  if (!agent) throw new Error(id);
   const status = agent.resolvedSetupCheckStatus;
+  const setup =
+    agent.resolvedSetupConfig ?? getAgentSetupConfig(agent, fs, scope);
+  if (!setup) throw new Error("Missing setup");
+  const fileOnly =
+    projectRemoval ||
+    (action === "remove" && id === "pi" && !agent.resolvedSetupConfig);
+  const steps = setup.method === "composite" ? setup.steps : [setup];
+  const file = steps.find((step) => step.method === "config-file");
+  const adapter = steps.find((step) => step.method === "cli");
+  const removal =
+    fileOnly || setup.method === "config-file"
+      ? file
+      : agent.getUninstallConfig?.(fs, agent.resolvedSetupContext);
   if (
-    status === "probe_failed" ||
-    (status === "disabled" && action === "install")
+    process.env.INIT_FIXTURE === "vanished" ||
+    process.env.INIT_FIXTURE === "lost-probe"
   )
-    return null;
-  const setup = agent.resolvedSetupConfig;
-  const removal = agent.getUninstallConfig?.(fs, agent.resolvedSetupContext);
-  if (setup?.method !== "cli" || removal?.method !== "cli")
-    throw new Error("Not a command route");
-  if (process.env.INIT_FIXTURE === "vanished")
     renameSync("../agent & tools", "../gone");
-  const result =
-    action === "install"
-      ? await executeCliSetup(setup, fs, exec)
-      : await executeCliUninstall(removal, fs, exec);
+  let commands: CliCommand[] = [];
+  let result: SetupResult | UninstallResult;
+  if (action === "install") {
+    if (status === "probe_failed" || status === "disabled") return null;
+    commands = steps.flatMap((step) =>
+      step.method === "cli" ? step.commands : [],
+    );
+    switch (setup.method) {
+      case "cli":
+        result = await executeCliSetup(setup, fs, exec);
+        break;
+      case "composite":
+        result = await executeCompositeSetup(setup, fs, exec);
+        break;
+      case "config-file":
+        result = await executeConfigFileSetup(setup, fs);
+        break;
+      default:
+        throw new Error("Unexpected setup");
+    }
+  } else {
+    switch (removal?.method) {
+      case "cli":
+        if (status === "probe_failed") return null;
+        commands = removal.commands;
+        result = await executeCliUninstall(removal, fs, exec);
+        break;
+      case "composite":
+        if (!adapter) throw new Error("Missing adapter");
+        if ((await getSetupCheckStatus(adapter, fs, exec)) === "probe_failed")
+          return null;
+        commands = removal.steps.flatMap(({ step }) =>
+          step.method === "cli" ? step.commands : [],
+        );
+        result = await executeCompositeUninstall(removal, fs, exec);
+        break;
+      case "config-file":
+        result = await executeConfigFileUninstall(removal, fs);
+        break;
+      default:
+        throw new Error("Unexpected removal");
+    }
+  }
   const { status: outcome, changes } = result;
   const verification =
-    outcome === "failed" || outcome === "not_configured"
+    outcome === "failed" ||
+    outcome === "not_configured" ||
+    (action === "remove" && removal?.method === "config-file")
       ? undefined
       : (await scan()).resolvedSetupCheckStatus;
   const mismatch =
@@ -58,11 +123,15 @@ async function run(): Promise<unknown> {
   return {
     outcome: mismatch ? "verification_failed" : outcome,
     changes,
-    windows: (action === "install" ? setup : removal).commands.map(
-      ({ command, args }) =>
-        normalizeSpawnCommand(command, args, "win32").args.at(-1),
+    windows: commands.map(({ command, args }) =>
+      normalizeSpawnCommand(command, args, "win32").args.at(-1),
     ),
-    error: outcome === "failed" ? result.message : null,
+    error:
+      outcome === "failed"
+        ? process.env.INIT_FIXTURE === "file-failure"
+          ? "invalid_config"
+          : result.message
+        : null,
     warnings: ("warnings" in result && result.warnings) || [],
     verification: mismatch ? verification : null,
   };
