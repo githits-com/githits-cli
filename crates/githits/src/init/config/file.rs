@@ -115,21 +115,27 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     let Some(Value::Object(mut root)) = parse(route.format, &source) else {
         return Err(Error::InvalidConfig);
     };
-    match classify_root(&root, route) {
-        Check::ProbeFailed => return Err(Error::InvalidConfig),
-        Check::Disabled if installing => return Err(Error::Disabled),
-        Check::Configured if installing => return Ok(Change::Unchanged),
-        Check::NotConfigured if !installing => return Ok(Change::Unchanged),
-        _ => {}
+    if installing {
+        match classify_root(&root, route) {
+            Check::ProbeFailed => return Err(Error::InvalidConfig),
+            Check::Disabled => return Err(Error::Disabled),
+            Check::Configured => return Ok(Change::Unchanged),
+            _ => {}
+        }
     }
     let servers = root
         .entry(route.key)
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
         .ok_or(Error::InvalidConfig)?;
+    // Removal owns matching keys, even when the entry itself is malformed.
+    // The surrounding document and server map must still be valid.
+    let before = servers.len();
     servers.retain(|name, _| !name.eq_ignore_ascii_case(route.server_name));
     if installing {
         servers.insert(route.server_name.to_owned(), route.shape.entry());
+    } else if servers.len() == before {
+        return Ok(Change::Unchanged);
     }
     let content = edit(
         &source,

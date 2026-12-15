@@ -141,12 +141,7 @@ fn malformed_or_disabled_files_stay_intact() {
     let dir = tempfile::tempdir().unwrap();
     let route = fixture(&dir.path().join("settings"));
     let path = &route.path;
-    for source in [
-        "{",
-        "[]",
-        "{\"mcpServers\":null}",
-        r#"{"mcpServers":{"GitHits":{"args":3}}}"#,
-    ] {
+    for source in ["{", "[]", "{\"mcpServers\":null}"] {
         fs::write(path, source).unwrap();
         for action in [Install, Remove] {
             assert!(matches!(execute(&route, action), Err(Error::InvalidConfig)));
@@ -159,6 +154,37 @@ fn malformed_or_disabled_files_stay_intact() {
     assert_eq!(fs::read_to_string(path).unwrap(), source);
     assert_eq!(execute(&route, Remove).unwrap(), Change::Updated);
     assert_eq!(fs::read_to_string(path).unwrap(), r#"{"mcpServers":{}}"#);
+}
+
+#[test]
+fn removal_checks_the_server_name_even_if_install_fields_are_invalid() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings");
+    for (format, source, expected) in [
+        (
+            ConfigFormat::Json,
+            r#"{"mcpServers":{"GitHits":{"args":3},"other":{}}}"#,
+            r#"{"mcpServers":{"other":{}}}"#,
+        ),
+        (
+            ConfigFormat::Toml,
+            "[mcpServers.githits]\nurl=42\n[mcpServers.other]\nkeep=1\n",
+            "[mcpServers.other]\nkeep=1\n",
+        ),
+    ] {
+        let route = Route {
+            format,
+            ..fixture(&path)
+        };
+        fs::write(&path, source).unwrap();
+        assert!(matches!(
+            execute(&route, Install),
+            Err(Error::InvalidConfig)
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        assert_eq!(execute(&route, Remove).unwrap(), Change::Updated);
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    }
 }
 
 #[test]

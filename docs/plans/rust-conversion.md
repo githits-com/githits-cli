@@ -511,14 +511,16 @@ out of the transport-neutral tool library.
      including the file step of a composite. Use the catalog key, spelling
      and ordered shape. Exclude command routes and directory installs.
      Read UTF-8, treating only a missing file as absent. Reuse classification
-     on the current text. Reject failed probes and disabled installs,
-     allow explicit disabled removal, and skip writes for equivalent installs
+     on the current text for install. Reject failed probes and disabled installs.
+     Removal checks the server map for matching names, including disabled
+     or malformed entries. Skip writes for equivalent installs
      and absent removals. Compute the intended object by changing just the
      matching keys. Reparse and compare before committing, then recheck the
      persisted file. Preserve the observed change on a verification failure.
      Resolve existing links and replace their targets via a temporary file
      in the same directory, retaining existing Unix permissions and using
-     mode 0600 for new files. Reject invalid UTF-8 before parsing. On a
+     mode 0600 for new files. Invalid UTF-8 prevents editing. Removal can
+     use replacement decoding only to confirm absence. On a
      missing setup path distinguish a new file from a dangling file or
      ancestor link before creating directories. Check nested paths such
      as a missing `~/.config` target above Zed. Refuse a dangling link,

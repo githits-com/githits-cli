@@ -548,8 +548,9 @@ legacy Claude Desktop files. Read the current file as strict UTF-8 before
 classifying it, including on reruns. If decoding fails during removal,
 a lossy view may confirm the absence of a GitHits entry. Never use that
 view to produce an edit. Never report file contents in errors.
-Equivalent setup and absent removal leave the file alone. Explicit removal
-may delete a disabled entry. A failed configuration check prevents edits.
+Equivalent setup and absent removal leave the file alone. Setup rejects
+failed probes and disabled entries. Explicit removal requires a valid
+document and server map but can delete a disabled or malformed GitHits entry.
 
 For JSON and JSONC the editor applies the [same insertion and removal
 rules](init-guidance-and-expanded-agent-support.md#json-and-jsonc-configuration-edits)
