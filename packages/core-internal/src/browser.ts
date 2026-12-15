@@ -1,5 +1,6 @@
 export {
   isTokenRefreshTimeout,
+  MissingSignInDetailsError,
   OAuthResponseError,
 } from "./auth/token-refresh-error.js";
 export {

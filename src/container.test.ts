@@ -597,7 +597,7 @@ describe("createContainer", () => {
           },
           async () => {
             await expect(createContainer()).rejects.toThrow(
-              "OAuth client registration is missing or unreadable",
+              "saved sign-in details are missing or unreadable",
             );
 
             const deps = await createContainer({

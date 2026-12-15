@@ -10,6 +10,7 @@ import {
   isTokenRefreshTimeout,
   KeychainReadTimeoutError,
   MalformedAgenticAskResponseError,
+  MissingSignInDetailsError,
   OAuthNetworkError,
   OAuthResponseError,
   OAuthTimeoutError,
@@ -53,6 +54,7 @@ export function mapAgenticAskError(
     };
   if (
     (error instanceof OAuthResponseError && error.code === "PROTOCOL_ERROR") ||
+    error instanceof MissingSignInDetailsError ||
     error instanceof OAuthTimeoutError ||
     error instanceof OAuthNetworkError ||
     error instanceof ApiRateLimitError ||

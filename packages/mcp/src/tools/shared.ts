@@ -97,7 +97,11 @@ export function buildMcpErrorPayload(
                 }
               : {
                   ...(mapped.details ?? {}),
-                  action: mcpAuthAction(mapped.details?.authSource, context),
+                  action: mcpAuthAction(
+                    mapped.details?.authSource,
+                    context,
+                    mapped.details?.action,
+                  ),
                 }),
           },
         }
@@ -126,7 +130,11 @@ export function addLocalMcpAuthAction<T extends MappableErrorPayload>(
           }
         : {
             ...(payload.details ?? {}),
-            action: mcpAuthAction(payload.details?.authSource, context),
+            action: mcpAuthAction(
+              payload.details?.authSource,
+              context,
+              payload.details?.action,
+            ),
           }),
     },
     ...(termsRemediation ? { error: termsRemediation.message } : {}),
@@ -136,9 +144,14 @@ export function addLocalMcpAuthAction<T extends MappableErrorPayload>(
 function mcpAuthAction(
   authSource: unknown,
   context?: ToolExecutionContext,
+  action?: unknown,
 ): string {
   const defaultAction =
-    authSource === "server" ? SERVER_MCP_AUTH_ACTION : LOCAL_MCP_AUTH_ACTION;
+    authSource === "server"
+      ? SERVER_MCP_AUTH_ACTION
+      : typeof action === "string"
+        ? action
+        : LOCAL_MCP_AUTH_ACTION;
   const configuredAction = context?.authAction;
   if (!configuredAction) return defaultAction;
   if (typeof configuredAction === "string") return configuredAction;
