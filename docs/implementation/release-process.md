@@ -195,7 +195,7 @@ For an approved CLI tag only, run the push conditionally on verification.
 
 ```sh
 CLI_TAG=$(bash scripts/verify-release-tag.sh githits --prepare "$SHA") &&
-  git push origin "$SHA:refs/tags/$CLI_TAG" &&
+  git push origin "${SHA}:refs/tags/$CLI_TAG" &&
   git ls-remote --exit-code origin "refs/tags/$CLI_TAG"
 ```
 
@@ -203,7 +203,7 @@ For an approved MCP tag only, use its own manifest and tag.
 
 ```sh
 MCP_TAG=$(bash scripts/verify-release-tag.sh @githits/mcp --prepare "$SHA") &&
-  git push origin "$SHA:refs/tags/$MCP_TAG" &&
+  git push origin "${SHA}:refs/tags/$MCP_TAG" &&
   git ls-remote --exit-code origin "refs/tags/$MCP_TAG"
 ```
 
@@ -270,9 +270,12 @@ Before installing dependencies in a publishing job,
 `scripts/verify-release-tag.sh` checks the package identity and version,
 the existing package tag, the checkout and the dispatch SHA. The commit
 must belong to main and have a successful `Main` push run on that SHA.
-The workflows never create tags. For partial publication, verify the
-original tag and rerun the original job after approval. If npm already
-has a version but its tag is missing, stop for provenance recovery.
+The workflows never create tags. For a transient failure, verify the
+original tag and rerun the original job after approval. A fix on main
+cannot change the workflow or scripts on an immutable tag. If publication
+requires a code fix, land it on main and prepare a new patch release.
+If npm already has a version but its tag is missing, stop for provenance
+recovery.
 
 npm scans new uploads before making them available. Its
 [publish-time scanning announcement](https://github.blog/changelog/2026-07-28-npm-publish-time-malware-scanning-and-dual-use-metadata/)
@@ -302,7 +305,7 @@ Inspect npm's package status and any maintainer notifications: a public 404
 cannot distinguish pending scanning, manual review, or a blocked package. Do not
 bump the version or republish repeatedly to bypass this state. Once npm makes
 the version public, rerun the failed release job to finish the remaining
-artifacts. A rerun that publishes registry entries or creates tags/releases
+artifacts. A rerun that publishes registry entries or creates GitHub releases
 still requires the normal explicit human authorization.
 
 The availability deadline is an operational bound, not a promise that npm will
