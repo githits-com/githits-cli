@@ -166,6 +166,50 @@ export async function verify(
   });
 
   async function exercise(): Promise<void> {
+    if (
+      target.os === "win32" &&
+      target.cpu === "x64" &&
+      nodeVersion === "20.18.1"
+    ) {
+      for (let round = 0; round < 50; round++) {
+        for (const version of round % 2
+          ? [control, candidate]
+          : [candidate, control]) {
+          registry.setLatest(version);
+          const directory = join(home, "pair-" + round + "-" + version);
+          const pair = await createInstall(directory, registry.origin, "npx");
+          Object.assign(pair.env, env);
+          const started = performance.now();
+          const outcomes = await Promise.all([
+            pair.run(["--version"]),
+            pair.run(["--version"]),
+          ]);
+          const expected =
+            version === candidate ? "githits " + version : version;
+          console.log(
+            JSON.stringify({
+              comparison: round,
+              version,
+              ms: Math.round(performance.now() - started),
+              results: outcomes.map(({ code, stdout, stderr }) => ({
+                code,
+                ok: code === 0 && stdout.trim() === expected,
+                tar: stderr.includes("TAR_ENTRY_ERROR"),
+                eperm: stderr.includes("EPERM"),
+                enoent: stderr.includes("ENOENT"),
+                missing:
+                  stderr.includes("not recognized") ||
+                  stderr.includes("MODULE_NOT_FOUND"),
+                unlink: stderr.includes("unlink"),
+                index: stderr.includes("index.js.DELETE"),
+                busy: stderr.includes("EBUSY"),
+                length: stderr.length,
+              })),
+            }),
+          );
+        }
+      }
+    }
     for (const kind of ["global", "npx"] as const) {
       for (const [label, sequence] of [
         ["fresh", [candidate]],
