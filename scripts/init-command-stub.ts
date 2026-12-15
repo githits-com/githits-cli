@@ -29,15 +29,29 @@ if (binary === "pi") {
       (scenario === "failed-verification" && !existsSync(installed))
     )
       fail("cannot list packages");
-    if (existsSync(installed)) console.log("npm:pi-mcp-adapter");
+    if (scenario === "settings-warning") {
+      console.error(
+        "Warning (package command, global settings): unreadable settings",
+      );
+    } else if (existsSync(installed))
+      console.log("User packages:\n  npm:pi-mcp-adapter");
+    if (scenario === "project-adapter")
+      console.log("Project packages:\n  npm:pi-mcp-adapter");
   } else if (verb === "install") {
     if (scenario === "install-failure") fail("install failed");
     writeFileSync(installed, "");
     if (scenario === "file-failure") writeFileSync(target, "{");
   } else if (verb === "remove") {
     if (scenario === "remove-failure") fail("removal failed");
-    if (!existsSync(installed) || scenario === "false-absence") {
-      console.error("No matching package found for npm:pi-mcp-adapter");
+    if (
+      !existsSync(installed) ||
+      scenario === "false-absence" ||
+      scenario === "settings-warning"
+    ) {
+      const message = "No matching package found for npm:pi-mcp-adapter";
+      console.error(
+        scenario === "colored" ? `\x1b[31m${message}\x1b[39m` : message,
+      );
       process.exit(1);
     }
     if (scenario !== "still-installed") unlinkSync(installed);

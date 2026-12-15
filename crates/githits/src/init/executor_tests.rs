@@ -13,7 +13,34 @@ fn compare_init_hosts_commands() {
         .map(|dir| dir.join(if cfg!(windows) { "bun.exe" } else { "bun" }))
         .find(|file| file.is_file())
         .unwrap();
-    for scenario in ["false-absence", "failed-verification", "failed-inspection"] {
+    for scenario in ["failed-inspection", "settings-warning", "project-adapter"] {
+        compare(
+            &bun,
+            "pi",
+            "pi",
+            Profile::Local,
+            Scope::User,
+            "install",
+            scenario,
+        );
+    }
+    compare(
+        &bun,
+        "pi",
+        "pi",
+        Profile::Local,
+        Scope::Project,
+        "install",
+        "project-adapter",
+    );
+    for scenario in [
+        "project-adapter",
+        "settings-warning",
+        "colored",
+        "false-absence",
+        "failed-verification",
+        "failed-inspection",
+    ] {
         compare(
             &bun,
             "pi",
@@ -188,6 +215,8 @@ fn compare(
         if matches!(
             scenario,
             "false-absence"
+                | "project-adapter"
+                | "settings-warning"
                 | "failed-verification"
                 | "failed-inspection"
                 | "adapter-only"
@@ -196,6 +225,7 @@ fn compare(
                 | "remove-failure"
                 | "bad-entry"
         ) && id == "pi"
+            && (action == "remove" || scenario == "adapter-only")
         {
             fs::write(project.join("adapter"), "").unwrap();
         }
@@ -433,10 +463,32 @@ fn compare(
 
     let (typescript, native) = results.split_at(results.len() / 2);
     // Interim differences until the paired Pi uninstall correction lands in TypeScript.
+    if action == "install"
+        && scope == Scope::User
+        && matches!(
+            scenario,
+            "failed-inspection" | "settings-warning" | "project-adapter"
+        )
+    {
+        let (ts, _, _, ts_installed) = &typescript[0];
+        let (rs, _, _, rs_installed) = &native[0];
+        if scenario == "project-adapter" {
+            assert_eq!(ts["outcome"], "success");
+            assert_eq!(rs["outcome"], "success");
+            assert!(!ts_installed && *rs_installed);
+        } else {
+            assert_eq!(ts["outcome"], "verification_failed");
+            assert!(rs.is_null(), "{scenario}: {rs}");
+            assert!(*ts_installed && !rs_installed);
+        }
+        return;
+    }
     if action == "remove"
         && matches!(
             scenario,
             "file-only"
+                | "settings-warning"
+                | "colored"
                 | "still-installed"
                 | "false-absence"
                 | "failed-verification"
@@ -449,6 +501,13 @@ fn compare(
         let [(rs, rs_calls, rs_bytes, rs_adapter)] = native else {
             unreachable!()
         };
+        if scenario == "settings-warning" {
+            assert_eq!(ts["outcome"], "failed");
+            assert!(rs.is_null());
+            assert!(*rs_adapter && *ts_adapter);
+            assert!(!rs_calls.contains("remove"));
+            return;
+        }
         if scenario == "failed-inspection" {
             assert!(rs.is_null(), "{rs}");
             assert_eq!(ts["outcome"], "removed");
@@ -458,7 +517,7 @@ fn compare(
             return;
         }
         assert_eq!((ts_bytes, ts_adapter), (rs_bytes, rs_adapter));
-        if matches!(scenario, "file-only" | "false-absence") {
+        if matches!(scenario, "file-only" | "false-absence" | "colored") {
             assert!(
                 ts["error"]
                     .as_str()
@@ -522,14 +581,15 @@ async fn isolated_commands() {
     } else {
         Scope::User
     };
-    let scan = if scope == Scope::Project && action == Action::Remove {
-        Scan {
-            state: State::NotDetected,
-            profile,
-            available: None,
-        }
-    } else {
+    let scan;
+    let plan = if scope == Scope::Project && action == Action::Remove {
+        let target = PathBuf::from(env::var_os("INIT_TARGET").unwrap());
         catalog
+            .project_removals(&paths)
+            .into_iter()
+            .find(|plan| matches!(plan.preview().next(),Some(Preview::File(path)) if path==target))
+    } else {
+        scan = catalog
             .scan_host(
                 &id,
                 &paths,
@@ -540,15 +600,16 @@ async fn isolated_commands() {
                     profile
                 }),
             )
-            .await
+            .await;
+        if matches!(
+            env::var("INIT_FIXTURE").unwrap().as_str(),
+            "lost-probe" | "vanished"
+        ) {
+            fs::rename("../agent & tools", "../gone").unwrap();
+        }
+        catalog.plan(&id, &paths, scope, &scan, action).await
     };
-    if matches!(
-        env::var("INIT_FIXTURE").unwrap().as_str(),
-        "lost-probe" | "vanished"
-    ) {
-        fs::rename("../agent & tools", "../gone").unwrap();
-    }
-    let result = if let Some(plan) = catalog.plan(&id, &paths, scope, &scan, action).await {
+    let result = if let Some(plan) = plan {
         let mut preview = plan.preview().map(|step| match step {
             Preview::File(path) => path.to_string_lossy().into_owned(),
             Preview::Command(command) => command,
@@ -642,6 +703,7 @@ async fn plans_cover_supported_routes() {
                             Action::Install => {
                                 r.directory_url.is_none() && check == Check::NotConfigured
                             }
+                            Action::Remove if scope == Scope::Project => false,
                             Action::Remove => {
                                 check != Check::ProbeFailed
                                     || catalog
@@ -666,8 +728,8 @@ async fn plans_cover_supported_routes() {
     }
 }
 
-#[test]
-fn shared_project_entry_has_one_removal() {
+#[tokio::test]
+async fn shared_project_entry_has_one_removal() {
     let catalog = Catalog::load();
     let temp = tempfile::tempdir().unwrap();
     let paths = Paths {
@@ -679,14 +741,14 @@ fn shared_project_entry_has_one_removal() {
     let removals = catalog.project_removals(&paths);
     let entries: Vec<_> = removals
         .iter()
-        .filter(|route| route.path == project)
+        .filter(|plan| matches!(plan.preview().next(),Some(Preview::File(path)) if path==project))
         .collect();
     assert_eq!(entries.len(), 1);
     fs::write(&project, r#"{"mcpServers":{"GitHits":"x","other":{}}}"#).unwrap();
-    assert_eq!(
-        file::execute(entries[0], Action::Remove).unwrap(),
-        file::Change::Updated
-    );
+    assert!(matches!(
+        entries[0].execute().await.outcome,
+        Outcome::Removed
+    ));
     assert_eq!(
         fs::read_to_string(project).unwrap(),
         r#"{"mcpServers":{"other":{}}}"#

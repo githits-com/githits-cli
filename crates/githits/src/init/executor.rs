@@ -97,6 +97,9 @@ impl Catalog {
         action: Action,
     ) -> Option<Plan<'a>> {
         let removing = action == Action::Remove;
+        if removing && scope == Scope::Project {
+            return None; // Project removal uses project_removals without a scan.
+        }
         let profile = if removing {
             Profile::Local
         } else {
@@ -117,15 +120,13 @@ impl Catalog {
                     .map(|cmd| Step::Command(name, cmd))
                     .collect()
             }
-            Method::Composite
-                if removing && (scope == Scope::Project || scan.state == State::NotDetected) =>
-            {
+            Method::Composite if removing && scan.state == State::NotDetected => {
                 vec![Step::File]
             }
             Method::Composite => {
                 let binary = binary?;
                 // The aggregate scan cannot distinguish a malformed entry from a failed adapter probe.
-                if removing && status::pi_adapter(binary).await == Check::ProbeFailed {
+                if removing && status::pi_adapter(binary, scope).await == Check::ProbeFailed {
                     return None;
                 }
                 let verb = if removing { "remove" } else { "install" };
@@ -153,17 +154,27 @@ impl Catalog {
     }
 
     /// Project uninstall walks the catalog without discovery. Claude and Pi share one entry.
-    pub(super) fn project_removals<'a>(&'a self, paths: &'a Paths<'_>) -> Vec<Route<'a>> {
+    pub(super) fn project_removals<'a>(&'a self, paths: &'a Paths<'a>) -> Vec<Plan<'a>> {
         let mut seen = HashSet::new();
         self.hosts
-            .values()
-            .filter_map(|host| self.route(host, paths, Scope::Project, Profile::Local))
-            .filter(|route| {
+            .iter()
+            .filter_map(|(id, host)| {
+                let route = self.route(host, paths, Scope::Project, Profile::Local)?;
                 seen.insert((
                     route.path.clone(),
                     route.key,
                     route.server_name.to_ascii_lowercase(),
                 ))
+                .then(|| Plan {
+                    catalog: self,
+                    paths,
+                    id,
+                    profile: Profile::Local,
+                    scope: Scope::Project,
+                    route,
+                    action: Action::Remove,
+                    steps: vec![Step::File],
+                })
             })
             .collect()
     }
@@ -332,7 +343,7 @@ impl Plan<'_> {
                 let Some(Step::Command(binary, _)) = self.steps.last() else {
                     return result;
                 };
-                State::Checked(status::pi_adapter(Path::new(binary)).await)
+                State::Checked(status::pi_adapter(Path::new(binary), self.scope).await)
             } else {
                 self.catalog
                     .scan_host(self.id, self.paths, self.scope, Some(self.profile))
@@ -364,7 +375,8 @@ impl Plan<'_> {
         }
         let mut cmd = if self.route.method == Method::Composite {
             let path = Path::new(binary);
-            if self.action == Action::Install && status::pi_adapter(path).await == Check::Configured
+            if self.action == Action::Install
+                && status::pi_adapter(path, self.scope).await == Check::Configured
             {
                 return Ok(false);
             }
@@ -434,7 +446,7 @@ static ABSENT: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?i)(?:plugin|extension|server|mcp server)\s+["']?githits["']?\s+(?:was\s+)?not\s+found"#,
         r#"|["']?githits["']?\s+(?:plugin|extension|server)?\s*(?:does\s+not\s+exist|is\s+not\s+installed|not\s+installed)"#,
         r#"|(?:package\s+)?["']?pi-mcp-adapter["']?\s+(?:(?:is\s+)?not\s+installed|not\s+found)"#,
-        r#"|no matching package found for npm:pi-mcp-adapter(?:\s|$)"#,
+        r#"|no matching package found for npm:pi-mcp-adapter\b"#,
         r#"|unknown\s+(?:plugin|extension|server)\s+["']?githits["']?"#,
         r#"|marketplace\s+["']?githits-plugins["']?\s+(?:was\s+)?not\s+found"#,
     )).unwrap()
