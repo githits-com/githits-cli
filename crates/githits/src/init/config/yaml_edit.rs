@@ -243,12 +243,20 @@ fn append(
         let pad = indent(s, start);
         // Keep indented comments with the previous server, before the new one.
         let mut end = end;
-        while s[..end].ends_with('\n')
-            && s[end..].strip_prefix(pad).is_some_and(|tail| {
+        let mut cursor = end;
+        while s[..cursor].ends_with('\n') && cursor < s.len() {
+            let next = after_line(s, cursor);
+            let row = &s[cursor..next];
+            cursor = next;
+            if row.trim().is_empty() {
+                continue;
+            }
+            if !row.strip_prefix(pad).is_some_and(|tail| {
                 tail.starts_with(' ') && tail.trim_start_matches(' ').starts_with('#')
-            })
-        {
-            end = after_line(s, end);
+            }) {
+                break;
+            }
+            end = cursor;
         }
         let text = format!("{pad}{}", block(entry, pad, unit, nl));
         edits.push((

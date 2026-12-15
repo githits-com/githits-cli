@@ -74,41 +74,49 @@ function keyComments(source: string, pair: Member, end: number): string {
   );
 }
 
-// A block ending in an implicit null can include the next sibling's
-// comments and indentation in its range. Stop after the field's own line.
+// A block's range may extend over comments and indentation belonging to
+// its siblings. End at the newline of its last actual field or list item.
 function valueEnd(node: Member["key"]): number {
   let token: CST.Token | undefined = node.srcToken;
   while (token?.type === "block-map" || token?.type === "block-seq") {
-    const last: CST.CollectionItem | undefined = token.items.at(-1);
-    if (!last?.value) {
-      // An explicit key may span lines before its colon. Empty sequence
-      // items store the dash and line ending together in the start tokens.
-      // Trailing comments can form their own item without a key or dash.
-      if (
-        last &&
-        !last.key &&
-        !last.sep &&
-        last.start[0] &&
-        !last.start.some((part) => part.type === "seq-item-ind")
-      ) {
-        return last.start[0].offset;
-      }
-      const parts = token.type === "block-map" ? last?.sep : last?.start;
-      if (!parts) break;
-      const marker = parts.findLastIndex(
-        (part) =>
-          part.type === "map-value-ind" ||
-          part.type === "seq-item-ind" ||
-          part.type === "tag" ||
-          part.type === "anchor",
-      );
-      const newline = parts.find(
-        (part, index) => index > marker && part.type === "newline",
-      );
-      if (newline) return newline.offset + newline.source.length;
-      break;
+    // A standalone comment can appear as an item with no key or dash.
+    const last: CST.CollectionItem | undefined = token.items.findLast(
+      (item) =>
+        item.key ||
+        item.value ||
+        item.sep ||
+        item.start.some((part) => part.type === "seq-item-ind"),
+    );
+    if (!last) break;
+    const value: CST.Token | undefined = last.value;
+    if (value?.type === "block-map" || value?.type === "block-seq") {
+      token = value;
+      continue;
     }
-    token = last.value;
+    if (value?.type === "block-scalar") {
+      const header = value.props.at(-1);
+      if (header?.type === "newline")
+        return header.offset + header.source.length + value.source.length;
+    }
+    // Empty values store their line ending with the colon or dash.
+    const parts = value
+      ? "end" in value
+        ? value.end
+        : undefined
+      : (last.sep ?? last.start);
+    if (!parts) break;
+    const marker = parts.findLastIndex(
+      (part) =>
+        part.type === "map-value-ind" ||
+        part.type === "seq-item-ind" ||
+        part.type === "tag" ||
+        part.type === "anchor",
+    );
+    const newline = parts.find(
+      (part, i) => i > marker && part.type === "newline",
+    );
+    if (newline) return newline.offset + newline.source.length;
+    break;
   }
   return node.range[1];
 }
@@ -125,13 +133,14 @@ function append(
   const padding = indent(source, start);
   if (!map.flow) {
     // Keep indented comments with the previous server, before the new one.
-    while (
-      source[end - 1] === "\n" &&
-      source.startsWith(padding + " ", end) &&
-      /^ +#/.test(source.slice(end))
-    ) {
-      const next = source.indexOf("\n", end);
-      end = next < 0 ? source.length : next + 1;
+    let cursor = end;
+    while (source[cursor - 1] === "\n" && cursor < source.length) {
+      const next = source.indexOf("\n", cursor);
+      const line = source.slice(cursor, next < 0 ? source.length : next);
+      cursor += line.length + (next < 0 ? 0 : 1);
+      if (!line.trim()) continue;
+      if (!line.startsWith(padding + " ") || !/^ +#/.test(line)) break;
+      end = cursor;
     }
     const terminated = source[end - 1] === "\n";
     const text = padding + block(entry, padding, unit, newline);

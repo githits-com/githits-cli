@@ -161,6 +161,21 @@ fn hermes_keeps_comment_after_empty_nested_field() {
 }
 
 #[test]
+fn hermes_removal_cannot_turn_a_comment_into_another_servers_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = Route {
+        format: ConfigFormat::Yaml,
+        key: "mcp_servers",
+        shape: Shape::Oauth,
+        ..fixture(&dir.path().join("config.yaml"))
+    };
+    let source = "mcp_servers:\n  other:\n    text: |\n      preserved\n  GitHits:\n    url: old\n      # comment\n";
+    fs::write(&route.path, source).unwrap();
+    assert!(matches!(execute(&route, Remove), Err(Error::Preservation)));
+    assert_eq!(fs::read_to_string(&route.path).unwrap(), source);
+}
+
+#[test]
 fn toml_preserves_comments_between_inline_entries() {
     for source in [
         "mcp_servers={\n  other={url='x'}, # keep this server\n  githits={url='y'}\n}\n",

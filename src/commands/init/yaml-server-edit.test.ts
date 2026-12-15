@@ -153,6 +153,29 @@ describe("Hermes YAML source edits", () => {
       content: "mcp_servers:\n  # keep\n  other: {}\n",
     });
   });
+  it("keeps indented comments after a scalar during replacement and removal", () => {
+    const source = "mcp_servers:\n  GitHits:\n    url: old\n      # keep\n";
+    expect(add(source)).toEqual({
+      status: "updated",
+      content: source.replace("old", "fixture"),
+    });
+    expect(remove(source)).toEqual({
+      status: "removed",
+      content: "mcp_servers:\n  {}\n      # keep\n",
+    });
+  });
+  it("keeps blank lines before commented-out settings with the previous server", () => {
+    const prefix = "mcp_servers:\n  other:\n    url: old\n\n    # headers: x\n";
+    expect(add(prefix + "next: 1\n")).toEqual({
+      status: "added",
+      content: prefix + "  GitHits:\n    url: fixture\nnext: 1\n",
+    });
+  });
+  it("refuses to turn a comment into part of another server's text", () => {
+    const source =
+      "mcp_servers:\n  other:\n    text: |\n      preserved\n  GitHits:\n    url: old\n      # comment\n";
+    expect(() => remove(source)).toThrow("preserving other settings");
+  });
   it("appends before a footer after an empty field in a neighboring server", () => {
     const prefix = "mcp_servers:\n  other:\n    key:\n";
     expect(add(prefix + "# footer\n")).toEqual({
