@@ -1195,7 +1195,8 @@ out of the transport-neutral tool library.
        the borrowed Windows stdin handle from its owning guard with
        `leak()` before taking the snapshot so cleanup never closes stdin.
        Tokio keeps its Ctrl-C handler installed. During command execution
-       let the child decide cancellation by signal or exit 130. Do not
+       let the child decide cancellation by signal, exit 130 or Windows
+       STATUS_CONTROL_C_EXIT. Do not
        replay a consumed interrupt. During recheck, race the probe against
        a new interrupt and cancel promptly. Use explicit cancelled input
        for either prompt. Cancellation stops the sequence, retains all
@@ -1222,7 +1223,13 @@ out of the transport-neutral tool library.
      must stop after a signal, exit 130 or Windows STATUS_CONTROL_C_EXIT
      (both signed and unsigned), leaving all unresolved instructions.
      Assume a host that handles Ctrl-C and exits with an ordinary failure
-     still needs a recheck. Keep per-command consent. Share the 34 status
+     still needs a recheck. During that post-login probe only, the host
+     adapter handles a new SIGINT, passing an optional AbortSignal through
+     ExecService to the subprocess. Always restore the listener and clean
+     up an empty isolated directory. Test cancellation, cleanup and listener
+     restoration after interruption and normal completion. Update the
+     setup output contract for rechecks and the Windows exit status.
+     Keep per-command consent. Share the 34 status
      fixtures with TypeScript tests. Match the native incomplete sign-in
      message and use the existing npm-confirmation-free sign-in commands
      in setup, including local recovery in both hosts. Keep setup retries
