@@ -127,7 +127,32 @@ def stop(method):
             proc.stdin.close()
         else:
             os.kill(entry["pid"], getattr(signal, method))
-        code = proc.wait(timeout=10)
+        try:
+            code = proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            if windows and method == "terminal":
+                import msvcrt
+                from ctypes import wintypes
+                pids = (wintypes.DWORD * 64)()
+                n = kernel.GetConsoleProcessList(pids, 64)
+                print("diagnostic", {"console_processes": n, "shell": proc.pid in pids[:n],
+                      "node": entry["pid"] in pids[:n], "native": entry.get("child") in pids[:n],
+                      "python": os.getpid() in pids[:n]}, file=sys.stderr)
+                buf = ctypes.create_unicode_buffer(8192)
+                copied = wintypes.DWORD()
+                with open("CONOUT$", "rb", buffering=0) as out:
+                    ok = kernel.ReadConsoleOutputCharacterW(wintypes.HANDLE(msvcrt.get_osfhandle(out.fileno())), buf,
+                                                           len(buf), 0, ctypes.byref(copied))
+                    print("console-success", ok, "console-prompt", "terminate batch" in buf.value.lower(), file=sys.stderr)
+                pipe = ctypes.create_string_buffer(8192)
+                ok = kernel.PeekNamedPipe(wintypes.HANDLE(msvcrt.get_osfhandle(proc.stdout.fileno())), pipe, len(pipe),
+                                          ctypes.byref(copied), None, None)
+                print("pipe-success", ok, "pipe-prompt", b"terminate batch" in pipe.value.lower(), file=sys.stderr)
+                if entry["pid"] not in pids[:n]:
+                    proc.stdin.write(b"Y\r\n")
+                    proc.stdin.flush()
+                    print("pipe-confirm-exit", proc.wait(timeout=4), file=sys.stderr)
+            raise
         if method == "eof":
             assert code == 0
         check_shutdown(entry)
