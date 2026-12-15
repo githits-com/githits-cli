@@ -197,3 +197,28 @@ pub(super) fn status(id: &str, scope: Scope, profile: Profile, base: &Path) -> &
         "needs_setup"
     }
 }
+
+/// Resolve labels from the same declared files and profiles used by installation.
+pub(super) fn owners<'a>(
+    agents: &[(&'a str, Profile)],
+    scope: Scope,
+    base: &Path,
+) -> BTreeMap<PathBuf, Vec<&'a str>> {
+    let mut owners = BTreeMap::<_, Vec<_>>::new();
+    for &agent in agents {
+        for target in Plan::new(&[agent], scope, base, false).active {
+            match target.kind {
+                Kind::Skill(_, files) => {
+                    for (name, _) in files {
+                        owners
+                            .entry(target.path.with_file_name(catalog_path(name)))
+                            .or_default()
+                            .push(agent.0);
+                    }
+                }
+                Kind::Block { .. } => owners.entry(target.path).or_default().push(agent.0),
+            }
+        }
+    }
+    owners
+}

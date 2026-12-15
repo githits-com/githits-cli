@@ -106,10 +106,70 @@ impl Environment {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum StagedStatus {
+    Authenticated,
+    Required,
+    Unknown,
+    InvalidOverride(&'static str),
+}
+
+fn supplied_bearer(token: &str) -> Result<BearerToken, &'static str> {
+    BearerToken::new(token.trim_matches([' ', '\t', '\r', '\n'])).map_err(|error| match error {
+        ApiError::MissingCredential => "GITHITS_API_TOKEN is set but empty.",
+        _ => "GITHITS_API_TOKEN contains a line break or another character that a token cannot contain.",
+    })
+}
+
+/// A staged install may refresh an existing session, but must never start login.
+/// Validate only the namespace selector here. The refresh path owns network settings.
+pub(crate) async fn staged_status() -> Result<StagedStatus, Failure> {
+    async fn check() -> Result<StagedStatus, Failure> {
+        is_development()?;
+        match env_api_token() {
+            Err(_) => {
+                return Ok(StagedStatus::InvalidOverride(
+                    "GITHITS_API_TOKEN is not valid UTF-8 text.",
+                ));
+            }
+            Ok(Some(token)) => {
+                return Ok(match supplied_bearer(&token) {
+                    Ok(_) => StagedStatus::Authenticated,
+                    Err(reason) => StagedStatus::InvalidOverride(reason),
+                });
+            }
+            Ok(None) => {}
+        }
+        let scope = auth_scope();
+        let store = session::blocking(move || LocalAuth::configured(scope).map(Arc::new)).await?;
+        let session = session::resolve(store).await?;
+        Ok(if staged_session_active(session.as_ref()) {
+            StagedStatus::Authenticated
+        } else {
+            StagedStatus::Required
+        })
+    }
+    staged_result(check().await)
+}
+
+fn staged_session_active(session: Option<&Credential>) -> bool {
+    // A replacement session held only by this invocation is unusable by
+    // the MCP process the agent will start after setup.
+    session.is_some_and(|session| !matches!(session.refresh, RefreshSource::Unsaved(_)))
+}
+
+fn staged_result(result: Result<StagedStatus, Failure>) -> Result<StagedStatus, Failure> {
+    match result {
+        Ok(status) => Ok(status),
+        Err(error) if error.code == keychain::READ_TIMEOUT_CODE => Err(error),
+        Err(_) => Ok(StagedStatus::Unknown),
+    }
+}
+
 pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Failure> {
     crate::proxy::scheme_proxies()?;
     if let Some(token) = env_api_token()? {
-        let bearer = BearerToken::new(token.trim_matches([' ', '\t', '\r', '\n']))
+        let bearer = supplied_bearer(&token)
             .map_err(|_| oauth_failure("The supplied authentication credential is invalid."))?;
         return Ok(Credential {
             bearer,
@@ -557,6 +617,27 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn staged_status_distinguishes_absence_from_a_failed_refresh() {
+        for status in [
+            StagedStatus::Authenticated,
+            StagedStatus::Required,
+            StagedStatus::InvalidOverride("invalid"),
+        ] {
+            assert_eq!(staged_result(Ok(status)).unwrap(), status);
+        }
+        let offline = Failure::new("NETWORK", "fixture offline", true);
+        let missing_registration = oauth_failure("fixture missing client");
+        for failure in [offline, missing_registration] {
+            assert_eq!(staged_result(Err(failure)).unwrap(), StagedStatus::Unknown);
+        }
+        let timeout = Failure::new(keychain::READ_TIMEOUT_CODE, "fixture timeout", true);
+        assert_eq!(
+            staged_result(Err(timeout)).unwrap_err().code,
+            keychain::READ_TIMEOUT_CODE
+        );
+    }
+
     #[tokio::test]
     async fn an_unsaved_proactive_refresh_cannot_refresh_the_stored_session_again() {
         let credential = Credential {
@@ -567,6 +648,7 @@ mod tests {
             credential.refresh_after_terms().await,
             Some(Err(StorageMode::File))
         );
+        assert!(!staged_session_active(Some(&credential)));
     }
 
     #[tokio::test]

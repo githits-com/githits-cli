@@ -138,27 +138,24 @@ impl Printer {
         println!();
     }
 
-    fn remote(&self, entries: &[Entry<'_>]) {
+    fn remote<'a>(&self, entries: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
         let mut found = false;
-        for entry in entries
-            .iter()
-            .filter(|e| e.status == "already_configured" && e.transport == Some("http"))
-        {
+        for (id, name) in entries {
             if !found {
                 println!("\n  Complete sign-in in each tool:\n");
                 found = true;
             }
             if self.depth > 0 {
-                println!("  \x1b[1m{}\x1b[0m", entry.name);
+                println!("  \x1b[1m{}\x1b[0m", name);
             } else {
-                println!("  {}", entry.name);
+                println!("  {}", name);
             }
-            if entry.id == "cursor" {
+            if id == "cursor" {
                 self.prose(&format!("    {CURSOR_UI}"));
                 self.prose("    Or, if you use Cursor CLI:");
                 println!("      {}", self.command(CURSOR_LOGIN));
             } else {
-                let instruction = action(entry.id, entry.name);
+                let instruction = action(id, name);
                 if let Some(cmd) = instruction
                     .strip_prefix("Run `")
                     .and_then(|s| s.strip_suffix("`."))
@@ -170,9 +167,11 @@ impl Printer {
             }
             println!();
         }
-        if found {
-            self.prose("  Troubleshooting: https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md");
-        }
+        found
+    }
+
+    fn troubleshooting(&self) {
+        self.prose("  Troubleshooting: https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md");
     }
 }
 
@@ -321,7 +320,14 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
             }
         }
     }
-    p.remote(entries);
+    if p.remote(
+        entries
+            .iter()
+            .filter(|e| e.status == "already_configured" && e.transport == Some("http"))
+            .map(|e| (e.id, e.name)),
+    ) {
+        p.troubleshooting();
+    }
     println!("\nNot detected:");
     p.prose(&format!(
         "  {}",
@@ -422,6 +428,13 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
     println!("\n  {WARNING}\n  {}", verify(options));
 }
 
+// Validation uses the default prose width, even on a TTY. Leave the retry command intact.
+pub(in crate::init) fn wrap_validation(catalog: &Catalog, text: &str) -> String {
+    let mut printer = Printer::new(catalog, true);
+    printer.width = 80;
+    printer.wrap(text).join("\n")
+}
+
 // The uninstall presenter supplies the retry command, including the user's original flags.
 #[cfg_attr(
     not(test),
@@ -462,3 +475,6 @@ pub(in crate::init) fn pi_unchecked(
     lines.push(format!("\n  {retry}"));
     ("pi-mcp-adapter left unchanged", lines.join("\n"))
 }
+
+mod install;
+pub(in crate::init) use install::{completion, sections};

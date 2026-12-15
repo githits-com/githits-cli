@@ -61,7 +61,23 @@ impl Catalog {
             scan.state = State::Unsupported;
             return scan;
         };
-        let (mut check, mut issue) = probe(id, host, paths, scope, available, &route).await;
+        // Pi's adapter is shared by both transports. A missing adapter
+        // must not change the transport picked from a working MCP file.
+        let adapter = if route.method == Method::Composite {
+            Some(
+                pi_adapter(
+                    available
+                        .command
+                        .as_deref()
+                        .expect("Pi discovery resolves its command"),
+                    scope,
+                )
+                .await,
+            )
+        } else {
+            None
+        };
+        let (mut check, mut issue) = probe(id, host, paths, &route).await;
         if route.directory_url.is_some() {
             scan.state = State::Manual {
                 legacy_configured: matches!(
@@ -75,8 +91,7 @@ impl Catalog {
             let remote = self
                 .route(host, paths, scope, Profile::Remote)
                 .expect("same scope as local route");
-            let (alternate, alternate_issue) =
-                probe(id, host, paths, scope, available, &remote).await;
+            let (alternate, alternate_issue) = probe(id, host, paths, &remote).await;
             if alternate == Check::Configured {
                 scan.profile = Profile::Remote;
             }
@@ -90,7 +105,11 @@ impl Catalog {
         }
         scan.file_error = issue;
         scan.config_path = Some(route.path);
-        scan.state = State::Checked(check);
+        scan.state = State::Checked(match (adapter, check) {
+            (Some(Check::ProbeFailed), _) => Check::ProbeFailed,
+            (Some(Check::NotConfigured), Check::Configured) => Check::NotConfigured,
+            _ => check,
+        });
         scan
     }
 }
@@ -138,8 +157,6 @@ async fn probe(
     id: &str,
     host: &Host,
     paths: &Paths<'_>,
-    scope: Scope,
-    available: &Available,
     route: &Route<'_>,
 ) -> (Check, Option<FileError>) {
     if id == "codex-cli" && route.method == Method::Cli {
@@ -150,25 +167,7 @@ async fn probe(
             None,
         );
     }
-    if route.method != Method::Composite {
-        return inspect_file(id, route);
-    }
-    let adapter = pi_adapter(
-        available
-            .command
-            .as_deref()
-            .expect("Pi discovery resolves its command"),
-        scope,
-    )
-    .await;
-    let (entry, issue) = inspect_file(id, route);
-    let check = match (adapter, entry) {
-        (Check::ProbeFailed, _) | (_, Check::ProbeFailed) => Check::ProbeFailed,
-        (_, Check::Disabled | Check::NonCanonical) => entry,
-        (Check::Configured, Check::Configured) => Check::Configured,
-        _ => Check::NotConfigured,
-    };
-    (check, issue)
+    inspect_file(id, route)
 }
 
 async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Check> {

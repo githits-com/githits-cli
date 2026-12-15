@@ -1,14 +1,17 @@
 //! Structured setup reporting and the corresponding agent-facing terminal output.
 
 use super::command::{Entry, Manual, Options};
-use super::{Catalog, Scope};
-use crate::auth::DEFAULT_MCP_URL;
+use super::{
+    Catalog, Paths, Profile, Scope, guidance,
+    install::{Auth, Change, Install, Status},
+};
+use crate::auth::{DEFAULT_MCP_URL, StagedStatus};
 use indexmap::IndexSet;
 use serde_json::json;
 use std::process::ExitCode;
 
 pub(super) mod text;
-pub(super) use text::{plain, text};
+pub(super) use text::{completion, plain, sections, text, wrap_validation};
 
 const REVIEW: [&str; 3] = [
     "GitHits queries and public package, repository, and documentation targets are sent to GitHits services for processing.",
@@ -221,4 +224,192 @@ pub(super) fn json(entries: &[Entry<'_>], options: Options) {
         "suggestedCommand":suggested,"instructions":lines
     });
     println!("{value:#}");
+}
+
+const LOGIN: &str = "npx -y githits@latest login";
+const NO_BROWSER: &str = "npx -y githits@latest login --no-browser";
+const FIX: &str = "Fix installation errors before starting sign-in.";
+const NO_CHANGES: &str = "No MCP changes were needed; sign-in was not checked.";
+
+fn reload(scope: Scope) -> &'static str {
+    if scope == Scope::Project {
+        "Open a new coding agent session in this project so it reloads project MCP configuration and any supporting instructions."
+    } else {
+        "Open a new coding agent session so it reloads MCP configuration and any supporting instructions."
+    }
+}
+
+fn guidance_instruction(result: &Install<'_>) -> String {
+    let Some(g) = &result.guidance else {
+        return "Supporting instructions were intentionally not installed. If the user later asks for them, rerun staged install without --no-guidance.".into();
+    };
+    match g.status {
+        Status::Success => "GitHits supporting instructions were installed or updated.".into(),
+        Status::AlreadyConfigured => {
+            "GitHits supporting instructions were already configured.".into()
+        }
+        Status::Skipped => format!(
+            "No verified guidance target exists for the selected tools: {}. Rerunning the same command will not install supporting instructions.",
+            g.message
+        ),
+        Status::Failed if g.retry.is_some() => {
+            format!("Supporting instruction installation failed: {}", g.message)
+        }
+        Status::Failed => format!(
+            "Supporting instruction installation failed: {}. Resolve the reported guidance failure before retrying.",
+            g.message
+        ),
+        Status::ManualActionRequired => unreachable!(),
+    }
+}
+
+fn invalid_override(reason: &str) -> String {
+    format!(
+        "{reason} Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."
+    )
+}
+
+pub(super) fn install_json(result: &Install<'_>) {
+    let options = result.options;
+    let requested = result.requested();
+    let auth = match result.auth {
+        Auth::Cursor => {
+            json!({"required":null,"status":"managed_by_cursor","loginCommand":CURSOR_LOGIN,"verificationCommands":["agent mcp list","agent mcp list-tools GitHits"]})
+        }
+        Auth::Hosted => json!({"required":null,"status":"managed_by_host"}),
+        Auth::Local(StagedStatus::Authenticated) => {
+            json!({"required":false,"status":"authenticated"})
+        }
+        Auth::Local(StagedStatus::Required) => {
+            json!({"required":true,"status":"required","command":LOGIN,"noBrowserCommand":NO_BROWSER})
+        }
+        Auth::Local(StagedStatus::InvalidOverride(reason)) => {
+            json!({"required":null,"status":"not_checked","reason":invalid_override(reason)})
+        }
+        Auth::Local(StagedStatus::Unknown) => {
+            json!({"required":null,"status":"not_checked","command":LOGIN,"noBrowserCommand":NO_BROWSER})
+        }
+        Auth::NotApplicable => {
+            json!({"required":false,"status":"not_applicable","reason":if requested{FIX}else{NO_CHANGES}})
+        }
+    };
+    let verify = format!(
+        "Do not run init again after a successful --install-agents run; verify with {} --json instead.",
+        options.command(None)
+    );
+    let mut lines = IndexSet::new();
+    if result.changed() {
+        lines.insert(reload(options.scope).to_owned());
+    }
+    let local = matches!(result.auth, Auth::Local(_));
+    if local && result.remote().any(|a| a.id == "cursor") {
+        lines.extend(verification("cursor", "Cursor"));
+    }
+    if result.auth == Auth::Local(StagedStatus::Required) {
+        lines.insert(format!("Ask the user before running {LOGIN}."));
+        lines.insert("Browser sign-in happens outside chat and terminal input.".into());
+        lines.insert(
+            "Do not ask the user to paste passwords, tokens, cookies, or GitHits sign-in codes into chat."
+                .into(),
+        );
+    } else if let Auth::Local(StagedStatus::InvalidOverride(reason)) = result.auth {
+        lines.insert(invalid_override(reason));
+    } else if result.auth == Auth::Local(StagedStatus::Unknown) {
+        lines.insert("Sign-in status was not checked.".into());
+        lines.insert(format!(
+            "If the user is not already signed in, ask before running {LOGIN}."
+        ));
+    }
+    lines.insert(guidance_instruction(result));
+    let blocked = requested && result.auth == Auth::NotApplicable;
+    if blocked {
+        lines.insert("Fix installation errors before asking the user to sign in.".into());
+    }
+    if local {
+        lines.insert(verify.clone());
+    }
+    let remote: Vec<_> = result
+        .remote()
+        .map(|a| {
+            let instructions = verification(a.id, a.name);
+            lines.extend(instructions.iter().cloned());
+            json!({"id":a.id,"instructions":instructions})
+        })
+        .collect();
+    for manual in result
+        .agents
+        .iter()
+        .filter_map(|a| a.manual_action.as_ref())
+    {
+        lines.extend(manual.instructions.iter().cloned());
+    }
+    if !blocked {
+        lines.insert(verify);
+    }
+    let value = json!({"mode":"install-agents","scope":options.scope.label(),"setupProfile":options.mode(),"outcomes":result.agents,"guidance":result.guidance,"auth":auth,"remoteAuth":remote,"instructions":lines});
+    println!("{value:#}");
+}
+pub(super) fn file_issue(
+    path: &std::path::Path,
+    error: &super::config::file::Error,
+    paths: &Paths<'_>,
+    unchanged: Option<&str>,
+) -> Option<String> {
+    use super::config::file;
+    let name = paths.display(path);
+    let action = if unchanged.is_some() {
+        "configure"
+    } else {
+        "check"
+    };
+    let detail = unchanged.map(|msg| format!("{msg} ")).unwrap_or_default();
+    Some(match error {
+        file::Error::InvalidUtf8 => {
+            format!("`{name}` is not valid UTF-8 text. {detail}Save it as UTF-8")
+        }
+        file::Error::Dangling { link, target } => {
+            let folder = link != path;
+            let target = paths.display(target);
+            let link = paths.display(link);
+            let context = if folder {
+                format!("Cannot {action} `{name}`. ")
+            } else {
+                String::new()
+            };
+            let restore = if folder {
+                format!("the `{target}` folder")
+            } else {
+                format!("`{target}`")
+            };
+            format!(
+                "{context}The link `{link}` points to `{target}`, which is missing. {detail}Restore {restore} or remove the link"
+            )
+        }
+        _ => return None,
+    })
+}
+
+pub(super) fn check_issue(id: &str, host: &str, path: &str, scan: &super::status::Scan) -> String {
+    use super::status::{Check, State};
+    if scan.state == State::Checked(Check::Disabled) {
+        format!("Re-enable or remove the disabled `githits` entry in `{path}`.")
+    } else if id == "pi" {
+        let command = scan
+            .available
+            .as_ref()
+            .and_then(|a| a.command.as_deref())
+            .expect("Pi discovery resolves its command");
+        let executable = if command == std::path::Path::new("pi") {
+            String::new()
+        } else {
+            format!(" using `{}`", command.display())
+        };
+        format!(
+            "Could not read Pi's settings. Run `pi list`{executable} to see the error, then check permissions, syntax and the GitHits entry in `{path}`."
+        )
+    } else {
+        format!(
+            "Could not read the {host} settings. Check permissions, syntax and the GitHits entry in `{path}`."
+        )
+    }
 }

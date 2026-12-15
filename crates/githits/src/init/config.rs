@@ -5,30 +5,11 @@ use super::{ConfigFormat, Method, Route, Shape};
 use crate::auth::DEFAULT_MCP_URL as URL;
 use serde_json::{Value, json};
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "file edits are consumed by staged and terminal setup"
-    )
-)]
 pub(super) mod file;
 #[cfg(test)]
 mod file_tests;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by file edits before public setup wiring")
-)]
 mod json;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by file edits before public setup wiring")
-)]
 mod toml_edit;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by file edits before public setup wiring")
-)]
 mod yaml_edit;
 
 pub(super) const INVOCATION: [&str; 5] = ["npx", "-y", "githits@latest", "mcp", "start"];

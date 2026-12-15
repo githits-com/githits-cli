@@ -640,6 +640,20 @@ Unattended `--yes` fails before discovery. Set `GITHITS_INIT_TRACE=1` for
 timings, exit codes, timeouts and file status on stderr. Trace events omit
 probe output and file contents.
 
+Native `init --install-agents <ids>` shares detection's scan. It validates
+the whole list before writing, runs automatic targets in request order,
+then reports manual handoffs. The init module combines the MCP and guidance
+executors' results for text and JSON, retaining changes on partial failure.
+Guidance defaults on and can repair configured targets. Staged setup never
+starts a browser. Even with `--skip-login`, usable local MCP changes cause
+a status check through the auth module, which may refresh a stored session.
+Local inspection validates the environment selector and uses the same
+override checks as requests. An invalid override returns `not_checked`
+with a reason and no login command. The refresh path owns proxy and
+endpoint validation. If only hosted changes succeed, the hosts handle sign-in. When Cursor is
+the only success, the JSON result includes Cursor verification commands.
+A partial failure exits with status 1.
+
 Both hosts read the marker, block, instruction destinations and historical
 skill roots from `crates/githits/data/init-guidance.json`. Active roots and
 the MCP checksum verifier are shared with installed skill upkeep. Both
