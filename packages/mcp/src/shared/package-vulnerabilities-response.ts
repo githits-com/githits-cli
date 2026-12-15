@@ -64,9 +64,7 @@ import {
 } from "./osv-source-details.js";
 import {
   buildLifecyclePayload,
-  formatCompactLifecycle,
-  formatLifecycle,
-  formatSecuritySupport,
+  formatVulnerabilityLifecycle,
   type LeanPackageLifecycle,
 } from "./package-lifecycle-response.js";
 import type {
@@ -1163,14 +1161,13 @@ export function formatPackageVulnerabilitiesTerminal(
   const surface = options.surface ?? "cli";
 
   const width = normaliseTerminalWidth(options.terminalWidth);
-  const lifecycleNotice = [
-    formatSecuritySupport(payload.lifecycle?.upstreamSupport, width, verbose),
-    verbose
-      ? formatLifecycle(report.lifecycle, width, payload.version ?? undefined)
-      : formatCompactLifecycle(payload.lifecycle, width),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const lifecycleNotice = formatVulnerabilityLifecycle(
+    report.lifecycle,
+    payload.lifecycle,
+    payload.version ?? undefined,
+    width,
+    verbose,
+  );
   const publicationLinks = new AdvisoryPublicationLinks();
   const rangeLimit = resolveAffectedRangesLimit(options.terminalWidth);
   const releaseCheck =

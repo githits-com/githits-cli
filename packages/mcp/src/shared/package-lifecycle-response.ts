@@ -302,3 +302,21 @@ export function formatSecuritySupport(
   }
   return lines.map((line) => wrapText(line, width)).join("\n");
 }
+
+/** Render once per inspected release, independently of advisory coverage. */
+export function formatVulnerabilityLifecycle(
+  raw: ReportLifecycle | undefined,
+  compact: LeanPackageLifecycle | undefined,
+  version: string | undefined,
+  width: number,
+  verbose: boolean,
+): string {
+  return [
+    formatSecuritySupport(compact?.upstreamSupport, width, verbose),
+    verbose
+      ? formatLifecycle(raw, width, version)
+      : formatCompactLifecycle(compact, width),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}

@@ -113,10 +113,11 @@ run the targeted upgrade agent workload.
 
 ## 4. Complete parity as dependent surfaces become available
 
-Outcome: the planned TypeScript vulnerability batch (#768) uses
-packageVulnerabilitiesBatch[].assessment.lifecycle and the native client reads
-the same evidence through REST. Assume public API parity without direct GraphQL
-from Rust. Dependencies are the batch implementation and public API gateway
+TypeScript batches now use the same release evidence as direct reports.
+The widest selection succeeded on dev for 30 positions.
+
+Outcome: the native client reads the same evidence through REST. Assume
+public API parity without direct GraphQL from Rust. Depends on gateway
 work. [Gateway PR #200](https://github.com/githits-com/githits-public-api/pull/200)
 proposes selected_version.lifecycle for info, lifecycle for direct vulnerability
 and review requests, and assessment.lifecycle on batch results. Confirm final

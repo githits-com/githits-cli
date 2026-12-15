@@ -10,6 +10,10 @@ import { formatCompactCoverageGaps } from "./advisory-coverage.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
 import { mapPackageIntelligenceError } from "./package-intelligence-error-map.js";
+import {
+  buildLifecyclePayload,
+  formatVulnerabilityLifecycle,
+} from "./package-lifecycle-response.js";
 import { InvalidPackageSpecError, parsePackageSpec } from "./package-spec.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
@@ -91,6 +95,7 @@ function assessmentLines(
   a: VulnerabilityBatchAssessment,
   requested: string | undefined,
   verbose: boolean,
+  width: number,
 ): string[] {
   const lines: string[] = [];
   if (a.version === null) lines.push("Inspected version unconfirmed.");
@@ -108,6 +113,15 @@ function assessmentLines(
   else if (a.assessmentStatus === "non_affecting" && !a.findings.length)
     lines.push("No known direct vulnerabilities found.");
   else lines.push(affected);
+  const raw = a.lifecycle ?? undefined;
+  const notice = formatVulnerabilityLifecycle(
+    raw,
+    buildLifecyclePayload(raw),
+    a.version ?? undefined,
+    width,
+    verbose,
+  );
+  const summaryEnd = lines.length;
   if (verbose || !a.coverageGaps.length)
     for (const reason of a.assessmentReasons)
       lines.push(formatVulnerabilityAssessmentReason(reason.toUpperCase()));
@@ -135,6 +149,10 @@ function assessmentLines(
   }
   if (a.upgradePaths.length)
     lines.push(`Verified upgrades: ${a.upgradePaths.join(", ")}`);
+  if (notice) {
+    const separator = lines.length > summaryEnd ? [""] : [];
+    lines.splice(summaryEnd, 0, "", ...notice.split("\n"), ...separator);
+  }
   return lines;
 }
 
@@ -199,7 +217,14 @@ export async function renderVulnerabilityBatch(
       ].join("\n");
     }
     const { assessment } = item;
-    if (json) return { target, assessment };
+    if (json) {
+      const { lifecycle: raw, ...facts } = assessment;
+      const lifecycle = buildLifecyclePayload(raw ?? undefined, verbose);
+      return {
+        target,
+        assessment: lifecycle ? { ...facts, lifecycle } : facts,
+      };
+    }
     if (complete(assessment)) checked++;
     return [
       heading,
@@ -207,6 +232,7 @@ export async function renderVulnerabilityBatch(
         assessment,
         params.targets[i]?.version,
         verbose,
+        options.width ?? 80,
       ).flatMap((line) =>
         wrapTerminalProse(sanitizeTerminalText(line), options.width),
       ),

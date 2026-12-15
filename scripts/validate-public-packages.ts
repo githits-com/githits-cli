@@ -951,7 +951,8 @@ for (const row of rows) {
   const assessment: VulnerabilityBatchAssessment = row.assessment;
   const release: string | null = assessment.version;
   const ids: string[] = assessment.findings.map(finding => finding.osvId);
-  void [release, ids];
+  const status: string | undefined = assessment.lifecycle?.upstreamSupport?.status;
+  void [release, ids, status];
 }
 `,
   );
