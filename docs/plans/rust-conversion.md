@@ -1218,6 +1218,17 @@ out of the transport-neutral tool library.
        existing public comparisons.
        Document the adapter contract. No live sign-in. B supplies the input
        implementation and the end-to-end interactive CLI comparison.
+   - **Paired hosted sign-in correction.** The TypeScript host adapter
+     must stop after a signal, exit 130 or Windows STATUS_CONTROL_C_EXIT
+     (both signed and unsigned), leaving all unresolved instructions.
+     Assume a host that handles Ctrl-C and exits with an ordinary failure
+     still needs a recheck. Keep per-command consent. Share the 34 status
+     fixtures with TypeScript tests. Match the native incomplete sign-in
+     message and use the existing npm-confirmation-free sign-in commands
+     in setup, including local recovery in both hosts. Keep setup retries
+     and standalone login unchanged. Remove the interim TypeScript login
+     substitution from paired terminal comparisons. Test missing consent,
+     cancellation, partial sign-in and local recovery. Add a CLI patch note.
    - **B. Guided setup.** Compare a terminal input crate and line-based
      prompts for accessibility, release size and dependency cost before
      choosing the input layer. Handle Ctrl-C explicitly during input
