@@ -3,7 +3,7 @@
 // Windows or a detached shell without an inherited POSIX terminal.
 import { deepStrictEqual, ok } from "node:assert";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { shellQuote } from "../packages/mcp/src/shared/shell-quote.ts";
@@ -80,6 +80,9 @@ if (npm) {
     registry && local.test(registry) && proxy && local.test(proxy),
     "The npm rehearsal requires a loopback registry and proxy",
   );
+  // npm 10 scans this isolated global library before resolving npx.
+  if (process.platform !== "win32")
+    mkdirSync(join(isolated.root, "prefix", "lib"), { recursive: true });
 }
 const env = {
   ...isolated.env,

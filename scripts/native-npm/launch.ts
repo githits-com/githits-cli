@@ -45,6 +45,7 @@ export async function createInstall(
     LOCALAPPDATA: cwd,
     PATH: [nodeDir, process.env.PATH].join(windows ? ";" : ":"),
     SystemRoot: process.env.SystemRoot,
+    PATHEXT: process.env.PATHEXT,
     TEMP: cwd,
     TMP: cwd,
     TMPDIR: cwd,
