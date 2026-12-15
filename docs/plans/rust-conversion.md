@@ -707,6 +707,36 @@ out of the transport-neutral tool library.
    both hosts. Exercise the exact response, compare rendered output and
    include a githits patch fragment.
 
+   **Shared check failure recovery.** Both hosts should say what could
+   not be checked before or after a setup or removal, and how to recover.
+   Keep the detection, eligibility, disabled-entry and file edit policies.
+   Local user Codex checks run outside the project. Its alternate hosted
+   route reads TOML. Pi combines a package list and file. Other supported
+   hosts use a file for their setup check. Keep the actual failed check
+   from the original scan, alternate transport and verification. Use
+   existing checks without repeating commands for diagnostics.
+
+   - The check owns its source (resolved command or path) and safe parser
+     location if available. Never echo parser input, command output or
+     configuration values. Leave normal adapter execution errors intact.
+     Use neutral wording for unclassified failures. A failed check may
+     mean the command timed out or the output was unreadable.
+   - The action owns the next step. Before changes, name the tool and
+     diagnostic command or file, then show how to retry with scope,
+     profile, guidance, JSON and uninstall options as applicable.
+     After a change retain completed rows and give a direct check.
+     Never imply success or no changes on partial completion. Show
+     Codex's user check outside a project and use the existing Pi command
+     quoting for discovered executables. Preserve Pi partial cleanup
+     behavior, status, exit codes and approved special-case recovery.
+   - Reuse the current staged native caller and TypeScript setup and
+     removal flows. Preserve the same check source in the native removal
+     executor for its future public caller. Compare isolated Pi list
+     and file failures, local Codex, failed alternate TOML, file-backed
+     checks, post-change failures, narrow text and staged JSON. Keep the
+     existing parser and encoding safety tests. Include a CLI patch
+     fragment and record the recovery contract in the setup output docs.
+
 6. **Guidance lifecycle.** Keep target selection, explicit installation,
    verification and removal in native init guidance alongside detection.
    Public selection, opt-out, prompts and result formatting stay with the
@@ -903,6 +933,7 @@ out of the transport-neutral tool library.
      paired fixes to named cases and remove them at integration. Run on
      macOS locally and Linux and Windows via existing CI. Terminal prompts,
      browser login and uninstall remain separate delivery units.
+
 8. **Terminal setup.** Share staged decisions with terminal `--yes` and
    interactive profile, scope, agent, guidance and review prompts. Cover
    cancellation, empty selection, direct CLI skills without MCP probes,
