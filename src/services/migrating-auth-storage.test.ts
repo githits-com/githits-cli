@@ -338,6 +338,9 @@ describe("MigratingAuthStorage", () => {
     await expect(storage.loadTokens(BASE_URL)).rejects.toBeInstanceOf(
       AuthStoragePolicyError,
     );
+    await expect(storage.loadTokens(BASE_URL)).rejects.toMatchObject({
+      keychainSettingsPath: "/home/test/.config/githits/config.toml",
+    });
     await expect(storage.loadTokens(BASE_URL)).rejects.toThrow(
       /System keychain is unavailable/,
     );

@@ -358,6 +358,30 @@ describe("direct CLI setup", () => {
       expect(output).not.toContain("CLI is ready");
       assertNoMcpCalls(f);
     });
+  it.each([false, true])(
+    "reports an unsaved refresh after CLI skills setup (failed write %s)",
+    async (fail) => {
+      const f = fixture();
+      f.deps.createLoginDeps = async () => ({
+        ...(await f.auth()),
+        unsavedRefresh: "the sign-in file could not be written",
+      });
+      if (fail)
+        f.fs.atomicWriteFile = mock(async () => {
+          throw new Error("Read-only folder");
+        });
+      const output = await f.run();
+      expect(process.exitCode).toBe(fail ? 1 : 0);
+      expect(output).toContain("Next Steps");
+      expect(output).toContain("Once credential storage works");
+      expect(output.match(/npx -y githits@latest login --force/g)).toHaveLength(
+        1,
+      );
+      expect(output).not.toMatch(
+        /CLI is ready|MCP is configured|sign-in is still required/,
+      );
+    },
+  );
   it("allows continuing after auth failure without claiming readiness", async () => {
     const f = fixture();
     f.deps.createLoginDeps = mock(async () => {

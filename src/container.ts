@@ -317,21 +317,25 @@ export type StagedSignIn =
   | "empty_override"
   | "invalid_override";
 
+export function overrideStatus(
+  token: string,
+): "authenticated" | "empty_override" | "invalid_override" {
+  // Fetch strips trailing HTTP whitespace from the complete header value.
+  const value = token.replace(/[ \t\r\n]+$/, "");
+  if (!value) return "empty_override";
+  try {
+    validateHeaderValue("Authorization", `Bearer ${value}`);
+    return "authenticated";
+  } catch {
+    return "invalid_override";
+  }
+}
+
 /** Local status only. The existing auth fetch binds network settings on refresh. */
 export async function readStagedSignIn(): Promise<StagedSignIn> {
   getGitHitsEnvironment();
   const deps = await createAuthStatusDependencies();
-  if (deps.envApiToken) {
-    // Fetch strips trailing HTTP whitespace from the complete header value.
-    const value = deps.envApiToken.replace(/[ \t\r\n]+$/, "");
-    if (!value) return "empty_override";
-    try {
-      validateHeaderValue("Authorization", `Bearer ${value}`);
-      return "authenticated";
-    } catch {
-      return "invalid_override";
-    }
-  }
+  if (deps.envApiToken) return overrideStatus(deps.envApiToken);
   const status = await new TokenManager(deps).savedSignInStatus();
   if (status === "required") {
     await new AuthSessionMetadataStorage(deps.fileSystemService).clear(
@@ -391,6 +395,7 @@ export interface Dependencies {
 }
 
 export interface CreateContainerOptions {
+  onUnsavedRefresh?: TokenManagerDeps["onUnsavedRefresh"];
   /** Observe CLI Research dispatch, response headers, and rejected-attempt refresh. */
   onResearchAttempt?: (event: "dispatch" | "refresh" | Response) => void;
   /** Enabled only by interactive CLI commands and local stdio MCP. */
@@ -445,6 +450,7 @@ function networkClients(
         authStorage,
         mcpUrl,
         refreshFailureMode: options.refreshFailureMode,
+        onUnsavedRefresh: options.onUnsavedRefresh,
         authDiagnostics,
       });
   const recoverProvider = createProviderRecoveryHandler(

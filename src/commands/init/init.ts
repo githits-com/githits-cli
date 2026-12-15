@@ -14,10 +14,12 @@ import type { Command } from "commander";
 import {
   type CreateContainerOptions,
   createContainer,
+  overrideStatus,
   readStagedSignIn,
   type StagedSignIn,
 } from "../../container.js";
 import { AuthConfigError } from "../../services/auth-config.js";
+import { formatSettingsPath } from "../../services/config-diagnostics.js";
 import type { ExecService } from "../../services/exec-service.js";
 import { ExecServiceImpl } from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
@@ -26,6 +28,7 @@ import {
   KeychainReadTimeoutError,
   rethrowKeychainReadTimeout,
 } from "../../services/keyring-service.js";
+import { AuthStoragePolicyError } from "../../services/mode-aware-file-auth-storage.js";
 import type {
   CheckboxChoice,
   PromptService,
@@ -157,6 +160,8 @@ export interface InitUninstallOptions {
 
 export interface InitLoginDependencies extends LoginDependencies {
   hasValidToken?: boolean;
+  envApiToken?: string;
+  unsavedRefresh?: string;
 }
 
 export interface InitLoginDependencyOptions {
@@ -173,15 +178,18 @@ type InitContainerFactory = (
  * work because interactive init may intentionally treat a stored refresh
  * failure as unauthenticated.
  */
-export function createInitLoginDependencies(
+export async function createInitLoginDependencies(
   options: InitLoginDependencyOptions = {},
   containerFactory: InitContainerFactory = createContainer,
 ): Promise<InitLoginDependencies> {
-  const containerOptions: CreateContainerOptions =
-    options.refreshFailureMode === undefined
-      ? {}
-      : { refreshFailureMode: options.refreshFailureMode };
-  return containerFactory(containerOptions);
+  let unsavedRefresh: string | undefined;
+  const deps = await containerFactory({
+    ...options,
+    onUnsavedRefresh: (reason) => {
+      unsavedRefresh = reason;
+    },
+  });
+  return unsavedRefresh ? { ...deps, unsavedRefresh } : deps;
 }
 
 /** Dependencies for the init command */
@@ -339,7 +347,14 @@ type InitAuthStartChoice = "sign_in" | "skip" | "cancel";
 
 type InitAuthRecoveryChoice = "retry" | "continue_without_auth" | "cancel";
 
+type InitRecovery =
+  | { kind: "override" }
+  | { kind: "keychain"; path?: string }
+  | { kind: "expired"; browser?: boolean; port?: number }
+  | { kind: "unsaved" };
+
 type InitAuthStatus =
+  | InitRecovery
   | "authenticated"
   | "skipped"
   | "unavailable"
@@ -2876,6 +2891,7 @@ async function runInitAuthentication(
   createLoginDeps: InitDependencies["createLoginDeps"],
   useColors: boolean,
   hasCursorTarget: boolean,
+  fs: FileSystemService,
 ): Promise<InitAuthStatus> {
   if (options.skipLogin) {
     console.log("  Skipping authentication (--skip-login).\n");
@@ -2893,10 +2909,27 @@ async function runInitAuthentication(
 
   while (true) {
     let loginResult: LoginFlowResult;
+    let correction: InitRecovery | undefined;
     try {
       const loginDeps = await createLoginDeps({
         refreshFailureMode: "return-undefined",
       });
+      if (loginDeps.envApiToken) {
+        const problem = signInProblem(overrideStatus(loginDeps.envApiToken));
+        if (problem) {
+          printTask("warning", problem, undefined, useColors);
+          return { kind: "override" };
+        }
+      }
+      if (loginDeps.unsavedRefresh) {
+        printTask(
+          "warning",
+          `Could not save your refreshed GitHits sign-in: ${loginDeps.unsavedRefresh}.`,
+          undefined,
+          useColors,
+        );
+        return { kind: "unsaved" };
+      }
       if (loginDeps.hasValidToken) {
         printTask(
           "success",
@@ -2960,6 +2993,17 @@ async function runInitAuthentication(
         error instanceof ServiceUrlConfigError
       )
         throw error;
+      if (
+        error instanceof AuthStoragePolicyError &&
+        error.keychainSettingsPath
+      ) {
+        correction = {
+          kind: "keychain",
+          path: process.env.GITHITS_AUTH_STORAGE?.trim()
+            ? undefined
+            : formatSettingsPath(error.keychainSettingsPath, fs),
+        };
+      }
       const msg = error instanceof Error ? error.message : String(error);
       loginResult = { status: "failed", message: msg };
     }
@@ -2987,16 +3031,45 @@ async function runInitAuthentication(
       return "authenticated";
     }
 
-    const loginError = loginResult.message.replaceAll("\n", "\n    ");
-    const warning = /^Could not (?:start|finish) sign-in: /.test(loginError)
-      ? loginError
-      : `Login failed: ${loginError}`;
-    printTask("warning", warning, undefined, useColors);
-    console.log();
-    if (loginResult.action) printInitProse(`    ${loginResult.action}\n`);
-    else printAuthRecoveryHint(useColors);
-
+    if (loginResult.recovery?.kind === "expired") {
+      correction = {
+        kind: "expired",
+        browser: options.browser,
+        port: options.port,
+      };
+      printTask(
+        "warning",
+        "Sign-in timed out after 5 minutes. The browser link has expired.",
+        undefined,
+        useColors,
+      );
+    } else if (loginResult.recovery?.kind === "unsaved") {
+      correction = { kind: "unsaved" };
+      printTask(
+        "warning",
+        `Sign-in completed, but GitHits could not save it. ${loginResult.recovery.reason}`,
+        undefined,
+        useColors,
+      );
+    } else if (correction?.kind === "keychain") {
+      printTask(
+        "warning",
+        "Could not read your saved GitHits sign-in: the system keychain is unavailable.",
+        undefined,
+        useColors,
+      );
+    } else {
+      const loginError = loginResult.message.replaceAll("\n", "\n    ");
+      const warning = /^Could not (?:start|finish) sign-in: /.test(loginError)
+        ? loginError
+        : `Login failed: ${loginError}`;
+      printTask("warning", warning, undefined, useColors);
+      console.log();
+      if (loginResult.action) printInitProse(`    ${loginResult.action}\n`);
+      else printAuthRecoveryHint(useColors);
+    }
     if (options.yes) {
+      if (correction) return correction;
       console.log("    Continuing without authentication...\n");
       return "failed_continue";
     }
@@ -3029,6 +3102,7 @@ async function runInitAuthentication(
       return "cancelled";
     }
 
+    if (correction) return correction;
     console.log("    Continuing without authentication...\n");
     return "failed_continue";
   }
@@ -3144,6 +3218,64 @@ function printTerminalReload(scope: InitSetupScope): void {
   );
 }
 
+function printSignInRecovery(
+  recovery: InitRecovery,
+  useColors: boolean,
+  prefix = "",
+): void {
+  const command = (cmd: string) => formatCommand(cmd, useColors);
+  switch (recovery.kind) {
+    case "unsaved":
+      printInitProse("  Once credential storage works, sign in again:");
+      console.log(`\n    ${command(loginCommands("unsaved").command)}`);
+      return;
+    case "override":
+      printInitProse(
+        `  ${prefix}Fix GITHITS_API_TOKEN as shown above, then check your sign-in:`,
+      );
+      console.log(`\n    ${command(CHECK_SIGN_IN)}`);
+      return;
+    case "expired": {
+      const port =
+        recovery.port === undefined ? "" : ` --port ${recovery.port}`;
+      printInitProse(`  ${prefix}To get a new sign-in link, run:`);
+      if (recovery.browser !== false) {
+        console.log(`\n    ${command(AGENT_LOGIN_COMMAND + port)}\n`);
+        printInitProse(
+          "  If the browser did not open or you are using SSH, run:",
+        );
+      }
+      console.log(
+        `\n    ${command(`${AGENT_LOGIN_COMMAND} --no-browser${port}`)}`,
+      );
+      return;
+    }
+    case "keychain":
+      printInitProse(
+        `  ${prefix}GitHits can sign in once it can store your sign-in. Choose one:`,
+      );
+      console.log();
+      printInitProse("  1. Unlock or fix your system keychain, then sign in:");
+      console.log(`\n       ${command(AGENT_LOGIN_COMMAND)}\n`);
+      printInitProse("  2. For CI or automation, set GITHITS_API_TOKEN.");
+      console.log();
+      if (recovery.path) {
+        printInitProse(
+          `  3. To store your sign-in unencrypted on disk, add this to \`${recovery.path}\`, then sign in:`,
+        );
+        console.log('\n       [auth]\n       storage = "file"\n');
+      } else {
+        printInitProse(
+          "  3. To store your sign-in unencrypted on disk, set GITHITS_AUTH_STORAGE=file in your shell, then sign in.",
+        );
+        console.log();
+      }
+      printInitProse(
+        "     File storage is plaintext; use it only where local file access is trusted.",
+      );
+  }
+}
+
 function printScopedNextSteps(
   scope: InitSetupScope,
   authStatus: InitAuthStatus,
@@ -3163,6 +3295,23 @@ function printScopedNextSteps(
   if (changesMade) {
     printTerminalReload(scope);
     if (!remoteAgents.length) console.log();
+  }
+  if (typeof authStatus === "object") {
+    const hosted = printRemoteInstructions(remoteAgents);
+    printSignInRecovery(
+      authStatus,
+      useColors,
+      hosted
+        ? ""
+        : scope === "project"
+          ? "GitHits MCP is configured for this project. "
+          : "GitHits MCP is configured. ",
+    );
+    if (hosted) {
+      console.log();
+      printTroubleshootingLink();
+    }
+    return;
   }
   if (hostedReady) {
     printInitProse("  GitHits sign-in is complete for the checked tools.");
@@ -5503,6 +5652,7 @@ async function runCliSkillsSetup(
     createLoginDeps,
     useColors,
     false,
+    fs,
   );
   if (auth === "cancelled") return;
   printSection("Install and verify", useColors);
@@ -5545,6 +5695,15 @@ async function runCliSkillsSetup(
   const reload = setupChanged([], guidance);
   const reminder =
     "  Open a new coding agent session to load the CLI skills.\n";
+  if (typeof auth === "object") {
+    if (!verified) process.exitCode = 1;
+    else if (hasSharedGuidanceOutcome(guidance, fs, scope))
+      printSharedGuidanceVisibility(scope);
+    printSection("Next Steps", useColors);
+    if (reload) printInitProse(reminder);
+    printSignInRecovery(auth, useColors);
+    return;
+  }
   if (!verified) {
     process.exitCode = 1;
     if (reload) {
@@ -5933,6 +6092,7 @@ export async function initAction(
       createLoginDeps,
       useColors,
       selection.mcpAgents.some((agent) => agent.id === "cursor"),
+      fileSystemService,
     );
     if (authStatus === "cancelled") {
       return;
@@ -6076,11 +6236,17 @@ export async function initAction(
 
   const changesMade = setupChanged(outcomes, guidanceOutcome);
   if (failed > 0) {
-    if (changesMade || hostedAuth.remaining.length)
+    const correction = typeof authStatus === "object" ? authStatus : undefined;
+    if (changesMade || hostedAuth.remaining.length || correction)
       printSection("Next Steps", useColors);
     if (changesMade) printTerminalReload(setupScope);
-    if (printRemoteInstructions(hostedAuth.remaining))
-      printTroubleshootingLink();
+    const hosted = printRemoteInstructions(hostedAuth.remaining);
+    if (correction) {
+      if (changesMade && !hosted) console.log();
+      printSignInRecovery(correction, useColors);
+      if (hosted) console.log();
+    }
+    if (hosted) printTroubleshootingLink();
   } else if (
     configured > 0 ||
     alreadyDone > 0 ||

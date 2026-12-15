@@ -1285,8 +1285,8 @@ def compare_terminal_yes(commands):
             if case in ("command", "probe", "verify", "failed"):
                 stub = binaries / "codex"
                 stub.write_text("""#!/bin/sh
-if [ "$1" = --version ]; then echo fixture; exit 0; fi
 echo "$@" >> "$HOME/commands"
+if [ "$1" = --version ]; then echo fixture; exit 0; fi
 if [ "$2" = add ]; then
     if [ "$CASE" = failed ]; then echo failure >&2; exit 1; fi
     echo installed > "$HOME/installed"; exit 0
@@ -1321,6 +1321,8 @@ fi
                     args.remove("--no-guidance")
                 if case == "guidance" and run_number:
                     (home / ".agents/skills/githits-mcp/SKILL.md").unlink()
+                if case == "failed":
+                    (home / "commands").write_text("")
                 with ExitStack() as stack:
                     master, slave = terminal(stack)
                     termios.tcsetwinsize(slave, (24, width))
@@ -1334,6 +1336,13 @@ fi
                 # Progress is erased, and scan completions arrive in arbitrary order.
                 assert "Scanning " in text, (case, run_number, status, error[:240])
                 text = re.sub(r"[^\n]*\r\x1b\[2K", "", text)
+                if case == "failed":
+                    calls = (home / "commands").read_text().splitlines()
+                    phases = ["version" if c == "--version" else "get" if c.startswith("mcp get ")
+                              else "add" if c.startswith("mcp add ") else "other" for c in calls]
+                    assert phases.count("add") == 1 and status == 1, (
+                        case, Path(cli[0]).name, run_number, status, phases,
+                        "no tools" if "No supported AI coding tools" in text else "scan completed")
                 snapshot = {str(p.relative_to(base)): os.readlink(p) if p.is_symlink() else
                             p.read_bytes() if p.is_file() else None
                             for tree in (home, cwd) for p in tree.rglob("*")}
@@ -1376,13 +1385,9 @@ fi
                 assert "tool failed to configure" not in right[1], label
                 left = (left[0], left[1].replace("  1 tool failed to configure.\n", ""), *left[2:])
             if case == "invalid-token" and not i:
-                # Interim until the paired TS correction. TS treats an invalid
-                # override and a refresh held only in memory as ready. The latter
-                # is exercised with a refused storage write in native tests.
-                assert "Ready" in left[1] and "Ready" not in right[1], label
+                assert "Ready" not in right[1], label
                 assert "GITHITS_API_TOKEN is set but empty." in right[1], label
                 assert "npx -y githits@latest auth status" in right[1] and "login" not in right[1], label
-                left = (left[0], right[1], *left[2:])
             for a, b in zip(left[1:3], right[1:3]):
                 assert a == b, (label, "".join(difflib.unified_diff(
                     a.splitlines(True), b.splitlines(True), n=1))[:1200])
